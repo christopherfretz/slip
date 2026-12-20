@@ -4733,11 +4733,15 @@ impl Report {
             return;
         }
         let not = self.not_instantiated_tokens();
+        let why = if not.is_empty() {
+            ""
+        } else {
+            " (no observer instantiates them and no verified observer vouches the same copy: \
+             residue not_instantiated)"
+        };
         let _ = writeln!(
             out,
-            "dependent tokens: compared mapped {}, not instantiated {} (no observer \
-             instantiates them and no verified observer vouches the same copy: residue \
-             not_instantiated)",
+            "dependent tokens: compared mapped {}, not instantiated {}{why}",
             all.len(),
             not.len(),
         );

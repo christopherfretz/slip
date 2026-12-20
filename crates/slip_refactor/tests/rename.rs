@@ -3647,10 +3647,11 @@ fn wp139_name_with_no_holder_is_not_verified() {
 /// directory decided by row 2 of §9.4 (`dependent: offer`), a function's
 /// rename without arguments, run end to end. Accepted, with a dependent
 /// name edited or not: verified, the holder compared with the edited name
-/// mapped (WP-294), but for the two shapes named below.
+/// mapped (WP-294), but for the shape named below that differs and the
+/// two whose name no instantiation reaches (residue `not_instantiated`).
 #[test]
 fn wp139_directories_decided_by_row_2() {
-    let (mut edited, mut verified) = (Vec::new(), Vec::new());
+    let (mut edited, mut unedited, mut residue) = (Vec::new(), Vec::new(), Vec::new());
     for case in cases() {
         if is_pending(&case)
             || case.kind != TargetKind::Function
@@ -3686,17 +3687,30 @@ fn wp139_directories_decided_by_row_2() {
         let holder_expected_to_differ = case.name == "s9_4-dependent-call-adl-finds-another";
         if holder_expected_to_differ {
             assert!(holder_differs(&r), "{n}: {r:?}");
-        } else {
+        } else if r.not_instantiated.is_empty() {
             // A dependent name edited is compared mapped (WP-294).
-            assert!(r.differences.is_empty(), "{n}: {r:?}");
+            assert!(verified(&r), "{n}: {r:?}");
+        } else {
+            // Edited where `main.cpp` instantiates nothing that depends on
+            // it, and the only observer: residue `not_instantiated`.
+            assert!(not_instantiated(&r), "{n}: {r:?}");
+            residue.push(case.name.clone());
         }
         if r.instances.iter().any(|i| i.starts_with("edited ")) {
             edited.push(case.name);
         } else {
-            verified.push(case.name);
+            unedited.push(case.name);
         }
     }
-    assert!(edited.len() >= 2 && !verified.is_empty(), "{edited:?} {verified:?}");
+    assert!(edited.len() >= 2 && !unedited.is_empty(), "{edited:?} {unedited:?}");
+    // WP-294 cover: the two directories whose edited dependent name no
+    // instantiation reaches (WP-154 §6.7 as ruled; until round 2 they
+    // passed on an entry with no row).
+    assert_eq!(
+        residue,
+        ["s9_4-dependent-call-all-subjects", "s9_4-dependent-call-holder-without-key"],
+        "{edited:?}"
+    );
 }
 
 /// FINDING (`spec/landed/edits/WP-139.md`, "Findings" 4): a dependent
@@ -3906,11 +3920,13 @@ fn wp294_new_name_beside_the_token_differs() {
 /// Another name written at the token's place (`T::q` for `T::k`, one
 /// byte each, so the token stays where it is). `a.cpp` instantiates
 /// `call<S>`, so its row binds `S::q`, which no rule renames; `b.cpp`
-/// instantiates nothing, so its entry has no row and the row check passes
-/// vacuously there: only the spelling check (the node's name is not the
-/// token's `now`) leaves `b.cpp`'s pattern different. Mutant "a node at
-/// the token's place is respelled whatever its name" (the spelling check
-/// at its call site in `init_respell`): `b.cpp` compares equal.
+/// instantiates nothing, so its entry has no row: only the spelling check
+/// (the node's name is not the token's `now`) leaves `b.cpp`'s pattern
+/// different. With the right post-image `b.cpp`'s entry is covered by
+/// `a.cpp`'s rows (the same copy, WP-154 §6.7): verified. Mutants "a node
+/// at the token's place is respelled whatever its name" (the spelling
+/// check at its call site in `init_respell`): `b.cpp` compares equal; "an
+/// entry with no row is not respelled": the right run differs.
 #[test]
 fn wp294_another_name_at_the_token_differs() {
     let header = "namespace n {\nstruct S { static int f(int) { return 1; } static int q(int) { return 5; } };\ntemplate <class T> int call(T) { return T::f(1); }\n}\n";
@@ -3922,7 +3938,7 @@ fn wp294_another_name_at_the_token_differs() {
     let target = ["n", "S", "f"];
     let mains = ["a.cpp", "b.cpp"];
     let r = end_to_end("wp294-spelling", &files, &mains, &target, "k", &right);
-    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert!(verified(&r), "{r:?}");
     let wrong = |post: &mut Image| edit_back(post, "t.h", "T::k(1)", "T::q(1)");
     let r = end_to_end("wp294-spelling-wrong", &files, &mains, &target, "k", &wrong);
     assert!(r.refusals.is_empty(), "{r:?}");
@@ -4107,6 +4123,50 @@ fn wp294_names_no_observer_instantiates_are_residue() {
     }
 }
 
+/// Cover across the places a pattern is written (WP-294): `a.cpp`
+/// instantiates, `b.cpp` reads the same copy and instantiates nothing, so
+/// `b.cpp`'s entry is covered by `a.cpp`'s rows: verified. Each shape's
+/// holder is finished at another place of the walk, which records the
+/// unit as the home of the name written in it; a place that records none
+/// leaves the entry without a home, and it is residue instead.
+#[test]
+fn wp294_cover_reaches_each_place_a_pattern_is_written() {
+    const HEAD: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n";
+    for (shape, body, call) in [
+        (
+            "generic-lambda",
+            "template <class T> int call(T t) { auto l = [](auto x) { return f(x); }; return l(t); }\n",
+            "n::call(n::A())",
+        ),
+        (
+            "class-member",
+            "template <class T> struct H { int g(T t) { return f(t); } };\n",
+            "n::H<n::A>().g(n::A())",
+        ),
+        (
+            "member-template",
+            "template <class T> struct H { template <class U> int g(U u) { return f(u); } };\n",
+            "n::H<int>().g(n::A())",
+        ),
+        (
+            "nested-class",
+            "template <class T> struct H { struct I { int g(T t) { return f(t); } }; };\n",
+            "typename n::H<n::A>::I().g(n::A())",
+        ),
+    ] {
+        let t = format!("{HEAD}{body}}}\n");
+        let a = format!("#include \"t.h\"\nint w() {{ return {call}; }}\n");
+        let files: [(&str, &[u8]); 3] = [
+            ("t.h", t.as_bytes()),
+            ("a.cpp", a.as_bytes()),
+            ("b.cpp", b"#include \"t.h\"\nint v() { return 0; }\n"),
+        ];
+        let n = format!("wp294-cover-{shape}");
+        let r = end_to_end(&n, &files, &["a.cpp", "b.cpp"], &["n", "f"], "k", &right);
+        assert!(verified(&r), "{n}: {r:?}");
+    }
+}
+
 // A row that binds an entity whose key a rule gives but which is not
 // mapped (WP-294 F1): `::f` is declared and defined only in `dep.h`,
 // which the post-image's walk reads as read-only, so no rule applies to
@@ -4155,7 +4215,9 @@ fn wp294_dependent_call_in_class_template_constructors_verifies() {
         let r = end_to_end(&n, &files, &mains, &["llvm", "PowerOf2Ceil"], "powerOf2CeilX", &right);
         assert!(r.refusals.is_empty() && r.exempt == 0, "{n}: {r:?}");
         assert_eq!(r.edits.len(), 4, "{n}: {r:?}");
-        assert!(r.differences.is_empty(), "{n}: {r:?}");
+        // Each constructor is instantiated in one observer; the other two
+        // read the same copy with no row and are covered (WP-154 §6.7).
+        assert!(verified(&r), "{n}: {r:?}");
     }
 }
 

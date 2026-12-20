@@ -2925,7 +2925,10 @@ fn wp294_another_observer_covers_an_observer_without_rows() {
     assert!(out.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"), "{out:?}");
     assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
     assert!(out.has_line("residue: dependent 0, not_compiled 0,"), "{out:?}");
-    assert!(out.has_line("dependent tokens: compared mapped 1, not instantiated 0 ("), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "dependent tokens: compared mapped 1, not instantiated 0"),
+        "{out:?}"
+    );
     assert!(!out.has_line("token not instantiated:"), "{out:?}");
     assert_eq!(out.code(), Some(0), "{out:?}");
 }
@@ -3099,7 +3102,10 @@ template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
     t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
     let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
     assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
-    assert!(out.has_line("dependent tokens: compared mapped 1, not instantiated 0 ("), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "dependent tokens: compared mapped 1, not instantiated 0"),
+        "{out:?}"
+    );
     assert_eq!(out.code(), Some(0), "{out:?}");
 }
 
