@@ -446,3 +446,74 @@ void use() {
          beside_initializer each get generic fragment clean_with_local local_member k4_clean uses_builtin
          ordinary_binding");
 }
+
+/// The nested pack is unnamed. No use in the argument list produces a
+/// pack reference, and the primary template declares no pack.
+#[test]
+fn wp291_pack_declared_only_in_partial_head() {
+    let source = r"
+template<class U> struct Outer {
+    template<class A> struct Inner {};
+    template<template<class...> class X> struct Inner<X<int>> {};
+};
+Outer<int> object;
+";
+    let snippet =
+        Snippet { files: &[("main.cpp", source)], main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let ast = p.ast;
+        let packs = PackHolders::of(ast);
+        assert!(!packs.unplaced);
+        let outer = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::CXXRecord
+                    && n.misc().is_definition()
+                    && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "Outer")
+                    && pattern_origin(ast, d) != d
+            })
+            .expect("instantiated Outer");
+        assert!(!packs.pack_free(ast, outer));
+    })
+    .expect("parse");
+}
+
+/// A synthetic missing edge, distinct from a missing written-row holder.
+/// The declaration itself is a pack, but its walk stops below the unit.
+#[test]
+fn wp291_pack_walk_ending_below_unit_is_unplaced() {
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::decl::{DeclFlags, DeclMisc, NewDecl, ParamData, Payload};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::TypeContext;
+    use slip_kiln::kiln::source::Loc;
+    use slip_kiln::kiln::source::symbol::Interner;
+    use std::sync::Arc;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    assert!(!PackHolders::of(&ast).unplaced);
+    let ty = ast.types.pack_expansion(QualType::INT, None);
+    let orphan = ast.decls.push(
+        NewDecl {
+            kind: DeclKind::ParmVar,
+            flags: DeclFlags::default(),
+            misc: DeclMisc::default(),
+            name: DeclName::EMPTY,
+            ctx: None,
+            loc: Loc::INVALID,
+            ty: Some(ty),
+        },
+        Payload::Param(ParamData {
+            default_arg: None,
+            original_ty: None,
+            index: 0,
+            flags: ParamData::PACK,
+        }),
+    );
+    let packs = PackHolders::of(&ast);
+    assert!(packs.holders.contains(&orphan));
+    assert!(packs.unplaced);
+}
