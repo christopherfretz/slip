@@ -310,3 +310,83 @@ int use(){return Y_H;}
     assert!(patch.contains("+namespace acme { int spare"), "{patch}");
     carried_by_b(&summary, "/dep/d.h", &[1]);
 }
+
+#[test]
+fn wp477_preexisting_skipped_dependency_does_not_withhold_spare() {
+    let dep = "#ifdef Y_H
+#define DEP_SKIP_Y 1
+#endif
+#ifndef DEP_SKIP_Y
+#include \"missing.h\"
+namespace depns { int off(); }
+#endif
+namespace depns { void consume(int); }
+";
+    let (patch, summary) = run("skip-dep", "", SKIP, dep, None);
+    published_with_unverified(&patch, &summary, 1, 0, 1);
+    assert!(rows(&summary, "refutations").is_empty());
+    carried_by_b(&summary, "/dep/d.h", &[4]);
+}
+
+#[test]
+fn wp477_judge_path_never_publishes_a_merge() {
+    let root = test_root("wp477-judge");
+    let summary = wp438_judge::run_with_options(
+        &root,
+        "4",
+        &format!("{}{HOOK}", wp438_judge::SOURCE),
+        "",
+        &[("dep/d.h", DEP), ("b.cpp", "#include \"dep/d.h\"\nint user(){return 0;}\n")],
+        &[],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let first = &rounds_of(&summary)[0];
+    assert!(!rows(first, "judge_passes").is_empty(), "{first:?}");
+    assert!(patch.contains("acme::pick"), "{patch}");
+    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
+    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
+    assert_eq!(issue.get("pin"), issue.get("made_key"));
+    assert_eq!(get_u64(issue, "round"), Some(1));
+}
+
+#[test]
+fn wp477_merge_holds_the_owned_declaration_and_definition() {
+    let a = format!("#include \"hook.h\"\n{HOOK}int local(){{return legacy::hook(2);}}\n");
+    let b = format!("{INCLUDE}int read(){{return acme::hook(1);}}\n");
+    let (patch, summary) =
+        run("header", &a, &b, DEP, Some("namespace legacy { int hook(int); }\n"));
+    published(&patch, &summary, 1, 1);
+    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
+    assert!(!patch.contains("acme::hook"), "{patch}");
+    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
+    assert_eq!(issue.get("pin"), issue.get("made_key"));
+}
+
+#[test]
+fn wp477_every_conflict_is_repaired_beyond_the_display_limit() {
+    use std::fmt::Write as _;
+    // The standalone verifier displays at most 64 findings by default.
+    let n = 65;
+    let mut a = String::new();
+    let mut dep = String::new();
+    for i in 0..n {
+        writeln!(a, "namespace legacy {{ int hook{i}(int x){{return x;}} }}").unwrap();
+        writeln!(dep, "namespace acme {{ int hook{i}(int); }}").unwrap();
+    }
+    let (patch, summary) = run("many", &a, INCLUDE, &dep, None);
+    published(&patch, &summary, 1, n);
+    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
+    let issues = rows(&summary, "refutations");
+    assert_eq!(issues.len(), n);
+    let mut pins = std::collections::BTreeSet::new();
+    for issue in issues {
+        assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
+        assert_eq!(get_u64(issue, "round"), Some(1));
+        assert_eq!(issue.get("pin"), issue.get("made_key"));
+        assert!(pins.insert(get_str(issue, "pin").unwrap()));
+    }
+    assert_eq!(get_u64(&summary, "pins_added"), Some(n as u64));
+}
