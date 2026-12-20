@@ -503,9 +503,27 @@ pub(super) struct Repairs {
     /// planner's own freeze. The unforced plan the run compares itself with
     /// leaves them out. Empty unless the gate's rule is broken.
     pub frozen_forced_left: BTreeSet<Digest>,
+    /// WP-277 E1: the sites at rung 0 (their original bytes) a rejected
+    /// reader refuted, each with the evidence and the subjects it pinned.
+    pub rung0: BTreeMap<SiteKey, Rung0Refutation>,
 }
 
-/// WP-277: why a rejected reader is unattributed: its post-image did not
+/// WP-277 E1 (d): a site at rung 0 a rejected reader refuted: its class,
+/// the evidence (what blamed it, and the reader's verify message), its
+/// subjects, and those the refutation pinned (none when all were pinned
+/// or staying already).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Rung0Refutation {
+    pub class: String,
+    pub by: Blame,
+    pub message: String,
+    pub subjects: Vec<Digest>,
+    pub pinned: Vec<Digest>,
+}
+
+/// WP-277 E1: the most bytes of a reader's verify message a refutation's
+/// evidence keeps.
+const EVIDENCE_MESSAGE: usize = 240;: its post-image did not
 /// parse and its error 0 has no place in the image.
 pub(super) const UNPLACED: &str = "first_error_unplaced";
 
@@ -728,7 +746,8 @@ pub(super) fn repairs(
                     (true, false) => "first_error",
                     (false, _) => "finding",
                 };
-                let (under, taken) = blamed_pins(set, &blame, given, settled, &mut out);
+                let (under, taken) =
+                    blamed_pins(set, &blame, given, settled, &rejection.message, &mut out);
                 if taken || !under.is_empty() {
                     out.pins.extend(under);
                     out.readers.insert(*observer, record);
@@ -858,6 +877,7 @@ fn blamed_pins(
     blame: &blame::ReaderBlame,
     given: Forcing<'_>,
     (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
+    message: &str,
     out: &mut Repairs,
 ) -> (BTreeSet<Digest>, bool) {
     let open = |key: &&Digest| !adopted.contains(*key) && stay_set.get(key).is_none();
@@ -878,10 +898,29 @@ fn blamed_pins(
         if site.by.is_some() && given.e1 {
             // E1: a written site steps to rung 0 and pins nothing; a site
             // at rung 0 already pins its subjects.
-            if site.candidate && e1_back(given, out, key) {
+            if site.candidate && e1_back(given, out, key.clone()) {
                 stepped = true;
             } else {
-                pin(&site.subjects, &|| format!("{E1_RUNG0}:{}", site.class), out);
+                let pinned: Vec<Digest> = site.subjects.iter().filter(open).copied().collect();
+                pin(&pinned, &|| format!("{E1_RUNG0}:{}", site.class), out);
+                if let Some(by) = &site.by {
+                    let mut message = message.to_owned();
+                    if message.len() > EVIDENCE_MESSAGE {
+                        let mut end = EVIDENCE_MESSAGE;
+                        while !message.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        message.truncate(end);
+                    }
+                    let refutation = Rung0Refutation {
+                        class: site.class.clone(),
+                        by: by.clone(),
+                        message,
+                        subjects: site.subjects.clone(),
+                        pinned,
+                    };
+                    out.rung0.entry(key).or_insert(refutation);
+                }
             }
         } else if site.by.is_some() {
             if step(given, out, key.clone(), site.candidate) {

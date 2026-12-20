@@ -29,6 +29,14 @@ fn e1_u64(summary: &Value, map: &str, key: &str) -> Option<u64> {
     get_u64(get_field(e1(summary), map)?, key)
 }
 
+/// The run's sites of `class` that ended at their original bytes:
+/// `[accepted, refuted_pinned, refuted_unpinned, unjudged]`.
+fn ended(summary: &Value, class: &str) -> [u64; 4] {
+    let row = get_field(e1(summary), "original_bytes").and_then(|m| get_field(m, class));
+    let slot = |name| row.and_then(|r| get_u64(r, name)).unwrap_or(0);
+    [slot("accepted"), slot("refuted_pinned"), slot("refuted_unpinned"), slot("unjudged")]
+}
+
 /// Off by default: the same shapes report no `forced` object (the
 /// switch-off tests of `wp277_forced` hold the rest).
 #[test]
@@ -77,7 +85,9 @@ fn wp277_e1_a_lookup_hold_does_not_make_its_entity_stay() {
 /// (c) The admission the image lookup refuses (`wp259`: without the switch
 /// its refusal pins `Base`) is declined: under E1 its site keeps its bytes
 /// (rung 0), counted by its decline class, and pins nothing. `Base` moves
-/// in the one plan's image and `Base b;` is left as written.
+/// in the one plan's image and `Base b;` is left as written. With no judge
+/// round's repair, the judge's refutation of it is reported and not taken:
+/// it ends at its original bytes, refuted and unpinned.
 #[test]
 fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
     let root = test_root("wp277-e1-declined");
@@ -85,7 +95,7 @@ fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
     let summary =
         run_with_env(&root, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], E1_PLAN);
     assert_eq!(get_str(&summary, "stop_reason"), Some("forced_unverified"), "{summary:?}");
-    assert_eq!(e1_u64(&summary, "rung0_sites", wp259::CLASS), Some(1), "{:?}", e1(&summary));
+    assert_eq!(ended(&summary, wp259::CLASS), [0, 0, 1, 0], "{:?}", e1(&summary));
     assert_eq!(pinned(&summary, wp259::CLASS), None, "{summary:?}");
     let pins = get_field(e1(&summary), "rung0_pins").unwrap();
     assert_eq!(pins, &Value::Object(Vec::new()), "{pins:?}");
@@ -96,8 +106,10 @@ fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
 
 /// (d) The same site, judged: the kept `Base b;` does not resolve once
 /// `Base` moves, verify refutes its reader there, and the refutation at
-/// rung 0 pins the site's subject (`rung0:<class>`): `Base` stays and the
-/// image verifies.
+/// rung 0 pins the site's subject (`rung0:<class>`) with its evidence (the
+/// reader's error position in the site, its message): `Base` stays and the
+/// image verifies. The site ended at its original bytes refuted and
+/// pinned.
 #[test]
 fn wp277_e1_a_site_refuted_at_rung_0_pins_its_subject() {
     let root = test_root("wp277-e1-refuted");
@@ -110,6 +122,24 @@ fn wp277_e1_a_site_refuted_at_rung_0_pins_its_subject() {
     let refuted = get_field(forced(&summary), "refutation_pins").unwrap();
     assert_eq!(get_u64(refuted, &class), Some(1), "{refuted:?}");
     assert!(get_u64(e1(&summary), "judge_rounds_used").is_some_and(|n| (1..=3).contains(&n)));
+    assert_eq!(ended(&summary, wp259::CLASS), [0, 1, 0, 0], "{:?}", e1(&summary));
+    let evidence: Vec<&Value> = rounds_of(&summary)
+        .iter()
+        .filter_map(|r| get_field(get_field(r, "forced")?, "e1"))
+        .filter_map(|e| get_field(e, "rung0_refutations")?.as_array())
+        .flatten()
+        .collect();
+    assert_eq!(evidence.len(), 1, "{summary:?}");
+    let row = evidence[0];
+    assert_eq!(get_str(row, "class"), Some(wp259::CLASS), "{row:?}");
+    assert_eq!(get_field(row, "applied"), Some(&Value::Bool(true)), "{row:?}");
+    let by = get_field(row, "by").unwrap();
+    assert_eq!(get_str(by, "by"), Some("error_position"), "{row:?}");
+    assert!(get_str(by, "path").is_some_and(|p| p.ends_with("m.cpp")), "{row:?}");
+    assert!(get_str(row, "path").is_some_and(|p| p.ends_with("m.cpp")), "{row:?}");
+    assert!(!get_str(row, "message").unwrap_or_default().is_empty(), "{row:?}");
+    let pinned_now = get_field(row, "pinned").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    assert_eq!(pinned_now, 1, "{row:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("acme { struct Base"), "{patch}");
 }
@@ -131,6 +161,7 @@ fn wp277_e1_a_refuted_written_site_steps_to_rung_0_then_pins() {
     assert_eq!(get_u64(e1(summary), "judge_round_cap"), Some(3));
     assert!(get_u64(e1(summary), "refuted_to_rung0").is_some_and(|n| n >= 1), "{summary:?}");
     assert_eq!(e1_u64(summary, "rung0_pins", "contested"), Some(1), "{:?}", e1(summary));
+    assert_eq!(ended(summary, "contested"), [0, 1, 0, 0], "{:?}", e1(summary));
     assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
     run.assert_final_verified(tag);
 }

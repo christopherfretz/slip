@@ -1041,8 +1041,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let step = files(file).map_or(Rung::Refuse, |f| {
                                 slip_model::force::rung(&f.path, u64::from(lo), u64::from(hi))
                             });
+                            let e1 = slip_model::force::e1();
                             if let Err(why) = &planned
                                 && step < Rung::Refuse
+                                && !e1
                             {
                                 let why = *why;
                                 let class = why_text(why);
@@ -1050,9 +1052,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     && why == Why::Other(Reason::DeclaratorPlacementUnknown)
                                 {
                                     forced = Some((class, true));
-                                } else if !slip_model::force::e1()
-                                    && let Some(r) =
-                                        spell::forced_spelling(&ask, keys, rung, view_side, view)
+                                } else if let Some(r) =
+                                    spell::forced_spelling(&ask, keys, rung, view_side, view)
                                 {
                                     if step == Rung::Keep {
                                         forced = Some((class, true));
@@ -1071,7 +1072,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 ));
                             } else if let Err(why) = &planned
                                 && step < Rung::Refuse
-                                && slip_model::force::e1()
+                                && e1
                             {
                                 // E1: the decline's class, for the census of
                                 // the site reduce keeps at rung 0.

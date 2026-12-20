@@ -261,9 +261,10 @@ struct E1Round {
     /// The written declarations `[moved, stayed, split]`
     /// (`m4.fold.written_decls_*`).
     decls: [u64; 3],
-    /// The sites the census set keeps at rung 0 (a forced site with no edit
-    /// at its place), by class: the leaning sites.
-    rung0_by_class: BTreeMap<String, u64>,
+    /// The sites the census set keeps at rung 0 (their original bytes: a
+    /// forced site with no edit at its place), each with its class: the
+    /// leaning sites.
+    rung0_sites: BTreeMap<publication::SiteKey, String>,
     /// The pins unit refusals took (the unit repair), by class.
     unit_pins: BTreeMap<String, u64>,
     /// The judge's verdict this round: its rejected readers' findings by
@@ -289,9 +290,9 @@ fn e1_findings(verdict: &publication::Verdict) -> BTreeMap<String, u64> {
 }
 
 /// WP-277 E1: the sites of `set` kept at rung 0 (a forced site with no edit
-/// at its place), by class: its planner decline's
+/// at its place), each with its class: its planner decline's
 /// (`slip_model::force::DECLINE`) where it has one, else its forced class.
-fn rung0_by_class(set: &EditSet) -> BTreeMap<String, u64> {
+fn rung0_sites(set: &EditSet) -> BTreeMap<publication::SiteKey, String> {
     let mut written: BTreeSet<(u64, u64, u64)> =
         set.edits.iter().map(|e| (e.file, e.lo, e.hi)).collect();
     for e in &set.insertions.edits {
@@ -310,17 +311,99 @@ fn rung0_by_class(set: &EditSet) -> BTreeMap<String, u64> {
             sites.entry(place).or_insert(class);
         }
     }
-    // A declined name is counted by its decline's class (with its code).
-    for (place, class) in &mut sites {
-        if let Some(decline) = declines.get(place) {
-            *class = decline;
+    let path = |file: u64| usize::try_from(file).ok().and_then(|f| set.files.get(f));
+    sites
+        .into_iter()
+        .filter_map(|((file, lo, hi), class)| {
+            // A declined name is counted by its decline's class (with its code).
+            let class = declines.get(&(file, lo, hi)).copied().unwrap_or(class);
+            Some(((path(file)?.path.clone(), lo, hi), class.to_owned()))
+        })
+        .collect()
+}
+
+/// WP-277 E1: what became of a round's sites at their original bytes, by
+/// class: `[sites, accepted, refuted_pinned, refuted_unpinned, unjudged]`.
+/// Accepted: the round's image was judged and no rejected reader refuted
+/// the site. Refuted and pinned: a rejected reader refuted it and the gate
+/// pinned its subjects (the next round plans with them). Refuted, unpinned:
+/// refuted with nothing left to pin, or past the judge-round cap.
+/// Unjudged: no judge read the round's image.
+type E1Split = [u64; 5];
+
+/// The names of an [`E1Split`]'s slots.
+const E1_SPLIT: [&str; 5] = ["sites", "accepted", "refuted_pinned", "refuted_unpinned", "unjudged"];
+
+fn e1_split(forced: &Forced) -> BTreeMap<String, E1Split> {
+    let mut out: BTreeMap<String, E1Split> = BTreeMap::new();
+    let Some(e1) = &forced.e1 else { return out };
+    let refuted = &forced.repairs.rung0;
+    for (key, class) in &e1.rung0_sites {
+        let slot = out.entry(class.clone()).or_default();
+        slot[0] += 1;
+        slot[match refuted.get(key) {
+            Some((r, true)) if !r.pinned.is_empty() => 2,
+            Some(_) => 3,
+            None if e1.judge_round.is_some() => 1,
+            None => 4,
+        }] += 1;
+    }
+    // A refuted site the census did not hold at rung 0 still counts.
+    for (key, (r, applied)) in refuted {
+        if !e1.rung0_sites.contains_key(key) {
+            let slot = out.entry(r.class.clone()).or_default();
+            slot[0] += 1;
+            slot[if *applied && !r.pinned.is_empty() { 2 } else { 3 }] += 1;
         }
     }
-    let mut out = BTreeMap::new();
-    for class in sites.into_values() {
-        *out.entry(class.to_owned()).or_insert(0) += 1;
-    }
     out
+}
+
+fn e1_split_json(split: &BTreeMap<String, E1Split>) -> Value {
+    Value::Object(
+        split
+            .iter()
+            .map(|(class, slots)| {
+                let fields = E1_SPLIT.iter().zip(slots).map(|(n, v)| (*n, json_u64(*v))).collect();
+                (class.clone(), json_obj(fields))
+            })
+            .collect(),
+    )
+}
+
+/// WP-277 E1: the most refutations of sites at rung 0 a round lists.
+const E1_EVIDENCE_LISTED: usize = 200;
+
+/// WP-277 E1 (d): a round's refutations of sites at rung 0, with their
+/// evidence: the site, its class, what blamed it (the reader, the error
+/// position or finding) and the reader's verify message, its subjects,
+/// those it pinned, and whether the gate's repair was taken (not past the
+/// judge-round cap).
+fn e1_evidence_json(forced: &Forced) -> Value {
+    let rows = forced
+        .repairs
+        .rung0
+        .iter()
+        .take(E1_EVIDENCE_LISTED)
+        .map(|((path, lo, hi), (r, applied))| {
+            let hex = |keys: &[Digest]| {
+                Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())
+            };
+            let (_, by) = outcome_json(&blame::SiteOutcome::Refuted(r.by.clone()));
+            json_obj(vec![
+                ("class", Value::Str(r.class.clone())),
+                ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                ("lo", json_u64(*lo)),
+                ("hi", json_u64(*hi)),
+                ("by", by),
+                ("message", Value::Str(r.message.clone())),
+                ("subjects", hex(&r.subjects)),
+                ("pinned", hex(&r.pinned)),
+                ("applied", Value::Bool(*applied)),
+            ])
+        })
+        .collect();
+    Value::Array(rows)
 }
 
 /// WP-277 E1: `part` of `whole`, in percent to two places; null for none.
@@ -362,9 +445,11 @@ fn e1_round_json(forced: &Forced) -> Value {
     json_obj(vec![
         ("judge_round", e1.judge_round.map_or(Value::Null, json_u64)),
         ("moved_pct", e1_moved_json(e1)),
-        ("rung0_sites", map_to_json(&e1.rung0_by_class)),
-        ("rung0_sites_total", json_u64(e1.rung0_by_class.values().sum())),
+        ("original_bytes", e1_split_json(&e1_split(forced))),
+        ("original_bytes_total", json_u64(e1.rung0_sites.len() as u64)),
         ("rung0_pins", map_to_json(&rung0_pins(&forced.repairs.pins_by_cause))),
+        ("rung0_refutations", e1_evidence_json(forced)),
+        ("rung0_refutations_total", json_u64(forced.repairs.rung0.len() as u64)),
         ("unit_refusal_pins", map_to_json(&e1.unit_pins)),
         ("refusals_to_rung0", json_u64(forced.stepped_back.len() as u64)),
         ("refuted_to_rung0", json_u64(e1.to_rung0)),
@@ -373,15 +458,22 @@ fn e1_round_json(forced: &Forced) -> Value {
 }
 
 /// WP-277 E1: the run's record: the judge rounds used, the last round's
-/// moved shares and rung-0 sites, and over every round the pins by class.
+/// moved shares, and by class the sites that ended at their original bytes
+/// accepted (the last round's), refuted and pinned (over every round), or
+/// refuted with no pin or unjudged (the last round's); the pins by class.
 fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
     let records: Vec<&Forced> =
         rounds.iter().filter_map(|rs| rs.forced.as_ref()).filter(|f| f.e1.is_some()).collect();
-    let Some(last) = records.last().and_then(|f| f.e1.as_ref()) else { return Value::Null };
+    let Some((last_forced, last)) =
+        records.last().and_then(|f| Some((*f, f.e1.as_ref()?)))
+    else {
+        return Value::Null;
+    };
     let mut pins = BTreeMap::new();
     let mut unit_pins = BTreeMap::new();
     let mut findings = BTreeMap::new();
     let mut back: BTreeMap<String, u64> = BTreeMap::new();
+    let mut ended: BTreeMap<String, [u64; 4]> = BTreeMap::new();
     let (mut judged, mut to_rung0) = (0, 0);
     for forced in &records {
         let e1 = forced.e1.as_ref().unwrap_or(last);
@@ -398,13 +490,36 @@ fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
         for (_, class) in &forced.stepped_back {
             *back.entry(class.clone()).or_insert(0) += 1;
         }
+        for (class, slots) in e1_split(forced) {
+            ended.entry(class).or_default()[1] += slots[2];
+        }
     }
+    for (class, slots) in e1_split(last_forced) {
+        let row = ended.entry(class).or_default();
+        row[0] = slots[1];
+        row[2] = slots[3];
+        row[3] = slots[4];
+    }
+    let ended = Value::Object(
+        ended
+            .into_iter()
+            .map(|(class, [accepted, pinned, unpinned, unjudged])| {
+                let row = json_obj(vec![
+                    ("accepted", json_u64(accepted)),
+                    ("refuted_pinned", json_u64(pinned)),
+                    ("refuted_unpinned", json_u64(unpinned)),
+                    ("unjudged", json_u64(unjudged)),
+                ]);
+                (class, row)
+            })
+            .collect(),
+    );
     json_obj(vec![
         ("judge_rounds_used", json_u64(judged)),
         ("judge_round_cap", json_u64(slip_model::force::e1_judge_rounds())),
         ("moved_pct", e1_moved_json(last)),
-        ("rung0_sites", map_to_json(&last.rung0_by_class)),
-        ("rung0_sites_total", json_u64(last.rung0_by_class.values().sum())),
+        ("original_bytes", ended),
+        ("original_bytes_last_round", json_u64(last.rung0_sites.len() as u64)),
         ("rung0_pins", map_to_json(&pins)),
         ("unit_refusal_pins", map_to_json(&unit_pins)),
         ("refusals_to_rung0", map_to_json(&back)),
@@ -525,6 +640,10 @@ struct ForcedRepairs {
     /// The readers frozen while a forced site of their files was still
     /// above its own refusal (`publication::Repairs::frozen_forced_left`).
     frozen_forced_left: u64,
+    /// E1: the sites at rung 0 a rejected reader refuted, each with its
+    /// evidence and whether the gate's repair was taken
+    /// (`publication::Repairs::rung0`).
+    rung0: BTreeMap<publication::SiteKey, (publication::Rung0Refutation, bool)>,
 }
 
 /// A forced site's outcome for the summary.
@@ -589,7 +708,7 @@ impl Forced {
     /// (the census set) and its gate's steps to rung 0.
     fn with_e1(mut self, e1: Option<E1Round>, set: &EditSet) -> Self {
         self.e1 = e1.map(|mut e1| {
-            e1.rung0_by_class = rung0_by_class(set);
+            e1.rung0_sites = rung0_sites(set);
             e1.to_rung0 = self
                 .repairs
                 .steps
@@ -2347,6 +2466,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             for (i, outcome) in &repairs.fold_sites {
                 blame::note(&mut forced_repairs.fold_sites, *i, outcome.clone());
+            }
+            let applied = !(repairs.is_empty() || repin_spent);
+            for (site, refutation) in &repairs.rung0 {
+                forced_repairs.rung0.insert(site.clone(), (refutation.clone(), applied));
             }
             if repairs.is_empty() || repin_spent {
                 if stops && slip_model::force::propose() {
