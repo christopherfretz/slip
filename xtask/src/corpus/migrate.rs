@@ -1549,7 +1549,9 @@ fn execute_run(
             if sound_plan
                 && outcome == UnitOutcome::Refused
                 && u.edited
-                && std::env::var_os("SLIP_FORCE_PROPOSE").is_some_and(|v| !v.is_empty() && v != "0")
+                && ["SLIP_FORCE_PROPOSE", "SLIP_E1"]
+                    .iter()
+                    .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0"))
             {
                 outcome = UnitOutcome::ClangRejected;
                 cause = Some(clang_detail(detail));

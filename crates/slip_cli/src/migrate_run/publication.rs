@@ -578,7 +578,16 @@ pub(super) struct Forcing<'a> {
     /// (5): the sites a stop for want of a pin stepped back, each with its
     /// refusal's subject (the unit whose move needed the site's edit).
     pub back: &'a BTreeMap<SiteKey, Digest>,
+    /// WP-277 E1 (`slip_model::force::e1`): a refuted written site steps to
+    /// rung 0 ([`Rung::Back`]) and pins nothing; a refuted site at rung 0
+    /// (its bytes kept) pins its subjects ([`E1_RUNG0`]). No site is ever
+    /// planned at its own refusal ([`Rung::Refuse`]).
+    pub e1: bool,
 }
+
+/// WP-277 E1: the cause prefix of a pin a refutation of a site at rung 0
+/// took (`rung0:<class>`).
+pub(super) const E1_RUNG0: &str = "rung0";
 
 static NO_FILES: BTreeSet<Vec<u8>> = BTreeSet::new();
 
@@ -589,7 +598,14 @@ impl Forcing<'static> {
         static NO_LADDER: SiteLadder = BTreeMap::new();
         static NO_INPUTS: BTreeMap<Digest, &BTreeSet<Vec<u8>>> = BTreeMap::new();
         static NO_BACK: BTreeMap<SiteKey, Digest> = BTreeMap::new();
-        Forcing { on: false, fold: &[], ladder: &NO_LADDER, inputs: &NO_INPUTS, back: &NO_BACK }
+        Forcing {
+            on: false,
+            fold: &[],
+            ladder: &NO_LADDER,
+            inputs: &NO_INPUTS,
+            back: &NO_BACK,
+            e1: false,
+        }
     }
 }
 
@@ -684,7 +700,15 @@ pub(super) fn repairs(
             if !placed && rejection.findings.is_empty() && rejection.units.is_empty() {
                 record.unattributed = Some(UNPLACED);
             }
-            forced_left = blame.places.keys().any(|p| before(given, &site_key(set, p)).is_some());
+            forced_left = if given.e1 {
+                // E1: a written site not at rung 0 is what is left.
+                blame.places.iter().any(|(p, site)| {
+                    site.candidate
+                        && given.ladder.get(&site_key(set, p)).is_none_or(|r| *r < Rung::Back)
+                })
+            } else {
+                blame.places.keys().any(|p| before(given, &site_key(set, p)).is_some())
+            };
             // (a): what error 0 (or a finding) falls on takes the
             // refutation: a forced site steps down from its rung before this
             // gate (once, whichever readers blame it: a site another reader
@@ -698,7 +722,7 @@ pub(super) fn repairs(
                 let mut by = blame.places.values().filter_map(|p| p.by.as_ref());
                 let by_point = by.any(point)
                     || blame.checks.values().flatten().any(point)
-                    || blame.ordinary.iter().any(|(_, b)| point(b));
+                    || blame.ordinary.iter().any(|(_, b, _)| point(b));
                 record.blamed_from = match (by_point, rejection.by_spelling()) {
                     (true, true) => SPELLING,
                     (true, false) => "first_error",
@@ -851,7 +875,15 @@ fn blamed_pins(
     for (place, site) in &blame.places {
         let key = site_key(set, place);
         blame::note(&mut out.sites, key.clone(), outcome(&site.by));
-        if site.by.is_some() {
+        if site.by.is_some() && given.e1 {
+            // E1: a written site steps to rung 0 and pins nothing; a site
+            // at rung 0 already pins its subjects.
+            if site.candidate && e1_back(given, out, key) {
+                stepped = true;
+            } else {
+                pin(&site.subjects, &|| format!("{E1_RUNG0}:{}", site.class), out);
+            }
+        } else if site.by.is_some() {
             if step(given, out, key.clone(), site.candidate) {
                 stepped = true;
             } else {
@@ -867,7 +899,16 @@ fn blamed_pins(
             pin(&check.repair, &|| format!("forced:{}", check.class), out);
         }
     }
-    for (subjects, _) in &blame.ordinary {
+    for (subjects, by, place) in &blame.ordinary {
+        // E1: a refuted written edit steps to rung 0 and pins nothing.
+        if given.e1 {
+            let key = site_key(set, place);
+            blame::note(&mut out.sites, key.clone(), SiteOutcome::Refuted(by.clone()));
+            if e1_back(given, out, key) {
+                stepped = true;
+                continue;
+            }
+        }
         pin(subjects, &verify_point, out);
     }
     (under, stepped)
@@ -886,8 +927,17 @@ fn revert_pins(
     out: &mut Repairs,
 ) -> (BTreeSet<Digest>, u64) {
     let mut reverted = 0;
-    for place in blame.places.keys() {
+    for (place, site) in &blame.places {
         let key = site_key(set, place);
+        // E1: only a written site steps, to rung 0; a site at rung 0 is
+        // where it would step to.
+        if given.e1 {
+            if site.candidate && e1_back(given, out, key.clone()) {
+                blame::note(&mut out.sites, key, outcome.clone());
+                reverted += 1;
+            }
+            continue;
+        }
         if before(given, &key).is_some() {
             blame::note(&mut out.sites, key.clone(), outcome.clone());
             out.steps.insert(key, Rung::Refuse);
@@ -919,6 +969,16 @@ fn before(given: Forcing<'_>, key: &SiteKey) -> Option<Rung> {
     (rung < Rung::Refuse).then_some(rung)
 }
 
+/// WP-277 E1: steps the written site `key` to rung 0 ([`Rung::Back`]);
+/// false when it was there before this gate.
+fn e1_back(given: Forcing<'_>, out: &mut Repairs, key: SiteKey) -> bool {
+    if given.ladder.get(&key).is_some_and(|rung| *rung >= Rung::Back) {
+        return false;
+    }
+    out.steps.insert(key, Rung::Back);
+    true
+}
+
 /// Steps the site `key` down the ladder from its rung before this gate;
 /// false when it was at its own refusal already (step 3).
 fn step(given: Forcing<'_>, out: &mut Repairs, key: SiteKey, candidate: bool) -> bool {
@@ -936,14 +996,23 @@ fn site_key(set: &EditSet, place: &(u64, u64, u64)) -> SiteKey {
 }
 
 /// WP-277: the forced sites of `set` (its `forced <class>` reports), by
-/// `(file, lo, hi)`, with their class.
+/// `(file, lo, hi)`, with their class (E1: a declined name's by its
+/// decline, `slip_model::force::DECLINE`).
 fn forced_classes(set: &EditSet) -> BTreeMap<(u64, u64, u64), String> {
     let mut out = BTreeMap::new();
+    let mut declines = BTreeMap::new();
     for r in &set.reports {
-        if let (Some(class), Some(p)) =
-            (slip_model::force::class_of(&r.report.message), r.report.place)
-        {
+        let Some(p) = r.report.place else { continue };
+        if let Some(class) = slip_model::force::decline_of(&r.report.message) {
+            declines.entry((p.file, p.lo, p.hi)).or_insert(class);
+        } else if let Some(class) = slip_model::force::class_of(&r.report.message) {
             out.entry((p.file, p.lo, p.hi)).or_insert_with(|| class.to_owned());
+        }
+    }
+    // E1: a declined name's site is named by its decline's class.
+    for (place, class) in &mut out {
+        if let Some(decline) = declines.get(place) {
+            decline.clone_into(class);
         }
     }
     out
@@ -1126,7 +1195,14 @@ mod tests {
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (2, false),
-            Forcing { on: true, fold: &[], ladder, inputs: &inputs, back: &BTreeMap::new() },
+            Forcing {
+                on: true,
+                fold: &[],
+                ladder,
+                inputs: &inputs,
+                back: &BTreeMap::new(),
+                e1: false,
+            },
         )
     }
 

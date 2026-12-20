@@ -372,6 +372,12 @@ impl Builder {
                 all
             });
             let note = slip_model::force::note(class);
+            // WP-277 E1: a rung-0 site names its subjects, what a refutation
+            // of its kept bytes pins.
+            for key in &out.rung0_subjects {
+                let subject = slip_model::force::subject_note(key);
+                self.forced.push((Some((pid, s.lo, s.hi)), Severity::Note, subject, false, sample.clone()));
+            }
             self.forced.push((Some((pid, s.lo, s.hi)), Severity::Note, note, false, sample));
         }
         self.sites += 1;
@@ -476,6 +482,12 @@ impl Builder {
                 all
             });
             let note = slip_model::force::note(class);
+            // WP-277 E1: a rung-0 site names its subjects, what a refutation
+            // of its kept bytes pins.
+            for key in &out.rung0_subjects {
+                let subject = slip_model::force::subject_note(key);
+                self.forced.push((Some((pid, s.at, s.at)), Severity::Note, subject, false, sample.clone()));
+            }
             self.forced.push((Some((pid, s.at, s.at)), Severity::Note, note, false, sample));
         }
         self.sites += 1;

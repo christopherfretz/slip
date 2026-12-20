@@ -953,6 +953,40 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
 /// Whether the round refuses: some opening of some file records a block refusal (its
 /// `BlockDecision::refusals`, the fold's only refusals). Such a round applies nothing; the
 /// driver pins its refusals' keys and folds again (`spec/migrate.md` §4.4, WP-243).
+/// WP-277 E1: the written declarations of the openings (distinct member
+/// spans by file), `[moved, stayed, split]` by their owned units: moved when
+/// every one of its units is a mover, stayed when every one is a stayer,
+/// split when it has both. A span with no owned unit is not counted.
+fn written_decl_census(
+    blocks_by_file: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+    movers: &BTreeSet<Digest>,
+    stayers: &BTreeSet<Digest>,
+) -> [u64; 3] {
+    let mut spans: BTreeMap<(&[u8], u64, u64), (bool, bool)> = BTreeMap::new();
+    for (file, blocks) in blocks_by_file {
+        for acc in blocks.values() {
+            for m in &acc.members {
+                let (moves, stays) = (movers.contains(&m.key), stayers.contains(&m.key));
+                if !moves && !stays {
+                    continue;
+                }
+                let slot = spans.entry((file.as_slice(), m.lo, m.hi)).or_default();
+                slot.0 |= moves;
+                slot.1 |= stays;
+            }
+        }
+    }
+    let mut out = [0u64; 3];
+    for (moves, stays) in spans.into_values() {
+        out[match (moves, stays) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => 2,
+        }] += 1;
+    }
+    out
+}
+
 fn round_refuses(files: &[PendingFile<'_>]) -> bool {
     files.iter().any(|pf| pf.openings.iter().any(|op| !op.refusal_map.is_empty()))
 }
@@ -2548,6 +2582,10 @@ fn fold_from_summary(
         }
     }
     let (movers, stayers) = (mover_units.len() as u64, stayer_units.len() as u64);
+    // WP-277 E1: the census by written declaration (a member's span in an
+    // opening, every reading's), under forced proposals: moved when all its
+    // owned units move, stayed when all stay, split otherwise.
+    let written_decls = forcing.then(|| written_decl_census(&blocks_by_file, &mover_units, &stayer_units));
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -3693,6 +3731,13 @@ fn fold_from_summary(
             Counter { name: "m4.fold.s8_units".to_owned(), value: s8_units },
         ]
         .into_iter()
+        .chain(written_decls.into_iter().flat_map(|[moved, stayed, split]| {
+            [
+                Counter { name: "m4.fold.written_decls_moved".to_owned(), value: moved },
+                Counter { name: "m4.fold.written_decls_stayed".to_owned(), value: stayed },
+                Counter { name: "m4.fold.written_decls_split".to_owned(), value: split },
+            ]
+        }))
         .chain((physical_friend_links > 0).then(|| Counter {
             name: "m4.fold.physical_friend_links".to_owned(),
             value: physical_friend_links,
@@ -4417,6 +4462,9 @@ pub struct S4Adl {
 }
 
 impl S4Adl {
+    /// Its [`FoldRule::name`].
+    pub const NAME: &'static str = "s4-adl";
+
     /// Creates an empty `S4Adl` fold rule.
     pub fn new() -> Self {
         Self::default()
@@ -4430,7 +4478,7 @@ impl S4Adl {
 
 impl FoldRule for S4Adl {
     fn name(&self) -> &'static str {
-        "s4-adl"
+        Self::NAME
     }
 
     fn fact_kinds(&self) -> &[u64] {

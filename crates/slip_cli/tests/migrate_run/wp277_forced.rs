@@ -17,11 +17,11 @@ const STEP1: &[(&str, &str)] = &[("SLIP_FORCE_PROPOSE", "1"), ("SLIP_FORCE_REPIN
 /// Step 2: refuted sites pinned and re-planned, up to the round budget.
 const STEP2: &[(&str, &str)] = &[("SLIP_FORCE_PROPOSE", "1")];
 
-fn forced(summary: &Value) -> &Value {
+pub(super) fn forced(summary: &Value) -> &Value {
     get_field(summary, "forced").unwrap_or_else(|| panic!("no `forced`: {summary:?}"))
 }
 
-fn pinned(summary: &Value, class: &str) -> Option<u64> {
+pub(super) fn pinned(summary: &Value, class: &str) -> Option<u64> {
     let census = get_field(summary, "stayer_census")?;
     get_u64(get_field(census, "pinned_by_class")?, class)
 }
@@ -267,7 +267,7 @@ fn wp277_forces_a_dvu_pair_until_verify_refutes_it() {
 
 /// One `migrate run` over `files` in a fresh root (every file owned, `a.cpp`
 /// the one command), with `policy` and `env`: its summary and patch.
-fn run_tu(
+pub(super) fn run_tu(
     tag: &str,
     files: &[(&str, &str)],
     policy: &str,
@@ -324,7 +324,7 @@ fn run_units_in(
 /// `IterOfRange`'s dependent call `adl_begin(...)` finds the moving
 /// `adl_begin` by ordinary lookup at definition time (a kind-35 row), and
 /// `other` moves with no tie to either.
-const ADL_HOLD: &str = "#pragma once\nnamespace legacy {\n\
+pub(super) const ADL_HOLD: &str = "#pragma once\nnamespace legacy {\n\
                         template <class T> T *adl_begin(T &t) { return &t; }\n\
                         inline int other() { return 3; }\n\
                         namespace detail {\ntemplate <class R> using IterOfRange = \
@@ -794,20 +794,20 @@ fn wp277_the_error_limit_switch_lifts_the_limit() {
 /// `readonly`; `units` the commands, in order), then the final verify of
 /// its image (a clean parse of the same commands, the run's overlay, round
 /// 1 over the run's units).
-struct HarnessRun {
-    summary: Value,
-    patch: String,
+pub(super) struct HarnessRun {
+    pub(super) summary: Value,
+    pub(super) patch: String,
     report: Value,
 }
 
 impl HarnessRun {
-    fn rounds(&self) -> &[Value] {
+    pub(super) fn rounds(&self) -> &[Value] {
         get_field(&self.summary, "rounds").and_then(Value::as_array).unwrap()
     }
 
     /// The final verify found nothing that fails the run: verified, and no
     /// failed spelling obligation.
-    fn assert_final_verified(&self, tag: &str) {
+    pub(super) fn assert_final_verified(&self, tag: &str) {
         wp343_verified(tag, &self.report, &self.patch);
         assert_eq!(get_field(&self.report, "run_wide_failure"), Some(&Value::Bool(false)));
         let spellings = get_field(&self.report, "spellings").unwrap();
@@ -816,7 +816,7 @@ impl HarnessRun {
     }
 }
 
-fn harness_run(
+pub(super) fn harness_run(
     tag: &str,
     files: &[(&str, &str)],
     readonly: &[&str],
@@ -1114,7 +1114,7 @@ const NESTED_OTHER: &str = "#pragma once\nnamespace legacy {\nstruct Other {\n  
 const NESTED_C: &str =
     "#include \"other.h\"\nint use_c() {\n  legacy::Other o;\n  return o.v;\n}\n";
 
-fn nested_files() -> [(&'static str, &'static str); 6] {
+pub(super) fn nested_files() -> [(&'static str, &'static str); 6] {
     [
         ("aref.h", NESTED_AREF),
         ("tiny.h", NESTED_TINY),
@@ -1126,7 +1126,7 @@ fn nested_files() -> [(&'static str, &'static str); 6] {
 }
 
 /// The inner `ArrayRef` of `return operator ArrayRef<EltTy>();`.
-fn nested_site() -> (&'static str, usize, usize) {
+pub(super) fn nested_site() -> (&'static str, usize, usize) {
     let call = "return operator ArrayRef<EltTy>();";
     let lo = NESTED_TINY.find(call).unwrap() + "return operator ".len();
     ("tiny.h", lo, lo + "ArrayRef".len())

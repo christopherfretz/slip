@@ -89,8 +89,12 @@ pub(super) struct PlaceBlame {
     pub candidate: bool,
     pub by: Option<Blame>,
     /// The subjects of the edits at the place (none for a site kept as
-    /// written): what the gate's ordinary repair pins at step 3.
+    /// written): what the gate's ordinary repair pins at step 3. E1: a site
+    /// kept at rung 0 has those its subject reports name
+    /// (`slip_model::force::SUBJECT`).
     pub subjects: Vec<Digest>,
+    /// Its forced class.
+    pub class: String,
 }
 
 /// One reader's forced sites: those of the files it read, each with what
@@ -104,8 +108,9 @@ pub(super) struct ReaderBlame {
     pub checks: BTreeMap<usize, Option<Blame>>,
     /// The ordinary planned edits (no forced site's) of the reader's files
     /// error 0 falls in, each with its subjects: the gate pins them as
-    /// without forcing.
-    pub ordinary: Vec<(Vec<Digest>, Blame)>,
+    /// without forcing. E1: with its place (an insertion's at its point),
+    /// which the gate steps to rung 0 instead.
+    pub ordinary: Vec<(Vec<Digest>, Blame, Place)>,
 }
 
 impl ReaderBlame {
@@ -187,7 +192,7 @@ type SiteRanges = (Vec<(u64, u64)>, BTreeSet<Digest>, bool);
 
 /// An ordinary planned edit: its file, its ranges (a pair's token and `;`)
 /// and its subjects.
-type OrdinaryEdit<'a> = (u64, Vec<(u64, u64)>, &'a [Digest]);
+type OrdinaryEdit<'a> = (u64, Vec<(u64, u64)>, &'a [Digest], Place);
 
 /// What blames the forced sites of `observer`'s files (`rejection`; also
 /// the files `inputs` names, the ones it read that the image left alone):
@@ -237,6 +242,15 @@ pub(super) fn reader(
             site.1.extend(e.subjects.iter().copied());
         }
     }
+    // E1: a site kept at rung 0 names its subjects in reports at its place.
+    for r in &set.reports {
+        if let (Some(key), Some(p)) =
+            (slip_model::force::subject_of(&r.report.message), r.report.place)
+            && let Some(site) = sites.get_mut(&(p.file, p.lo, p.hi))
+        {
+            site.1.insert(key);
+        }
+    }
     for (place, site) in &mut sites {
         // A site kept as written: its own range.
         if site.0.is_empty() {
@@ -249,12 +263,13 @@ pub(super) fn reader(
     let read_file = |file: u64| path_of(file).is_some_and(|p| read.contains(p));
     for e in &set.edits {
         if !classes.contains_key(&(e.file, e.lo, e.hi)) && read_file(e.file) {
-            ordinary.push((e.file, vec![(e.lo, e.hi)], &e.subjects));
+            ordinary.push((e.file, vec![(e.lo, e.hi)], &e.subjects, (e.file, e.lo, e.hi)));
         }
     }
     for e in &set.insertions.edits {
         if !classes.contains_key(&(e.file, e.token.lo, e.token.hi)) && read_file(e.file) {
-            ordinary.push((e.file, vec![(e.token.lo, e.token.hi), (e.at, e.at)], &e.subjects));
+            let ranges = vec![(e.token.lo, e.token.hi), (e.at, e.at)];
+            ordinary.push((e.file, ranges, &e.subjects, (e.file, e.at, e.at)));
         }
     }
     // The one point of error 0 that blames: the first of its spelling, its
@@ -265,7 +280,7 @@ pub(super) fn reader(
             path_of(file) == Some(path.as_slice()) && ranges.iter().any(|r| meets(*r, *range))
         };
         sites.iter().any(|(place, (ranges, _, _))| at(place.0, ranges))
-            || ordinary.iter().any(|(file, ranges, _)| at(*file, ranges))
+            || ordinary.iter().any(|(file, ranges, _, _)| at(*file, ranges))
             || fold.iter().any(|check| {
                 check.at.as_ref().is_some_and(|(p, at)| p == path && meets((*at, *at), *range))
             })
@@ -293,7 +308,8 @@ pub(super) fn reader(
             .find_map(|range| at_point(path, *range))
             .or_else(|| named(&mut subjects.iter()));
         let subjects = subjects.into_iter().collect();
-        out.places.insert(place, PlaceBlame { candidate, by, subjects });
+        let class = classes.get(&place).cloned().unwrap_or_default();
+        out.places.insert(place, PlaceBlame { candidate, by, subjects, class });
     }
     for (i, check) in fold.iter().enumerate() {
         let in_read = check.at.as_ref().filter(|(path, _)| read.contains(path.as_slice()));
@@ -304,10 +320,10 @@ pub(super) fn reader(
             out.checks.insert(i, blame);
         }
     }
-    for (file, ranges, subjects) in ordinary {
+    for (file, ranges, subjects, place) in ordinary {
         let path = path_of(file).unwrap_or_default();
         if let Some(by) = ranges.iter().find_map(|range| at_point(path, *range)) {
-            out.ordinary.push((subjects.to_vec(), by));
+            out.ordinary.push((subjects.to_vec(), by, place));
         }
     }
     out
@@ -552,7 +568,7 @@ mod tests {
         };
         let at = blame(36);
         let by = Blame::Error { observer: READER, path, offset: 36 };
-        assert_eq!(at.ordinary, [(vec![OTHER], by)]);
+        assert_eq!(at.ordinary, [(vec![OTHER], by, (0, 40, 50))]);
         assert!(at.blamed() && at.places.values().all(|p| p.by.is_none()));
         let at = blame(11);
         assert!(at.ordinary.is_empty());

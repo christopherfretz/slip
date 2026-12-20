@@ -1034,6 +1034,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // staying declarator whose placement is unproved is
                             // kept as written. On the undo ladder's first step
                             // the name is kept as written, pinning nothing.
+                            // E1: no candidate is written for a refused name;
+                            // its refusal reaches reduce, which keeps its
+                            // bytes (rung 0) with its subjects named.
                             let mut forced = None;
                             let step = files(file).map_or(Rung::Refuse, |f| {
                                 slip_model::force::rung(&f.path, u64::from(lo), u64::from(hi))
@@ -1047,8 +1050,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     && why == Why::Other(Reason::DeclaratorPlacementUnknown)
                                 {
                                     forced = Some((class, true));
-                                } else if let Some(r) =
-                                    spell::forced_spelling(&ask, keys, rung, view_side, view)
+                                } else if !slip_model::force::e1()
+                                    && let Some(r) =
+                                        spell::forced_spelling(&ask, keys, rung, view_side, view)
                                 {
                                     if step == Rung::Keep {
                                         forced = Some((class, true));
@@ -1065,6 +1069,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     u64::from(hi),
                                     slip_model::force::note(class),
                                 ));
+                            } else if let Err(why) = &planned
+                                && step < Rung::Refuse
+                                && slip_model::force::e1()
+                            {
+                                // E1: the decline's class, for the census of
+                                // the site reduce keeps at rung 0.
+                                let class = why_text(*why);
+                                let note = slip_model::force::decline_note(&class);
+                                notes.push((file, u64::from(lo), u64::from(hi), note));
                             }
                             match planned {
                                 _ if forced.as_ref().is_some_and(|(_, keep)| *keep) => Stance::Keep,

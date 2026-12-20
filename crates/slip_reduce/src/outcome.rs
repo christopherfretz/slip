@@ -51,6 +51,27 @@ pub(crate) struct SiteOut {
     /// WP-277: the class of the refusal the site was forced past
     /// (`slip_model::force`).
     pub forced: Option<String>,
+    /// WP-277 E1: the subjects of a site kept at rung 0 (forced and kept, or
+    /// stepped back), for the [`slip_model::force::SUBJECT`] reports a
+    /// refutation at rung 0 pins. Empty without E1.
+    pub rung0_subjects: Vec<Digest>,
+}
+
+/// WP-277 E1: the most subjects a rung-0 site reports.
+const RUNG0_SUBJECTS: usize = 8;
+
+/// WP-277 E1: the class a refusal takes rung 0 for, if it is one E1 keeps:
+/// a site refusal of a reference site (not a unit's, which keeps its pins:
+/// [`slip_model::force::unit_refusal`]) or a `mixed_set` rejection. A site
+/// the planner declined starts at rung 0, whatever its reason (design 3.3 c).
+fn e1_rung0(cause: Cause, reason: Reason) -> Option<String> {
+    match cause {
+        Cause::SiteRefused if !slip_model::force::unit_refusal(reason) => {
+            Some(reason.name().to_owned())
+        }
+        Cause::MixedSet => Some(cause.name().to_owned()),
+        _ => None,
+    }
 }
 
 /// WP-277 (`slip_model::force`): refusals a site with no candidate of its
@@ -245,6 +266,20 @@ pub(crate) fn site(
     // pinning nothing. (6): a contested site (some observers keep its bytes,
     // one writes them) is one whose candidate's image the judge decides.
     let mut forced = None;
+    let e1 = slip_model::force::e1();
+    // WP-277 E1: a reference site the planner declined (refused, or a
+    // `mixed_set`) takes rung 0 on any rung above its own refusal: its bytes
+    // as written, no candidate, no pin.
+    if forcing
+        && e1
+        && let Outcome::Rejected { cause, reason, .. } = &outcome
+        && let Some(class) = e1_rung0(*cause, *reason)
+    {
+        edits.clear();
+        keep.extend(refuse_class.iter().chain(&mixed_class));
+        outcome = Outcome::Kept;
+        forced = Some(class);
+    }
     if forcing && let Outcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
@@ -271,10 +306,26 @@ pub(crate) fn site(
     // WP-277 (5): a stepped-back site ([`Rung::Back`]) keeps its bytes
     // whatever its claims, and every observer that claimed it keeps them.
     if step == Rung::Back && matches!(outcome, Outcome::Live { .. } | Outcome::Rejected { .. }) {
+        // WP-277 E1: a stepped-back site is at rung 0, named by its refusal's
+        // class, or `refuted` for a written edit the judge refuted.
+        if e1 && forced.is_none() {
+            forced = Some(match &outcome {
+                Outcome::Rejected { cause: Cause::SiteRefused, reason, .. } => {
+                    reason.name().to_owned()
+                }
+                Outcome::Rejected { cause, .. } => cause.name().to_owned(),
+                _ => E1_REFUTED.to_owned(),
+            });
+        }
         edits.clear();
         keep.extend(replace_class.iter().chain(&refuse_class).chain(&mixed_class));
         outcome = Outcome::Kept;
     }
+    let rung0_subjects = if e1 && forced.is_some() && matches!(outcome, Outcome::Kept) {
+        subjects.iter().take(RUNG0_SUBJECTS).copied().collect()
+    } else {
+        Vec::new()
+    };
 
     let blocking = if let Outcome::Live { .. } = outcome {
         (!unresolved.is_empty()).then(|| count(&unresolved))
@@ -282,7 +333,7 @@ pub(crate) fn site(
         let both: BTreeSet<Digest> = keep.union(&unresolved).copied().collect();
         (!both.is_empty()).then(|| count(&both))
     };
-    SiteOut { outcome, blocking, least_subject, edits, forced }
+    SiteOut { outcome, blocking, least_subject, edits, forced, rung0_subjects }
 }
 
 /// What §5.4's table makes of an insertion site (WP-174).
@@ -315,7 +366,13 @@ pub(crate) struct InsertSiteOut {
     pub edits: Vec<(TokenRange, Vec<KPiece>, Vec<Digest>)>,
     /// WP-277: as [`SiteOut::forced`].
     pub forced: Option<String>,
+    /// WP-277 E1: as [`SiteOut::rung0_subjects`].
+    pub rung0_subjects: Vec<Digest>,
 }
+
+/// WP-277 E1: the class of a stepped-back site whose written edit the judge
+/// refuted (no refusal of its own).
+pub(crate) const E1_REFUTED: &str = "refuted";
 
 /// §5.2's treatment and §5.4's table for an insertion site `(file, at, side,
 /// rank)`. Identical precedence to [`site`]: `mixed_set`, `site_refused`,
@@ -445,6 +502,16 @@ pub(crate) fn insert_site(
 
     // WP-277: as in [`site`].
     let mut forced = None;
+    let e1 = slip_model::force::e1();
+    if forcing
+        && e1
+        && let InsertOutcome::Rejected { cause, reason, .. } = &outcome
+        && let Some(class) = e1_rung0(*cause, *reason)
+    {
+        edits.clear();
+        outcome = InsertOutcome::Kept;
+        forced = Some(class);
+    }
     if forcing && let InsertOutcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
@@ -471,11 +538,25 @@ pub(crate) fn insert_site(
     if step == Rung::Back
         && matches!(outcome, InsertOutcome::Live { .. } | InsertOutcome::Rejected { .. })
     {
+        if e1 && forced.is_none() {
+            forced = Some(match &outcome {
+                InsertOutcome::Rejected { cause: Cause::SiteRefused, reason, .. } => {
+                    reason.name().to_owned()
+                }
+                InsertOutcome::Rejected { cause, .. } => cause.name().to_owned(),
+                _ => E1_REFUTED.to_owned(),
+            });
+        }
         edits.clear();
         outcome = InsertOutcome::Kept;
     }
+    let rung0_subjects = if e1 && forced.is_some() && matches!(outcome, InsertOutcome::Kept) {
+        subjects.iter().take(RUNG0_SUBJECTS).copied().collect()
+    } else {
+        Vec::new()
+    };
 
-    InsertSiteOut { outcome, least_subject, edits, forced }
+    InsertSiteOut { outcome, least_subject, edits, forced, rung0_subjects }
 }
 
 #[cfg(test)]

@@ -30,6 +30,14 @@
 //! in each map worker from the file `--migrate-force-ladder` names
 //! ([`ladder_text`], [`parse_ladder`]). A run whose every forced site is at
 //! [`Rung::Refuse`] plans as without the switch.
+//!
+//! `SLIP_E1=1` (WP-277 E1, a probe switch, off by default; it implies
+//! forced proposals) plans one pass by physical closure only: the stay set
+//! has no S4 rule, no kind 35 tie and no pin a reference site's refusal
+//! offered ([`e1`]). A reference site the planner declines, or the judge
+//! refutes, takes rung 0 (keeps its bytes) and pins nothing; a site refuted
+//! at rung 0 pins its subject (its [`SUBJECT`] reports); at most
+//! [`E1_JUDGE_ROUNDS`] judge rounds run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -37,6 +45,20 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 
 /// The switch.
 pub const ENV: &str = "SLIP_FORCE_PROPOSE";
+/// WP-277 E1: one pass by physical closure, references at rung 0 on a
+/// refusal or a refutation (implies [`ENV`]).
+pub const E1_ENV: &str = "SLIP_E1";
+/// WP-277 E1: the judge rounds a run takes at most, by default.
+pub const E1_JUDGE_ROUNDS: u64 = 3;
+/// WP-277 E1: overrides [`E1_JUDGE_ROUNDS`] (a count from 1; tests).
+pub const E1_JUDGE_ROUNDS_ENV: &str = "SLIP_E1_JUDGE_ROUNDS";
+/// WP-277 E1: the prefix of a rung-0 site's subject report: the subject's
+/// hex digest follows. One report per subject, at the site's range.
+pub const SUBJECT: &[u8] = b"rung0_subject ";
+/// WP-277 E1: the prefix of a declined reference site's report, naming the
+/// planner's decline class (a refusal's reason, with its code where it has
+/// one: `spell_rejected:<code>`): the class its rung-0 site is counted by.
+pub const DECLINE: &[u8] = b"rung0_decline ";
 /// The refuted sites' file.
 pub const REFUTED_ENV: &str = "SLIP_FORCE_REFUTED";
 /// The bound on the re-plans after the first round.
@@ -51,10 +73,87 @@ pub const NOTE: &[u8] = b"forced ";
 /// whose using-declaration's refusal was forced.
 pub const SHADOW_USING: &[u8] = b"shadow_using ";
 
-/// Whether forced proposals are on (`SLIP_FORCE_PROPOSE` set and not `0`).
+fn switch_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Whether forced proposals are on (`SLIP_FORCE_PROPOSE` or `SLIP_E1` set
+/// and not `0`).
 pub fn propose() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os(ENV).is_some_and(|v| !v.is_empty() && v != "0"))
+    *ON.get_or_init(|| switch_on(ENV) || e1())
+}
+
+/// Whether WP-277 E1 is on (`SLIP_E1` set and not `0`).
+pub fn e1() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch_on(E1_ENV))
+}
+
+/// WP-277 E1: the judge rounds a run takes at most: `SLIP_E1_JUDGE_ROUNDS`
+/// when it is a count from 1, else [`E1_JUDGE_ROUNDS`].
+pub fn e1_judge_rounds() -> u64 {
+    static CAP: OnceLock<u64> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var(E1_JUDGE_ROUNDS_ENV)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(E1_JUDGE_ROUNDS)
+    })
+}
+
+/// WP-277 E1: the site refusals that are a unit's (an opening, a block or
+/// a declaration the plan cannot write or split), not a reference site's.
+/// A unit's refusal keeps its pins (the unit repair, design 3.4); a
+/// reference site's takes rung 0 and pins nothing.
+pub const UNIT_REFUSALS: [crate::edits::Reason; 7] = {
+    use crate::edits::Reason;
+    [
+        Reason::StayNotHonoured,
+        Reason::LinkageIdentity,
+        Reason::IncludeSplit,
+        Reason::NestedOpening,
+        Reason::UnkeyedUnit,
+        Reason::InlineMismatch,
+        Reason::ToAmbiguous,
+    ]
+};
+
+/// WP-277 E1: whether a site refusal of `reason` is a unit's
+/// ([`UNIT_REFUSALS`]).
+pub fn unit_refusal(reason: crate::edits::Reason) -> bool {
+    UNIT_REFUSALS.contains(&reason)
+}
+
+/// WP-277 E1: whether `class` (a refusal class's name) is a unit
+/// refusal's ([`UNIT_REFUSALS`]).
+pub fn unit_refusal_class(class: &str) -> bool {
+    UNIT_REFUSALS.iter().any(|reason| reason.name() == class)
+}
+
+/// WP-277 E1: the report of a declined reference site's `class`.
+pub fn decline_note(class: &str) -> Vec<u8> {
+    let mut out = DECLINE.to_vec();
+    out.extend_from_slice(class.as_bytes());
+    out
+}
+
+/// WP-277 E1: the decline class of a report, if `message` is one.
+pub fn decline_of(message: &[u8]) -> Option<&str> {
+    std::str::from_utf8(message.strip_prefix(DECLINE)?).ok()
+}
+
+/// WP-277 E1: the report of a rung-0 site's subject `key`.
+pub fn subject_note(key: &crate::Digest) -> Vec<u8> {
+    let mut out = SUBJECT.to_vec();
+    out.extend_from_slice(key.to_string().as_bytes());
+    out
+}
+
+/// WP-277 E1: the subject of a rung-0 site's report, if `message` is one.
+pub fn subject_of(message: &[u8]) -> Option<crate::Digest> {
+    crate::Digest::from_hex(std::str::from_utf8(message.strip_prefix(SUBJECT)?).ok()?)
 }
 
 /// The report of a site forced past a refusal of `class`.
@@ -256,6 +355,41 @@ mod tests {
             Some("spell_rejected:admit_names_other")
         );
         assert_eq!(class_of(b"stringized x"), None);
+    }
+
+    /// WP-277 E1: a rung-0 site's subject report round-trips, and a forced
+    /// note is not one.
+    #[test]
+    fn wp277_e1_subject_notes_round_trip() {
+        let key = crate::Digest([0xab; 32]);
+        assert_eq!(subject_of(&subject_note(&key)), Some(key));
+        assert_eq!(subject_of(&note("spell_rejected")), None);
+        assert_eq!(class_of(&subject_note(&key)), None);
+        assert_eq!(decline_of(&decline_note("spell_rejected:x")), Some("spell_rejected:x"));
+        assert_eq!(decline_of(&note("spell_rejected")), None);
+        assert_eq!(class_of(&decline_note("spell_rejected")), None);
+    }
+
+    /// WP-277 E1: the unit refusals keep their pins; a reference site's
+    /// refusal classes are not among them.
+    #[test]
+    fn wp277_e1_unit_refusals_are_the_openings_and_declarations() {
+        use crate::edits::Reason;
+        for reason in [Reason::StayNotHonoured, Reason::LinkageIdentity, Reason::IncludeSplit] {
+            assert!(unit_refusal(reason), "{}", reason.name());
+            assert!(unit_refusal_class(reason.name()), "{}", reason.name());
+        }
+        assert!(!unit_refusal_class("spell_rejected:a"));
+        for reason in [
+            Reason::SpellRejected,
+            Reason::ShadowDeclined,
+            Reason::TagDeclares,
+            Reason::FoundSplit,
+            Reason::InlineView,
+            Reason::MacroBody,
+        ] {
+            assert!(!unit_refusal(reason), "{}", reason.name());
+        }
     }
 
     /// The ladder's file form round-trips, and a malformed line is refused.

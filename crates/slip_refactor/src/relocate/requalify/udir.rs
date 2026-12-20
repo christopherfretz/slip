@@ -1014,7 +1014,10 @@ fn projected_pairs(
         };
         // WP-277: under forced proposals a pair the old leg's rule refuses,
         // and no retarget replaces, is written as the planner paired it.
+        // E1 writes no candidate for a refusal: its refusal reaches reduce,
+        // which keeps the bytes (rung 0).
         if retargeted.is_none()
+            && !slip_model::force::e1()
             && unit
                 .real_path(*file)
                 .is_some_and(|path| slip_model::force::forces(path, *semi_lo, *at))

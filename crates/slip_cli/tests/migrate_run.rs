@@ -2486,6 +2486,9 @@ mod wp259_image_lookup;
 #[path = "migrate_run/wp277_forced.rs"]
 mod wp277_forced;
 
+#[path = "migrate_run/wp277_e1.rs"]
+mod wp277_e1;
+
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
 /// TU compiled by real `clang++` through the overlay, and `slip verify` on every
