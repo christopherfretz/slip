@@ -55,7 +55,7 @@ fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + S
 fn site(source: &str, needle: &str) -> DeclaredSite {
     let lo = u32::try_from(source.find(needle).expect("the needle")).unwrap();
     let hi = lo + u32::try_from(needle.len()).unwrap();
-    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi, write: (lo, hi) }
+    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi, write: (lo, hi), carried: false }
 }
 
 /// Every derived part key of `input`'s walk, ascending.

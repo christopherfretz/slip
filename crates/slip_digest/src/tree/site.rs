@@ -44,6 +44,8 @@ pub struct DeclaredSite {
     /// Absolute envelope of the replacements in this pre-image place.
     /// On the post-image the place itself is mapped from the pre-image.
     pub write: (u32, u32),
+    /// Another replacement carries this place. It has no post-image site.
+    pub carried: bool,
 }
 
 /// What one image says of one derived `definition` unit for Rule S.
@@ -82,6 +84,8 @@ pub enum NoSide {
     NoTree,
     /// The definition tree holds no declared site.
     NoSite,
+    /// A maximal place is carried by another write.
+    CarriedPlace,
 }
 
 impl NoSide {
@@ -92,6 +96,7 @@ impl NoSide {
             NoSide::NotSpecialisation => "not_specialisation",
             NoSide::NoTree => "no_tree",
             NoSide::NoSite => "no_site",
+            NoSide::CarriedPlace => "carried_place",
         }
     }
 }
@@ -483,6 +488,9 @@ pub fn site_sides(
                 if held.is_empty() {
                     return Err(NoSide::NoSite);
                 }
+                if held.iter().any(|&(i, _)| sites[i].carried) {
+                    return Err(NoSide::CarriedPlace);
+                }
                 let template = crate::display_name(input.ast, pattern_origin(input.ast, e));
                 let body = match (tree.base_file, tree.root.bounds) {
                     (Some(f), Some((lo, hi))) => {
@@ -518,13 +526,26 @@ fn held_sites(
     let Some((blo, bhi)) = tree.root.bounds else {
         return Vec::new();
     };
-    sites
+    let mut held: Vec<_> = sites
         .iter()
         .enumerate()
         .filter(|(_, s)| s.file == path && s.lo >= tree.base_offset && s.lo < s.hi)
         .map(|(i, s)| (i, ByteRange::new(s.lo - tree.base_offset, s.hi - s.lo)))
         .filter(|(_, r)| blo <= r.offset && r.end() <= bhi)
-        .collect()
+        .collect();
+    // Only an enclosing site in this particular tree can hide an inner
+    // one. Keep equal ranges separate so alignment can refuse ties.
+    held.sort_unstable_by_key(|(_, r)| (r.offset, std::cmp::Reverse(r.end())));
+    let mut outer: Option<ByteRange> = None;
+    held.retain(|&(_, r)| {
+        if outer.is_some_and(|o| r != o && r.end() <= o.end()) {
+            return false;
+        }
+        outer = Some(r);
+        true
+    });
+    held.sort_unstable_by_key(|&(i, _)| i);
+    held
 }
 
 /// A larger exact node can conceal a new binding in a neighbouring

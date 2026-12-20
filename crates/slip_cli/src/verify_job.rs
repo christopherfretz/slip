@@ -171,7 +171,12 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None)
+    let sites = crate::verify_sites::sites(
+        store,
+        &params.declared,
+        params.image.overlay_of().map(|(_, o)| o),
+    );
+    verify_caching_diagnostics(store, job, params, &sites, published, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -179,6 +184,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
     params: &Params,
+    declared_sites: &crate::verify_sites::Sites,
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Shard, String> {
@@ -293,14 +299,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
-    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
-    // overlay names.
-    let declared_sites = crate::verify_sites::sites(
-        store,
-        &params.declared,
-        through.as_ref().map(|t| t.loaded.overlay()),
-    );
-    let unmappable = params.declared.site_scoped() && declared_sites.pre.is_empty();
+    let unmappable =
+        params.declared.site_scoped() && declared_sites.unmappable(pre_digests, &post.digests);
     if unmappable {
         post.counters
             .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
@@ -348,7 +348,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
-        &declared_sites,
+        declared_sites,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -358,28 +358,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
-    // Keep a concrete mismatch for diagnosis. With no finding or only
-    // derived indeterminacy, the ordinary tier could otherwise accept
-    // an invalid declaration through an unrelated waiver.
-    if unmappable && comparison.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate)
-    {
-        return unverifiable_now(post, shard, "unmappable_place");
-    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
-    for f in &comparison.findings {
-        post.by_kind[kind_index(f.kind)] += 1;
-    }
-    post.operands_one_sided = comparison.operands_one_sided;
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
     // own through the same entries as step 1's (G3), when the pre-image
     // gave a side.
     let post_sites = match through.as_ref() {
         Some(t) if pre_image.sites.sides.iter().any(|(_, s)| s.is_ok()) => {
             let overlay = t.loaded.overlay();
-            let (pre_sites, sites) = (&pre_image.sites, &declared_sites);
+            let (pre_sites, sites) = (&pre_image.sites, declared_sites);
             let f = |input: &slip_digest::Input<'_>, tokens: slip_kiln::Tokens<'_>| {
                 crate::verify_sites::post_sites(input, tokens, pre_sites, sites, overlay)
             };
@@ -402,6 +391,16 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
         tier(f, &g, &pre_image, &pre.shard.counters, &post)
     });
+    // Keep concrete mismatches for diagnosis. An invalid place also
+    // bars a verified tier or a waiver through another, valid site.
+    if unmappable && !matches!(post.outcome, Some(Err(_))) {
+        post.outcome = None;
+        return unverifiable_now(post, shard, "unmappable_place");
+    }
+    for f in &comparison.findings {
+        post.by_kind[kind_index(f.kind)] += 1;
+    }
+    post.operands_one_sided = comparison.operands_one_sided;
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.

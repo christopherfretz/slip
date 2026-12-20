@@ -2154,7 +2154,7 @@ fn wp470_a_place_declared_for_another_key_opens_no_hole() {
 }
 
 #[test]
-fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
+fn wp470_equal_observer_without_the_invalid_file_stays_verified() {
     let t = site_tree(
         "wp470-equal",
         "c++17",
@@ -2174,14 +2174,14 @@ fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
     t.write("src/b.cpp", b);
     let check = check_with_places(&t, &s, |p| p.lo += 1);
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
-    assert!(check.stdout.contains("unverifiable 1"), "{}", check.stdout);
+    assert!(check.stdout.contains("verified 1"), "{}", check.stdout);
     let shard = verify_shards(&t)
         .into_iter()
         .find(|s| s.inputs.iter().flatten().any(|i| i.path.ends_with(b"/b.cpp")))
         .unwrap();
     let v = shard.verdict.unwrap();
-    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Unverifiable);
-    assert_eq!(v.reason, "unmappable_place");
+    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Verified);
+    assert!(v.reason.is_empty());
 }
 
 #[test]
@@ -2481,3 +2481,6 @@ fn wp291_control_pack_free_generic_sibling() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:37", 2)], "lib::each");
 }
+
+#[path = "transform_map/nested.rs"]
+mod nested;
