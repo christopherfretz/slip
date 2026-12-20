@@ -989,13 +989,20 @@ fn consequence_tree(name: &str) -> Tree {
 
 /// The counter `name` of each verify shard of round 1 (one per observer).
 fn verify_counters(t: &Tree, name: &str) -> Vec<u64> {
+    verify_shards(t)
+        .iter()
+        .map(|shard| shard.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value))
+        .collect()
+}
+
+fn verify_shards(t: &Tree) -> Vec<slip_model::Shard> {
     let plans: Vec<_> =
         std::fs::read_dir(t.path("store/shards")).unwrap().flatten().map(|e| e.path()).collect();
     assert_eq!(plans.len(), 1, "{plans:?}");
     let mut values = Vec::new();
     for e in std::fs::read_dir(plans[0].join("verify.1")).unwrap().flatten() {
         let shard = slip_model::Shard::from_bytes(&std::fs::read(e.path()).unwrap()).unwrap();
-        values.push(shard.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value));
+        values.push(shard);
     }
     values
 }
@@ -1404,12 +1411,9 @@ fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], tem
 
 /// Section 49 (`ByOutcome`) of the one verify shard.
 fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
-    let plans: Vec<_> =
-        std::fs::read_dir(t.path("store/shards")).unwrap().flatten().map(|e| e.path()).collect();
-    let shards: Vec<_> =
-        std::fs::read_dir(plans[0].join("verify.1")).unwrap().flatten().map(|e| e.path()).collect();
-    assert_eq!(shards.len(), 1, "{shards:?}");
-    let shard = slip_model::Shard::from_bytes(&std::fs::read(&shards[0]).unwrap()).unwrap();
+    let mut shards = verify_shards(t);
+    assert_eq!(shards.len(), 1);
+    let shard = shards.pop().unwrap();
     shard.by_outcome.expect("a by_outcome section")
 }
 
@@ -1868,6 +1872,34 @@ fn wp473_pack_query_in_the_same_lambda() {
     assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:38", 2)], "lib::each");
 }
 
+/// Neither query expands the enclosing lambda. Adding a fold over the
+/// very same pack must still refuse the definition.
+#[test]
+fn wp473_lambda_pack_operand_and_fold_twins() {
+    for (tag, query) in [("size", "int(sizeof...(ts))"), ("index", "ts...[0]")] {
+        for fold in [false, true] {
+            let extra = if fold { " + (0 + ... + ts)" } else { "" };
+            let lib = format!(
+                "template <class... T> int each(T... ts) {{\n  \
+                 return [&](int a, int b) {{ int r = foo(a, b); return r + {query}{extra}; }}(1, 2);\n}}\n"
+            );
+            let t = site_tree(
+                &format!("wp473-query-{tag}-{fold}"),
+                "c++2c",
+                &lib,
+                "int ua() { return lib::each(1, 2); }\n",
+            );
+            let s = site_run(&t, &example("swap_arguments.cpp"));
+            if fold {
+                assert_site_refused(&t, &s, "finding derived_changed");
+                assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
+            } else {
+                assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:38", 2)], "lib::each");
+            }
+        }
+    }
+}
+
 /// The outer substitution keeps a pack index over a pack reference
 /// until the sibling call operator's own parameter is known.
 #[test]
@@ -1998,6 +2030,10 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     for c in &mut set.changed {
         f(&mut c.place);
     }
+    check_with_set(t, &set)
+}
+
+fn check_with_set(t: &Tree, set: &EditSet) -> Out {
     let bytes = set.to_bytes();
     let id = slip_model::formats::content_id(&bytes).unwrap();
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
@@ -2188,9 +2224,159 @@ fn wp470_conversion_and_enclosing_callee_are_outside_the_site() {
     }
 }
 
+const CONSTEXPR_FUNCS: &str = "constexpr int foo(int a, int b) { return a + 2*b; }\nconstexpr int bar(int a, int b) { return a + 2*b; }\n";
+
+#[test]
+fn wp470_a_place_declared_for_another_key_opens_no_hole() {
+    let t = site_tree(
+        "wp470-rekey",
+        "c++17",
+        "inline int k() { return foo(1, 2) + foo(3, 4); }\ninline int m() { return foo(5, 6); }\n",
+        "int ua() { return lib::k() + lib::m(); }\n",
+    );
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+    t.write("src/lib.h", &pre);
+    let at = |w: &str| pre.find(w).unwrap() as u64;
+    let (p2, p3) = (at("foo(3, 4)"), at("foo(5, 6)"));
+    let mut set = s.set;
+    let m = set.changed.iter().find(|c| c.place.lo == p3).expect("m's entry").key;
+    let e = set.changed.iter_mut().find(|c| c.place.lo == p2).expect("k's second entry");
+    assert_ne!(e.key, m);
+    e.key = m;
+    set.changed.sort_by_key(|c| (c.key, c.place.file, c.place.lo, c.place.hi));
+    let check = check_with_set(&t, &set);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.has_line("finding changed lib::k()"), "{}", check.stdout);
+}
+
+#[test]
+fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
+    let t = site_tree(
+        "wp470-equal",
+        "c++17",
+        "int k() { return foo(1, 2); }\n",
+        "int ua() { return lib::k(); }\n",
+    );
+    // A whitespace edit makes b read the overlay (avoiding Rule U)
+    // while leaving its group sums equal. It never includes lib.h.
+    let b = "namespace lib { int h(long); int ub() { return h( 1L ); } }\n";
+    t.write("src/b.cpp", b);
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &change_h(&t));
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+    assert!(t.read("src/b.cpp").contains("return h(1L);"));
+    t.write("src/lib.h", &pre);
+    t.write("src/b.cpp", b);
+    let check = check_with_places(&t, &s, |p| p.lo += 1);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.stdout.contains("unverifiable 1"), "{}", check.stdout);
+    let shard = verify_shards(&t)
+        .into_iter()
+        .find(|s| s.inputs.iter().flatten().any(|i| i.path.ends_with(b"/b.cpp")))
+        .unwrap();
+    let v = shard.verdict.unwrap();
+    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Unverifiable);
+    assert_eq!(v.reason, "unmappable_place");
+}
+
+#[test]
+fn wp470_undeclared_change_in_the_same_member_initialiser() {
+    let t = site_tree(
+        "wp470-init-same",
+        "c++17",
+        "int h(int); int h(long);\nstruct C { int x = foo(1, 2) + h(1); };\n",
+        "int ua() { return lib::C().x; }\n",
+    );
+    let s = site_run(&t, &change_h(&t));
+    assert!(!s.set.changed.is_empty());
+    assert_site_refused(&t, &s, "finding changed lib::C::x");
+}
+
+#[test]
+fn wp470_hole_type_under_sizeof() {
+    hole_type("sizeof", "unsigned long k() { return sizeof(foo(1, 2)); }");
+}
+
+#[test]
+fn wp470_hole_type_under_void_cast() {
+    hole_type("void-cast", "int k() { (void)foo(1, 2); return 0; }");
+}
+
+fn hole_type(name: &str, body: &str) {
+    let lib = format!("int foo(int, int); long bar(int, int);\ninline {body}\n");
+    let t = site_tree(&format!("wp470-{name}"), "c++17", &lib, "auto ua() { return lib::k(); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding changed lib::k()");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+}
+
+#[test]
+fn wp470_constexpr_readers_outside_the_site() {
+    for (name, body) in [
+        ("bound", "unsigned long k() { int a[foo(1, 2)] = {}; return sizeof(a); }"),
+        (
+            "local",
+            "unsigned long k() { constexpr int v = foo(1, 2); int a[v] = {}; return sizeof(a); }",
+        ),
+        (
+            "argument",
+            "template<int N> int get() { return N; } int k() { return get<foo(1, 2)>(); }",
+        ),
+        ("branch", "int k() { if constexpr (foo(1, 2) > 4) return 1; else return 0; }"),
+    ] {
+        let lib = format!("{CONSTEXPR_FUNCS}{body}\n");
+        let t =
+            site_tree(&format!("wp470-{name}"), "c++17", &lib, "auto ua() { return lib::k(); }\n");
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert!(!s.set.changed.is_empty());
+        assert!(s.check.has_line("state not_verified"), "{name} {}", s.check.stdout);
+        assert!(s.check.has_line("finding changed lib::k()"), "{name} {}", s.check.stdout);
+    }
+}
+
+#[test]
+fn wp470_constexpr_template_argument_in_the_reader() {
+    let t = site_tree(
+        "wp470-template-reader",
+        "c++17",
+        &format!("{CONSTEXPR_FUNCS}constexpr int k() {{ return foo(1, 2); }}\n"),
+        "template<int N> struct A { static int v() { return N; } };\nint ua() { return A<lib::k()>::v(); }\n",
+    );
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
+    assert!(s.check.has_line("finding changed lib::k()"), "{}", s.check.stdout);
+    assert!(s.check.has_line("finding changed ua()"), "{}", s.check.stdout);
+}
+
+#[test]
+fn wp470_the_enclosing_overload_is_not_a_site() {
+    let lib = "int foo(int, int); long bar(int, int); int h(int); int h(long);\nint k() { return h(foo(1, 2)); }\n";
+    let t = site_tree("wp470-wider", "c++17", lib, "int ua() { return lib::k(); }\n");
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
+    let call = pre.find("h(foo(1, 2))").unwrap() as u64;
+    let arg = pre.find("foo(1, 2)").unwrap() as u64 + 4;
+    let narrowed = check_with_places(&t, &s, |p| {
+        p.lo = arg;
+        p.hi = arg + 1;
+    });
+    assert!(narrowed.has_line("state not_verified"), "{}", narrowed.stdout);
+    assert!(narrowed.has_line("finding changed lib::k()"), "{}", narrowed.stdout);
+    let widened = check_with_places(&t, &s, |p| {
+        p.lo = call;
+        p.hi = call + "h(foo(1, 2))".len() as u64;
+    });
+    assert!(widened.has_line("state not_verified"), "{}", widened.stdout);
+    assert_eq!(site_refused(&t, "unaligned"), 1);
+}
+
 #[test]
 fn wp470_controls_and_constexpr_reader() {
-    let funcs = "constexpr int foo(int a, int b) { return a + 2*b; }\nconstexpr int bar(int a, int b) { return a + 2*b; }\n";
+    let funcs = CONSTEXPR_FUNCS;
     for (name, lib, user, sites) in [
         ("two", "int k() { return foo(1, 2) + foo(3, 4); }", "lib::k()", 2),
         ("class", "struct C { int k() { return foo(1, 2); } };", "lib::C().k()", 1),
@@ -2299,4 +2485,97 @@ int ua() { head<int> x{1}; return lib::k() + x.field; }
     let check = check_with_places(&t, &s, |p| p.lo += 1);
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
     assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
+}
+
+const RENAME_K: &str = "  for (slip::info e : slip::lookup(\"lib::k\"))\n    \
+                        for (slip::info d : slip::declarations_of(e))\n      \
+                        slip::replace(slip::name_range_of(d), slip::identifier(\"h\"));";
+
+/// Only the swap writes inside `foo(a, b) + h(1L)`. Renaming k(long)
+/// outside the widened place changes which overload h(1L) selects.
+#[test]
+fn wp291_widened_place_hides_a_selection_changed_from_outside() {
+    let lib = "int h(int);\nint k(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + h(1L); }, g);\n}\n";
+    let t = site_tree("wp291-r3-widen-out", "c++17", lib, PARALLEL_USE);
+    let x = site_transform(&t, "rk", RENAME_K);
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 2);
+    let text = t.read("src/lib.h");
+    let lo = text.find("foo(a, b) + h(1L)").unwrap() as u64;
+    let hi = lo + "foo(a, b) + h(1L)".len() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        p.lo = lo;
+        p.hi = hi;
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "unaligned"), 2);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+}
+
+/// A non-generic lambda can still declare a pack of the enclosing
+/// template's types (`T... xs`).
+#[test]
+fn wp291_site_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](T... xs) { return foo(1, 2); }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-lpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "generic_lambda"), 2);
+}
+
+/// The same lambda as a sibling of the site's lambda.
+#[test]
+fn wp291_sibling_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](T... xs) { return 0; }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-slpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "generic_lambda"), 2);
+}
+
+/// A type-level pack expansion (`list<T...>`) in the body of the lambda
+/// that holds the site ("an expansion ... in a lambda body").
+#[test]
+fn wp291_site_lambda_body_holds_a_type_pack_expansion() {
+    let lib = "template <class... X> struct list { int n = 0; };\n\
+               template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { list<T...> l; return foo(a, b) + l.n; }(1, 2);\n}\n";
+    let t = site_tree("wp291-r3-ltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+}
+
+/// The same, in a sibling lambda.
+#[test]
+fn wp291_sibling_lambda_body_holds_a_type_pack_expansion() {
+    let lib = "template <class... X> struct list { int n = 0; };\n\
+               template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [] { list<T...> l; return l.n; }();\n}\n";
+    let t = site_tree("wp291-r3-sltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "pack"), 2);
+}
+
+/// Control: a pack-free generic sibling is allowed (spec 4.5); the site's
+/// own lambda is plain. Expected accepted by outcome.
+#[test]
+fn wp291_control_pack_free_generic_sibling() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](auto v) { return v; }(0);\n}\n";
+    let t = site_tree("wp291-r3-gs", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:37", 2)], "lib::each");
 }

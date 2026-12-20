@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use slip_kiln::Tokens;
+use slip_kiln::kiln::ast::decl::ParamData;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
@@ -40,6 +41,9 @@ pub struct DeclaredSite {
     pub file: Vec<u8>,
     pub lo: u32,
     pub hi: u32,
+    /// Absolute envelope of the replacements in this pre-image place.
+    /// On the post-image the place itself is mapped from the pre-image.
+    pub write: (u32, u32),
 }
 
 /// What one image says of one derived `definition` unit for Rule S.
@@ -54,6 +58,8 @@ pub struct SiteSide {
     /// The declared sites the definition tree holds: the index of each in
     /// the sites given, and its place relative to the tree's base.
     pub held: Vec<(usize, ByteRange)>,
+    /// Every place is a smallest written node containing its atomic write.
+    minimal: bool,
     /// The display name of the pattern the specialisation is
     /// instantiated from ([`crate::display_name`]): for a person.
     pub template: String,
@@ -283,10 +289,35 @@ impl PackHazards {
         let ee = ExprExtents::new(ast, input.sm, tokens.interner(), tokens.lex_options());
         let mut hazards = Self::default();
         let mut ranges = Vec::new();
+        // A pack can occur solely in a type, with no expression for the
+        // expansion. Kiln still records the name and the declaration it
+        // denotes in the pattern, including in an uninstantiated sibling.
+        let pack_param = |d| ast.decls.param(d).is_some_and(|p| p.flags & ParamData::PACK != 0);
+        let mut operands = BTreeMap::new();
         for e in
             (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok().and_then(ExprId::try_new))
         {
             let node = ast.exprs.get(e);
+            // WP-473. A sizeof... extent contains only its named pack.
+            // For an index use the pack name alone. The index expression
+            // can itself contain unrelated references and expansions.
+            match node.kind() {
+                ExprKind::SizeOfPackExpr => {
+                    if let Some((file, lo, hi)) = ee.written_range(e) {
+                        operands.insert((file, lo), (hi, node.a()));
+                    }
+                }
+                ExprKind::PackIndexingExpr => {
+                    if let Some(id) = ExprId::try_new(node.a())
+                        && let pack = ast.exprs.get(id)
+                        && pack.kind() == ExprKind::DeclRefExpr
+                        && let Some((file, lo)) = input.sm.offset_of(pack.loc())
+                    {
+                        operands.insert((file, lo), (lo.saturating_add(1), pack.a()));
+                    }
+                }
+                _ => {}
+            }
             let lambda = node.kind() == ExprKind::LambdaExpr;
             if !lambda && !expands_pack(node.kind()) {
                 continue;
@@ -304,11 +335,34 @@ impl PackHazards {
                             .iter::<DeclId>(list.params)
                             .any(|p| ast.template_parm(p).is_some_and(|tp| tp.pack))
                     });
-                if own_pack || data.captures.iter().any(|c| c.ellipsis.is_valid()) {
+                // A non-generic call operator may use the enclosing
+                // template's pack, even if its body never names it.
+                let parameter_pack = data
+                    .call_op
+                    .and_then(|op| ast.decls.function(op))
+                    .is_some_and(|f| ast.lists.iter::<DeclId>(f.params).any(pack_param));
+                if own_pack || parameter_pack || data.captures.iter().any(|c| c.ellipsis.is_valid())
+                {
                     hazards.captures_or_parameters.push((file, lo));
                 }
             }
             ranges.push((file, lo, hi, lambda));
+        }
+        for (_, r) in ast.written_refs.iter() {
+            if let Some(d) = r.entity
+                && (ast.template_parm(d).is_some_and(|p| p.pack) || pack_param(d))
+                && let Some((file, lo)) = input.sm.offset_of(input.sm.expansion_loc(r.range.lo))
+            {
+                if r.range.lo.is_file()
+                    && let Some((&(f, _), &(end, decl))) = operands.range(..=(file, lo)).next_back()
+                    && f == file
+                    && lo < end
+                    && DeclId::try_new(decl) == Some(d)
+                {
+                    continue;
+                }
+                ranges.push((file, lo, lo.saturating_add(1), false));
+            }
         }
         // Sweep in start order. Overlap in either direction covers both
         // a fold around a lambda and an expansion inside a lambda.
@@ -457,7 +511,9 @@ pub fn site_sides(
                     _ => Err(PlaceRefusal::NoNode),
                 };
                 let flat = flat.entity(w.owner);
-                Ok(SiteSide { entity, definition, flat, held, template, body })
+                let minimal =
+                    held.iter().all(|&(i, place)| minimal_place(tree, place, sites[i].write));
+                Ok(SiteSide { entity, definition, flat, held, minimal, template, body })
             })();
             (key, side)
         })
@@ -487,6 +543,40 @@ fn held_sites(
         .collect()
 }
 
+/// A larger exact node can conceal a new binding in a neighbouring
+/// call even if no other bytes inside it changed. Test the write against
+/// the same tree that will be holed. Equal extents retain locate's
+/// outermost tie rule. An implicit node or synthetic list is no hole.
+fn minimal_place(tree: &EntityTree, place: ByteRange, (lo, hi): (u32, u32)) -> bool {
+    let Some(offset) = lo.checked_sub(tree.base_offset) else { return false };
+    if lo >= hi || offset < place.offset || hi - tree.base_offset > place.end() {
+        return false;
+    }
+    let write = ByteRange::new(offset, hi - lo);
+    if write == place {
+        return true;
+    }
+    let mut stack = vec![&tree.root];
+    while let Some(n) = stack.pop() {
+        if !super::locate::node_covers(n.extent, n.bounds, write) {
+            continue;
+        }
+        if n.flags.written()
+            && !n.flags.synthetic_list()
+            && let Some(e) = n.extent
+            && e.range() != place
+            && place.offset <= e.offset
+            && e.end() <= place.end()
+            && e.offset <= write.offset
+            && write.end() <= e.end()
+        {
+            return false;
+        }
+        stack.extend(&n.children);
+    }
+    true
+}
+
 /// Conditions 2 and 3 of Rule S for one key: both sides hold the same
 /// sites, each located in the definition tree as one written node of its
 /// exact extent (never a run of a list), and [`super::edit_verdict`] of
@@ -496,7 +586,11 @@ fn held_sites(
 /// is indeterminate (condition 3).
 pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
     let sites = |s: &SiteSide| s.held.iter().map(|&(i, _)| i).collect::<Vec<_>>();
-    if pre.definition.is_some() != post.definition.is_some() || sites(pre) != sites(post) {
+    if pre.definition.is_some() != post.definition.is_some()
+        || !pre.minimal
+        || !post.minimal
+        || sites(pre) != sites(post)
+    {
         return Verdict::Refused(Refusal::Tree(TreeError::Unaligned));
     }
     for s in [pre, post] {

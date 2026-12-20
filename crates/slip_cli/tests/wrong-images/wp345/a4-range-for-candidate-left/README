@@ -15,3 +15,6 @@ its key is `unaccounted substitution/unaccounted`, and on the pre-image's side o
 `derived_indeterminate` finding: `indeterminate_only mismatch`, not accepted. This is the
 fail-open fix WP-5102 makes, not a wrong verdict: the attempt's result read a value Kiln does not
 account.
+Since WP-299 (`spec/landed/verify/WP-299.md`) the comparison decides that indeterminate attempt
+through `sum` all the same, as it decides a determinate one, and R4 waives it: the finding stays
+and the observer is verified_by_outcome.

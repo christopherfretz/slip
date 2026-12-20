@@ -55,7 +55,7 @@ fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + S
 fn site(source: &str, needle: &str) -> DeclaredSite {
     let lo = u32::try_from(source.find(needle).expect("the needle")).unwrap();
     let hi = lo + u32::try_from(needle.len()).unwrap();
-    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi }
+    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi, write: (lo, hi) }
 }
 
 /// Every derived part key of `input`'s walk, ascending.
@@ -126,6 +126,35 @@ fn rule_s_accepts_a_specialisation_that_differs_only_at_the_site() {
     let d = decided(LAMBDA, "foo(a, b)", &post, "bar(b, a)");
     assert_eq!(d.accepted.len(), 1, "{d:?}");
     assert_eq!(d.consequences, Vec::<Digest>::new());
+}
+
+/// Exact alignment on both images still permits a larger expression.
+/// An atomic swap spans the arguments and needs the call, but never
+/// the addition to either side of it.
+#[test]
+fn rule_s_requires_a_smallest_node_for_the_atomic_write() {
+    for expr in ["1 + foo(a, b)", "foo(a, b) + 1"] {
+        let pre = LAMBDA.replace("foo(a, b)", expr);
+        let post = pre.replace("foo(a, b)", "foo(b, a)");
+        for part in ["foo(a, b)", expr] {
+            let mut before = site(&pre, part);
+            before.write = site(&pre, "a, b").write;
+            let after = site(&post, &part.replace("a, b", "b, a"));
+            let sites = Sites { pre: vec![before], post: vec![after], ..Sites::default() };
+            let p = parsed(&pre, |input, tokens| {
+                pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+            });
+            let q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
+            let d = decide(&p, Some(&q), 0);
+            if part == expr {
+                assert!(d.accepted.is_empty(), "{d:?}");
+                assert_eq!(d.refused.get("unaligned"), Some(&1), "{d:?}");
+                assert!(d.consequences.is_empty(), "{d:?}");
+            } else {
+                assert_eq!(d.accepted.len(), 1, "{d:?}");
+            }
+        }
+    }
 }
 
 /// Condition 5: the same pair, in an observer whose derived keys

@@ -1483,7 +1483,7 @@ The key must still exist in both images.
 
 | Declaration | Recorded scope | Comparison |
 |---|---|---|
-| Standalone `slip declare` and `slip verify --declared`, including `<order>` | `whole_entity`, DECL 1–6 | The named entity may have any digest. The exemption keeps its strict tier. |
+| Standalone `slip declare` and `slip verify --declared`, including `<order>` | `whole_entity`, DECL 1–6 | The named entity may have any digest. Using this exemption is by outcome, with the entity listed. |
 | An edit set's in-force `Exempt` | `site`, DECL 7 | Compare the holder outside the exact place (§4.5). Acceptance is by outcome. |
 
 Reduction records the scope before it drops places from the key list.
@@ -1492,6 +1492,12 @@ publishes that subset with site scope before dispatch. Reading a stored
 version 7 through another command preserves its scope. Workers never
 infer scope from the presence or absence of a matching place. No key of
 a site-scoped list enters the whole-entity exemption list.
+
+For a standalone declaration, the user takes responsibility for every
+change within that entity. The verdict's `used` keys identify actual uses.
+The report names each entity by key and counts its observers (§7.1).
+An unused entry leaves the tier alone. An edit set never grants this
+authority, even if no place can be mapped.
 
 The other two lists retain their meanings.
 - `created`: a unit with this key may be absent from the pre-image.
@@ -2227,7 +2233,12 @@ The observer is **verified** when there is no finding.
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
      digest or flag, fails. (Groups outside `G` hold the same units in
-     both images.)
+     both images.) One exception (WP-299): a key that step 3 lists as an
+     indeterminate failed attempt it decided, whose units are in one image
+     only and are each a failed attempt (flag bit 3), holds R4. The
+     decision is the evidence that the selection the attempt fed is the
+     same in both images; R4 reads the flags again rather than trust the
+     list alone.
    - **R5. Preconditions**, on both shards: the counters
      `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
      are present and 0, and no key of either walk carries a sentinel cause
@@ -2548,6 +2559,20 @@ Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding. The verify job gives every comparison one,
 with or without a namespace rule (WP-289).
+
+**An indeterminate attempt on one side only** (WP-299,
+`spec/landed/verify/WP-299.md`). Indeterminacy still takes precedence: a
+key with an indeterminate unit is a `derived_indeterminate` finding,
+which this rule never removes, and it counts in neither
+`verify.relaxed.attempts_*` counter. Listing an indeterminate attempt
+requires a namespace rule in step 2r's context. Under that rule, when the
+key's units are all in one image and every one is a failed attempt (flag
+bit 3), the comparison checks its places, holders and outer keys as above.
+When the decision holds, the key is listed
+(`Comparison::indeterminate_attempts`, ascending). Step 5's R4 alone reads
+the list; the finding stays, so the verdict, and the strict count, do not
+move. A key in both images, or with a unit that is no failed attempt, is
+never listed.
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
 a finding names one reason, from a closed list of fifteen
@@ -2937,8 +2962,8 @@ The hole covers the declared expression, including names selected inside
 it. Its boundary still compares type and value category. Implicit
 conversions of the result, the callee of an enclosing call and the
 reader of a compile-time value stay outside. Changing a constexpr
-function can therefore be accepted while a changed array bound read
-from it remains a finding. Each of two sites in one function has its
+function can therefore be accepted while a changed array bound or
+template argument read from it remains a finding. Each of two sites in one function has its
 own hole. The interval between them is compared. A failed comparison
 can list changed reference targets from the existing traces of the
 whole unit. Those names are diagnostic and do not select the holes.
@@ -2953,8 +2978,11 @@ inside the place. Every replacement that intersects the place must be
 contained in it. They must form one atomic write, either a single edit
 or members of the same edit-set replacement group. This includes nested
 edits that the overlay represents by one outer span. An insertion in
-the interior disqualifies the place. An exact enclosing node cannot
-therefore hide an independent edit next to the declared write.
+the interior disqualifies the place. Take the span from the first byte
+of those replacements to their last byte in the pre-image. No strictly
+smaller written node inside the place may contain that span. Otherwise
+even a single write could hide a change of binding next to it caused
+by a declaration edited elsewhere.
 The place is mapped to the post-image through the
 overlay's own spans: a span that straddles either end leaves no site,
 and an insertion exactly at either end stays outside it (its bytes are
@@ -2978,7 +3006,9 @@ accepted by Rule S when all five hold:
    tree's file and bounds).
 2. Each site is one written node of the definition tree, of exactly
    the site's extent (never a list run, never a narrower range: `locate`
-   tie rules, `digest.md` §15.5), on both images.
+   tie rules, `digest.md` §15.5), on both images. On the pre-image the
+   node must be minimal for the atomic write as above. The post-image
+   node must match the mapped place exactly.
 3. `slip_digest::tree::edit_verdict` of D's entity tree (compared
    whole, no hole) with its definition tree holed at the sites is
    `Aligned` on the flat sides of the same walk: no indeterminate unit,
@@ -2993,12 +3023,19 @@ accepted by Rule S when all five hold:
    site is generic. Anywhere in the definition, even in a sibling of
    the site, a lambda with a pack capture or parameter, a lambda in
    a fold or expansion, or a fold or expansion inside a lambda refuses
-   the definition. A generic sibling without a pack is allowed.
+   the definition. This includes an unused function parameter pack of an
+   enclosing template's types and an expansion in a type alone. Check
+   the lambda call operator's parameters and the declarations named by
+   written references as well as the expression kinds. A generic
+   sibling without a pack is allowed.
    A `sizeof...` or pack index outside the site and its enclosing
    expressions does not by itself refuse the definition, even in a
    lambda. Kiln §21.2 (WP-5465) gives the substituted query and its
-   parents the pattern's written extents. The same exact-node and
-   one-write checks apply (WP-473).
+   parents the pattern's written extents. Exclude only the reference
+   to the queried pack. In `ts...[index]` this is the name `ts`, so a
+   fold or expansion in `index` still counts. A separate reference to
+   the same pack in the lambda is checked independently. The same
+   exact-node and one-write checks apply (WP-473).
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
    one side only"): D is such a unit on both images, and the observer
    has no derived key on one side only (`verify.derived.only_pre` and
@@ -4241,11 +4278,12 @@ left, or put there since, is not read as a result of this one.
 The run has the verdict:
 
 - **verified**: at least one observer was selected, and every selected
-  observer is `verified` or `unchanged`;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
 - **not verified**: some observer is `mismatch` or `not_parsed`; or,
   without a namespace rule, step 2r accepted a changed string literal in
   some `verified` or `mismatch` observer (§7.4 `strings_changed`,
-  WP-285: it is accepted by outcome, never strictly);
+  WP-285: it is accepted by outcome, never strictly), or an observer used
+  a whole-entity change (§7.4 `declared_entity`);
 - **incomplete**: neither of those. A run over no observer is incomplete:
   nothing was checked.
 
@@ -4645,10 +4683,14 @@ Per observer, in plan order, a **tier** with its **reasons**:
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
+- A `verified` observer that used a whole-entity change is also
+  `by_outcome` with reason `declared_entity`, subject to the same
+  pattern residue check.
 - `strict`: `verified` or `unchanged`, no unwitnessed pattern site (C1: an
   unwitnessed site is never strict; a waived one is `by_outcome`, an
   unwaived one `not_accepted` with `pattern_residue`), and, without a
-  namespace rule, no changed string literal accepted.
+  namespace rule, no changed string literal accepted. No whole-entity
+  change was used.
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
@@ -4662,7 +4704,7 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `declared_site` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
+`strict`), `declared_site` and `declared_entity` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
 without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
@@ -4728,7 +4770,7 @@ that was refused is never labelled. Such findings are counted
 `consequence { n, only }` instead of `finding { derived_changed }`;
 `only` is true when no other reason but `tier_rule` applies to the
 observer (no other finding, determinate or not, no `notes`,
-`strings_changed`, `string_qualified_name`, `stale`, `spelling`,
+`strings_changed`, `declared_entity`, `string_qualified_name`, `stale`, `spelling`,
 `ownership_pending` or `pattern_residue`; it is settled once all of
 them are known) and the tier would waive every finding that is
 not a consequence (`verify.outcome.consequence_only`).
@@ -4740,6 +4782,14 @@ build and the tests judge the candidate (`edits.md` §8.6). Because the
 label is keyed to the site, an undeclared change beside a declared
 site in the same body is a difference outside the hole: its finding
 keeps `finding`, and the observer is not `only`.
+
+**`declared_entity`** (WP-470) counts the observer's `used` keys in
+whole-entity `changed` as `n`. A key also in another list counts once,
+since `used` does not distinguish the lists. The reason can lower a
+strict tier but can never clear a finding. The comparison state stays
+the same. The strict verdict of `slip verify` is `not_verified` (exit 1)
+and the report gives the separate `outcome_verdict` (§9.3). Only a run
+that meets the other acceptance conditions gets `verified_by_outcome`.
 
 **`declared_site`** (n: WP-291): Rule S accepted `n` `changed` or `derived_changed`
 findings of the observer (`verify.sites.accepted`, §4.5). Listed only
@@ -5825,12 +5875,14 @@ stale, or holds a kept key, exactly as it would be without Rule U.
 **The run's verdict**, in full, with the additions in italics:
 
 - **verified**: at least one observer was selected; every selected
-  observer is `verified` or `unchanged`; *no selected observer is stale;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
+  *no selected observer is stale;
   every obligation passed (§10.3); the ownership fold found no
   conflict and no unkeyable entry (§9.6); and, when the declaration has
   a namespace rule, no observer's shard has an `ownership_pending`
   section*;
-- **not verified**: some observer is `mismatch` or `not_parsed`; *or
+- **not verified**: some observer is `mismatch` or `not_parsed`, or
+  a changed string or whole-entity change bars strict verification (§7); *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
   unkeyable entry (§9.6); or the declaration has a namespace rule and
@@ -6021,9 +6073,10 @@ difference in a selection row remains a finding.
 The report keeps its name, `slip.verify.v1`. Every report gives the
 booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
 When comparison used the premise, `observers.strict_verified` counts
-strictly verified observers after accounting for pattern residue and
-missing coverage. The comparison-state counts of §7.1 are unchanged.
-For a closed-world plan, `outcome_verdict` is `verified`,
+strictly verified observers after accounting for pattern residue,
+whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.
+For a closed-world plan or a run that used a whole-entity change,
+`outcome_verdict` is `verified`,
 `verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.

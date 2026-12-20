@@ -1,0 +1,11 @@
+RIGHT IMAGE (WP-299, an indeterminate failed attempt on one side only): `outer::operator<<(OS &&,
+const T &)`, constrained on `OS` not being a reference and deriving from `outer::raw_ostream`, is
+tried for `lib::message() << v` from `outer::legacy::use` and fails (`lib::message` is no stream).
+Kiln's account of the attempt is incomplete (`substitution/unaccounted`): `__is_base_of` reads
+`lib::message`, whose member `kit::nothrow_dc<kit::del<int>>` has a base-clause Kiln leaves
+unaccounted, as libstdc++'s `std::unique_ptr` member does in the real shape (a2). Moving `use` out of
+`outer` drops the template from the candidates: the attempt's unit, indeterminate and a failed
+attempt, is in the pre-image only. The call selects the member `operator<<(long)` in both images.
+clang++-19: both compile, exit code 7 both. The attempt is decided through the selection it fed
+(`spec/verify.md` §4 step 3): its holder `use` is the same, so R4 waives the key and the observer
+is verified_by_outcome. The finding stays: the strict count does not move.
