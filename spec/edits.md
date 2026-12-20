@@ -2613,7 +2613,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, 4 or 5, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, 4, 5 or 6, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2636,6 +2636,15 @@ other result keeps the bytes and content id of its version 2, 3 or 4. A
 reader reads versions 2 to 4 as `by_outcome` 0 and `run_reasons` empty,
 refuses a version-5 container whose state is not `verified_by_outcome`,
 and one of a lower version whose state is.
+Version 6 (WP-290) adds `limits: list<Limit>` (`verify.md` §7.4, §9.3:
+section 44 of an observer when the declaration has no namespace rule);
+a writer writes version 6 iff `limits` is not empty, so every result
+without a limit (every result under a namespace rule among them) keeps
+the bytes and content id of its version 2 to 5. A version-6 container
+holds everything version 5 can (its state may be `verified_by_outcome`
+or any other). A reader reads versions 2 to 5 as `limits` empty and
+refuses a version-6 container with empty `limits`. A limit is no
+reason: `permits` does not read it, and `apply` prints it (§10.5).
 
 ```
 Result := scheme:    uv               1
@@ -2660,6 +2669,13 @@ Result := scheme:    uv               1
           unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
           run_reasons: list<RunReason>  version 5 (WP-284): the run-wide reasons of verify.md §7.4, strictly
                                       ascending; permits needs it empty
+          limits:    list<Limit>      version 6 (WP-290): what the run knowingly does not check (verify.md
+                                      §7.4, §9.3); strictly ascending by (kind, observer); permits does not read it
+
+Limit := kind: LimitKind, observer: digest,
+         causes: list<str>, file: bytes, line: uv, column: uv   section 44 of the observer (model.md §8): causes
+                                      non-empty, strictly ascending, each 1 to 4096 bytes; line 0 iff column 0
+LimitKind := open_configuration = 0   verify.md §9.3
 
 UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
@@ -2745,7 +2761,10 @@ and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
 0`; then (WP-284) `run_reasons` strictly ascending, `by_outcome` at most
 `mismatch` and 0 unless the state is `verified_by_outcome`,
 `run_reasons` empty below version 5, and version 5 iff the state is
-`verified_by_outcome`. The format checks nothing else: not a
+`verified_by_outcome` (from version 5 up, `run_reasons` empty unless it
+is); then (WP-290) `limits` empty below version 6 and not empty in
+version 6, empty without a `verdict`, strictly ascending by `(kind,
+observer)`, and each limit's causes, file and position as section 44's. The format checks nothing else: not a
 residue's range against its file, nor whether a `verified_with_residue`
 has a reason (a refusal is in the edit set), which is conclude's (below).
 (The rows on failed spellings, on a residue's range, line and column, on
@@ -3724,17 +3743,18 @@ rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot m
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
-tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]   verify.md §7.4 (WP-284)
+tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]   verify.md §7.4 (WP-284; limits WP-290)
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
 ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
-ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
+ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2); only under a namespace rule (verify.md §9.3, WP-290)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
 result <id>
 state <State>
+limit open_configuration at <path>:<line>:<column> in <main file>: <causes> (…)   `apply` only (WP-290): one per limit of the stored result (§8.5), in its order, the text of verify.md §9.4; the main file from the result's plan, the observer id when the store has no plan
 written <n> file(s)                       or: patch <path>
 ```
 
@@ -3748,7 +3768,8 @@ refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
-ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
+ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; under a namespace rule only, and each makes the result not verified
+limit open_configuration at <path>:<line>:<column> in <main file>: <causes> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    verify.md §9.3, §9.4 (WP-290): section 44 without a namespace rule; changes no state, and is stored in the result (§8.5)
 note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    verify.md §9.4, WP-216 round 4, ledger row 86; omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    verify.md §9.4, WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    section 47, WP-180 limit (iii) option (c); each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-216); omitted when 0
@@ -3855,7 +3876,9 @@ action:
     non-zero among `ownership conflicts <n>`, `ownership unkeyable <n>`,
     and `ownership pending <n>`;
   - in `apply` (which has no in-memory `Report`), `ownership pending <n>`
-    when non-zero — counted by reading section 44 only from the **latest
+    when non-zero and the result's declaration has a namespace rule
+    (`verify.md` §9.3, WP-290; read as having one when the store cannot
+    give the declaration) — counted by reading section 44 only from the **latest
     verify run of the round** (`store.latest_run_of_round`) among its
     accepted `ok` verify shards matching the result's
     `(declared, overlay, round)` binding — and otherwise `ownership check`

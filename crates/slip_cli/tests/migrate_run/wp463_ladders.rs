@@ -66,13 +66,9 @@ namespace legacy { inline namespace v1 { namespace a { inline int f(int) { retur
 namespace legacy { using a::f; inline int g() { return f(1); } }
 int main() { return legacy::g()-1; }";
 
-// WP-466 can move the using-declaration independently of g.
-// Keep both for the rejected-reader case so that the call really rebinds.
-const KEEP_SHADOW: &str = "stay legacy::g\nstay legacy::f\n";
-
 #[test]
-fn wp466_separate_using_declaration_preserves_the_call() {
-    let root = test_root("wp466-move-using");
+fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
+    let root = test_root("wp463-reader-veto");
     let summary = run_with_options(
         &root,
         "3",
@@ -81,33 +77,6 @@ fn wp466_separate_using_declaration_preserves_the_call() {
         &[],
         &["--site-ladders"],
     );
-    let result = report(&summary);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert!(rows(result, "pins").is_empty());
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(
-        patch.contains("namespace acme { using a::f;") && patch.contains("return ::acme::f(1)"),
-        "{patch}"
-    );
-    let program = root.join("program");
-    let linked = oracle::oracle()
-        .link()
-        .args(["-std=c++20", "-ivfsoverlay"])
-        .arg(root.join("vfs.json"))
-        .arg(root.join("src/m.cpp"))
-        .arg("-o")
-        .arg(&program)
-        .output()
-        .unwrap();
-    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-    assert!(proc::program(&program).status().unwrap().success());
-}
-
-#[test]
-fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
-    let root = test_root("wp463-reader-veto");
-    let summary =
-        run_with_options(&root, "3", &format!("{SHADOW}\n"), KEEP_SHADOW, &[], &["--site-ladders"]);
     let result = report(&summary);
     let round = &rows(&summary, "rounds")[0];
     let [pass] = rows(round, "judge_passes") else { panic!("{round:?}") };
@@ -139,7 +108,7 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
-        ("shadow_declined", SHADOW, KEEP_SHADOW),
+        ("shadow_declined", SHADOW, "stay legacy::g\n"),
         ("linkage_identity", "namespace legacy { enum class Mode { A }; using ModeAlias = Mode; int handle(ModeAlias); inline int moves() {return 7;} }
 int main() { return legacy::handle(legacy::Mode::A) - legacy::moves(); }", ""),
         // The macro prevents a wrap of the mixed opening. That leaves
@@ -456,6 +425,115 @@ fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
         )
     };
     assert_eq!(run("1", &["a.cpp", "b.cpp"]), run("2", &["b.cpp", "a.cpp"]));
+}
+
+#[test]
+fn wp463_withdrawal_refreshes_the_definition_set_of_a_kept_call() {
+    let root = test_root("wp463-staying-overloads");
+    let source = r#"
+namespace legacy { inline int f(){return 1;} }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+#include "shared.h"
+int bad() { return use() + call(0); }
+"#;
+    let good = r#"
+namespace other { namespace legacy { inline int f(){return 2;} }
+#include "shared.h"
+}
+namespace legacy { int unrelated() {return 3;} }
+int bad();
+int main(){return bad()+other::use()-legacy::unrelated();}
+"#;
+    let summary = run_with_options(
+        &root,
+        "1",
+        source,
+        "",
+        &[("shared.h", "inline int use(){return legacy::f();}\n"), ("good.cpp", good)],
+        &["--site-ladders"],
+    );
+    let report = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{report:?}");
+    let withdrawn = report.get("withdrawal").unwrap();
+    let [check] = rows(withdrawn, "recheck_rounds") else { panic!("{withdrawn:?}") };
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(check)
+    );
+    let at = source.find("legacy::pick(t)").unwrap();
+    let call = rows(report, "sites").iter().find(|s| get_u64(s, "lo") == Some(at as u64)).unwrap();
+    assert_eq!(get_str(call, "comparison"), Some("confirmed"), "{call:?}");
+    assert_eq!(get_u64(call, "rung"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int unrelated()") && !patch.contains("pick"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn wp463_withdrawal_then_refuted_unedited_binding_keeps_the_judged_remainder() {
+    let root = test_root("wp463-refuted-after-withdrawal");
+    // Withdrawing m.cpp's private opening restores the long overload but
+    // initially leaves the int overload in the shared header moved.
+    // Both overloads return int. The friend declaration keeps its type,
+    // but its written reference now binds to the wrong overload.
+    let source = r#"namespace legacy {inline int f(){return 1;}}
+#include "lib.h"
+namespace legacy { int pick(long); struct A { friend int ignored(decltype(pick(1))); }; }
+
+#include "shared.h"
+int bad(){return use();}
+"#;
+    let good = r#"namespace other {namespace legacy { inline int f(){return 2;} }
+#include "shared.h"
+}
+#include "lib.h"
+namespace legacy {int unrelated(){return 3;}}
+"#;
+    let summary = run_with_options(
+        &root,
+        "1",
+        source,
+        "",
+        &[
+            ("shared.h", "inline int use(){return legacy::f();}\n"),
+            ("lib.h", "namespace legacy { int pick(int); }\n"),
+            ("good.cpp", good),
+        ],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
+    let withdrawal = result.get("withdrawal").unwrap();
+    let [first, second] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert!(!rows(first, "rejected_readers").is_empty());
+    assert!(rows(second, "rejected_readers").is_empty(), "{second:?}");
+    let [a, b] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
+    let slot = rows(result, "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(source.find("pick(1)").unwrap() as u64))
+        .unwrap();
+    assert_eq!(rows(slot, "classes"), &[Value::Str("unedited".into())]);
+    let [failure] = rows(slot, "refutations") else { panic!("{slot:?}") };
+    assert_eq!(failure.get("verify_round"), Some(a));
+    assert_eq!(get_str(failure, "reason"), Some("binding"));
+    assert_eq!(get_u64(failure, "rung"), Some(0));
+    assert_eq!(get_str(slot, "comparison"), Some("confirmed"));
+    assert_eq!(second.get("verify_round"), Some(a));
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(b)
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme {int unrelated()") && !patch.contains("pick"),
+        "{patch}"
+    );
 }
 
 #[test]

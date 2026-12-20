@@ -137,6 +137,7 @@ fn none() -> Comparison {
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
+        indeterminate_attempts: Vec::new(),
     }
 }
 
@@ -583,6 +584,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
+            indeterminate_attempts: Vec::new(),
         }
     );
     // No exemption prevents it.
@@ -618,6 +620,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
+            indeterminate_attempts: Vec::new(),
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -848,6 +851,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
+        indeterminate_attempts: Vec::new(),
     }
 }
 
