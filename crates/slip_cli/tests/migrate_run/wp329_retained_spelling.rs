@@ -220,7 +220,7 @@ fn wp329_retained_c_linkage_in_cpp_linkage() {
 /// Recheck each published image independently. Default migration counts
 /// unverified readers but does not put their verify reasons in its JSON.
 fn unfit_keep(ladders: bool) -> (Vec<u8>, String) {
-    let root = test_root(if ladders { "wp465-unfit-ladders" } else { "wp465-unfit-default" });
+    let root = test_root(if ladders { "wp463-unfit-ladders" } else { "wp463-unfit-default" });
     let header = r#"namespace legacy {
 int outside() { return 0; }
 namespace sys {
@@ -292,6 +292,14 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
         let blame = sweep.get("blame").unwrap().as_array().unwrap();
         assert_eq!(blame.len(), 1);
         assert!(blame[0].get("refutations").unwrap().as_array().unwrap().is_empty());
+        assert!(
+            sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
+                .get("refutations")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty())
+        );
         let wide = blame[0].get("run_wide").unwrap();
         assert_eq!(wide.get("reasons"), Some(&Value::Array(vec![Value::Str("stale".into())])));
         let keys = wide.get("kept").unwrap().as_array().unwrap();
@@ -303,6 +311,6 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
 }
 
 #[test]
-fn wp465_unfit_c_linkage_keep_is_evidence_in_both_modes() {
+fn wp463_unfit_c_linkage_keep_is_evidence_in_both_modes() {
     assert_eq!(unfit_keep(false), unfit_keep(true));
 }

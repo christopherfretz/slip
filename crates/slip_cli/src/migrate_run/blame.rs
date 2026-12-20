@@ -59,6 +59,15 @@ impl Survey {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn with_units(pairs: &[(Digest, Digest)]) -> Self {
+        let mut survey = Self::default();
+        for &(key, unit) in pairs {
+            survey.units.entry(key).or_default().insert(unit);
+        }
+        survey
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())
@@ -483,9 +492,7 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                for d in &unit.diagnostics {
-                    self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
-                }
+                self.diagnostics(id, unit, &index);
             }
             for f in report.ladder_findings(&id) {
                 self.add(Some(id), "finding", index.finding(f, &read), finding_detail(f));
@@ -493,6 +500,29 @@ impl Round {
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
             }
+        }
+    }
+
+    fn diagnostics(
+        &mut self,
+        id: Digest,
+        unit: &crate::verify_diagnostics::UnitEvidence,
+        index: &Index<'_>,
+    ) {
+        // The engine may deliver independent errors in a different order.
+        // Keep the frame chain inside each error intact and retain repeats.
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
+        diagnostics.sort_unstable_by(|a, b| {
+            let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
+            a.message.cmp(&b.message).then_with(|| {
+                a.sites
+                    .iter()
+                    .map(|s| (&s.file, site(s)))
+                    .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
+            })
+        });
+        for d in diagnostics {
+            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
         }
     }
 
@@ -742,6 +772,69 @@ mod tests {
                 image.validate().unwrap();
             }
         }
+    }
+
+    #[test]
+    fn wp465_ambiguous_declarations_and_unchanged_names_do_not_select_a_subject() {
+        let (mut survey, image, mut ladders, mut movers) = fixture();
+        let other = Digest([19; 32]);
+        movers.insert(other);
+        survey.members.entry(PATH.to_vec()).or_default().insert(MemberUnit {
+            lo: 6,
+            hi: 7,
+            key: other,
+        });
+        let original = ladders.sites[&range(2)].clone();
+        ladders.sites.insert(range(6), original);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // The point at 10 names two survey declarations sharing a span.
+        // The general caret there only supplies an unedited site.
+        for chain in [
+            [(Kind::Declaration, 10), (Kind::Caret, 5)],
+            [(Kind::Caret, 5), (Kind::Declaration, 10)],
+        ] {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        for chain in [[(Kind::Frame, 5), (Kind::Frame, 10)], [(Kind::Frame, 10), (Kind::Frame, 5)]]
+        {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        // 4 is just beyond the first edited spelling, 6 just beyond the
+        // unchanged one. The next byte must not inherit either subject.
+        for offset in [4, 6, 9, 11] {
+            assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, offset)])), Target::Unattributed);
+        }
+    }
+
+    #[test]
+    fn wp465_order_and_multiplicity_do_not_change_blame_or_coverage() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut errors = vec![
+            diag(&[(Kind::Caret, 2)]),
+            diag(&[]),
+            diag(&[(Kind::Frame, 7)]),
+            diag(&[(Kind::Caret, 2)]),
+        ];
+        let run = |errors: Vec<Diagnostic>| {
+            let unit = UnitEvidence { cut_short: true, diagnostics: errors };
+            let mut round = Round::default();
+            round.coverage(&Evidence::from([(READER, unit.clone())]));
+            round.diagnostics(READER, &unit, &index);
+            assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
+            assert_eq!(round.counts["unattributed"], 1);
+            assert_eq!(round.counts["edited"], 3);
+            assert_eq!(round.rows.len(), 4);
+            assert_eq!(round.no_verdict, BTreeSet::from([READER]));
+            assert!(!round.can_accept());
+            let report = round.json(1, &KEY, Value::Null);
+            assert!(!round.can_accept());
+            assert!(round.retry(false));
+            report
+        };
+        let forward = run(errors.clone());
+        errors.reverse();
+        assert_eq!(forward, run(errors));
     }
 
     #[test]

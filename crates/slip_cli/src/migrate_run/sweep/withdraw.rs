@@ -215,3 +215,44 @@ impl Projection {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_reduce::ladder::{Piece, Proposal, Rung};
+
+    #[test]
+    fn wp463_withdrawal_closes_units_but_not_independent_reference_targets() {
+        let mut pass = Sweep::default();
+        let [a, b, c] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let left = site(b"/x", 1, 2);
+        let right = site(b"/y", 1, 2);
+        let dependent = site(b"/a", 1, 2);
+        let reference = site(b"/x", 4, 5);
+        let survivor = site(b"/y", 4, 5);
+        pass.proposals.tie([&left, &right]);
+        for (at, key) in [(&left, a), (&right, b), (&dependent, b), (&reference, c), (&survivor, c)]
+        {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let table = Physical::default();
+        let movers = BTreeSet::from([a, b, c]);
+        let files = BTreeMap::from([(b"/x".as_slice(), BTreeSet::new())]);
+        let verdict = publication::Verdict::default();
+        assert!(p.remove_writes(&files, &table, &movers, &verdict));
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([a, b]));
+        assert!(p.pins.is_empty());
+        for at in [left, right, dependent, reference] {
+            assert_eq!(p.ladders.sites[&at].number(), 0);
+        }
+        assert_eq!(p.ladders.sites[&survivor].number(), 1);
+        assert!(!p.remove_writes(&files, &table, &movers, &verdict));
+        assert_eq!(p.withdrawal.events.len(), 1);
+    }
+}
