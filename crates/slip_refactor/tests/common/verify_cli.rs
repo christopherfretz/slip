@@ -997,6 +997,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                 }
             }
             "causes" | "not_waived" | "classes" | "overlay_read" => cause_census(k, v)?,
+            "one_sided_derived" => one_sided_derived(v)?,
             "ownership" => {
                 members_known(
                     v,
@@ -1037,6 +1038,27 @@ fn cause_census(k: &str, v: &Value) -> Result<(), String> {
     };
     for e in v.as_array().ok_or_else(|| format!("the report: {k}"))? {
         members_known(e, &format!("{k}[]"), known)?;
+    }
+    Ok(())
+}
+
+/// The `one_sided_derived` member (`spec/verify.md` §7.1): report-only
+/// diagnostic listing of unmarked one-sided derived keys (section 68). Adds no
+/// signature line because it never affects the verdict; its members are checked
+/// so schema drift is still caught.
+fn one_sided_derived(v: &Value) -> Result<(), String> {
+    members_known(v, "one_sided_derived", &["only_pre", "only_post", "listed"])?;
+    for e in array_of(v, "listed")? {
+        members_known(
+            e,
+            "one_sided_derived.listed[]",
+            &["side", "key", "name", "file", "site", "observers", "first"],
+        )?;
+        if let Some(site) = e.get("site")
+            && !matches!(site, Value::Null)
+        {
+            members_known(site, "one_sided_derived.listed[].site", &["file", "line", "column"])?;
+        }
     }
     Ok(())
 }
