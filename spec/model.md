@@ -800,6 +800,28 @@ shard of an older build fails closed, not as "no note"); its own rows
 `sections.existing_use` / `.existing[i]` / `.local[i]`) are checked after
 `rule_use`'s and before `negatives`'s.
 
+#### Pending ownership evidence (WP-477)
+
+Section 52 contains the digest of a content-addressed blob from the
+existing digest walk. The shard supplies the observer. The blob encodes
+a counted sequence of groups, sorted and deduplicated in field order.
+Each group contains the subject path (bytes), directive start and end
+(unsigned varints), opener line and column (unsigned varints), an unknown
+definition flag (boolean), a counted list of cause strings and a counted
+list of owned definition ranges. A definition range contains a subject
+path and start and end offsets in the same encoding. Both lists are
+sorted and deduplicated. Byte ranges are half open, starting at the
+directive's hash. Line and column start at one. An absent opener has
+empty path and zero coordinates. A missing end gives an empty range.
+Neither establishes an unchanged group. A missing definition location
+sets the unknown flag.
+
+A survey records its own pre-image evidence. The verification shard
+records the corresponding post-image evidence alongside the existing
+aggregate section 44. A group observed more than once at a single
+opener retains the union of its causes and owned definition roots.
+[Migration](landed/migrate/WP-477.md) compares the two images.
+
 ### 8.1 Invariants
 
 | Rule | Offset | JSON path |

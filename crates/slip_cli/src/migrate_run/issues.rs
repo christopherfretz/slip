@@ -184,7 +184,7 @@ fn ownership(report: &Report, out: &mut Vec<Issue>) {
             ],
         ));
     }
-    if out.is_empty() {
+    if out.is_empty() || report.migration_ownership_incomplete() {
         out.push(Issue::new("ownership_incomplete", Source::Missing, vec![]));
     }
 }
