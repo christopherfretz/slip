@@ -4244,3 +4244,54 @@ fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
     );
     assert_mismatch_changed("post-struct wrong", &wrong);
 }
+
+// ===========================================================================
+// WP-289: a holder accepted through a string site discharges a failed attempt
+// ===========================================================================
+
+/// The stream kit of the `ASSERT_NO_ERROR` shape: a stream class derived from
+/// `raw_ostream`, and the template `operator<<(OS &&, const T &)` that is
+/// tried with `T = char[N]` for the stringized argument and fails.
+const WP289_STREAM: &str = "\
+template <bool B, class T> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_reference { static constexpr bool value = false; };
+template <class T> struct is_reference<T &> { static constexpr bool value = true; };
+struct StringRef { StringRef(const char *); };
+struct raw_ostream { raw_ostream &operator<<(StringRef s); };
+struct raw_svector_ostream : raw_ostream {};
+template <class OS, class T>
+typename enable_if<!is_reference<OS>::value, OS &&>::type operator<<(OS &&os, const T &v);
+namespace legacy { int f(); }
+#define ASSERT_NO_ERROR(x) if (int ec = x) { raw_svector_ostream Message; Message << #x; }
+";
+
+/// Under a namespace rule (the migration), `ASSERT_NO_ERROR(legacy::f())`
+/// becomes `ASSERT_NO_ERROR(acme::f())`. The template `operator<<` fails
+/// with `T = char[12]` before and `char[10]` after: two one-sided attempt
+/// keys, held by `check()`, which step 2r accepts through its string site
+/// (the literal decays into `StringRef`). The attempts are discharged and
+/// the observer verifies (`spec/verify.md` §4 step 3, WP-289). The refused
+/// twin adds a template enabled for `N == 10` only: after the rename it is
+/// selected, the literal binds to the reference and is no string site,
+/// and `check()` is `changed`.
+#[test]
+fn wp289_assert_no_error_attempt_discharged_under_a_namespace_rule() {
+    let edits = || {
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ]
+    };
+    let src = format!("{WP289_STREAM}void check() {{ ASSERT_NO_ERROR(legacy::f()); }}\n");
+    let shard = run_apply_pair("wp289-assert-attempt", &src, &["legacy::f()"], edits());
+    assert_verified_with_strings("wp289-assert-attempt", &shard);
+
+    let src = format!(
+        "{WP289_STREAM}template <class T, int N>
+typename enable_if<N == 10, raw_ostream &>::type operator<<(raw_ostream &os, T (&)[N]);
+void check() {{ ASSERT_NO_ERROR(legacy::f()); }}\n"
+    );
+    let shard = run_apply_pair("wp289-assert-bound-selects", &src, &["legacy::f()"], edits());
+    assert_mismatch_changed("wp289-assert-bound-selects", &shard);
+}

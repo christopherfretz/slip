@@ -273,6 +273,7 @@ fn records(store: &Path) -> (Digest, Digest) {
         tokens: result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     };
     let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
     (set_id, res_id)

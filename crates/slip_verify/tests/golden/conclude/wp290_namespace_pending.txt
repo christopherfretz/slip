@@ -1,0 +1,246 @@
+## namespace
+plan 0101010101010101010101010101010101010101010101010101010101010101
+closed_world false effective false, strict_patterns false
+round 3
+declared 0202020202020202020202020202020202020202020202020202020202020202 rules 64fab8eff99dfedb3dc2518673c0ed5527ad5f3271215570cd4b9492f8d9b120
+image overlay 0707070707070707070707070707070707070707070707070707070707070707
+selected 2 of 2
+observer verified 2
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
+findings 0 total, 0 listed, 0 group(s)
+overlay_read verified read 0 not_read 2
+agreement rules 1 stale 0 unused 1
+unused rule 0
+ownership pending unsupported ownership/skipped-group-reads-owned-macro at /s/dep/dep.h:1:1 (no rule matched a key of /m.cc; a dependency's own build may enter the group)
+
+{
+  "report": "slip.verify.v1",
+  "plan": "0101010101010101010101010101010101010101010101010101010101010101",
+  "closed_world": false,
+  "closed_world_effective": false,
+  "strict_patterns": false,
+  "round": 3,
+  "declared": "0202020202020202020202020202020202020202020202020202020202020202",
+  "rules": "64fab8eff99dfedb3dc2518673c0ed5527ad5f3271215570cd4b9492f8d9b120",
+  "image": [],
+  "overlay": "0707070707070707070707070707070707070707070707070707070707070707",
+  "limit": 64,
+  "locate": 16,
+  "verdict": "not_verified",
+  "observers": {
+    "plan": 2,
+    "selected": 2,
+    "verified": 2,
+    "unchanged": 0,
+    "mismatch": 0,
+    "not_parsed": 0,
+    "unverifiable": 0,
+    "never_parsed": 0,
+    "failed": 0,
+    "indeterminate_only": 0,
+    "verified_by_outcome": 0
+  },
+  "findings": {
+    "total": 0,
+    "listed": 0,
+    "groups": []
+  },
+  "not_verified": [],
+  "exemptions": [],
+  "overlay_read": [
+    {
+      "state": "verified",
+      "read": 0,
+      "not_read": 2
+    }
+  ],
+  "agreement": {
+    "rules": 1,
+    "stale": [],
+    "unused": [
+      0
+    ],
+    "ownership_pending": [
+      {
+        "observer": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+        "main": "/m.cc",
+        "causes": [
+          "unsupported ownership/skipped-group-reads-owned-macro"
+        ],
+        "file": "/s/dep/dep.h",
+        "line": 1,
+        "column": 1
+      }
+    ]
+  },
+  "run": "/store/runs/0003.run"
+}
+
+tier not_accepted: strict 2, by_outcome 0, not_accepted 0; run reasons ownership_pending
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 2,
+    "by_outcome": 0,
+    "not_accepted": 0
+  },
+  "reasons": [
+    "ownership_pending"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "main": "/m.cc",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": [
+        {
+          "reason": "ownership_pending"
+        }
+      ]
+    },
+    {
+      "position": 1,
+      "observer": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "main": "/m.cc",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    }
+  ]
+}
+
+state not_verified verdict Some(NotVerified)
+result 3a693f484cbc2ad1be95f54d57cb06ae18edea4c350d654b6d8e30dc5c5460e8
+## namespace_beside_rename
+plan 0101010101010101010101010101010101010101010101010101010101010101
+closed_world false effective false, strict_patterns false
+round 3
+declared 0202020202020202020202020202020202020202020202020202020202020202 rules 64c39a1817b8878fa09437e70e983ac934fa1ae7c1d4af074a83566adcf2cb33
+image overlay 0707070707070707070707070707070707070707070707070707070707070707
+selected 2 of 2
+observer verified 2
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
+findings 0 total, 0 listed, 0 group(s)
+overlay_read verified read 0 not_read 2
+agreement rules 2 stale 0 unused 2
+unused rule 0
+unused rule 1
+ownership pending unsupported ownership/skipped-group-reads-owned-macro at /s/dep/dep.h:1:1 (no rule matched a key of /m.cc; a dependency's own build may enter the group)
+
+{
+  "report": "slip.verify.v1",
+  "plan": "0101010101010101010101010101010101010101010101010101010101010101",
+  "closed_world": false,
+  "closed_world_effective": false,
+  "strict_patterns": false,
+  "round": 3,
+  "declared": "0202020202020202020202020202020202020202020202020202020202020202",
+  "rules": "64c39a1817b8878fa09437e70e983ac934fa1ae7c1d4af074a83566adcf2cb33",
+  "image": [],
+  "overlay": "0707070707070707070707070707070707070707070707070707070707070707",
+  "limit": 64,
+  "locate": 16,
+  "verdict": "not_verified",
+  "observers": {
+    "plan": 2,
+    "selected": 2,
+    "verified": 2,
+    "unchanged": 0,
+    "mismatch": 0,
+    "not_parsed": 0,
+    "unverifiable": 0,
+    "never_parsed": 0,
+    "failed": 0,
+    "indeterminate_only": 0,
+    "verified_by_outcome": 0
+  },
+  "findings": {
+    "total": 0,
+    "listed": 0,
+    "groups": []
+  },
+  "not_verified": [],
+  "exemptions": [],
+  "overlay_read": [
+    {
+      "state": "verified",
+      "read": 0,
+      "not_read": 2
+    }
+  ],
+  "agreement": {
+    "rules": 2,
+    "stale": [],
+    "unused": [
+      0,
+      1
+    ],
+    "ownership_pending": [
+      {
+        "observer": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+        "main": "/m.cc",
+        "causes": [
+          "unsupported ownership/skipped-group-reads-owned-macro"
+        ],
+        "file": "/s/dep/dep.h",
+        "line": 1,
+        "column": 1
+      }
+    ]
+  },
+  "run": "/store/runs/0003.run"
+}
+
+tier not_accepted: strict 2, by_outcome 0, not_accepted 0; run reasons ownership_pending
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 2,
+    "by_outcome": 0,
+    "not_accepted": 0
+  },
+  "reasons": [
+    "ownership_pending"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "main": "/m.cc",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": [
+        {
+          "reason": "ownership_pending"
+        }
+      ]
+    },
+    {
+      "position": 1,
+      "observer": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "main": "/m.cc",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    }
+  ]
+}
+
+state not_verified verdict Some(NotVerified)
+result ad48e8163f2ebcbe5676d6d1e79d668d1928b765ba0d3875f4ee94eba0d70a24

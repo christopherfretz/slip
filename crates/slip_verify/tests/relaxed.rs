@@ -1955,6 +1955,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     };
     res.validate().expect("v4 result with unwitnessed_patterns validates");
     assert!(

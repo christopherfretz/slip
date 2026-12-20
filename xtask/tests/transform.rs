@@ -330,6 +330,7 @@ fn result_of(
         tokens: result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     }
 }
 

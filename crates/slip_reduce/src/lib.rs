@@ -21,6 +21,7 @@ pub mod existing;
 pub mod fold;
 mod geometry;
 mod groups;
+pub mod ladder;
 mod meter;
 mod outcome;
 mod pass1;
