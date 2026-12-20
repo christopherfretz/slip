@@ -26,6 +26,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 #[derive(Default)]
 pub(super) struct Survey {
     seen: BTreeSet<Digest>,
+    pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -46,6 +47,9 @@ impl Survey {
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                    if let Some((lo, hi)) = opening.name {
+                        self.openings.insert(super::sweep::site(&blob.file, lo, hi));
+                    }
                     members.extend(opening.members);
                 }
             }
