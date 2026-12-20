@@ -1179,7 +1179,9 @@ fn wp288_an_accepted_candidate_says_accepted() {
 /// WP-288, the shape of the experiment that motivated the label: the
 /// rewritten call is inside a lambda in a function template's body (the
 /// declared site's holder), and the template's instantiation changes with
-/// it. Labelled a consequence, only; still `not_verified`.
+/// it. WP-291 flips it: the only difference of `each<int>` is at the
+/// declared site, so Rule S accepts it by outcome (§4.5), and it is no
+/// longer a `consequence`.
 #[test]
 fn wp288_a_consequence_through_a_lambda_in_a_template() {
     let t = Tree::new("consequence-lambda");
@@ -1194,22 +1196,20 @@ fn wp288_a_consequence_through_a_lambda_in_a_template() {
     let dir = t.path("times");
     std::fs::create_dir_all(&dir).unwrap();
     let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
-    assert!(s.check.has_line("state not_verified"), "{s:?}");
-    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
-    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:6:31", 1)], "lib::each");
+    assert!(!s.check.stdout.contains("not accepted:"), "{}", s.check.stdout);
 }
 
 /// WP-288 (design `verify-general-acceptance` §5.1 `bad-6`, §5.3, §5.4):
 /// the class template `box` is declared changed (an edit in its base
 /// clause), and an undeclared edit renames `tag(Mine)`, so
 /// `box<Mine>::found` resolves to the template `tag<T>` and its type is
-/// `long` where it was `int`: `bad-6`'s difference. `box<Mine>` is
-/// instantiated from `box`, so every derived finding of it, `found`'s
-/// included, is labelled `consequence`. The label decides nothing: the
-/// undeclared edit stays its own findings, the observer is not accepted,
-/// the result is `not_verified` with status 1, and `apply --patch`
-/// refuses it.
+/// `long` where it was `int`: `bad-6`'s difference. WP-291: the
+/// label is site-keyed now (§7.4), and `box<Mine>`'s differences are not
+/// at the declared site (`found` holds none), so nothing is labelled and
+/// Rule S accepts nothing: the undeclared edit stays its own findings, the
+/// observer is not accepted, the result is `not_verified` with status 1,
+/// and `apply --patch` refuses it.
 #[test]
 fn wp288_a_bad_6_shape_is_labelled_and_still_refused() {
     let t = Tree::new("consequence-bad-6");
@@ -1245,17 +1245,11 @@ fn wp288_a_bad_6_shape_is_labelled_and_still_refused() {
     assert!(s.check.has_line("finding derived_changed lib::box<lib::Mine>::found:"), "{s:?}");
     assert!(s.check.has_line("finding changed lib::box::found:"), "{s:?}");
     assert!(s.check.has_line("finding removed lib::tag(lib::Mine):"), "{s:?}");
-    assert!(
-        s.check.stdout.contains(
-            "not accepted: 1 observer(s)\n  0 with differences only in entities \
-             holding a declared change (build and tests judge)\n  1 with other differences\n"
-        ),
-        "{}",
-        s.check.stdout
-    );
-    // Every derived finding, `box<Mine>::found` among them, is labelled.
+    assert!(!s.check.stdout.contains("not accepted:"), "{}", s.check.stdout);
+    // No derived finding, `box<Mine>::found` among them, is labelled.
     assert_eq!(verify_counters(&t, "verify.findings.derived_changed"), [4]);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [4]);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
     assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
     assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0], "never in the tier");
     let out = t.slip(
@@ -1294,14 +1288,14 @@ fn same_body_tree(name: &str) -> Tree {
     t
 }
 
-/// The LIMIT of §7.4 `consequence` (review of WP-288, round 1), pinned to
-/// today's label: the label names the entity holding a declared change,
-/// not the edit, so an undeclared change beside the declared site in the
-/// same template body is labelled too, `only` included. It stays a label:
-/// the result is `not_verified` and the finding is printed. A later rule
-/// that narrows the label to the edit places flips this test.
+/// The former LIMIT of §7.4 `consequence` (review of WP-288, round 1),
+/// flipped by WP-291: the label was the entity holding a declared change,
+/// so an undeclared change beside the declared site in the same template
+/// body was labelled too. Rule S compares everything outside the site, so
+/// `lt(5, 4)` is a difference outside the hole: refused `holed_differs`,
+/// not labelled, not accepted.
 #[test]
-fn wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled() {
+fn wp288_an_undeclared_change_beside_a_declared_one_is_not_labelled() {
     let t = same_body_tree("wp288-same-body");
     let dir = t.path("times");
     std::fs::create_dir_all(&dir).unwrap();
@@ -1310,9 +1304,11 @@ fn wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled() {
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert_eq!(s.check.code(), Some(1), "{s:?}");
     assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
-    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
-    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert!(!s.check.stdout.contains("not accepted:"), "{}", s.check.stdout);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
 }
 
 /// Control for the limit: the same tree with only the declared change is
@@ -1383,13 +1379,35 @@ fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], tem
         s.check.stdout
     );
     assert_eq!(s.check.code(), Some(0), "{s:?}");
+    // Section 49: one entry per site under `declared_site`, its place the
+    // pre-image's path (absolute here) with line and column, and the
+    // pattern among its templates.
+    let section = by_outcome(t);
+    let declared: Vec<(&str, u64)> = section
+        .waived
+        .iter()
+        .filter(|w| w.cause == "declared_site")
+        .map(|w| (w.kind.as_str(), w.keys))
+        .collect();
+    assert_eq!(declared.len(), sites.len(), "{section:?}");
     for (site, k) in sites {
-        let line = format!("  waived declared_site {site} {k}");
-        assert!(s.check.stdout.lines().any(|l| l == line), "{line}\n{}", s.check.stdout);
+        let tail = format!("/{site}");
+        assert!(declared.iter().any(|(p, n)| p.ends_with(&tail) && n == k), "{site}\n{section:?}");
     }
-    assert!(s.check.stdout.contains(&format!(" {template}")), "{template}\n{}", s.check.stdout);
+    assert!(section.templates.iter().any(|x| x.name.starts_with(template)), "{template}\n{section:?}");
     assert_eq!(verify_counters(t, "verify.sites.accepted"), [n]);
     assert_eq!(verify_counters(t, "verify.findings.consequence"), [0]);
+}
+
+/// Section 49 (`ByOutcome`) of the one verify shard.
+fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
+    let plans: Vec<_> =
+        std::fs::read_dir(t.path("store/shards")).unwrap().flatten().map(|e| e.path()).collect();
+    let shards: Vec<_> =
+        std::fs::read_dir(plans[0].join("verify.1")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(shards.len(), 1, "{shards:?}");
+    let shard = slip_model::Shard::from_bytes(&std::fs::read(&shards[0]).unwrap()).unwrap();
+    shard.by_outcome.expect("a by_outcome section")
 }
 
 /// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
@@ -1663,16 +1681,33 @@ fn wp291_d2_a_body_with_a_pack_index_is_refused() {
 }
 
 /// WP-291 variant: the site in a lambda nested in the lambda of the
-/// reduced shape. The innermost lambda body bounds the full-expression.
+/// reduced shape, capturing explicitly. The innermost lambda body bounds
+/// the full-expression.
 #[test]
 fn wp291_variant_nested_lambdas() {
     let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
                return f(g(r[0]), g(r[5]));\n}\n\
                template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return [&] { return foo(a, b); }(); }, g);\n}\n";
+               return reduce(r, [](int a, int b) { return [a, b] { return foo(a, b); }(); }, g);\n}\n";
     let t = site_tree("wp291-nested", "c++17", lib, PARALLEL_USE);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:59", 1)], "lib::each");
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:62", 1)], "lib::each");
+}
+
+/// WP-291 variant: the same nested lambda capturing by default (`[&]`).
+/// Its implicit captures follow first use, which is inside the site:
+/// `bar(b, a)` captures `b` first, so the closure's capture list (outside
+/// the hole) differs. Refused, `holed_differs`: a real difference.
+#[test]
+fn wp291_variant_nested_lambdas_with_default_capture() {
+    let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return [&] { return foo(a, b); }(); }, g);\n}\n";
+    let t = site_tree("wp291-nested-default", "c++17", lib, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
 }
 
 /// WP-291 variant: the site in a function template's default argument.

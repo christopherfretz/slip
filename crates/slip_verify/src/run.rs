@@ -350,23 +350,21 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
 /// (§4.5: every `derived_changed` finding, and as many as
 /// `verify.sites.accepted` counts), and `verify.outcome.waived` is the
 /// section's `keys`; a shard without the section has no
-/// `verify.outcome.waived` and no `verify.sites.accepted`. Section 49's
-/// own invariants (a `mismatch` verdict whose `total` is `keys`) are the
-/// decoder's.
+/// `verify.outcome.waived` (Rule S's `verify.sites.accepted` stands without
+/// it: what the rule accepted in an observer another finding keeps out of
+/// the tier). Section 49's own invariants (a `mismatch` verdict whose
+/// `total` is `keys`) are the decoder's.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
-    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
     let Some(b) = &shard.by_outcome else {
-        return match (waived, sites) {
-            (None, 0) => Ok(()),
-            (Some(_), _) => Err("the shard has a counter verify.outcome.waived and no \
-                                 by_outcome section"
+        return match waived {
+            None => Ok(()),
+            Some(_) => Err("the shard has a counter verify.outcome.waived and no by_outcome \
+                            section"
                 .to_owned()),
-            (None, _) => Err(format!(
-                "the shard has a counter {SITES_ACCEPTED_COUNTER} and no by_outcome section"
-            )),
         };
     };
+    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
     let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
     let changed = counts[kind_index(FindingKind::DerivedChanged)];
     if changed != sites || indeterminate.checked_add(sites) != Some(verdict.total) {

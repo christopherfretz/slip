@@ -614,20 +614,37 @@ mod tests {
         assert_eq!(d.consequences.len(), 1, "{d:?}");
     }
 
-    /// Mutant "drop condition 3": a specialisation whose tree is
-    /// indeterminate (a constructor of a class template with a
-    /// mem-initializer: the tree has no node for it). Refused, never
-    /// labelled.
+    /// Mutant "drop condition 3": a node the tree has no form for
+    /// (a user-defined literal) outside the site makes the
+    /// specialisation's tree indeterminate. Refused, never labelled.
     #[test]
     fn rule_s_refuses_an_indeterminate_specialisation() {
         let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
-                   template <class T> struct box {\n  int v;\n  \
-                   box() : v(1) { v = [](int a, int b) { return foo(a, b); }(1, 2); }\n};\n\
-                   int ua() { return box<int>().v; }\n";
+                   int operator\"\"_k(unsigned long long v);\n\
+                   template <class T> int each(T x) {\n  \
+                   return [](int a, int b) { return foo(a, b); }(1, 2) + 1_k + int(x);\n}\n\
+                   int ua() { return each(2); }\n";
         let post = pre.replace("foo(a, b)", "bar(b, a)");
         let d = decided(pre, "foo(a, b)", &post, "bar(b, a)");
         assert!(d.accepted.is_empty(), "{d:?}");
         assert_eq!(d.refused.get("indeterminate"), Some(&1), "{d:?}");
+        assert!(d.consequences.is_empty(), "{d:?}");
+    }
+
+    /// Mutant "accept DerivedDiffers": the site is an unevaluated operand
+    /// (`decltype`), which the walk digests as a derived unit under the
+    /// specialisation's definition. The tree's hole does not reach that
+    /// unit, so it differs: refused, `derived_differs`, never labelled.
+    #[test]
+    fn rule_s_refuses_a_site_in_an_unevaluated_operand() {
+        let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
+                   template <class T> int each(T x) {\n  \
+                   decltype(foo(1, 2)) y = int(x);\n  return y;\n}\n\
+                   int ua() { return each(2); }\n";
+        let post = pre.replace("foo(1, 2)", "bar(2, 1)");
+        let d = decided(pre, "foo(1, 2)", &post, "bar(2, 1)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("derived_differs"), Some(&1), "{d:?}");
         assert!(d.consequences.is_empty(), "{d:?}");
     }
 
