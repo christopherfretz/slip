@@ -50,7 +50,7 @@ use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
     Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind, FindingName,
-    NotWaived, Verdict, VerdictKind,
+    NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
@@ -388,10 +388,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         &post.nomination_witnesses,
     ));
     drop(pre_image);
+    let mut one_sided = std::mem::take(&mut comparison.one_sided_derived);
+    one_sided.truncate(params.limit);
     // WP-287: what the blame of step 5 reads after step 6, kept before the
     // verdict keeps the first `limit` findings. Read by no verdict.
     let locate_n = params.locate;
-    let keys = locate::traced(&comparison.findings, params.limit, locate_n);
+    let mut keys = locate::traced(&comparison.findings, params.limit, locate_n);
+    if locate_n > 0 {
+        keys.extend(locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post));
+        keys.sort_unstable();
+        keys.dedup();
+    }
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
@@ -414,6 +421,12 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         match post_side {
             Some(post_side) if same => {
                 locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+                locate::fill_one_sided(
+                    &mut one_sided,
+                    locate_n,
+                    pre_side.as_ref(),
+                    Some(&post_side),
+                );
                 (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
                 sides = (pre_side, Some(post_side));
             }
@@ -423,10 +436,44 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                 post.not_waived.clear();
                 post.finding_causes.clear();
                 post.operands_one_sided = 0;
+                one_sided.clear();
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
         }
+    } else if !one_sided.is_empty() && locate_n > 0 {
+        let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
+        let post_side = if post_keys.is_empty() {
+            None
+        } else {
+            let existing = params.declared.existing();
+            let existing_local = params.declared.existing_local();
+            let take = |input: &slip_digest::Input<'_>| {
+                locate::take(
+                    input,
+                    rules,
+                    files,
+                    existing,
+                    existing_local,
+                    &active_openings,
+                    &post_keys,
+                )
+            };
+            let again = post_again(params, through.as_ref(), observer, job.round, take);
+            post.reparsed += 1;
+            let (again_shard, side) = again?;
+            let same = again_shard.outcome.status == Status::Ok
+                && again_shard.inputs == shard.inputs
+                && side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
+            // Report-only: if the post-image moved during this informational
+            // re-parse, omit post-side names rather than changing a verified
+            // verdict.
+            side.filter(|_| same)
+        };
+        locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
+    post.one_sided_derived = (!one_sided.is_empty()
+        && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
+    .then_some(OneSidedDerivedSection { entries: one_sided });
     post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
     Ok(post.finish(&mut shard, v))
 }
@@ -1243,9 +1290,20 @@ fn pre_image(
                             Some(&rcx),
                         );
                         let side = match &comparison {
-                            Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
-                                let keys = locate::traced(&c.findings, limit, locate_n);
-                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
+                            Ok(c) if locate_n > 0 => {
+                                let mut keys = locate::traced(&c.findings, limit, locate_n);
+                                let kept_one_sided =
+                                    &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
+                                keys.extend(locate::wanted_one_sided(
+                                    kept_one_sided,
+                                    locate_n,
+                                    OneSidedSide::Pre,
+                                ));
+                                keys.sort_unstable();
+                                keys.dedup();
+                                (!c.findings.is_empty() || !keys.is_empty()).then(|| {
+                                    locate::take(input, &no_rules, None, &[], &[], &[], &keys)
+                                })
                             }
                             _ => None,
                         };
@@ -1399,6 +1457,9 @@ struct Post {
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
+    /// Section 68 (`one_sided_derived`, ignorable): listed unmarked one-sided
+    /// derived keys with side, display name, and first-mark position.
+    one_sided_derived: Option<OneSidedDerivedSection>,
     /// When the tier refused: what each rule did not waive (WP-279).
     not_waived: Vec<NotWaived>,
     /// The cause of each indeterminate finding's key (§4 step 5
@@ -1454,6 +1515,36 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
+}
+
+#[allow(clippy::too_many_arguments, reason = "optional non-zero counters gathered in Post::finish")]
+fn push_optional_counters(
+    counters: &mut Vec<Counter>,
+    operands_one_sided: u64,
+    unstable: u64,
+    panicked: u64,
+    pre_unmarked: u64,
+    cmdline_skipped_count: u64,
+    predefine_skipped_count: u64,
+    cmdline_once_guard_count: u64,
+    relaxed_stats: &RelaxedStats,
+) {
+    for (name, value) in [
+        ("verify.derived.operands_one_sided", operands_one_sided),
+        ("verify.traces.unstable", unstable),
+        ("verify.traces.panicked", panicked),
+        ("verify.invalid.unmarked.pre", pre_unmarked),
+        (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
+        (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
+        (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
+    ]
+    .into_iter()
+    .chain(relaxed_counters(relaxed_stats))
+    {
+        if value > 0 {
+            counters.push(Counter { name: name.to_owned(), value });
+        }
+    }
 }
 
 /// The counters of §7.2 that `finish` writes whatever their value: the
@@ -1551,6 +1642,7 @@ impl Post {
             nomination_witnesses,
             nominees,
             outcome: None,
+            one_sided_derived: None,
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
@@ -1609,27 +1701,23 @@ impl Post {
             nomination_witnesses: _,
             nominees: _,
             outcome,
+            one_sided_derived,
             not_waived,
             finding_causes,
             blame,
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
-        for (name, value) in [
-            ("verify.derived.operands_one_sided", operands_one_sided),
-            ("verify.traces.unstable", unstable),
-            ("verify.traces.panicked", panicked),
-            ("verify.invalid.unmarked.pre", pre_unmarked),
-            (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
-            (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
-            (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
-        ]
-        .into_iter()
-        .chain(relaxed_counters(&relaxed_stats))
-        {
-            if value > 0 {
-                counters.push(Counter { name: name.to_owned(), value });
-            }
-        }
+        push_optional_counters(
+            &mut counters,
+            operands_one_sided,
+            unstable,
+            panicked,
+            pre_unmarked,
+            cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            &relaxed_stats,
+        );
         let refused = matches!(outcome, Some(Err(_)));
         let by_outcome = tier_counters(outcome, &v, &mut counters);
         let not_waived = if refused && by_outcome.is_none() { not_waived } else { Vec::new() };
@@ -1675,6 +1763,7 @@ impl Post {
         out.by_outcome = by_outcome;
         out.causes = causes;
         out.blame = blame;
+        out.one_sided_derived = one_sided_derived;
         out
     }
 }

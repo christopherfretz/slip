@@ -874,10 +874,14 @@ impl Tally {
 }
 
 /// The digest tests' header lines (`crates/slip_digest/tests/common`):
-/// `// std:`, `// args:`, `// target:`.
-fn header(main: &str) -> (String, Vec<String>, Option<String>) {
-    let (mut std, mut args, mut target) = ("c++20".to_owned(), Vec::new(), None);
+/// `// std:`, `// args:`, `// target:`, `// module:`.
+fn header(main: &str) -> (String, Vec<String>, Option<String>, bool) {
+    let (mut std, mut args, mut target, mut has_module) =
+        ("c++20".to_owned(), Vec::new(), None, false);
     for line in main.lines() {
+        if line == "#include \"side.h\"" {
+            continue;
+        }
         let Some(rest) = line.strip_prefix("// ") else { break };
         let Some((key, value)) = rest.split_once(": ") else { break };
         match key {
@@ -886,21 +890,23 @@ fn header(main: &str) -> (String, Vec<String>, Option<String>) {
                 args = value.split(' ').filter(|a| !a.is_empty()).map(str::to_owned).collect();
             }
             "target" => target = Some(value.trim().to_owned()),
+            "module" => has_module = true,
             "errors" => {}
             _ => break,
         }
     }
-    (std, args, target)
+    (std, args, target, has_module)
 }
 
 /// Writes one side of the test `dir` under `root/<n>` and returns the
-/// command line, as the digest tests' `side_files` makes the snippet.
+/// command line plus whether the fixture declares a `// module:` dependency,
+/// as the digest tests' `side_files` makes the snippet.
 fn write_side(
     dir: &Path,
     b_side: bool,
     out: &Path,
     support: &[(String, String)],
-) -> Option<Vec<String>> {
+) -> Option<(Vec<String>, bool)> {
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         if e.path().is_file() {
@@ -916,6 +922,7 @@ fn write_side(
     } else {
         files.get(if b_side { "b.cpp" } else { "a.cpp" })?.clone()
     };
+    let (std, args, target, has_module) = header(&main);
     std::fs::write(out.join("main.cpp"), &main).ok()?;
     for (name, text) in &files {
         if !matches!(name.as_str(), "t.cpp" | "a.cpp" | "b.cpp" | "expect.txt") {
@@ -927,13 +934,12 @@ fn write_side(
             std::fs::write(out.join(name), text).ok()?;
         }
     }
-    let (std, args, target) = header(&main);
     let mut line = vec!["clang++".to_owned(), format!("-std={std}")];
     line.extend(target.map(|t| format!("--target={t}")));
     line.extend(args);
     line.push(format!("-I{}", out.display()));
     line.push(out.join("main.cpp").display().to_string());
-    Some(line)
+    Some((line, has_module))
 }
 
 /// The class of a reference whose text is not its referent's identifier,
@@ -985,101 +991,114 @@ const EXPLAINED: &[&str] = &[
     "inheriting constructor: the name its qualifier is written with",
 ];
 
-fn sweep_one(line: &[String], root: &Path, label: &str) -> Tally {
+/// Named exception class for `// module:` pair-test sides whose precompiled
+/// `.pcm` interface is absent in this sweep: Kiln hits fatal `module not found`
+/// and WP-5444 withholds the cut-short unit (`Ok((_, None))`).
+const MODULE_WITHHELD_CLASS: &str = "withheld: module interface not found (WP-5444)";
+/// Exact number of `// module:` pair-test sides withheld in the sweep: 14 of
+/// the 15 `// module:` sides import a missing `.pcm` interface and are
+/// withheld, while `differ/UnitKind/Implementation B` (`export module m;`)
+/// defines its own interface and completes cleanly.
+const EXPECTED_MODULE_WITHHELD: usize = 14;
+
+fn sweep_unit(u: &Unit<'_>, label: &str) -> Tally {
+    let mut t = Tally::default();
+    let sm = u.sm();
+    for r in written_refs(u) {
+        t.refs += 1;
+        let Some(text) = sm.span_text(r.name) else {
+            t.except("no text for the span", format!("{label}: {r:?}"));
+            continue;
+        };
+        match classify(u, r.role, text, r.referent) {
+            Ok(()) => t.checked += 1,
+            Err(class) if EXPLAINED.contains(&class) => {
+                t.except(class, format!("{label}: `{text}`"));
+            }
+            Err(class) => {
+                t.except(class, format!("{label}: `{text}` {:?}", r.role));
+                t.failures.push(format!(
+                    "{label}: {:?} `{text}` -> {:?} ({class})",
+                    r.role,
+                    u.ast().decls.get(r.referent).kind()
+                ));
+            }
+        }
+    }
+    let names = decl_names(u);
+    for n in &names {
+        let kind = u.ast().decls.get(n.decl).kind();
+        if matches!(
+            kind,
+            DeclKind::Friend
+                | DeclKind::FriendTemplate
+                | DeclKind::UsingDirective
+                | DeclKind::UsingEnum
+        ) {
+            t.failures.push(format!("{label}: a {kind:?} row is a declaration name"));
+        }
+        if row(u, n.decl) != Some(n.kind) {
+            t.failures.push(format!("{label}: `row` disagrees with {n:?}"));
+        }
+    }
+    // No recorded name is found as a constructor's using-shadow
+    // (`via_using` counts one anyway: `crates/slip_kiln/src/written.rs`).
+    for (_, e) in u.ast().written_refs.iter() {
+        if e.found.is_some_and(|f| u.ast().decls.get(f).kind() == DeclKind::ConstructorUsingShadow)
+        {
+            t.ctor_shadow_found += 1;
+        }
+    }
+    let ast = u.ast();
+    for (d, e) in ast.decl_extents.iter() {
+        if !e.name.lo.is_valid() {
+            continue;
+        }
+        t.decl_rows_named += 1;
+        // A named row `decl_names` leaves out: each for a reason of its
+        // documentation, counted by class; any other is a failure.
+        if names.iter().any(|n| n.decl == d) {
+            continue;
+        }
+        let kind = ast.decls.get(d).kind();
+        let class = if ast.described_template(d).is_some() {
+            "row left out: a template's pattern"
+        } else if matches!(kind, DeclKind::Friend | DeclKind::FriendTemplate) {
+            "row left out: a friend declaration"
+        } else if matches!(kind, DeclKind::UsingDirective | DeclKind::UsingEnum) {
+            "row left out: names another declaration"
+        } else if ident_of(u, d).is_none() || matches!(kind, DeclKind::CXXConversion) {
+            "row left out: not an identifier"
+        } else {
+            t.failures.push(format!(
+                "{label}: the row of {kind:?} `{}` has no name",
+                sm.span_text(e.name).unwrap_or("?")
+            ));
+            continue;
+        };
+        t.except(class, format!("{label}: {kind:?} `{}`", sm.span_text(e.name).unwrap_or("?")));
+    }
+    for n in names {
+        t.decl_names += 1;
+        match (sm.span_text(n.name), ident_of(u, n.decl)) {
+            (Some(a), Some(b)) if a == b => t.decl_checked += 1,
+            (Some(a), Some(b)) if b.is_empty() => {
+                t.except("deduction guide name", format!("{label}: `{a}`"));
+            }
+            (a, b) => t.failures.push(format!("{label}: decl name {a:?} is not {b:?}")),
+        }
+    }
+    t
+}
+
+fn sweep_one(line: &[String], root: &Path, label: &str, has_module: bool) -> Tally {
     let mut t = Tally { sides: 1, ..Tally::default() };
     let o = observer(root, line);
-    let look = |u: &Unit<'_>| {
-        let mut t = Tally::default();
-        let sm = u.sm();
-        for r in written_refs(u) {
-            t.refs += 1;
-            let Some(text) = sm.span_text(r.name) else {
-                t.except("no text for the span", format!("{label}: {r:?}"));
-                continue;
-            };
-            match classify(u, r.role, text, r.referent) {
-                Ok(()) => t.checked += 1,
-                Err(class) if EXPLAINED.contains(&class) => {
-                    t.except(class, format!("{label}: `{text}`"));
-                }
-                Err(class) => {
-                    t.except(class, format!("{label}: `{text}` {:?}", r.role));
-                    t.failures.push(format!(
-                        "{label}: {:?} `{text}` -> {:?} ({class})",
-                        r.role,
-                        u.ast().decls.get(r.referent).kind()
-                    ));
-                }
-            }
-        }
-        let names = decl_names(u);
-        for n in &names {
-            let kind = u.ast().decls.get(n.decl).kind();
-            if matches!(
-                kind,
-                DeclKind::Friend
-                    | DeclKind::FriendTemplate
-                    | DeclKind::UsingDirective
-                    | DeclKind::UsingEnum
-            ) {
-                t.failures.push(format!("{label}: a {kind:?} row is a declaration name"));
-            }
-            if row(u, n.decl) != Some(n.kind) {
-                t.failures.push(format!("{label}: `row` disagrees with {n:?}"));
-            }
-        }
-        // No recorded name is found as a constructor's using-shadow
-        // (`via_using` counts one anyway: `crates/slip_kiln/src/written.rs`).
-        for (_, e) in u.ast().written_refs.iter() {
-            if e.found
-                .is_some_and(|f| u.ast().decls.get(f).kind() == DeclKind::ConstructorUsingShadow)
-            {
-                t.ctor_shadow_found += 1;
-            }
-        }
-        let ast = u.ast();
-        for (d, e) in ast.decl_extents.iter() {
-            if !e.name.lo.is_valid() {
-                continue;
-            }
-            t.decl_rows_named += 1;
-            // A named row `decl_names` leaves out: each for a reason of its
-            // documentation, counted by class; any other is a failure.
-            if names.iter().any(|n| n.decl == d) {
-                continue;
-            }
-            let kind = ast.decls.get(d).kind();
-            let class = if ast.described_template(d).is_some() {
-                "row left out: a template's pattern"
-            } else if matches!(kind, DeclKind::Friend | DeclKind::FriendTemplate) {
-                "row left out: a friend declaration"
-            } else if matches!(kind, DeclKind::UsingDirective | DeclKind::UsingEnum) {
-                "row left out: names another declaration"
-            } else if ident_of(u, d).is_none() || matches!(kind, DeclKind::CXXConversion) {
-                "row left out: not an identifier"
-            } else {
-                t.failures.push(format!(
-                    "{label}: the row of {kind:?} `{}` has no name",
-                    sm.span_text(e.name).unwrap_or("?")
-                ));
-                continue;
-            };
-            t.except(class, format!("{label}: {kind:?} `{}`", sm.span_text(e.name).unwrap_or("?")));
-        }
-        for n in names {
-            t.decl_names += 1;
-            match (sm.span_text(n.name), ident_of(u, n.decl)) {
-                (Some(a), Some(b)) if a == b => t.decl_checked += 1,
-                (Some(a), Some(b)) if b.is_empty() => {
-                    t.except("deduction guide name", format!("{label}: `{a}`"));
-                }
-                (a, b) => t.failures.push(format!("{label}: decl name {a:?} is not {b:?}")),
-            }
-        }
-        t
-    };
-    match parse_observer_with(&o, Phase::Map, 1, options(true), look) {
+    match parse_observer_with(&o, Phase::Map, 1, options(true), |u| sweep_unit(u, label)) {
         Ok((_, Some(found))) => t.add(found),
+        Ok((_, None)) if has_module => {
+            t.except(MODULE_WITHHELD_CLASS, label.to_owned());
+        }
         Ok((_, None)) | Err(_) => t.unparsed += 1,
     }
     t
@@ -1096,7 +1115,7 @@ fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
         ));
     }
     let root = tree("pairs");
-    let mut jobs: Vec<(Vec<String>, String)> = Vec::new();
+    let mut jobs: Vec<(Vec<String>, String, bool)> = Vec::new();
     for group in ["differ", "equal", "demand", "indeterminate"] {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for short in std::fs::read_dir(digest.join(group)).unwrap().flatten() {
@@ -1112,8 +1131,8 @@ fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
                 let out = root.join(jobs.len().to_string());
                 std::fs::create_dir_all(&out).unwrap();
                 let rel = dir.strip_prefix(&digest).unwrap().display().to_string();
-                if let Some(line) = write_side(&dir, b, &out, &support) {
-                    jobs.push((line, format!("{rel} {}", if b { "B" } else { "A" })));
+                if let Some((line, has_module)) = write_side(&dir, b, &out, &support) {
+                    jobs.push((line, format!("{rel} {}", if b { "B" } else { "A" }), has_module));
                 }
             }
         }
@@ -1128,7 +1147,7 @@ fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
             "-std=c++20".to_owned(),
             out.join("main.cpp").display().to_string(),
         ];
-        jobs.push((line, format!("shape {i}")));
+        jobs.push((line, format!("shape {i}"), false));
     }
     // Every command has the one directory `root`, so the threads set one
     // current directory.
@@ -1142,8 +1161,8 @@ fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
                     let mut t = Tally::default();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((line, label)) = jobs.get(i) else { break };
-                        t.add(sweep_one(line, &root, label));
+                        let Some((line, label, has_module)) = jobs.get(i) else { break };
+                        t.add(sweep_one(line, &root, label, *has_module));
                     }
                     t
                 })
@@ -1171,7 +1190,12 @@ fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
     let _ = std::fs::remove_dir_all(&root);
     assert!(total.sides > 3000, "the sweep found the pair tests");
     assert!(total.checked > 10_000, "the sweep checked references");
-    assert_eq!(total.unparsed, 0, "every side and shape parsed");
+    assert_eq!(total.unparsed, 0, "every non-module side and shape parsed");
+    let module_withheld = total.except.get(MODULE_WITHHELD_CLASS).map_or(0, |&(n, _)| n);
+    assert_eq!(
+        module_withheld, EXPECTED_MODULE_WITHHELD,
+        "expected {EXPECTED_MODULE_WITHHELD} module sides withheld under WP-5444, got {module_withheld}"
+    );
     assert_eq!(total.ctor_shadow_found, 0, "a name found as a constructor shadow: turn M11 around");
     assert!(
         total.failures.is_empty(),

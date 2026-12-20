@@ -38,7 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, Site, Verdict, VerdictKind, Where,
+    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
+    Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -923,6 +924,25 @@ pub const CONSEQUENCE_COUNTER: &str = "verify.findings.consequence";
 /// where §4 put it; written only when not 0.
 pub const CONSEQUENCE_ONLY_COUNTER: &str = "verify.outcome.consequence_only";
 
+/// One folded group of unmarked one-sided derived keys (section 68,
+/// `one_sided_derived`) across compared observers. Report-only.
+#[derive(Clone, Debug)]
+struct OneSidedGroup {
+    side: OneSidedSide,
+    key: Digest,
+    file: Vec<u8>,
+    name: String,
+    site_file: Vec<u8>,
+    line: u64,
+    column: u64,
+    observers: u64,
+    first_pos: u64,
+    first: Vec<u8>,
+    /// `(name.is_empty(), index)`: total order for picking a deterministic,
+    /// shard-order-independent representative that prefers a located entry.
+    shown_rank: (bool, u64),
+}
+
 /// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
 #[derive(Clone, Debug, Default)]
 struct ReadOnlyCutFold {
@@ -1309,6 +1329,13 @@ pub struct Report {
     /// cut, so `read_only_cuts_text` prints notes only for `mismatch` or stale
     /// observers.
     read_only_cuts_mismatch: BTreeSet<u64>,
+    /// Sum of `Verdict::only_pre` across accepted compared shards. Report-only.
+    one_sided_pre_total: u64,
+    /// Sum of `Verdict::only_post` across accepted compared shards. Report-only.
+    one_sided_post_total: u64,
+    /// Section 68 (`one_sided_derived`) folded across accepted compared shards,
+    /// keyed by `(side, key)`. Report-only.
+    one_sided_derived: BTreeMap<(OneSidedSide, Digest), OneSidedGroup>,
     /// Structured physical point `(input_path, post_byte_offset)` of the first
     /// error diagnostic for `not_parsed` observers that carried one.
     first_error_points: BTreeMap<u64, (Vec<u8>, u64)>,
@@ -1407,6 +1434,9 @@ impl Report {
             read_only_cuts: BTreeMap::new(),
             read_only_cuts_more: BTreeMap::new(),
             read_only_cuts_mismatch: BTreeSet::new(),
+            one_sided_pre_total: 0,
+            one_sided_post_total: 0,
+            one_sided_derived: BTreeMap::new(),
             first_error_points: BTreeMap::new(),
         }
     }
@@ -2842,6 +2872,18 @@ impl Report {
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
         }
+        // Section 68 (`one_sided_derived`, ignorable) and `Verdict::only_pre` /
+        // `only_post`: report-only fold over every compared shard (including
+        // observers Rule U later marks `unchanged`).
+        if fold {
+            if let Some(v) = &s.verdict {
+                self.one_sided_pre_total = self.one_sided_pre_total.saturating_add(v.only_pre);
+                self.one_sided_post_total = self.one_sided_post_total.saturating_add(v.only_post);
+            }
+            if let Some(section) = &s.one_sided_derived {
+                self.fold_one_sided_derived(index, main, section);
+            }
+        }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             is_stale = self.fold_rule_use(index, observer, main, u);
         }
@@ -3535,6 +3577,9 @@ impl Report {
         }
         if let Some(v) = self.identical_json() {
             members.push(("identical", v));
+        }
+        if self.has_one_sided_derived() {
+            members.push(("one_sided_derived", self.one_sided_derived_json()));
         }
         members.push(("run", bytes(&h.run)));
         obj(members)
@@ -4453,6 +4498,7 @@ impl Report {
         self.ownership_text(&mut out);
         self.rebuilt_text(&mut out);
         self.read_only_cuts_text(&mut out);
+        self.one_sided_derived_text(&mut out);
         self.spellings_text(&mut out);
         self.patterns_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
@@ -4993,6 +5039,148 @@ impl Report {
         }
         let shown_files: Vec<&Vec<u8>> = shown.iter().map(|(f, _, _)| *f).collect();
         read_only_cuts_more_line(out, &shown_files, &dropping);
+    }
+
+    /// Whether the report recorded any unmarked one-sided derived key count or
+    /// entry.
+    fn has_one_sided_derived(&self) -> bool {
+        self.one_sided_pre_total > 0
+            || self.one_sided_post_total > 0
+            || !self.one_sided_derived.is_empty()
+    }
+
+    /// Folds one compared shard's section 68 (`one_sided_derived`) into
+    /// `self.one_sided_derived`, order-independently across shards.
+    fn fold_one_sided_derived(
+        &mut self,
+        index: u64,
+        main: &[u8],
+        section: &OneSidedDerivedSection,
+    ) {
+        for e in &section.entries {
+            let rank = (e.name.is_empty(), index);
+            match self.one_sided_derived.get_mut(&(e.side, e.key)) {
+                Some(slot) => {
+                    slot.observers += 1;
+                    if index < slot.first_pos {
+                        slot.first_pos = index;
+                        slot.first = main.to_vec();
+                    }
+                    if rank < slot.shown_rank {
+                        slot.shown_rank = rank;
+                        slot.file.clone_from(&e.file);
+                        slot.name.clone_from(&e.name);
+                        slot.site_file.clone_from(&e.site_file);
+                        slot.line = e.line;
+                        slot.column = e.column;
+                    }
+                }
+                None => {
+                    self.one_sided_derived.insert(
+                        (e.side, e.key),
+                        OneSidedGroup {
+                            side: e.side,
+                            key: e.key,
+                            file: e.file.clone(),
+                            name: e.name.clone(),
+                            site_file: e.site_file.clone(),
+                            line: e.line,
+                            column: e.column,
+                            observers: 1,
+                            first_pos: index,
+                            first: main.to_vec(),
+                            shown_rank: rank,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn sorted_one_sided_derived(&self) -> Vec<&OneSidedGroup> {
+        let mut out: Vec<&OneSidedGroup> = self.one_sided_derived.values().collect();
+        out.sort_by(|a, b| {
+            (a.side, &a.file, &a.name, a.key).cmp(&(b.side, &b.file, &b.name, b.key))
+        });
+        out
+    }
+
+    /// JSON object for section 68 (`one_sided_derived`): total counts and every
+    /// folded group with its side, key, display name, file, first-mark site,
+    /// observer count and earliest observer main file.
+    fn one_sided_derived_json(&self) -> Value {
+        let listed = self
+            .sorted_one_sided_derived()
+            .into_iter()
+            .map(|g| {
+                let site = if g.site_file.is_empty() && g.line == 0 {
+                    Value::Null
+                } else {
+                    obj(vec![
+                        ("file", bytes(&g.site_file)),
+                        ("line", uv(g.line)),
+                        ("column", uv(g.column)),
+                    ])
+                };
+                obj(vec![
+                    ("side", Value::Str(g.side.name().to_owned())),
+                    ("key", digest(&g.key)),
+                    ("name", Value::Str(g.name.clone())),
+                    ("file", bytes(&g.file)),
+                    ("site", site),
+                    ("observers", uv(g.observers)),
+                    ("first", bytes(&g.first)),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("only_pre", uv(self.one_sided_pre_total)),
+            ("only_post", uv(self.one_sided_post_total)),
+            ("listed", Value::Array(listed)),
+        ])
+    }
+
+    /// Text lines for section 68 (`one_sided_derived`), naming each folded
+    /// unmarked one-sided derived key (side, key, observer count, name, first
+    /// observer, and position). Report-only.
+    pub fn one_sided_derived_text(&self, out: &mut String) {
+        if !self.has_one_sided_derived() {
+            return;
+        }
+        let groups = self.sorted_one_sided_derived();
+        for g in groups.iter().take(TEXT_MAX) {
+            line(
+                out,
+                &format!(
+                    "one_sided_derived {} {} observers {}",
+                    g.side.name(),
+                    short(&g.key),
+                    g.observers
+                ),
+                &[&text(&g.name)],
+            );
+            let _ = writeln!(out, "  first {}", path(&g.first));
+            if !g.site_file.is_empty() || g.line > 0 {
+                let where_pos = if g.line > 0 {
+                    format!("{}:{}:{}", path(&g.site_file), g.line, g.column)
+                } else {
+                    path(&g.site_file)
+                };
+                let _ = writeln!(out, "  at {where_pos}");
+            } else if !g.file.is_empty() {
+                let _ = writeln!(out, "  at {}", path(&g.file));
+            }
+        }
+        if groups.len() > TEXT_MAX {
+            let _ = writeln!(out, "one_sided_derived: {} more", groups.len() - TEXT_MAX);
+        }
+        let _ = writeln!(
+            out,
+            "one_sided_derived: {} only_pre, {} only_post, {} group(s)",
+            self.one_sided_pre_total,
+            self.one_sided_post_total,
+            groups.len(),
+        );
     }
 
     /// The `ownership` lines of §9.6 (conflicts and unkeyable entries, without

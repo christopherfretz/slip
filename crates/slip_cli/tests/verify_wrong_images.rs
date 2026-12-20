@@ -1314,5 +1314,235 @@ fn wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+fn check_tu_non_matching_rule(
+    side_dir_real: &Path,
+    tu: &str,
+    cxx: &str,
+    std_: &str,
+    flags: &[String],
+    empty_rules: &slip_model::keys::RuleTable,
+    ruled: &slip_model::keys::RuleTable,
+) -> Option<Vec<String>> {
+    use slip_digest::{Detail, Options, ReadOnly};
+    use slip_kiln::ParseOptions;
+    use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
+
+    let main_path = side_dir_real.join(tu);
+    if !main_path.is_file() {
+        return None;
+    }
+    let mut argv = vec![
+        cxx.as_bytes().to_vec(),
+        format!("-std={std_}").into_bytes(),
+        b"-I.".to_vec(),
+        b"-Idep".to_vec(),
+    ];
+    for f in flags {
+        argv.push(f.as_bytes().to_vec());
+    }
+    argv.push(b"-c".to_vec());
+    argv.push(tu.as_bytes().to_vec());
+    let command = Command {
+        directory: side_dir_real.as_os_str().as_encoded_bytes().to_vec(),
+        argv,
+        env: Vec::new(),
+    };
+    let observer = Observer {
+        id: command.observer_id(),
+        command,
+        language: Language::Cxx,
+        main: FileRef {
+            path: main_path.as_os_str().as_encoded_bytes().to_vec(),
+            size: 0,
+            content: Digest([0; 32]),
+        },
+        cost_hint: 1,
+        origins: vec![Origin { configuration: 0, entry: 0 }],
+    };
+    let mut parse_opts = ParseOptions::default();
+    parse_opts.pp_record = true;
+    parse_opts.lookups = true;
+    match slip_kiln::parse_observer_with(&observer, Phase::Verify, 0, parse_opts, |unit| {
+        if unit.errors() != 0 {
+            return None;
+        }
+        let identity = |p: &[u8]| p.to_vec();
+        let opts = |rules, read_only, rule_use| Options {
+            rules,
+            read_only,
+            existing: &[],
+            existing_local: &[],
+            existing_openings: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use,
+            reach_net: false,
+            owned_lists: false,
+        };
+        let base = slip_digest::map::digest_unit(
+            unit,
+            &opts(empty_rules, ReadOnly::NO_FILE, false),
+            &identity,
+        )
+        .expect("digest empty");
+        let owned =
+            slip_digest::map::digest_unit(unit, &opts(ruled, ReadOnly::NO_FILE, true), &identity)
+                .expect("digest ruled owned");
+        let ro = slip_digest::map::digest_unit(
+            unit,
+            &opts(ruled, ReadOnly::EVERY_FILE, true),
+            &identity,
+        )
+        .expect("digest ruled ro");
+        let mut diffs = Vec::new();
+        for (label, got) in [("owned", &owned), ("every_file_ro", &ro)] {
+            if base.digests != got.digests
+                || base.names != got.names
+                || base.causes != got.causes
+                || !got.rule_use.is_empty()
+            {
+                diffs.push(format!(
+                    "{label}: digests_eq={} names_eq={} causes_eq={} rule_use={}",
+                    base.digests == got.digests,
+                    base.names == got.names,
+                    base.causes == got.causes,
+                    got.rule_use.len()
+                ));
+            }
+        }
+        Some(diffs)
+    }) {
+        Ok((_, res)) => res.flatten(),
+        Err(e) => {
+            assert!(!e.contains("panicked"), "{tu}: callback panicked: {e}");
+            None
+        }
+    }
+}
+
+fn collect_wrong_images_probe_dirs(root: &Path, representative_only: bool) -> Vec<PathBuf> {
+    let mut unit_dirs = Vec::new();
+    for unit_entry in std::fs::read_dir(root).expect("wrong-images root") {
+        let unit_path = unit_entry.expect("unit dir").path();
+        if unit_path.is_dir() {
+            unit_dirs.push(unit_path);
+        }
+    }
+    unit_dirs.sort();
+
+    let mut probe_dirs = Vec::new();
+    for unit_path in unit_dirs {
+        let mut unit_probes = Vec::new();
+        for probe_entry in std::fs::read_dir(&unit_path).expect("unit dir entries") {
+            let probe_path = probe_entry.expect("probe dir").path();
+            if probe_path.join("pre").is_dir() {
+                unit_probes.push(probe_path);
+            }
+        }
+        unit_probes.sort();
+        if representative_only {
+            if let Some(first) = unit_probes.first() {
+                probe_dirs.push(first.clone());
+            }
+            if unit_probes.len() > 1
+                && let Some(last) = unit_probes.last()
+            {
+                probe_dirs.push(last.clone());
+            }
+        } else {
+            probe_dirs.extend(unit_probes);
+        }
+    }
+    probe_dirs
+}
+
+fn run_wrong_images_non_matching_rule_sweep(representative_only: bool, min_checked: usize) {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+
+    let empty_rules = RuleTable::empty();
+    let ruled = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Function,
+        name: Name::Identifier(b"__slip_non_matching_wrong_images_from__".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"__slip_non_matching_wrong_images_to__".to_vec()),
+    }])
+    .expect("valid non-matching rule");
+
+    let root = fixtures();
+    let probe_dirs = collect_wrong_images_probe_dirs(&root, representative_only);
+
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for dir in &probe_dirs {
+        let std_ = std::fs::read_to_string(dir.join("std"))
+            .map_or("c++20".to_owned(), |s| s.trim().to_owned());
+        let cxx = std::fs::read_to_string(dir.join("compiler"))
+            .map_or("clang++".to_owned(), |s| s.trim().to_owned());
+        let obs_list = observers(dir);
+        for side_name in ["pre", "post"] {
+            let side_dir = dir.join(side_name);
+            if !side_dir.is_dir() {
+                continue;
+            }
+            let Ok(side_dir_real) = slip_spelling::real_path(&side_dir) else {
+                continue;
+            };
+            for (tu, flags) in &obs_list {
+                let Some(diffs) = check_tu_non_matching_rule(
+                    &side_dir_real,
+                    tu,
+                    &cxx,
+                    &std_,
+                    flags,
+                    &empty_rules,
+                    &ruled,
+                ) else {
+                    continue;
+                };
+                checked += 1;
+                if !diffs.is_empty() {
+                    let rel = dir.strip_prefix(&root).unwrap_or(dir);
+                    failures.push(format!(
+                        "{}/{side_name}/{tu}: {}",
+                        rel.display(),
+                        diffs.join("; ")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        checked >= min_checked,
+        "expected >= {min_checked} parseable wrong-images TUs to be checked, got {checked}"
+    );
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} wrong-images TUs differed under a non-matching rule:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Representative parseable translation units from every wrong-image and
+/// right-image unit directory (`tests/wrong-images/<unit>/<probe>/{pre,post}/`)
+/// must produce identical digests, unit names, and causes under the empty rule
+/// table and under a non-matching rule table (both owned and every-file
+/// read-only; `spec/digest.md` §3.4 "Inert rules").
+#[test]
+fn wrong_images_suites_invariant_under_non_matching_rule() {
+    run_wrong_images_non_matching_rule_sweep(true, 40);
+}
+
+/// Full sweep over every parseable translation unit of `tests/wrong-images/`
+/// (~538 TUs). Kept `#[ignore]` so the default `verify_wrong_images` binary
+/// stays within the CI CPU budget; run with `--ignored` for an exhaustive check.
+#[test]
+#[ignore = "full wrong-images sweep (~538 TUs); run with --ignored"]
+fn wrong_images_suites_invariant_under_non_matching_rule_full() {
+    run_wrong_images_non_matching_rule_sweep(false, 400);
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

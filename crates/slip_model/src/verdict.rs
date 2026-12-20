@@ -249,3 +249,54 @@ pub struct NotWaived {
     /// How many findings (keys) it holds back; not 0.
     pub keys: u64,
 }
+
+/// Which image holds an unmarked one-sided derived key counted by
+/// `spec/verify.md` §4 step 3 (`Verdict::only_pre` / `Verdict::only_post`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OneSidedSide {
+    /// In the pre-image only (`Verdict::only_pre`).
+    Pre = 0,
+    /// In the post-image only (`Verdict::only_post`).
+    Post = 1,
+}
+
+impl OneSidedSide {
+    /// Its name in JSON and text reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            OneSidedSide::Pre => "only_pre",
+            OneSidedSide::Post => "only_post",
+        }
+    }
+}
+
+/// One unmarked one-sided derived key counted by `spec/verify.md` §4 step 3
+/// (`Verdict::only_pre` / `Verdict::only_post`). Report-only: never affects
+/// a verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneSidedDerived {
+    /// Which image has the unit.
+    pub side: OneSidedSide,
+    /// The derived unit's key.
+    pub key: Digest,
+    /// The unit's group file (subject path); empty if unknown.
+    pub file: Vec<u8>,
+    /// The entity as a person would write it; empty if not located.
+    pub name: String,
+    /// First mark's file in the image that has the unit; empty if unknown.
+    pub site_file: Vec<u8>,
+    /// 1-based line; 0 with `column` 0 if the unit has no location.
+    pub line: u64,
+    pub column: u64,
+}
+
+/// Section 68 (`one_sided_derived`, ignorable) of a verify shard: the first
+/// listed unmarked one-sided derived keys counted in `Verdict::only_pre` and
+/// `Verdict::only_post`. Present only on an `ok` verify shard with a
+/// `Verified` or `Mismatch` verdict when at least one entry is recorded.
+/// Report-only: never affects a verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneSidedDerivedSection {
+    /// Ordered strictly ascending by `(side, file, key)`.
+    pub entries: Vec<OneSidedDerived>,
+}
