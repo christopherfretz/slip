@@ -982,7 +982,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
             let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64;
+            let held = pin_count + (result.withdrawn.len() + result.shared_writes.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -1041,6 +1041,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut reported,
                 &sweep_pins,
                 &result.withdrawn,
+                &result.shared_writes,
                 moved,
                 identity,
                 &mut pinned_by,
@@ -1057,6 +1058,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     explanation.to_text().as_bytes(),
                 )?;
             }
+            sweep_pins.extend(result.shared_writes);
             sweep_pins.extend(result.withdrawn);
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
