@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 use slip_model::designator::DesignatorHow;
 use slip_model::edits::{Reason, Side, TokenRange};
+use slip_model::editset::EditSet;
 use slip_model::json::Value;
 use slip_model::keys::Parent;
 use slip_model::migrate::{MigrateRule, RouteKind, UnitRef, namespace_parent};
@@ -38,11 +39,25 @@ pub(super) struct Context<'a> {
 }
 
 impl Trials {
-    pub fn created(&self, ladders: &Ladders) -> BTreeSet<Digest> {
-        self.created
+    /// Only an applied insertion can authorize created keys. A suppressed
+    /// or withdrawn proposal remains in history but has no declared effect.
+    pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
+        if self.created.is_empty() {
+            return BTreeSet::new();
+        }
+        set.insertions
+            .edits
             .iter()
-            .filter(|(s, _)| ladders.sites[*s].number() != 0)
-            .flat_map(|(_, keys)| *keys)
+            .filter_map(|edit| {
+                let site = Site::Insert(Insertion {
+                    path: set.files[edit.file as usize].path.clone(),
+                    at: edit.at,
+                    side: edit.side,
+                    rank: edit.rank,
+                });
+                self.created.get(&site).copied()
+            })
+            .flatten()
             .collect()
     }
 

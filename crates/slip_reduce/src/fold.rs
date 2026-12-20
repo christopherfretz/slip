@@ -1793,6 +1793,10 @@ fn fold_from_summary(
                             }
                         })?;
                     for hold in fact.rows {
+                        if options.physical_only {
+                            all_lookup_holds.push((blob.file.clone(), hold));
+                            continue;
+                        }
                         let holder = hold.holder.expect("ordinary route has a holder");
                         let found = hold.routes[0].found;
                         match (holder, found) {
@@ -2175,8 +2179,17 @@ fn fold_from_summary(
     }
     let mut physical = options.physical_only.then(Physical::default);
     if let Some(table) = &mut physical {
+        // A macro opening with a WP-426 file cut is writable. Check
+        // only the availability of this edit kind here. The actual
+        // first mover and cut follow the completed physical closure.
+        let writable = macro_opening_facts.clone().decide(
+            &file_readings,
+            |_, _| Some(true),
+            |file| incomplete_observers.is_empty() && !unvouched.contains(file),
+        );
         for (key, at) in table.record(
-            &options.rule,
+            options,
+            &writable,
             &blocks_by_file,
             &file_readings,
             &entities,
@@ -2187,8 +2200,6 @@ fn fold_from_summary(
             prov.entry((key, StayReason::S1gGenerated))
                 .or_insert(Prov { at: Some(at), ..Prov::arm("unwritable_opening") });
         }
-        ordinary_seeds.clear();
-        ordinary_edges.clear();
     }
     // S6: pins from earlier rounds.
     let mut pins_sorted = if options.physical_only { vec![] } else { options.pins.clone() };

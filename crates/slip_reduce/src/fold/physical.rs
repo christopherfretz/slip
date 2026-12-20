@@ -5,7 +5,7 @@
 use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
 use slip_model::Digest;
 use slip_model::designator::Designator;
-use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, MigrateRule, ReadingFact};
+use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
@@ -36,16 +36,23 @@ pub struct Written {
 }
 
 impl Physical {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "borrow existing fold tables without rebuilding them"
+    )]
     pub(super) fn record(
         &mut self,
-        rule: &MigrateRule,
+        options: &super::FoldOptions,
+        writable: &super::macro_openings::Decisions,
         blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
         readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
         links: &Links,
         holds: &[(Vec<u8>, HoldRow)],
     ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
+        let rule = &options.rule;
         for (&key, info) in entities {
+            self.labels.insert(key, info.name.clone());
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
@@ -67,9 +74,6 @@ impl Physical {
                     .or_default()
                     .push(row.clone());
             }
-        }
-        for (&key, info) in entities {
-            self.labels.insert(key, info.name.clone());
         }
         let mut unwritable = BTreeMap::new();
         for (file, openings) in blocks {
@@ -95,8 +99,16 @@ impl Physical {
                 // concerns this opening and its descendants only. Reopenings
                 // elsewhere share no text and can still move.
                 let root = b.views.iter().any(|(path, inc)| path == &rule.from && !inc);
-                if macros.contains(&open)
-                    || (root && (open == b.body_lo || b.body_hi == b.close_offset))
+                let can_cut = options.wraps == super::Wraps::Wired
+                    && rule.from.len() == 1
+                    && rule.to.len() == 1
+                    && writable.cause(file, open) == "rename_projection"
+                    && openings.range(open..b.close_offset).any(|(_, inner)| {
+                        inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
+                    });
+                if !can_cut
+                    && (macros.contains(&open)
+                        || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
                 {
                     for (_, inner) in openings.range(open..b.close_offset) {
                         for m in &inner.members {
@@ -105,6 +117,7 @@ impl Physical {
                     }
                 }
                 let anchor = (root
+                    && options.ownership.is_owned(file)
                     && b.views.len() == 1
                     && !b.bounds_conflict
                     && b.body_hi < b.close_offset

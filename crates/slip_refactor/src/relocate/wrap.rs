@@ -715,6 +715,62 @@ pub(super) fn placement_note(why: PlacementRefusal) -> String {
     format!("placement:{name}")
 }
 
+/// Per-written-declaration evidence for ladder repairs and the independent
+/// census. Kiln gives both ends of every declaration and its bound tokens.
+/// A missing guard prevents a wrap proposal, never a move.
+pub(super) fn written_declarations(
+    unit: &Unit<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+    ns: &mut super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+) -> Vec<u8> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut rows = std::collections::BTreeSet::new();
+    for d in ast.decls.ids() {
+        if is_synthetic_or_invalid(ast, d)
+            || !ns.under_from(ast, d)
+            || ast.decls.get(d).kind() == DeclKind::Namespace
+            || super::namespace_scope_unit(ast, keys, d) != keys.entity(d)
+        {
+            continue;
+        }
+        let Ok(key) = keys.unit_id(d) else { continue };
+        for e in ast.decl_extents.rows_of(d) {
+            let begin = e.full.lo;
+            let end = e.full.hi;
+            let start = if begin.is_macro() { sm.expansion_span(begin).lo } else { begin };
+            let finish = if end.is_macro() { sm.expansion_span(end).hi } else { end };
+            let Some((file, lo)) = sm.offset_of(start) else { continue };
+            let Some((last, hi)) = sm.offset_of(finish) else { continue };
+            if file != last || lo >= hi {
+                continue;
+            }
+            let path = path_of(file);
+            if ownership.class(&path) == slip_model::transform::FileClass::ReadOnly {
+                continue;
+            }
+            let anchors = (!begin.is_macro() && !end.is_macro() && ownership.is_owned(&path))
+                .then(|| {
+                    let (f, after) = sm.offset_of(unit.token_end(start)?)?;
+                    let (_, before) = trailing_guard(unit, file, d, hi)?;
+                    (f == file && lo < after && after <= hi)
+                        .then_some((u64::from(after), before.lo))
+                })
+                .flatten()
+                .unwrap_or_default();
+            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors));
+        }
+    }
+    let mut e = slip_model::wire::Encoder::new();
+    e.count(rows.len());
+    for (file, lo, hi, key, (after, before)) in rows {
+        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before);
+    }
+    e.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use slip_kiln::{ParseOptions, tree::Tree};
@@ -791,60 +847,4 @@ CLOSE
             .unwrap();
         result.expect("Kiln parsed the macro-opened header");
     }
-}
-
-/// Per-written-declaration evidence for ladder repairs and the independent
-/// census. Kiln gives both ends of every declaration and its bound tokens.
-/// A missing guard prevents a wrap proposal, never a move.
-pub(super) fn written_declarations(
-    unit: &Unit<'_>,
-    keys: &mut slip_digest::query::Keys<'_>,
-    ns: &mut super::NsCache<'_>,
-    ownership: &slip_model::transform::Ownership,
-    path_of: &dyn Fn(FileId) -> Vec<u8>,
-) -> Vec<u8> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let mut rows = std::collections::BTreeSet::new();
-    for d in ast.decls.ids() {
-        if is_synthetic_or_invalid(ast, d)
-            || !ns.under_from(ast, d)
-            || ast.decls.get(d).kind() == DeclKind::Namespace
-            || super::namespace_scope_unit(ast, keys, d) != keys.entity(d)
-        {
-            continue;
-        }
-        let Ok(key) = keys.unit_id(d) else { continue };
-        for e in ast.decl_extents.rows_of(d) {
-            let begin = e.full.lo;
-            let end = e.full.hi;
-            let start = if begin.is_macro() { sm.expansion_span(begin).lo } else { begin };
-            let finish = if end.is_macro() { sm.expansion_span(end).hi } else { end };
-            let Some((file, lo)) = sm.offset_of(start) else { continue };
-            let Some((last, hi)) = sm.offset_of(finish) else { continue };
-            if file != last || lo >= hi {
-                continue;
-            }
-            let path = path_of(file);
-            if ownership.class(&path) == slip_model::transform::FileClass::ReadOnly {
-                continue;
-            }
-            let anchors = (!begin.is_macro() && !end.is_macro() && ownership.is_owned(&path))
-                .then(|| {
-                    let (f, after) = sm.offset_of(unit.token_end(start)?)?;
-                    let (_, before) = trailing_guard(unit, file, d, hi)?;
-                    (f == file && lo < after && after <= hi)
-                        .then_some((u64::from(after), before.lo))
-                })
-                .flatten()
-                .unwrap_or_default();
-            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors));
-        }
-    }
-    let mut e = slip_model::wire::Encoder::new();
-    e.count(rows.len());
-    for (file, lo, hi, key, (after, before)) in rows {
-        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before);
-    }
-    e.into_bytes()
 }
