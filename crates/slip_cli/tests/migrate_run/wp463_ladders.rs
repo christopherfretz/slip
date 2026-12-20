@@ -175,7 +175,38 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
-        for pin in pins {
+        // Only these two openings have a held member and other movers
+        // sharing its namespace-name write. The consequences are stayers,
+        // while blame still counts just the direct site or unit.
+        let tied = match class {
+            "pasted" => 1,      // k holds kv
+            "found_split" => 2, // k holds the moving overload and unrelated
+            _ => 0,
+        };
+        let same_side = |pin: &Value| get_str(pin, "reason") == Some("same_side");
+        assert_eq!(pins.iter().filter(|p| same_side(p)).count(), tied, "{class} {pins:?}");
+        if tied > 0 {
+            assert_eq!(pins.len(), tied + 1);
+            let sides = summary.get("sides").unwrap();
+            assert!(rows(sides, "movers").is_empty());
+            assert!(
+                pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap()))
+            );
+            let first = &rows(result, "blame")[0];
+            for pin in pins {
+                assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+                if same_side(pin) || class == "found_split" {
+                    assert_eq!(pin.get("unit"), Some(&Value::Bool(true)));
+                } else {
+                    assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+                    assert_eq!(get_u64(pin, "rung"), Some(0));
+                    assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
+                    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+                    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+                }
+            }
+        }
+        for pin in pins.iter().filter(|p| !same_side(p)) {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
                 // WP-465: the finding names the declaration of k. Its
                 // unedited split overload use must not cause a second pin.
