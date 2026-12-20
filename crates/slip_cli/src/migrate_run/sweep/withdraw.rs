@@ -199,14 +199,15 @@ impl Projection {
         true
     }
 
-    fn remove_writes(
+    // Use exactly the same fixed point for a pin and a withdrawal.
+    // The latter also starts from all declarations and writes in files.
+    pub(super) fn close_writes<'a>(
         &mut self,
-        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        files: &BTreeMap<&'a [u8], BTreeSet<Digest>>,
         table: &Physical,
         movers: &BTreeSet<Digest>,
-        verdict: &publication::Verdict,
         mut roots: BTreeSet<Digest>,
-    ) -> bool {
+    ) -> (BTreeSet<Digest>, usize, BTreeSet<&'a [u8]>) {
         let mut removed = BTreeSet::new();
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
@@ -242,6 +243,10 @@ impl Projection {
                         removed.insert(member.clone());
                         roots.extend(&self.ladders.sites[member].subjects);
                     }
+                } else if self.survey.openings.contains(at) {
+                    // One namespace-name replacement moves all the units
+                    // of that opening even without an explicit edit group.
+                    roots.extend(&l.subjects);
                 }
             }
             if before == roots.len() {
@@ -253,11 +258,23 @@ impl Projection {
             .copied()
             .filter(|k| !self.pins.contains(k) && !self.withdrawal.entities.contains(k))
             .collect();
-        if removed.is_empty() && keys.is_empty() {
-            return false;
-        }
         for at in &removed {
             self.ladders.undo(at);
+        }
+        (keys, removed.len(), affected)
+    }
+
+    fn remove_writes(
+        &mut self,
+        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
+        verdict: &publication::Verdict,
+        roots: BTreeSet<Digest>,
+    ) -> bool {
+        let (keys, removed, affected) = self.close_writes(files, table, movers, roots);
+        if removed == 0 && keys.is_empty() {
+            return false;
         }
         for f in &affected {
             for id in &files[f] {
@@ -282,7 +299,7 @@ impl Projection {
                 ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
             ),
             ("entities", ids(keys.iter().copied())),
-            ("writes", json_u64(removed.len() as u64)),
+            ("writes", json_u64(removed as u64)),
             (
                 "files",
                 Value::Array(

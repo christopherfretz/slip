@@ -15,8 +15,10 @@ use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
+use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
+use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
@@ -40,7 +42,7 @@ pub(super) struct Sweep {
     stringized: BTreeSet<Site>,
 }
 
-fn site(path: &[u8], lo: u64, hi: u64) -> Site {
+pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
     Site::Range(Range { path: path.to_vec(), lo, hi })
 }
 
@@ -273,6 +275,7 @@ impl Projection {
         round: u64,
         limit: bool,
         movers: &BTreeSet<Digest>,
+        table: &Physical,
     ) -> bool {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
@@ -323,20 +326,39 @@ impl Projection {
             }
             self.ladders.undo(&at);
         }
-        if !self.pins.is_empty() {
-            let affected: Vec<_> = self
-                .ladders
-                .sites
-                .iter()
-                .filter(|(_, l)| l.number() != 0 && !l.subjects.is_disjoint(&self.pins))
-                .map(|(s, _)| s.clone())
-                .collect();
-            for s in affected {
-                self.ladders.undo(&s);
-            }
-        }
+        self.hold_ties(table, movers, round);
         self.steps += u64::from(changed);
         changed
+    }
+
+    // Physical is the planner's bidirectional relation. Its closure may
+    // traverse a non-mover, but only a still moving unit adds a pin.
+    fn hold_ties(&mut self, table: &Physical, movers: &BTreeSet<Digest>, round: u64) {
+        if !self.pins.is_empty() {
+            let (tied, _, _) =
+                self.close_writes(&BTreeMap::new(), table, movers, self.pins.clone());
+            let repairs = tied.into_iter().map(|key| (key, "same_side")).collect();
+            self.repair_units(&repairs, round);
+        }
+    }
+
+    // Complete a previous step-back before issuing another judgment.
+    // Each retry strictly reduces the live set, even at the round limit.
+    fn repair_recheck(
+        &mut self,
+        failure: RecheckFailure,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+        round: Option<u64>,
+    ) -> bool {
+        let (RecheckFailure::Unit(key), Some(round)) = (failure, round) else { return false };
+        if !live.contains(&key)
+            || !self.repair_units(&BTreeMap::from([(key, "definition_recheck")]), round)
+        {
+            return false;
+        }
+        self.hold_ties(table, live, round);
+        true
     }
 
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
@@ -432,7 +454,7 @@ impl Projection {
         offers: &mut Offers,
         rule: &slip_model::migrate::MigrateRule,
         movers: &[Digest],
-        table: &slip_reduce::fold::Physical,
+        table: &Physical,
         declare: impl Fn(&BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         err: &mut dyn Write,
@@ -441,7 +463,7 @@ impl Projection {
         let mut previous_stays = BTreeSet::new();
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
-        let mut gate = None;
+        let mut gate: Option<publication::Verdict> = None;
         let mut stop = "verify_rejected";
         let complete = basis.selected.len() == basis.plan.observers.len()
             && basis
@@ -507,7 +529,13 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                if !offers.recheck_definitions(basis, rule, &live, &affected)? {
+                if let Some(failure) = offers.recheck_definitions(basis, rule, &live, &affected)? {
+                    let round = gate.as_ref().map(|v| v.verify_round);
+                    if self.repair_recheck(failure, table, &live, round) {
+                        // Keep the previous successful baseline. The next
+                        // attempt rechecks all readers of the cumulative delta.
+                        continue;
+                    }
                     stop = "pass_abandoned";
                     break;
                 }
@@ -657,7 +685,7 @@ impl Projection {
             // Terminal checks and withdrawal rechecks never grant a new choice.
             let unit_change = choosing && self.repair_units(&blame.units, round);
             if choosing && (fresh || unit_change) {
-                let changed = self.step(&blame.failures, round, pass + 1 >= budget, &movers);
+                let changed = self.step(&blame.failures, round, pass + 1 >= budget, &movers, table);
                 self.steps += u64::from(unit_change && !changed);
                 if changed || unit_change {
                     continue;
@@ -840,6 +868,46 @@ mod tests {
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 
     #[test]
+    fn wp465_recheck_requires_a_new_live_unit_and_a_preceding_judgment() {
+        let mut pass = Sweep::default();
+        let [subject, tied, spare, inactive, withdrawn] = [1, 2, 3, 4, 5].map(|i| Digest([i; 32]));
+        let at = site(b"/part.h", 1, 2);
+        let independent = site(b"/part.h", 3, 4);
+        let keep = site(b"/other.h", 1, 2);
+        for (s, subjects) in
+            [(&at, vec![tied]), (&independent, vec![subject, spare]), (&keep, vec![spare])]
+        {
+            pass.proposals.add(Proposal {
+                site: s.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects,
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let live = BTreeSet::from([subject, tied, spare]);
+        let mut table = Physical::default();
+        table.tie(subject, inactive);
+        table.tie(inactive, tied);
+        table.tie(tied, withdrawn);
+        p.withdrawal.entities.insert(withdrawn);
+        let error = RecheckFailure::Unit(subject);
+        assert!(!p.repair_recheck(RecheckFailure::Unavailable, &table, &live, Some(1)));
+        assert!(!p.repair_recheck(error, &table, &live, None));
+        assert!(!p.repair_recheck(RecheckFailure::Unit(inactive), &table, &live, Some(1)));
+        assert!(p.pins.is_empty());
+        assert!(p.repair_recheck(error, &table, &live, Some(1)));
+        assert_eq!(p.pins, BTreeSet::from([subject, tied]));
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        assert_eq!(p.ladders.sites[&independent].number(), 0);
+        assert_eq!(p.ladders.sites[&keep].number(), 1);
+        assert!(!p.repair_recheck(error, &table, &live, Some(1)));
+        assert_eq!(p.evidence.len(), 2);
+        assert_eq!(p.evidence[0].get("reason"), Some(&Value::Str("definition_recheck".into())));
+        assert_eq!(p.evidence[1].get("reason"), Some(&Value::Str("same_side".into())));
+    }
+
+    #[test]
     fn wp463_declined_and_stringized_starts_apply_only_to_independent_sites() {
         let mut pass = Sweep::default();
         let member = site(b"/x.h", 1, 2);
@@ -889,23 +957,23 @@ mod tests {
             }
             let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
             let failed = BTreeMap::from([(a.clone(), "binding"), (b.clone(), "diagnostic")]);
-            assert!(projection.step(&failed, 1, false, &movers));
+            assert!(projection.step(&failed, 1, false, &movers, &Physical::default()));
             for at in [&a, &b] {
                 assert_eq!(projection.ladders.sites[at].number(), 2);
             }
             assert!(projection.pins.is_empty());
             let failed = BTreeMap::from([(a.clone(), "binding")]);
-            assert!(projection.step(&failed, 2, false, &movers));
+            assert!(projection.step(&failed, 2, false, &movers, &Physical::default()));
             assert_eq!(projection.ladders.sites[&a].number(), 0);
             assert_eq!(projection.ladders.sites[&c].number(), 1);
             assert!(projection.pins.is_empty());
             // A new judge sweep refutes the original bytes. Only now is
             // the other write on first_key withdrawn. The change on second_key survives.
-            assert!(projection.step(&failed, 3, true, &movers));
+            assert!(projection.step(&failed, 3, true, &movers, &Physical::default()));
             assert_eq!(projection.pins, BTreeSet::from([first_key]));
             assert_eq!(projection.ladders.sites[&c].number(), 0);
             assert_eq!(projection.ladders.sites[&b].number(), 2);
-            assert!(!projection.step(&failed, 4, true, &movers));
+            assert!(!projection.step(&failed, 4, true, &movers, &Physical::default()));
             assert_eq!(projection.evidence.len(), 1);
             projection.report(3, Some(4))
         };
@@ -934,10 +1002,10 @@ mod tests {
         }
         let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
         let movers = BTreeSet::from(keys);
-        assert!(!projection.step(&BTreeMap::new(), 1, false, &movers));
+        assert!(!projection.step(&BTreeMap::new(), 1, false, &movers, &Physical::default()));
         assert!(projection.pins.is_empty());
         let failures = BTreeMap::from([(bad.clone(), "diagnostic"), (right.clone(), "binding")]);
-        assert!(projection.step(&failures, 2, true, &movers));
+        assert!(projection.step(&failures, 2, true, &movers, &Physical::default()));
         assert_eq!(projection.pins, BTreeSet::from([keys[2], keys[3]]));
         assert_eq!(projection.steps, 1);
         assert_eq!(projection.ladders.sites[&good].number(), 1);
