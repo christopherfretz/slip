@@ -131,8 +131,37 @@ pub(super) struct ResultOfPass {
     pub gate: Option<publication::Verdict>,
 }
 
+/// Preserve verify's run-wide evidence separately from site and unit
+/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// its spelling held and every reader parsed the intended image.
+fn run_wide(checked: &MigrationReport, report: &slip_verify::run::Report) -> Value {
+    if !checked.run_wide_failure {
+        return Value::Null;
+    }
+    let reasons: BTreeSet<_> =
+        checked.observers.iter().flat_map(|o| o.reasons.iter().map(|r| r.name())).collect();
+    let kept = report
+        .kept()
+        .into_iter()
+        .filter(|&(_, held, _, unfit)| held == 0 || unfit != 0)
+        .map(|(key, held, via, unfit)| {
+            json_obj(vec![
+                ("key", Value::Str(key.to_string())),
+                ("held", json_u64(held)),
+                ("via", json_u64(via)),
+                ("unfit", json_u64(unfit)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("reasons", Value::Array(reasons.into_iter().map(|s| Value::Str(s.into())).collect())),
+        ("kept", Value::Array(kept)),
+    ])
+}
+
 #[derive(Default)]
 pub(super) struct Projection {
+    blame: Vec<Value>,
     pub ladders: Ladders,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
@@ -292,6 +321,7 @@ impl Projection {
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
+            ("blame", Value::Array(self.blame.clone())),
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
             ("sites", Value::Array(rows)),
@@ -415,7 +445,10 @@ impl Projection {
                 }
             }
             self.attribute(&verdict, &overlay, &mut failures);
-            let clean = !checked.run_wide_failure
+            // WP-250 gates publication on definite reader rejections. A
+            // run-wide verdict (e.g. an unfit kept C-linkage key) is
+            // separate evidence. It cannot refute a site or trigger a pin.
+            let clean = failures.is_empty()
                 && checked.sites.len() == choices.len()
                 && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
                 && verdict.rejected.is_empty()
@@ -423,8 +456,18 @@ impl Projection {
                 // WP-250 keeps evidence-only rows visible. Require actual
                 // parse coverage or an unchanged reader, and apply the
                 // existing definite-rejection and spelling rules above.
-                && checked.observers.iter().all(|o| o.tier == MigrationTier::Unchanged
-                    || checked.parsed_readers.contains(&o.observer));
+                && checked.observers.iter().all(|o| {
+                    use slip_verify::run::migration::MigrationReason;
+                    !o.reasons.contains(&MigrationReason::Coverage)
+                        && !o.reasons.contains(&MigrationReason::Spelling)
+                        && (o.tier == MigrationTier::Unchanged
+                            || checked.parsed_readers.contains(&o.observer))
+                });
+            self.blame.push(json_obj(vec![
+                ("verify_round", json_u64(round)),
+                ("overlay", Value::Str(overlay_id.to_string())),
+                ("run_wide", run_wide(&checked, &report)),
+            ]));
             gate = Some(verdict);
             if pass < budget {
                 record(&mut counts, &checked, round, cpu, overlay_id, &failures);

@@ -216,3 +216,100 @@ fn wp329_retained_c_linkage_in_cpp_linkage() {
         true,
     );
 }
+
+/// Recheck each published image independently. Default migration counts
+/// unverified readers but does not put their verify reasons in its JSON.
+fn unfit_keep(ladders: bool) -> (Vec<u8>, String) {
+    let root = test_root(if ladders { "wp463-unfit-ladders" } else { "wp463-unfit-default" });
+    let header = r#"namespace legacy {
+int outside() { return 0; }
+namespace sys {
+int moving() { return 0; }
+void run();
+extern "C" int c_fn(int);
+int c_fn(double x) { return x; }
+int moving2() { return 0; }
+}
+}
+"#;
+    let source = r#"#include "lookup.h"
+using namespace legacy;
+void sys::run() {}
+extern "C" int c_fn(int x) { return x; }
+int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::moving2(); }
+"#;
+    let declared = root.join("declared.decl");
+    let mut flags = vec!["--declared", declared.to_str().unwrap()];
+    if ladders {
+        flags.push("--site-ladders");
+    }
+    let summary = wp438_judge::run_with_options(
+        &root,
+        "3",
+        source,
+        "stay legacy::sys::run\n",
+        &[("lookup.h", header)],
+        &flags,
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
+    let gate = round.get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    let patch = fs::read(root.join("final.patch")).unwrap();
+    assert!(!patch.is_empty());
+    let src = root.join("src");
+    assert_eq!(
+        clang_runs_fixture(&src.join("m.cpp"), &root.join("post"), Some(&root.join("vfs.json"))),
+        0
+    );
+    let mut args = os(&["parse", "-j", "1"]);
+    paths(
+        &mut args,
+        &[
+            ("--db", &src.join("compile_commands.json")),
+            ("--owned", &src),
+            ("--readonly", &src.join("dep")),
+            ("--store", &root.join("verify-store")),
+        ],
+    );
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    wp343_publish_overlay(&root.join("store"), &root.join("verify-store"), &id);
+    let (code, report) = verify(&root, plan, id);
+    assert_eq!(code, 1, "{report:?}");
+    assert_eq!(get_u64(report.get("observers").unwrap(), "verified"), Some(1));
+    let kept = report.get("agreement").unwrap().get("kept").unwrap().as_array().unwrap();
+    let unfit: Vec<_> = kept.iter().filter(|k| get_u64(k, "unfit") == Some(1)).collect();
+    assert_eq!(unfit.len(), 1, "{kept:?}");
+    let key = get_str(unfit[0], "key").unwrap();
+    if ladders {
+        let sweep = round.get("site_ladders").unwrap();
+        assert_eq!(get_u64(sweep, "step_back_rounds"), Some(0));
+        let blame = sweep.get("blame").unwrap().as_array().unwrap();
+        assert_eq!(blame.len(), 1);
+        assert!(
+            sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
+                .get("refutations")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty())
+        );
+        let wide = blame[0].get("run_wide").unwrap();
+        assert_eq!(wide.get("reasons"), Some(&Value::Array(vec![Value::Str("stale".into())])));
+        let keys = wide.get("kept").unwrap().as_array().unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(get_str(&keys[0], "key"), Some(key));
+        assert_eq!(get_u64(&keys[0], "unfit"), Some(1));
+    }
+    (patch, key.to_owned())
+}
+
+#[test]
+fn wp463_unfit_c_linkage_keep_is_evidence_in_both_modes() {
+    assert_eq!(unfit_keep(false), unfit_keep(true));
+}
