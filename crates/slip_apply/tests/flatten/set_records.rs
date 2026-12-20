@@ -223,11 +223,20 @@ pub(super) fn generate(set: &mut EditSet, trial: usize, previous: &MemFiles) {
         });
         (PinSite::Range(p), "macro_body")
     };
-    set.pins.push(PinEntry {
-        site,
-        pins: vec![],
-        reasons: if insertion { vec![] } else { vec![Reason::MacroBody] },
-    });
+    if insertion && !admitted {
+        // Only WithGroup can name another insertion. It must remain in
+        // the pass, because the validator forbids admitting that cause.
+        let r = &mut set.insertions.refusals[0];
+        r.cause = Cause::WithGroup;
+        r.other = None;
+        r.other_insert = Some(InsertSite { file, at: hi, side: Side::After, rank: 2 });
+    } else {
+        set.pins.push(PinEntry {
+            site,
+            pins: vec![],
+            reasons: if insertion { vec![] } else { vec![Reason::MacroBody] },
+        });
+    }
     if admitted {
         set.residue.push(ResidueSite {
             path: input.path.clone(),
@@ -421,4 +430,57 @@ fn order_records(expected: &mut EditSet, flat: &EditSet) {
     expected.pins.sort_by_key(|p| p.site);
     expected.pins.dedup_by_key(|p| p.site);
     expected.residue.sort_by(|a, b| (&a.path, a.lo, a.hi).cmp(&(&b.path, b.lo, b.hi)));
+}
+
+#[test]
+fn m4_only_the_pass_keeps_its_outcomes() {
+    use slip_model::edits::{Failure, FailureKind};
+    use slip_model::editset::{Failed, UnresolvedReason};
+    let files = MemFiles::from_pairs(&[(b"/a", b"abcd")]);
+    let mut pass = make_set(
+        1,
+        vec![files.file_ref(b"/a")],
+        vec![make_edit(0, 0, 1, vec![Piece::Literal(b"x".to_vec())])],
+        vec![],
+    );
+    let site = InsertSite { file: 0, at: 1, side: Side::After, rank: 1 };
+    pass.kept.push(Place { file: 0, lo: 1, hi: 2 });
+    pass.unresolved.push(Place { file: 0, lo: 2, hi: 3 });
+    pass.unresolved_reasons.push(UnresolvedReason {
+        place: pass.unresolved[0],
+        reason: Reason::OutcomeOnly,
+        text: "dependent".into(),
+        observers: 1,
+        first: vec![d(11)],
+    });
+    pass.insertions.kept.push(site);
+    pass.insertions.unresolved.push(InsertSite { at: 2, ..site });
+    pass.failures.push(Failed {
+        failure: Failure {
+            kind: FailureKind::StepBudget,
+            message: "steps".into(),
+            place: None,
+            rendered: String::new(),
+            refusal: None,
+        },
+        observers: 1,
+        first: vec![d(11)],
+    });
+    pass.validate().unwrap();
+    let flat = settle_to_flat(&pass, 1, &files).unwrap();
+    check(None, &pass, &flat).unwrap();
+}
+
+#[test]
+fn m4_generator_makes_both_admission_classes_without_filtering_a_trial() {
+    let (files, base, next) = sample(false);
+    let previous = MemFiles(apply_map(&base, &files));
+    for trial in 0..24 {
+        let mut pass = next.clone();
+        pass.reports.clear();
+        pass.changed.clear();
+        pass.instances.clear();
+        generate(&mut pass, trial, &previous);
+        assert_eq!(pass.residue.is_empty(), (trial + 2).is_multiple_of(3));
+    }
 }
