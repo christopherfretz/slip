@@ -106,6 +106,23 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         let pins = rows(result, "pins");
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
         for pin in pins {
+            if get_field(pin, "unit") == Some(&Value::Bool(true)) {
+                // WP-465: the finding names the declaration of k. Its
+                // unedited split overload use must not cause a second pin.
+                assert_eq!(class, "found_split");
+                let first = &rows(result, "blame")[0];
+                assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+                assert_eq!(get_u64(first, "units_refuted"), Some(1));
+                let finding = &rows(first, "refutations")[0];
+                assert_eq!(get_str(finding, "reason"), Some("finding"));
+                assert_eq!(get_str(finding, "blame"), Some("unit"));
+                assert_eq!(get_str(finding, "target"), get_str(pin, "key"));
+                assert_eq!(get_u64(first, "verify_round"), get_u64(pin, "verify_round"));
+                let detail = get_field(finding, "evidence").unwrap();
+                assert_eq!(get_str(detail, "key"), get_str(pin, "key"));
+                assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(4));
+                continue;
+            }
             assert!(sites.iter().any(|s| {
                 get_str(pin, "path") == get_str(s, "path")
                     && get_u64(pin, "lo") == get_u64(s, "lo")
@@ -165,4 +182,42 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert_ne!(get_str(&summary, "stop_reason"), Some("refused"));
     assert!(!rows(result, "sites").is_empty());
     assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
+}
+
+#[test]
+fn wp465_both_diagnostics_refute_their_own_site_in_the_first_round() {
+    let root = test_root("wp465-two");
+    let source = r"namespace legacy { int foo() { return 0; } }
+namespace legacy { int bar() { return 1; } }
+#define BOTH(x) (#x, x)
+int a() { return BOTH(legacy::foo()); }
+int b() { return BOTH(legacy::bar()); }
+namespace legacy { int independent() { return 3; } }
+";
+    let summary = run_with_options(&root, "3", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let rounds = rows(result, "blame");
+    let first = &rounds[0];
+    assert_eq!(get_u64(first, "sites_refuted"), Some(2), "{rounds:?}");
+    let evidence = rows(first, "refutations");
+    let each: std::collections::BTreeSet<_> = evidence
+        .iter()
+        .filter_map(|r| {
+            if get_str(r, "reason") != Some("diagnostic") || get_str(r, "blame") != Some("unedited")
+            {
+                return None;
+            }
+            get_u64(get_field(r, "target")?, "lo")
+        })
+        .collect();
+    assert_eq!(
+        each,
+        ["legacy::foo", "legacy::bar"].map(|name| source.find(name).unwrap() as u64).into(),
+        "{first:?}"
+    );
+    assert_eq!(get_u64(get_field(first, "counts").unwrap(), "unattributed"), Some(0));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(2));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(rounds.len(), 2);
+    assert!(rows(&rounds[1], "refutations").is_empty());
 }

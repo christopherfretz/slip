@@ -20,6 +20,7 @@ use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
 use super::{
@@ -33,6 +34,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 #[derive(Default)]
 pub(super) struct Sweep {
     proposals: Proposals,
+    survey: blame::Survey,
     stringized: BTreeSet<Site>,
 }
 
@@ -41,6 +43,10 @@ fn site(path: &[u8], lo: u64, hi: u64) -> Site {
 }
 
 impl Sweep {
+    pub fn new(survey: blame::Survey) -> Self {
+        Self { survey, ..Self::default() }
+    }
+
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
         if let Some(edits) = &shard.edits {
@@ -61,7 +67,16 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
-            self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &[], Reason::None);
+            let subjects: Vec<_> = s
+                .found
+                .iter()
+                .filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k)))
+                .collect();
+            self.proposals.observe(
+                site(&s.path, s.lo.into(), s.hi.into()),
+                &subjects,
+                Reason::None,
+            );
         }
         Ok(())
     }
@@ -87,7 +102,13 @@ impl Sweep {
             })
             .cloned()
             .collect();
-        Projection { ladders, stringized: self.stringized, contested, ..Projection::default() }
+        Projection {
+            ladders,
+            survey: self.survey,
+            stringized: self.stringized,
+            contested,
+            ..Projection::default()
+        }
     }
 }
 
@@ -134,6 +155,8 @@ pub(super) struct ResultOfPass {
 #[derive(Default)]
 pub(super) struct Projection {
     pub ladders: Ladders,
+    survey: blame::Survey,
+    blame: Vec<Value>,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
@@ -144,7 +167,7 @@ pub(super) struct Projection {
     explain: String,
 }
 
-fn coordinates(at: &Site) -> (&[u8], u64, u64, Value) {
+pub(super) fn coordinates(at: &Site) -> (&[u8], u64, u64, Value) {
     match at {
         Site::Range(r) => (&r.path, r.lo, r.hi, Value::Null),
         Site::Insert(i) => (&i.path, i.at, i.at, Value::Str(format!("{:?}/{}", i.side, i.rank))),
@@ -292,6 +315,7 @@ impl Projection {
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
+            ("blame", Value::Array(self.blame.clone())),
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
             ("sites", Value::Array(rows)),
@@ -398,24 +422,35 @@ impl Projection {
             } else {
                 driver.take_round()?
             };
+            let mut evidence = crate::verify_diagnostics::Evidence::new();
             let (report, checked, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
                 (&declared, declared_id),
                 &sites,
+                Some(&mut evidence),
                 err,
             )?;
             let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
-            let mut failures = BTreeMap::new();
+            let mut blame = blame::Round::default();
             self.checked_slots.clear();
             for (at, answer) in choices.keys().zip(&checked.sites) {
                 self.checked_slots.insert(at.physical(), *answer);
                 if *answer == SiteAnswer::Refuted {
-                    failures.insert(at.physical(), "binding");
+                    blame.binding(at.physical(), self.ladders.sites[&at.physical()].number() != 0);
                 }
             }
-            self.attribute(&verdict, &overlay, &mut failures);
-            let clean = !checked.run_wide_failure
+            blame.attribute(
+                &self.survey,
+                basis.store,
+                &overlay,
+                &self.ladders,
+                &movers,
+                &verdict,
+                &report,
+                &evidence,
+            );
+            let clean = blame.can_accept() && !checked.run_wide_failure
                 && checked.sites.len() == choices.len()
                 && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
                 && verdict.rejected.is_empty()
@@ -425,9 +460,10 @@ impl Projection {
                 // existing definite-rejection and spelling rules above.
                 && checked.observers.iter().all(|o| o.tier == MigrationTier::Unchanged
                     || checked.parsed_readers.contains(&o.observer));
+            self.blame.push(blame.json(round, &overlay_id));
             gate = Some(verdict);
             if pass < budget {
-                record(&mut counts, &checked, round, cpu, overlay_id, &failures);
+                record(&mut counts, &checked, round, cpu, overlay_id, &blame);
             }
             if clean {
                 basis.publish(&set, id)?;
@@ -443,7 +479,10 @@ impl Projection {
             }
             // A terminal base refutation still records its subject
             // and evidence. It cannot authorize another application.
-            if !self.step(&failures, round, pass + 1 >= budget, &movers) || pass == budget {
+            let unit_change = self.repair_units(&blame.units, round);
+            let changed = self.step(&blame.failures, round, pass + 1 >= budget, &movers);
+            self.steps += u64::from(unit_change && !changed);
+            if !blame.retry(changed || unit_change, pass == budget) {
                 break;
             }
         }
@@ -464,51 +503,23 @@ impl Projection {
         })
     }
 
-    /// Use the judge's direct finding keys and post-image coordinates.
-    /// Neither file membership alone nor an unparsed observer pins a key.
-    fn attribute(
-        &self,
-        verdict: &publication::Verdict,
-        overlay: &Overlay,
-        failures: &mut BTreeMap<Site, &'static str>,
-    ) {
-        // The ranges are in base bytes even when an earlier edit
-        // changed length. Use apply's exact landing, including rung zero.
-        let mut keys = BTreeSet::new();
-        let mut points: BTreeMap<usize, BTreeSet<u64>> = BTreeMap::new();
-        for row in verdict.rejected.values() {
-            keys.extend(row.units.iter().copied());
-            for &(index, off) in &row.points {
-                points.entry(index).or_default().insert(off);
+    // A finding that names only a declaration refutes its move once.
+    // Never manufacture a separate refutation for each use of the key.
+    fn repair_units(&mut self, units: &BTreeMap<Digest, &'static str>, round: u64) -> bool {
+        let mut changed = false;
+        for (&key, &reason) in units {
+            if self.pins.insert(key) {
+                changed = true;
+                let _ = writeln!(self.explain, "adopted\t{key}\tjudge\t{round}\t{reason}\tunit");
+                self.evidence.push(json_obj(vec![
+                    ("key", Value::Str(key.to_string())),
+                    ("verify_round", json_u64(round)),
+                    ("reason", Value::Str(reason.into())),
+                    ("unit", Value::Bool(true)),
+                ]));
             }
         }
-        if keys.is_empty() && points.is_empty() {
-            return;
-        }
-        for (at, l) in &self.ladders.sites {
-            if !l.subjects.is_disjoint(&keys) {
-                failures.entry(at.clone()).or_insert("finding");
-            }
-            let (path, lo, hi) = match at {
-                Site::Range(r) => (&r.path, r.lo, r.hi),
-                Site::Insert(i) => (&i.path, i.at, i.at),
-            };
-            let Some(index) = overlay.find(path) else { continue };
-            let Some(offsets) = points.get(&index) else { continue };
-            let file = &overlay.files[index];
-            let hits = if l.number() == 0 {
-                file.kept_post_range(lo, hi)
-                    .is_some_and(|(a, b)| offsets.range(a..b).next().is_some())
-            } else {
-                let start = file.spans.partition_point(|span| span.pre_lo < lo);
-                file.spans[start..].iter().take_while(|span| span.pre_lo == lo).any(|span| {
-                    span.pre_hi == hi && offsets.range(span.post_lo..span.post_hi).next().is_some()
-                })
-            };
-            if hits {
-                failures.insert(at.clone(), "diagnostic");
-            }
-        }
+        changed
     }
 }
 
@@ -518,8 +529,9 @@ fn record(
     round: u64,
     cpu: u64,
     id: Digest,
-    failures: &BTreeMap<Site, &'static str>,
+    blame: &blame::Round,
 ) {
+    let failures = &blame.failures;
     let n = |a| checked.sites.iter().filter(|s| **s == a).count() as u64;
     let mut classes = BTreeMap::new();
     for &why in failures.values() {
@@ -536,7 +548,7 @@ fn record(
         refuted: failures.len() as u64,
         unobserved: n(SiteAnswer::Unobserved),
         blinded: n(SiteAnswer::Blinded),
-        unattributed: checked.unattributed.clone(),
+        unattributed: blame.unattributed.clone(),
     };
     counts.post = pass.post;
     counts.refuted += pass.refuted;

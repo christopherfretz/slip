@@ -3,6 +3,9 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+pub mod diagnostics;
+use diagnostics::Capture;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1186,7 +1189,36 @@ pub fn parse_with_migration_diagnostics<R: Send>(
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     points: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<(Shard, Option<R>), String> {
-    parse_observer_hooked(observer, phase, round, options, f, |_| {}, points)
+    match points {
+        None => parse_observer_with(observer, phase, round, options, f),
+        Some(points) => {
+            let mut capture = Capture::Points(std::mem::take(points));
+            let result =
+                parse_with_diagnostics(observer, phase, round, options, f, Some(&mut capture));
+            if let Capture::Points(collected) = capture {
+                *points = collected;
+            }
+            result
+        }
+    }
+}
+
+/// As [`parse_observer_with`], with optional diagnostic capture. Ladder
+/// capture removes Kiln's error limit and records full instantiation chains.
+/// No cut-short syntax tree reaches the caller.
+///
+/// # Errors
+///
+/// As [`parse_observer_with`].
+pub fn parse_with_diagnostics<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    capture: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_hooked(observer, phase, round, options, f, |_| {}, capture)
 }
 
 /// Why another unit may see the main file: by the job's options (`given`
@@ -1221,12 +1253,13 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
-    mut points: Option<&mut Vec<MigrationDiagnostic>>,
+    mut points: Option<&mut Capture>,
 ) -> Result<(Shard, Option<R>), String> {
     if let Some(out) = &mut points {
         out.clear();
     }
     let capture = points.is_some();
+    let ladder = matches!(points, Some(Capture::Ladder(_)));
     let shard = |outcome, parsed| new_shard(observer, phase, round, outcome, parsed);
 
     let (argv0, rest) = match utf8_command(&observer.command) {
@@ -1263,6 +1296,17 @@ fn parse_observer_hooked<R: Send>(
         let effective_dir = fe.sm.work_dir().dir().unwrap_or(dir);
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
+        let tally = Tally { tokens: fe.tokens, respelled };
+        if !fe.unit_end.is_complete() {
+            // Only the ladder requests this callback. Bind diagnostics to
+            // source buffers without touching a partial AST or PP tables.
+            return Ok(Seen {
+                inputs,
+                tally,
+                value: None,
+                diagnostic_inputs: DiagnosticInputs::collect(fe, buffers),
+            });
+        }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
         let inclusions = fe.pp.record().map(|rec| {
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
@@ -1288,16 +1332,17 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
         };
-        let value = f(&unit);
+        let value = Some(f(&unit));
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
-        Ok(Seen { inputs, tally: Tally { tokens: fe.tokens, respelled }, value, diagnostic_inputs })
+        Ok(Seen { inputs, tally, value, diagnostic_inputs })
     };
-    let report = match run_front_end(
-        &program,
-        &line,
-        fe_options(options, overlay.clone(), work_dir_path.clone()),
-        see,
-    ) {
+    let mut front = fe_options(options, overlay.clone(), work_dir_path.clone());
+    if ladder {
+        front.error_limit = Some(0);
+        front.drain_inst_chains = true;
+        front.call_on_cut_short = true;
+    }
+    let report = match run_front_end(&program, &line, front, see) {
         Ok(report) => report,
         Err(e @ (FrontEndError::NotSyntaxOnly | FrontEndError::NotOneInput)) => {
             return Ok((shard(rejected(&e.to_string()), None), None));
@@ -1307,12 +1352,40 @@ fn parse_observer_hooked<R: Send>(
         // worker until it is classified here.
         Err(e) => return Err(e.to_string()),
     };
+    finish_parse(observer, phase, round, report, points)
+}
+
+fn finish_parse<R>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    mut report: kiln_driver::front_end::FrontEndReport<Result<Seen<R>, String>>,
+    mut points: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), String> {
+    let shard = |outcome, parsed| new_shard(observer, phase, round, outcome, parsed);
     // "A run with any is void" (Kiln `FrontEndReport::overlay_failures`):
     // a lazy entry's content failed to load. Slip's entries are bytes, so
     // none is expected; a run with one is never a shard.
     if let Some((path, why)) = report.overlay_failures.first() {
         return Err(format!("the overlay's {} failed to load: {why}", path.display()));
     }
+    if let Some(Capture::Ladder(unit)) = &mut points {
+        unit.cut_short = !report.unit_end.is_complete();
+        let seen = report.value.as_ref().and_then(|v| v.as_ref().ok());
+        unit.collect(
+            report.errors,
+            &report.diagnostics,
+            seen.map_or(&[][..], |s| &s.inputs),
+            seen.and_then(|s| s.diagnostic_inputs.as_ref()),
+        );
+    }
+    // The cut callback produced only input metadata (value: None).
+    let stopped =
+        if matches!(points, Some(Capture::Ladder(_))) && report.unit_end.cut_short().is_some() {
+            report.value.take().transpose()?
+        } else {
+            None
+        };
     let (errors, warnings, first_error, diagnostics, parsed) = unpack_report(report)?;
     let outcome = parse_outcome(
         u64::from(errors),
@@ -1320,14 +1393,15 @@ fn parse_observer_hooked<R: Send>(
         first_error.as_ref(),
         parsed.is_some(),
     )?;
-    match parsed {
+    match parsed.or(stopped) {
         Some(seen) => {
             if outcome.status == Status::Diagnosed
-                && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
+                && let (Some(Capture::Points(out)), Some(inputs)) =
+                    (points, &seen.diagnostic_inputs)
             {
                 inputs.append_diagnostics(errors, &diagnostics, &seen.inputs, out);
             }
-            Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
+            Ok((shard(outcome, Some((seen.inputs, seen.tally))), seen.value))
         }
         None => Ok((shard(outcome, None), None)),
     }
@@ -1386,7 +1460,7 @@ fn parse_outcome(
 struct Seen<R> {
     inputs: Vec<FileRef>,
     tally: Tally,
-    value: R,
+    value: Option<R>,
     diagnostic_inputs: Option<DiagnosticInputs>,
 }
 
@@ -1820,6 +1894,81 @@ mod tests {
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         }
+    }
+
+    fn ladder_parse(source: &str, name: &str) -> (super::diagnostics::UnitEvidence, bool) {
+        use super::diagnostics::{Capture, UnitEvidence};
+        let dir = test_dir(name);
+        std::fs::write(dir.join("main.cpp"), source).unwrap();
+        let obs = test_observer(&dir, &["c++", "-std=c++23", "-ferror-limit=1", "main.cpp"]);
+        let mut capture = Capture::Ladder(UnitEvidence::default());
+        let (shard, walked) = super::parse_with_diagnostics(
+            &obs,
+            Phase::Verify,
+            1,
+            ParseOptions::default(),
+            |_| (),
+            Some(&mut capture),
+        )
+        .unwrap();
+        let Capture::Ladder(data) = capture else { unreachable!() };
+        assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
+        assert_eq!(shard.outcome.errors, data.diagnostics.len() as u64);
+        for site in data.diagnostics.iter().flat_map(|d| &d.sites) {
+            assert_eq!(site.file.content, content_digest(source.as_bytes()));
+            assert!(shard.inputs.as_ref().unwrap().contains(&site.file));
+        }
+        (data, walked.is_some())
+    }
+
+    #[test]
+    fn wp465_records_all_errors_despite_the_command_limit() {
+        use super::diagnostics::Kind;
+        use std::fmt::Write;
+        let mut source = String::new();
+        for i in 0..25 {
+            writeln!(source, "int a{i} = gone_{i};").unwrap();
+        }
+        let (data, walked) = ladder_parse(&source, "ladder-limit");
+        assert!(walked && !data.cut_short);
+        assert_eq!(data.diagnostics.len(), 25);
+        for (i, diagnostic) in data.diagnostics.iter().enumerate() {
+            let expected = source.find(&format!("gone_{i};")).unwrap();
+            assert!(
+                diagnostic.sites.iter().any(|s| s.kind == Kind::Caret && s.lo as usize == expected),
+                "{diagnostic:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wp465_full_drain_chain_and_written_subject() {
+        use super::diagnostics::Kind;
+        let source = "void send(int*); void send(char*);\n\
+            template<class T> void inner(T t) { send(t); }\n\
+            template<class T> auto outer(T t) { inner(t); return 0; }\n\
+            int value = outer(1);\n";
+        let (data, walked) = ladder_parse(source, "ladder-drain");
+        assert!(walked && !data.cut_short);
+        let sites = &data.diagnostics[0].sites;
+        let at = |text| u32::try_from(source.find(text).unwrap()).unwrap();
+        assert!(
+            sites
+                .iter()
+                .any(|s| s.kind == Kind::Subject && s.lo == at("send(t)") && s.hi == s.lo + 4),
+            "{sites:?}"
+        );
+        let frames: Vec<_> = sites.iter().filter(|s| s.kind == Kind::Frame).map(|s| s.lo).collect();
+        assert_eq!(frames, [at("inner(t)"), at("outer(1)")]);
+    }
+
+    #[test]
+    fn wp465_fatal_retains_evidence_without_exposing_partial_unit() {
+        let source = "int a = gone;\n#include \"absent.h\"\nint b = unseen;\n";
+        let (data, walked) = ladder_parse(source, "ladder-fatal");
+        assert!(data.cut_short && !walked);
+        assert_eq!(data.diagnostics.len(), 2, "{data:?}");
+        assert!(data.diagnostics[0].sites.iter().any(|site| site.lo == 8));
     }
 
     #[test]

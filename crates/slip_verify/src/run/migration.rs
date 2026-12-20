@@ -466,6 +466,19 @@ impl Report {
         self.migration_observers.get_or_insert_with(BTreeMap::new);
     }
 
+    /// Preserve the direct findings with both physical locations for each
+    /// reader. Used by the site ladders before adding any observers.
+    pub fn enable_ladder_findings(&mut self) {
+        self.enable_migration_verdicts();
+        self.ladder_findings.get_or_insert_with(BTreeMap::new);
+    }
+
+    /// Listed direct findings of a mismatching reader. The caller must
+    /// still apply the ordinary by-outcome and publication rules.
+    pub fn ladder_findings(&self, reader: &Digest) -> &[slip_model::verdict::Finding] {
+        self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
+    }
+
     /// Add primary diagnostic points from the completed verify parse. The caller
     /// must bind the evidence to that exact worker result, including the attempt.
     pub fn migration_diagnostic_points(

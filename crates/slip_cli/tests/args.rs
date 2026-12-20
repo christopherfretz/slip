@@ -218,6 +218,7 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
         }))
     );
     assert_eq!(
@@ -237,6 +238,7 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
         }))
     );
     assert_eq!(
@@ -256,6 +258,7 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
         }))
     );
     assert_eq!(
@@ -275,6 +278,7 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
         }))
     );
     for words in [

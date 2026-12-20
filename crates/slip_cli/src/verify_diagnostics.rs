@@ -68,3 +68,97 @@ pub fn read(
     d.finish().ok()?;
     Some(diagnostics)
 }
+
+pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
+
+pub(crate) type Evidence = std::collections::BTreeMap<Digest, UnitEvidence>;
+
+const KINDS: &[Kind] =
+    &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];
+
+/// Bind every site to an input of this exact verify shard. Even a record
+/// without a single usable site must survive the trip to the judge.
+pub(crate) fn write_ladder(
+    dir: &Path,
+    plan: Digest,
+    shard: &Shard,
+    unit: &UnitEvidence,
+) -> std::io::Result<()> {
+    if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
+        return Ok(());
+    }
+    let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
+    let inputs = shard.inputs.as_deref().unwrap_or_default();
+    let mut e = Encoder::new();
+    e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
+    for diagnostic in &unit.diagnostics {
+        e.str(&diagnostic.message).count(diagnostic.sites.len());
+        for site in &diagnostic.sites {
+            let input = inputs
+                .binary_search(&site.file)
+                .map_err(|_| std::io::Error::other("diagnostic outside the post-image"))?;
+            let kind = KINDS
+                .iter()
+                .position(|k| *k == site.kind)
+                .ok_or_else(|| std::io::Error::other("unknown site kind"))?;
+            e.uv(kind as u64).uv(input as u64).uv(u64::from(site.lo)).uv(u64::from(site.hi));
+        }
+    }
+    let path = dir.join(format!("{id}.ladder"));
+    let tmp = crate::verify_cmd::beside(&path);
+    std::fs::write(&tmp, e.into_bytes())?;
+    std::fs::rename(tmp, path)
+}
+
+pub(crate) fn read_ladder(
+    dir: &Path,
+    plan: Digest,
+    id: Digest,
+    shard: &Shard,
+) -> Option<UnitEvidence> {
+    let bytes = std::fs::read(dir.join(format!("{id}.ladder"))).ok()?;
+    let mut d = Decoder::new(&bytes);
+    if d.digest().ok()? != plan || d.digest().ok()? != id {
+        return None;
+    }
+    let cut_short = d.bool().ok()?;
+    let count = d.count().ok()?;
+    if count == 0 || count as u64 != shard.outcome.errors {
+        return None;
+    }
+    let mut diagnostics = Vec::new();
+    for _ in 0..count {
+        let message = d.str().ok()?.to_owned();
+        let mut sites = Vec::new();
+        for _ in 0..d.count().ok()? {
+            let kind = *KINDS.get(usize::try_from(d.uv().ok()?).ok()?)?;
+            let input = usize::try_from(d.uv().ok()?).ok()?;
+            let file = shard.inputs.as_ref()?.get(input)?;
+            let lo = u32::try_from(d.uv().ok()?).ok()?;
+            let hi = u32::try_from(d.uv().ok()?).ok()?;
+            if lo > hi || u64::from(lo) >= file.size || u64::from(hi) > file.size {
+                return None;
+            }
+            sites.push(Site { file: file.clone(), lo, hi, kind });
+        }
+        diagnostics.push(Diagnostic { message, sites });
+    }
+    d.finish().ok()?;
+    Some(UnitEvidence { cut_short, diagnostics })
+}
+
+/// The shard failed but its sidecar is missing or unusable. Keep the
+/// failure and its multiplicity without inventing places or coverage.
+pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
+    let diagnostics = (0..shard.outcome.errors.max(1))
+        .map(|i| Diagnostic {
+            message: if i == 0 {
+                shard.outcome.message.clone()
+            } else {
+                "diagnostic unavailable".to_owned()
+            },
+            sites: Vec::new(),
+        })
+        .collect();
+    UnitEvidence { cut_short: true, diagnostics }
+}

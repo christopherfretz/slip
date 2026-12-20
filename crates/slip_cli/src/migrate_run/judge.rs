@@ -327,8 +327,14 @@ impl Basis<'_> {
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_round()?;
-            let (report, checked, verify_cpu_ns) =
-                self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
+            let (report, checked, verify_cpu_ns) = self.compare(
+                round,
+                (overlay_id, &image),
+                (declared, *declared_id),
+                &sites,
+                None,
+                err,
+            )?;
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.limit_pair_fallback(
                 &mut repairs,
@@ -455,6 +461,7 @@ impl Basis<'_> {
         image: (Digest, &Image),
         declaration: (&Declared, Digest),
         sites: &[CandidateSite],
+        evidence: Option<&mut crate::verify_diagnostics::Evidence>,
         err: &mut dyn Write,
     ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
         let (overlay_id, image) = image;
@@ -465,8 +472,9 @@ impl Basis<'_> {
             declared: None,
             image: ImageArgs::default(),
             overlay: Some(overlay_id),
-            findings: DEFAULT_FINDINGS,
-            locate: DEFAULT_LOCATE,
+            // The CLI display caps must not discard evidence for a later site.
+            findings: if evidence.is_some() { u64::MAX } else { DEFAULT_FINDINGS },
+            locate: if evidence.is_some() { u64::MAX } else { DEFAULT_LOCATE },
             report: None,
             strict_names: false,
             strict_strings: false,
@@ -483,6 +491,7 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            evidence,
             err,
         )?;
         let checked = report
