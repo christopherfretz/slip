@@ -4518,6 +4518,33 @@ entity (with none, an `Identifier` with no key, counted
 `m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
 ending at the site's end (`spec/verify.md` §10.2).
 
+**A using-declarator that names an overload set** (WP-469) is the one
+exception: when the row's role is `UsingDecl`, its enclosing declaration is
+a `Using`, and that using-declaration names more than one target or a
+function or function template target (Kiln's `Ast::using_named`, read as
+recorded, never derived in Slip), its anchor is an `Identifier` with no key
+and carries no spelling obligation. The row's entity is the first target the
+reader saw, and which members the set has depends on what the reader
+included (a reader that does not include an overload's header sees one
+target of the set), so one key would state, in some reader, a set that is
+not the one the declaration names. The function clause is needed for that
+reader. Nothing is weakened: what the set denotes is carried, before and
+after, by verify's comparison (`spec/verify.md` §4) of the units that hold
+it. The using-declaration is a unit, and each of its shadows a unit keyed by
+its name and the key of its target (`spec/digest-kinds.md` §5.2,
+`using_shadow`), so a target added, lost, or replaced by a same-named entity
+elsewhere (a type of the same name beside the functions included) is a
+finding of the unit that holds the using-declaration. Every use through it
+digests the declaration it selects (`shadow_named` and the callee's key), so
+a use whose selected overload changes is a finding of its own unit. A split
+set is still refused by the walk (§11.3, a using-declarator reads every
+route). Unchanged: a using-declaration of one class, variable or enumerator
+(keyed); `using enum` and a using-directive (no `UsingDecl` row with a
+`Using`); a member or inheriting-constructor using-declarator, whose anchor
+is its class qualifier, not the `UsingDecl` row; an operator
+using-declarator (its piece is keyed, below); and an anchor in a macro body
+(tier 2), whose landings combine by key into one edit of the body.
+
 Residue is recorded separately from spelling obligations. If an
 uncertified candidate is available from the existing ladder and independent
 placement checks permit it, the candidate may be emitted as residue. Its

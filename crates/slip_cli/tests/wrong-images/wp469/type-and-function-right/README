@@ -1,0 +1,2 @@
+WP-469 control of type-and-function-type-lost: the class and the function both move,
+and the using-declaration names both under the new root. Accepted.
