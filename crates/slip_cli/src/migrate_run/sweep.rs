@@ -267,6 +267,7 @@ pub(super) fn project(
 }
 
 pub(super) struct ResultOfPass {
+    pub judges: u64,
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
@@ -732,6 +733,7 @@ impl Projection {
         let mut winner = None;
         let mut gate = None;
         let mut stop = "verify_rejected";
+        let mut judges = 0;
         let complete = basis.selected.len() == basis.plan.observers.len()
             && basis
                 .tracks
@@ -747,7 +749,7 @@ impl Projection {
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
-            if basis.pass.is_some() && self.blame.len() as u64 >= budget {
+            if basis.pass.is_some() && judges >= budget {
                 stop = "judge_limit";
                 break;
             }
@@ -882,6 +884,7 @@ impl Projection {
                 driver.take_round()?
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
+            judges += 1;
             let (report, checked, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
@@ -1019,6 +1022,7 @@ impl Projection {
         }
         let report = self.report(counts.passes.len() as u64, terminal);
         Ok(ResultOfPass {
+            judges,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             winner,
             stop: stop.into(),

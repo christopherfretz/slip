@@ -153,6 +153,12 @@ impl Bank {
     ) -> Result<Self> {
         let problem = |e| commands::store_failure(store.root(), &e);
         let flat_id = store.publish_object(Object::EditSet, &flat.to_bytes()).map_err(problem)?;
+        // The public one-pass result keeps its original edit id. The bank
+        // always points at a T(0) overlay bound to the flat set instead.
+        let mut overlay = overlay;
+        if overlay.edits != flat_id {
+            Arc::make_mut(&mut overlay).edits = flat_id;
+        }
         let overlay_id =
             store.publish_object(Object::Overlay, &overlay.to_bytes()).map_err(problem)?;
         let image = slip_model::ImageObject {
@@ -217,7 +223,7 @@ impl Log {
                 }
             }
         }
-        let judges = list(&result.report, "blame").len() as u64;
+        let judges = result.judges;
         self.sweeps += 1 + judges;
         self.rows.push(json_obj(vec![
             ("pass", json_u64(self.rows.len() as u64 + 1)),
@@ -225,6 +231,7 @@ impl Log {
             ("cause", Value::Str(result.stop.clone())),
             ("sweeps", json_u64(1 + judges)),
             ("proposed", json_u64(sites.len() as u64)),
+            ("sites", if state == "banked" { Value::Null } else { Value::Array(sites.to_vec()) }),
             ("accepted_by_rung", map_to_json(&accepted)),
             ("refuted_by_cause", map_to_json(&refuted)),
             ("unchanged", json_u64(unchanged)),
@@ -232,6 +239,24 @@ impl Log {
             ("wall_ns", json_u64(wall)),
             ("image", image.map_or(Value::Null, |id| Value::Str(id.to_string()))),
             ("judge_round", result.gate.as_ref().map_or(Value::Null, |g| json_u64(g.verify_round))),
+        ]));
+    }
+
+    pub fn abandon_fold(&mut self, cause: &str, wall: u64, previous: Digest) {
+        self.rows.push(json_obj(vec![
+            ("pass", json_u64(self.rows.len() as u64 + 1)),
+            ("state", Value::Str("abandoned".into())),
+            ("cause", Value::Str(cause.into())),
+            ("sweeps", json_u64(0)),
+            ("proposed", json_u64(0)),
+            ("sites", Value::Array(vec![])),
+            ("accepted_by_rung", json_obj(vec![])),
+            ("refuted_by_cause", json_obj(vec![])),
+            ("unchanged", json_u64(0)),
+            ("movers_gained", json_u64(0)),
+            ("wall_ns", json_u64(wall)),
+            ("image", Value::Str(previous.to_string())),
+            ("judge_round", Value::Null),
         ]));
     }
 
@@ -326,6 +351,14 @@ fn original_range(f: &slip_model::overlay::OverlayFile, lo: u64, hi: u64) -> Opt
 }
 
 fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> Result<()> {
+    // The next judge expects keys in T(k-1), the final judge in T(0).
+    // Follow an existing reader through its exact Kiln range, retaining
+    // the original key even when its namespace has since changed.
+    let mut original = BTreeMap::new();
+    for role in &prior.spelling_roles {
+        let slot = prior.spellings[role.spelling as usize];
+        original.insert((slot.file, slot.lo, slot.hi, role.observer), (slot.key, *role));
+    }
     let mut roles = Vec::new();
     for source in [prior, next] {
         let earlier = std::ptr::eq(source, prior);
@@ -342,15 +375,29 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
                 s.hi = hi;
             }
             s.file = overlay.find(path).unwrap() as u64;
-            overlay.spellings.push(s);
+            let mut ordinary = true;
             while let Some(mut role) = reader_roles.next_if(|r| r.spelling == index as u64) {
+                let mut slot = s;
+                ordinary = false;
                 if !earlier && let Some(i) = prior.find(path) {
-                    let f = &prior.files[i];
-                    let range = original_range(f, role.pre_lo, role.pre_hi)
-                        .ok_or_else(|| Failure::Input("no original spelling range".into()))?;
-                    (role.pre_lo, role.pre_hi) = range;
+                    let coord = (i as u64, role.pre_lo, role.pre_hi, role.observer);
+                    if let Some(&(key, old)) = original.get(&coord) {
+                        slot.key = key;
+                        role.pre_lo = old.pre_lo;
+                        role.pre_hi = old.pre_hi;
+                        role.candidate_only &= old.candidate_only;
+                    } else {
+                        (role.pre_lo, role.pre_hi) =
+                            original_range(&prior.files[i], role.pre_lo, role.pre_hi).ok_or_else(
+                                || Failure::Input("no original spelling range".into()),
+                            )?;
+                    }
                 }
-                roles.push((s, role));
+                overlay.spellings.push(slot);
+                roles.push((slot, role));
+            }
+            if ordinary {
+                overlay.spellings.push(s);
             }
         }
         for mut h in source.heads.clone() {

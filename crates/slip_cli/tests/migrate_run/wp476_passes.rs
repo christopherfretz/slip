@@ -175,3 +175,167 @@ fn wp476_final_gate_replays_the_origin_and_drops_the_suffix() {
     );
     check_bound(&result);
 }
+
+const TEMPLATE: &str = "namespace legacy { template<class T> int f(T*){return 0;} }";
+const SHARED: &str = "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n";
+
+fn shared(root: &Path, b: &str, policy: &str, options: &[&str]) -> Value {
+    let command = |decl: &str, shadow: &str| {
+        format!(
+            "{decl}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    run_with_options(
+        root,
+        "4",
+        &command(TEMPLATE, ""),
+        policy,
+        &[("b.cpp", &command(b, " int h(); ")), ("shared.h", SHARED)],
+        options,
+    )
+}
+
+fn fun(sites: &Value) -> &Value {
+    rows(sites, "sites")
+        .iter()
+        .find(|s| {
+            get_str(s, "path").is_some_and(|p| p.ends_with("/shared.h"))
+                && get_u64(s, "lo") == Some(12)
+        })
+        .unwrap()
+}
+
+#[test]
+fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
+    let root = test_root("wp476-gain");
+    let one = shared(&root, TEMPLATE, "", &["--site-ladders"]);
+    let first_patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(first_patch.contains("FUN(::acme::h())"));
+    assert!(!first_patch.contains("+#define FUN"));
+    let result = shared(&root, TEMPLATE, "", TWO);
+    let [first, second] = rows(&result, "rounds") else { panic!("{result:?}") };
+    assert_eq!(first.get("edit_set_id"), rows(&one, "rounds")[0].get("edit_set_id"));
+    let ladder = first.get("site_ladders").unwrap();
+    let site = fun(ladder);
+    assert_eq!(get_u64(site, "rung"), Some(0));
+    assert_eq!(get_u64(site, "candidates"), Some(1));
+    for rung in [1, 0] {
+        assert!(rows(site, "refutations").iter().any(|r| get_u64(r, "rung") == Some(rung)));
+    }
+    assert_eq!(get_str(&rows(ladder, "pins")[0], "repair"), Some("hard_pin"));
+    assert_eq!(get_u64(fun(second.get("site_ladders").unwrap()), "rung"), Some(1));
+    let [a, b] = rows(&result, "passes") else { panic!() };
+    for pass in [a, b] {
+        assert_eq!(get_u64(pass, "movers_gained"), Some(1));
+        assert_eq!(get_str(pass, "state"), Some("banked"));
+    }
+    let gate = second.get("publication").unwrap();
+    assert!(get_u64(gate, "verify_round") > get_u64(b, "judge_round"));
+    assert!(rows(gate, "rejected").is_empty() && rows(&result, "replays").is_empty());
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let load = |obj, id| store.read_object(obj, &Digest::from_hex(id).unwrap()).unwrap().unwrap();
+    let bank =
+        slip_model::ImageObject::from_bytes(&load(Object::Image, get_str(b, "image").unwrap()))
+            .unwrap();
+    assert_eq!(bank.base.unwrap().to_string(), get_str(a, "image").unwrap());
+    assert_eq!(bank.flat.to_string(), get_str(second, "edit_set_id").unwrap());
+    assert_eq!(bank.overlay.to_string(), get_str(&result, "overlay").unwrap());
+    let overlay =
+        Overlay::from_bytes(&load(Object::Overlay, get_str(&result, "overlay").unwrap())).unwrap();
+    let f = &overlay.files[overlay.find(root.join("src/shared.h").as_os_str().as_bytes()).unwrap()];
+    assert_eq!(f.pre.content, content_digest(SHARED.as_bytes()));
+    let expected = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    assert_eq!(store.read_blob(&f.post.content).unwrap().unwrap(), expected.as_bytes());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+#define FUN ::acme::f")
+            && patch.contains("+static int use(){return FUN(::acme::h());}")
+    );
+    wp343_compile_image(
+        "wp476-gain",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+    assert_eq!(get_u64(&result, "sweeps"), Some(9));
+    check_bound(&result);
+}
+
+#[test]
+fn wp476_every_judge_refutes_and_stops_at_the_bound() {
+    let root = test_root("wp476-bound");
+    let src = "namespace acme { inline int f(int) {return 9;} }\nnamespace legacy { inline int f(long x) {return x;} }\nnamespace legacy { template<class T> inline int call(T x) { return f(x); } }\nnamespace legacy { int unrelated() { return 3; } }\nint main() { return legacy::call(3) - legacy::unrelated(); }\n";
+    let result = run(&root, src, &["--site-ladders", "--passes"]);
+    let [pass] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(pass, "state"), Some("abandoned"));
+    assert_eq!(get_str(pass, "cause"), Some("judge_limit"));
+    assert_eq!(get_u64(&result, "sweeps"), Some(5));
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(11));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    let blame = rows(rows(&result, "rounds")[0].get("site_ladders").unwrap(), "blame");
+    assert_eq!(blame.len(), 3);
+    for b in blame {
+        assert!(
+            get_u64(b, "sites_refuted").unwrap() + get_u64(b, "units_refuted").unwrap() > 0,
+            "{b:?}"
+        );
+    }
+}
+
+#[test]
+fn wp476_disagreeing_readers_keep_and_list_the_contested_macro() {
+    let root = test_root("wp476-contested");
+    let b = "namespace legacy { int f(int*); }";
+    let policy = "stay legacy::f(int*)";
+    let one = shared(&root, b, policy, &["--site-ladders"]);
+    let patch = fs::read(root.join("final.patch")).unwrap();
+    let result = shared(&root, b, policy, TWO);
+    let [first, second] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(second, "state"), Some("no_advance"));
+    assert_eq!(get_u64(second, "movers_gained"), Some(0));
+    assert_eq!(first.get("image"), second.get("image"));
+    assert_eq!(one.get("overlay"), result.get("overlay"));
+    assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
+    for site in [fun(rows(&result, "rounds")[0].get("site_ladders").unwrap()), fun(second)] {
+        assert_eq!(get_u64(site, "rung"), Some(0));
+        assert!(rows(site, "classes").iter().any(|v| v.as_str() == Some("contested")));
+        assert!(!rows(site, "refutations").is_empty());
+    }
+    check_bound(&result);
+}
+
+#[test]
+fn wp476_abandoned_second_pass_retains_the_exact_first_patch() {
+    let root = test_root("wp476-abandoned");
+    let defs = format!("{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n");
+    let a = format!("{defs}namespace sub {{ namespace acme {{}}\n#include \"shared.h\"\n}}\n");
+    let b = format!(
+        "{defs}namespace legacy {{ inline int f(long*){{return 0;}} }}\nnamespace sub {{ namespace acme {{ int h(); }}\n#include \"shared.h\"\n}}\n"
+    );
+    let header = format!("{SHARED}static int other(){{return legacy::f((long*)0);}}\n");
+    let attempt = |options: &[&str]| {
+        run_with_options(
+            &root,
+            "4",
+            &a,
+            "stay legacy::f(long*)",
+            &[("b.cpp", &b), ("shared.h", &header)],
+            options,
+        )
+    };
+    let one = attempt(&["--site-ladders"]);
+    let patch = fs::read(root.join("final.patch")).unwrap();
+    assert!(!patch.is_empty());
+    let result = attempt(TWO);
+    let [first, last] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(last, "state"), Some("abandoned"));
+    assert_eq!(get_str(last, "cause"), Some("judge_limit"));
+    assert_eq!(last.get("image"), first.get("image"));
+    assert_eq!(get_u64(last, "sweeps"), Some(5));
+    assert_eq!(get_u64(&result, "sweeps"), Some(11));
+    assert_eq!(one.get("overlay"), result.get("overlay"));
+    assert_eq!(one.get("stayer_census"), result.get("stayer_census"));
+    assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
+    check_bound(&result);
+}

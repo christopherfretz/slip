@@ -606,6 +606,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
+            Err(e) if bank.is_some() => {
+                pass_log.abandon_fold(
+                    fold_kind(&e),
+                    elapsed_ns(round_start),
+                    bank.as_ref().unwrap().id,
+                );
+                (tracks, frozen) = saved_tracks.take().expect("banked tracks");
+                break;
+            }
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 return Ok(status::USAGE);
