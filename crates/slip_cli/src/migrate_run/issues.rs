@@ -12,6 +12,7 @@ use slip_verify::spelling::Outcome;
 pub(super) enum Source {
     Made { file: Vec<u8>, key: Digest },
     Spelling { file: usize, lo: u64, hi: u64, key: Digest },
+    Pending { file: usize, lo: u64, hi: u64 },
     Missing,
 }
 
@@ -49,7 +50,7 @@ fn made(file: &[u8], line: u64, column: u64, key: Digest) -> Source {
     }
 }
 impl Issue {
-    fn new(cause: &'static str, source: Source, fields: Vec<(&str, Value)>) -> Self {
+    pub(super) fn new(cause: &'static str, source: Source, fields: Vec<(&str, Value)>) -> Self {
         Self { cause, source, evidence: json_obj(fields), entity: None }
     }
 
@@ -83,6 +84,14 @@ impl Issue {
         self.entity = match &self.source {
             Source::Missing => None,
             Source::Made { file, key } => mover(*key, file),
+            Source::Pending { file, lo, hi } => {
+                let path = &overlay.files[*file].path;
+                let points = [(*file, *lo), (*file, *hi - 1)];
+                let mut units = super::publication::edits_at(set, overlay, &points)
+                    .flat_map(|e| &e.subjects)
+                    .filter_map(|s| mover(*s, path));
+                units.next().filter(|first| units.all(|unit| unit == *first))
+            }
             Source::Spelling { file, lo, hi, key } => {
                 let path = &overlay.files[*file].path;
                 let expected = mover(*key, path);

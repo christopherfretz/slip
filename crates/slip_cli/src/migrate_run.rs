@@ -69,6 +69,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+pub(crate) mod pending;
 pub(crate) mod placement;
 mod publication;
 mod requal_chains;
@@ -178,6 +179,7 @@ struct RoundSummary {
 /// not be bound and the image was published unverified.
 #[derive(Clone, Debug, Default)]
 struct GateRecord {
+    carried: Vec<Value>,
     issues: Vec<issues::Issue>,
     issue_pins: BTreeMap<Digest, BTreeSet<String>>,
     checked: bool,
@@ -200,6 +202,7 @@ struct GateRecord {
 /// Per-observer tracking across rounds for `--summary`.
 #[derive(Clone, Debug)]
 struct UnitTrack {
+    pending_sites: Option<Digest>,
     observer: Digest,
     main_path: Vec<u8>,
     round0_status: Status,
@@ -363,6 +366,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut track = UnitTrack {
             observer: obs.id,
             main_path: obs.main.path.clone(),
+            pending_sites: None,
             round0_status: Status::Failed,
             inputs: BTreeSet::new(),
             refusal_reasons: BTreeSet::new(),
@@ -377,6 +381,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            track.pending_sites = shard.pending_sites;
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
                     track.inputs.insert(f.path.clone());
@@ -928,6 +933,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
+        let mut carried_gate = None;
         let mut judged_gate: Option<(GateRecord, publication::Repairs)> = None;
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
@@ -988,6 +994,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
                 final_judged = winner.final_image;
+                carried_gate = winner.carried.as_ref().map(|v| gate_record(v, &mut tracks));
                 if final_judged.is_some() {
                     requalify_refusals.remove("rq_unemitted");
                     for track in &mut tracks {
@@ -1156,7 +1163,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // rejected reader is not converged: pin the edits that broke it, or
         // freeze it, and plan again. A judged image was verified already.
         let blocked = (pair_blocked || stringized_blocked) && stop_reason != "continue";
-        let mut gate = None;
+        let mut gate = carried_gate;
         // A rejected image to repair: the judge's (which never stops the
         // run), or the stop's (which stops it when nothing can be repaired).
         let mut pending = judged_gate.map(|(record, repairs)| (record, repairs, false));
@@ -1641,6 +1648,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
     let mut record = GateRecord {
         checked: verdict.checked,
         issues: verdict.issues.clone(),
+        carried: verdict.carried.clone(),
         verify_round: verdict.verify_round,
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
@@ -2941,10 +2949,11 @@ fn render_summary_json(
 
     let budget = PinBudget::of(rounds);
     let macro_line = MacroLine::of(rounds);
-    let mut fields = vec![
+    let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
+    fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
-        ("assumptions", placement.json()),
+        ("assumptions", pending::assumptions(placement.json())),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),
@@ -3000,7 +3009,7 @@ fn render_summary_json(
         ),
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
-    ];
+    ]);
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
     }
@@ -3338,6 +3347,7 @@ mod tests {
         UnitTrack {
             observer: content_digest(b"observer"),
             main_path: b"a.cpp".to_vec(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::new(),
             refusal_reasons: BTreeSet::new(),

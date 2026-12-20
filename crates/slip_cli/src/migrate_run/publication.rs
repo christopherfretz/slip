@@ -87,6 +87,7 @@ pub(super) struct Publication {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Verdict {
+    pub carried: Vec<super::Value>,
     /// Whether verify read the image. It does not while a reader without a
     /// usable pre-image is still to be frozen.
     pub checked: bool,
@@ -205,7 +206,8 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
+        let mut verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
+        super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
         Ok(Publication { image, verdict })
     }
 }
@@ -246,6 +248,7 @@ pub(super) fn verdict_of(
         .count() as u64;
     Verdict {
         checked: true,
+        carried: Vec::new(),
         issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
         verify_round: round,
         no_pre_image,
