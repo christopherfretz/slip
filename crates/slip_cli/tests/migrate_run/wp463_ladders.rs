@@ -330,8 +330,28 @@ int main() { return legacy::call(3) - legacy::unrelated(); }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let repairs = rows(result, "repairs");
     assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
-    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{summary:?}");
-    assert!(patch.is_empty(), "{patch}");
-    assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(0));
+    // WP-465 locates the changed binding in the caller. The bad import
+    // is withdrawn and only the unrelated declaration can still move.
+    assert_eq!(get_u64(result, "judge_rounds"), Some(3));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(repairs.len(), 2);
+    assert_eq!(get_str(&repairs[1], "kind"), Some("co_location"));
+    assert_eq!(get_u64(&repairs[0], "lo"), get_u64(&repairs[1], "lo"));
+    assert_eq!(
+        get_u64(&repairs[1], "verify_round"),
+        get_u64(&rows(result, "blame")[1], "verify_round")
+    );
+    assert!(rows(&rows(result, "blame")[2], "refutations").is_empty());
+    assert!(
+        patch.contains("+namespace acme { int unrelated()") && !patch.contains("using ::acme::f"),
+        "{patch}"
+    );
+    assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(1));
+    wp343_compile_image(
+        "wp466-overload",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }

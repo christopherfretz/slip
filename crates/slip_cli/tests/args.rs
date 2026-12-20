@@ -285,6 +285,10 @@ fn s8_4_worker_options() {
             verify_ladders: false,
         }))
     );
+}
+
+#[test]
+fn s8_4_worker_rejects_invalid_options() {
     for words in [
         &["__worker", "--declared", "d.decl"][..],
         &["__worker", "--root", "/s"],
