@@ -24,11 +24,11 @@ use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
-use slip_model::result::{Category, SCHEME, State, TransformResult};
+use slip_model::result::{Category, Residue, SCHEME, State, TransformResult};
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
-use slip_verify::conclude::{Facts, Scan, conclude};
+use slip_verify::conclude::{Concluded, Facts, Scan, conclude};
 use slip_verify::run::{FileId, Header, Report};
 
 use super::lines::edit_set_summary;
@@ -431,6 +431,40 @@ fn guard_g1(input: &CheckInput<'_>) -> Result<(), CommandError> {
     }
 }
 
+/// The result `check` stores (`spec/edits.md` §8.5): the request's ids
+/// and options, and what conclude decided over the run.
+fn stored_result(
+    input: &CheckInput<'_>,
+    declared: Option<&(Digest, Declared)>,
+    overlay: Option<Digest>,
+    c: Concluded,
+    residue: Vec<Residue>,
+) -> TransformResult {
+    TransformResult {
+        scheme: SCHEME,
+        plan: input.plan_id,
+        round: input.round,
+        transform: input.transform_id,
+        edits: input.set_id,
+        declared: declared.map(|d| d.0),
+        overlay,
+        state: c.state,
+        partial: input.partial,
+        allow_unparsed: input.options.allow_unparsed,
+        verdict: c.verdict,
+        tally: c.tally,
+        agreement: c.agreement,
+        unused: c.unused,
+        spellings: c.spellings,
+        residue,
+        exempt: declared.map(|d| d.1.changed().to_vec()).unwrap_or_default(),
+        tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns,
+        run_reasons: c.run_reasons,
+        limits: c.limits,
+    }
+}
+
 /// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
 /// round; publishes the overlay, its blobs, the declared changes when
 /// derived, and the result, and prints from the `overlay` line to the
@@ -510,28 +544,7 @@ pub fn check(
         },
     };
     let c = conclude(&facts, overlay.as_ref().map(|o| &o.1));
-    let result = TransformResult {
-        scheme: SCHEME,
-        plan: input.plan_id,
-        round: input.round,
-        transform: input.transform_id,
-        edits: input.set_id,
-        declared: declared.as_ref().map(|d| d.0),
-        overlay: overlay.as_ref().map(|o| o.0),
-        state: c.state,
-        partial: input.partial,
-        allow_unparsed: input.options.allow_unparsed,
-        verdict: c.verdict,
-        tally: c.tally,
-        agreement: c.agreement,
-        unused: c.unused,
-        spellings: c.spellings,
-        residue: found,
-        exempt: declared.as_ref().map(|d| d.1.changed().to_vec()).unwrap_or_default(),
-        tokens: slip_model::result::Tokens::default(),
-        unwitnessed_patterns: c.unwitnessed_patterns,
-        run_reasons: c.run_reasons,
-    };
+    let result = stored_result(input, declared.as_ref(), overlay.as_ref().map(|o| o.0), c, found);
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())
         .map_err(|e| store_error(store, &e))?;
