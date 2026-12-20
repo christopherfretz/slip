@@ -2230,6 +2230,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
     let h = if total > 0 {
         crate::own_spelling::write_unit_list(w, &mut s);
         let (h, causes) = s.finish_unit(UNIT_TAG);
+        w.respell_unit(h.digest);
         Some((w.hashed(h), causes))
     } else {
         None
@@ -3148,6 +3149,7 @@ pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
         return None;
     }
     let (h, causes) = s.finish_unit(UNIT_TAG);
+    w.respell_unit(h.digest);
     let h = w.hashed(h);
     Some(unit_of(w, None, parent, (h, causes)))
 }
@@ -3419,6 +3421,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3534,6 +3537,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, written, _| {
@@ -3622,6 +3626,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, _, _| f(w));
@@ -3844,6 +3849,7 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3910,8 +3916,10 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                 // longer `unjoined` (see the test above).
                 // Kiln WP-4516 defines the odr-used G<n::R> and G<n::S>
                 // default constructors, adding their two definition units.
-                "e284778e97aee71f0c763a2dfe2126f8f90acb2ffa30bdec4f8020508e48f97d",
-                "0d51cb7b249585317ba92470ffca858cc2e846f6e42d401199bd9badf0e3b81e",
+                // WP-475 pairs each content-keyed friend with its written
+                // operand digest when computing the friend key.
+                "ee766336fcad89821eb1331557bb88cc56095e7abc496b9fc104b4b85ea60895",
+                "7e539d4ee6571aa91c4a603a470736179478c116166b0cdcc4a6355ecf097618",
             ),
         ];
         let mut got = String::new();
@@ -3964,6 +3972,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_kept(&input, &options, &[], |w, written, _| {

@@ -3,4 +3,8 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>
+changed n::FN
+added n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>
+removed n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>
+derived-added n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>
+derived-removed n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>

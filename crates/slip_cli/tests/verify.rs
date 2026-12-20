@@ -45,6 +45,8 @@ mod wp336_conversion_name;
 mod wp383_explicit_instantiation;
 #[path = "verify/wp383_review_variants.rs"]
 mod wp383_review_variants;
+#[path = "verify/wp467_conversion_denoted.rs"]
+mod wp467_conversion_denoted;
 
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;
@@ -57,6 +59,10 @@ mod wp398_adl_bringer;
 
 #[path = "verify/wp287_traced.rs"]
 mod wp287_traced;
+#[path = "verify/wp475_content.rs"]
+mod wp475_content;
+#[path = "verify/wp475_determinate.rs"]
+mod wp475_determinate;
 
 use std::collections::BTreeMap;
 use std::io::Read;

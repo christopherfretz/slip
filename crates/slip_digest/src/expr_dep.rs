@@ -204,6 +204,17 @@ fn name_word(w: &mut Walk<'_>, s: &mut Stream, raw: u32, cause: Cause) {
     }
 }
 
+/// The name of dependent name expression `e`: its old spelling where the
+/// walk respells it (`tokens.rs`, `spec/digest.md` §8.2), else as written.
+fn dependent_name_word(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, raw: u32, cause: Cause) {
+    match w.respelled_name(e) {
+        Some(was) => {
+            s.name(&Name::Identifier(was));
+        }
+        None => name_word(w, s, raw, cause),
+    }
+}
+
 /// `UnresolvedLookupExpr`: `aux` (ADL, a bool), `a` the name, `b` the
 /// declarations found at the definition, sorted.
 pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
@@ -211,7 +222,7 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     check_bits(s, &n, 0, row("ExprNode/UnresolvedLookupExpr.bits"));
     check_aux(s, &n, 1, row("ExprNode/UnresolvedLookupExpr.aux"));
     s.bool(n.aux & 1 != 0);
-    name_word(w, s, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
+    dependent_name_word(w, s, e, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
     let start = s.as_bytes().len();
     let encoded = w.write_refs_sorted_encoded(s, &ds);
@@ -238,7 +249,7 @@ pub(crate) fn dependent_scope_decl_ref_expr(w: &mut Walk<'_>, s: &mut Stream, e:
             s.uv(0).indeterminate(row("ExprNode/DependentScopeDeclRefExpr.a"));
         }
     }
-    name_word(w, s, n.b, row("ExprNode/DependentScopeDeclRefExpr.b"));
+    dependent_name_word(w, s, e, n.b, row("ExprNode/DependentScopeDeclRefExpr.b"));
 }
 
 /// `CXXDependentScopeMemberExpr`: the flag word of `aux` (`arrow`;
@@ -249,7 +260,7 @@ pub(crate) fn cxx_dependent_scope_member_expr(w: &mut Walk<'_>, s: &mut Stream, 
     check_aux(s, &n, 3, row("ExprNode/CXXDependentScopeMemberExpr.aux"));
     s.flags(FlagWord::new().bit(n.aux & 1 != 0));
     expr::child_opt(w, s, ExprId::try_new(n.a));
-    name_word(w, s, n.b, row("ExprNode/CXXDependentScopeMemberExpr.b"));
+    dependent_name_word(w, s, e, n.b, row("ExprNode/CXXDependentScopeMemberExpr.b"));
 }
 
 /// `SubstNonTypeTemplateParmExpr`: the flag word (`reference-parameter`),

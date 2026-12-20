@@ -725,7 +725,10 @@ binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a 
 (`"<key>::<test>" = <s>`; the other tests of a split binary share what
 their binary's seconds leave, at least 0.1 s each). Comments start with
 `#`; any other line, a duplicate key or a negative number fails the
-step. Only the balance depends on the numbers.
+step. Only the balance depends on the numbers. Regenerate the table from
+a green CI run's downloaded `gate-*` artifacts (and optional
+`runner-timing` artifact) with
+`python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> --output bench/ci-shards.toml`.
 
 `cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
 keyed as above and sorted, from A0's `E` (`cargo test --no-run`; `cargo
@@ -1606,7 +1609,9 @@ wrong, so the harness gets it wrong on purpose. From the run's edit set
 it makes, one at a time:
 
 - the edit set without edit `i`, for every `i` if there are at most 8
-  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7`;
+  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7` (with it go the instances at
+  its range, which no other edit or site refusal has: an instance stands
+  at one, `spec/edits.md` §6.1);
 - the edit set with one more edit: the pieces of the first edit, at a
   `kept` range (the first 4 in order);
 - the edit set with the `key` of one spelled piece replaced by its

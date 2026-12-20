@@ -1,4 +1,4 @@
-spec: edits.md §9.4 row 2 (T::f, x.f, x->f instantiated with subjects only: replace with a literal piece each, the holder differing until WP-154), WP-073 part D
+spec: edits.md §9.4 row 2 (T::f, x.f, x->f instantiated with subjects only: replace with a dependent piece each, the holder compared with the names mapped, digest.md §8.2), WP-073 part D
 from: n::S::f
 to: g
 kind: function

@@ -610,10 +610,52 @@ fn s8_5_conclude_copies_the_report() {
     assert_eq!(c.spellings.failed.len(), 2);
     let f = &c.spellings.failed[0];
     assert_eq!((f.obligation, f.observers, f.first, f.found), (1, 1, Some(d(0xb2)), Some(key(3))));
+    assert_eq!(f.name, "other3");
     let u = &c.spellings.failed[1];
     assert_eq!((u.obligation, u.observers, u.first, u.found), (2, 0, None, None));
     let result = result_of(&c, &b.set, false, false, &[]);
     assert_eq!(result.validate(), Ok(()));
+    assert!(!permits(&result, &b.set, ALL_ALLOWED));
+}
+
+// An unverifiable shard may contain a held spelling. It is the only
+// reader here, so its excluded section cannot make the obligation pass.
+#[test]
+fn wp294_only_holder_is_unverifiable() {
+    let mut o = overlay();
+    o.spellings.truncate(1);
+    let run = Run::new(vec![], Some(o.clone()));
+    let mut shard = run.unverifiable(0xb2, "post-image: changed during the job");
+    let inputs = shard.inputs.as_mut().unwrap();
+    inputs.push(common::post_input(&o, 0));
+    inputs.sort();
+    shard.spellings = Some(section(&o, inputs, &[0], &[]));
+    shard.validate().unwrap();
+    let mut r = run.report();
+    r.add(&shard.observer, b"/m2", Some(&shard), common::MAP_OK);
+    let b = Built {
+        set: set(SetFacts::default()),
+        report: Some(r),
+        overlay: Some(o),
+        residue: vec![],
+        selected: 1,
+    };
+    let c = concluded(&b, false);
+    assert_eq!(c.tally.unverifiable, 1);
+    assert_eq!(c.spellings.passed, 0);
+    assert_eq!(
+        c.spellings.failed,
+        [slip_model::result::FailedSpelling {
+            obligation: 0,
+            why: slip_model::result::Why::Unseen,
+            observers: 0,
+            first: None,
+            found: None,
+            name: String::new(),
+        }]
+    );
+    let result = result_of(&c, &b.set, false, false, &[]);
+    result.validate().unwrap();
     assert!(!permits(&result, &b.set, ALL_ALLOWED));
 }
 

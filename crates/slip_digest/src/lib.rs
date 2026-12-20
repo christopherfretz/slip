@@ -53,7 +53,7 @@
 //! | `Walk::write_func_proto(s, p, exc)` | `record FuncProto` |
 //! | `Walk::decl_node(s, d, e)` (`decl.rs`) | the rows of `DeclNode` (§5.3) of declaration `d` of entity `e`, with `DeclFlags` and `DeclMisc` merged over the entity's declarations |
 //! | `Walk::decl_stream(s, d, e)` | a declaration's stream (§5.1): `decl_node`, then `decl_data::cold`, `attrs::decl_attrs`, `templ::decl_maps`, `other::module_rows` |
-//! | `Walk::content_hash(e)` | the unit digest of a content-keyed entity, which is its discriminator |
+//! | `Walk::content_hash(e)` | the unit digest of a content-keyed entity, paired with its operands for its discriminator |
 //! | `templ::template_head(w, s, l)` | the template head of a key (§9, §3.3): `record TemplateParamList`, each parameter as its `DeclNode` rows |
 //! | `templ::template_head_unit(w, s, l)` | `record TemplateParamList` as a unit writes it: each parameter's whole stream, defaults included |
 //! | `templ::template_parm_info(w, s, d)`, `templ::template_info(w, s, d)` | `record TemplateParmInfo`, `record TemplateInfo` (the pattern written whole) |
@@ -258,6 +258,7 @@ mod stmt;
 mod stream;
 mod subst;
 mod templ;
+mod tokens;
 pub mod trace;
 pub mod tree;
 mod types;
@@ -373,6 +374,13 @@ pub struct Options<'a> {
     /// `read_only` is the run's files; inert (`false` reads nothing and
     /// changes no byte).
     pub owned_lists: bool,
+    /// The dependent name tokens a rename respelled (`Declared.tokens`,
+    /// `spec/verify.md` §2): the walk of the post-image writes such a name
+    /// as its old spelling where the rows of its entry say each instantiated
+    /// use denotes a subject a rule renames (`spec/digest.md` §8.2). Empty
+    /// everywhere but a verify job's post-image walk: then nothing is read
+    /// and no byte moves.
+    pub tokens: &'a [slip_model::declared::Token],
 }
 
 /// Kiln's witness answer for the directives of one using-directive key
@@ -481,6 +489,10 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// Where the walk wrote each declared dependent token it compared
+    /// mapped (`spec/digest.md` §8.2, shard section 39, WP-294); empty
+    /// without tokens or when nothing was respelled.
+    pub token_homes: Vec<slip_model::TokenHomes>,
     /// When `<order>` is indeterminate with
     /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
     /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,

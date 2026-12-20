@@ -32,6 +32,7 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         )
@@ -636,6 +637,7 @@ fn a_key_keeps_its_parents_cause() {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 },
             )
@@ -787,6 +789,7 @@ fn view_units_of(
             names: false,
             rule_use: true,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         crate::walk::run_with(&input, &options, |_, written, out| {
@@ -874,6 +877,7 @@ fn walk_hiding_record(
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         )
@@ -947,4 +951,81 @@ template<class T> int P<T, n::yes>::f() { return 1; }
     let member = key_of(&output, name);
     let cause = Cause::Unaccounted("spelling/converted-argument");
     assert!(output.causes.contains(&(member, cause)), "{name}: {:?}", output.causes);
+}
+
+/// WP-475. The canonical conditions all use same<int, int>. Only the
+/// written arguments distinguish the declarations and their parts.
+#[test]
+fn wp475_content_pairs_preserve_written_names() {
+    use std::collections::BTreeSet;
+
+    let pairs = |args: &[&str], level: &str, scope: &str| {
+        use std::fmt::Write as _;
+        let mut assertions = String::new();
+        for arg in args {
+            write!(assertions, "static_assert({level}<{arg}>::value, \"\");").unwrap();
+        }
+        let src = format!(
+            "struct It {{ using cat = int; }}; struct Jt {{ using cat = int; }};
+            struct Kt {{ using cat = int; }};
+            template<class A, class B> struct same {{ static constexpr bool value = true; }};
+            template<class I> using Same = same<typename I::cat, int>;
+            template<class I> using Again = Same<I>;
+            {}",
+            scope.replace('@', &assertions)
+        );
+        let o = walk(&[("main.cpp", &src)]);
+        assert!(o.causes.is_empty(), "{src}\n{:?}", o.causes);
+        let units: BTreeMap<_, _> = o
+            .digests
+            .groups
+            .iter()
+            .flat_map(|g| g.units.iter().flatten())
+            .map(|u| (u.key, u.digest))
+            .collect();
+        let keys: BTreeSet<_> = o
+            .names
+            .iter()
+            .filter(|(_, n)| n.ends_with("<static_assert>"))
+            .map(|(k, _)| *k)
+            .collect();
+        assert!(!keys.is_empty(), "{src}\n{:?}", o.names);
+        keys.into_iter()
+            .map(|k| (k, units[&k], units[&Key::operands_of(k).id()]))
+            .collect::<BTreeSet<_>>()
+    };
+    for (level, scope) in [
+        ("Same", "@"),
+        ("Again", "@"),
+        ("Same", "struct Holder { @ };"),
+        ("Same", "template<class T> struct Holder { @ }; Holder<int> h;"),
+    ] {
+        let check = |args: &[&str]| pairs(args, level, scope);
+        let it = check(&["It"]);
+        let both = check(&["It", "Jt"]);
+        assert_eq!(check(&["It", "It"]), it, "{scope}");
+        assert_eq!(check(&["Jt", "It"]), both, "{scope}");
+        assert!(it.is_subset(&both) && it.len() < both.len(), "{scope}: {both:?}");
+        assert_eq!(check(&["It", "Kt"]).intersection(&both).count(), it.len());
+        let three = check(&["It", "Jt", "Kt"]);
+        assert!(both.is_subset(&three) && both.len() < three.len());
+    }
+}
+
+/// An operand is repeatable only with a repeatable owner, and only
+/// while the digest under that key agrees.
+#[test]
+fn wp475_equal_operand_keys_still_check_kind_and_digest() {
+    for (kind, second, collisions) in
+        [(KeyKind::StaticAssert, 1, 0), (KeyKind::StaticAssert, 2, 1), (KeyKind::Function, 1, 1)]
+    {
+        let mut rows = [part(10, 1, 9, 1), part(10, second, 9, 2)];
+        for row in &mut rows {
+            row.kind = KeyKind::Operands;
+            row.operands = Some(kind);
+        }
+        let runs = crate::units::multi_runs(&rows);
+        assert_eq!(mark_part_collisions(&mut rows, &runs), collisions);
+        assert!(rows.iter().all(|r| r.collided == (collisions != 0)));
+    }
 }

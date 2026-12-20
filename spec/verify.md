@@ -13,6 +13,14 @@ and a repair can each be wrong, and verification is what catches the
 result. So verification takes nothing from them except the **declared
 changes** of §2, which are small, are data, and are printed in the report.
 
+The digest reads local ownership, deferred exception specifications and
+constructor initializer records under [digest.md §4.3](digest.md) and
+[digest-kinds.md §§9.5 and 11.2](digest-kinds.md). A previously
+indeterminate unit for which those records now suffice is compared as
+an ordinary determinate unit. The same comparison applies to each
+content-keyed declaration and its operand unit (§2.4 of `digest.md`).
+No agreement of indeterminacy causes is evidence of equality (WP-475).
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image
@@ -2503,7 +2511,14 @@ template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
-the selection it fed is in the holder, and the holder is the same. A key
+the selection it fed is in the holder, and the holder is the same. A
+candidate that fails deduction in one image and is viable but not
+selected in the other (a fail and succeed-unselected pair) leaves a
+failed attempt on its failing side only, since a successful deduction
+leaves no attempt unit: that failed side is discharged when its holder
+is accepted, as any one-sided attempt is (the selection it fed is the
+same, and the holder holds it; WP-289, test
+`wp289_w1u_bound_viable_unselected_is_by_outcome`). A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
@@ -5904,7 +5919,9 @@ Other members, each present only when it applies:
                                                "tainted": [ <path>, … ], "tainted_more": <n>,
                                                "observers": <n>, "affected_observers": <n>,
                                                "first": <main file> }, … ],
-                                   "cuts_more": <n> } }  /* omitted when empty; section 64 (ignorable) */
+                                   "cuts_more": <n> },  /* omitted when empty; section 64 (ignorable) */
+               "token_cover": [ { "token": <index>, "read": <n>, "vouched": <n>, "covered": <n>,
+                                  "not_instantiated": [ <main file>, … ] }, … ] }  /* omitted when empty; one per declared token some observer compared mapped, ascending by token: the cover check over the verify shards' `token_homes` (section 39); `not_instantiated` lists, in plan order, the observers with an entry that has no row and is not covered (WP-294, `spec/digest.md` §8.2) */
 "limits": [ { "limit": "open_configuration", "position": <n>, "observer": <id>, "main": <path>,
               "causes": [ <cause>, … ], "file": <path>, "line": <n>, "column": <n> }, … ]
                                                            WP-290 (§7.4, §9.3): section 44 without a namespace rule; plan order; after "agreement", omitted when empty
@@ -5949,6 +5966,8 @@ note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
+dependent tokens: compared mapped <n>, not instantiated <k>[ (no observer instantiates them and no verified observer vouches the same copy: residue not_instantiated)]    WP-294; omitted when no observer compared a declared token mapped; the parenthesis only when k > 0
+token not instantiated: #<index> in <main file>       one per token not instantiated and observer in which it is not, at most 100, then `token not instantiated: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)

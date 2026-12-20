@@ -550,6 +550,12 @@ specialisation, a content-keyed unit, a resolved unit (`definition`,
 `exception_spec`), a `default_argument` unit. An operand unit has no
 operand unit. Its cause is its parent's (§10), and its own.
 
+For a content-keyed parent, the operand digest participates in the
+parent's discriminator (§3.3, WP-475). The operand stream is available
+before the key is formed. The operand key still follows from the parent
+key alone, so the verifier can find the part in either image without
+walking its contents.
+
 **Where the operands are read: the holders of a written type.** A
 declaration's written type (the return type, each parameter's type
 before adjustment, a variable's and a variable template
@@ -1438,9 +1444,21 @@ with everything else.
   P2169) names nothing, since a scope may hold several: it is skipped, and
   the rules after it apply.
 - A declaration that introduces no name at all (§2.1) is **keyed by
-  content**: `name` is `content` and `disc` is the unit's own digest. Two
-  identical `static_assert`s in one scope are one unit. Adding or removing
-  such a declaration adds or removes a key; it never renumbers another.
+  content**. Its `name` is `content`. Without an operand unit, `disc` is
+  the unit's own digest. With an operand unit (§2.4), `disc` is
+  `H("slip.content-operands.v1", unit digest ‖ operand digest)`, in that
+  order, two fixed-width digests from the same walk. Each contributes its
+  cause to the key. The two units retain their separate streams and
+  digests. Both digests use the mapped references of this image.
+
+  For example, `static_assert(Same<It>::value)` and
+  `static_assert(Same<Jt>::value)` can both name the same canonical
+  specialization while the written template arguments name different
+  types. Previously their operand collision prevented the walk from
+  losing that distinction. The two owner keys now distinguish it directly.
+  Changing one argument removes one pair of keys and adds another.
+  An exact repeat in the same scope is one unit with one operand unit.
+  Adding or removing a declaration never renumbers a neighbour.
 
 ### 3.4 Mapped keys
 
@@ -1908,6 +1926,10 @@ join into one entity (a using-declaration and its using-shadows, a
 namespace alias, and every declaration keyed by content) are the same
 entity when their keys and their digests are equal, and a collision when
 only their keys are.
+An operand unit of a repeatable declaration follows the same rule.
+Equal operand digests under the same key coalesce. Different digests
+under that key still collide. An owner's collision still marks every
+one of its parts, even if the parts have equal digests.
 The exception is namespaces: two namespaces that a rule gives one key (the
 new namespace mapped onto the old one, which still exists for what stays in
 it) are **merged**. Each is written as a unit with that key; if what the
@@ -2040,9 +2062,16 @@ of the owner's units that hold what its own stream leaves out, each
 recording only what was not met before: the resolved unit `definition`
 of an owner of the definition class (`digest-kinds.md` §11.9: the body
 of an instantiated function, the initialiser of an instantiated
-variable), whose parameters the own stream met first; then the
-`default_argument` unit of a field an instantiation made (§11.4). The
-owner of the variable of each expanded expansion statement is numbered
+variable), whose parameters the own stream met first. Finally it walks
+the instantiated `default_argument` units in parameter order, or the
+one unit for an instantiated field (§11.4). Each part has a fresh
+stream, including its operands. Each default starts checking its local
+type numbers at the number of types already recorded for that owner.
+The owner's key and that ordinal together identify the type. Two
+specialisations can each have a first closure `local(0)` without
+sharing a key. An unused default contributes no instantiated expression.
+
+The owner of the variable of each expanded expansion statement is numbered
 too: Kiln keeps the statement's pattern parts in an instantiated body,
 so a specialisation's `definition` names its pattern's variable, by
 `Ref::outer`. So is the owner of the variable a lifetime-extended
@@ -2051,8 +2080,15 @@ of one: Kiln shares a non-dependent temporary of a pattern's body with
 its instantiations (a range-`for` over a prvalue: the temporary's
 `LetData` `extending` is the pattern's `__range` variable), so the
 specialisation's `definition` names that variable by `Ref::outer` too
-(WP-123). So the numbers cannot depend on
-the order units are written in, and each owner is numbered once. A
+(WP-123). A non-dependent operand such as `decltype(V)` can likewise
+keep a reference to the pattern's variable or structured binding. Before
+sealing the numbering table, the walk reads Kiln's unevaluated
+`DeclRefExpr` targets and numbers the template owners of those local
+objects. A parameter of the function's own prototype already has its
+index. A reference in a specialisation keeps the key of the declaration's
+actual owner, including when the specialisation also declares a local
+named `V`. The order units are written in cannot affect the numbers,
+and each owner is numbered once. A
 local type that the numbering of its owner does not find (a
 lambda-expression that only a type holds, an owner that is a namespace
 or a class) has no key: whatever needs it is indeterminate (§10).
@@ -2129,7 +2165,9 @@ another unit.
   initialiser, a lambda returned from a generic lambda's body:
   `tests/differ/_/inst-*`). A lambda in the default argument of an
   instantiated function is in that function's `default_argument` unit,
-  which numbering does not walk: such a closure has no number.
+  which the numbering of that specialisation now walks (WP-475).
+  A lambda in a default *template* argument for which no unit walks
+  the instantiated expression still has no number.
 - Kiln's owner of a lambda in the default argument of a lambda's
   parameter is the function whose body holds the outer lambda, not the
   call operator whose stream walks the default: the numbering of that
@@ -2777,6 +2815,84 @@ same candidates and of the exact same kinds, and equal `sel`:
    strict streams and fact lists are byte-identical (up to BLAKE3 collision
    resistance), so the strict unit digests cannot differ (`verify.md` §4 step
    2r treats that contradiction as a `CompareError`).
+
+
+### 8.2 A declared dependent token (WP-294)
+
+A rename that edits a dependent name declares the token it wrote
+(`Declared.tokens`, `spec/verify.md` §2; `spec/landed/edits/WP-154.md`):
+a post-image file, a byte range, the name before (`was`) and after
+(`now`). Only the verify job's walks of the post-image are given the
+tokens (`Options::tokens`): step 1's, and step 6's second parse that
+locates the findings (whose digests must be step 1's, else the observer
+is `unverifiable`); every other walk is given none and nothing below
+runs.
+
+Before any unit is written, the walk decides, for each pattern node of
+a dependent name (Kiln `spec/ast.md` §18.9.4: `PatternNode::Expr` of an
+`UnresolvedLookupExpr`, a `DependentScopeDeclRefExpr` or a
+`CXXDependentScopeMemberExpr`), whether it is **respelled**:
+
+1. its entry's name range (§18.2, the name alone), taken to where it is
+   spelled, starts at a declared token's file and `lo`, and the node's
+   name is the identifier `now`;
+2. **every** row of the entry in this parse (Kiln's per-specialisation
+   table, §18.9) has an entity, and that entity's origin
+   (`slip_kiln::written::origin`) gets its key, under the run's rules and
+   ownership, through a rule that applies to the origin and whose `name`
+   is `now` and `to_name` is `was`. An entry with no row is respelled
+   too (no specialisation of this observer depends on it); whether its
+   token is verified is the run's (below, "Homes and cover").
+
+A respelled node writes its name as `Name::Identifier(was)` (the name
+word of `digest-kinds.md` §4.6) wherever the name is written into a
+unit's own stream; inside a key, a type or a profile it is written as
+spelled. Nothing else changes: the found set of an unresolved call is
+written as before (its references mapped by the rules), each
+specialisation writes the entity it resolved to by its mapped key, and
+every other name of the holder is compared as before. So the holder's
+digest is equal only when the token is its one difference and each
+instantiated use denotes a renamed subject; a node that fails rule 2 is
+written as `now` and the holder is `changed`.
+
+The walk counts `digest.tokens.at_token` (pattern nodes at a token
+with its new name), `digest.tokens.respelled`,
+`digest.tokens.rows_failed` and `digest.tokens.without_rows` (the nodes
+respelled whose entry has no row), only when given tokens.
+
+**Homes and cover.** For each entry it respelled the walk records its
+**homes** (shard section 39, `token_homes`, `spec/model.md` §8.14): the
+units whose own stream wrote the name, each as `(key, digest, ordinal)`,
+the ordinal being the entry's rank among the token's entries with that
+unit as a home, in the order of their name locations. A write is traced
+to the unit being written when that unit's stream is hashed; the digest
+names the unit, which must be the one unit of the observer with that
+digest and determinate. The writes of the numbering mode are no digest's
+and are not traced. An entry is `complete` when every write was traced.
+The run then decides each token (`slip_verify::tokens`,
+`spec/landed/edits/WP-154.md` §6.7 as WP-294 builds it):
+
+- An entry with rows is **vouched** in its observer: each row binds a
+  renamed subject (rule 2).
+- An entry with no row is **covered** when it is complete, has a home,
+  and another observer of the run whose state is `verified` vouches an
+  entry of the same token whose homes include every home of it: the same
+  key, the same digest, the same ordinal. One observer's evidence never
+  covers another observer's different copy of the pattern.
+- An entry with no row that is not covered is **not instantiated**: no
+  observer of the run instantiates that copy. Its token is residue of
+  category `dependent` with the reason `not_instantiated`
+  (`spec/edits.md` §8.4): the edit is written, the state is
+  `verified_with_residue`, the site is listed, and the exit is a
+  mention's (a label: it asks for no `--allow-residue` and alone leaves
+  the exit status 0).
+
+**What it does not check.** It reads the post-image's rows only. What
+the name bound before is compared through the units that write it (each
+specialisation); where none does and the outcome is equal, a different
+binding is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
+one-sided"). A token no observer instantiates is not verified: it is
+the residue above, never silent and never accepted as verified.
 
 ## 9. Values that come from names and positions
 
@@ -3668,6 +3784,10 @@ A failed attempt's ADL set is written one entry per mapped scope
 (§2.5). A set whose namespaces map to distinct keys writes the same bytes
 as before. No baseline of scheme 4 is recorded, so the change retains
 that scheme.
+
+WP-475 changes the discriminator of a content-keyed unit with operands
+(§3.3). A class that writes the key of such a member also changes its
+digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
