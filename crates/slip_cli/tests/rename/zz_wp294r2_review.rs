@@ -41,3 +41,37 @@ template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
     eprintln!("result.tokens = {:?}", result.tokens);
     assert_eq!(result.tokens.tokens.len(), 1, "no token summary in the result: {:?}", result.tokens);
 }
+
+/// DONE item: the corpus-free class-template case of the previous package
+/// (`ns::Holder`, two observers instantiating the constructor; main:
+/// `mismatch 2`) is accepted with state exactly `verified`, exit 0.
+#[test]
+fn zz_wp294r2_class_template_ctor_is_verified_exactly() {
+    let t = Tree::new("zz-wp294r2-ctor");
+    t.write("src/math.h", CTOR_DEP_MATH_H);
+    t.write("src/set.h", CTOR_DEP_SET_H);
+    t.write(
+        "src/a.cpp",
+        "#include \"set.h\"\nunsigned use_a() { ns::Holder<unsigned> h(4u); return h.get(); }\n",
+    );
+    t.write(
+        "src/b.cpp",
+        "#include \"set.h\"\nunsigned use_b() { ns::Holder<unsigned short> h(8); return h.get(); }\n",
+    );
+    t.db(&["src/a.cpp", "src/b.cpp"]);
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename", "--plan", &plan, "--from", "ns::compute_ceil", "--to", "ceil_pow2", "--owned",
+        "src", "--store", "store", "--relative-to", ".",
+    ]);
+    for l in out.stdout.lines().filter(|l| {
+        l.starts_with("state ") || l.starts_with("verify: ") || l.starts_with("residue: ")
+            || l.starts_with("dependent tokens:")
+    }) {
+        eprintln!("{l}");
+    }
+    assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l.starts_with("verify: verified 2, unchanged 0, mismatch 0,")), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l == "dependent tokens: compared mapped 1, not instantiated 0"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+}
