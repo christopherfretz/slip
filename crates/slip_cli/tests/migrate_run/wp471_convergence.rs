@@ -173,7 +173,7 @@ fn wp471_merge_refutes_the_made_unit_despite_confirmed_slots() {
 }
 
 #[test]
-fn wp471_unattributed_ownership_names_the_issue_and_publishes_nothing() {
+fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
     // This read-only opener records a pending ownership cause. It has
     // no moving declaration to blame. Both commands parse successfully.
     let root = test_root("wp471-unplaced");
@@ -192,16 +192,19 @@ fn wp471_unattributed_ownership_names_the_issue_and_publishes_nothing() {
         &files,
         &["--site-ladders"],
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-    assert!(get_str(&summary, "overlay").is_none());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+    assert!(get_str(&summary, "overlay").is_some());
+    let [carried] = rows(&summary, "carried_pending") else { panic!("{summary:?}") };
+    assert_eq!(get_u64(carried.get("place").unwrap(), "line"), Some(4));
+    let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
     let sweep = report(&summary);
     let [first] = rows(sweep, "blame") else { panic!() };
     assert_eq!(get_u64(first, "sites_refuted"), Some(0));
     assert_eq!(get_u64(first, "units_refuted"), Some(0));
-    let [issue] = rows(first, "refutations") else { panic!() };
-    assert_eq!(get_str(issue, "reason"), Some("ownership_pending"));
-    assert_eq!(get_str(issue, "blame"), Some("unattributed"));
-    assert_eq!(get_str(issue.get("evidence").unwrap(), "kind"), Some("pending"));
+    assert!(rows(first, "refutations").is_empty());
+    assert!(rows(&summary, "refutations").is_empty());
     assert!(rows(sweep, "pins").is_empty());
 }
