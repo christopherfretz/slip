@@ -396,15 +396,24 @@ int other() { return 3; }
 
 // Both commands compile the wrong trial. Each selects the shadow h and
 // writes a full observation. The final spelling adds :: before acme.
-// Only that observation has a nine-byte second site in the next fold.
+// The following stayer therefore has a different offset in the two
+// surveys. Read the fold's own basis, before any new survey can mask it.
 #[test]
 fn wp476_refuted_but_complete_observations_do_not_feed_the_next_fold() {
     let root = test_root("wp476-finding-bank");
     let source = format!(
-        "{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{int* h();}}\n#include \"shared.h\"\n}}\n"
+        "{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{int* h();}}\n}}\n#include \"shared.h\"\n"
     );
-    let result =
-        run_with_options(&root, "4", &source, "", &[("b.cpp", &source), ("shared.h", SHARED)], TWO);
+    let header = SHARED.replace("static int use", "namespace sub { static int use")
+        + "}\nnamespace legacy { inline int held() { return 8; } }\n";
+    let result = run_with_options(
+        &root,
+        "4",
+        &source,
+        "stay legacy::held()\n",
+        &[("b.cpp", &source), ("shared.h", &header)],
+        TWO,
+    );
     let [first, next] = rows(&result, "passes") else { panic!("{result:?}") };
     let ladders = rows(&result, "rounds")[0].get("site_ladders").unwrap();
     let blame = rows(ladders, "blame");
@@ -419,7 +428,16 @@ fn wp476_refuted_but_complete_observations_do_not_feed_the_next_fold() {
         .collect();
     assert_eq!(findings.len(), 2);
     assert_eq!(get_u64(first.get("refuted_by_cause").unwrap(), "finding"), Some(2));
-    let expected = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    let expected = header.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(root.join("store/basis.2")).unwrap()).unwrap();
+    let file = basis.files.iter().find(|r| r.file.ends_with(b"/shared.h")).unwrap();
+    let part = slip_model::migrate::FileBasisPart::from_bytes(
+        &store.read_blob(&file.part).unwrap().unwrap(),
+    )
+    .unwrap();
+    let [block] = part.blocks.as_slice() else { panic!("{part:?}") };
+    assert_eq!(block.open_offset, expected.find("namespace legacy").unwrap() as u64);
     let lo = expected.find("::acme::h").unwrap() as u64;
     let [_, call] = rows(next, "sites") else { panic!("{next:?}") };
     assert_eq!(get_u64(call, "lo"), Some(lo));
@@ -473,7 +491,7 @@ fn wp476_header_only_second_pass_reads_both_banked_sources() {
         let path = root.join("src").join(file);
         let bytes = path.as_os_str().as_bytes();
         let entry = &judged.files[judged.find(bytes).unwrap()];
-        assert_eq!(entry.pre == entry.post, file.ends_with(".cpp"));
+        assert_eq!(entry.pre == entry.post, matches!(file, "m.cpp" | "b.cpp"));
         assert_eq!(entry.post.content, content_digest(expected.as_bytes()));
         let flat = &published.files[published.find(bytes).unwrap()];
         assert_eq!(flat.post, entry.post);
