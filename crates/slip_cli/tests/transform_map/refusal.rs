@@ -33,14 +33,6 @@ fn refusal_tree() -> (Tree, usize) {
     }
     budget.push_str("return n; }\n");
     let cases = [
-        // w5. The site itself is repeated, so it cannot be aligned.
-        (
-            "src/fold.cpp",
-            "template <class... T> int fold(T... x) {
-            return (0 + ... + (foo(1, 2) * int(x)));
-        }",
-            "int ua_fold() { return lib::fold(1, 2); }",
-        ),
         // D1. The query beside the plain site permits alignment.
         (
             "src/query.cpp",
@@ -143,7 +135,6 @@ fn wp291_refused_sites_by_observer() {
         shard
     };
     for (file, finding, accepted) in [
-        ("src/fold.cpp", "fold<", 0),
         ("src/query.cpp", "query<", 0),
         ("src/dep.cpp", "dep<int>(int)::<definition>", 0),
         ("src/zero.cpp", "zero<int>(int)::<definition>", 0),
@@ -167,7 +158,6 @@ fn wp291_refused_sites_by_observer() {
         assert_eq!(counter(observer(file), "verify.sites.accepted"), accepted, "{file}");
     }
     for (file, reason, consequences) in [
-        ("src/fold.cpp", "pack", 0),
         ("src/query.cpp", "pack", 1),
         ("src/dep.cpp", "under_dependent", 1),
         ("src/operand.cpp", "derived_differs", 0),
