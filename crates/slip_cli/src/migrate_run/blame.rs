@@ -401,7 +401,7 @@ pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
     pub unattributed: BTreeSet<Digest>,
-    no_verdict: BTreeSet<Digest>,
+    pub(super) no_verdict: BTreeSet<Digest>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
 }
@@ -491,8 +491,8 @@ impl Round {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
     }
 
-    pub fn retry(&self, changed: bool, terminal: bool) -> bool {
-        !terminal && (changed || !self.no_verdict.is_empty())
+    pub fn retry(&self, changed: bool) -> bool {
+        changed || !self.no_verdict.is_empty()
     }
 
     pub fn json(
@@ -723,11 +723,10 @@ mod tests {
         )]));
         assert_eq!(round.no_verdict, BTreeSet::from([READER]));
         assert!(!round.can_accept());
-        assert!(round.retry(false, false));
-        assert!(!round.retry(false, true));
+        assert!(round.retry(false));
         let mut next = Round::default();
         next.coverage(&Evidence::new());
         assert!(next.can_accept());
-        assert!(!next.retry(false, false));
+        assert!(!next.retry(false));
     }
 }

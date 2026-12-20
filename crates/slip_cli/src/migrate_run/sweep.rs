@@ -154,6 +154,38 @@ pub(super) struct ResultOfPass {
     pub gate: Option<publication::Verdict>,
 }
 
+/// A different diagnostic for the same spelling is not a new choice.
+/// Compare reader identities: one may clear while another starts failing.
+#[derive(Default)]
+struct Progress {
+    rungs: BTreeSet<(Site, usize)>,
+    units: BTreeSet<Digest>,
+    rejected: BTreeSet<Digest>,
+    retried: BTreeSet<Digest>,
+}
+
+impl Progress {
+    fn observe(
+        &mut self,
+        ladders: &Ladders,
+        blame: &blame::Round,
+        verdict: &publication::Verdict,
+    ) -> bool {
+        let before = (self.rungs.len(), self.units.len(), self.retried.len());
+        self.rungs.extend(blame.failures.keys().map(|s| (s.clone(), ladders.sites[s].number())));
+        self.units.extend(blame.units.keys().copied());
+        // A cut-short reader must get a retry, but the same missing
+        // evidence on an unchanged image cannot spend the entire budget.
+        self.retried.extend(&blame.no_verdict);
+        let cleared = self
+            .rejected
+            .iter()
+            .any(|id| !verdict.rejected.contains_key(id) && !blame.no_verdict.contains(id));
+        self.rejected = verdict.rejected.keys().copied().collect();
+        cleared || before != (self.rungs.len(), self.units.len(), self.retried.len())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Projection {
     pub ladders: Ladders,
@@ -394,6 +426,7 @@ impl Projection {
             && basis.pre_image_gaps(driver, err)?.is_empty();
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
+        let mut progress = Progress::default();
         // The terminal reset gets a confirmation, never another choice.
         for pass in 0..=budget {
             if !complete {
@@ -518,8 +551,7 @@ impl Projection {
                             || checked.parsed_readers.contains(&o.observer))
                 });
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
-            let withdrew =
-                !clean && self.trials.rejected_trials(&mut self.ladders, &mut blame.failures);
+            let fresh = progress.observe(&self.ladders, &blame, &verdict);
             gate = Some(verdict);
             if pass < budget {
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -536,13 +568,23 @@ impl Projection {
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
                 break;
             }
-            // A terminal base refutation still records its subject
-            // and evidence. It cannot authorize another application.
+            // A failed trial is a new refutation even when the judge
+            // attributes it to the same original spelling. A terminal
+            // verification never changes the image or adopts more pins.
+            let withdrew = pass < budget
+                && self.trials.rejected_trials(&mut self.ladders, &mut blame.failures);
+            if pass == budget || !(fresh || withdrew) {
+                for (at, &why) in &blame.failures {
+                    let number = self.ladders.sites[at].number();
+                    self.history.entry(at.clone()).or_default().push((round, number, why));
+                }
+                break;
+            }
             let unit_change = self.repair_units(&blame.units, round, context, &movers);
             let changed =
                 self.step(&blame.failures, round, pass + 1 >= budget, &movers, Some(context));
             self.steps += u64::from((unit_change || withdrew) && !changed);
-            if !blame.retry(changed || unit_change || withdrew, pass == budget) {
+            if !blame.retry(changed || unit_change || withdrew) {
                 break;
             }
         }
@@ -893,5 +935,56 @@ mod physical_tests {
         p.step(&rejected, 2, false, &movers, context);
         assert_eq!(p.ladders.sites[&opening].number(), 0);
         assert_eq!(p.ladders.sites[&site(FILE, 120, 126)].number(), 1);
+    }
+
+    #[test]
+    fn wp463_progress_follows_each_refuted_rung_past_three_and_stops_on_repetition() {
+        let at = site(b"/x.h", 1, 2);
+        let mut pass = Sweep::default();
+        pass.proposals.add(Proposal {
+            site: at.clone(),
+            rungs: (0_u8..10)
+                .map(|n| (u32::from(n), Rung::replace(vec![Piece::Literal(vec![n])])))
+                .collect(),
+            subjects: vec![],
+            unit: vec![],
+        });
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut seen = Progress::default();
+        let mut blame = blame::Round::default();
+        let verdict = publication::Verdict::default();
+        blame.binding(at.clone(), true);
+        for n in 1..=10 {
+            assert_eq!(p.ladders.sites[&at].number(), n);
+            assert!(seen.observe(&p.ladders, &blame, &verdict));
+            assert!(!seen.observe(&p.ladders, &blame, &verdict));
+            assert!(p.ladders.advance(&at));
+        }
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        assert!(seen.observe(&p.ladders, &blame, &verdict));
+        blame.failures.insert(at, "diagnostic");
+        assert!(!seen.observe(&p.ladders, &blame, &verdict));
+    }
+
+    #[test]
+    fn wp463_progress_tracks_units_and_reader_identity_without_counting_a_cut_as_clear() {
+        let (a, b) = (Digest([1; 32]), Digest([2; 32]));
+        let mut progress = Progress::default();
+        let mut blame = blame::Round::default();
+        let mut verdict = publication::Verdict::default();
+        let ladders = Ladders::default();
+        verdict.rejected.insert(a, publication::Rejection::default());
+        blame.units.insert(a, "finding");
+        assert!(progress.observe(&ladders, &blame, &verdict));
+        assert!(!progress.observe(&ladders, &blame, &verdict));
+        verdict.rejected.clear();
+        verdict.rejected.insert(b, publication::Rejection::default());
+        assert!(progress.observe(&ladders, &blame, &verdict));
+        assert!(!progress.observe(&ladders, &blame, &verdict));
+        blame.no_verdict.insert(b);
+        assert!(progress.observe(&ladders, &blame, &verdict));
+        verdict.rejected.clear();
+        assert!(!progress.observe(&ladders, &blame, &verdict));
+        assert!(!blame.can_accept());
     }
 }
