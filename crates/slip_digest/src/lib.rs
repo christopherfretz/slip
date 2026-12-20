@@ -397,6 +397,16 @@ pub enum NominationWitnesses {
     Unknown(Vec<slip_model::migrate::DirectiveWitnessGap>),
 }
 
+/// One occurrence of a namespace-scope directive. The whole key is for
+/// matching only. It is never an alternate offered to the comparison.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectiveOccurrence {
+    pub whole: Digest,
+    /// The rule mapped the enclosing namespace of this partial reading.
+    pub moved_parent: bool,
+    pub site: slip_model::verdict::DirectiveSite,
+}
+
 /// What a walk produces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
@@ -431,6 +441,9 @@ pub struct Output {
     /// namespace it nominates, by display name (WP-255): how verify pairs a
     /// dropped nomination's removed and added directive. Ascending.
     pub directive_nominees: Vec<(Digest, String)>,
+    /// WP-492: every written directive by key, including repeats. A missing
+    /// identity or site on any occurrence excludes the entire key.
+    pub directives: std::collections::BTreeMap<Digest, Option<Vec<DirectiveOccurrence>>>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,

@@ -2140,6 +2140,7 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
+    let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
@@ -2184,6 +2185,7 @@ fn run_decided<R>(
         nomination_keys,
         nomination_witnesses,
         directive_nominees,
+        directives,
         names,
         rule_use,
         kept,
@@ -2535,9 +2537,14 @@ fn nomination_witnesses(
                 continue;
             };
             let answer = index.query(d);
-            reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
-            if let UsingDirectiveWitnesses::Exact(list) = answer {
-                witnesses = witnesses.saturating_add(list.len() as u64);
+            match &answer {
+                UsingDirectiveWitnesses::Exact(list) => {
+                    witnesses = witnesses.saturating_add(list.len() as u64);
+                }
+                UsingDirectiveWitnesses::Unknown(_) => {
+                    directive = false;
+                    reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
+                }
             }
         }
         let answer = if !directive || !reasons.is_empty() {

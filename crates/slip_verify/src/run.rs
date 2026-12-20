@@ -346,7 +346,7 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
 }
 
 /// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
-/// counters: every finding is `derived_indeterminate` and waived, and
+/// counters: every finding is derived indeterminate or in a cleared pair, and
 /// `verify.outcome.waived` is the section's `keys`; a shard without the
 /// section has no `verify.outcome.waived`. Section 49's own invariants
 /// (a `mismatch` verdict whose `total` is `keys`) are the decoder's.
@@ -360,10 +360,35 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
-    if counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total {
-        return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate"
-            .to_owned());
+    let pairs = b.nominations.len() as u64;
+    if counts[kind_index(FindingKind::Removed)] != pairs
+        || counts[kind_index(FindingKind::Added)] != pairs
+        || counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total - 2 * pairs
+    {
+        return Err("the shard's by_outcome section disagrees with its findings by kind".into());
+    }
+    if pairs > 0 {
+        let sides: BTreeMap<_, _> = b
+            .nominations
+            .iter()
+            .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
+            .collect();
+        for f in &verdict.findings {
+            let side = f.key.and_then(|k| sides.get(&k));
+            if side.copied() != (f.kind != FindingKind::DerivedIndeterminate).then_some(f.kind) {
+                return Err("the shard's nomination pairs disagree with its listed findings".into());
+            }
+        }
+        if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
+            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(2 * pairs)
+            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 0
+            || shard
+                .counters
+                .iter()
+                .any(|c| c.name.starts_with(NOMINATION_GAP_COUNTER_PREFIX) && c.value != 0)
+        {
+            return Err("the shard's nomination pairs disagree with its witness counters".into());
+        }
     }
     if waived != Some(b.keys) {
         return Err(format!(
@@ -729,8 +754,7 @@ struct NotVerified {
     direct: u64,
     /// Of `direct`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
-    /// `verify.findings.nominations`). Counted, never waived; a mismatch
-    /// with no other direct finding is not a definite rejection.
+    /// `verify.findings.nominations`). R1 checks a dropped pair separately.
     nominations: u64,
     /// Of `nominations`, the dropped nominations Kiln clears (counter
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
@@ -899,7 +923,7 @@ pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_
 pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guard_skips";
 
 /// §7.2 (WP-250): of a shard's findings, the differences on a nomination
-/// (a using-directive or namespace alias key); counted, never waived;
+/// (a using-directive or namespace alias key),
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
@@ -3909,6 +3933,27 @@ impl Report {
                     ("templates", Value::Array(templates)),
                     ("templates_more", uv(section.map_or(0, |s| s.templates_more))),
                 ];
+                if let Some(s) = section
+                    && !s.nominations.is_empty()
+                {
+                    let directives = s
+                        .nominations
+                        .iter()
+                        .flat_map(|pair| {
+                            pair.sites.iter().map(|site| {
+                                obj(vec![
+                                    ("removed", digest(&pair.removed)),
+                                    ("added", digest(&pair.added)),
+                                    ("file", bytes(&site.file)),
+                                    ("line", uv(site.line)),
+                                    ("column", uv(site.column)),
+                                    ("witnesses", uv(0)),
+                                ])
+                            })
+                        })
+                        .collect();
+                    fields.push(("nominations", Value::Array(directives)));
+                }
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
@@ -3960,6 +4005,24 @@ impl Report {
         }
         if outcome.len() > TEXT_MAX {
             let _ = writeln!(out, "verified_by_outcome: {} more", outcome.len() - TEXT_MAX);
+        }
+        // The template summary is capped. Every accepted directive is
+        // listed, even when the observer is beyond that cap.
+        for (waiver, _) in outcome.values() {
+            if let Some(w) = waiver {
+                for pair in &w.section.nominations {
+                    for site in &pair.sites {
+                        let _ = writeln!(
+                            out,
+                            "nomination {} {}:{}:{} witnesses 0",
+                            path(&w.main),
+                            path(&site.file),
+                            site.line,
+                            site.column
+                        );
+                    }
+                }
+            }
         }
     }
 
