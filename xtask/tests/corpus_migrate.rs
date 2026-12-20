@@ -7010,3 +7010,107 @@ fn wp287_verify_blame_lines_and_json() {
         assert!(migrate::verify_blame(&json::parse(bad).unwrap()).is_err());
     }
 }
+
+#[test]
+fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    // Append a `.S` assembly entry to the corpus's compile_commands.json.
+    let asm_path = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm_path, ".text\n.globl f\nf:\n  ret\n").unwrap();
+    let db_path = fx.layout.database();
+    let mut entries = match read_json(&db_path) {
+        Value::Array(arr) => arr,
+        other => panic!("expected array: {other:?}"),
+    };
+    let asm_str = asm_path.display().to_string();
+    entries.push(object(&[
+        ("directory", Value::Str(fx.layout.build.display().to_string())),
+        ("file", Value::Str(asm_str.clone())),
+        (
+            "arguments",
+            Value::Array(vec![
+                Value::Str(fx.clangxx.display().to_string()),
+                Value::Str("-c".into()),
+                Value::Str(asm_str),
+            ]),
+        ),
+    ]));
+    write_json(&db_path, &Value::Array(entries));
+
+    // Mark assumptions enabled on the staged closed-world summary (as `slip`
+    // sees once the `.S` entry is left out).
+    let mut summary = read_json(&fx.stage.join("summary.json"));
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(true)),
+                ("disabled_by", Value::Array(Vec::new())),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+
+    // Run as a closed-world slice target selecting `src/`.
+    fs::write(
+        fx.repo.join(targets::REGISTRY),
+        "[mini-slice]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+         tier = \"manual\"\nstate = \"bring-up\"\nonly = [\"src/\"]\n\
+         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
+    )
+    .unwrap();
+    let mut opts = targets::migrate_options(
+        &fx.repo,
+        &targets::load(&fx.repo).unwrap()[0],
+        &RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-slice") },
+    );
+    opts.closed_world = true;
+    let mut buf = Vec::new();
+    let env = fx.env();
+    let rec = migrate::Record::ResultOnly(result_path(&fx.repo, "mini", "legacy", "acme"));
+    let migrated = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf).unwrap();
+    let out = String::from_utf8(buf).unwrap();
+    assert!(migrated.passed, "{out}");
+    // Verify the filtered database handed to `slip` left out `fast_asm.S` and kept C++ entries.
+    let (work_dir, _) = migrated.kept.as_ref().expect("keep=true");
+    let handed_db = fs::read_to_string(work_dir.join("compile_commands.json")).unwrap();
+    assert!(!handed_db.contains("fast_asm.S"), "filtered db must omit .S:\n{handed_db}");
+    assert!(handed_db.contains("ok_tu.cpp"), "filtered db must keep C++:\n{handed_db}");
+    assert!(
+        out.contains("db_entries_left_out=1(.S)") && out.contains("fast_asm.S"),
+        "expected left-out log and result label:\n{out}"
+    );
+    assert!(out.contains("assumptions=on"), "expected assumptions=on:\n{out}");
+    let target_line = targets::line(&migrated.point, None);
+    assert!(target_line.contains("db_entries_left_out=1(.S)"), "{target_line}");
+    assert!(target_line.contains("assumptions=on"), "{target_line}");
+
+    // Also verify `assumptions=off(...)` surfaces on result lines when disabled.
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(false)),
+                (
+                    "disabled_by",
+                    Value::Array(vec![object(&[
+                        ("kind", Value::Str("excluded".into())),
+                        ("path", Value::Str("src/fast_asm.S".into())),
+                        ("reason", Value::Str("unsupported_language: .S".into())),
+                    ])]),
+                ),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+    let mut buf2 = Vec::new();
+    let migrated2 = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf2).unwrap();
+    let out2 = String::from_utf8(buf2).unwrap();
+    assert!(out2.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{out2}");
+    let line2 = targets::line(&migrated2.point, None);
+    assert!(line2.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{line2}");
+}

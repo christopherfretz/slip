@@ -401,6 +401,7 @@ struct Selection {
 /// target with no tests; else the closures of its tests and closure
 /// targets, from the baseline cache when it has them (or built, with
 /// `--build`; or from a scratch configure), less the excluded units.
+#[allow(clippy::too_many_lines, reason = "baseline and closure selection pipeline")]
 fn select(
     repo: &Path,
     o: &Options,
@@ -415,8 +416,13 @@ fn select(
     let db = fs::read(shared.database())
         .map_err(|e| format!("cannot read {}: {e}", shared.database().display()))?;
     if t.tests.is_empty() {
-        let database =
-            if t.only.is_empty() { db } else { targets::filter_database_paths(&db, &t.only)? };
+        let database = if t.only.is_empty() {
+            db
+        } else {
+            let (filtered, left_out) = targets::filter_database_paths_with_report(&db, &t.only)?;
+            targets::log_left_out(out, &left_out);
+            filtered
+        };
         return Ok(Selection { database, baseline: None });
     }
     let key = target_tests::baseline_key(repo, row, &crun.tools, shared, base, t, &crun.path)?;
@@ -481,6 +487,7 @@ fn select(
                     sel.missing.len()
                 ),
             );
+            targets::log_left_out(out, &sel.left_out);
             return Ok(Selection { database: sel.database, baseline: None });
         }
     };
@@ -494,7 +501,8 @@ fn select(
     for x in &t.excluded {
         selected.remove(&x.subject);
     }
-    let (database, missing) = targets::filter_database(&db, &shared.src, &selected)?;
+    let targets::FilteredDatabase { database, missing, left_out } =
+        targets::filter_database_with_report(&db, &shared.src, &selected)?;
     say(
         out,
         &format!(
@@ -504,6 +512,7 @@ fn select(
             missing.len()
         ),
     );
+    targets::log_left_out(out, &left_out);
     Ok(Selection { database, baseline: Some(baseline) })
 }
 

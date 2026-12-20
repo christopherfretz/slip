@@ -419,13 +419,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         return Ok(status::USAGE);
     }
 
-    let complete_placement_population = plan.closed_world
-        && plan.excluded.is_empty()
-        && !selected.is_empty()
-        && selected.len() == plan.observers.len()
-        && tracks.iter().all(|track| track.round0_status == Status::Ok);
-    let mut placement_report =
-        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let round0_statuses: Vec<(&[u8], Status)> =
+        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    let population =
+        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |_| {
+            placement::ExcludedEvidence::None
+        });
+    let mut placement_report = placement::Report::new(a.placement_assumptions, population);
+    placement_report.write_disabled_notice(err);
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -1499,9 +1500,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    let assumptions_suffix =
+        placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}{assumptions_suffix}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,

@@ -2417,7 +2417,14 @@ in `verified_by_outcome`.
     their `directory`, is a selected unit, byte for byte and in order, written
     as `compile_commands.json` in the run's work directory and passed as
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
-    Closure units with no database entry are printed and recorded. Such a
+    Closure units with no database entry are printed and recorded. Until Kiln's
+    preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`),
+    the slice and closure database filters leave out entries of languages Slip
+    does not parse (`spec/cdb.md` §6), log every left-out path, and append
+    `db_entries_left_out=<n>(<language>)` to the result line (zero entries left
+    out produces no output). When placement assumptions are requested, result
+    lines also carry `assumptions=on` or
+    `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.
   - A target without `tests` runs the build/link judge (`target_tests::run_slice`,

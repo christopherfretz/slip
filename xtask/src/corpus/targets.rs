@@ -699,17 +699,172 @@ pub fn find<'a>(targets: &'a [Target], name: &str) -> Result<&'a Target, String>
 // ---------------------------------------------------------------------------
 // The filtered compilation database
 
+/// One compile-database entry left out by the interim WP-481 harness filter
+/// because Slip does not parse its language. Removed once Kiln's
+/// preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOutEntry {
+    pub path: String,
+    pub language: String,
+}
+
+/// `-x`/`--language` values Slip parses (`spec/cdb.md` §6).
+const SUPPORTED_LANGUAGE_NAMES: &[&str] = &[
+    "c",
+    "c-header",
+    "cpp-output",
+    "c++",
+    "c++-header",
+    "c++-cpp-output",
+    "objective-c",
+    "objective-c-header",
+    "objective-c-cpp-output",
+    "objective-c++",
+    "objective-c++-header",
+    "objective-c++-cpp-output",
+];
+
+/// File extensions Slip parses (`spec/cdb.md` §6).
+const SUPPORTED_EXTENSIONS: &[&str] =
+    &["c", "cc", "cp", "cpp", "cxx", "c++", "C", "CPP", "cppm", "ixx", "ii", "m", "mm", "M"];
+
+/// Returns `Some(language_label)` when `entry` explicitly names or carries a
+/// file extension for a language Slip does not parse (for example `.S` or
+/// `-x assembler-with-cpp`). Never drops a C, C++, Objective-C, Objective-C++,
+/// or extensionless/malformed entry.
+pub fn unsupported_language_of(entry: &Value) -> Option<String> {
+    let tokens = entry_tokens(entry);
+    let mut lang_override: Option<&str> = None;
+    let mut i = 1usize; // skip argv[0]
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        if tok == "--" {
+            break;
+        }
+        if tok == "-x" || tok == "--language" {
+            if let Some(val) = tokens.get(i + 1) {
+                lang_override = Some(val.as_str());
+                i += 2;
+                continue;
+            }
+        } else if let Some(val) = tok.strip_prefix("--language=") {
+            lang_override = Some(val);
+        } else if let Some(val) = tok.strip_prefix("-x")
+            && !val.is_empty()
+        {
+            lang_override = Some(val);
+        }
+        i += 1;
+    }
+    if let Some(lang) = lang_override {
+        return (!SUPPORTED_LANGUAGE_NAMES.contains(&lang)).then(|| lang.to_owned());
+    }
+    let file = entry.get("file").and_then(Value::as_str)?;
+    let ext = Path::new(file).extension().and_then(|e| e.to_str())?;
+    (!SUPPORTED_EXTENSIONS.contains(&ext)).then(|| format!(".{ext}"))
+}
+
+fn entry_tokens(entry: &Value) -> Vec<String> {
+    if let Some(args) = entry.get("arguments").and_then(Value::as_array) {
+        return args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    }
+    let Some(cmd) = entry.get("command").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    split_shell_words(cmd)
+}
+
+fn split_shell_words(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for ch in cmd.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if in_double {
+            match ch {
+                '"' => in_double = false,
+                '\\' => escaped = true,
+                _ => cur.push(ch),
+            }
+        } else {
+            match ch {
+                '\\' => escaped = true,
+                '\'' => in_single = true,
+                '"' => in_double = true,
+                c if c.is_ascii_whitespace() => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Formats `db_entries_left_out=<n>(<language>)` when non-empty.
+pub fn db_entries_left_out_text(left_out: &[LeftOutEntry]) -> Option<String> {
+    if left_out.is_empty() {
+        return None;
+    }
+    let mut by_lang: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in left_out {
+        *by_lang.entry(entry.language.as_str()).or_insert(0) += 1;
+    }
+    let detail = if by_lang.len() == 1 {
+        let (lang, _) = by_lang.into_iter().next().unwrap();
+        lang.to_owned()
+    } else {
+        by_lang.into_iter().map(|(lang, n)| format!("{lang}:{n}")).collect::<Vec<_>>().join(",")
+    };
+    Some(format!("db_entries_left_out={}({detail})", left_out.len()))
+}
+
+/// Logs the entries left out by the interim unsupported-language filter.
+pub fn log_left_out(out: &mut dyn Write, left_out: &[LeftOutEntry]) {
+    if let Some(tag) = db_entries_left_out_text(left_out) {
+        say(out, &format!("database filter: {tag} (interim unsupported-language filter)"));
+        for entry in left_out {
+            say(out, &format!("  left out ({}): {}", entry.language, entry.path));
+        }
+    }
+}
+
+/// Output of [`filter_database_with_report`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilteredDatabase {
+    pub database: Vec<u8>,
+    pub missing: Vec<String>,
+    pub left_out: Vec<LeftOutEntry>,
+}
+
 /// The entries of the compilation database `db` whose `file` (resolved
 /// against the entry's `directory`) is one of `units`, relative to `src`:
 /// each entry byte for byte as the database writes it, in its order. Also
-/// returns the units no entry compiles.
-pub fn filter_database(
+/// returns the units no entry compiles and any entries left out because Slip
+/// does not parse their language (WP-481 interim harness filter).
+pub fn filter_database_with_report(
     db: &[u8],
     src: &Path,
     units: &BTreeSet<String>,
-) -> Result<(Vec<u8>, Vec<String>), String> {
+) -> Result<FilteredDatabase, String> {
     let mut kept: Vec<&[u8]> = Vec::new();
     let mut found = BTreeSet::new();
+    let mut left_out = Vec::new();
     for span in array_spans(db)? {
         let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
         let (Some(dir), Some(file)) = (
@@ -721,34 +876,75 @@ pub fn filter_database(
         if let Ok(rel) = closure::root_relative(file, Path::new(dir), src)
             && units.contains(&rel)
         {
-            found.insert(rel);
-            kept.push(span);
+            found.insert(rel.clone());
+            if let Some(language) = unsupported_language_of(&entry) {
+                left_out.push(LeftOutEntry { path: rel, language });
+            } else {
+                kept.push(span);
+            }
         }
     }
     let missing = units.iter().filter(|u| !found.contains(*u)).cloned().collect();
-    Ok((join_entries(&kept), missing))
+    Ok(FilteredDatabase { database: join_entries(&kept), missing, left_out })
+}
+
+/// The entries of the compilation database `db` whose `file` (resolved
+/// against the entry's `directory`) is one of `units`, relative to `src`:
+/// each entry byte for byte as the database writes it, in its order. Also
+/// returns the units no entry compiles.
+pub fn filter_database(
+    db: &[u8],
+    src: &Path,
+    units: &BTreeSet<String>,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let f = filter_database_with_report(db, src, units)?;
+    Ok((f.database, f.missing))
 }
 
 /// Select the database entries of a whole path slice, comparing the same
-/// real path as the plan's observer selection. Retain unknown entries so
-/// the plan can report exclusions and withhold the premise.
-pub fn filter_database_paths(db: &[u8], only: &[String]) -> Result<Vec<u8>, String> {
+/// real path as the plan's observer selection. Leaves out entries of languages
+/// Slip does not parse (WP-481 interim harness filter) and returns what was
+/// left out; retains malformed/unknown entries so the plan can report
+/// exclusions and withhold the premise.
+pub fn filter_database_paths_with_report(
+    db: &[u8],
+    only: &[String],
+) -> Result<(Vec<u8>, Vec<LeftOutEntry>), String> {
     let mut kept = Vec::new();
+    let mut left_out = Vec::new();
     for span in array_spans(db)? {
         let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
         let path = entry.get("file").and_then(Value::as_str).and_then(|file| {
             let dir = entry.get("directory").and_then(Value::as_str)?;
             Some(Path::new(dir).join(file))
         });
-        if path.is_none_or(|path| {
-            let path = fs::canonicalize(&path).unwrap_or(path);
+        let matched = path.as_ref().is_none_or(|path| {
+            let path = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             let bytes = path.as_os_str().as_encoded_bytes();
             only.iter().any(|p| p.is_empty() || bytes.windows(p.len()).any(|b| b == p.as_bytes()))
-        }) {
-            kept.push(span);
+        });
+        if matched {
+            if let Some(language) = unsupported_language_of(&entry) {
+                let display = path
+                    .as_ref()
+                    .map(|p| {
+                        fs::canonicalize(p).unwrap_or_else(|_| p.clone()).display().to_string()
+                    })
+                    .unwrap_or_default();
+                left_out.push(LeftOutEntry { path: display, language });
+            } else {
+                kept.push(span);
+            }
         }
     }
-    Ok(join_entries(&kept))
+    Ok((join_entries(&kept), left_out))
+}
+
+/// Select the database entries of a whole path slice, comparing the same
+/// real path as the plan's observer selection.
+pub fn filter_database_paths(db: &[u8], only: &[String]) -> Result<Vec<u8>, String> {
+    let (filtered, _) = filter_database_paths_with_report(db, only)?;
+    Ok(filtered)
 }
 
 fn join_entries(entries: &[&[u8]]) -> Vec<u8> {
@@ -961,6 +1157,8 @@ pub struct Selection {
     pub units: BTreeSet<String>,
     /// Closure units no database entry compiles.
     pub missing: Vec<String>,
+    /// Entries left out by the interim WP-481 unsupported-language filter.
+    pub left_out: Vec<LeftOutEntry>,
     /// The filtered database.
     pub database: Vec<u8>,
 }
@@ -1050,8 +1248,14 @@ fn select(
             ));
         }
     }
-    let (database, missing) = filter_database(db, src, &units)?;
-    Ok(Selection { targets: targets.into_iter().collect(), units, missing, database })
+    let filtered = filter_database_with_report(db, src, &units)?;
+    Ok(Selection {
+        targets: targets.into_iter().collect(),
+        units,
+        missing: filtered.missing,
+        left_out: filtered.left_out,
+        database: filtered.database,
+    })
 }
 
 /// The migration options of `t` under `o`.
@@ -1075,6 +1279,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         keep_failed: o.keep,
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
+        db_entries_left_out: Vec::new(),
         plan_only: o.plan_only,
     }
 }
@@ -1172,6 +1377,7 @@ pub fn run(
         for m in sel.missing.iter().take(20) {
             say(out, &format!("  no database entry: {m}"));
         }
+        log_left_out(out, &sel.left_out);
         selection.push(("closure_units", Value::Int(i128::try_from(sel.units.len()).unwrap_or(0))));
         result_fields.push((
             "closure",
@@ -1192,6 +1398,7 @@ pub fn run(
         ));
         opts.closed_world &= sel.missing.is_empty();
         opts.database = Database::Filtered(sel.database);
+        opts.db_entries_left_out = sel.left_out;
     }
     if let Some((base, dir)) = &scratch
         && !o.keep
@@ -1330,11 +1537,32 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         put("plan_only", Some("true".to_owned()));
     }
     let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+    append_premise_and_wp481_fields(&mut line, point, result);
+    line
+}
+
+fn append_premise_and_wp481_fields(line: &mut String, point: &Value, result: Option<&Value>) {
     if let Some(Value::Bool(closed)) = point.get("closed_world") {
         line.push(' ');
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
-    line
+    if let Some(status) = point
+        .get("assumptions_status")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| migrate::assumptions_status_text(result.and_then(|r| r.get("assumptions"))))
+    {
+        line.push(' ');
+        line.push_str(&status);
+    }
+    if let Some(left_out) = point
+        .get("db_entries_left_out")
+        .and_then(Value::as_str)
+        .or_else(|| result.and_then(|r| r.get("db_entries_left_out")).and_then(Value::as_str))
+    {
+        line.push(' ');
+        line.push_str(left_out);
+    }
 }
 
 fn judge_fields(
@@ -2743,5 +2971,109 @@ state = \"planned\"
         let err = read_histories(&dir).unwrap_err();
         assert!(err.contains("a line of target `b` in the file of `c`"), "{err}");
         assert!(read_histories(&scratch.path().join("none")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wp481_database_filters_leave_out_only_unsupported_languages_and_report_them() {
+        let src = Path::new("/c/src");
+        let db = r#"[
+  {"directory":"/c/build","arguments":["cc","-c","/c/src/a.c"],"file":"/c/src/a.c"},
+  {"directory":"/c/build","arguments":["c++","-c","/c/src/b.cpp"],"file":"/c/src/b.cpp"},
+  {"directory":"/c/build","arguments":["cl","/c","/c/src/cl_tu.cpp"],"file":"/c/src/cl_tu.cpp"},
+  {"directory":"/c/build","arguments":["cc","-x","c++","-c","/c/src/override.S"],"file":"/c/src/override.S"},
+  {"directory":"/c/build","arguments":["cc","-c","/c/src/blake3_sse2_x86-64_unix.S"],"file":"/c/src/blake3_sse2_x86-64_unix.S"},
+  {"directory":"/c/build","arguments":["cc","-x","assembler-with-cpp","-c","/c/src/explicit.c"],"file":"/c/src/explicit.c"},
+  {"directory":"/c/build","arguments":["cc","-c","/c/src/no_ext"],"file":"/c/src/no_ext"}
+]"#;
+        let units: BTreeSet<String> = [
+            "a.c",
+            "b.cpp",
+            "cl_tu.cpp",
+            "override.S",
+            "blake3_sse2_x86-64_unix.S",
+            "explicit.c",
+            "no_ext",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let FilteredDatabase { database: filtered, missing, left_out } =
+            filter_database_with_report(db.as_bytes(), src, &units).unwrap();
+        assert!(missing.is_empty(), "left-out entries must not count as missing: {missing:?}");
+        assert_eq!(
+            left_out,
+            vec![
+                LeftOutEntry {
+                    path: "blake3_sse2_x86-64_unix.S".to_owned(),
+                    language: ".S".to_owned(),
+                },
+                LeftOutEntry {
+                    path: "explicit.c".to_owned(),
+                    language: "assembler-with-cpp".to_owned(),
+                },
+            ]
+        );
+        let text = String::from_utf8(filtered).unwrap();
+        for kept in ["a.c", "b.cpp", "cl_tu.cpp", "override.S", "no_ext"] {
+            assert!(text.contains(kept), "must keep {kept}:\n{text}");
+        }
+        for dropped in ["blake3_sse2_x86-64_unix.S", "explicit.c"] {
+            assert!(!text.contains(dropped), "must leave out {dropped}:\n{text}");
+        }
+        assert_eq!(
+            db_entries_left_out_text(&left_out).as_deref(),
+            Some("db_entries_left_out=2(.S:1,assembler-with-cpp:1)")
+        );
+        assert_eq!(
+            db_entries_left_out_text(&left_out[..1]).as_deref(),
+            Some("db_entries_left_out=1(.S)")
+        );
+
+        // Slice filter (`filter_database_paths_with_report`) behaves identically.
+        let (sliced, slice_left_out) =
+            filter_database_paths_with_report(db.as_bytes(), &["/c/src/".to_owned()]).unwrap();
+        assert_eq!(slice_left_out.len(), 2, "{slice_left_out:?}");
+        let sliced_text = String::from_utf8(sliced).unwrap();
+        assert!(!sliced_text.contains("blake3_sse2_x86-64_unix.S"));
+        assert!(sliced_text.contains("cl_tu.cpp"));
+
+        // C/C++ only database (aarch64 shape): zero left out, None text.
+        let cxx_only = r#"[
+  {"directory":"/c/build","arguments":["cc","-c","/c/src/a.c"],"file":"/c/src/a.c"},
+  {"directory":"/c/build","arguments":["c++","-c","/c/src/b.cpp"],"file":"/c/src/b.cpp"}
+]"#;
+        let (_, _, none) =
+            filter_database_paths_with_report(cxx_only.as_bytes(), &["/c/src/".to_owned()])
+                .map(|(b, l)| (b, Vec::<String>::new(), l))
+                .unwrap();
+        assert!(none.is_empty());
+        assert_eq!(db_entries_left_out_text(&none), None);
+    }
+
+    #[test]
+    fn wp481_target_line_prints_assumptions_and_db_entries_left_out() {
+        let on_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=on",
+                 "db_entries_left_out":"db_entries_left_out=4(.S)",
+                 "totals":{"total":10,"verified":10,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":0,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_on = line(&on_point, None);
+        assert!(l_on.contains("assumptions=on"), "{l_on}");
+        assert!(l_on.contains("db_entries_left_out=4(.S)"), "{l_on}");
+
+        let off_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=off(1 excluded, 0 unselected, 0 failed)",
+                 "totals":{"total":10,"verified":1,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":9,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_off = line(&off_point, None);
+        assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
     }
 }

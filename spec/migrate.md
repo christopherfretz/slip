@@ -3245,7 +3245,23 @@ runs, in order, stopping at the first failure:
   by the runs); a failure is a map **error**, never a refusal.
 
 **Placement assumptions.** A closed-world corpus target may opt into
-`--placement-assumptions` for its complete compilation database. Before
+`--placement-assumptions` for its complete compilation database. Placement
+assumptions are enabled only when the plan is closed-world, has at least one
+observer, every observer is selected, every observer's round-0 survey status is
+`Ok`, and no excluded database entry leaves the placement population incomplete
+under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
+Without positive evidence from Kiln that an excluded entry reads no owned file
+and tests no macro defined by an owned file, every excluded entry leaves the
+population incomplete. Whenever `--placement-assumptions` is requested and not
+enabled, `slip migrate run` emits a single diagnostic on stderr at the point of
+decision naming every disabling cause (each excluded entry's path and
+language/reason, the number of unselected observers, each round-0 failure, and
+any missing closed-world premise or empty plan), records the same list under
+`assumptions.disabled_by` (`[{kind, path, reason}]`) alongside
+`assumptions.requested` and `assumptions.enabled` in `summary.json`, and prints
+`assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+on the migration report line. When `--placement-assumptions` is not requested,
+no diagnostic is emitted. Before
 the first fold, a provisional survey discovers the placement assumptions
 needed by member and envelope facts. The fold uses a survey that re-extracts
 those facts under the closed policy. Every planning map uses that same fixed
