@@ -1026,7 +1026,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &ownership,
                         &fold_out,
                         &store,
-                        survey_shards,
+                        // Placement surveys supply fold facts, not cover records.
+                        // Cover the input to this pass, original or banked.
+                        surveys.as_ref().unwrap_or(&strict_surveys),
                         extra,
                         created,
                     )
