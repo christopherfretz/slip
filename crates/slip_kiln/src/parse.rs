@@ -1212,6 +1212,18 @@ fn main_exposure_of(
     crate::main_file::exposed_by(&paths, crate::main_file::main_kind(fe.ast))
 }
 
+thread_local! {
+    static FRONTEND_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Observer front-end invocations made by this thread. A delta includes
+/// loading retries and withheld reports, but no command rejected before
+/// entering Kiln. Kiln runs the callback on a separate thread, so nested
+/// parses are counted on that thread. Never used to decide a verdict.
+pub fn observer_frontend_runs() -> u64 {
+    FRONTEND_RUNS.get()
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
 /// between parsing and input collection).
@@ -1293,6 +1305,7 @@ fn parse_observer_hooked<R: Send>(
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
         Ok(Seen { inputs, tally: Tally { tokens: fe.tokens, respelled }, value, diagnostic_inputs })
     };
+    FRONTEND_RUNS.set(observer_frontend_runs() + 1);
     let report = match run_front_end(
         &program,
         &line,

@@ -432,6 +432,7 @@ fn s7_identity_verified_one_parse_each() {
         // This run's shard: the content id of the observer's last entry.
         let last = record.jobs.iter().rfind(|j| j.observer == o).unwrap();
         assert_eq!(last.shard, Some(id));
+        assert_eq!(last.verify.unwrap().frontend_runs, 1);
     }
 }
 
@@ -463,6 +464,10 @@ fn s7_changed_callee_mismatch_localised() {
     let (o0, _) = f.observers(&plan)[0].clone();
     let (shard, _) = f.shard(&plan, "verify", 0, &o0);
     assert_eq!(counter(&shard, "verify.reparsed"), Some(1), "only the pre-image");
+    let record = Fixture::run_record(&out);
+    let measured = record.jobs.iter().rfind(|j| j.observer == o0).unwrap().verify.unwrap();
+    assert_eq!(measured.frontend_runs, 2, "cold pre and post, no third run for names");
+    assert!(!measured.pre_cached);
     golden("mismatch.txt", &mask(&out.stdout, &f.root));
     golden(
         "mismatch.json",
@@ -481,6 +486,8 @@ fn s7_not_parsed() {
     let (out, report) = f.verify_report(&plan, &image(&f, &mut s));
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [1, 0, 0, 1, 0, 0, 0]);
+    let record = Fixture::run_record(&out);
+    assert!(record.jobs.iter().all(|j| j.verify.unwrap().frontend_runs == 1));
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
     let lines = out.stderr_lines();
     assert_eq!(lines.len(), 1, "{lines:?}");

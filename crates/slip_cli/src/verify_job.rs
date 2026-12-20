@@ -34,7 +34,7 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::{Lookups, ParseOptions};
+use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
@@ -210,8 +210,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let sums: Vec<GroupSum> =
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
-    let walk = VerifyWalk { params, observer, pre, active_openings: &active_openings };
+    let mut work = slip_model::VerifyWork::default();
+    let walk =
+        VerifyWalk { params, observer, pre, active_openings: &active_openings, work: &mut work };
+    let before = observer_frontend_runs();
     let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
+    work.frontend_runs += observer_frontend_runs() - before;
+    slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -234,6 +239,7 @@ struct VerifyWalk<'a> {
     observer: &'a Observer,
     pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
+    work: &'a mut slip_model::VerifyWork,
 }
 
 struct Judged {
@@ -254,7 +260,11 @@ impl VerifyWalk<'_> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
+        // Kiln runs this callback on its own thread. Count nested calls
+        // here, separately from the worker thread's post loading loop.
+        let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        self.work.frontend_runs += observer_frontend_runs() - before;
         Ok(Judged { post, verdict, made, fixed })
     }
 }
@@ -798,7 +808,7 @@ type LoopParse = (Vec<usize>, Option<Result<Judged, String>>);
 /// hook (`Image::with_loading_limit`) stops at. In it, after the walk and on
 /// the same input, the checks of §10.2 over the obligations of the overlay
 /// files the unit read, with the declared rules and the walk's read-only
-/// files. The number of parses is in nothing returned.
+/// files. Only the run record counts the loading retries.
 ///
 /// The parse is the observer's own command with the overlay given, Kiln's
 /// written-reference tables when the overlay has obligations, and the

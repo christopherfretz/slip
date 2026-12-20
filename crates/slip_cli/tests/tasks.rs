@@ -702,7 +702,13 @@ fn localisation_uses_the_final_overlay_unit() {
     let i = overlay.find(&tree.path("v.h")).unwrap();
     overlay.files[i].post = content(header);
     let id = tree.put_overlay(&overlay, &[C_POST.as_bytes(), header]);
+    let before = slip_kiln::observer_frontend_runs();
     let shard = tree.verify_task(&o, id, declared).unwrap();
+    assert_eq!(
+        slip_kiln::observer_frontend_runs() - before,
+        2,
+        "one loading retry, no trace parse"
+    );
     assert_eq!(kind(&shard), VerdictKind::Mismatch, "{}", reason(&shard));
     assert_eq!(counter(&shard, "verify.reparsed"), Some(1));
     let findings = &shard.verdict.as_ref().unwrap().findings;

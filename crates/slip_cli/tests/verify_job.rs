@@ -479,7 +479,9 @@ fn added_named_and_localised_on_the_retained_post_unit() {
     write(&tree.post.join("a.cpp"), "int kept = 1;\n// spacing\nint added = 2;\n");
     let o = tree.observer();
     tree.map(&o);
+    let before = slip_kiln::observer_frontend_runs();
     let v = tree.verify(&o);
+    assert_eq!(slip_kiln::observer_frontend_runs() - before, 1, "one post parse");
     assert_eq!(kind(&v), VerdictKind::Mismatch);
     assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     let findings = &v.verdict.as_ref().unwrap().findings;
