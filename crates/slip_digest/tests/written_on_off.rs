@@ -1,18 +1,17 @@
-//! `slip_kiln::ParseOptions::written` changes nothing the digest reads
-//! but the ledger's cause (work package WP-067, fix round 1;
-//! `spec/model.md` §8.4; WP-156 fix round 3, L0): over a unit with
-//! standard headers, macros, templates, default arguments and an
-//! inheriting constructor, the declaration arena and the shard are the
-//! same with the written-reference and declaration-extent tables recorded
-//! and without them, and the `slip_digest::digest` output without them
-//! differs from the output with them in operand units and substitution
-//! units alone: the site-9 entries of the ledger are written with the
-//! table (WP-156 fix round 3, L5), and without it the operand unit of
-//! `<order>` is indeterminate with `kiln/written-refs-not-recorded`; with
-//! the table Slip turns Kiln's substitution keys on (WP-267,
-//! `spec/digest.md` §2.5) and every committed key of a read kind has a unit,
-//! and without it one sentinel stands for them, indeterminate with
-//! `substitution/off`.
+//! Exercise `slip_kiln::ParseOptions::written` over standard headers,
+//! macros, templates, default arguments and an inheriting constructor
+//! (WP-067, fix round 1, `spec/model.md` §8.4, WP-156 fix round 3, L0).
+//! Recording the written-reference and declaration-extent tables leaves
+//! the declaration arena and shard unchanged. The digest changes in
+//! operand units, substitution units, content keys that depend on
+//! operands, and classes that record those keys (WP-475).
+//!
+//! Site-9 entries use the table (WP-156 fix round 3, L5). Without it,
+//! the operand unit of `<order>` is indeterminate with
+//! `kiln/written-refs-not-recorded`. With the table Slip turns Kiln's
+//! substitution keys on (WP-267, `spec/digest.md` §2.5) and every
+//! committed key of a read kind has a unit. Without it, one sentinel
+//! stands for them, indeterminate with `substitution/off`.
 //!
 //! The parse is the production one (`parse_observer_with`), in a tree
 //! under the work root (`common::work_root()`); `slip_kiln`'s own test of this
@@ -22,7 +21,7 @@ mod common;
 
 use slip_digest::{Detail, Input, Options};
 use slip_kiln::{ParseOptions, parse_observer_with};
-use slip_model::keys::RuleTable;
+use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
 const HEADER: &str = "\
@@ -113,21 +112,21 @@ fn wp067_written_changes_only_the_ledger_cause() {
     assert!(off_decls > 10_000, "the standard headers were parsed: {off_decls}");
     assert_eq!(on_decls, off_decls, "the declaration arena");
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes(), "the shard");
-    // Every unit that is no operand unit is the same with and without the
-    // table, but the units the site-9 entries' references demand (L5: a
-    // written name's entity has its unit), which only the table adds.
+    // Account for the content keys that depend on site 9, then require
+    // exact parity except for the entities demanded only by site 9 (L5).
     let (on_plain, off_plain) = (plain(&on_digest), plain(&off_digest));
     let name = |k: [u8; 32]| {
         on_digest.names.iter().find(|(n, _)| n.0 == k).map_or_else(String::new, |(_, s)| s.clone())
     };
-    let lost: Vec<_> = off_plain.iter().filter(|u| !on_plain.contains(u)).collect();
-    assert!(lost.is_empty(), "every unit without the table is the same with it: {lost:?}");
+    let mut lost: Vec<_> = off_plain.iter().copied().filter(|u| !on_plain.contains(u)).collect();
+    let mut gained: Vec<_> = on_plain.iter().copied().filter(|u| !off_plain.contains(u)).collect();
+    let rekeyed = check_content_keys(&off_digest, &on_digest, &mut lost, &mut gained);
+    assert!(lost.is_empty(), "unexpected changes without the table: {lost:?}");
     // WP-156 fix round 4 (ruling 1): the satisfaction of `assignable_from`
     // for `std::vector<bool>`'s iterators has its own rows (Kiln §18.9),
     // site-9 entries of the concept's operand unit, which name the
     // implicit assignment operators.
-    let mut added: Vec<String> =
-        on_plain.iter().filter(|u| !off_plain.contains(u)).map(|u| name(u.0)).collect();
+    let mut added: Vec<String> = gained.iter().map(|u| name(u.0)).collect();
     added.sort();
     assert_eq!(
         added,
@@ -162,10 +161,77 @@ fn wp067_written_changes_only_the_ledger_cause() {
             .filter(|(_, s)| {
                 !s.ends_with("::<operands>") && !is_substitution(s) && !added.contains(s)
             })
-            .all(|n| off_digest.names.contains(n)),
+            .all(|n| rekeyed.contains(&n.0) || off_digest.names.contains(n)),
         "the names"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+type Pair = ([u8; 32], [u8; 32]);
+
+// WP-475: the same assertion or friend has the same canonical digest
+// but a different key if its operand stream gains written references.
+// Its enclosing class writes the key, so only its digest changes.
+fn check_content_keys(
+    off: &slip_digest::Output,
+    on: &slip_digest::Output,
+    lost: &mut Vec<Pair>,
+    gained: &mut Vec<Pair>,
+) -> Vec<Digest> {
+    let mut rekeyed = Vec::new();
+    for (class, kind, count) in [
+        ("std::aligned_union", KeyKind::StaticAssert, 1),
+        ("std::integer_sequence", KeyKind::StaticAssert, 1),
+        ("std::basic_string_view", KeyKind::StaticAssert, 3),
+        ("std::__cxx11::basic_string", KeyKind::StaticAssert, 2),
+        ("std::tuple_element<_Sz, std::tuple<type-parameter-0-1...>>", KeyKind::StaticAssert, 1),
+        ("std::common_iterator", KeyKind::Friend, 1),
+        ("std::counted_iterator", KeyKind::Friend, 2),
+    ] {
+        let take = |pairs: &mut Vec<Pair>, predicate: &dyn Fn(&Pair) -> bool| {
+            let pos = pairs
+                .iter()
+                .position(predicate)
+                .unwrap_or_else(|| panic!("missing change in {class}: {pairs:?}"));
+            pairs.swap_remove(pos)
+        };
+        let (parent, _) =
+            take(lost, &|(k, _)| off.names.iter().any(|(id, n)| id.0 == *k && n == class));
+        take(gained, &|(k, _)| *k == parent);
+        let prefix = format!("{class}::<");
+        for _ in 0..count {
+            let (old, digest) = take(lost, &|(k, _)| {
+                off.names.iter().any(|(id, n)| id.0 == *k && n.starts_with(&prefix))
+            });
+            let name = &off.names.iter().find(|(k, _)| k.0 == old).unwrap().1;
+            let (new, _) = take(gained, &|(k, d)| {
+                *d == digest && on.names.iter().any(|(id, n)| id.0 == *k && n == name)
+            });
+            for (output, id) in [(off, Digest(old)), (on, Digest(new))] {
+                let disc = content_disc(output, id, Digest(digest));
+                let key = Key {
+                    kind,
+                    parent: Parent::Unit(Digest(parent)),
+                    name: Name::Content,
+                    disc: Some(disc),
+                };
+                assert_eq!(id, key.id(), "{name}");
+            }
+            rekeyed.push(Digest(new));
+        }
+    }
+    rekeyed
+}
+
+fn content_disc(output: &slip_digest::Output, id: Digest, digest: Digest) -> Digest {
+    let op = Key::operands_of(id).id();
+    let mut units = output.digests.groups.iter().flat_map(|g| g.units.iter().flatten());
+    units.find(|u| u.key == op).map_or(digest, |u| {
+        slip_model::hash::tagged_digest(
+            "slip.content-operands.v1",
+            &[digest.0, u.digest.0].concat(),
+        )
+    })
 }
 
 fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &slip_digest::Output) {
@@ -237,11 +303,11 @@ fn is_substitution(name: &str) -> bool {
 /// those, and the operand unit of `<order>` with the ledger's cause (L0).
 /// The substitution units: with the table, one per committed key;
 /// without it, the sentinel `substitution/off` (WP-267).
-fn plain(o: &slip_digest::Output) -> Vec<([u8; 32], [u8; 32])> {
+fn plain(o: &slip_digest::Output) -> Vec<Pair> {
     let operands = |k: [u8; 32]| {
         o.names.iter().any(|(n, s)| n.0 == k && (s.ends_with("::<operands>") || is_substitution(s)))
     };
-    let mut v: Vec<([u8; 32], [u8; 32])> = o
+    let mut v: Vec<Pair> = o
         .digests
         .groups
         .iter()

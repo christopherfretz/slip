@@ -3707,6 +3707,10 @@ A failed attempt's ADL set is written one entry per mapped scope
 as before. No baseline of scheme 4 is recorded, so the change retains
 that scheme.
 
+WP-475 changes the discriminator of a content-keyed unit with operands
+(§3.3). A class that writes the key of such a member also changes its
+digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
