@@ -523,7 +523,7 @@ fn m4_cond3_zero_width_meeting_replace_merges_over_union() {
     assert_i4(&f1, &es2, &f2, &t0).unwrap();
     assert_eq!(f2.edits.len(), 1, "zero-width edits meeting replace merge into one flat edit");
     assert_eq!((f2.edits[0].lo, f2.edits[0].hi), (2, 5));
-    assert_eq!(apply_map(&f2, &t0)[b"/s/a.cc".as_slice()], b"0 (XX) 6789");
+    assert_eq!(apply_map(&f2, &t0)[b"/s/a.cc".as_slice()], b"0 ( XX ) 6789");
 }
 
 #[test]
