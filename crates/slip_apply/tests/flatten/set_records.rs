@@ -88,10 +88,28 @@ fn m4_claim_wholly_inside_inserted_text() {
     let flat = flatten(&base, &next, 2, &files).unwrap();
     assert_i4(&base, &next, &flat, &files).unwrap();
     let point = Place { file: 0, lo: 0, hi: 0 };
-    assert_eq!(flat.reports[0].report.place, Some(point));
+    // The pass asks for an exemption. Once projected to a point there is
+    // no original byte that can justify it in the judge's declaration.
+    let ownership = slip_model::transform::Ownership {
+        owned: vec![b"/a".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let exemptions =
+        |set: &EditSet| slip_reduce::declared(set, &ownership).unwrap().unwrap().changed().to_vec();
+    assert_eq!(exemptions(&next), vec![d(2)]);
+    assert!(exemptions(&flat).is_empty());
+    assert_eq!(flat.reports.first().and_then(|r| r.report.place), Some(point));
     assert_eq!(flat.changed[0].place, point);
     assert!(!flat.changed[0].in_force);
     assert_eq!(flat.instances[0].instance.place, point);
+    let mut forged = flat.clone();
+    forged.changed[0].in_force = true;
+    assert!(slip_reduce::declared(&forged, &ownership).is_err());
+    let mut nonflat = next;
+    nonflat.changed[0].place = point;
+    nonflat.changed[0].in_force = false;
+    assert!(nonflat.validate().is_err());
 }
 
 #[test]
@@ -162,15 +180,15 @@ pub(super) fn generate(set: &mut EditSet, trial: usize, previous: &MemFiles) {
         let e = &set.edits[trial % set.edits.len()];
         decorate(set, Place { file: e.file, lo: e.lo, hi: e.hi });
     }
-    let i = (trial + set.round as usize) % set.files.len();
-    let f = &set.files[i];
-    let n = previous.0[&f.path].len() as u64;
-    let lo = (trial as u64 / 3) % (n + 1);
-    let hi = (lo + 1 + (trial as u64 % 5)).min(n);
-    let file = i as u64;
+    let index = (trial + set.round as usize) % set.files.len();
+    let input = &set.files[index];
+    let length = previous.0[&input.path].len() as u64;
+    let lo = (trial as u64 / 3) % (length + 1);
+    let hi = (lo + 1 + (trial as u64 % 5)).min(length);
+    let file = index as u64;
     let p = Place { file, lo, hi };
-    let admitted = (trial as u64 + set.round) % 3 != 0;
-    let insertion = trial % 2 == 0;
+    let admitted = !(trial as u64 + set.round).is_multiple_of(3);
+    let insertion = trial.is_multiple_of(2);
     let (site, reason) = if insertion {
         let s = InsertSite { file, at: lo, side: Side::Before, rank: 1 };
         set.insertions.refusals.push(InsertRefusal {
@@ -183,7 +201,7 @@ pub(super) fn generate(set: &mut EditSet, trial: usize, previous: &MemFiles) {
             subject: None,
             display: None,
             macro_site: None,
-            other: Some(Place { file, lo: 0, hi: n }),
+            other: Some(Place { file, lo: 0, hi: length }),
             other_insert: None,
             observers: 1,
             first: vec![who],
@@ -212,7 +230,7 @@ pub(super) fn generate(set: &mut EditSet, trial: usize, previous: &MemFiles) {
     });
     if admitted {
         set.residue.push(ResidueSite {
-            path: f.path.clone(),
+            path: input.path.clone(),
             lo,
             hi: if insertion { lo } else { hi },
             expected_entities: vec![who],
@@ -362,6 +380,28 @@ pub(super) fn check(base: Option<&EditSet>, set: &EditSet, flat: &EditSet) -> Re
             }
         }
     }
+    order_records(&mut expected, flat);
+    if expected != *flat {
+        return Err(format!("R5 records differ: expected {expected:?}, got {flat:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn m4_r5_generated_set_records() {
+    for trial in 0..12 {
+        let (files, base, mut next) = sample(false);
+        next.reports.clear();
+        next.changed.clear();
+        next.instances.clear();
+        let previous = MemFiles(apply_map(&base, &files));
+        generate(&mut next, trial, &previous);
+        let flat = flatten(&base, &next, 2, &files).unwrap();
+        check(Some(&base), &next, &flat).unwrap();
+    }
+}
+
+fn order_records(expected: &mut EditSet, flat: &EditSet) {
     expected.subjects.sort_by_key(|s| s.id);
     expected.subjects.dedup_by_key(|s| s.id);
     expected.reports.sort_by(|a, b| a.report.cmp(&b.report));
@@ -381,22 +421,4 @@ pub(super) fn check(base: Option<&EditSet>, set: &EditSet, flat: &EditSet) -> Re
     expected.pins.sort_by_key(|p| p.site);
     expected.pins.dedup_by_key(|p| p.site);
     expected.residue.sort_by(|a, b| (&a.path, a.lo, a.hi).cmp(&(&b.path, b.lo, b.hi)));
-    if expected != *flat {
-        return Err(format!("R5 records differ: expected {expected:?}, got {flat:?}"));
-    }
-    Ok(())
-}
-
-#[test]
-fn m4_r5_generated_set_records() {
-    for trial in 0..12 {
-        let (files, base, mut next) = sample(false);
-        next.reports.clear();
-        next.changed.clear();
-        next.instances.clear();
-        let previous = MemFiles(apply_map(&base, &files));
-        generate(&mut next, trial, &previous);
-        let flat = flatten(&base, &next, 2, &files).unwrap();
-        check(Some(&base), &next, &flat).unwrap();
-    }
 }
