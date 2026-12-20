@@ -26,7 +26,19 @@ fn checked() -> MigrationReport {
 }
 
 fn allowed(checked: &MigrationReport) -> bool {
-    publishable(checked, &publication::Verdict::default(), 1, 1)
+    let verdict = publication::Verdict { checked: true, ..publication::Verdict::default() };
+    publishable(checked, &verdict, 1, 1)
+}
+
+#[test]
+fn wp471_unchecked_or_missing_verdict_vetoes_confirmed_slots() {
+    let result = checked();
+    assert!(allowed(&result));
+    let mut verdict = publication::Verdict::default();
+    assert!(!publishable(&result, &verdict, 1, 1));
+    verdict.checked = true;
+    verdict.missing.insert(READER);
+    assert!(!publishable(&result, &verdict, 1, 1));
 }
 
 #[test]
