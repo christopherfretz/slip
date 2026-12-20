@@ -4105,8 +4105,11 @@ fn wp294_names_no_observer_instantiates_are_residue() {
     for big in [false, true] {
         for (shape, files) in wp294_not_instantiated_shapes(big) {
             let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_bytes())).collect();
-            let mains: Vec<&str> =
-                files.iter().map(|(p, _)| *p).filter(|p| p.ends_with(".cpp")).collect();
+            let mains: Vec<&str> = files
+                .iter()
+                .map(|(p, _)| *p)
+                .filter(|p| p.rsplit('.').next() == Some("cpp"))
+                .collect();
             let n = format!("wp294-na-{shape}{}", if big { "-big" } else { "" });
             let r = end_to_end(&n, &files, &mains, &["n", "f"], "k", &right);
             if big {

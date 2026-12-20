@@ -437,15 +437,26 @@ fn guard_g1(input: &CheckInput<'_>) -> Result<(), CommandError> {
 /// `state` line of §10.5. A refused set runs none of apply, verify and
 /// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
 /// the result is concluded without a report, `incomplete` (§10.6).
-/// WP-294: adds residue `not_instantiated` for the declared tokens no
-/// observer instantiates and no verified observer vouches (the run's cover
-/// check), at the pre-image site of each edit they landed from.
-fn add_not_instantiated(
-    set: &EditSet,
+/// The residue scan of a rename (`spec/edits.md` §8.4), then, WP-294,
+/// residue `not_instantiated` for the declared tokens no observer
+/// instantiates and no verified observer vouches (the run's cover check),
+/// at the pre-image site of each edit they landed from.
+fn scan(
+    input: &CheckInput<'_>,
+    pass: &Pass,
     d: &Declared,
-    r: &Report,
-    found: &mut Vec<Residue>,
-) -> Result<(), CommandError> {
+    report: Option<&Report>,
+) -> Result<Vec<Residue>, CommandError> {
+    let set = input.set;
+    let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
+    let ext = extensions(input.options.residue_ext.as_deref());
+    let mut found = with_threads(input.tokens, |threads| {
+        residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
+    })
+    .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+    let Some(r) = report else {
+        return Ok(found);
+    };
     let tokens: Vec<u64> = r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
     let more = not_instantiated(set, d.tokens(), &tokens)
         .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
@@ -454,7 +465,7 @@ fn add_not_instantiated(
         found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
         found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
     }
-    Ok(())
+    Ok(found)
 }
 
 pub fn check(
@@ -502,16 +513,7 @@ pub fn check(
         }
         if report.is_some() && input.transform.kind == TransformKind::Rename && !interrupted() {
             let clock = Clock::start(StepName::Scan);
-            let mains: &[Vec<u8>] =
-                if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
-            let ext = extensions(input.options.residue_ext.as_deref());
-            found = with_threads(input.tokens, |threads| {
-                residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
-            })
-            .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-            if let Some(r) = &report {
-                add_not_instantiated(set, d, r, &mut found)?;
-            }
+            found = scan(input, &pass, d, report.as_ref())?;
             record.steps.push(clock.end(None));
             scanned = true;
         }
