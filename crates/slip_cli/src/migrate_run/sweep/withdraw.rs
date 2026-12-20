@@ -383,6 +383,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: reader,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path]),
             refusal_reasons: BTreeSet::new(),

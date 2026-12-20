@@ -27,6 +27,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
     files: BTreeMap<Vec<u8>, Content>,
@@ -36,6 +37,7 @@ pub(super) struct Survey {
 
 impl Survey {
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
+        self.pending_sites.insert(shard.observer, shard.pending_sites);
         for f in shard.inputs.iter().flatten() {
             self.files.insert(f.path.clone(), Content { size: f.size, content: f.content });
         }

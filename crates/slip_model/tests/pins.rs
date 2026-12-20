@@ -152,6 +152,7 @@ fn sample_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: Some(pins),
         cmdline_skipped: None,
         read_only_cuts: None,

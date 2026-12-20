@@ -3190,5 +3190,7 @@ mod wp276_reader_veto;
 #[path = "migrate_run/wp463_withdraw.rs"]
 mod wp463_withdraw;
 
+#[path = "migrate_run/wp469_using_overload_set.rs"]
+mod wp469_using_overload_set;
 #[path = "migrate_run/wp476_passes.rs"]
 mod wp476_passes;

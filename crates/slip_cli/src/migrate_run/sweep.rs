@@ -299,7 +299,7 @@ pub(super) fn publishable(
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)
                 && !o.reasons.contains(&MigrationReason::Spelling)
-                && !o.reasons.contains(&MigrationReason::Ownership)
+                && (!o.reasons.contains(&MigrationReason::Ownership) || !verdict.carried.is_empty())
                 && (o.tier == MigrationTier::Unchanged
                     || checked.parsed_readers.contains(&o.observer))
         })
@@ -897,8 +897,15 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
-            let verdict =
+            let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            super::pending::classify_with(
+                basis.store,
+                |id| self.survey.pending_sites.get(&id).copied().flatten(),
+                &report,
+                &overlay,
+                &mut verdict,
+            )?;
             let mut base_readers = report.migration_base_readers();
             for track in basis.tracks {
                 if track.inputs.iter().any(|path| {
@@ -963,6 +970,7 @@ impl Projection {
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 basis.publish(&set, id)?;
                 winner = Some(Winner {
+                    carried: None,
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),
@@ -1018,9 +1026,7 @@ impl Projection {
             // never inherits the old verdict, even in unshared files.
             if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
             {
-                use slip_verify::run::migration::MigrationReason;
-                if checked.observers.iter().any(|v| v.reasons.contains(&MigrationReason::Ownership))
-                {
+                if decision.issues.iter().any(super::issues::Issue::ownership) {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
                     stop = "unresolved_spelling";

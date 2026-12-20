@@ -1,6 +1,6 @@
 //! WP-471. Route the same WP-477 findings to the ladder's physical sites
 //! and units. No second reading of the ownership lists or spelling votes.
-use super::*;
+use super::{Address, Index, Matches, Round, Target, Value, json_u64, location};
 use crate::migrate_run::issues::{Issue, Source};
 
 impl Index<'_> {
@@ -13,6 +13,12 @@ impl Index<'_> {
                     return Target::Unattributed;
                 }
                 moving(*key).map_or(Target::Unattributed, Target::Unit)
+            }
+            Source::Pending { file, lo, hi } => {
+                let mut found = Matches::default();
+                let path = &self.image.files[*file].path;
+                self.add(&mut found, Address { path, lo: *lo, hi: *hi, post: true }, 0);
+                found.resolve()
             }
             Source::Spelling { file, lo, hi, key } => {
                 let mut found = Matches::default();
@@ -40,7 +46,7 @@ impl Round {
                 match &target {
                     Target::Unit(key) => record.entity = Some(*key),
                     Target::Edited(site) | Target::Unedited(site) => {
-                        fields.push(("site".into(), location(site)))
+                        fields.push(("site".into(), location(site)));
                     }
                     Target::Unattributed => {}
                 }

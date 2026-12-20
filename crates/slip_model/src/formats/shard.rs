@@ -59,6 +59,8 @@ const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 /// Section 51 (critical): content id of the base image (`IMAG`) observed by a
 /// pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464).
 const BASE_IMAGE: u64 = 51;
+/// Content id of the observer's pending ownership evidence (WP-477).
+const PENDING_SITES: u64 = 52;
 
 use super::MESSAGE_MAX;
 
@@ -93,6 +95,7 @@ enum Loc {
     Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
+    PendingSites,
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
     /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
@@ -136,6 +139,7 @@ impl Loc {
             Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
+            Loc::PendingSites => "sections.pending_sites".to_owned(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
@@ -368,6 +372,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if s.base_image.is_some() && phase != crate::Phase::Map {
         return Some((Loc::BaseImage, "base_image is present for a verify shard"));
     }
+    if s.pending_sites.is_some() && status != Status::Ok {
+        return Some((
+            Loc::PendingSites,
+            "a pending_sites section in a shard whose status is not ok",
+        ));
+    }
     // `read_only_cuts`, id 64 (ignorable): last.
     if let Some(c) = &s.read_only_cuts
         && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
@@ -488,6 +498,12 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (
+            PENDING_SITES,
+            section(s.pending_sites.as_ref(), |e, d| {
+                e.digest(d);
+            }),
+        ),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -550,6 +566,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             BY_OUTCOME,
             INCOMPLETE,
             BASE_IMAGE,
+            PENDING_SITES,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -593,6 +610,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         by_outcome_sec,
         incomplete_sec,
         base_image_sec,
+        pending_sites_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -826,6 +844,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (pending_sites, pending_sites_at) = match pending_sites_sec {
+        None => (None, 0),
+        Some(mut d) => {
+            let at = d.offset();
+            let id = d.digest()?;
+            d.finish()?;
+            (Some(id), at)
+        }
+    };
     let (ownership_pending, ownership_pending_at) = match ownership_pending {
         None => (None, None),
         Some(mut d) => {
@@ -936,6 +963,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        pending_sites,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -1031,6 +1059,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an owned_lists violation without owned_lists"),
                 |o| o.of(l),
             ),
+            Loc::PendingSites => pending_sites_at,
             Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
@@ -1077,7 +1106,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 36] = [
+const SECTION_NAMES: [SectionName; 37] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1109,6 +1138,7 @@ const SECTION_NAMES: [SectionName; 36] = [
     SectionName { id: BY_OUTCOME, name: "by_outcome", required: false },
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
+    SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1232,6 +1262,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(id) = &s.base_image {
         sections.push(("base_image", json_digest(id)));
     }
+    if let Some(id) = &s.pending_sites {
+        sections.push(("pending_sites", json_digest(id)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1289,6 +1322,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome_sec,
         incomplete_sec,
         base_image_sec,
+        pending_sites_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1384,6 +1418,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
     let owned_lists =
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
+    let pending_sites =
+        pending_sites_sec.map(|v| read_digest(v, &sections.key("pending_sites"))).transpose()?;
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
@@ -1433,6 +1469,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        pending_sites,
         pins,
         cmdline_skipped,
         read_only_cuts,

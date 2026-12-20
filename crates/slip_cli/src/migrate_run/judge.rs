@@ -195,6 +195,7 @@ impl Pass {
 }
 
 pub(super) struct Winner {
+    pub carried: Option<publication::Verdict>,
     pub set_id: Digest,
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
@@ -403,8 +404,11 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let verdict =
+                let mut verdict =
                     publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+                super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+                let carried =
+                    (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
                 let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
@@ -414,7 +418,10 @@ impl Basis<'_> {
                     counts.post = pass.post;
                 }
                 let sites = choices.into_keys().collect();
-                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
+                return Ok((
+                    Some(Winner { carried, set_id, set, final_image, sites, rejected }),
+                    counts,
+                ));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -445,6 +452,7 @@ impl Basis<'_> {
                     Some(Winner {
                         set_id,
                         set,
+                        carried: None,
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
                         rejected: None,
@@ -820,6 +828,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: pre,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -866,6 +875,7 @@ mod tests {
         let track = |observer, path: Vec<u8>| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path]),
             refusal_reasons: BTreeSet::new(),
@@ -926,6 +936,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: reader,
             main_path: prior.0.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([prior.0.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -1069,6 +1080,7 @@ mod tests {
         let track = |observer| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),

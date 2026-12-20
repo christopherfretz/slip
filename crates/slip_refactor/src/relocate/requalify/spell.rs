@@ -1337,6 +1337,15 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok())
     };
     if let Some(sym) = name.as_ident() {
+        // The declarator of a using-declaration that names an overload set
+        // has no one entity to key: its row's entity is the first target
+        // this reader saw, and the set can differ by reader. Its anchor is
+        // written unkeyed; the digest comparison of the using-declaration and
+        // of every use through it carries what the set denotes
+        // (spec/migrate.md §11.5). A macro body's anchor keeps its key: its
+        // landings combine by key into one edit of the body.
+        let overload_set = ask.tier != Tier::MacroBody && names_overload_set(ast, r);
+        let key = key.filter(|_| !overload_set);
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
         let (f, l, h) = if ask.tier == Tier::MacroBody {
@@ -1378,6 +1387,27 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let lo = operator_anchor(ask, r, text.as_bytes())?;
     let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
+}
+
+/// Whether `row` is the declarator of a using-declaration (Kiln makes the
+/// `Using` its enclosing declaration) that names an overload set, read from
+/// Kiln's record of what it names (`Ast::using_named`): more than one target,
+/// or a function or function template target (another reader may see more
+/// members of its set). A using-declaration of one class, variable or
+/// enumerator, a `using enum` and a using-directive are not one.
+fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
+    let Some(using) = row.enclosing.filter(|_| row.role == RefRole::UsingDecl) else {
+        return false;
+    };
+    if ast.decls.get(using).kind() != DeclKind::Using {
+        return false;
+    }
+    let mut targets = ast.using_named(using);
+    targets.len() > 1
+        || targets.any(|named| {
+            let kind = ast.decls.get(named.target).kind();
+            kind.is_function() || kind == DeclKind::FunctionTemplate
+        })
 }
 
 /// Copy the compiler's terminal span verbatim. Spelling and placement are

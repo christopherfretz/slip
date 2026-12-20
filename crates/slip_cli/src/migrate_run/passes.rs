@@ -455,8 +455,9 @@ pub fn gate(
         Some(&mut crate::verify_diagnostics::Evidence::new()),
         err,
     )?;
-    let verdict =
+    let mut verdict =
         super::publication::verdict_of(&report, &checked, overlay, round, BTreeSet::new());
+    super::pending::classify(basis.store, basis.tracks, &report, overlay, &mut verdict)?;
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {
