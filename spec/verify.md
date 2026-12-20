@@ -3474,8 +3474,9 @@ first-mark positions) and can change nothing else, with one exception that
 only withdraws on the finding path: guard G3.
 
 **Reusing the pre-image in step 4 (WP-483).** A job may restore a
-completed Kiln unit from `verify-pre/` in its store. The entry ends at
-the parse boundary. It includes the AST, written references with keys,
+completed Kiln unit from the judge’s scratch space (see `spec/exec.md`
+§2). The entry ends at the parse boundary. It includes the AST, written
+references with keys,
 declaration extents, source manager, constant evaluator, requested
 preprocessing record, lexer options, main file and buffer-to-input
 indices. Each request still runs the walk for its own `G`, with its own
@@ -3484,15 +3485,21 @@ to traces and consequence keys selected by the new comparison. The only
 variable front-end recording choice derived from the post request is
 whether the full preprocessing record is needed.
 
-The entry key is `H("slip.verify.pre.v1", ...)` over the following
+The entry key is `H("slip.verify.pre.v2", ...)` over the following
 encodings in order, using `spec/model.md` §2 and §7.
 
 1. The complete observer including its command.
-2. The running executable’s content digest and the declaration’s rules
+2. The key contains the complete environment of the process that parsed.
+   Encode a counted list sorted by name, each name and each value a
+   separate length-prefixed byte string, without Unicode conversion.
+   Duplicate names disable reuse. An absent variable differs from an
+   empty one. Even a variable the driver ignores changes the key.
+   Only the digest of the request is stored as its id.
+3. The running executable’s content digest and the declaration’s rules
    digest, followed by the preprocessing-record boolean. Written names,
    substitution keys, declaration extents and lookup recording are on.
    Other options are at their defaults. Any other combination misses.
-3. The list of input file references including path, size and content
+4. The list of input file references including path, size and content
    digest, the list of negative paths and the found record (places with
    input indices, then the file-identity classes). All three must exist.
 
@@ -3501,8 +3508,12 @@ For this key the only source of the executable digest is the optional
 the identity against its running executable. A missing message, an
 unsupported host or a failed identity check bypasses both cache reads
 and writes. An independently computed local digest is insufficient.
-A migration run can reuse its already pinned identity for the judge and
-final checks. Standalone verification requests no binary hash.
+The judge enables the cache only as it begins a verification pass with
+budget for at least one more. The run can then reuse its already pinned
+identity in later judge and publication checks. The ordinary publication
+path and a judge limited to one pass never enable it. With the cache
+disabled the worker does not serialize a snapshot. Standalone verification
+requests no binary hash.
 
 A writer requires a successful, error-free parse. Its own input list and
 lookup records must match the map evidence used for the key. The reader

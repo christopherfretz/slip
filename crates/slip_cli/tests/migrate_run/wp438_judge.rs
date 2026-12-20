@@ -357,3 +357,54 @@ fn wp438_guarded_pair_with_broken_moved_assertion_stays_unapplied() {
     assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_second_reader_hits_only_inside_the_three_pass_judge() {
+    let root = test_root("wp483-judge");
+    let source = "namespace legacy::detail {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+namespace first {
+struct acme {};
+template<class T> int call(T t) { return legacy::detail::pick(t); }
+}
+namespace second {
+namespace acme::detail { inline int pick(int t) { return t + 1; } }
+template<class T> int call(T t) { return legacy::detail::pick(t); }
+}
+int main() { return first::call(21) + second::call(21) - 42; }
+";
+    // The two shadows force three distinct images. The other reader's
+    // default argument (the WP-342 control) needs a detailed walk each
+    // time, even after the first reader's calls have been repaired.
+    let other = "namespace legacy::support {
+inline int g() { return 1; }
+}
+template<class T> constexpr bool empty_v() { return __is_empty(T); }
+template<class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
+template<class H, bool = is_empty<H>::value> struct Head { H head; };
+struct X { int n; };
+int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }
+";
+    let s = run(&root, "3", source, "", &[("other.cpp", other)]);
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan = Digest::from_hex(get_str(&s, "plan").unwrap()).unwrap();
+    let passes = get_field(&s, "judge_passes").unwrap().as_array().unwrap();
+    assert_eq!(passes.len(), 3);
+    let hits: Vec<_> = passes
+        .iter()
+        .map(|pass| {
+            let round = get_u64(pass, "verify_round").unwrap();
+            let bytes = store.latest_run_of_round(&plan, Phase::Verify, round).unwrap().unwrap();
+            let run = RunRecord::from_bytes(&bytes).unwrap();
+            assert_eq!(run.jobs.len(), 2);
+            run.jobs.iter().filter(|job| job.verify.unwrap().pre_cached).count()
+        })
+        .collect();
+    assert_eq!(hits, [0, 1, 1]);
+    assert!(!store.root().join("verify-pre").exists());
+    assert!(fs::read_dir(store.root().join("tmp")).unwrap().next().is_none());
+}

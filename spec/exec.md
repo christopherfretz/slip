@@ -32,12 +32,12 @@ the **verify** phase with the commands `verify`, `declare` and `units`
   VERSION                                   the text "2\n"
   plans/<plan id>.plan                      PLAN containers, named by content id
   declared/<declared id>.decl               DECL containers (spec/verify.md §2), named by content id
-  verify-pre/<request id>                   optional completed pre-image for verify §5.2
   existing/<declared id>                    ExistingRecord staleness metadata (WP-172 Stage 2)
   shards/<plan id>/<phase>.<round>/<observer id>.shard
   runs/<plan id>/<phase>.<round>.<started_unix_ns>.run
   logs/<plan id>/<phase>.<round>/<observer id>.<attempt>.log     worker stderr, kept only for failed attempts
   tmp/                                      files being written
+  tmp/<pid>.d/verify-pre-<nonce>/<request id>   optional judge pre-image (§5.2 of spec/verify.md)
 ```
 
 Ids are 64 hexadecimal digits (`spec/model.md` §3); `<phase>` is `map` or
@@ -54,8 +54,14 @@ created exclusively under its final name and written and synced there
 working tree, and a command that opens it exclusively refuses to run
 (`spec/edits.md` §7.3).
 
-A `verify-pre/` entry is private to the producing executable. Its request
-id is defined by `spec/verify.md` §5.2. Its bytes are the completed Kiln
+Only the exclusive store holder can enable pre-image snapshots. It creates
+the directory under its scratch space with the nonce of the current lock.
+Shared workers read the lock to find that directory. They skip snapshots
+if it is absent. Scratch cleanup on close or on a signal removes the
+entries. After a crash the usual stale scratch cleanup applies. A new
+lock cannot use an old directory by process id alone.
+
+Each entry is private to the producing executable. Its request id is defined by `spec/verify.md` §5.2. Its bytes are the completed Kiln
 snapshot followed by the 32-byte content digest of the raw request id
 and snapshot concatenated in that order. The writer publishes both in
 one rename. Removing any or all entries costs another pre-image parse on

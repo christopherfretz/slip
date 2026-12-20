@@ -20,6 +20,9 @@ mod every_cause;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[cfg(target_os = "linux")]
+#[path = "verify/wp483_environment.rs"]
+mod wp483_environment;
 
 #[path = "verify/visit_built_root.rs"]
 mod visit_built_root;
@@ -5565,7 +5568,7 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     use slip_exec::{admission::Config, jobserver::Pool, process::ProcSampler};
     let f = two_units("wp483-replay");
     let plan = f.parse();
-    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let store = Store::open(&f.path("store"), Access::Exclusive).unwrap();
     let declared = store.publish_declared(&Declared::none().to_bytes()).unwrap();
     let roots = PostImage::Tree(vec![(
         f.path("s").into_os_string().into_encoded_bytes(),
@@ -5613,13 +5616,13 @@ fn wp483_new_detail_and_interrupted_snapshot() {
         shard
     };
     f.write("post/u0.cpp", &U0.replace("h(1)", "h('1')"));
+    let dir = store.enable_verify_pre().unwrap();
     let unhinted = send(None, false);
     let wrong = ImageIdentity { ino: image.ino.wrapping_add(1), ..image };
     assert_eq!(unhinted.to_bytes(), send(Some(wrong), false).to_bytes());
     let wrong_dev = ImageIdentity { dev: image.dev.wrapping_add(1), ..image };
     assert_eq!(unhinted.to_bytes(), send(Some(wrong_dev), false).to_bytes());
-    let dir = f.path("store/verify-pre");
-    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
     let run = |hit| send(Some(image), hit);
     let first = run(false);
     assert_eq!(unhinted.to_bytes(), first.to_bytes());
@@ -5635,8 +5638,7 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     let second = run(true);
     assert_ne!(first.verdict, second.verdict);
     assert!(second.verdict.as_ref().unwrap().findings.iter().any(|f| f.location.is_some()));
-    let path =
-        std::fs::read_dir(f.path("store/verify-pre")).unwrap().next().unwrap().unwrap().path();
+    let path = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
     let bytes = std::fs::read(&path).unwrap();
     std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
     assert_eq!(second.to_bytes(), run(false).to_bytes());

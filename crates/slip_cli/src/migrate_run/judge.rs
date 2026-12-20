@@ -93,7 +93,17 @@ impl Driver {
         Ok(round)
     }
 
-    /// The next internal verify round of a judge pass.
+    /// A publication check alone cannot reuse a snapshot. Only opt in
+    /// once a real judge pass has another pass available.
+    fn take_judge_round(&mut self, store: &Store, pass: u64, budget: u64) -> Result<u64> {
+        let round = self.take_round()?;
+        if pass == 1 && budget > 1 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    /// The next internal verify round of either kind.
     fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
@@ -326,7 +336,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.take_round()?;
+            let round = driver.take_judge_round(self.store, pass_number, budget)?;
             let args = VerifyArgs {
                 plan: OsString::from(self.plan_id.to_string()),
                 round,
@@ -714,6 +724,21 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp483_only_a_repeating_judge_enables_pre_images() {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("judge-cache").unwrap();
+        let store = Store::open(scratch.as_ref(), slip_exec::store::Access::Exclusive).unwrap();
+        let mut driver = Driver::default();
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store, 1, 1).unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store, 1, 2).unwrap();
+        assert!(store.verify_pre().is_some());
+        driver.take_judge_round(&store, 2, 2).unwrap();
+        assert!(store.verify_pre().is_some());
+    }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {

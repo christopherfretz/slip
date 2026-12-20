@@ -67,7 +67,7 @@ impl Tree {
             write(&subject.join(rel), text);
             write(&post.join(rel), text);
         }
-        let store = Store::open(&base.join("store"), Access::Shared).unwrap();
+        let store = Store::open(&base.join("store"), Access::Exclusive).unwrap();
         Tree { base, subject, post, store }
     }
 
@@ -855,7 +855,7 @@ fn g2_not_reached_at_the_sums() {
 // A guard that always misses cannot establish the positive control alone,
 // so the unit tests also observe the cached walk and the front-end count.
 fn pre_entries(tree: &Tree) -> usize {
-    std::fs::read_dir(tree.store.root().join("verify-pre")).map_or(0, Iterator::count)
+    std::fs::read_dir(tree.store.enable_verify_pre().unwrap()).map_or(0, Iterator::count)
 }
 
 fn warm_pre(tree: &Tree, o: &Observer, params: &Params) -> Shard {
@@ -875,6 +875,7 @@ fn warm_pre(tree: &Tree, o: &Observer, params: &Params) -> Shard {
         });
         PhaseTask::new(64, 16).coordinator_image(*hint);
     }
+    tree.store.enable_verify_pre().unwrap();
     tree.map(o);
     let cold = tree.verify_with(o, params).unwrap();
     assert_eq!(kind(&cold), VerdictKind::Mismatch, "{}", reason(&cold));

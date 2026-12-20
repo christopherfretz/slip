@@ -1137,3 +1137,29 @@ fn s11_5_work_root() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[test]
+fn wp483_only_the_active_judge_owns_its_snapshots() {
+    let root = scratch("verify-pre");
+    for signal in [false, true] {
+        let owner = Store::open(&root, Access::Exclusive).unwrap();
+        let worker = Store::open(&root, Access::Shared).unwrap();
+        assert!(worker.enable_verify_pre().is_none());
+        assert!(worker.verify_pre().is_none());
+        let dir = owner.enable_verify_pre().unwrap();
+        let cache = worker.verify_pre().unwrap();
+        assert_eq!(cache.read(&d(1)).unwrap(), None);
+        let bytes = vec![1, 3, 7];
+        cache.publish(&d(1), bytes.clone()).unwrap();
+        assert_eq!(owner.verify_pre().unwrap().read(&d(1)).unwrap(), Some(bytes));
+        assert_eq!(names(&dir).len(), 1);
+        if signal {
+            cleanup_on_signal(&owner)();
+        } else {
+            drop(owner);
+        }
+        assert!(!dir.exists());
+        assert!(worker.verify_pre().is_none());
+        assert!(!root.join("verify-pre").exists());
+    }
+}

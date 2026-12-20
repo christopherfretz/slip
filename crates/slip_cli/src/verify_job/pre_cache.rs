@@ -2,6 +2,8 @@
 //! localisation or tier decision. Every walk uses this job’s detail groups,
 //! edits and post-image scope. A miss has exactly the uncached semantics.
 
+use std::ffi::OsString;
+
 use slip_exec::store::Store;
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::hash::tagged_digest;
@@ -9,6 +11,21 @@ use slip_model::wire::Encoder;
 use slip_model::{Digest, Observer, Phase, Status};
 
 use super::{Image, Params, Pre, PreParse, Side, negatives, negatives_guards, still_there};
+
+// The driver also consults the worker's inherited environment. Bind all
+// of it so a new driver input cannot silently bypass invalidation. Equal
+// names with ambiguous lookup order cannot identify a reusable parse.
+fn environment(e: &mut Encoder, mut vars: Vec<(OsString, OsString)>) -> Option<()> {
+    vars.sort_unstable();
+    if vars.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return None;
+    }
+    e.count(vars.len());
+    for (name, value) in vars {
+        e.bytes(name.as_encoded_bytes()).bytes(value.as_encoded_bytes());
+    }
+    Some(())
+}
 
 /// The order of the input list also identifies the buffer indices in the
 /// snapshot. Use the lookup facts themselves, not the containing shard's
@@ -29,6 +46,7 @@ fn key(
     }
     let mut e = Encoder::new();
     slip_model::formats::encode_observer(observer, &mut e);
+    environment(&mut e, std::env::vars_os().collect())?;
     e.digest(&tool).digest(&rules).bool(opts.pp_record);
     let inputs = pre.shard.inputs.as_ref()?;
     e.count(inputs.len());
@@ -52,7 +70,7 @@ fn key(
             e.uv(i);
         }
     }
-    Some(tagged_digest("slip.verify.pre.v1", e.as_bytes()))
+    Some(tagged_digest("slip.verify.pre.v2", e.as_bytes()))
 }
 
 /// Cache reads must also check inputs inside roots and for identity
@@ -92,10 +110,13 @@ pub(super) fn run(
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
     opts.lookups = true;
-    let key = crate::survey_key::accepted_image()
-        .and_then(|tool| key(observer, pre, tool, params.declared.rules_id(), opts));
-    if let Some(id) = key
-        && let Ok(Some(bytes)) = store.read_verify_pre(&id)
+    let entry = crate::survey_key::accepted_image().and_then(|tool| {
+        let cache = store.verify_pre()?;
+        let id = key(observer, pre, tool, params.declared.rules_id(), opts)?;
+        Some((cache, id))
+    });
+    if let Some((cache, id)) = &entry
+        && let Ok(Some(bytes)) = cache.read(id)
         && current(pre)
         && let Some(parsed) = slip_kiln::with_verify_snapshot(
             observer,
@@ -114,7 +135,9 @@ pub(super) fn run(
         params.pre,
         opts,
         None,
-        |unit, subject| (walk(unit, subject), key.and_then(|_| capture(unit, observer, pre))),
+        |unit, subject| {
+            (walk(unit, subject), entry.as_ref().and_then(|_| capture(unit, observer, pre)))
+        },
     )?;
     let (ran, bytes) = ran.unwrap_or_default();
     let parsed = ran.transpose()?;
@@ -135,9 +158,9 @@ pub(super) fn run(
             super::show_path(path)
         )));
     }
-    if let (Some(id), Some(snapshot)) = (key, bytes) {
+    if let (Some((cache, id)), Some(snapshot)) = (entry, bytes) {
         // A full disk or a read-only store loses the optimisation alone.
-        let _ = store.publish_verify_pre(&id, snapshot);
+        let _ = cache.publish(&id, snapshot);
     }
     Ok(Ok(parsed))
 }
@@ -176,7 +199,7 @@ mod tests {
     impl Fixture {
         fn new(tag: &str) -> Self {
             let root = Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
-            let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+            let store = Store::open(&root.join("store"), Access::Exclusive).unwrap();
             let source =
                 b"#include \"b.h\"\n#include \"c.h\"\n#if __has_include(\"late.h\")\n#endif\n";
             let main = root.join("a.cpp");
@@ -264,6 +287,24 @@ mod tests {
             assert_eq!(cached, expect_hit);
             assert_eq!(slip_kiln::observer_frontend_runs() - before, u64::from(!expect_hit));
         }
+    }
+
+    #[test]
+    fn environment_is_sorted_lossless_and_unambiguous() {
+        use std::os::unix::ffi::OsStringExt;
+        let encode = |pairs: &[(&str, &[u8])]| {
+            let mut e = Encoder::new();
+            environment(
+                &mut e,
+                pairs.iter().map(|&(k, v)| (k.into(), OsString::from_vec(v.to_vec()))).collect(),
+            )?;
+            Some(e.as_bytes().to_vec())
+        };
+        let first = encode(&[("A", b"one"), ("B", b"two")]).unwrap();
+        assert_eq!(Some(first), encode(&[("B", b"two"), ("A", b"one")]));
+        assert_ne!(encode(&[("AB", b"C")]), encode(&[("A", b"BC")]));
+        assert_ne!(encode(&[("A", b"\xff")]), encode(&[("A", b"\xfe")]));
+        assert_eq!(encode(&[("A", b"v"), ("A", b"w")]), None);
     }
 
     #[test]
@@ -397,19 +438,25 @@ mod tests {
         let f = Fixture::new("pre-binary");
         let opts = options();
         let id = f.id(opts);
+        // A checked identity alone does not opt a single-pass run in.
+        f.check_run(opts, false);
+        f.check_run(opts, false);
+        assert!(f.store.verify_pre().is_none());
+        let dir = f.store.enable_verify_pre().unwrap();
+        let cache = f.store.verify_pre().unwrap();
         f.check_run(opts, false);
         f.check_run(opts, true);
-        let path = |k: Digest| f.store.root().join("verify-pre").join(k.to_string());
+        let path = |k: Digest| dir.join(k.to_string());
         let other =
             key(&f.observer, &f.pre, Digest([9; 32]), f.params.declared.rules_id(), opts).unwrap();
-        let snapshot = f.store.read_verify_pre(&id).unwrap().unwrap();
-        f.store.publish_verify_pre(&other, snapshot).unwrap();
+        let snapshot = cache.read(&id).unwrap().unwrap();
+        cache.publish(&other, snapshot).unwrap();
         fs::remove_file(path(id)).unwrap();
         // The other binary's entry in the store cannot supply this run.
         f.check_run(opts, false);
         // Even copying its completed file to the correct name must miss.
         fs::copy(path(other), path(id)).unwrap();
-        assert!(f.store.read_verify_pre(&id).unwrap().is_none());
+        assert!(cache.read(&id).unwrap().is_none());
         f.check_run(opts, false);
         f.check_run(opts, true);
         let mut record = opts;
