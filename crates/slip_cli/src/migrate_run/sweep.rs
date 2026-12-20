@@ -773,7 +773,7 @@ impl Projection {
                 && set.refusals.len() == 1
                 && set.refusals[0].cause == Cause::NoEdit
                 && set.insertions.refusals.is_empty()
-                && !set.files.is_empty();
+                && (!set.files.is_empty() || basis.pass.is_some_and(|p| p.bank.is_some()));
             if !unchanged
                 && (set.state != SetState::Accepted
                     || !set.refusals.is_empty()

@@ -2551,7 +2551,7 @@ fn read_pre(store: &Store, job: &Job, round: u64) -> Result<Option<Pre>, String>
             buffers.insert(path.to_vec(), std::sync::Arc::clone(bytes));
         }
     }
-    Ok(Some(Pre { shard, id, buffers }))
+    Ok(Some(Pre { buffers, shard, id }))
 }
 
 /// Guard G2: the first path, in path order, whose entry is not the same

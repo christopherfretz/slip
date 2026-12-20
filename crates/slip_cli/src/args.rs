@@ -1514,7 +1514,23 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
+    // The bare opt-in selects two passes. Preserve the existing argument
+    // checks for duplicates, zero, malformed counts and non-ladder runs.
+    let mut expanded = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        expanded.push(arg.clone());
+        if arg == "--passes"
+            && args.get(i + 1).is_none_or(|v| v.as_encoded_bytes().starts_with(b"--"))
+        {
+            expanded.push("2".into());
+        }
+    }
+    expanded
+}
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let args = &with_pass_default(args);
     let own = [
         "--plan",
         "--closed-world",

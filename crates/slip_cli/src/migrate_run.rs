@@ -76,8 +76,11 @@ mod publication;
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
 }
-pub(crate) fn observations(store:&Store, verify: u64) -> Result<PathBuf> {
-    Ok(store.scratch_dir().map_err(|e|commands::store_failure(store.root(),&e))?.join(format!("observations-{verify}")))
+pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
+    Ok(store
+        .scratch_dir()
+        .map_err(|e| commands::store_failure(store.root(), &e))?
+        .join(format!("observations-{verify}")))
 }
 mod repairs;
 mod requal_chains;
@@ -551,6 +554,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut bank: Option<passes::Bank> = None;
     let mut pass_log = passes::Log::default();
     let mut saved_tracks = None;
+    let mut frames = Vec::new();
     let mut final_declared = None;
     let part_loader = StoreBasisParts(&store);
 
@@ -1059,29 +1063,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             state = "no_advance";
                         } else {
                             let built = passes::combined(&store, &flat, &prior.overlay, image)?;
-                            let mut gate_basis = judge::Basis { pass: None, ..basis };
-                            let gate = passes::gate(
-                                &mut gate_basis,
-                                &built,
-                                &declared,
-                                &mut judge_driver,
-                                err,
-                            )?;
-                            pass_log.sweeps += 1;
-                            accepted = gate.0;
-                            if accepted {
-                                published = built;
-                                *judged = gate.1;
-                                *image = std::sync::Arc::clone(&published);
-                                winner.set_id = image.edits;
-                                winner.set = flat.clone();
-                                result.gate = Some(gate.2);
-                                if let Some((_, _, previous)) = &final_judged {
-                                    lines.directives += previous.directives;
-                                    lines.shifted_edits += previous.shifted_edits;
-                                }
-                            } else {
-                                result.stop = "final_gate_refuted".into();
+                            published = built;
+                            *judged = store
+                                .publish_object(Object::Overlay, &published.to_bytes())
+                                .map_err(|e| commands::store_failure(store.root(), &e))?;
+                            *image = std::sync::Arc::clone(&published);
+                            winner.set_id = image.edits;
+                            winner.set = flat.clone();
+                            if let Some((_, _, previous)) = &final_judged {
+                                lines.directives += previous.directives;
+                                lines.shifted_edits += previous.shifted_edits;
                             }
                         }
                     }
@@ -1096,6 +1087,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             verify,
                             local_id,
                         )?);
+                        frames.push(passes::Frame {
+                            base: bank.take(),
+                            ladders: std::mem::take(&mut result.ladders),
+                            offers,
+                            retained,
+                            heads,
+                            declared: declared.clone(),
+                            movers: fold_out
+                                .mover_units
+                                .iter()
+                                .filter(|k| !stays.contains(*k))
+                                .copied()
+                                .collect(),
+                            stayed: stays.clone(),
+                        });
                         final_declared = Some(declared);
                         state = "banked";
                         gained = fold_out.mover_units.iter().filter(|k| !stays.contains(*k)).count()
@@ -1114,7 +1120,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     next_bank.as_ref().or(bank.as_ref()).map(|b| b.id),
                 );
                 if bank.is_some() && next_bank.is_none() {
-                    tracks = saved_tracks.take().expect("banked tracks");
+                    (tracks, frozen) = saved_tracks.take().expect("banked tracks");
                     break;
                 }
                 bank = next_bank;
@@ -1177,7 +1183,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &format!("pins-explain.{round}"),
                 result.explain.as_bytes(),
             )?;
-            write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
             let mut reported = fold_out;
             let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
@@ -1210,14 +1215,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 reported.mover_units.sort_unstable();
                 reported.mover_units.dedup();
                 reported.residents.clone_from(&prior.residents);
+                // The written-declaration denominator stays in T(0) coordinates.
+                reported.physical.clone_from(&prior.physical);
                 if let Some(last) = rounds.last_mut() {
                     last.movers = reported.mover_units.len() as u64;
                     last.stayers = reported.stayer_units.len() as u64;
                 }
             }
+            write_round_record(a.rounds_dir.as_deref(), rounds.last().expect("recorded pass"))?;
             final_fold = Some(reported);
             if advance {
-                saved_tracks = Some(tracks.clone());
+                saved_tracks = Some((tracks.clone(), frozen.clone()));
                 frozen.clear();
                 for t in &mut tracks {
                     t.inputs.clear();
@@ -1665,6 +1673,71 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    if frames.len() > 1 {
+        let current = bank.as_ref().expect("accepted bank");
+        let frame = frames.last().expect("last pass");
+        let basis = judge::Basis {
+            pass: None,
+            store: &store,
+            plan: &plan,
+            plan_id,
+            selected: &selected,
+            selection: &sel_indices,
+            withheld: &BTreeSet::new(),
+            request: (transform_id, &transform),
+            round: frames.len() as u64,
+            args: a,
+            ordinary: &current.flat,
+            directive_fallback: &fallback,
+            tracks: &tracks,
+            retained: &RetainedSpellings::default(),
+            heads: &HeadObligations::default(),
+        };
+        let mut checked =
+            passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+        pass_log.sweeps += 1;
+        if !checked.clean {
+            let repaired = passes::replay(
+                &basis,
+                &mut frames,
+                &mut pass_log,
+                &mut judge_driver,
+                &mut checked,
+                &rule,
+                &strict_surveys,
+                err,
+            )?;
+            if let Some(repaired) = repaired {
+                final_edit_set = Some((repaired.image.edits, repaired.set));
+                final_judged = Some((checked.id, repaired.image, repaired.lines));
+                final_declared = Some(repaired.declared);
+                if let Some(fold) = &mut final_fold {
+                    let lost = fold
+                        .mover_units
+                        .iter()
+                        .filter(|k| !repaired.movers.contains(k))
+                        .copied()
+                        .collect();
+                    sweep::record_sides(fold, &lost, &BTreeSet::new(), true, false, &mut pinned_by);
+                }
+            } else {
+                final_edit_set = None;
+                final_judged = None;
+                "verify_rejected".clone_into(&mut final_stop_reason);
+            }
+        }
+        if let Some(last) = rounds.last_mut() {
+            last.publication = Some(gate_record(&checked.verdict, &mut tracks));
+            last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
+            last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
+            last.stop_reason.clone_from(&final_stop_reason);
+            if let Some(fold) = &final_fold {
+                last.movers = fold.mover_units.len() as u64;
+                last.stayers = fold.stayer_units.len() as u64;
+            }
+            write_round_record(a.rounds_dir.as_deref(), last)?;
+        }
+    }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
@@ -1730,7 +1803,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
-            if a.assert_flatten_i4 {
+            if a.assert_flatten_i4
+                && edit_set.state == SetState::Accepted
+                && edit_set.flat.is_none()
+            {
                 verify_corpus_flatten_i4(&store, edit_set, &built)?;
             }
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();

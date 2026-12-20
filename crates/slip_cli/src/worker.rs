@@ -63,6 +63,10 @@ fn open_store<'s>(slot: &'s mut Option<Store>, job: &Job) -> Result<&'s Store, S
 /// Parameters for harness-only round >= 1 migration planning in a worker
 /// (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent map products requested by the harness"
+)]
 pub struct MigratePlanWorker {
     pub basis_id: Digest,
     pub transform_id: Digest,
@@ -989,7 +993,7 @@ impl Observation<'_> {
             finish_survey(shard, self.walked.take(), files_id, store, &mut HashSet::new())?;
         survey.validate()?;
         let path = self.dir.join(survey.observer.to_string());
-        std::fs::write(&path, survey.to_bytes()).map_err(|e|format!("{}: {e}",path.display()))?;
+        std::fs::write(&path, survey.to_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(())
     }
 }
@@ -1408,7 +1412,7 @@ pub struct VerifyTask {
     closed_world: bool,
     diagnostics_dir: Option<std::path::PathBuf>,
     ladders: bool,
-    observe: Option<(MigrateRule,std::path::PathBuf)>,
+    observe: Option<(MigrateRule, std::path::PathBuf)>,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1525,7 +1529,7 @@ impl Task for VerifyTask {
             &params,
             &mut self.published,
             capture.as_mut(),
-            self.observe.as_ref().map(|(rule,dir)| Observation { rule, dir, walked: None }),
+            self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
         );
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original

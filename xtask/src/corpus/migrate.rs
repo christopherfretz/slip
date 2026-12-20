@@ -516,6 +516,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
+        let bare_passes = it.as_slice().first().is_none_or(|v| v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("`{arg}` needs a value"));
         let twice = || format!("`{arg}` is given twice");
         match arg.as_str() {
@@ -531,7 +532,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
             "--passes" if passes.is_none() => {
-                passes = Some(parse_limit(arg, &value()?, 1)?);
+                passes = Some(if bare_passes { 2 } else { parse_limit(arg, &value()?, 1)? });
             }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
@@ -1040,7 +1041,7 @@ fn judge_usage(opts: &Options, summary: &Value) -> Result<Option<u64>, String> {
     } else {
         return Ok(None);
     };
-    if used > opts.judge_rounds.unwrap_or(3) {
+    if used > opts.judge_rounds.unwrap_or(3).saturating_mul(opts.passes.unwrap_or(1)) {
         return Err("migration exceeded its judge round budget".into());
     }
     Ok(Some(used))

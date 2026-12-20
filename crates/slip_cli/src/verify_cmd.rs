@@ -219,10 +219,32 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     })
 }
 
+fn observation_args(
+    args: &mut Vec<OsString>,
+    store: &Store,
+    round: u64,
+    observe: Option<&slip_model::migrate::MigrateRule>,
+) -> Result<()> {
+    if let Some(rule) = observe {
+        use slip_model::migrate::MigrateRule;
+        let dir = crate::migrate_run::observations(store, round)?;
+        std::fs::create_dir(&dir).map_err(|e| input(format!("{}: {e}", dir.display())))?;
+        args.extend(["--migrate-sites-dir".into(), dir.into_os_string()]);
+        args.extend([
+            "--survey-from".into(),
+            MigrateRule::format_path(&rule.from).into(),
+            "--survey-to".into(),
+            MigrateRule::format_path(&rule.to).into(),
+        ]);
+    }
+    Ok(())
+}
+
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
     a: &VerifyArgs,
     store: &Store,
@@ -251,18 +273,7 @@ pub(crate) fn verify_pass(
         evidence.clear();
         worker.args.push("--verify-ladders".into());
     }
-    if let Some(rule) = observe {
-        use slip_model::migrate::MigrateRule;
-        let dir = crate::migrate_run::observations(store,a.round)?;
-        std::fs::create_dir(&dir).map_err(|e|input(format!("{}: {e}",dir.display())))?;
-        worker.args.extend(["--migrate-sites-dir".into(),dir.into_os_string()]);
-        worker.args.extend([
-            "--survey-from".into(),
-            MigrateRule::format_path(&rule.from).into(),
-            "--survey-to".into(),
-            MigrateRule::format_path(&rule.to).into(),
-        ]);
-    }
+    observation_args(&mut worker.args, store, a.round, observe)?;
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
     let extra = JobExtra {
         transform: None,

@@ -308,10 +308,10 @@ impl<'a> KeyedShards<'a> {
             .iter()
             .map(|&i| String::from_utf8_lossy(&plan.observers[i].main.path).into_owned())
             .collect();
-        KeyedShards { store, plan: plan_id, observers, files, expected, dir:None, round: 0 }
+        KeyedShards { store, plan: plan_id, observers, files, expected, dir: None, round: 0 }
     }
 
-    pub(crate) fn from_observations(mut self,dir:std::path::PathBuf)-> Self {
+    pub(crate) fn with_observations(mut self, dir: std::path::PathBuf) -> Self {
         self.dir = Some(dir);
         self
     }
@@ -330,8 +330,12 @@ impl slip_reduce::Shards for KeyedShards<'_> {
     fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
         let Some(expected) = self.expected[index] else { return Ok(None) };
         let bytes = if let Some(dir) = &self.dir {
-            Some(fs::read(dir.join(self.observers[index].to_string())).map_err(|e|e.to_string())?)
-        } else {self.store.read_shard(&self.plan, Phase::Map, self.round, &self.observers[index]).map_err(|e| e.to_string())?};
+            Some(fs::read(dir.join(self.observers[index].to_string())).map_err(|e| e.to_string())?)
+        } else {
+            self.store
+                .read_shard(&self.plan, Phase::Map, self.round, &self.observers[index])
+                .map_err(|e| e.to_string())?
+        };
         Ok(bytes.filter(|b| slip_model::formats::content_id(b).is_ok_and(|id| id == expected)))
     }
 
