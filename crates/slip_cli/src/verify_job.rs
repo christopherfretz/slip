@@ -57,8 +57,7 @@ use slip_model::{
 };
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
-    comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
-    verdict, verified,
+    comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -1305,7 +1304,12 @@ fn pre_image(
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let (comparison, string_qualified) = if relax_on {
+                        // The context is built for every comparison
+                        // (WP-289): step 3 decides a failed attempt through
+                        // the selection it fed with or without a relaxed
+                        // site kind or a namespace rule. Its string claims
+                        // hold only where relaxed recording is on.
+                        let (pre_held, string_qualified) = if relax_on {
                             let mut pre_held = check_pre_string_claims(unit, input, edits);
                             // Without a namespace rule, the pre range too
                             // is exactly the name (WP-285).
@@ -1323,44 +1327,35 @@ fn pre_image(
                                 q.retain(|id| !pre_held.contains(id));
                                 qualified_string_sites(&out.relaxed, &q)
                             };
-                            let claim_holds =
-                                |id: u64| post_held.contains(&id) && pre_held.contains(&id);
-                            let pre_alts = out
-                                .digests
-                                .alt
-                                .as_ref()
-                                .map_or(&[][..], |a| a.alternates.as_slice());
-                            let rcx = RelaxedContext {
-                                pre: &out.relaxed,
-                                post: post_relaxed,
-                                pre_alternates: pre_alts,
-                                has_namespace_rule: has_ns_rule,
-                                namespace_rule_used,
-                                closed_world: params
-                                    .closed_world
-                                    .then(|| params.declared.files())
-                                    .flatten(),
-                                claim_holds: &claim_holds,
-                                pre_attempts: &out.attempts,
-                                post_attempts,
-                            };
-                            let c = compare_groups_full(
-                                &pre_g,
-                                &post_g,
-                                post_alts,
-                                &exemptions,
-                                Some(&rcx),
-                            );
-                            (c, string_qualified)
+                            (pre_held, string_qualified)
                         } else {
-                            let c = compare_groups_with_alternates(
-                                &pre_g,
-                                &post_g,
-                                post_alts,
-                                &exemptions,
-                            );
-                            (c, 0)
+                            (HashSet::new(), 0)
                         };
+                        let claim_holds =
+                            |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                        let pre_alts =
+                            out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                        let rcx = RelaxedContext {
+                            pre: &out.relaxed,
+                            post: post_relaxed,
+                            pre_alternates: pre_alts,
+                            has_namespace_rule: has_ns_rule,
+                            namespace_rule_used,
+                            closed_world: params
+                                .closed_world
+                                .then(|| params.declared.files())
+                                .flatten(),
+                            claim_holds: &claim_holds,
+                            pre_attempts: &out.attempts,
+                            post_attempts,
+                        };
+                        let comparison = compare_groups_full(
+                            &pre_g,
+                            &post_g,
+                            post_alts,
+                            &exemptions,
+                            Some(&rcx),
+                        );
                         let side = match &comparison {
                             Ok(c) if locate_n > 0 => {
                                 let mut keys = locate::traced(&c.findings, limit, locate_n);
