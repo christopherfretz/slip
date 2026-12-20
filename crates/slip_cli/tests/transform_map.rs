@@ -15,6 +15,8 @@ mod common;
 mod oracle;
 #[path = "transform_map/pack.rs"]
 mod pack;
+#[path = "transform_map/zz_review_291_r4.rs"]
+mod zz_review_291_r4;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 #[path = "transform_map/refusal.rs"]
