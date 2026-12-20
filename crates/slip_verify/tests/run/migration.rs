@@ -890,3 +890,38 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
     let other = finding(FindingKind::Changed, 5, "/s/main.cpp", "f");
     assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
 }
+
+/// Equal fold counts can both omit the same reader. An unexplained discrepancy
+/// cannot even identify which reader's ownership evidence went missing.
+#[test]
+fn wp477_both_folds_must_cover_the_selected_readers() {
+    use std::collections::BTreeSet;
+    let declared = existing_declared(&[], &[]);
+    let both = BTreeSet::from([d(1), d(2)]);
+    for completed in 0..=2 {
+        let mut readers = with_overlay(existing_report(&declared, 2), false, false, vec![]);
+        for id in 1_u8..=2 {
+            let position = u64::from(id - 1);
+            if position < completed {
+                add_parse(&mut readers, position, rule_shard(id, &declared));
+            } else {
+                readers.add_failed_at(position, &d(id), MAIN, "attempts exhausted".into());
+            }
+        }
+        readers.set_ownership(OwnershipFoldResult {
+            folded_observers: completed,
+            ..Default::default()
+        });
+        let expected = match completed {
+            0 => both.clone(),
+            1 => BTreeSet::from([d(2)]),
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(readers.migration_coverage(), (expected, completed == 2));
+        if completed == 2 {
+            readers
+                .set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
+            assert_eq!(readers.migration_coverage(), (both.clone(), false));
+        }
+    }
+}
