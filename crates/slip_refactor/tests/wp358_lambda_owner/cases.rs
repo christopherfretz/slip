@@ -13,13 +13,8 @@ fn assert_requalified(done: &Done, kept: &str) {
     assert_requalified_verify(done, kept, None);
 }
 
-/// [`assert_requalified`], where `slip verify` (verify target) instead cannot decide,
-/// with exactly the signature `indeterminate`: the digest does not account for a
-/// closure in an instantiated function template's default argument
-/// (`unaccounted local/numbering`, as in the pitfalls case
-/// r24-emitted-instantiation-lost) or in a default template argument, in the pre image
-/// as in the post one. Only indeterminate findings: verify neither confirms nor refutes
-/// the image, which clang accepts.
+/// The default *template* argument still has an indeterminate operand
+/// in each image. Pin its exact rejection in the verify target.
 fn assert_requalified_verify(done: &Done, kept: &str, indeterminate: Option<&[&str]>) {
     assert!(done.stays(kept), "{kept} must stay\n{}", done.summary());
     assert!(!done.stays("legacy::Buf"), "Buf must move\n{}", done.summary());
@@ -42,10 +37,10 @@ fn assert_requalified_verify(done: &Done, kept: &str, indeterminate: Option<&[&s
             };
             assert_eq!(rejection.lines, lines, "{}", rejection.text);
         }
-        _ => assert_ne!(
+        _ => assert_eq!(
             e.verified,
-            Some(false),
-            "verify rejects the edited image\n{}",
+            verify_target().then_some(true),
+            "verify must accept the edited image in the verify target\n{}",
             done.summary()
         ),
     }
@@ -88,7 +83,8 @@ int unrelated() { return 42; }
     assert_requalified(&run("wp358_defarg", src, "stay legacy::f"), "legacy::f");
 }
 
-/// The same shape on a function template.
+/// WP-475 numbers the closure in the instantiated function's default
+/// argument. Requalifying its reference to Buf must now verify.
 #[test]
 fn wp358_lambda_in_function_template_default_argument_is_requalified() {
     let src = "namespace legacy {
@@ -98,16 +94,7 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    let got = run("wp358_defarg_tmpl", src, "stay legacy::f");
-    assert_requalified_verify(
-        &got,
-        "legacy::f",
-        Some(&[
-            "finding derived_indeterminate 1 legacy::f<int>(int, int)::<default_argument 1>",
-            "observers mismatch=1 indeterminate_only=1",
-            "verdict not_verified",
-        ]),
-    );
+    assert_requalified(&run("wp358_defarg_tmpl", src, "stay legacy::f"), "legacy::f");
 }
 
 /// A lambda nested in the default argument's lambda: the inner closure's owner is the

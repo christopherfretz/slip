@@ -45,7 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -106,6 +106,8 @@ pub struct Options {
     pub closed_world: bool,
     pub max_rounds: u64,
     pub residue_budget: u64,
+    pub site_ladders: bool,
+    pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
@@ -502,6 +504,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
+    let mut site_ladders = false;
+    let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
@@ -521,6 +525,10 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--only" => only.push(value()?),
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
+            }
+            "--site-ladders" if !site_ladders => site_ladders = true,
+            "--judge-rounds" if judge_rounds.is_none() => {
+                judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
             }
             "--residue-budget" if residue_budget.is_none() => {
                 residue_budget = Some(parse_limit(arg, &value()?, 0)?);
@@ -545,25 +553,16 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--max-rounds" | "--residue-budget" | "-j" | "--slip"
-            | "--verify-timeout" | "--keep" => {
+            "--site-ladders" | "--judge-rounds" | "--from" | "--to" | "--max-rounds"
+            | "--residue-budget" | "-j" | "--slip" | "--verify-timeout" | "--keep" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
 
-    let from = from.ok_or_else(|| "missing `--from <ns>`".to_owned())?;
-    let to = to.ok_or_else(|| "missing `--to <ns>`".to_owned())?;
-    if from.is_empty() {
-        return Err("`--from` must not be empty".to_owned());
-    }
-    if to.is_empty() {
-        return Err("`--to` must not be empty".to_owned());
-    }
-    if from == to {
-        return Err(format!("`--from` and `--to` must differ (`{from}`)"));
-    }
+    check_judge_limit(site_ladders, judge_rounds)?;
+    let (from, to) = namespaces(from, to)?;
     if corpus == "llvm" && only.is_empty() {
         only.extend(LLVM_DEFAULT_ONLY.iter().map(|s| (*s).to_owned()));
     }
@@ -579,6 +578,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
+            site_ladders,
+            judge_rounds,
             jobs,
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
@@ -593,7 +594,29 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     ))
 }
 
-fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
+fn namespaces(from: Option<String>, to: Option<String>) -> Result<(String, String), String> {
+    let from = from.ok_or_else(|| "missing `--from <ns>`".to_owned())?;
+    let to = to.ok_or_else(|| "missing `--to <ns>`".to_owned())?;
+    if from.is_empty() {
+        return Err("`--from` must not be empty".to_owned());
+    }
+    if to.is_empty() {
+        return Err("`--to` must not be empty".to_owned());
+    }
+    if from == to {
+        return Err(format!("`--from` and `--to` must differ (`{from}`)"));
+    }
+    Ok((from, to))
+}
+
+pub(super) fn check_judge_limit(ladders: bool, rounds: Option<u64>) -> Result<(), String> {
+    if ladders && rounds == Some(0) {
+        return Err("--site-ladders requires a positive --judge-rounds".into());
+    }
+    Ok(())
+}
+
+pub(super) fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
     value
         .parse::<u64>()
         .ok()
@@ -870,7 +893,7 @@ pub fn run_recorded(
         Ok(result) => result,
         Err(ExecuteFailure::UnlistedFiles(message)) => return Err(Failure::Error(message)),
         Err(ExecuteFailure::Run(message)) => {
-            let point = vec![
+            let mut point = vec![
                 ("rounds", u64_val(0)),
                 ("stop_reason", Value::Str("error".to_owned())),
                 ("plan_state", Value::Null),
@@ -884,6 +907,7 @@ pub fn run_recorded(
                 ("peak_rss_sum", u64_val(0)),
                 ("wall_ns", u64_val(elapsed_ns(total_start))),
             ];
+            point.extend(judge_fields(opts, None));
             let point = history_fields(
                 point,
                 target.map(|t| t.name.as_str()),
@@ -965,6 +989,42 @@ fn selection_json(
         fields.push(("database", Value::Str("filtered".to_owned())));
     }
     obj(fields)
+}
+
+// WP-463. Make both experiments and failed attempts distinguishable
+// from default history. Missing evidence on an error is not a zero count.
+fn judge_fields(opts: &Options, used: Option<u64>) -> Vec<(&'static str, Value)> {
+    if !opts.site_ladders && opts.judge_rounds.is_none() {
+        return Vec::new();
+    }
+    let mut fields = vec![
+        ("site_ladders", Value::Bool(opts.site_ladders)),
+        ("judge_rounds", used.map_or(Value::Null, u64_val)),
+    ];
+    if let Some(limit) = opts.judge_rounds {
+        fields.push(("judge_rounds_limit", u64_val(limit)));
+    }
+    fields
+}
+
+fn judge_usage(opts: &Options, summary: &Value) -> Result<Option<u64>, String> {
+    let marked = matches!(get_field(summary, "site_ladders"), Some(Value::Bool(true)));
+    if marked != opts.site_ladders {
+        return Err("migration summary disagrees with the requested --site-ladders setting".into());
+    }
+    let used = if marked {
+        summary_number(summary, "judge_rounds")?
+    } else if opts.judge_rounds == Some(0) {
+        0
+    } else if opts.judge_rounds.is_some() {
+        summary_number(summary, "m4.rq.judge.passes")?
+    } else {
+        return Ok(None);
+    };
+    if used > opts.judge_rounds.unwrap_or(3) {
+        return Err("migration exceeded its judge round budget".into());
+    }
+    Ok(Some(used))
 }
 
 fn history_fields(
@@ -1093,6 +1153,12 @@ fn execute_run(
     if let Some(policy) = &opts.policy {
         m_args.extend(["--policy".into(), policy.into()]);
     }
+    if opts.site_ladders {
+        m_args.push("--site-ladders".into());
+    }
+    if let Some(n) = opts.judge_rounds {
+        m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
+    }
     if opts.residue_budget > 0 {
         m_args.extend(["--residue-budget".into(), opts.residue_budget.to_string().into()]);
     }
@@ -1129,6 +1195,10 @@ fn execute_run(
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
     let summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
+    let used = judge_usage(opts, &summary_val)?;
+    let judge_label = used.map_or_else(String::new, |n| {
+        format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
+    });
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
         return Err(
@@ -1598,7 +1668,7 @@ fn execute_run(
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-         clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}",
+         clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
         totals.total,
         moved_text(summary.pins.movers, summary.pins.stayers),
         totals.wrong,
@@ -1853,6 +1923,7 @@ fn execute_run(
         fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
     }
     if let Value::Object(fields) = &mut result_doc {
+        fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(tag) = &left_out_tag {
             fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
@@ -1910,6 +1981,7 @@ fn execute_run(
         ("unobserved_count", u64_val(summary.unobserved_files.len() as u64)),
         ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
+    history.extend(judge_fields(opts, used));
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
     history.extend(asked_fields(

@@ -2,4 +2,8 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FT::<friend void (int (*)[4])>::<operands>
+changed n::FT
+added n::FT::<friend void (int (*)[4])>
+removed n::FT::<friend void (int (*)[4])>
+derived-added n::FT::<friend void (int (*)[4])>::<operands>
+derived-removed n::FT::<friend void (int (*)[4])>::<operands>
