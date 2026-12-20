@@ -1750,6 +1750,149 @@ fn wp467_alias_operand_is_kept_through_a_qualifier() {
     }
 }
 
+/// A dependent conversion whose alias can discard its written arguments.
+fn wp467_observe(prelude: &str, conv: &str) -> Digest {
+    let source = format!(
+        "namespace n {{ template<class...> using void_t = void; }}\n\
+         {prelude}\ntemplate<class T> void observe(T t) {{ (void)t.operator {conv}(); }}\n"
+    );
+    let all = units(&source);
+    let u = &all["template <class> void observe(type-parameter-0-0)"];
+    assert!(u.causes.is_empty(), "{conv}: {u:?}");
+    u.digest
+}
+
+#[test]
+fn wp467_which_alias_template_is_kept() {
+    let prelude = "template<class U> using first_void = n::void_t<typename U::other>;\n\
+                   template<class...> using void2 = void;";
+    let digest = |conv| wp467_observe(prelude, conv);
+    let base = digest("n::void_t<typename T::conv> *");
+    assert_eq!(digest("::n::void_t<typename T::conv> *"), base);
+    // Same result and arguments. Only first_void requires U::other.
+    assert_ne!(digest("first_void<typename T::conv> *"), base);
+    assert_ne!(digest("void2<typename T::conv> *"), base);
+}
+
+#[test]
+fn wp467_alias_in_a_qualifier_prefix_is_kept() {
+    let prelude = "template<class> struct Q {\n\
+        struct X { typedef int type; template<class> struct R { typedef int type; }; };\n\
+        template<class> struct R { typedef int type; }; };";
+    for conv in [
+        // X cannot be resolved before substitution, so Kiln records an identifier prefix.
+        "typename T::template N<n::void_t<typename T::conv>>::X::type *",
+        "typename Q<n::void_t<typename T::conv>>::X::type *",
+        "typename Q<n::void_t<typename T::conv>>::template R<T>::type *",
+        "typename Q<n::void_t<typename T::conv>>::X::template R<T>::type *",
+    ] {
+        let missing = conv.replace("T::conv", "T::missing");
+        assert_ne!(wp467_observe(prelude, conv), wp467_observe(prelude, &missing), "{conv}");
+    }
+}
+
+/// Compare only the operand. The conversion's canonical name independently
+/// includes the expression and would mask a missing argument entry.
+#[test]
+fn wp467_class_expression_is_in_the_conversion_operand() {
+    let digest = |target: &str| {
+        let src = format!(
+            "template<int> struct I {{}};\n\
+             template<class T> void observe(T t) {{ (void)t.operator {target} *(); }}"
+        );
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++26",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &|_| Vec::new(),
+                    inclusions: Some(p.inclusions()),
+                };
+                let mut targets = (1..=p.ast.exprs.len())
+                    .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+                    .filter_map(|e| p.ast.exprs.conv_written_type(e));
+                let ty = targets.next().expect("written conversion target");
+                assert!(targets.next().is_none());
+                let rules = RuleTable::empty();
+                let result =
+                    crate::expr_dep::conversion_type_digest(&mut Walk::new(&input, &rules), ty);
+                assert_eq!(result.cause, None, "{target}");
+                result.digest
+            },
+        )
+        .unwrap()
+    };
+    // Even an empty operand list has the closing marker required by §2.5.
+    let mut empty = Stream::scratch();
+    empty.opt(false);
+    assert_eq!(digest("T"), empty.finish(crate::stream::TYPE_TAG).digest);
+    assert_ne!(digest("I<sizeof(T)>"), digest("I<sizeof(T *)>"));
+}
+
+/// Build the grouped packs and converted values explicitly. An ordinary
+/// source argument list can be flat and keep an integer as an expression.
+/// The two inner alias specialisations have the same canonical type.
+#[test]
+fn wp467_conversion_packs_and_value_types_keep_nested_aliases() {
+    use slip_kiln::kiln::ast::consts::{IntBits, Scalar};
+    use slip_kiln::kiln::ast::types::{TemplateArg, TemplateName, TypeContext};
+    use slip_kiln::kiln::ast::{Ast, QualType};
+    use slip_kiln::kiln::source::SourceManager;
+    use slip_kiln::kiln::source::symbol::Interner;
+    use std::sync::Arc;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let template = |index| TemplateName::CanonTemplateTemplateParm { depth: 0, index, pack: false };
+    let inner = ast.types.template_name(template(0));
+    let outer = ast.types.template_name(template(1));
+    let value = ast
+        .consts
+        .push_scalar(Scalar::Int {
+            ty: QualType::INT,
+            signed: true,
+            bits: IntBits::from_i128(32, 7),
+        })
+        .unwrap();
+    let mut targets = |arg| {
+        let args = ast.types.arg_list(&[TemplateArg::ty(arg)]);
+        let alias = ast.types.template_specialization(inner, args, Some(QualType::INT), true);
+        let list = ast.types.arg_list(&[TemplateArg::ty(alias)]);
+        let pack = ast.types.arg_list(&[TemplateArg::pack(list)]);
+        let values = ast.types.arg_list(&[TemplateArg::value(alias, value)]);
+        [
+            ast.types.template_specialization(outer, pack, None, false),
+            ast.types.template_specialization(outer, pack, Some(QualType::VOID), true),
+            ast.types.template_specialization(outer, values, Some(QualType::VOID), true),
+        ]
+    };
+    let left = targets(QualType::INT);
+    let right = targets(QualType::VOID);
+    let sm = SourceManager::new();
+    let input = Input { ast: &ast, sm: &sm, subject_path: &|_| Vec::new(), inclusions: None };
+    let rules = RuleTable::empty();
+    let digest = |ty| {
+        let result = crate::expr_dep::conversion_type_digest(&mut Walk::new(&input, &rules), ty);
+        assert_eq!(result.cause, None);
+        result.digest
+    };
+    for ((a, b), case) in
+        left.into_iter().zip(right).zip(["class pack", "alias pack", "alias value type"])
+    {
+        assert_eq!(ast.types.canonical(a), ast.types.canonical(b), "{case}");
+        assert_ne!(digest(a), digest(b), "{case}");
+    }
+}
+
 /// spec/landed/digest/WP-467.md: the walk enters a typedef's underlying
 /// type, so a member typedef's alias argument is the use's operand too.
 #[test]

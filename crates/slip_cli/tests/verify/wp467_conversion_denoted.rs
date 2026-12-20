@@ -375,6 +375,30 @@ fn wp467_alias_operand_or_result_changed_is_refuted() {
     }
 }
 
+// Changing just the alias changes substitution even though both names
+// take the same argument and denote void* whenever substitution succeeds.
+#[test]
+fn wp467_equal_result_and_arguments_do_not_hide_another_alias() {
+    let source = |ns: &str, alias: &str| {
+        format!(
+            r#"#include "dep.h"
+namespace {ns} {{
+template<class U> using first_void = legacy::void_t<typename U::other>;
+template<class...> using void2 = void;
+template<class T> void observe(T t) {{ (void)t.operator {alias}<typename T::conv> *(); }}
+}}
+"#
+        )
+    };
+    let pre = source("legacy", "legacy::void_t");
+    let (out, report) = verify_moved("wp467-same-alias", &pre, &source("acme", "legacy::void_t"));
+    assert_verified(&out, &report);
+    for (tag, alias) in [("wp467-other-member", "first_void"), ("wp467-other-alias", "void2")] {
+        let (out, report) = verify_moved(tag, &pre, &source("acme", alias));
+        assert_refuted(&out, &report, "template <class> void legacy::observe(type-parameter-0-0)");
+    }
+}
+
 /// A dependent conversion target: the template named depends on `Tr`.
 /// `{using}` opens the namespace; the third conversion is to `{arr}<EltTy *>`.
 fn dependent(ns: &str, q: &str, arr: &str, pick: &str, using: &str) -> String {
