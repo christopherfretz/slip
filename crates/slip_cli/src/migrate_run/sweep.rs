@@ -154,6 +154,34 @@ pub(super) struct ResultOfPass {
     pub gate: Option<publication::Verdict>,
 }
 
+/// Preserve verify's run-wide evidence separately from site and unit
+/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// its spelling held and every reader parsed the intended image.
+fn run_wide(checked: &MigrationReport, report: &slip_verify::run::Report) -> Value {
+    if !checked.run_wide_failure {
+        return Value::Null;
+    }
+    let reasons: BTreeSet<_> =
+        checked.observers.iter().flat_map(|o| o.reasons.iter().map(|r| r.name())).collect();
+    let kept = report
+        .kept()
+        .into_iter()
+        .filter(|&(_, held, _, unfit)| held == 0 || unfit != 0)
+        .map(|(key, held, via, unfit)| {
+            json_obj(vec![
+                ("key", Value::Str(key.to_string())),
+                ("held", json_u64(held)),
+                ("via", json_u64(via)),
+                ("unfit", json_u64(unfit)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("reasons", Value::Array(reasons.into_iter().map(|s| Value::Str(s.into())).collect())),
+        ("kept", Value::Array(kept)),
+    ])
+}
+
 #[derive(Default)]
 pub(super) struct Projection {
     pub ladders: Ladders,
@@ -452,7 +480,10 @@ impl Projection {
                 &report,
                 &evidence,
             );
-            let clean = blame.can_accept() && !checked.run_wide_failure
+            // WP-250 gates publication on definite reader rejections. A
+            // run-wide verdict (e.g. an unfit kept C-linkage key) is
+            // separate evidence. It cannot refute a site or trigger a pin.
+            let clean = blame.can_accept()
                 && checked.sites.len() == choices.len()
                 && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
                 && verdict.rejected.is_empty()
@@ -460,9 +491,14 @@ impl Projection {
                 // WP-250 keeps evidence-only rows visible. Require actual
                 // parse coverage or an unchanged reader, and apply the
                 // existing definite-rejection and spelling rules above.
-                && checked.observers.iter().all(|o| o.tier == MigrationTier::Unchanged
-                    || checked.parsed_readers.contains(&o.observer));
-            self.blame.push(blame.json(round, &overlay_id));
+                && checked.observers.iter().all(|o| {
+                    use slip_verify::run::migration::MigrationReason;
+                    !o.reasons.contains(&MigrationReason::Coverage)
+                        && !o.reasons.contains(&MigrationReason::Spelling)
+                        && (o.tier == MigrationTier::Unchanged
+                            || checked.parsed_readers.contains(&o.observer))
+                });
+            self.blame.push(blame.json(round, &overlay_id, run_wide(&checked, &report)));
             gate = Some(verdict);
             if pass < budget {
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -647,8 +683,9 @@ mod tests {
         let member = site(b"/x.h", 1, 2);
         let other = site(b"/x.h", 3, 4);
         let independent = site(b"/x.h", 5, 6);
+        let declined = site(b"/x.h", 7, 8);
         pass.proposals.tie([&member, &other]);
-        for at in [&member, &other, &independent] {
+        for at in [&member, &other, &independent, &declined] {
             pass.proposals.add(Proposal {
                 site: at.clone(),
                 rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
@@ -657,11 +694,13 @@ mod tests {
             });
         }
         pass.proposals.observe(member.clone(), &[], Reason::SpellRejected);
+        pass.proposals.observe(declined.clone(), &[], Reason::SpellRejected);
         pass.stringized.extend([other.clone(), independent.clone()]);
         let projection = pass.finish(&Offers::default(), &ContestTally::default());
         assert_eq!(projection.ladders.sites[&member].number(), 1);
         assert_eq!(projection.ladders.sites[&other].number(), 1);
         assert_eq!(projection.ladders.sites[&independent].number(), 0);
+        assert_eq!(projection.ladders.sites[&declined].number(), 0);
         assert!(projection.pins.is_empty());
     }
 
@@ -782,5 +821,41 @@ mod tests {
             run([(&a, first_key), (&b, second_key), (&c, first_key)]),
             run([(&c, first_key), (&b, second_key), (&a, first_key)])
         );
+    }
+
+    #[test]
+    fn wp463_limit_resets_only_refuted_writes_and_a_refuted_unit_repairs_atomically() {
+        let [bad, good, left, right] = [1, 3, 5, 7].map(|lo| site(b"/test", lo, lo + 1));
+        let keys = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&left, &right]);
+        for (at, key) in [&bad, &good, &left, &right].into_iter().zip(keys) {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: [b"x".as_slice(), b"y"]
+                    .into_iter()
+                    .map(|t| (0, Rung::replace(vec![Piece::Literal(t.into())])))
+                    .collect(),
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
+        let movers = BTreeSet::from(keys);
+        assert!(!projection.step(&BTreeMap::new(), 1, false, &movers));
+        assert!(projection.pins.is_empty());
+        let failures = BTreeMap::from([(bad.clone(), "diagnostic"), (right.clone(), "binding")]);
+        assert!(projection.step(&failures, 2, true, &movers));
+        assert_eq!(projection.pins, BTreeSet::from([keys[2], keys[3]]));
+        assert_eq!(projection.steps, 1);
+        assert_eq!(projection.ladders.sites[&good].number(), 1);
+        for at in [bad.clone(), left, right.clone()] {
+            assert_eq!(projection.ladders.sites[&at].number(), 0);
+        }
+        assert_eq!(projection.history[&bad], [(2, 1, "diagnostic")]);
+        assert_eq!(projection.history[&right], [(2, 1, "binding")]);
+        assert_eq!(projection.history.len(), 2);
+        projection.ladders.reset_all();
+        assert!(projection.ladders.sites.values().all(|l| l.number() == 0));
     }
 }
