@@ -165,7 +165,7 @@ pub(crate) fn site(
 
     let step =
         if at.lo < at.hi { slip_model::force::rung(&at.path, at.lo, at.hi) } else { Rung::Refuse };
-    let forcing = step != Rung::Refuse;
+    let forcing = step < Rung::Refuse;
     let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
@@ -246,6 +246,13 @@ pub(crate) fn site(
             };
             forced = Some(class);
         }
+    }
+    // WP-277 (5): a stepped-back site ([`Rung::Back`]) keeps its bytes
+    // whatever its claims, and every observer that claimed it keeps them.
+    if step == Rung::Back && matches!(outcome, Outcome::Live { .. } | Outcome::Rejected { .. }) {
+        edits.clear();
+        keep.extend(replace_class.iter().chain(&refuse_class).chain(&mixed_class));
+        outcome = Outcome::Kept;
     }
 
     let blocking = if let Outcome::Live { .. } = outcome {
@@ -361,7 +368,7 @@ pub(crate) fn insert_site(
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
     let step = slip_model::force::rung(&at.path, at.at, at.at);
-    let forcing = step != Rung::Refuse;
+    let forcing = step < Rung::Refuse;
     let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
@@ -438,6 +445,13 @@ pub(crate) fn insert_site(
             };
             forced = Some(class);
         }
+    }
+    // WP-277 (5): as in [`site`].
+    if step == Rung::Back
+        && matches!(outcome, InsertOutcome::Live { .. } | InsertOutcome::Rejected { .. })
+    {
+        edits.clear();
+        outcome = InsertOutcome::Kept;
     }
 
     InsertSiteOut { outcome, least_subject, edits, forced }

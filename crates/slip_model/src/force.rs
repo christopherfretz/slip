@@ -142,10 +142,15 @@ pub enum Rung {
     Keep = 1,
     /// Step 2: planned as without the switch, with its refusal and pins.
     Refuse = 2,
+    /// Stepped back (WP-277 (5)): a site whose refusal offered no pin keeps
+    /// its bytes whatever its claims, pinning nothing and forcing nothing,
+    /// so the rest of the set can publish and be judged. Only the run sets
+    /// it, at a stop for want of a pin; nothing steps it further.
+    Back = 3,
 }
 
 impl Rung {
-    /// The rung's step number (`0`, `1`, `2`).
+    /// The rung's step number (`0`, `1`, `2`, `3`).
     pub fn step(self) -> u8 {
         self as u8
     }
@@ -155,6 +160,7 @@ impl Rung {
             0 => Some(Rung::Forced),
             1 => Some(Rung::Keep),
             2 => Some(Rung::Refuse),
+            3 => Some(Rung::Back),
             _ => None,
         }
     }
@@ -188,7 +194,7 @@ pub fn ladder_text(ladder: &Ladder) -> String {
 /// # Errors
 ///
 /// A line that is not `<path>\t<lo>\t<hi>\t<step>` with `lo <= hi` and a
-/// step of `0`, `1` or `2`.
+/// step of `0` to `3`.
 pub fn parse_ladder(text: &str) -> Result<Ladder, String> {
     let mut out = Ladder::new();
     for (i, line) in text.lines().enumerate() {
@@ -215,14 +221,21 @@ pub fn parse_ladder(text: &str) -> Result<Ladder, String> {
 }
 
 /// The rung of `[lo, hi)` of the file at `path`: [`Rung::Refuse`] when the
-/// switch is off or the site is one `SLIP_FORCE_REFUTED` lists, else its
-/// rung on the run's ladder.
+/// switch is off, else its rung on the run's ladder, at least
+/// [`Rung::Refuse`] for a site `SLIP_FORCE_REFUTED` lists (such a site
+/// starts at its own refusal and may still step back).
 pub fn rung(path: &[u8], lo: u64, hi: u64) -> Rung {
-    if !propose() || refuted_sites().get(path).is_some_and(|s| s.contains(&(lo, hi))) {
+    if !propose() {
         return Rung::Refuse;
     }
     let ladder = LADDER.read().unwrap_or_else(PoisonError::into_inner);
-    ladder.get(path).and_then(|s| s.get(&(lo, hi))).copied().unwrap_or(Rung::Forced)
+    let on_ladder = ladder.get(path).and_then(|s| s.get(&(lo, hi))).copied();
+    let rung = on_ladder.unwrap_or(Rung::Forced);
+    if refuted_sites().get(path).is_some_and(|s| s.contains(&(lo, hi))) {
+        rung.max(Rung::Refuse)
+    } else {
+        rung
+    }
 }
 
 /// Whether forcing applies at `[lo, hi)` of the file at `path`: the switch
@@ -250,13 +263,16 @@ mod tests {
     fn wp277_ladder_round_trips() {
         let ladder = Ladder::from([
             (b"/s/a.h".to_vec(), BTreeMap::from([((4, 9), Rung::Keep), ((12, 12), Rung::Refuse)])),
-            (b"/s/b.cc".to_vec(), BTreeMap::from([((0, 3), Rung::Forced)])),
+            (b"/s/b.cc".to_vec(), BTreeMap::from([((0, 3), Rung::Forced), ((5, 8), Rung::Back)])),
         ]);
         let text = ladder_text(&ladder);
-        assert_eq!(text, "/s/a.h\t4\t9\t1\n/s/a.h\t12\t12\t2\n/s/b.cc\t0\t3\t0\n");
+        assert_eq!(
+            text,
+            "/s/a.h\t4\t9\t1\n/s/a.h\t12\t12\t2\n/s/b.cc\t0\t3\t0\n/s/b.cc\t5\t8\t3\n"
+        );
         assert_eq!(parse_ladder(&text).unwrap(), ladder);
         assert!(parse_ladder("/s/a.h\t9\t4\t1\n").is_err());
-        assert!(parse_ladder("/s/a.h\t4\t9\t3\n").is_err());
+        assert!(parse_ladder("/s/a.h\t4\t9\t4\n").is_err());
         assert!(parse_ladder("/s/a.h\t4\t9\n").is_err());
     }
 }

@@ -198,6 +198,9 @@ pub struct RefusalPins {
     /// WP-361: True iff some blocking refusal is a directive contest the
     /// directive fallback set cures (it pins nothing).
     pub fallback_grows: bool,
+    /// WP-277 (5): the sites of the blocking refusals that carry `pin none`,
+    /// in edit-set order (a refusal of no site is not one).
+    pub pin_none_sites: Vec<PinSite>,
 }
 
 /// Extracts refusal status and pin keys directly from a reduced [`EditSet`].
@@ -358,7 +361,10 @@ pub fn collect_refusal_pins_deferring(
             let site = PinSite::Range(at);
             match edit_set.pins_of(site) {
                 Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
-                _ => out.has_pin_none = true,
+                _ => {
+                    out.has_pin_none = true;
+                    out.pin_none_sites.push(site);
+                }
             }
         } else {
             out.has_pin_none = true;
@@ -379,7 +385,10 @@ pub fn collect_refusal_pins_deferring(
         let site = PinSite::Insert(at);
         match edit_set.pins_of(site) {
             Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
-            _ => out.has_pin_none = true,
+            _ => {
+                out.has_pin_none = true;
+                out.pin_none_sites.push(site);
+            }
         }
     }
 

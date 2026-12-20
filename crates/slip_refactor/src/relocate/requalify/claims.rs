@@ -1039,7 +1039,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 slip_model::force::rung(&f.path, u64::from(lo), u64::from(hi))
                             });
                             if let Err(why) = &planned
-                                && step != Rung::Refuse
+                                && step < Rung::Refuse
                             {
                                 let why = *why;
                                 let class = why_text(why);

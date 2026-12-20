@@ -30,7 +30,7 @@ use slip_exec::process::{self, ProcSampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
-use slip_model::edits::{Place, Stance};
+use slip_model::edits::{PinSite, Place, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
@@ -235,6 +235,9 @@ struct Forced {
     ladder: [u64; 3],
     /// The set's blocking refusals by `<rung>:<class>` ([`refusals_by_rung`]).
     refusals_by_rung: BTreeMap<String, u64>,
+    /// (5): the sites this round's stop for want of a pin stepped back
+    /// ([`step_back`]), each with its refusal's class.
+    stepped_back: Vec<(publication::SiteKey, String)>,
     /// (2): by site with no verdict, its readers' unverified reasons (each
     /// with the number of readers that have it, and `readers`).
     unverified_reasons: BTreeMap<ForcedKey, BTreeMap<&'static str, u64>>,
@@ -259,6 +262,7 @@ fn refusals_by_rung(set: &EditSet) -> BTreeMap<String, u64> {
             Some(Rung::Refuse) => "at_step_2",
             Some(Rung::Keep) => "at_step_1",
             Some(Rung::Forced) => "not_forced",
+            Some(Rung::Back) => "stepped_back",
         }
     };
     let class = |cause: Cause, reason: slip_model::edits::Reason| {
@@ -363,6 +367,12 @@ impl Forced {
     }
 
     /// The round's record with its gate's repairs.
+    /// (5): the sites this round's stop stepped back.
+    fn with_stepped_back(mut self, sites: Vec<(publication::SiteKey, String)>) -> Self {
+        self.stepped_back = sites;
+        self
+    }
+
     fn with_repairs(mut self, repairs: ForcedRepairs) -> Self {
         self.repairs = repairs;
         let mut sites = [0; 4];
@@ -589,10 +599,36 @@ fn forced_json(forced: &Forced) -> Value {
         ("readers_first_error_unplaced", json_u64(forced.repairs.readers_unplaced)),
         ("frozen_with_forced_left", json_u64(forced.repairs.frozen_forced_left)),
         ("refusals_by_rung", map_to_json(&forced.refusals_by_rung)),
+        ("stepped_back", stepped_back_json(&forced.stepped_back)),
         ("no_verdict_reasons", map_to_json(&forced.no_verdict_reasons)),
         ("shadow_declined_names", json_u64(forced.shadow_declined_names)),
         ("shadow_declined_on_forced_using", json_u64(forced.shadow_on_forced_using)),
     ])
+}
+
+/// (5): over the run, the sites stops for want of a pin stepped back, by
+/// their refusal's class.
+fn stepped_back_by_class(rounds: &[RoundSummary]) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for forced in rounds.iter().filter_map(|rs| rs.forced.as_ref()) {
+        for (_, class) in &forced.stepped_back {
+            *out.entry(class.clone()).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
+/// (5): the sites a stop for want of a pin stepped back.
+fn stepped_back_json(sites: &[(publication::SiteKey, String)]) -> Value {
+    let rows = sites.iter().map(|((path, lo, hi), class)| {
+        json_obj(vec![
+            ("class", Value::Str(class.clone())),
+            ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+            ("lo", json_u64(*lo)),
+            ("hi", json_u64(*hi)),
+        ])
+    });
+    Value::Array(rows.collect())
 }
 
 /// The readers frozen whole for a refutation no site took.
@@ -1934,6 +1970,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "continue".to_owned()
             }
         };
+        // WP-277 (5): under forced proposals a stop for want of a pin steps
+        // its pin-none sites back: they keep their bytes and the run plans
+        // again, so the rest of the set publishes and is judged. The run
+        // stops `pin_none` only when no such site is left to step back.
+        let mut stepped_back = Vec::new();
+        if stop_reason == "pin_none" && slip_model::force::propose() {
+            stepped_back = step_back(&mut ladder, &edit_set, &refusal_pins.pin_none_sites);
+            if !stepped_back.is_empty() {
+                gate_rounds += 1;
+                "continue".clone_into(&mut stop_reason);
+            }
+        }
         // WP-250: a stop that would publish verifies its image first. A
         // rejected reader is not converged: pin the edits that broke it, or
         // freeze it, and plan again. A judged image was verified already.
@@ -2169,6 +2217,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .with_fold(&fold_out.forced)
                     .with_refusals(&edit_set)
                     .with_repairs(forced_repairs)
+                    .with_stepped_back(stepped_back)
             }),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
@@ -2546,6 +2595,48 @@ fn cut_unread(tracks: &[UnitTrack], cut: &BTreeMap<Digest, BTreeSet<Vec<u8>>>) -
         let unread = track.inputs.difference(read).count() as u64;
         out.unread_files += unread;
         out.units_with_unread_files += u64::from(unread != 0);
+    }
+    out
+}
+
+/// WP-277 (5): steps each of `sites` (pin-none refusal sites of `set`) back
+/// on `ladder` ([`slip_model::force::Rung::Back`]) unless it is there
+/// already: a range by its file's path and pre-image range, an insertion by
+/// its point. Returns the sites it stepped, each with its refusal's class
+/// (a site refusal's reason, else its cause).
+fn step_back(
+    ladder: &mut publication::SiteLadder,
+    set: &EditSet,
+    sites: &[PinSite],
+) -> Vec<(publication::SiteKey, String)> {
+    use slip_model::force::Rung;
+    let class = |cause: Cause, reason: slip_model::edits::Reason| {
+        if cause == Cause::SiteRefused { reason.name() } else { cause.name() }.to_owned()
+    };
+    let path = |file: u64| usize::try_from(file).ok().and_then(|f| set.files.get(f));
+    let mut out = Vec::new();
+    for site in sites {
+        let found = match site {
+            PinSite::Range(at) => set
+                .refusals
+                .iter()
+                .find(|r| r.file == Some(at.file) && (r.lo, r.hi) == (at.lo, at.hi))
+                .map(|r| (at.file, at.lo, at.hi, class(r.cause, r.reason))),
+            PinSite::Insert(at) => set
+                .insertions
+                .refusals
+                .iter()
+                .find(|r| (r.file, r.at, r.side, r.rank) == (at.file, at.at, at.side, at.rank))
+                .map(|r| (at.file, at.at, at.at, class(r.cause, r.reason))),
+        };
+        let Some((file, lo, hi, class)) = found else { continue };
+        let Some(f) = path(file) else { continue };
+        let key = (f.path.clone(), lo, hi);
+        let rung = ladder.entry(key.clone()).or_insert(Rung::Forced);
+        if *rung < Rung::Back {
+            *rung = Rung::Back;
+            out.push((key, class));
+        }
     }
     out
 }
@@ -4250,6 +4341,7 @@ fn forced_summary_json(
         ("unattributed", unattributed_json(&unattributed)),
         ("site_outcomes", site_outcomes_json(&outcomes)),
         ("ladder", ladder_json(ladder)),
+        ("stepped_back", map_to_json(&stepped_back_by_class(rounds))),
         ("frozen_readers", frozen_readers_json(&frozen_readers)),
         ("readers_blamed_from_first_error", json_u64(readers_first_error)),
         ("readers_blamed_from_spelling", json_u64(readers_spelling)),
@@ -4997,6 +5089,7 @@ mod tests {
             has_pin_none: pin_none,
             pin_keys: keys.iter().map(|k| content_digest(k)).collect(),
             fallback_grows: false,
+            pin_none_sites: Vec::new(),
         }
     }
 
