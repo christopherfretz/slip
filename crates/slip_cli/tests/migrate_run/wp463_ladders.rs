@@ -602,3 +602,112 @@ int a() { return XX(legacy::f(1)); }
     assert!(rows(recheck, "refutations").is_empty());
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
 }
+
+#[test]
+fn wp463_withdrawal_refreshes_the_definition_set_of_a_kept_call() {
+    let root = test_root("wp463-staying-overloads");
+    let source = r#"
+namespace legacy { inline int f(){return 1;} }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+#include "shared.h"
+int bad() { return use() + call(0); }
+"#;
+    let good = r#"
+namespace other { namespace legacy { inline int f(){return 2;} }
+#include "shared.h"
+}
+namespace legacy { int unrelated() {return 3;} }
+int bad();
+int main(){return bad()+other::use()-legacy::unrelated();}
+"#;
+    let summary = run_with_options(
+        &root,
+        "1",
+        source,
+        "",
+        &[("shared.h", "inline int use(){return legacy::f();}\n"), ("good.cpp", good)],
+        &["--site-ladders"],
+    );
+    let report = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{report:?}");
+    let withdrawn = report.get("withdrawal").unwrap();
+    let [check] = rows(withdrawn, "recheck_rounds") else { panic!("{withdrawn:?}") };
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(check)
+    );
+    let at = source.find("legacy::pick(t)").unwrap();
+    let call = rows(report, "sites").iter().find(|s| get_u64(s, "lo") == Some(at as u64)).unwrap();
+    assert_eq!(get_str(call, "comparison"), Some("confirmed"), "{call:?}");
+    assert_eq!(get_u64(call, "rung"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int unrelated()") && !patch.contains("pick"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn wp463_withdrawal_then_refuted_unedited_binding_keeps_the_judged_remainder() {
+    let root = test_root("wp463-refuted-after-withdrawal");
+    // Withdrawing m.cpp's private opening restores the long overload but
+    // initially leaves the int overload in the shared header moved.
+    // Both overloads return int. The friend declaration keeps its type,
+    // but its written reference now binds to the wrong overload.
+    let source = r#"namespace legacy {inline int f(){return 1;}}
+#include "lib.h"
+namespace legacy { int pick(long); struct A { friend int ignored(decltype(pick(1))); }; }
+
+#include "shared.h"
+int bad(){return use();}
+"#;
+    let good = r#"namespace other {namespace legacy { inline int f(){return 2;} }
+#include "shared.h"
+}
+#include "lib.h"
+namespace legacy {int unrelated(){return 3;}}
+"#;
+    let summary = run_with_options(
+        &root,
+        "1",
+        source,
+        "",
+        &[
+            ("shared.h", "inline int use(){return legacy::f();}\n"),
+            ("lib.h", "namespace legacy { int pick(int); }\n"),
+            ("good.cpp", good),
+        ],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
+    let withdrawal = result.get("withdrawal").unwrap();
+    let [first, second] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert!(!rows(first, "rejected_readers").is_empty());
+    assert!(rows(second, "rejected_readers").is_empty(), "{second:?}");
+    let [a, b] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
+    let slot = rows(result, "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(source.find("pick(1)").unwrap() as u64))
+        .unwrap();
+    assert_eq!(rows(slot, "classes"), &[Value::Str("unedited".into())]);
+    let [failure] = rows(slot, "refutations") else { panic!("{slot:?}") };
+    assert_eq!(failure.get("verify_round"), Some(a));
+    assert_eq!(get_str(failure, "reason"), Some("binding"));
+    assert_eq!(get_u64(failure, "rung"), Some(0));
+    assert_eq!(get_str(slot, "comparison"), Some("confirmed"));
+    assert_eq!(second.get("verify_round"), Some(a));
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(b)
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme {int unrelated()") && !patch.contains("pick"),
+        "{patch}"
+    );
+}

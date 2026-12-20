@@ -261,7 +261,10 @@ impl std::fmt::Display for Refused {
 /// `spec/verify.md` §4 step 5: whether an observer whose comparison
 /// found `findings` (all of them, not a verdict's first `limit`) and
 /// accepted `relaxed` pairs in step 2r is `verified-by-outcome`, and if
-/// so the census of what was waived.
+/// so the census of what was waived. `attempts` are the keys whose
+/// failed attempt, on one side only and indeterminate, the comparison's
+/// attempt decision holds of (`Comparison::indeterminate_attempts`,
+/// ascending; WP-299): R4 waives such a key.
 ///
 /// # Errors
 ///
@@ -271,6 +274,7 @@ pub fn by_outcome(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
+    attempts: &[Digest],
 ) -> Result<ByOutcome, Refused> {
     if findings.is_empty() {
         return Err(Refused::NoFinding);
@@ -320,7 +324,7 @@ pub fn by_outcome(
         if p.is_none() && q.is_none() {
             return Err(Refused::Inconsistent { key: *key });
         }
-        key_rules(key, p, q, pre, post, relaxed)?;
+        key_rules(key, p, q, pre, post, relaxed, attempts)?;
         let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
         let mut causes: Vec<&str> = Vec::new();
         for k in p.iter().chain(q.iter()) {
@@ -352,7 +356,7 @@ pub fn by_outcome(
 
 /// R2, R3 and R4 on one key whose facts are `p` in the pre-image and `q`
 /// in the post-image (at least one present), in that order: the first
-/// that fails.
+/// that fails. `attempts` as [`by_outcome`] takes it.
 fn key_rules(
     key: &Digest,
     p: Option<&KeyFacts>,
@@ -360,6 +364,7 @@ fn key_rules(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
+    attempts: &[Digest],
 ) -> Result<(), Refused> {
     // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
     // a waivable spec-row miss, in each image that has the key
@@ -382,8 +387,12 @@ fn key_rules(
             return Err(Refused::Cause { key: *key, post: is_post, cause: c.clone() });
         }
     }
-    // R4: the same units, digest and flags, in both images.
-    if !same_units(key, pre.groups, post.groups) {
+    // R4: the same units, digest and flags, in both images; or (WP-299)
+    // a failed attempt in one image only that the comparison's attempt
+    // decision proves.
+    if !(same_units(key, pre.groups, post.groups)
+        || (attempts.binary_search(key).is_ok() && lost_attempt(key, pre.groups, post.groups)))
+    {
         return Err(Refused::Units { key: *key });
     }
     Ok(())
@@ -458,6 +467,7 @@ pub fn not_waived(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
+    attempts: &[Digest],
 ) -> Vec<NotWaived> {
     let mut out: BTreeMap<(&'static str, String, String), u64> = BTreeMap::new();
     let mut add = |rule: &'static str, cause: &str, kind: &str, n: u64| {
@@ -501,7 +511,7 @@ pub fn not_waived(
             add("inputs", DUPLICATE_KEY, kind, 1);
         } else if p.is_none() && q.is_none() {
             add("inputs", NO_WALK, kind, 1);
-        } else if let Err(r) = key_rules(&key, p, q, pre, post, relaxed) {
+        } else if let Err(r) = key_rules(&key, p, q, pre, post, relaxed, attempts) {
             let first = |k: &KeyFacts| k.causes.first().cloned().unwrap_or_default();
             let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
             if let Refused::Cause { .. } = r {
@@ -562,24 +572,38 @@ fn waivable_set(k: &KeyFacts) -> Option<&'static [&'static str]> {
         .then_some(&WAIVABLE_OPERANDS)
 }
 
+/// The units of `key` over `groups`, as a sorted multiset of
+/// `(digest, flags)`; `None` when a group has no unit list.
+fn key_units(key: &Digest, groups: &[&Group]) -> Option<Vec<(Digest, u64)>> {
+    let mut out = Vec::new();
+    for g in groups {
+        let list: &[Unit] = g.units.as_deref()?;
+        let start = list.partition_point(|u| u.key < *key);
+        out.extend(list[start..].iter().take_while(|u| u.key == *key).map(|u| (u.digest, u.flags)));
+    }
+    out.sort_unstable();
+    Some(out)
+}
+
 /// R4: the units of `key` in `pre` and in `post`, as multisets of
 /// `(digest, flags)`, are equal and not empty. Groups outside `G` hold
 /// the same units in both images (§4.1), so the groups of `G` decide.
 fn same_units(key: &Digest, pre: &[&Group], post: &[&Group]) -> bool {
-    let units = |groups: &[&Group]| -> Option<Vec<(Digest, u64)>> {
-        let mut out = Vec::new();
-        for g in groups {
-            let list: &[Unit] = g.units.as_deref()?;
-            let start = list.partition_point(|u| u.key < *key);
-            out.extend(
-                list[start..].iter().take_while(|u| u.key == *key).map(|u| (u.digest, u.flags)),
-            );
-        }
-        out.sort_unstable();
-        Some(out)
-    };
-    match (units(pre), units(post)) {
+    match (key_units(key, pre), key_units(key, post)) {
         (Some(p), Some(q)) => !p.is_empty() && p == q,
+        _ => false,
+    }
+}
+
+/// R4 (WP-299): `key` has units in exactly one image, and each is a failed
+/// substitution attempt (Kiln's outcome, flag bit 3 the walk writes). A key
+/// in both images, or with a unit that is no attempt, is not one.
+fn lost_attempt(key: &Digest, pre: &[&Group], post: &[&Group]) -> bool {
+    let attempt = |units: &[(Digest, u64)]| {
+        !units.is_empty() && units.iter().all(|&(_, f)| f & Unit::SUBSTITUTION_ATTEMPT != 0)
+    };
+    match (key_units(key, pre), key_units(key, post)) {
+        (Some(p), Some(q)) => (p.is_empty() && attempt(&q)) || (q.is_empty() && attempt(&p)),
         _ => false,
     }
 }

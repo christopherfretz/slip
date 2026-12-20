@@ -11,6 +11,7 @@ pub mod claims;
 mod judge;
 mod landings;
 pub mod propose;
+pub mod recheck;
 pub mod rejected;
 pub(super) mod retained;
 pub mod rows;

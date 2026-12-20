@@ -959,7 +959,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut result = projection.run(
                 &basis,
                 id,
-                &offers,
+                &mut offers,
+                &rule,
                 &fold_out.mover_units,
                 fold_out.physical.as_ref().expect("ladder fold records physical ties"),
                 |extra| {

@@ -1,0 +1,4 @@
+states indeterminate_only mismatch verified_by_outcome
+finding derived_indeterminate bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0 &&>::type outer::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<lib::message, std::__cxx11::basic_string<char>>
+tier 1
+not_waived none
