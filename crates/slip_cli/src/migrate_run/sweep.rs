@@ -67,18 +67,20 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
-            let subjects: Vec<_> = s
-                .found
-                .iter()
-                .filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k)))
-                .collect();
-            self.proposals.observe(
-                site(&s.path, s.lo.into(), s.hi.into()),
-                &subjects,
-                Reason::None,
-            );
+            self.observe_name(s);
         }
         Ok(())
+    }
+
+    fn observe_name(&mut self, s: &SiteProposal) {
+        // Kiln's exact retained binding takes precedence over a broader
+        // lookup set. Other overloads are not subjects of this keep.
+        let subjects = if let Some(key) = s.retained_spelling {
+            self.survey.unit(key).into_iter().collect::<Vec<_>>()
+        } else {
+            s.found.iter().filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k))).collect()
+        };
+        self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
@@ -661,6 +663,32 @@ mod tests {
         assert_eq!(projection.ladders.sites[&other].number(), 1);
         assert_eq!(projection.ladders.sites[&independent].number(), 0);
         assert!(projection.pins.is_empty());
+    }
+
+    #[test]
+    fn wp465_refuted_retained_binding_does_not_pin_other_overloads() {
+        use slip_refactor::relocate::requalify::Side;
+        let selected = Digest([1; 32]);
+        let other = Digest([2; 32]);
+        let movers = BTreeSet::from([selected, other]);
+        let at = site(b"/x.h", 1, 2);
+        let mut pass = Sweep::default();
+        pass.observe_name(&SiteProposal {
+            path: b"/x.h".to_vec(),
+            lo: 1,
+            hi: 2,
+            proposal: "keep".into(),
+            retained_spelling: Some(selected),
+            found: vec![(Some(selected), Side::M), (Some(other), Side::M)],
+            found_breaks_h: false,
+            found_refused: false,
+            demanded: vec![Side::M],
+            head: None,
+        });
+        let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
+        assert_eq!(projection.ladders.sites[&at].number(), 0);
+        assert!(projection.step(&BTreeMap::from([(at, "diagnostic")]), 1, false, &movers));
+        assert_eq!(projection.pins, BTreeSet::from([selected]));
     }
 
     #[test]
