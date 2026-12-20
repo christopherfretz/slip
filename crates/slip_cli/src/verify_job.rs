@@ -358,7 +358,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
-    if unmappable && comparison.findings.is_empty() {
+    // Keep a concrete mismatch for diagnosis. With no finding or only
+    // derived indeterminacy, the ordinary tier could otherwise accept
+    // an invalid declaration through an unrelated waiver.
+    if unmappable && comparison.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate)
+    {
         return unverifiable_now(post, shard, "unmappable_place");
     }
     comparison.notes = notes;

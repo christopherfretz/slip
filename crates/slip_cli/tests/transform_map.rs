@@ -2199,3 +2199,34 @@ fn wp470_supplied_changed_keys_cannot_widen_an_edit_set() {
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
     assert!(check.has_line("finding changed lib::k"), "{}", check.stdout);
 }
+
+#[test]
+fn wp470_unmappable_place_with_an_unrelated_waiver() {
+    let t = site_tree(
+        "wp470-mixed",
+        "c++17",
+        "int k() { return foo(1,1); }\n",
+        r"template<class T> constexpr bool empty_v() { return __is_empty(T); }
+template<class T> struct empty { static constexpr bool value = empty_v<T>(); };
+template<class T, bool = empty<T>::value> struct head { T field; };
+int ua() { head<int> x{1}; return lib::k() + x.field; }
+",
+    );
+    let pre = t.read("src/lib.h");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"lib::foo","lib::foo"}"#],
+        "16",
+        &dir,
+    );
+    // The swap leaves the same calls and arguments. The default
+    // argument of head<int> independently qualifies for a waiver.
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+    assert!(s.check.stdout.contains("finding derived_indeterminate"), "{}", s.check.stdout);
+    t.write("src/lib.h", &pre);
+    let check = check_with_places(&t, &s, |p| p.lo += 1);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
+}

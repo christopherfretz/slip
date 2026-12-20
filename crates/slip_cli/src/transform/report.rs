@@ -514,6 +514,18 @@ fn json_bytes(v: Option<&Value>) -> Vec<u8> {
 /// post-image's, when the finding has one.
 fn findings(report: &Report, rel: Option<&[u8]>, file: Option<&Path>, out: &mut dyn Write) {
     let json = report.to_json();
+    // An invalid place can leave no concrete mismatch to carry the
+    // reason, including when the only findings would be waived.
+    let invalid = json
+        .get("not_verified")
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|n| n.get("message").and_then(Value::as_str) == Some("unmappable_place"))
+        .count();
+    if invalid > 0 {
+        let _ = writeln!(out, "declared site refused unmappable_place: {invalid} observer(s)");
+    }
     let groups =
         json.get("findings").and_then(|f| f.get("groups")).and_then(Value::as_array).unwrap_or(&[]);
     for g in groups.iter().take(FINDING_GROUPS_MAX) {

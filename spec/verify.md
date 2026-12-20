@@ -2963,8 +2963,11 @@ change, an overlay or its edit set in the store, there is no site and
 the rule accepts nothing. A site-scoped declaration whose places
 cannot be mapped has reason `unmappable_place`. A missing or invalid
 place disables the set of holes, including for other entries of the
-same key. An observer with no difference to report in that case is
-unverifiable. A malformed empty range is rejected by the EDTS reader.
+same key. An observer with no findings or only `derived_indeterminate`
+findings in that case is unverifiable. An unrelated outcome waiver
+cannot validate an unmappable place. The transform report names the
+reason even when it has no concrete mismatch to list. The EDTS reader
+rejects an empty range.
 
 **The rule for specialisations.** A determinate `derived_changed` finding on key D is
 accepted by Rule S when all five hold:
