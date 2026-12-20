@@ -607,6 +607,12 @@ impl Offers {
             parse.written = true;
             parse.pp_record = true;
             parse.odr_uses = true;
+            let entries = basis
+                .pass
+                .and_then(|p| p.bank)
+                .map(super::passes::Bank::entries)
+                .unwrap_or_default();
+            parse.overlay = &entries;
             let (shard, answer) =
                 slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
                     recheck::recheck_definitions(unit, rule, live, sites)
@@ -962,6 +968,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         shard.validate().unwrap();
         shard

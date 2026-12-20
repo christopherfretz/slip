@@ -490,6 +490,9 @@ pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
     pub placement_assumptions: bool,
+    /// `--assert-flatten-i4`: assert Invariant I4 (`spec/edits.md` §8, M4) on
+    /// the run's accepted edit set against its built overlay.
+    pub assert_flatten_i4: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -504,6 +507,7 @@ pub struct MigrateRunArgs {
     pub max_pins: Option<u64>,
     pub residue_budget: u64,
     /// Total post-image judge pass limit. Zero uses C-plan only.
+    pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub patch: Option<PathBuf>,
@@ -547,6 +551,7 @@ pub struct WorkerArgs {
     pub verify_diagnostics_dir: Option<PathBuf>,
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
+    pub migrate_pre: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -638,6 +643,7 @@ const FLAGS: &[&str] = &[
     "--closed-world",
     "--placement-assumptions",
     "--site-ladders",
+    "--assert-flatten-i4",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1508,11 +1514,28 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
+    // The bare opt-in selects two passes. Preserve the existing argument
+    // checks for duplicates, zero, malformed counts and non-ladder runs.
+    let mut expanded = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        expanded.push(arg.clone());
+        if arg == "--passes"
+            && args.get(i + 1).is_none_or(|v| v == "-j" || v.as_encoded_bytes().starts_with(b"--"))
+        {
+            expanded.push("2".into());
+        }
+    }
+    expanded
+}
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let args = &with_pass_default(args);
     let own = [
         "--plan",
         "--closed-world",
         "--placement-assumptions",
+        "--assert-flatten-i4",
         "--db",
         "--from",
         "--to",
@@ -1525,6 +1548,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-rounds",
         "--max-pins",
         "--residue-budget",
+        "--passes",
         "--judge-rounds",
         "--site-ladders",
         "--patch",
@@ -1566,6 +1590,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let site_ladders = values.flag("--site-ladders");
+    let passes = values.number("--passes", 1)?;
+    if passes.is_some() && !site_ladders {
+        return usage("`--passes` requires `--site-ladders`");
+    }
     let judge_rounds = values
         .number("--judge-rounds", u64::from(site_ladders))?
         .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
@@ -1579,6 +1607,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         source,
         closed_world,
         placement_assumptions: values.flag("--placement-assumptions"),
+        assert_flatten_i4: values.flag("--assert-flatten-i4"),
         from,
         to,
         owned,
@@ -1590,6 +1619,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_rounds,
         max_pins,
         residue_budget,
+        passes: passes.unwrap_or(1),
         judge_rounds,
         site_ladders,
         patch,
@@ -1681,6 +1711,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
+            "--migrate-pre",
             "--closed-world",
         ],
         &[
@@ -1689,6 +1720,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
+            "--migrate-pre",
             "--migrate-physical",
         ],
         &[],
@@ -1754,6 +1786,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judge_sites,
         migrate_physical,
         migrate_census,
+        migrate_pre: values.flag("--migrate-pre"),
         verify_ladders: values.flag("--verify-ladders"),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

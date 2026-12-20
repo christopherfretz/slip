@@ -269,6 +269,22 @@ pub fn guarded_directive_pair_origins(
     })
 }
 
+/// Same as [`guarded_directive_pair_origins`], reading a settled insertion's
+/// preserved metadata from flat edit provenance (`spec/edits.md` §8, M4; WP-464).
+pub fn guarded_directive_pair_flat_origins(
+    prov: &slip_model::editset::EditProvenance,
+) -> impl Iterator<Item = u64> + '_ {
+    prov.notes.iter().filter_map(|note| {
+        let raw = note.strip_prefix(requalify::claims::GUARDED_PAIR_NOTE.as_bytes())?;
+        let offset: u64 = std::str::from_utf8(raw).ok()?.parse().ok()?;
+        prov.origins
+            .iter()
+            .filter_map(|o| o.insertion)
+            .any(|ins| offset < ins.token.lo && ins.token.hi == ins.at)
+            .then_some(offset)
+    })
+}
+
 /// WP-361: the directive contests of a reduced [`EditSet`] ([`DirectiveContests`]).
 pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
     let mut out = DirectiveContests::default();
@@ -938,7 +954,7 @@ pub fn t2_contested(edit_set: &EditSet, t2_sites: &BTreeSet<(Vec<u8>, u64, u64)>
 /// and wraps from `edit_set`.
 pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
     let mut out = RoundRefusalCounts {
-        wraps: edit_set.insertions.edits.len() as u64,
+        wraps: edit_set.insertion_count() as u64,
         ..RoundRefusalCounts::default()
     };
     for r in &edit_set.refusals {
@@ -999,6 +1015,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: vec![],
             residue: Vec::new(),
+            flat: None,
         }
     }
 

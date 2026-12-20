@@ -45,8 +45,8 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--keep]";
+               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -104,9 +104,12 @@ pub struct Options {
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
+    /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
+    pub assert_flatten_i4: bool,
     pub max_rounds: u64,
     pub residue_budget: u64,
     pub site_ladders: bool,
+    pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -487,6 +490,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
 }
 
 /// Parses arguments after `corpus migrate`.
+#[allow(clippy::too_many_lines)]
 pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let (corpus, rest) = match args {
         [c, rest @ ..] if !c.starts_with('-') => (c.clone(), rest),
@@ -502,14 +506,17 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
+    let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
     let mut keep = false;
+    let mut assert_flatten_i4 = false;
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
+        let bare_passes = it.as_slice().first().is_none_or(|v| v == "-j" || v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("`{arg}` needs a value"));
         let twice = || format!("`{arg}` is given twice");
         match arg.as_str() {
@@ -524,6 +531,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
+            "--passes" if passes.is_none() => {
+                passes = Some(if bare_passes { 2 } else { parse_limit(arg, &value()?, 1)? });
+            }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
             }
@@ -550,14 +560,28 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
             "--keep" if !keep => keep = true,
-            "--site-ladders" | "--judge-rounds" | "--from" | "--to" | "--max-rounds"
-            | "--residue-budget" | "-j" | "--slip" | "--verify-timeout" | "--keep" => {
+            "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
+            "--site-ladders"
+            | "--passes"
+            | "--judge-rounds"
+            | "--from"
+            | "--to"
+            | "--max-rounds"
+            | "--residue-budget"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--keep"
+            | "--assert-flatten-i4" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
 
+    if passes.is_some() && !site_ladders {
+        return Err("--passes requires --site-ladders".into());
+    }
     check_judge_limit(site_ladders, judge_rounds)?;
     let (from, to) = namespaces(from, to)?;
     if corpus == "llvm" && only.is_empty() {
@@ -576,6 +600,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
             site_ladders,
+            passes,
             judge_rounds,
             jobs,
             slip,
@@ -585,6 +610,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             policy: None,
             database: Database::Corpus,
             closed_world: false,
+            assert_flatten_i4,
             plan_only: false,
         },
     ))
@@ -995,6 +1021,9 @@ fn judge_fields(opts: &Options, used: Option<u64>) -> Vec<(&'static str, Value)>
         ("site_ladders", Value::Bool(opts.site_ladders)),
         ("judge_rounds", used.map_or(Value::Null, u64_val)),
     ];
+    if let Some(limit) = opts.passes.filter(|n| *n > 1) {
+        fields.push(("passes_limit", u64_val(limit)));
+    }
     if let Some(limit) = opts.judge_rounds {
         fields.push(("judge_rounds_limit", u64_val(limit)));
     }
@@ -1015,7 +1044,7 @@ fn judge_usage(opts: &Options, summary: &Value) -> Result<Option<u64>, String> {
     } else {
         return Ok(None);
     };
-    if used > opts.judge_rounds.unwrap_or(3) {
+    if used > opts.judge_rounds.unwrap_or(3).saturating_mul(opts.passes.unwrap_or(1)) {
         return Err("migration exceeded its judge round budget".into());
     }
     Ok(Some(used))
@@ -1126,6 +1155,9 @@ fn execute_run(
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
+    if opts.assert_flatten_i4 {
+        m_args.push("--assert-flatten-i4".into());
+    }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
     }
@@ -1149,6 +1181,9 @@ fn execute_run(
     }
     if opts.site_ladders {
         m_args.push("--site-ladders".into());
+    }
+    if let Some(n) = opts.passes {
+        m_args.extend(["--passes".into(), n.to_string().into()]);
     }
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);

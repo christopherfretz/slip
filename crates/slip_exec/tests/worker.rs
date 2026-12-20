@@ -76,6 +76,7 @@ fn job(store: &Path, behaviour: &str) -> Job {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn s5_2_messages_hand_written_bytes() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     assert_eq!(job.observer.id.to_string(), SMALL_OBSERVER_ID);
     let cases: Vec<(Vec<u8>, Vec<u8>)> = vec![
@@ -112,7 +114,7 @@ fn s5_2_messages_hand_written_bytes() {
                 "02 2f 6d  02",           // main "/m", size 2
                 &rep("22", 32),           // content
                 "03  01 00 00",           // cost 3, origins [(0, 0)]
-                "00 00 00",               // transform, post, files: absent
+                "00 00 00 00",            // transform, post, files, base_image: absent
             ]),
         ),
         (ToWorker::Exit.encode(), hex(&["02"])),
@@ -147,6 +149,7 @@ fn s5_2_messages_round_trip() {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         })),
         ToWorker::Exit,
     ];
@@ -164,10 +167,10 @@ fn s5_2_messages_round_trip() {
     }
 }
 
-/// §5.2 "Protocol 3": the last three fields of `Job`, by hand-written bytes.
+/// §5.2 "Protocol 4": the last four fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 3);
+    assert_eq!(PROTOCOL, 4);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -177,6 +180,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     let head = |phase_round: &str| {
         hex(&[
@@ -192,7 +196,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
     let cases: Vec<(Job, Vec<u8>)> = vec![
         (
             Job { phase: Phase::Map, round: 0, transform: Some(d(0x31)), ..base.clone() },
-            [head("01 00"), hex(&["01", &rep("31", 32), "00 00"])].concat(),
+            [head("01 00"), hex(&["01", &rep("31", 32), "00 00 00"])].concat(),
         ),
         (
             Job {
@@ -211,7 +215,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
                 hex(&[
                     "00 01  00",
                     &rep("32", 32),
-                    "00 02  02 2f 61 02 2f 62  02 2f 63 02 2f 64  00",
+                    "00 02  02 2f 61 02 2f 62  02 2f 63 02 2f 64  00 00",
                 ]),
             ]
             .concat(),
@@ -221,12 +225,16 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
                 post: Some(Post { pre: 3, declared: d(0x32), image: PostImage::Overlay(d(0x33)) }),
                 ..base.clone()
             },
-            [head("02 01"), hex(&["00 01  03", &rep("32", 32), "01", &rep("33", 32), "00"])]
+            [head("02 01"), hex(&["00 01  03", &rep("32", 32), "01", &rep("33", 32), "00 00"])]
                 .concat(),
         ),
         (
             Job { phase: Phase::Map, round: 0, files: Some(d(0x34)), ..base.clone() },
-            [head("01 00"), hex(&["00 00 01", &rep("34", 32)])].concat(),
+            [head("01 00"), hex(&["00 00 01", &rep("34", 32), "00"])].concat(),
+        ),
+        (
+            Job { phase: Phase::Map, round: 2, base_image: Some(d(0x35)), ..base.clone() },
+            [head("01 02"), hex(&["00 00 00 01", &rep("35", 32)])].concat(),
         ),
     ];
     for (job, want) in cases {
@@ -269,6 +277,7 @@ fn s5_2_protocol_2_fields_round_trip() {
                         transform,
                         post: post.clone(),
                         files,
+                        base_image: None,
                     };
                     let msg = ToWorker::Job(Box::new(job));
                     let bytes = msg.encode();
@@ -300,10 +309,11 @@ fn s5_5_post_image_rejected() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     let none = ToWorker::Job(Box::new(base.clone())).encode();
-    // Offset of the opt tag of `post`: penultimate byte (`files` follows).
-    let post_at = none.len() - 2;
+    // Offset of the opt tag of `post`: `files` and `base_image` follow.
+    let post_at = none.len() - 3;
     let with = |maps: Vec<(&[u8], &[u8])>| {
         let maps = maps.into_iter().map(|(a, b)| (a.to_vec(), b.to_vec())).collect();
         let post = Post { pre: 0, declared: d(1), image: PostImage::Tree(maps) };
@@ -327,8 +337,8 @@ fn s5_5_post_image_rejected() {
     bytes[tag_at] = 2;
     let e = ToWorker::decode(&bytes).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, tag_at));
-    // An opt tag of 2, in `transform`, `post`, and `files`.
-    for at in [post_at - 1, post_at, post_at + 1] {
+    // An opt tag of 2, in `transform`, `post`, `files`, and `base_image`.
+    for at in [post_at - 1, post_at, post_at + 1, post_at + 2] {
         let mut bytes = none.clone();
         bytes[at] = 2;
         let e = ToWorker::decode(&bytes).unwrap_err();
@@ -353,18 +363,19 @@ fn s5_5_protocol_2_encodings_rejected() {
         transform: None,
         post: Some(post),
         files: None,
+        base_image: None,
     };
     let bytes = ToWorker::Job(Box::new(job)).encode();
-    // The job ends with: image tag 00, count 00, files opt 00.
-    let (tag_at, count_at) = (bytes.len() - 3, bytes.len() - 2);
-    assert_eq!(&bytes[tag_at..], &[0, 0, 0]);
+    // The job ends with: image tag 00, count 00, files opt 00, base_image opt 00.
+    let (tag_at, count_at) = (bytes.len() - 4, bytes.len() - 3);
+    assert_eq!(&bytes[tag_at..], &[0, 0, 0, 0]);
     let mut extra = bytes.clone();
     extra.push(0);
     let e = ToWorker::decode(&extra).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, bytes.len()));
     // Tag 0 written as 80 00.
     let mut long = bytes[..tag_at].to_vec();
-    long.extend_from_slice(&[0x80, 0x00, 0x00, 0x00]);
+    long.extend_from_slice(&[0x80, 0x00, 0x00, 0x00, 0x00]);
     let e = ToWorker::decode(&long).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, tag_at + 1));
     // A count of 5 root maps and nothing after it (only the 1-byte files opt).
@@ -511,6 +522,7 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

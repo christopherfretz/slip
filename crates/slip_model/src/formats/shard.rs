@@ -56,6 +56,9 @@ const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
+/// Section 51 (critical): content id of the base image (`IMAG`) observed by a
+/// pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464).
+const BASE_IMAGE: u64 = 51;
 /// Content id of the observer's pending ownership evidence (WP-477).
 const PENDING_SITES: u64 = 52;
 
@@ -105,6 +108,7 @@ enum Loc {
     Causes(causes::Loc),
     Blame(blame::Loc),
     OneSidedDerived(one_sided_derived::Loc),
+    BaseImage,
 }
 
 impl Loc {
@@ -146,6 +150,7 @@ impl Loc {
             Loc::Causes(l) => l.path(),
             Loc::Blame(l) => l.path(),
             Loc::OneSidedDerived(l) => l.path(),
+            Loc::BaseImage => "sections.base_image".to_owned(),
         }
     }
 }
@@ -363,6 +368,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::CmdlineSkipped(l), what));
     }
+    // `base_image`, id 51 (critical; WP-464, spec/edits.md §8 M4).
+    if s.base_image.is_some() && phase != crate::Phase::Map {
+        return Some((Loc::BaseImage, "base_image is present for a verify shard"));
+    }
     if s.pending_sites.is_some() && status != Status::Ok {
         return Some((
             Loc::PendingSites,
@@ -484,6 +493,12 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             ),
         ),
         (
+            BASE_IMAGE,
+            section(s.base_image.as_ref(), |e, d| {
+                e.digest(d);
+            }),
+        ),
+        (
             PENDING_SITES,
             section(s.pending_sites.as_ref(), |e, d| {
                 e.digest(d);
@@ -550,6 +565,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             RULE_USE,
             BY_OUTCOME,
             INCOMPLETE,
+            BASE_IMAGE,
             PENDING_SITES,
             READ_ONLY_CUTS,
             MADE_BY,
@@ -593,6 +609,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         rule_use,
         by_outcome_sec,
         incomplete_sec,
+        base_image_sec,
         pending_sites_sec,
         read_only_cuts,
         made_by,
@@ -900,6 +917,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (base_image, base_image_at) = match base_image_sec {
+        None => (None, 0),
+        Some(mut d) => {
+            let at = d.offset();
+            let id = d.digest()?;
+            d.finish()?;
+            (Some(id), at)
+        }
+    };
     let (one_sided_derived, one_sided_derived_at) = match one_sided_derived_sec {
         None => (None, None),
         Some(mut d) => {
@@ -946,6 +972,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         causes,
         blame,
         one_sided_derived,
+        base_image,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -1069,6 +1096,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a one_sided_derived violation without one_sided_derived"),
                 |o| o.of(l),
             ),
+            Loc::BaseImage => base_image_at,
         };
         return Err(malformed(at, what));
     }
@@ -1078,7 +1106,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 36] = [
+const SECTION_NAMES: [SectionName; 37] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1109,6 +1137,7 @@ const SECTION_NAMES: [SectionName; 36] = [
     SectionName { id: RULE_USE, name: "rule_use", required: false },
     SectionName { id: BY_OUTCOME, name: "by_outcome", required: false },
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
+    SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
@@ -1230,6 +1259,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = s.spellings.as_ref().filter(|x| !x.incomplete.is_empty()) {
         sections.push(("incomplete", spellings::render_incomplete(x)));
     }
+    if let Some(id) = &s.base_image {
+        sections.push(("base_image", json_digest(id)));
+    }
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
     }
@@ -1289,6 +1321,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rule_use,
         by_outcome_sec,
         incomplete_sec,
+        base_image_sec,
         pending_sites_sec,
         read_only_cuts,
         made_by,
@@ -1402,6 +1435,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
     let blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
+    let base_image =
+        base_image_sec.map(|v| read_digest(v, &sections.key("base_image"))).transpose()?;
     let one_sided_derived = one_sided_derived_sec
         .map(|v| one_sided_derived::read(v, &sections.key("one_sided_derived")))
         .transpose()?;
@@ -1443,6 +1478,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         causes,
         blame,
         one_sided_derived,
+        base_image,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
