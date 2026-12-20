@@ -2,4 +2,8 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>::<operands>
+changed n::FM
+added n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>
+removed n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>
+derived-added n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>::<operands>
+derived-removed n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>::<operands>

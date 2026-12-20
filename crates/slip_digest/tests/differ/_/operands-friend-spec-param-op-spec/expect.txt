@@ -1,4 +1,8 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>::<operands>
+changed n::FO
+added n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>
+removed n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>
+derived-added n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>::<operands>
+derived-removed n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>::<operands>

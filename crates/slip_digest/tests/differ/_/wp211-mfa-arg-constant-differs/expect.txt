@@ -1,1 +1,5 @@
-derived-changed N::S::<friend N::X>::<operands>
+changed N::S
+added N::S::<friend N::X>
+removed N::S::<friend N::X>
+derived-added N::S::<friend N::X>::<operands>
+derived-removed N::S::<friend N::X>::<operands>

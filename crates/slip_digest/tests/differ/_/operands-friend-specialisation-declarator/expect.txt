@@ -2,5 +2,9 @@
 # declarator's prototype `ParmVar`, so the entry is the friend's unit's (WP-241).
 exact derived
 removed lib::make(lib::X)
-derived-changed F2::<friend tf<Wr<int>>(Wr<int>)>::<operands>
+changed F2
+added F2::<friend tf<Wr<int>>(Wr<int>)>
+removed F2::<friend tf<Wr<int>>(Wr<int>)>
+derived-added F2::<friend tf<Wr<int>>(Wr<int>)>::<operands>
+derived-removed F2::<friend tf<Wr<int>>(Wr<int>)>::<operands>
 derived-added make<lib::X>(lib::X)
