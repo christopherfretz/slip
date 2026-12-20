@@ -540,6 +540,8 @@ fn m4_insert_copy_keeps_only_the_writers_of_surviving_runs() {
     }
 }
 
+#[path = "wide/empty.rs"]
+mod empty;
 #[path = "wide/labels.rs"]
 mod labels;
 #[path = "wide/laws.rs"]
@@ -673,6 +675,11 @@ fn exercise_wide(insertions: bool) {
     let mut copied = [0usize; 3];
     let mut nested = [0usize; 3];
     for trial in 0..trials {
+        // Exercise empty copy expansions on an independent stream. Keep
+        // the original three-file trial stream and admission counts fixed.
+        if insertions && trial.is_multiple_of(1024) {
+            empty::exercise(trial / 1024);
+        }
         let mut original = BTreeMap::new();
         for (i, path) in [b"/s/a.cc".as_slice(), b"/s/b.cc", b"/s/c.h"].iter().enumerate() {
             let bytes = if (trial + i) % 11 == 0 { Vec::new() } else { rand_source(&mut rng, 8) };
