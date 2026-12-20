@@ -452,7 +452,7 @@ fn m4_carried_overwrite_does_not_name_the_replaced_writer() {
             vec![nested, dest],
             inserts,
         );
-        let f2 = check_stage(&t0, Some(&f1), &es2, &t1).unwrap();
+        let f2 = check_stage(&t0, Some(&f1), &es2, &t1, &mut laws::Comparisons::default()).unwrap();
         assert_eq!(image(&f2, &t0)[b"/s/a.cc".as_slice()], b"aa QQ cc aa QQ cc\n");
         let i = f2
             .edits
@@ -530,7 +530,8 @@ fn m4_insert_copy_keeps_only_the_writers_of_surviving_runs() {
             vec![first.clone(), second.clone()],
             vec![insertion],
         );
-        let flat = check_stage(&t0, Some(&f1), &es2, &t1).unwrap();
+        let flat =
+            check_stage(&t0, Some(&f1), &es2, &t1, &mut laws::Comparisons::default()).unwrap();
         assert!(flat.file_index(b"/s/0.h").is_none());
         let dst = flat.file_index(b"/s/b.cc").unwrap();
         let edit = flat.edits.iter().find(|e| e.file == dst).unwrap();
@@ -559,6 +560,7 @@ fn check_stage(
     base: Option<&EditSet>,
     set: &EditSet,
     previous: &MemFiles,
+    counts: &mut laws::Comparisons,
 ) -> Result<EditSet, String> {
     let flat = match base {
         None => settle_to_flat(set, 1, t0),
@@ -617,7 +619,7 @@ fn check_stage(
     laws::normal(&flat, t0)?;
     labels::check(input, set, &flat, previous)?;
     laws::routes(input, set, &flat, t0)?;
-    laws::irrelevant(input, set, &flat, t0, previous)?;
+    laws::irrelevant(input, set, &flat, t0, previous, counts)?;
     set_records::check(base, set, &flat)?;
     laws::unit(&flat, t0)?;
     Ok(flat)
@@ -649,9 +651,10 @@ fn shrink_stage(
             }
             set_records::generate(&mut candidate, trial, previous);
             if candidate.validate().is_ok()
-                && check_stage(t0, base, &candidate, previous).is_err_and(|e| {
-                    e.split_whitespace().next() == failure.split_whitespace().next()
-                })
+                && check_stage(t0, base, &candidate, previous, &mut laws::Comparisons::default())
+                    .is_err_and(|e| {
+                        e.split_whitespace().next() == failure.split_whitespace().next()
+                    })
             {
                 smaller = Some(candidate);
                 break;
@@ -665,6 +668,7 @@ fn shrink_stage(
 fn exercise_wide(insertions: bool) {
     let trials: usize = std::env::var("SLIP_I4_TRIALS").map_or(4000, |s| s.parse().unwrap());
     let mut rng = Rng(0x5eed);
+    let mut counts = laws::Comparisons::default();
     let mut tested = [0usize; 3];
     let mut copied = [0usize; 3];
     let mut nested = [0usize; 3];
@@ -687,7 +691,7 @@ fn exercise_wide(insertions: bool) {
             }
             set_records::generate(&mut set, trial, &previous);
             set.validate().unwrap();
-            let flat = check_stage(&t0,base.as_ref(),&set,&previous).unwrap_or_else(|err|{
+            let flat = check_stage(&t0,base.as_ref(),&set,&previous,&mut counts).unwrap_or_else(|err|{
                 let small = shrink_stage(&t0,base.as_ref(),&previous,set.clone(),trial,&err);
                 panic!("I4 seed 0x5eed trial {trial} pass {} insertions {insertions}: {err}\nT0 {:?}\nbase {base:?}\nshrunk {small:?}",pass+1,t0.0);
             });
@@ -704,6 +708,10 @@ fn exercise_wide(insertions: bool) {
     }
     eprintln!(
         "I4 trials {trials}, insertions {insertions}, valid {tested:?}, copies {copied:?}, nested {nested:?}"
+    );
+    eprintln!(
+        "R3 insertions {insertions}, untouched compared {}, touched A {}, touched B {}",
+        counts.untouched, counts.touched_a, counts.touched_b
     );
     assert!(copied.iter().chain(&nested).all(|&n| n > 0));
 }

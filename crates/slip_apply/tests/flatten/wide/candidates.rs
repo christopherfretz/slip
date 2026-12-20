@@ -238,3 +238,59 @@ fn carried_insertion_inherits_the_writers_of_its_own_copy() {
     assert!(origins.iter().any(|o| o.pass == 2 && o.insertion.is_some()));
     assert!(origins.iter().any(|o| o.pass == 1 && flat.files[o.file as usize].path == b"/c"));
 }
+
+// Adding a write to the left deletion splits one normalized row. The
+// right deletion is still present, with only its own original writer.
+#[test]
+fn extra_insertion_splits_the_edd_deletion_without_losing_a_member() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"edd")]);
+    let first = make_set(1, vec![t0.file_ref(b"/a")], vec![make_edit(0, 2, 3, vec![])], vec![]);
+    let base = settle_to_flat(&first, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&base, &t0));
+    let mut next = make_set(2, vec![t1.file_ref(b"/a")], vec![make_edit(0, 0, 2, vec![])], vec![]);
+    let old = flatten(&base, &next, 2, &t0).unwrap();
+    assert_i4(&base, &next, &old, &t0).unwrap();
+    assert_eq!(old.edits.len(), 1);
+    assert_eq!((old.edits[0].lo, old.edits[0].hi), (0, 3));
+    let extra = make_insert(
+        0,
+        0,
+        Side::Before,
+        99,
+        TokenRange { lo: 0, hi: 2 },
+        vec![Piece::Literal(b"X".to_vec())],
+    );
+    let x = EditProvenance::from_insert_edit(2, 0, &extra, true).origins[0];
+    next.insertions.edits.push(extra);
+    let split = flatten(&base, &next, 2, &t0).unwrap();
+    assert_i4(&base, &next, &split, &t0).unwrap();
+    assert_eq!(split.edits.iter().map(|e| (e.lo, e.hi)).collect::<Vec<_>>(), [(0, 2), (2, 3)]);
+    labels::check(&base, &next, &split, &t1).unwrap();
+    let rows = &split.flat.as_ref().unwrap().provenance;
+    assert_eq!(rows[0].origins.len(), 2);
+    assert!(rows[0].origins.iter().all(|o| o.pass == 2));
+    assert_eq!(rows[1].origins, base.flat.as_ref().unwrap().provenance[0].origins);
+    let mut counts = laws::Comparisons::default();
+    laws::compare_extra(&old, split, x, &t0, &mut counts).unwrap();
+    assert_eq!((counts.untouched, counts.touched_a, counts.touched_b), (0, 1, 2));
+}
+
+// A second neighbour shares a boundary with the first. A separate row
+// beyond a one-byte gap must still match, field for field, both ways.
+#[test]
+fn affected_component_follows_consecutive_sites_and_stops_at_a_gap() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc d")]);
+    let change = |lo| make_edit(0, lo, lo + 1, vec![Piece::Literal(b"q".to_vec())]);
+    let mut pass =
+        make_set(1, vec![t0.file_ref(b"/a")], vec![change(0), change(1), change(4)], vec![]);
+    let before = settle_to_flat(&pass, 1, &t0).unwrap();
+    let extra = change(2);
+    let x = EditProvenance::from_edit(1, 0, &extra).origins[0];
+    pass.edits.insert(2, extra);
+    let after = settle_to_flat(&pass, 1, &t0).unwrap();
+    assert_eq!(image(&after, &t0), image(&pass, &t0));
+    labels::check(&empty_base(), &pass, &after, &t0).unwrap();
+    let mut counts = laws::Comparisons::default();
+    laws::compare_extra(&before, after, x, &t0, &mut counts).unwrap();
+    assert_eq!((counts.untouched, counts.touched_a, counts.touched_b), (2, 2, 3));
+}

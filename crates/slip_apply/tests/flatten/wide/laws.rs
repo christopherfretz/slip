@@ -137,19 +137,53 @@ pub(super) fn unit(flat: &EditSet, t0: &MemFiles) -> Result<(), String> {
     Ok(())
 }
 
-fn names(row: &EditProvenance, x: ProvenanceSite) -> bool {
-    row.origins.iter().any(|o| {
-        (o.pass, o.file, o.lo, o.hi, o.insertion.map(|i| (i.side, i.rank)))
-            == (x.pass, x.file, x.lo, x.hi, x.insertion.map(|i| (i.side, i.rank)))
-    })
+fn same_origin(a: ProvenanceSite, b: ProvenanceSite) -> bool {
+    let key = |o: ProvenanceSite| {
+        (o.pass, o.file, o.lo, o.hi, o.rung, o.insertion.map(|i| (i.side, i.rank, i.token)))
+    };
+    key(a) == key(b)
 }
 
-fn compare_extra(
+fn names(row: &EditProvenance, x: ProvenanceSite) -> bool {
+    row.origins.iter().any(|&o| same_origin(o, x))
+}
+
+#[derive(Default)]
+pub(super) struct Comparisons {
+    pub untouched: usize,
+    pub touched_a: usize,
+    pub touched_b: usize,
+}
+
+fn touches(e: &Edit, (file, lo, hi): (u64, u64, u64)) -> bool {
+    e.file == file && e.lo <= hi && lo <= e.hi
+}
+
+// Use closed endpoints for touching. Preserve isolated anchors when
+// computing the union, including insertions at the beginning or EOF.
+fn union<'a>(rows: impl Iterator<Item = &'a Edit>) -> Vec<(u64, u64, u64)> {
+    let mut ranges: Vec<_> = rows.map(|e| (e.file, e.lo, e.hi)).collect();
+    ranges.sort_unstable();
+    let mut out = Vec::new();
+    for (file, lo, hi) in ranges {
+        if let Some((p, _, end)) = out.last_mut()
+            && *p == file
+            && lo <= *end
+        {
+            *end = hi.max(*end);
+        } else {
+            out.push((file, lo, hi));
+        }
+    }
+    out
+}
+
+pub(super) fn compare_extra(
     old: &EditSet,
     plus: EditSet,
     x: ProvenanceSite,
     t0: &MemFiles,
-    fresh: bool,
+    counts: &mut Comparisons,
 ) -> Result<(), String> {
     let mut before = canonical(old.clone(), t0);
     let mut after = canonical(plus, t0);
@@ -157,37 +191,55 @@ fn compare_extra(
     let new_rows = after.flat.take().unwrap();
     let old_edits = std::mem::take(&mut before.edits);
     let new_edits = std::mem::take(&mut after.edits);
-
     if before != after {
-        return Err(format!("R3 set records changed (fresh={fresh})"));
-    }
-    if !new_rows.provenance.iter().chain(&new_rows.cancelled).any(|row| names(row, x)) {
-        return Err(format!("R3 extra origin missing {x:?}"));
+        return Err(format!("R3 set records changed for {x:?}"));
     }
     let older = || old_edits.iter().zip(&old_rows.provenance);
     let newer = || new_edits.iter().zip(&new_rows.provenance);
+    let footprints: Vec<_> = newer().filter(|(_, p)| names(p, x)).map(|(e, _)| e).collect();
+    if footprints.is_empty() && !new_rows.cancelled.iter().any(|r| names(r, x)) {
+        return Err(format!("R3 extra origin missing {x:?}"));
+    }
+    // The sorted union gives the connected components of touching
+    // footprints. Start from every destination naming the new site,
+    // then mark exactly its components in the common path table.
+    let components: Vec<_> = union(old_edits.iter().chain(&new_edits))
+        .into_iter()
+        .filter(|&range| footprints.iter().any(|e| touches(e, range)))
+        .collect();
+    let touched = |e: &Edit| components.iter().any(|&range| touches(e, range));
+    let mut touched_b = Vec::new();
+    let mut touched_a = Vec::new();
     for (e, row) in newer() {
-        if !names(row, x) && !older().any(|v| v == (e, row)) {
-            return Err(format!("R3 unrelated live row changed {e:?}, extra {x:?}"));
+        if touched(e) {
+            touched_b.push(e);
+        } else if older().any(|r| r == (e, row)) {
+            counts.untouched += 1;
+        } else {
+            return Err(format!("R3 changed untouched B row {e:?}, extra {x:?}"));
         }
     }
     for (e, row) in older() {
-        if !newer().any(|(n, p)| {
-            (e, row) == (n, p) || (n.file == e.file && n.lo <= e.lo && e.hi <= n.hi && names(p, x))
-        }) {
-            return Err(format!("R3 displaced row lacks covering origin {e:?}, extra {x:?}"));
+        if touched(e) {
+            touched_a.push(e);
+        } else if newer().any(|r| r == (e, row)) {
+            counts.untouched += 1;
+        } else {
+            return Err(format!("R3 changed untouched A row {e:?}, extra {x:?}"));
         }
     }
-    for row in &new_rows.cancelled {
-        if !names(row, x) && !old_rows.cancelled.contains(row) {
-            return Err("R3 unrelated cancelled row changed".into());
-        }
+    counts.touched_a += touched_a.len();
+    counts.touched_b += touched_b.len();
+    let a = union(touched_a.into_iter().chain(footprints));
+    let b = union(touched_b.into_iter());
+    if a != b {
+        return Err(format!("R3 footprint mismatch {a:?} vs {b:?}, extra {x:?}"));
     }
-    for row in &old_rows.cancelled {
-        if !new_rows.cancelled.iter().any(|new| {
-            new == row || (names(new, x) && row.origins.iter().all(|o| new.origins.contains(o)))
-        }) {
-            return Err("R3 cancelled row lost".into());
+    let after_origins: Vec<_> =
+        new_rows.provenance.iter().chain(&new_rows.cancelled).flat_map(|p| &p.origins).collect();
+    for origin in old_rows.provenance.iter().chain(&old_rows.cancelled).flat_map(|p| &p.origins) {
+        if !after_origins.iter().any(|o| same_origin(**o, *origin)) {
+            return Err(format!("R4 after R3 lost {origin:?} adding {x:?}"));
         }
     }
     Ok(())
@@ -199,6 +251,7 @@ pub(super) fn irrelevant(
     flat: &EditSet,
     t0: &MemFiles,
     previous: &MemFiles,
+    counts: &mut Comparisons,
 ) -> Result<(), String> {
     // Append to keep input file numbers stable. Compare output rows by path.
     let mut extra = t0.clone();
@@ -220,7 +273,11 @@ pub(super) fn irrelevant(
     let augmented =
         flatten(base, &plus, set.round, &extra).map_err(|e| format!("R3 fresh {e:?}"))?;
     x.file = path_number(&extra, path);
-    compare_extra(flat, augmented, x, &extra, true)?;
+    normal(&augmented, &extra)?;
+    let mut intermediate = previous.clone();
+    intermediate.0.insert(path.to_vec(), b"z".to_vec());
+    labels::check(base, &plus, &augmented, &intermediate)?;
+    compare_extra(flat, augmented, x, &extra, counts)?;
     if set.files.is_empty() {
         return Ok(());
     }
@@ -262,8 +319,10 @@ pub(super) fn irrelevant(
         let augmented =
             flatten(base, &plus, set.round, t0).map_err(|e| format!("R3 existing {e:?}"))?;
         assert_i4(base, &plus, &augmented, t0).map_err(|e| format!("I4 extra: {e:?}"))?;
+        normal(&augmented, t0)?;
+        labels::check(base, &plus, &augmented, previous)?;
         x.file = path_number(t0, &src.path);
-        compare_extra(flat, augmented, x, t0, false)?;
+        compare_extra(flat, augmented, x, t0, counts)?;
     }
     Ok(())
 }
