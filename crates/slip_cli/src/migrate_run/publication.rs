@@ -505,7 +505,7 @@ mod tests {
         let at = rejected(vec![(0, set.edits[0].lo + 1)]);
         let active = subjects(&set);
         let mut trials = Trials::from([(READER, active.clone())]);
-        let retry = |trials| {
+        let retry = |trials: &Trials| {
             repairs(
                 &set,
                 &image(&set),
