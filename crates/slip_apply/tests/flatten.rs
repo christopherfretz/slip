@@ -1231,3 +1231,5 @@ mod wide;
 
 #[path = "flatten/normal.rs"]
 mod normal;
+#[path = "flatten/set_records.rs"]
+mod set_records;
