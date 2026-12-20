@@ -180,6 +180,81 @@ pub fn apply_result(
     }
 }
 
+/// The first line of a candidate patch (`spec/edits.md` §8.6), and the
+/// words that end the line `candidate patch <file>: …`: whether the
+/// result `result_id` is accepted, and its state. A candidate of a result
+/// that is not accepted says so: it is the edit set for the build and the
+/// tests to judge, never an accepted patch.
+pub fn candidate_header(result_id: Digest, state: State) -> (String, String) {
+    let words = if accepted(state) {
+        format!("accepted (state {})", state.name())
+    } else {
+        format!("NOT accepted (state {}); the build and the tests judge it", state.name())
+    };
+    (format!("# slip candidate patch of result {result_id}: {words}\n"), words)
+}
+
+/// Whether a result in `state` is accepted (`spec/verify.md` §7.4): its
+/// edit set passed verify, strictly or by outcome, with or without residue.
+fn accepted(state: State) -> bool {
+    matches!(state, State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome)
+}
+
+/// `--candidate-patch <file>` of `rename` and `check` (`spec/edits.md`
+/// §8.6): the patch of result `result_id`'s overlay whatever its state,
+/// its first line [`candidate_header`]'s, refused only as `--patch`
+/// refuses a file (not owned, not spelled as on disk, stale, outside
+/// `relative_to`). Prints `candidate patch <file>: <words>` to `out`, or
+/// why none was written to `err`. Changes no state, publishes nothing and
+/// returns nothing: the command's status is the result's.
+pub fn write_candidate(
+    store: &Store,
+    result_id: Digest,
+    file: &Path,
+    relative_to: Option<&Path>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) {
+    let not_written = |err: &mut dyn Write, why: &str| {
+        let _ = writeln!(err, "slip: --candidate-patch {}: {why}; not written", file.display());
+    };
+    let written = (|| -> Result<Result<String, String>, CommandError> {
+        let (result, _) = load_result(store, result_id)?;
+        let Some(overlay_id) = result.overlay else {
+            return Ok(Err(format!("the result is {}: it has no overlay", result.state.name())));
+        };
+        let overlay = load_overlay(store, overlay_id, result.edits)?;
+        let ownership = ownership_of(store, result.transform)?;
+        let refused = match slip_apply::check_owned(&overlay, &ownership, &slip_apply::fs::DiskTree)
+        {
+            Ok(()) => None,
+            Err(WriteError::Refused(r)) => Some(r),
+            Err(e) => return Err(write_error(store, e)),
+        };
+        let (header, words) = candidate_header(result_id, result.state);
+        let refused = match refused {
+            Some(r) => Some(r),
+            None => write_patch_with(store, &overlay, file, relative_to, header.as_bytes())?,
+        };
+        Ok(match refused {
+            Some(r) => {
+                let (name, _) = refused_name(&r);
+                Err(format!("refused {name}: {}", lossy(&refused_detail(&r))))
+            }
+            None => Ok(words),
+        })
+    })();
+    match written {
+        Ok(Ok(words)) => {
+            let _ = out.write_all(b"candidate patch ");
+            let _ = out.write_all(&args::os_bytes(file.as_os_str()));
+            let _ = writeln!(out, ": {words}");
+        }
+        Ok(Err(why)) => not_written(err, &why),
+        Err(e) => not_written(err, &e.to_string()),
+    }
+}
+
 /// An error of `write` or `recover` other than a refusal, as an input
 /// error (status 3).
 fn write_error(store: &Store, e: WriteError) -> CommandError {
@@ -276,6 +351,17 @@ pub(crate) fn write_patch(
     file: &Path,
     relative_to: Option<&Path>,
 ) -> Result<Option<Refused>, CommandError> {
+    write_patch_with(store, overlay, file, relative_to, b"")
+}
+
+/// [`write_patch`] with `header` written first (§8.6: a candidate's line).
+fn write_patch_with(
+    store: &Store,
+    overlay: &Overlay,
+    file: &Path,
+    relative_to: Option<&Path>,
+    header: &[u8],
+) -> Result<Option<Refused>, CommandError> {
     use std::os::unix::ffi::OsStrExt;
     let dir = match relative_to {
         None => None,
@@ -314,6 +400,12 @@ pub(crate) fn write_patch(
         }
     };
     let mut sink = io::BufWriter::new(handle);
+    if let Err(e) = sink.write_all(header) {
+        drop(sink);
+        let _ = fs::remove_file(&tmp);
+        set_patch_tmp(None);
+        return Err(io_failure(&tmp, &e));
+    }
     let blobs =
         |id: Digest| -> io::Result<Vec<u8>> { slip_apply::Blobs::get(&StoreBlobs(store), id) };
     let made = slip_apply::patch(overlay, &DiskFiles, &blobs, dir_bytes.as_deref(), &mut sink);

@@ -74,7 +74,7 @@ write=
 store=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --patch) patch=$2; shift ;;
+    --patch|--candidate-patch) patch=$2; shift ;;
     --owned) owned=$2; shift ;;
     --store) store=$2; shift ;;
     --write) write=1 ;;
@@ -249,6 +249,13 @@ printf 'gen: CMakeFiles/gen.dir/rule\n' > "$B/CMakeFiles/Makefile2"
 printf 'gen: CMakeFiles/gen\n' > "$B/CMakeFiles/gen.dir/build.make"
 printf 'extra.h: gen\n' >> "$B/CMakeFiles/gen.dir/build.make"
 if [ -e "$D/back.bad_db" ]; then cp "$D/back.bad_db" "$B/compile_commands.json"; else echo "[]" > "$B/compile_commands.json"; fi
+R="$B/.cmake/api/v1/reply"
+if [ -e "$B/.cmake/api/v1/query/codemodel-v2" ]; then
+  mkdir -p "$R"
+  printf '{"reply":{"codemodel-v2":{"jsonFile":"codemodel.json"}}}' > "$R/index-1.json"
+  printf '{"configurations":[{"targets":[{"id":"t1","jsonFile":"t1.json"}]}]}' > "$R/codemodel.json"
+  printf '{"name":"FakeTests","type":"EXECUTABLE","artifacts":[{"path":"unittests/FakeTests"}]}' > "$R/t1.json"
+fi
 "#;
 
 const MAKE: &str = r#"#!/bin/sh
@@ -259,6 +266,17 @@ case "$1" in -f) step=file;; *) step=$1;; esac
 cat /proc/$$/environ > "$D/make-$step.env"
 if [ "$step" = file ]; then touch "$3"; fi
 [ -e "$D/make.fail" ] && { echo "a.cpp:2:5: error: failing"; exit 2; }
+if [ "$step" = FakeTests ]; then
+  mkdir -p unittests
+  {
+    echo '#!/bin/sh'
+    echo 'f=[]; s=0'
+    echo "[ -e $D/tests.fail ] && { f='[{\"failure\":\"x\"}]'; s=1; }"
+    echo 'printf "{\"testsuites\":[{\"name\":\"S\",\"testsuite\":[{\"name\":\"t\",\"status\":\"RUN\",\"result\":\"COMPLETED\",\"failures\":%s}]}]}" "$f" > "${1#--gtest_output=json:}"'
+    echo 'exit $s'
+  } > unittests/FakeTests
+  chmod +x unittests/FakeTests
+fi
 exit 0
 "#;
 
@@ -919,7 +937,7 @@ fn at(out: &str, prefix: &str) -> usize {
 }
 
 // §6.5: a rename that verifies, with every check, runs the checks in
-// order (each step's start and end printed), uses `--patch` and never
+// order (each step's start and end printed), uses `--candidate-patch` and never
 // `--write` on the corpus, `--write` only on the copy, removes the copy
 // and its build tree, and writes the result file.
 #[test]
@@ -978,7 +996,7 @@ fn s6_5_rename_verifies() {
     // The lines of `slip rename` are printed.
     assert!(out.contains("\nstate verified\n"), "{out}");
     // The calls: the pre-flight census (`--version`, `parse`), the corpus
-    // rename with --patch and never --write, `reduce`, `toolchain --json`
+    // rename with --candidate-patch and never --write, `reduce`, `toolchain --json`
     // (FU-2 judge identity check), `toolchain --json` again (the build's
     // identity check of both CMake drivers, fix round 1 WA-2), and the
     // inverse over the copy with --write.
@@ -992,7 +1010,9 @@ fn s6_5_rename_verifies() {
     assert!(calls[1].contains(&format!("--store {dir}/stores/census -j 2")), "{}", calls[1]);
     let first = calls[2];
     assert!(first.starts_with("rename --from lib::f --to h --db "), "{first}");
-    for word in ["--allow-unparsed", "--allow-residue", "--patch", "--relative-to", "-j 2"] {
+    for word in
+        ["--allow-unparsed", "--allow-residue", "--candidate-patch", "--relative-to", "-j 2"]
+    {
         assert!(first.contains(word), "{first}");
     }
     assert!(first.contains(&format!("--owned {}", w.src.display())), "{first}");
@@ -1007,7 +1027,7 @@ fn s6_5_rename_verifies() {
     assert!(back.contains(&format!("{dir}/rename-build/compile_commands.json")), "{back}");
     assert!(back.contains(&format!("--owned {dir}/rename-copy")), "{back}");
     assert!(back.contains("--write"), "{back}");
-    assert!(!back.contains("--patch"), "{back}");
+    assert!(!back.contains("patch"), "{back}");
     // cmake configured the copy; make ran the generate target and `all`.
     assert!(log.contains(&format!("-S {dir}/rename-copy -B {dir}/rename-build")), "{log}");
     assert!(log.contains("make gen\n") && log.contains("make all\n"), "{log}");
@@ -1031,6 +1051,106 @@ fn s6_5_rename_verifies() {
     assert_eq!(std::fs::read_to_string(blob).unwrap(), POST);
     assert!(w.f.path(RESULT_FILE).is_file());
     assert!(!rename::new_path(&w.f.path(RESULT_FILE)).exists());
+}
+
+// WP-288 (`spec/edits.md` §8.6, `spec/harness.md` §6.5 check 5): a run
+// that is not accepted fails `state`, and its candidate is built anyway:
+// the build passes, so the run counts one false refusal and no `wrong`,
+// in the lines and in the result file's `candidate`. `back` does not run.
+#[test]
+fn wp288_a_candidate_not_accepted_is_built_and_counted() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("rename-candidate");
+    w.records(&Run1::of(State::NotVerified));
+    let (r, out) = w.run(&["--build", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    let c = checks(&out);
+    assert!(c[1].starts_with("check state: FAIL (state not_verified"), "{out}");
+    assert_eq!(c[2], "check determinism: not run (an earlier check failed)");
+    assert!(c[4].starts_with("check build: ok"), "{out}");
+    assert_eq!(c[5], "check back: not run (an earlier check failed)");
+    assert!(c[4].ends_with("; no `--test`: tests not_run)"), "{out}");
+    assert!(
+        out.contains(
+            "candidate: NOT accepted (state not_verified); build passed, tests not_run: wrong 0, \
+             false refusals 0, accepted builds untested 0, refused builds untested 1"
+        ),
+        "{out}"
+    );
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("accepted"), Some(&Value::Bool(false)));
+    assert_eq!(candidate.get("build").and_then(Value::as_str), Some("passed"));
+    assert_eq!(candidate.get("tests").and_then(Value::as_str), Some("not_run"));
+    assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("refused_builds_untested"));
+    assert_eq!(candidate.get("false_refusals"), Some(&Value::Int(0)));
+    assert_eq!(candidate.get("refused_builds_untested"), Some(&Value::Int(1)));
+}
+
+/// The `candidate` member of the result file written beside the one there.
+fn new_candidate(w: &World) -> Value {
+    let doc =
+        json::parse(&std::fs::read(rename::new_path(&w.f.path(RESULT_FILE))).unwrap()).unwrap();
+    doc.get("candidate").unwrap().clone()
+}
+
+// §6.5 check 5 (WP-288): `--test` builds the test binary in the copy and
+// runs it. A candidate not accepted whose tests ran and passed is a false
+// refusal: only there.
+#[test]
+fn wp288_a_candidate_not_accepted_whose_tests_pass_is_a_false_refusal() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("rename-candidate-tested");
+    w.records(&Run1::of(State::NotVerified));
+    let (r, out) = w.run(&["--build", "--test", "FakeTests", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    let c = checks(&out);
+    assert!(c[4].starts_with("check build: ok"), "{out}");
+    assert!(c[4].contains("tests FakeTests passed: exit 0, 1 tests, 0 failed"), "{out}");
+    assert!(w.log().contains("make FakeTests"), "{}", w.log());
+    assert!(
+        out.contains(
+            "candidate: NOT accepted (state not_verified); build passed, tests passed: wrong 0, \
+             false refusals 1, accepted builds untested 0, refused builds untested 0"
+        ),
+        "{out}"
+    );
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("tests").and_then(Value::as_str), Some("passed"));
+    assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("false_refusal"));
+    assert_eq!(candidate.get("false_refusals"), Some(&Value::Int(1)));
+}
+
+// §6.5 check 5 (WP-288): an accepted candidate whose test fails is
+// `wrong`, and the build check fails.
+#[test]
+fn wp288_an_accepted_candidate_whose_test_fails_is_wrong() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("rename-candidate-wrong");
+    w.records(&Run1::of(State::Verified));
+    std::fs::write(w.f.path("fake/tests.fail"), "").unwrap();
+    let (r, out) = w.run(&["--build", "--test", "FakeTests", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    let c = checks(&out);
+    assert!(c[1].starts_with("check state: ok"), "{out}");
+    assert!(c[4].starts_with("check build: FAIL"), "{out}");
+    assert!(c[4].contains("tests FakeTests FAILED: exit 1, 1 tests, 1 failed"), "{out}");
+    assert!(
+        out.contains(
+            "candidate: accepted (state verified); build passed, tests failed: wrong 1, false \
+             refusals 0, accepted builds untested 0, refused builds untested 0"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("corpus rename: FAILED (build"), "{out}");
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("wrong"));
+    assert_eq!(candidate.get("wrong"), Some(&Value::Int(1)));
 }
 
 // §6.5, check 1: `--expect refused` holds for a refused result, whose
@@ -1066,9 +1186,22 @@ fn s6_5_expect_refused() {
         c[1],
         "check state: FAIL (state refused, expected verified, verified_with_residue or verified_by_outcome)"
     );
+    // WP-288: only `state` failed, so `build` is not stopped; a refused
+    // result has no candidate to build.
     for (line, name) in c[2..].iter().zip(["determinism", "accept", "build", "back"]) {
-        assert_eq!(*line, format!("check {name}: not run (an earlier check failed)"));
+        if name == "build" {
+            assert_eq!(
+                *line,
+                "check build: skipped (the result is refused: there is no post-image)"
+            );
+        } else {
+            assert_eq!(*line, format!("check {name}: not run (an earlier check failed)"));
+        }
     }
+    assert!(
+        out.contains("candidate: NOT accepted (state refused); not built: nothing counted"),
+        "{out}"
+    );
     assert!(out.ends_with("corpus rename: FAILED (state)\n"), "{out}");
     // A failing run does not write the result file, only `<file>.new`.
     assert!(!w.f.path(RESULT_FILE).exists());
@@ -1192,7 +1325,8 @@ fn s6_5_result_file() {
             "spellings",
             "residue",
             "not_plain_at_macro",
-            "measured"
+            "measured",
+            "candidate"
         ]
     );
     let s = |k: &str| doc.get(k).unwrap().as_str().unwrap().to_owned();

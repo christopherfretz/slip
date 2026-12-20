@@ -5,13 +5,15 @@
 //! Modeled on `corpus rename` (§6.5): the target's selection (the link
 //! closures of its tests, as `corpus target run` selects them) is planned,
 //! `slip map --transform` runs the transform once per observer, `slip
-//! reduce` joins the claims, `slip check` applies them to the overlay and
-//! verifies, and `slip apply --patch` writes the patch. With `--build` the
-//! patch of a set the check verified is applied to a copy of the corpus,
-//! the target's test binaries and closure targets are built with clang and
-//! run, and each test is compared with the baseline of `corpus target run`
-//! (its cache, or built here). A set in any other state is built only with
-//! `--build-unverified`, and every build line names the check's state.
+//! reduce` joins the claims, and `slip check` applies them to the overlay,
+//! verifies, and writes the candidate patch (`--candidate-patch`,
+//! `spec/edits.md` §8.6) whatever the result's state. With `--build` the
+//! candidate is applied to a copy of the corpus, the target's test binaries
+//! and closure targets are built with clang and run, and each test is
+//! compared with the baseline of `corpus target run` (its cache, or built
+//! here). Every build line names the check's state, and the run is counted
+//! ([`candidate`]): `wrong` when the result is accepted and the build or the
+//! tests fail, a false refusal when it is not and they pass.
 //!
 //! The transform's times are not counters (`docs/wp/WP-093.md` rule 2): the
 //! workers write them, one line per job, under `SLIP_TRANSFORM_TIMES`, and
@@ -28,8 +30,10 @@ use std::time::{Duration, Instant};
 
 use slip_model::editset::{Cause, EditSet};
 use slip_model::json::{self, Value};
+use slip_model::result::Category;
 
 use crate::corpus::build_env::Jobserver;
+use crate::corpus::candidate::{self, Judged, Ran};
 use crate::corpus::migrate::{self, Env, Failure};
 use crate::corpus::support_tests::{
     self, Lines, Reaper, Run, Side, TestOutcome, Tools, baseline_clean, compare, obj, secs, u64_val,
@@ -43,7 +47,7 @@ use crate::slip_run;
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus script <target> --transform <file.cpp> [--transform-arg <option>]...
-               [--build [--build-unverified]] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
+               [--build] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
                [--test-timeout <seconds>] [--fresh-baseline] [--work <dir>]";
 
 /// The environment variable the workers write their times under
@@ -61,10 +65,8 @@ pub struct Options {
     pub target: String,
     pub transform: PathBuf,
     pub transform_args: Vec<String>,
+    /// `--build`: build and test the candidate, whatever the state.
     pub build: bool,
-    /// `--build-unverified`: with `--build`, build a patch whose set the
-    /// check did not verify too.
-    pub build_unverified: bool,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub worker_jobs: Option<usize>,
@@ -93,7 +95,6 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--transform" if transform.is_none() => transform = Some(PathBuf::from(value()?)),
             "--transform-arg" => o.transform_args.push(value()?),
             "--build" if !o.build => o.build = true,
-            "--build-unverified" if !o.build_unverified => o.build_unverified = true,
             "--keep" if !o.keep => o.keep = true,
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "-j" if o.jobs.is_none() => o.jobs = Some(size(arg, &value()?)?),
@@ -105,8 +106,8 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--test-timeout" if o.test_timeout.is_none() => {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
-            "--transform" | "--build" | "--build-unverified" | "--keep" | "--fresh-baseline"
-            | "-j" | "--worker-jobs" | "--slip" | "--work" | "--test-timeout" => {
+            "--transform" | "--build" | "--keep" | "--fresh-baseline" | "-j" | "--worker-jobs"
+            | "--slip" | "--work" | "--test-timeout" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -117,15 +118,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     if o.target.is_empty() {
         return Err("missing target".to_owned());
     }
-    if o.build_unverified && !o.build {
-        return Err("--build-unverified needs --build".to_owned());
-    }
     o.transform = transform.ok_or("`--transform <file.cpp>` is required")?;
     Ok(o)
 }
 
-/// Entry point: 0 when the run verified (and, with `--build`, built), 1
-/// when it did not, 2 on an error.
+/// Entry point: 0 when the result is accepted (and, with `--build`, its
+/// candidate built and its tests passed), 1 when not, 2 on an error.
 pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -163,9 +161,9 @@ fn elapsed_ns(t: Instant) -> u64 {
     u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// One stage's `slip` run: its exit status and output, its wall time.
+/// One stage's `slip` run: its output and its wall time (its exit
+/// status is one `ok` allows).
 struct Stage {
-    status: Option<i32>,
     stdout: String,
     wall_ns: u64,
 }
@@ -218,7 +216,7 @@ fn slip_stage(
             log.display()
         ));
     }
-    Ok(Stage { status, stdout, wall_ns })
+    Ok(Stage { stdout, wall_ns })
 }
 
 /// The sums of the workers' time lines (`docs/wp/WP-093.md` rule 2), in
@@ -510,14 +508,17 @@ fn select(
 }
 
 /// The stages of §10.1 over the selection: plan, map with the transform,
-/// reduce, check (the overlay and verify) and apply to a patch. Returns
-/// the patch when there is one, the result line of `check`, and the
+/// reduce, check (the overlay, verify and the candidate patch). Returns
+/// the candidate when there is one, the result line of `check`, and the
 /// result document's fields.
 struct Staged {
+    /// The candidate patch (`--candidate-patch`), whatever the state.
     patch: Option<PathBuf>,
     /// The `state` line of `check`.
     state: String,
-    verified: bool,
+    /// Whether the result is accepted (`spec/verify.md` §7.4), as the
+    /// candidate line says.
+    accepted: bool,
     fields: Vec<(&'static str, Value)>,
 }
 
@@ -616,64 +617,51 @@ fn stages(
         say(out, &line);
     }
 
-    let check = slip_stage(
-        &slip,
-        "check",
-        &[
-            os("check"),
-            os("--plan"),
-            os(&plan_id),
-            os("--round"),
-            os(&round),
-            os("--edits"),
-            os(&edits),
-            os("--store"),
-            arg(&store),
-        ],
-        &[],
-        work,
-        &[0, 1],
-        out,
-    )?;
+    let candidate_file = work.join("candidate.patch");
+    let _ = fs::remove_file(&candidate_file);
+    let mut args = vec![
+        os("check"),
+        os("--plan"),
+        os(&plan_id),
+        os("--round"),
+        os(&round),
+        os("--edits"),
+        os(&edits),
+        os("--store"),
+        arg(&store),
+    ];
+    if set.has_edits() {
+        args.extend([
+            os("--candidate-patch"),
+            arg(&candidate_file),
+            os("--relative-to"),
+            arg(&shared.src),
+        ]);
+    }
+    let check = slip_stage(&slip, "check", &args, &[], work, &[0, 1], out)?;
     let state = check.value("state").unwrap_or("?").to_owned();
     let verify = check.value("verify:").unwrap_or("").to_owned();
+    let written = candidate::accepted_in(&check.stdout);
+    let accepted = written.unwrap_or_else(|| rename::accepted_name(&state));
+    let result_id = check.value("result").ok_or("slip check printed no `result` line")?;
+    let (_, result) = crate::transform::run::read_result(&store, result_id)?;
+    let residue = residue_counts(
+        result.residue.iter().map(|r| r.category),
+        set.refusals.len() as u64,
+        result.tally.failed_runs,
+        result.tally.error_reports,
+    );
+    say(out, &residue_line(&residue));
 
     let t_sum = Times::read(&times)?;
     for line in t_sum.lines() {
         say(out, &line);
     }
 
-    let mut patch_file = None;
-    if set.has_edits() {
-        let file = work.join("transform.patch");
-        let _ = fs::remove_file(&file);
-        let apply = slip_stage(
-            &slip,
-            "apply",
-            &[
-                os("apply"),
-                os("--result"),
-                os(&check.id("result")?),
-                os("--patch"),
-                arg(&file),
-                os("--relative-to"),
-                arg(&shared.src),
-                os("--allow-residue"),
-                os("--allow-partial"),
-                os("--allow-errors"),
-                os("--store"),
-                arg(&store),
-            ],
-            &[],
-            work,
-            &[0, 1],
-            out,
-        )?;
-        if apply.status == Some(0) && file.is_file() {
-            say(out, &format!("patch {}", file.display()));
-            patch_file = Some(file);
-        }
-    }
+    let patch_file = (written.is_some() && candidate_file.is_file()).then(|| {
+        say(out, &format!("patch {}", candidate_file.display()));
+        candidate_file
+    });
     let api = obj(set
         .counters
         .iter()
@@ -692,6 +680,8 @@ fn stages(
         ("refused", obj(causes.iter().map(|(k, v)| (*k, u64_val(*v))).collect())),
         ("counters", api),
         ("state", Value::Str(state.clone())),
+        ("accepted", Value::Bool(accepted)),
+        ("residue", obj(residue.iter().map(|(k, v)| (*k, u64_val(*v))).collect())),
         ("verify", Value::Str(verify)),
         ("times", t_sum.json()),
         (
@@ -704,45 +694,68 @@ fn stages(
             ]),
         ),
     ];
-    Ok(Staged { patch: patch_file, verified: state == "verified", state, fields })
+    Ok(Staged { patch: patch_file, state, accepted, fields })
 }
 
-/// The line of one binary or closure target built from a patch of a set
-/// in the check's `state`.
+/// What an accepted result may still leave undone, by category
+/// (`spec/landed/edits/WP-092.md` §5): the residue entries of each category of
+/// `spec/edits.md` §8.4 (`mention` too), the edit set's refusals, and the
+/// failed runs and `error` reports. `corpus script` exits 0 for an
+/// accepted run whatever these are, so it prints and writes them.
+pub fn residue_counts(
+    categories: impl IntoIterator<Item = Category>,
+    refusals: u64,
+    failed_runs: u64,
+    error_reports: u64,
+) -> Vec<(&'static str, u64)> {
+    let mut by: Vec<(&'static str, u64)> = Category::ALL.iter().map(|c| (c.name(), 0)).collect();
+    for c in categories {
+        if let Some(n) = by.iter_mut().find(|(k, _)| *k == c.name()) {
+            n.1 += 1;
+        }
+    }
+    by.extend([
+        ("refusals", refusals),
+        ("failed_runs", failed_runs),
+        ("error_reports", error_reports),
+    ]);
+    by
+}
+
+/// `residue: <category> <n>, ...` of [`residue_counts`], every category
+/// named, 0 or not.
+pub fn residue_line(counts: &[(&str, u64)]) -> String {
+    let parts: Vec<String> = counts.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    format!("residue: {}", parts.join(", "))
+}
+
+/// The line of one binary or closure target built from the candidate of a
+/// result in the check's `state`.
 pub fn build_line(state: &str, name: &str, ok: bool, wall_ns: u64) -> String {
     format!(
-        "transformed ({state} patch): {name} build {} in {:.0}s",
+        "transformed ({state} candidate): {name} build {} in {:.0}s",
         if ok { "ok" } else { "FAILED" },
         secs(wall_ns)
     )
 }
 
-/// The `--build` step: `build` (the patch applied, built, run and
-/// compared) is called only when there is a clean baseline and a patch,
-/// and the check's `state` is `verified` or `--build-unverified` was
-/// given; else a line says why nothing was built. `None` when nothing was
-/// built.
+/// The `--build` step: `build` (the candidate applied, built, run and
+/// compared) is called when there is a clean baseline and a candidate,
+/// whatever the check's `state` (`spec/edits.md` §8.6: the build and the
+/// tests judge it); else a line says why nothing was built. `None` when
+/// nothing was built.
 fn build_step(
-    o: &Options,
     state: &str,
+    accepted: bool,
     baseline: Option<&Baseline>,
     patch: Option<&Path>,
     out: &mut dyn Write,
-    build: impl FnOnce(&Baseline, &Path, &str, &mut dyn Write) -> Result<(bool, Value), String>,
-) -> Result<Option<(bool, Value)>, String> {
+    build: impl FnOnce(&Baseline, &Path, &str, &mut dyn Write) -> Result<Built, String>,
+) -> Result<Option<Built>, String> {
     match (baseline, patch) {
-        (Some(_), Some(_)) if state != "verified" && !o.build_unverified => {
-            say(
-                out,
-                &format!(
-                    "build: the check's state is {state}, not verified: not built \
-                     (--build-unverified builds it)"
-                ),
-            );
-            Ok(None)
-        }
         (Some(b), Some(patch)) if b.clean => {
-            say(out, &format!("build of a {state} patch"));
+            let a = if accepted { "an accepted" } else { "a NOT accepted" };
+            say(out, &format!("build of {a} {state} candidate"));
             build(b, patch, state, out).map(Some)
         }
         (Some(b), Some(_)) => {
@@ -750,7 +763,7 @@ fn build_step(
             Ok(None)
         }
         (Some(_), None) => {
-            say(out, "build: no patch: nothing to build");
+            say(out, "build: no candidate patch: nothing to build");
             Ok(None)
         }
         (None, _) => {
@@ -760,10 +773,20 @@ fn build_step(
     }
 }
 
+/// What the `--build` step did: whether every binary and closure target
+/// built; whether the tests passed (no test differs from the baseline and
+/// every binary wrote its report), `not_run` when the build failed or the
+/// target has no test binary; the result document's `build` field.
+#[derive(Debug)]
+pub struct Built {
+    pub build: Ran,
+    pub tests: Ran,
+    pub rows: Value,
+}
+
 /// With `--build`: the patch applied to a copy of the corpus, the test
 /// binaries and closure targets built and run, each test compared with
-/// the baseline's two runs. Returns whether every binary built and no
-/// test differs, and the result document's `build` field.
+/// the baseline's two runs.
 fn build_and_compare(
     crun: &Run<'_>,
     after: &Side,
@@ -771,14 +794,14 @@ fn build_and_compare(
     patch: &Path,
     state: &str,
     out: &mut dyn Write,
-) -> Result<(bool, Value), String> {
+) -> Result<Built, String> {
     say(out, &format!("transformed: copying and applying {}", patch.display()));
     crun.copy(after)?;
     crun.apply(after, patch, 1, "the transform's patch")?;
     crun.seal(after)?;
     crun.configure(after)?;
     let layout = after.layout();
-    let mut ok = true;
+    let (mut built_ok, mut tests_ok) = (true, true);
     let mut rows = Vec::new();
     for b in &baseline.bins {
         let cl = &b.closure;
@@ -807,7 +830,7 @@ fn build_and_compare(
                 c.differ.len(),
                 c.flakes.len()
             );
-            ok &= c.differ.is_empty() && r.tests.is_some();
+            tests_ok &= c.differ.is_empty() && r.tests.is_some();
             for d in c.differ.iter().take(40) {
                 say(
                     out,
@@ -828,7 +851,7 @@ fn build_and_compare(
                 ("flaky", u64_val(c.flakes.len() as u64)),
             ]);
         } else {
-            ok = false;
+            built_ok = false;
             for (f, unit) in built.failures.iter().take(20) {
                 say(
                     out,
@@ -848,7 +871,7 @@ fn build_and_compare(
         say(out, &format!("transformed: building {}", cl.name));
         let built = crun.build(after, &cl.name, &cl.units)?;
         say(out, &build_line(state, &cl.name, built.ok, built.measured.wall_ns));
-        ok &= built.ok;
+        built_ok &= built.ok;
         rows.push(obj(vec![
             ("name", Value::Str(cl.name.clone())),
             ("state", Value::Str(state.to_owned())),
@@ -856,11 +879,13 @@ fn build_and_compare(
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
         ]));
     }
-    Ok((ok, Value::Array(rows)))
+    let tests = if !built_ok || baseline.bins.is_empty() { Ran::NotRun } else { Ran::of(tests_ok) };
+    Ok(Built { build: Ran::of(built_ok), tests, rows: Value::Array(rows) })
 }
 
-/// Runs `corpus script`; returns whether the run verified and, with
-/// `--build`, built and ran with no test that differs from the baseline.
+/// Runs `corpus script`; returns whether the result is accepted and, with
+/// `--build`, its candidate built and ran with no test that differs from
+/// the baseline. With `--build` the run is counted ([`candidate::Judged`]).
 #[allow(clippy::too_many_lines, reason = "the selection, the stages and the build in order")]
 pub fn run(
     repo: &Path,
@@ -934,22 +959,23 @@ pub fn run(
         ),
     ];
     fields.extend(staged.fields.iter().cloned());
-    let mut passed = staged.verified;
+    let mut ran = None;
     if o.build {
         let built = build_step(
-            o,
             &staged.state,
+            staged.accepted,
             sel.baseline.as_ref(),
             staged.patch.as_deref(),
             out,
             |b, patch, state, out| build_and_compare(&crun, &after, b, patch, state, out),
         )
         .map_err(Failure::Error)?;
-        if let Some((ok, rows)) = built {
-            passed &= ok;
-            fields.push(("build", rows));
-        } else {
-            passed = false;
+        let (b, t) = built.as_ref().map_or((Ran::NotRun, Ran::NotRun), |b| (b.build, b.tests));
+        say(out, &candidate::line(staged.accepted, &staged.state, b, t));
+        fields.push(("candidate", candidate::json(staged.accepted, b, t)));
+        ran = Some((b, t));
+        if let Some(built) = built {
+            fields.push(("build", built.rows));
         }
     }
     fields.push(("wall_s", Value::Float(secs(elapsed_ns(total)))));
@@ -961,7 +987,16 @@ pub fn run(
         .map_err(|e| Failure::Error(format!("cannot write {}: {e}", result.display())))?;
     say(out, &format!("result {}", result.display()));
     reaper.reap().map_err(Failure::Error)?;
-    Ok(passed)
+    Ok(passes(staged.accepted, ran))
+}
+
+/// The exit status of `corpus script` (`spec/landed/edits/WP-092.md` §5):
+/// 0 when the result is accepted (strictly or by outcome) and, with
+/// `--build` (`ran` is the build and the tests), its candidate is
+/// [`Judged::Right`]. An accepted candidate not built, or built with no
+/// test run, is not right: it exits 1.
+fn passes(accepted: bool, ran: Option<(Ran, Ran)>) -> bool {
+    accepted && ran.is_none_or(|(b, t)| Judged::of(accepted, b, t) == Some(Judged::Right))
 }
 
 #[cfg(test)]
@@ -981,31 +1016,27 @@ mod tests {
         assert!(a(&["--transform", "t.cpp"]).unwrap_err().contains("missing target"));
         assert!(a(&["s", "--transform", "a", "--transform", "b"]).unwrap_err().contains("twice"));
         assert!(a(&["s", "--transform", "a", "-j", "0"]).unwrap_err().contains("positive"));
-        let o = a(&["s", "--transform", "a", "--build", "--build-unverified"]).unwrap();
-        assert!(o.build && o.build_unverified);
-        assert!(!a(&["s", "--transform", "a", "--build"]).unwrap().build_unverified);
-        let e = a(&["s", "--transform", "a", "--build-unverified"]).unwrap_err();
-        assert!(e.contains("needs --build"), "{e}");
+        let e = a(&["s", "--transform", "a", "--build", "--build-unverified"]).unwrap_err();
+        assert!(e.contains("unknown option --build-unverified"), "{e}");
     }
 
     /// `--build` with the check's `state`, a clean baseline and a patch:
     /// the lines printed and whether the build ran.
-    fn build_with(state: &str, build_unverified: bool) -> (String, bool) {
-        let o = Options { build: true, build_unverified, ..Options::default() };
+    fn build_with(state: &str, accepted: bool) -> (String, bool) {
         let baseline =
             Baseline { bins: Vec::new(), extras: Vec::new(), clean: true, source: "cached" };
         let mut out = Vec::new();
         let mut called = false;
         let built = build_step(
-            &o,
             state,
+            accepted,
             Some(&baseline),
-            Some(Path::new("transform.patch")),
+            Some(Path::new("candidate.patch")),
             &mut out,
             |_, _, state, out| {
                 called = true;
                 say(out, &build_line(state, "SupportTests", true, 2_000_000_000));
-                Ok((true, Value::Array(Vec::new())))
+                Ok(Built { build: Ran::Passed, tests: Ran::Passed, rows: Value::Array(Vec::new()) })
             },
         )
         .unwrap();
@@ -1013,34 +1044,63 @@ mod tests {
         (String::from_utf8(out).unwrap(), called)
     }
 
-    /// A transform that fails in one observer while another claims edits
-    /// gives a set the check reports `verified_with_residue` (`slip_cli`'s
-    /// `transform_map.rs`, `wp092_a_failed_run_beside_edits_is_residue`),
-    /// and `apply --patch` with this command's `--allow-*` flags writes its
-    /// patch. `--build` does not build it, and says why; with
-    /// `--build-unverified` it does, and every build line names the state.
+    /// `spec/landed/edits/WP-092.md` §5: an accepted run exits 0 whatever it left
+    /// undone, so the line and `script.json` name every category of it,
+    /// each counted apart, 0 or not.
     #[test]
-    fn only_a_verified_set_is_built_unless_asked() {
-        let (lines, called) = build_with("verified_with_residue", false);
-        assert!(!called, "{lines}");
-        assert!(!lines.contains("build ok"), "{lines}");
+    fn the_residue_is_counted_by_category() {
+        let c = residue_counts(
+            [Category::NotPlanned, Category::Mention, Category::NotPlanned, Category::Dependent],
+            3,
+            1,
+            2,
+        );
+        assert_eq!(
+            residue_line(&c),
+            "residue: dependent 1, not_compiled 0, not_planned 2, mention 1, refusals 3, \
+             failed_runs 1, error_reports 2"
+        );
+        assert_eq!(
+            residue_line(&residue_counts([], 0, 0, 0)),
+            "residue: dependent 0, not_compiled 0, not_planned 0, mention 0, refusals 0, \
+             failed_runs 0, error_reports 0"
+        );
+    }
+
+    /// The exit guard: with `--build` an accepted result exits 0 only when
+    /// its candidate built and its tests ran and passed; one not built or
+    /// built untested exits 1, as does any result not accepted.
+    #[test]
+    fn an_accepted_candidate_not_built_or_untested_exits_1() {
+        use Ran::{Failed, NotRun, Passed};
+        assert!(passes(true, None));
+        assert!(passes(true, Some((Passed, Passed))));
+        assert!(!passes(true, Some((NotRun, NotRun))), "not built");
+        assert!(!passes(true, Some((Passed, NotRun))), "built untested");
+        assert!(!passes(true, Some((Passed, Failed))));
+        assert!(!passes(true, Some((Failed, NotRun))));
+        assert!(!passes(false, None));
+        assert!(!passes(false, Some((Passed, Passed))), "a false refusal still exits 1");
+    }
+
+    /// `spec/edits.md` §8.6: with `--build` the candidate is built whatever
+    /// the check's state, accepted or not, and every line names the state
+    /// and whether it is accepted.
+    #[test]
+    fn every_candidate_is_built_and_names_its_state() {
+        let (lines, called) = build_with("not_verified", false);
+        assert!(called, "{lines}");
         assert_eq!(
             lines,
-            "build: the check's state is verified_with_residue, not verified: not built \
-             (--build-unverified builds it)\n"
+            "build of a NOT accepted not_verified candidate\ntransformed (not_verified \
+             candidate): SupportTests build ok in 2s\n"
         );
         let (lines, called) = build_with("verified_with_residue", true);
         assert!(called, "{lines}");
-        assert_eq!(
-            lines,
-            "build of a verified_with_residue patch\ntransformed (verified_with_residue patch): \
-             SupportTests build ok in 2s\n"
-        );
-        let (lines, called) = build_with("verified", false);
+        assert!(lines.starts_with("build of an accepted verified_with_residue candidate\n"));
+        let (lines, called) = build_with("verified", true);
         assert!(called, "{lines}");
-        assert!(lines.contains("transformed (verified patch): SupportTests build ok"), "{lines}");
-        let (lines, called) = build_with("not_verified", false);
-        assert!(!called && lines.contains("state is not_verified"), "{lines}");
+        assert!(lines.contains("transformed (verified candidate): SupportTests build ok"));
     }
 
     #[test]

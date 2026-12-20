@@ -417,3 +417,169 @@ fn s7_4_no_accepted_observer() {
     let a = plain(0, &[]).acceptance();
     assert_eq!((a.run, a.reasons.as_slice()), (Tier::NotAccepted, &[RunReason::NoObserver][..]));
 }
+
+/// A `mismatch` with `derived_changed` findings on keys `derived` and
+/// `other` (any kind), `n` of the first counted as consequences
+/// (`verify.findings.consequence`, §7.2), and `only` written
+/// (`verify.outcome.consequence_only`).
+fn with_consequences(
+    obs: u8,
+    derived: &[u8],
+    other: &[(FindingKind, u8)],
+    n: u64,
+    only: bool,
+) -> Shard {
+    // Findings ascend by (rank, file, key): the other kinds first.
+    let mut findings: Vec<_> =
+        other.iter().map(|&(kind, k)| finding(kind, k, "/b.h", "other")).collect();
+    findings.extend(derived.iter().map(|&k| {
+        finding(FindingKind::DerivedChanged, k, "/a.h", "lib::each<int>(int)::<definition>")
+    }));
+    let mut s = mismatch(obs, findings);
+    s.counters.push(Counter { name: "verify.outcome.refused.r1".into(), value: 1 });
+    if n > 0 {
+        s.counters.push(Counter { name: "verify.findings.consequence".into(), value: n });
+    }
+    if only {
+        s.counters.push(Counter { name: "verify.outcome.consequence_only".into(), value: 1 });
+    }
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    s
+}
+
+/// §7.4 `consequence` (WP-288): the expected consequences of declared
+/// changes are listed as `consequence`, not `finding`, and the observer
+/// is still `not_accepted`: a label never accepts. Only with the counter:
+/// a `derived_changed` without it keeps `finding`.
+#[test]
+fn s7_4_a_consequence_is_a_label_and_never_accepts() {
+    let a = plain(2, &[verified(1), with_consequences(2, &[5], &[], 1, true)]).acceptance();
+    assert_eq!(tiers(&a), [Tier::Strict, Tier::NotAccepted]);
+    assert_eq!(
+        a.observers[1].reasons,
+        [Reason::Consequence { n: 1, only: true }, Reason::TierRule { rule: "r1".into() }]
+    );
+    assert_eq!(a.run, Tier::NotAccepted);
+    assert_eq!(a.mismatch_by_outcome(), 0);
+    assert_eq!(
+        a.consequence_line().as_deref(),
+        Some(
+            "not accepted: 1 observer(s)\n  1 with differences only in entities \
+             holding a declared change (build and tests judge)\n  0 with other differences"
+        )
+    );
+    let json = slip_model::json::write_compact(&a.to_json()).unwrap();
+    assert!(json.contains(r#"{"reason":"consequence","n":1,"only":true}"#), "{json}");
+    // The same shard without the counter: a finding, and no line.
+    let a = plain(2, &[verified(1), with_consequences(2, &[5], &[], 0, false)]).acceptance();
+    assert_eq!(
+        a.observers[1].reasons[0],
+        Reason::Finding { kind: FindingKind::DerivedChanged, n: 1 }
+    );
+    assert_eq!(a.consequence_line(), None);
+}
+
+/// §7.4 `consequence`: an unrelated `derived_changed` in the same
+/// observer stays a `finding` (the count is the shard's, of its derived
+/// keys reached from a declared change), and a determinate finding of
+/// another kind makes it not `only`, whatever the shard says.
+#[test]
+fn s7_4_a_consequence_beside_other_differences() {
+    let a = plain(1, &[with_consequences(1, &[5, 6], &[], 1, false)]).acceptance();
+    assert_eq!(
+        a.observers[0].reasons[..2],
+        [
+            Reason::Finding { kind: FindingKind::DerivedChanged, n: 1 },
+            Reason::Consequence { n: 1, only: false }
+        ]
+    );
+    let other = [(FindingKind::Changed, 7)];
+    let a = plain(1, &[with_consequences(1, &[5], &other, 1, true)]).acceptance();
+    assert_eq!(
+        a.observers[0].reasons[..2],
+        [
+            Reason::Finding { kind: FindingKind::Changed, n: 1 },
+            Reason::Consequence { n: 1, only: false }
+        ]
+    );
+    assert_eq!(
+        a.consequence_line().as_deref(),
+        Some(
+            "not accepted: 1 observer(s)\n  0 with differences only in entities \
+             holding a declared change (build and tests judge)\n  1 with other differences"
+        )
+    );
+    // A count above the observer's derived_changed findings is capped.
+    let a = plain(1, &[with_consequences(1, &[5], &[], 4, true)]).acceptance();
+    assert_eq!(a.observers[0].reasons[0], Reason::Consequence { n: 1, only: true });
+}
+
+/// §7.4 `consequence`'s `only` is settled once every reason of the
+/// observer is known (review of WP-288, round 1): a `mismatch` under a
+/// namespace rule whose one `derived_changed` the verify job counted as a
+/// consequence with `consequence_only`, and whose ownership is pending
+/// (§9.3), a reason other than `tier_rule`. `only` is false, and the line
+/// counts the observer among the other differences.
+#[test]
+fn s7_4_only_is_false_beside_another_reason() {
+    let declared = existing_declared(&[], &[]);
+    let rules = declared.rules_id();
+    let mut s = mismatch(
+        1,
+        vec![finding(FindingKind::DerivedChanged, 5, "/a.h", "lib::each<int>(int)::<definition>")],
+    );
+    s.verdict.as_mut().unwrap().rules = rules;
+    s.rule_use =
+        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
+    s.ownership = Some(Vec::new());
+    s.ownership_pending = Some(slip_model::ownership::Pending {
+        causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],
+        file: b"/s/shared.h".to_vec(),
+        line: 1,
+        column: 1,
+    });
+    for (name, value) in [
+        ("verify.outcome.refused.r1", 1),
+        ("verify.findings.consequence", 1),
+        ("verify.outcome.consequence_only", 1),
+    ] {
+        s.counters.push(Counter { name: name.into(), value });
+    }
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut r = with_overlay(existing_report(&declared, 1), false, false, vec![]);
+    add_parse(&mut r, 0, s);
+    let a = r.acceptance();
+    let reasons = &a.observers[0].reasons;
+    assert!(reasons.contains(&Reason::OwnershipPending), "{reasons:?}");
+    assert!(reasons.contains(&Reason::Consequence { n: 1, only: false }), "{reasons:?}");
+    assert_eq!(
+        a.consequence_line().as_deref(),
+        Some(
+            "not accepted: 1 observer(s)\n  0 with differences only in entities holding a \
+             declared change (build and tests judge)\n  1 with other differences"
+        )
+    );
+}
+
+/// §7.4 `consequence`'s `only` beside notes made findings
+/// (`--strict-names`): a reason other than `tier_rule`, so `only` is
+/// false although the shard says `consequence_only`.
+#[test]
+fn s7_4_only_is_false_beside_notes() {
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.strict_names();
+    let s = super::with_notes(with_consequences(1, &[5], &[], 1, true), &[1]);
+    r.add(&s.observer, b"/s/main.cpp", Some(&s), MAP_OK);
+    let a = r.acceptance();
+    let reasons = &a.observers[0].reasons;
+    assert!(reasons.iter().any(|r| matches!(r, Reason::Notes { .. })), "{reasons:?}");
+    assert!(reasons.contains(&Reason::Consequence { n: 1, only: false }), "{reasons:?}");
+    // The same shard without the note: `only`.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.strict_names();
+    let s = with_consequences(1, &[5], &[], 1, true);
+    r.add(&s.observer, b"/s/main.cpp", Some(&s), MAP_OK);
+    assert!(
+        r.acceptance().observers[0].reasons.contains(&Reason::Consequence { n: 1, only: true })
+    );
+}

@@ -56,8 +56,21 @@ impl Tier {
 /// pending ownership.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// `n` findings of `kind` (§6) of a `mismatch` not in the tier.
+    /// `n` findings of `kind` (§6) of a `mismatch` not in the tier: its
+    /// `derived_changed` findings less its consequences.
     Finding { kind: FindingKind, n: u64 },
+    /// `n` `derived_changed` findings of a `mismatch` not in the tier that
+    /// are expected consequences of declared changes: the derived unit is
+    /// reached through Kiln's instantiation links from an entity whose own
+    /// unit is declared changed and in force (counter
+    /// `verify.findings.consequence`). `only`: no reason but this and
+    /// `tier_rule` applies to the observer, and the tier would waive every
+    /// other finding (`verify.outcome.consequence_only`). A label: it never
+    /// accepts, and the observer stays `not_accepted`; the build and the
+    /// tests judge the candidate (`--candidate-patch`). Its limit: it
+    /// names the entity, not the edit, so an undeclared change in the
+    /// same entity as a declared one is labelled too.
+    Consequence { n: u64, only: bool },
     /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
     Notes { n: u64 },
     /// The tier refused the observer: its rule (`r1` to `r5`, or `inputs`,
@@ -99,6 +112,7 @@ impl Reason {
     pub fn name(&self) -> &'static str {
         match self {
             Reason::Finding { .. } => "finding",
+            Reason::Consequence { .. } => "consequence",
             Reason::Notes { .. } => "notes",
             Reason::TierRule { .. } => "tier_rule",
             Reason::Coverage { .. } => "coverage",
@@ -118,6 +132,10 @@ impl Reason {
             Reason::Finding { kind, n } => {
                 m.push(("kind", Value::Str(kind_name(*kind).to_owned())));
                 m.push(("n", uv(*n)));
+            }
+            Reason::Consequence { n, only } => {
+                m.push(("n", uv(*n)));
+                m.push(("only", Value::Bool(*only)));
             }
             Reason::Notes { n } | Reason::StringsChanged { n } => m.push(("n", uv(*n))),
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
@@ -258,6 +276,37 @@ impl Acceptance {
         self.limits.iter().filter(|l| matches!(l, Limit::OpenConfiguration { .. })).count()
     }
 
+    /// The lines a consumer prints after [`Acceptance::tier_line`] when an
+    /// observer has a [`Reason::Consequence`] (§7.4), `None` otherwise:
+    /// the `not_accepted` observers apart, those whose only differences
+    /// are in entities holding a declared change (`only`), which the
+    /// build and the tests judge, and the others. A label: it accepts
+    /// nothing.
+    pub fn consequence_line(&self) -> Option<String> {
+        let consequence = |o: &&ObserverAcceptance| {
+            o.reasons.iter().find_map(|r| match r {
+                Reason::Consequence { only, .. } => Some(*only),
+                _ => None,
+            })
+        };
+        if !self.observers.iter().any(|o| consequence(&o).is_some()) {
+            return None;
+        }
+        let not_accepted: Vec<_> =
+            self.observers.iter().filter(|o| o.tier == Tier::NotAccepted).collect();
+        // `only` is settled over every reason of the observer
+        // ([`settle_only`]): its tier rule is the consequence's own (R1
+        // refuses a determinate finding), any other reason another
+        // difference.
+        let only = not_accepted.iter().filter(|o| consequence(o) == Some(true)).count();
+        Some(format!(
+            "not accepted: {} observer(s)\n  {only} with differences only in entities holding \
+             a declared change (build and tests judge)\n  {} with other differences",
+            not_accepted.len(),
+            not_accepted.len() - only
+        ))
+    }
+
     /// The JSON form (§7.4).
     pub fn to_json(&self) -> Value {
         let [strict, by_outcome, not_accepted] = self.counts();
@@ -383,6 +432,7 @@ impl Report {
                     reasons.push(Reason::PatternResidue { sites: p.sites });
                 }
                 reasons.extend(extra.remove(&pos).unwrap_or_default());
+                settle_only(&mut reasons);
                 ObserverAcceptance { position: pos, observer, main, state, tier, reasons }
             })
             .collect::<Vec<_>>();
@@ -458,9 +508,17 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
     match nv.state {
         State::Mismatch => {
             for (i, &n) in nv.kinds.iter().enumerate() {
+                let kind = BY_KIND[i].0;
+                let n = if kind == FindingKind::DerivedChanged { n - nv.consequence } else { n };
                 if n > 0 {
-                    reasons.push(Reason::Finding { kind: BY_KIND[i].0, n });
+                    reasons.push(Reason::Finding { kind, n });
                 }
+            }
+            if nv.consequence > 0 {
+                // The shard's word; [`settle_only`] clears it once every
+                // reason of the observer is known.
+                let only = nv.consequence_only;
+                reasons.push(Reason::Consequence { n: nv.consequence, only });
             }
             if nv.notes > 0 {
                 reasons.push(Reason::Notes { n: nv.notes });
@@ -475,4 +533,22 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
         State::Verified | State::Unchanged => {}
     }
     reasons
+}
+
+/// §7.4 `consequence`'s `only`, once every reason of the observer is
+/// known (its findings and notes, `strings_changed`,
+/// `string_qualified_name`, `stale`, `spelling`, `ownership_pending`,
+/// `pattern_residue`): true only when no reason but
+/// the consequence and `tier_rule` applies. Any other reason, an
+/// `indeterminate` finding included, is another difference.
+fn settle_only(reasons: &mut [Reason]) {
+    let other =
+        reasons.iter().any(|r| !matches!(r, Reason::Consequence { .. } | Reason::TierRule { .. }));
+    if other {
+        for r in reasons.iter_mut() {
+            if let Reason::Consequence { only, .. } = r {
+                *only = false;
+            }
+        }
+    }
 }
