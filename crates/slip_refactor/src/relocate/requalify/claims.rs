@@ -529,9 +529,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         )?;
         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
         // added directives), so Kiln never reads placement options on this session.
-        let requal = unit.pp_record().map(|pp| {
-            RequalSession::new(ast, unit.sm(), pp, &slip_kiln::kiln::ast::NsCounterfactual::NONE)
-        });
+        // Fail closed (same as missing `pp_record`) if the namespace layout was declined.
+        let requal = (!ast.written_refs.ns_layout_declined())
+            .then(|| unit.pp_record())
+            .flatten()
+            .map(|pp| {
+                RequalSession::new(
+                    ast,
+                    unit.sm(),
+                    pp,
+                    &slip_kiln::kiln::ast::NsCounterfactual::NONE,
+                )
+            });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();

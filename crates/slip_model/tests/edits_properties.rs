@@ -58,6 +58,7 @@ fn map_shard(edits: Edits) -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 

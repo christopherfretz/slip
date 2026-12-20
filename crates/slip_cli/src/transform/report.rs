@@ -283,6 +283,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut cuts = String::new();
         r.read_only_cuts_text(&mut cuts);
         let _ = out.write_all(cuts.as_bytes());
+        let mut one_sided = String::new();
+        r.one_sided_derived_text(&mut one_sided);
+        let _ = out.write_all(one_sided.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
@@ -614,6 +617,7 @@ mod tests {
             by_outcome: None,
             causes: None,
             blame: None,
+            one_sided_derived: None,
         }
     }
 

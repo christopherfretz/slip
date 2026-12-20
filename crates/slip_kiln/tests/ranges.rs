@@ -2078,7 +2078,7 @@ fn snippet_path(path: &str) -> String {
 /// files from disk, and Slip has no overlay yet). `None` and why when
 /// the unit is not in the database.
 fn llvm_source(corpus: &Path, unit: &str) -> Result<Source, String> {
-    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    use kiln_driver::front_end::{FrontEndOptions, Withheld, run_front_end};
     let db =
         std::fs::read(corpus.join("build/compile_commands.json")).map_err(|e| e.to_string())?;
     let entries = slip_cdb::database::read_json(&db).map_err(|e| e.detail)?;
@@ -2133,7 +2133,12 @@ fn llvm_source(corpus: &Path, unit: &str) -> Result<Source, String> {
         (files, predefines, dirs, main)
     })
     .map_err(|e| e.to_string())?;
-    let (mut files, predefines, mut dirs, main) = report.value.ok_or("no parse")?;
+    let (mut files, predefines, mut dirs, main) = match report.into_value() {
+        Ok(v) => v,
+        Err(Withheld::CutShort(_)) => return Err("cut short".to_owned()),
+        Err(Withheld::NotParsed) => return Err("no parse".to_owned()),
+        Err(_) => return Err("withheld".to_owned()),
+    };
     let main = main.ok_or("no main file")?;
     dirs.dedup();
     // The predefines first, from a header beside the main file.
