@@ -91,6 +91,8 @@ pub(super) struct Verdict {
     /// Whether verify read the image. It does not while a reader without a
     /// usable pre-image is still to be frozen.
     pub checked: bool,
+    /// No verdict for these readers. Neither publish nor infer a repair.
+    pub missing: BTreeSet<Digest>,
     pub issues: Vec<super::issues::Issue>,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
@@ -122,7 +124,10 @@ pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
 
 impl Verdict {
     pub fn accepts(&self) -> bool {
-        self.rejected.is_empty() && self.issues.is_empty()
+        self.checked
+            && self.missing.is_empty()
+            && self.rejected.is_empty()
+            && self.issues.is_empty()
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -209,7 +214,9 @@ impl Basis<'_> {
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
         let mut verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
-        super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
+        if verdict.missing.is_empty() {
+            super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
+        }
         Ok(Publication { image, verdict })
     }
 }
@@ -248,8 +255,10 @@ pub(super) fn verdict_of(
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
         .count() as u64;
+    let (missing, complete) = report.migration_coverage();
     Verdict {
-        checked: true,
+        checked: complete,
+        missing,
         carried: Vec::new(),
         issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
         verify_round: round,
@@ -307,7 +316,7 @@ pub(super) fn repairs(
             .collect()
     };
     let mut out = Repairs::default();
-    if verdict.issues.iter().any(|i| i.entity.is_none()) {
+    if !verdict.missing.is_empty() || verdict.issues.iter().any(|i| i.entity.is_none()) {
         return out;
     }
     out.pins.extend(
@@ -395,12 +404,12 @@ fn edits_in<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
 
     use super::*;
 
-    fn golden_set() -> EditSet {
+    pub(in crate::migrate_run) fn golden_set() -> EditSet {
         let json = slip_model::json::parse(include_bytes!(
             "../../../slip_model/tests/golden/editset.json"
         ))
@@ -411,7 +420,7 @@ mod tests {
     }
 
     /// An image of `set`'s first edit: one file, one span over the edit.
-    fn image(set: &EditSet) -> Overlay {
+    pub(in crate::migrate_run) fn image(set: &EditSet) -> Overlay {
         let edit = &set.edits[0];
         let content = Content { size: edit.hi + 8, content: Digest([3; 32]) };
         Overlay {

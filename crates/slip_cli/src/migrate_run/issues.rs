@@ -306,4 +306,107 @@ mod tests {
         assert!(matches!(rows[0].source, Source::Made { key: PRE, .. }));
         assert!(matches!(rows[1].source, Source::Missing));
     }
+
+    // Only the mover and member tables are used by attribution. Start
+    // with an empty real fold so the other tables cannot supply an owner.
+    fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
+        use slip_model::migrate::MigrateRule;
+        use slip_model::transform::Ownership;
+        use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
+        use std::collections::BTreeMap;
+
+        struct Empty;
+        impl slip_reduce::Shards for Empty {
+            fn len(&self) -> usize {
+                0
+            }
+            fn observer(&self, _: usize) -> Digest {
+                unreachable!()
+            }
+            fn open(&self, _: usize) -> Result<Option<Vec<u8>>, String> {
+                unreachable!()
+            }
+        }
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let files = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let mut options = FoldOptions::new(rule, files, Wraps::Wired, Derived::Unwired);
+        let mut out = fold(&Empty, &BTreeMap::new(), &NoFiles, &mut options).unwrap();
+        out.mover_units = movers.to_vec();
+        out.mover_units.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn wp477_spelling_prefers_the_expected_mover_or_one_unambiguous_writer() {
+        use super::super::publication::tests::{golden_set, image};
+        let mut set = golden_set();
+        let overlay = image(&set);
+        let span = &overlay.files[0].spans[0];
+        let [one, two, expected, member, stationary] = [1, 2, 3, 4, 5].map(|n| Digest([n; 32]));
+        let mut fold = fold_with_movers(&[one, two, expected]);
+        fold.member_owners.insert(member, expected);
+        let mut attribute = |key, subjects: &[Digest], lo, hi| {
+            set.edits[0].subjects = subjects.to_vec();
+            let source = Source::Spelling { file: 0, lo, hi, key };
+            let mut issue = Issue::new("spelling", source, vec![]);
+            issue.attribute(&fold, &overlay, &set);
+            issue.entity
+        };
+        let (lo, hi) = (span.post_lo, span.post_hi);
+        assert_eq!(attribute(expected, &[one, two], lo, hi), Some(expected));
+        assert_eq!(attribute(member, &[one], lo, hi), Some(expected));
+        assert_eq!(attribute(stationary, &[one, two], lo, hi), None);
+        assert_eq!(attribute(stationary, &[one, stationary], lo, hi), Some(one));
+        assert_eq!(attribute(stationary, &[member, expected], lo, hi), Some(expected));
+        assert_eq!(attribute(stationary, &[stationary], lo, hi), None);
+        // Keep the old and new bytes adjacent. A half-open span may charge
+        // the last byte, never its right neighbour.
+        assert_eq!(attribute(stationary, &[two], hi - 1, hi + 1), Some(two));
+        assert_eq!(attribute(stationary, &[two], hi, hi + 1), None);
+        assert_eq!(attribute(expected, &[two], hi, hi + 1), Some(expected));
+    }
+
+    #[test]
+    fn wp477_missing_made_place_stops_before_any_other_pin() {
+        use super::super::publication::{
+            self, Decision, Verdict,
+            tests::{golden_set, image},
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+        let set = golden_set();
+        let overlay = image(&set);
+        let fold = fold_with_movers(&[PRE]);
+        let mut verdict = Verdict {
+            checked: true,
+            verify_round: 1,
+            issues: join(FixedAs::M, true, Some(POST)),
+            ..Verdict::default()
+        };
+        let repair = |v: &Verdict| {
+            publication::repairs(
+                &set,
+                &overlay,
+                v,
+                (&BTreeSet::new(), &fold.stay_set),
+                &BTreeMap::new(),
+                (&BTreeMap::new(), &BTreeMap::new()),
+                (1, false),
+            )
+        };
+        verdict.attribute(&fold, &overlay, &set);
+        assert_eq!(repair(&verdict).pins, BTreeSet::from([PRE]));
+        // The second join has a key but no location. Do not pin the
+        // placed declaration and replan before stopping on that row.
+        verdict.issues.extend(join(FixedAs::T, false, Some(POST)));
+        verdict.attribute(&fold, &overlay, &set);
+        let missing = &verdict.issues[1];
+        assert_eq!(missing.entity, None);
+        assert_eq!(missing.json(1, false).get("pin"), Some(&Value::Null));
+        assert_eq!(unplaced(missing.ownership(), false), Some("unattributed_ownership"));
+        assert_eq!(
+            publication::decide(&BTreeSet::new(), &BTreeSet::new(), Some(&verdict)),
+            Decision::Repair
+        );
+        assert!(repair(&verdict).is_empty());
+    }
 }

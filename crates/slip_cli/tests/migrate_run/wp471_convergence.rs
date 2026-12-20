@@ -202,9 +202,82 @@ fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
     assert_eq!(get_u64(gate, "unverified"), Some(1));
     let sweep = report(&summary);
     let [first] = rows(sweep, "blame") else { panic!() };
+    assert_eq!(rows(first.get("run_wide").unwrap(), "reasons"), [Value::Str("ownership".into())]);
     assert_eq!(get_u64(first, "sites_refuted"), Some(0));
     assert_eq!(get_u64(first, "units_refuted"), Some(0));
     assert!(rows(first, "refutations").is_empty());
     assert!(rows(&summary, "refutations").is_empty());
     assert!(rows(sweep, "pins").is_empty());
+}
+
+#[test]
+fn wp471_terminal_merge_is_unresolved_until_another_choice_is_available() {
+    // The first image cannot parse the stringized call. Pinning f
+    // exposes the hook merge only on the following comparison.
+    let src = r"namespace legacy { int hook(int x){return x;} }
+namespace legacy { int spare(){return 0;} }
+namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+";
+    let files =
+        [("b.cpp", "#include \"dep/d.h\"\n"), ("dep/d.h", "namespace acme { int hook(int); }\n")];
+    for limit in ["1", "2"] {
+        let root = test_root(&format!("wp471-terminal-merge-{limit}"));
+        let summary = run_with_options(&root, limit, src, "", &files, &["--site-ladders"]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let passes = rows(report(&summary), "blame");
+        assert_eq!(get_u64(&passes[0], "units_refuted"), Some(0));
+        assert_eq!(get_u64(&passes[1], "units_refuted"), Some(1));
+        let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+        assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
+        assert_eq!(issue.get("verify_round"), passes[1].get("verify_round"));
+        assert_eq!(issue.get("entity"), issue.get("made_key"));
+        if limit == "1" {
+            assert_eq!(passes.len(), 2);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("unresolved_ownership"));
+            assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+            assert_eq!(summary.get("overlay"), Some(&Value::Null));
+            assert_eq!(issue.get("pin"), Some(&Value::Null));
+            assert!(patch.is_empty());
+        } else {
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+            assert_eq!(issue.get("pin"), issue.get("entity"));
+            assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+            assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
+        }
+    }
+}
+
+#[test]
+fn wp471_terminal_spelling_with_confirmed_readers_is_unresolved() {
+    // Each command calls the intended overload, but they disagree on the
+    // physical spelling's unconditional key. The first repair fixes only
+    // the parse error at myfunc. The terminal comparison can now see f.
+    let header = "namespace legacy { inline int f(int){return 0;} inline int f(double){return 1;} }
+static int g(){return legacy::f(ARG);}
+namespace legacy { inline int myfunc() { return 0; } }
+#define XX(x) (#x, x)
+inline int useIt() { return XX(legacy::myfunc()); }
+";
+    let src = "#define ARG 0\n#include \"shared.h\"\nnamespace legacy { int spare(){return 0;} }\n";
+    let files = [("b.cpp", "#define ARG 1.1\n#include \"shared.h\"\n"), ("shared.h", header)];
+    let root = test_root("wp471-terminal-spelling");
+    let summary = run_with_options(&root, "1", src, "", &files, &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("unresolved_spelling"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    let [_, last] = rows(report(&summary), "blame") else { panic!("{summary:?}") };
+    assert_eq!(rows(last.get("run_wide").unwrap(), "reasons"), [Value::Str("spelling".into())]);
+    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!(get_str(issue, "cause"), Some("spelling"));
+    assert_eq!(get_str(issue, "why"), Some("denotes_other"));
+    assert_eq!(issue.get("verify_round"), last.get("verify_round"));
+    let site = issue.get("site").unwrap();
+    let lo = header.find("legacy::f(").unwrap() as u64;
+    assert_eq!(get_u64(site, "lo"), Some(lo));
+    assert_eq!(get_u64(site, "hi"), Some(lo + "legacy::f".len() as u64));
+    let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
+    assert!(rows(gate, "rejected").is_empty());
 }

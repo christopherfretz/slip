@@ -899,6 +899,23 @@ impl Projection {
             )?;
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let mut blame = blame::Round::default();
+            if !verdict.missing.is_empty() {
+                // A lost reader cannot refute an edit or confirm a retired
+                // reader's base image. Record this attempt without making
+                // any choice from the partial comparison.
+                self.last_round = round;
+                self.checked_slots.clear();
+                blame.no_verdict.clone_from(&verdict.missing);
+                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
+                self.summarize(self.evidence.len(), self.trials.records.len());
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                }
+                gate = Some(verdict);
+                stop = "incomplete_verification";
+                break;
+            }
             super::pending::classify_with(
                 basis.store,
                 |id| self.survey.pending_sites.get(&id).copied().flatten(),
@@ -922,7 +939,6 @@ impl Projection {
                 break;
             }
             self.tag_diagnostics(context.table, &verdict, &overlay, &evidence);
-            let mut blame = blame::Round::default();
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();
