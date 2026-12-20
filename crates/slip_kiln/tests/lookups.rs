@@ -112,7 +112,11 @@ fn lookups_off_by_default() {
 #[test]
 fn include_both_forms() {
     let d = Dir::new("include");
-    d.write("a.cpp", "#include \"q.h\"\n#include <found.h>\n#include <gone.h>\n");
+    // Non-fatal probes verify quoted vs angled search order on a complete unit.
+    d.write(
+        "a.cpp",
+        "#if __has_include(\"q.h\")\n#endif\n#include <found.h>\n#if __has_include(<gone.h>)\n#endif\n",
+    );
     d.write("inc2/found.h", "\n");
     let (inc1, inc2, inc3) = (d.at("inc1"), d.at("inc2"), d.at("inc3"));
     for i in [&inc1, &inc3] {
@@ -121,7 +125,7 @@ fn include_both_forms() {
     let flags = [format!("-iquote{inc1}"), format!("-I{inc2}"), format!("-I{inc3}")];
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     let (status, l) = d.lookups("", &flags);
-    assert_eq!(status, Status::Diagnosed, "q.h and gone.h are missing");
+    assert_eq!(status, Status::Ok);
     let root = d.root.to_str().unwrap();
     assert!(tried(&l, root, "q.h"), "{l:?}");
     assert!(tried(&l, &inc1, "q.h"), "{l:?}");
@@ -130,6 +134,13 @@ fn include_both_forms() {
     assert!(tried(&l, &inc2, "found.h") && !tried(&l, &inc3, "found.h"), "{l:?}");
     assert!(tried(&l, &inc2, "gone.h") && tried(&l, &inc3, "gone.h"), "{l:?}");
     assert!(l.list.contains(&inc1) && l.list.contains(&inc2) && l.list.contains(&inc3));
+
+    // Fatal missing `#include` cuts the unit short: under Kiln WP-5444 the
+    // closure is withheld (`None`) and status is `Diagnosed`.
+    d.write("a.cpp", "#include \"q.h\"\n#include <found.h>\n#include <gone.h>\n");
+    let (fatal_status, fatal_l) = d.parse("", &flags);
+    assert_eq!(fatal_status, Status::Diagnosed, "q.h and gone.h are missing");
+    assert_eq!(fatal_l, None, "WP-5444 withholds cut-short unit");
 }
 
 // `__has_include` and `__has_include_next` (in the main file: from the
@@ -196,7 +207,9 @@ fn embed_and_has_embed() {
 }
 
 // `-include`: a `"..."` lookup from the predefines buffer, whose
-// includer's directory is `.`.
+// includer's directory is `.`. When `pre.h` is missing, the fatal error cuts
+// the unit short and Kiln WP-5444 withholds the lookup log (`None`); when found
+// in `-I`, the complete unit records `.` and `-I` in search order.
 #[test]
 fn dash_include() {
     let d = Dir::new("dash-include");
@@ -204,8 +217,17 @@ fn dash_include() {
     let inc = d.at("inc");
     std::fs::create_dir_all(&inc).unwrap();
     let flag = format!("-I{inc}");
-    let (status, l) = d.lookups("build", &[&flag, "-include", "pre.h"]);
+    // Missing `-include` is a fatal error; under Kiln WP-5444 the unit is
+    // withheld (`None`). The not-found search-order assertion can only return
+    // with `call_on_cut_short` (a later package).
+    let (status, l) = d.parse("build", &[&flag, "-include", "pre.h"]);
     assert_eq!(status, Status::Diagnosed, "pre.h is missing");
+    assert_eq!(l, None, "WP-5444 withholds cut-short unit");
+
+    // Complete unit when `pre.h` is found in `-I`: both `.` and `-I` are tried.
+    d.write("inc/pre.h", "\n");
+    let (status, l) = d.lookups("build", &[&flag, "-include", "pre.h"]);
+    assert_eq!(status, Status::Ok, "{l:?}");
     assert!(tried(&l, ".", "pre.h") && tried(&l, &inc, "pre.h"), "{l:?}");
 }
 
@@ -261,9 +283,10 @@ fn absolute_name_recorded() {
     assert!(l.tried.iter().any(|(at, n)| at == "/" && *n == gone), "{l:?}");
 }
 
-// A module probe of `import` (Kiln WP-3276, `LookupForm::Module`, in the
-// pin since WP-163) is recorded as an absolute name: tried where it is,
-// missed when absent, never placed in a directory of the search list.
+// A missing module interface for `import` is a fatal error; under Kiln WP-5444
+// the cut-short unit is withheld (`Diagnosed`, `None`). See
+// `module_probe_is_absolute_on_a_complete_unit` below for the complete-unit
+// lookup log check.
 #[test]
 fn module_probe_is_absolute() {
     let d = Dir::new("module-probe");
@@ -271,11 +294,37 @@ fn module_probe_is_absolute() {
     let pre = d.at("pre");
     std::fs::create_dir_all(&pre).unwrap();
     let flag = format!("-fprebuilt-module-path={pre}");
-    let (_, l) = d.lookups("", &["-std=c++20", &flag]);
+    let (status, l) = d.parse("", &["-std=c++20", &flag]);
+    assert_eq!(status, Status::Diagnosed, "m.pcm is missing");
+    assert_eq!(l, None, "WP-5444 withholds cut-short unit");
+}
+
+// A module probe of `import` (Kiln WP-3276, `LookupForm::Module`, in the
+// pin since WP-163) is recorded as an absolute name on a complete unit:
+// tried at `"/"`, never placed in a directory of the search list.
+#[test]
+fn module_probe_is_absolute_on_a_complete_unit() {
+    let d = Dir::new("module-probe-complete");
+    let pre = d.at("pre");
+    std::fs::create_dir_all(&pre).unwrap();
+    d.write("m.cppm", "export module m;\nexport int v = 42;\n");
+    let iface = d.at("m.cppm");
     let pcm = format!("{pre}/m.pcm");
+    let args: Vec<String> =
+        ["-std=c++20", "--precompile", &iface, "-o", &pcm].into_iter().map(str::to_owned).collect();
+    let io = kiln_driver::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "precompile m.cppm");
+    d.write("a.cpp", "import m;\nint w = v;\n");
+    let flag = format!("-fprebuilt-module-path={pre}");
+    let (status, l) = d.lookups("", &["-std=c++20", &flag]);
+    assert_eq!(status, Status::Ok, "{l:?}");
     assert!(tried(&l, "/", &pcm), "{l:?}");
-    assert!(l.missed.iter().any(|(at, n)| at == "/" && *n == pcm), "{l:?}");
     assert!(l.tried.iter().all(|(at, n)| !n.ends_with("m.pcm") || at == "/"), "{l:?}");
+    assert!(!l.missed.iter().any(|(_, n)| n.ends_with("m.pcm")), "{l:?}");
 }
 
 // A lookup after the first few thousand is recorded (the log is not cut).
