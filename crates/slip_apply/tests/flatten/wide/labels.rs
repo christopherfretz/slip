@@ -209,11 +209,22 @@ impl Oracle<'_> {
         }
     }
 
-    fn roots(&self, roots: &[RootFacts], select: impl Fn(u64, u64) -> bool, fold: &mut Fold) {
+    fn roots(
+        &self,
+        roots: &[RootFacts],
+        select: impl Fn(usize, u64, u64) -> bool,
+        fold: &mut Fold,
+    ) {
         let mut visits = Vec::new();
         for (span, nodes, inline) in roots {
-            if select(span.pre_lo, span.pre_hi) {
-                for &i in nodes {
+            for &i in nodes {
+                let (a, b) = if i < self.pass.edits() {
+                    let e = self.pass.edit(i);
+                    (e.lo, e.hi)
+                } else {
+                    (span.pre_lo, span.pre_hi)
+                };
+                if select(i, a, b) {
                     visits.push((self.site(i, inline), i, inline));
                 }
             }
@@ -255,15 +266,23 @@ pub(super) fn check(
     let mut erased = BTreeSet::new();
     for (&path, labels) in &oracle.labels {
         let raw = roots_for(path);
+        let replacing = set.file_index(path).map_or(&[][..], |file| {
+            oracle.pass.children[oracle.pass.root(file as usize)].as_slice()
+        });
         for &(i, lo, hi) in &labels.ranges {
             let e = &base.edits[i];
             if e.lo == e.hi
-                && (lo..hi).all(|b| raw.iter().any(|(s, ..)| s.pre_lo <= b && b < s.pre_hi))
+                && (lo..hi).all(|b| {
+                    replacing.iter().any(|&n| {
+                        let r = oracle.pass.edit(n);
+                        r.lo <= b && b < r.hi
+                    })
+                })
             {
                 erased.insert(i);
                 let mut fold = Fold::default();
                 oracle.prior(i, &mut fold);
-                oracle.roots(raw, |a, b| a < hi && lo < b, &mut fold);
+                oracle.roots(raw, |n, a, b| n < oracle.pass.edits() && a < hi && lo < b, &mut fold);
                 cancelled.push(fold.finish(None)?);
             }
         }
@@ -285,7 +304,7 @@ pub(super) fn check(
                 }
             }
         }
-        oracle.roots(roots_for(path), |a, b| range.0 <= a && b <= range.1, &mut fold);
+        oracle.roots(roots_for(path), |_, a, b| range.0 <= a && b <= range.1, &mut fold);
         let expected = fold.finish(Some(dest))?;
         if *row != expected {
             return Err(format!(

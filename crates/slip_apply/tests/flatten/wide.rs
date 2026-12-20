@@ -630,6 +630,8 @@ fn shrink_stage(
     base: Option<&EditSet>,
     previous: &MemFiles,
     mut set: EditSet,
+    trial: usize,
+    failure: &str,
 ) -> EditSet {
     loop {
         let mut smaller = None;
@@ -641,8 +643,15 @@ fn shrink_stage(
             } else {
                 inserts.remove(i - edits.len());
             }
-            let candidate = make_set(set.round, set.files.clone(), edits, inserts);
-            if usable(&candidate, previous) && check_stage(t0, base, &candidate, previous).is_err()
+            let mut candidate = make_set(set.round, set.files.clone(), edits, inserts);
+            if !usable(&candidate, previous) {
+                continue;
+            }
+            set_records::generate(&mut candidate, trial, previous);
+            if candidate.validate().is_ok()
+                && check_stage(t0, base, &candidate, previous).is_err_and(|e| {
+                    e.split_whitespace().next() == failure.split_whitespace().next()
+                })
             {
                 smaller = Some(candidate);
                 break;
@@ -679,7 +688,7 @@ fn exercise_wide(insertions: bool) {
             set_records::generate(&mut set, trial, &previous);
             set.validate().unwrap();
             let flat = check_stage(&t0,base.as_ref(),&set,&previous).unwrap_or_else(|err|{
-                let small = shrink_stage(&t0,base.as_ref(),&previous,set.clone());
+                let small = shrink_stage(&t0,base.as_ref(),&previous,set.clone(),trial,&err);
                 panic!("I4 seed 0x5eed trial {trial} pass {} insertions {insertions}: {err}\nT0 {:?}\nbase {base:?}\nshrunk {small:?}",pass+1,t0.0);
             });
             tested[pass] += 1;
