@@ -214,12 +214,12 @@ fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
 fn wp471_terminal_merge_is_unresolved_until_another_choice_is_available() {
     // The first image cannot parse the stringized call. Pinning f
     // exposes the hook merge only on the following comparison.
-    let src = r#"namespace legacy { int hook(int x){return x;} }
+    let src = r"namespace legacy { int hook(int x){return x;} }
 namespace legacy { int spare(){return 0;} }
 namespace legacy { int f() { return 0; } }
 #define XX(x) (#x, x)
 int main() { return XX(legacy::f()); }
-"#;
+";
     let files =
         [("b.cpp", "#include \"dep/d.h\"\n"), ("dep/d.h", "namespace acme { int hook(int); }\n")];
     for limit in ["1", "2"] {
