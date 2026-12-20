@@ -708,112 +708,16 @@ pub struct LeftOutEntry {
     pub language: String,
 }
 
-/// `-x`/`--language` values Slip parses (`spec/cdb.md` §6).
-const SUPPORTED_LANGUAGE_NAMES: &[&str] = &[
-    "c",
-    "c-header",
-    "cpp-output",
-    "c++",
-    "c++-header",
-    "c++-cpp-output",
-    "objective-c",
-    "objective-c-header",
-    "objective-c-cpp-output",
-    "objective-c++",
-    "objective-c++-header",
-    "objective-c++-cpp-output",
-];
-
-/// File extensions Slip parses (`spec/cdb.md` §6).
-const SUPPORTED_EXTENSIONS: &[&str] =
-    &["c", "cc", "cp", "cpp", "cxx", "c++", "C", "CPP", "cppm", "ixx", "ii", "m", "mm", "M"];
-
-/// Returns `Some(language_label)` when `entry` explicitly names or carries a
-/// file extension for a language Slip does not parse (for example `.S` or
-/// `-x assembler-with-cpp`). Never drops a C, C++, Objective-C, Objective-C++,
-/// or extensionless/malformed entry.
+/// Returns `Some(language_label)` iff Slip's own compilation-database check
+/// (`slip_cdb::database::parse_entry` + `slip_cdb::check::unsupported_language_of_entry`,
+/// `spec/cdb.md` §4–§6) classifies `entry` as a single-input compile of an
+/// unsupported language (for example `.S` or `-x assembler-with-cpp`).
+/// Never re-implements the command-line scan in `xtask`, and never drops a
+/// C, C++, Objective-C, Objective-C++, unsupported-compiler, or malformed
+/// entry.
 pub fn unsupported_language_of(entry: &Value) -> Option<String> {
-    let tokens = entry_tokens(entry);
-    let mut lang_override: Option<&str> = None;
-    let mut i = 1usize; // skip argv[0]
-    while i < tokens.len() {
-        let tok = tokens[i].as_str();
-        if tok == "--" {
-            break;
-        }
-        if tok == "-x" || tok == "--language" {
-            if let Some(val) = tokens.get(i + 1) {
-                lang_override = Some(val.as_str());
-                i += 2;
-                continue;
-            }
-        } else if let Some(val) = tok.strip_prefix("--language=") {
-            lang_override = Some(val);
-        } else if let Some(val) = tok.strip_prefix("-x")
-            && !val.is_empty()
-        {
-            lang_override = Some(val);
-        }
-        i += 1;
-    }
-    if let Some(lang) = lang_override {
-        return (!SUPPORTED_LANGUAGE_NAMES.contains(&lang)).then(|| lang.to_owned());
-    }
-    let file = entry.get("file").and_then(Value::as_str)?;
-    let ext = Path::new(file).extension().and_then(|e| e.to_str())?;
-    (!SUPPORTED_EXTENSIONS.contains(&ext)).then(|| format!(".{ext}"))
-}
-
-fn entry_tokens(entry: &Value) -> Vec<String> {
-    if let Some(args) = entry.get("arguments").and_then(Value::as_array) {
-        return args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-    }
-    let Some(cmd) = entry.get("command").and_then(Value::as_str) else {
-        return Vec::new();
-    };
-    split_shell_words(cmd)
-}
-
-fn split_shell_words(cmd: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for ch in cmd.chars() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-        } else if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                cur.push(ch);
-            }
-        } else if in_double {
-            match ch {
-                '"' => in_double = false,
-                '\\' => escaped = true,
-                _ => cur.push(ch),
-            }
-        } else {
-            match ch {
-                '\\' => escaped = true,
-                '\'' => in_single = true,
-                '"' => in_double = true,
-                c if c.is_ascii_whitespace() => {
-                    if !cur.is_empty() {
-                        out.push(std::mem::take(&mut cur));
-                    }
-                }
-                _ => cur.push(ch),
-            }
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+    let parsed = slip_cdb::database::parse_entry(entry).ok()?;
+    slip_cdb::check::unsupported_language_of_entry(&parsed)
 }
 
 /// Formats `db_entries_left_out=<n>(<language>)` when non-empty.
@@ -3097,5 +3001,49 @@ state = \"planned\"
         .unwrap();
         let l_off = line(&off_point, None);
         assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
+    }
+
+    fn make_db_entry(args: &[&str], file: &str) -> Value {
+        let text = format!(
+            "{{\"directory\":\"/c/build\",\"arguments\":[{}],\"file\":\"{file}\"}}",
+            args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(",")
+        );
+        json::parse(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn wp481_x_after_the_input_is_not_the_language() {
+        let e = make_db_entry(
+            &["c++", "-c", "/c/src/a.cpp", "-x", "assembler-with-cpp"],
+            "/c/src/a.cpp",
+        );
+        assert_eq!(unsupported_language_of(&e), None, "a C++ entry must be kept");
+    }
+
+    #[test]
+    fn wp481_x_as_the_value_of_another_option_is_not_the_language() {
+        let e = make_db_entry(
+            &["c++", "-Xclang", "-x", "-Xclang", "c++", "-c", "/c/src/b.cpp"],
+            "/c/src/b.cpp",
+        );
+        assert_eq!(unsupported_language_of(&e), None, "a C++ entry must be kept");
+    }
+
+    #[test]
+    fn wp481_closure_filter_keeps_cxx_unit_with_trailing_x() {
+        let db = br#"[
+  {"directory":"/c/build","arguments":["c++","-c","/c/src/a.cpp"],"file":"/c/src/a.cpp"},
+  {"directory":"/c/build","arguments":["c++","-c","/c/src/b.cpp","-x","assembler-with-cpp"],"file":"/c/src/b.cpp"}
+]"#;
+        let units: BTreeSet<String> = ["a.cpp", "b.cpp"].into_iter().map(str::to_owned).collect();
+        let FilteredDatabase { database, missing, left_out } =
+            filter_database_with_report(db, Path::new("/c/src"), &units).unwrap();
+        let text = String::from_utf8(database).unwrap();
+        assert!(
+            text.contains("b.cpp"),
+            "C++ unit b.cpp must not be left out ({left_out:?}), missing={missing:?}"
+        );
+        assert!(left_out.is_empty(), "expected no left_out entries: {left_out:?}");
+        assert!(missing.is_empty(), "expected no missing entries: {missing:?}");
     }
 }

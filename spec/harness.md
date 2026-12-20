@@ -7,10 +7,11 @@ re-implementable definition of "passes".
 `xtask` is a workspace member run through the alias `cargo xtask`. It is
 `#![forbid(unsafe_code)]`, links none of the crates that link Kiln, and
 reaches `slip` only as a built executable. Its only dependencies are the
-workspace crates `slip_model`, `slip_exec` and `slip_verify` (path
-dependencies through `[workspace.dependencies]`; `slip_verify` links no
-Kiln and depends on `slip_model` only, and gives the transform runner the
-one rule of whether a result permits writing, §6.3), and through
+workspace crates `slip_model`, `slip_exec`, `slip_verify` and `slip_cdb` (path
+dependencies through `[workspace.dependencies]`; `slip_verify` and `slip_cdb`
+link no Kiln and depend on Kiln-free workspace crates only, giving the transform
+runner the one rule of whether a result permits writing, §6.3, and the corpus
+harness Slip's own compilation-database language check), and through
 `slip_exec` `signal-hook`, which §3.1 allows.
 
 M0 defines the gate (§2), the lints (§3), the work-package table (§4), the

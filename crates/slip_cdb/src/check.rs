@@ -4,7 +4,9 @@ use std::path::Path;
 
 use slip_model::{Command, Language};
 
-use crate::normalise::{Item, base_name, scan};
+use crate::normalise::{
+    Item, LAUNCHERS, UNSUPPORTED_COMPILERS, VERBOSE, base_name, is_action, scan,
+};
 
 /// Would the front end accept a command, and as what language
 /// (`spec/cdb.md` §6)?
@@ -141,4 +143,137 @@ pub fn is_cxx_driver(argv0: &str) -> bool {
         _ => name,
     };
     name.ends_with("++")
+}
+
+/// Returns `Some(language)` iff Slip's own compilation-database command-line
+/// rules (`spec/cdb.md` §4–§6, [`crate::normalise::scan`] and [`ByExtension`])
+/// classify `entry` as a single-input compile of an unsupported language (for
+/// example `.S` or `-x assembler-with-cpp`).
+///
+/// Fails toward keeping (`None`): malformed entries, unreadable response files,
+/// unsupported compilers (`cl`/`clang-cl`), non-compile actions (`-E`, `-M`),
+/// multi-input or zero-input commands, mismatched `file`/input names,
+/// extensionless inputs without `-x`, and every C, C++, Objective-C, or
+/// Objective-C++ entry return `None`.
+pub fn unsupported_language_of_entry(entry: &crate::database::Entry) -> Option<String> {
+    let arguments = crate::rsp::expand(Path::new(&entry.directory), &entry.arguments).ok()?;
+    let mut first = 0;
+    while first + 1 < arguments.len() && LAUNCHERS.contains(&base_name(&arguments[first])) {
+        first += 1;
+    }
+    let argv0 = arguments.get(first)?;
+    let kind = base_name(argv0).to_lowercase();
+    let kind = kind.strip_suffix(".exe").unwrap_or(&kind);
+    if UNSUPPORTED_COMPILERS.contains(&kind) {
+        return None;
+    }
+    let items = scan(&arguments[first + 1..]).ok()?;
+    let inputs: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Input(input) => Some(*input),
+            _ => None,
+        })
+        .collect();
+    for item in &items {
+        if let Item::Option(option) = item
+            && (is_action(option) || (*option == VERBOSE && inputs.is_empty()))
+        {
+            return None;
+        }
+    }
+    let [input] = inputs.as_slice() else { return None };
+    if Path::new(&entry.file).file_name() != Path::new(input).file_name() {
+        return None;
+    }
+    let mut argv = Vec::with_capacity(items.len() + 1);
+    argv.push(argv0.as_bytes().to_vec());
+    for item in &items {
+        match item {
+            Item::Removed => {}
+            Item::Option(arg) | Item::Input(arg) => argv.push(arg.as_bytes().to_vec()),
+            Item::OptionValue(option, value) => {
+                argv.push(option.as_bytes().to_vec());
+                argv.push(value.as_bytes().to_vec());
+            }
+        }
+    }
+    let command = Command { directory: entry.directory.as_bytes().to_vec(), argv, env: Vec::new() };
+    match ByExtension.check(&command, b"") {
+        Ok(_) | Err(Rejection::UnsupportedFlag(_)) => None,
+        Err(Rejection::UnsupportedLanguage(detail)) => {
+            if detail.starts_with("input ") {
+                None
+            } else {
+                Some(detail)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unsupported_language_of_entry;
+    use crate::database::Entry;
+
+    fn make(args: &[&str], file: &str) -> Entry {
+        Entry {
+            directory: "/c/build".to_owned(),
+            file: file.to_owned(),
+            arguments: args.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn wp481_unsupported_language_follows_cdb_s6() {
+        // `-x` after the input has no effect: a.cpp is C++.
+        assert_eq!(
+            unsupported_language_of_entry(&make(
+                &["c++", "-c", "/c/src/a.cpp", "-x", "assembler-with-cpp"],
+                "/c/src/a.cpp",
+            )),
+            None
+        );
+        // `-x` as the value of `-Xclang` is not a language flag: b.cpp is C++.
+        assert_eq!(
+            unsupported_language_of_entry(&make(
+                &["c++", "-Xclang", "-x", "-Xclang", "c++", "-c", "/c/src/b.cpp"],
+                "/c/src/b.cpp",
+            )),
+            None
+        );
+        // Genuine assembly entries are classified as unsupported languages.
+        assert_eq!(
+            unsupported_language_of_entry(&make(&["cc", "-c", "/c/src/a.S"], "/c/src/a.S")),
+            Some(".S".to_owned())
+        );
+        assert_eq!(
+            unsupported_language_of_entry(&make(
+                &["cc", "-x", "assembler-with-cpp", "-c", "/c/src/a.c"],
+                "/c/src/a.c",
+            )),
+            Some("assembler-with-cpp".to_owned())
+        );
+        // `-x c++` before a `.S` input overrides to C++ (kept).
+        assert_eq!(
+            unsupported_language_of_entry(&make(
+                &["c++", "-x", "c++", "-c", "/c/src/override.S"],
+                "/c/src/override.S",
+            )),
+            None
+        );
+        // Unsupported compiler, action flag, extensionless input: kept.
+        assert_eq!(
+            unsupported_language_of_entry(&make(&["cl.exe", "/c", "/c/src/a.S"], "/c/src/a.S")),
+            None
+        );
+        assert_eq!(
+            unsupported_language_of_entry(&make(&["cc", "-E", "/c/src/a.S"], "/c/src/a.S")),
+            None
+        );
+        assert_eq!(
+            unsupported_language_of_entry(&make(&["cc", "-c", "/c/src/no_ext"], "/c/src/no_ext")),
+            None
+        );
+    }
 }

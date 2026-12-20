@@ -7207,3 +7207,166 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         Some(0)
     );
 }
+
+/// WP-481 F2 (M8): `targets::run` closure path (`--no-tests`) leaves out `.S`
+/// entries from the closure database, logs each left-out path, and reports
+/// `db_entries_left_out=1(.S)` on the outcomes line, target line, and result
+/// JSON.
+#[test]
+fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
+    let fx = target_fixture();
+    let asm = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    entries.push(Value::Object(vec![
+        ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
+        (
+            "arguments".to_owned(),
+            Value::Array(vec![
+                Value::Str("cc".to_owned()),
+                Value::Str("-c".to_owned()),
+                Value::Str(asm.display().to_string()),
+            ]),
+        ),
+        ("file".to_owned(), Value::Str(asm.display().to_string())),
+    ]));
+    write_json(&fx.layout.database(), &Value::Array(entries));
+
+    let unit = |name: &str| fx.layout.src.join(name).display().to_string();
+    let reply = fx.stage.join("file-api-reply");
+    write_file_api_reply(
+        &reply,
+        &[
+            ("t1#", "T1", &["a#"], vec![unit("ok_tu.cpp")]),
+            ("t2#", "T2", &["a#", "b#"], vec![unit("unchanged_tu.cpp")]),
+            (
+                "a#",
+                "A",
+                &[],
+                vec![unit("refused_tu.cpp"), unit("clang_rejected_tu.cpp"), unit("fast_asm.S")],
+            ),
+            (
+                "b#",
+                "B",
+                &[],
+                vec![unit("verify_rejected_tu.cpp"), unit("indeterminate_tu.cpp"), unit("gen.cpp")],
+            ),
+        ],
+    );
+    let bin = fx.stage.join("cmake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let cmake = bin.join("cmake");
+    fs::write(
+        &cmake,
+        format!(
+            "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
+            reply.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env = fx.env();
+    let mut path = OsString::from(&bin);
+    path.push(":");
+    path.push(env.path.clone().unwrap_or_default());
+    env.path = Some(path);
+
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T1\", \"T2\"]\n\
+             tier = \"manual\"\nstate = \"planned\"\n\
+             [[mini-tests.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n"
+        ),
+    )
+    .unwrap();
+    let opts = RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-tests") };
+    let mut out = Vec::new();
+    let passed = targets::run(&fx.repo, &opts, &env, &mut out);
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    assert!(passed.is_ok(), "{passed:?}\n{transcript}");
+    assert!(
+        transcript.contains("database filter: db_entries_left_out=1(.S)")
+            && transcript.contains("left out (.S): fast_asm.S"),
+        "closure log must name left-out assembly entry:\n{transcript}"
+    );
+    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
+    assert!(
+        outcomes.contains("db_entries_left_out=1(.S)"),
+        "outcomes line must carry db_entries_left_out=1(.S):\n{transcript}"
+    );
+    let tline = target_line(&out);
+    assert!(tline.contains("db_entries_left_out=1(.S)"), "target line: {tline}");
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    assert_eq!(
+        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
+        Some("db_entries_left_out=1(.S)"),
+        "{doc:?}"
+    );
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let migrate_line = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
+    let at = migrate_line.find(" --db ").unwrap() + " --db ".len();
+    let filtered_db = fs::read_to_string(migrate_line[at..].split(' ').next().unwrap()).unwrap();
+    assert!(!filtered_db.contains("fast_asm.S"), "filtered db must omit .S:\n{filtered_db}");
+}
+
+/// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries,
+/// logs each left-out path, and reports `db_entries_left_out=1(.S)` on the
+/// outcomes line, target line, and result JSON.
+#[test]
+fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
+    let fx = target_fixture();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.expected_diff]]\ntest = \"T2:S.d\"\nwhy = \"T2\"\nuntil = \"u\"\n",
+    );
+    let asm = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    entries.push(Value::Object(vec![
+        ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
+        (
+            "arguments".to_owned(),
+            Value::Array(vec![
+                Value::Str("cc".to_owned()),
+                Value::Str("-c".to_owned()),
+                Value::Str(asm.display().to_string()),
+            ]),
+        ),
+        ("file".to_owned(), Value::Str(asm.display().to_string())),
+    ]));
+    write_json(&fx.layout.database(), &Value::Array(entries));
+    let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    write_file_api_reply(
+        &fx.stage.join("file-api-reply"),
+        &[
+            ("t1#", "T1", &[], s(&["ok_tu.cpp", "unchanged_tu.cpp"])),
+            ("t2#", "T2", &["a#", "b#"], Vec::new()),
+            ("a#", "A", &[], s(&["refused_tu.cpp", "clang_rejected_tu.cpp", "fast_asm.S"])),
+            ("b#", "B", &[], s(&["verify_rejected_tu.cpp", "indeterminate_tu.cpp", "gen.cpp"])),
+        ],
+    );
+
+    let opts = target_options(&fx, "mini-tests");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    assert!(
+        transcript.contains("database filter: db_entries_left_out=1(.S)")
+            && transcript.contains("left out (.S): fast_asm.S"),
+        "target_tests log must name left-out assembly entry:\n{transcript}"
+    );
+    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
+    assert!(
+        outcomes.contains("db_entries_left_out=1(.S)"),
+        "target_tests outcomes line must carry db_entries_left_out=1(.S):\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    assert_eq!(
+        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
+        Some("db_entries_left_out=1(.S)"),
+        "{doc:?}"
+    );
+    let tline = target_line(transcript.as_bytes());
+    assert!(tline.contains("db_entries_left_out=1(.S)"), "target_tests line: {tline}");
+}
