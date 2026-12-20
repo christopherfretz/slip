@@ -1,4 +1,8 @@
 exact derived
 removed lib::make(lib::X)
 derived-added make<lib::X>(lib::X)
-derived-changed FF::<friend ftf<4>()>::<operands>
+changed FF
+added FF::<friend ftf<4>()>
+removed FF::<friend ftf<4>()>
+derived-added FF::<friend ftf<4>()>::<operands>
+derived-removed FF::<friend ftf<4>()>::<operands>
