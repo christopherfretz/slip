@@ -259,6 +259,53 @@ mod tests {
         });
     }
 
+    #[test]
+    fn pending_keeps_each_tainted_opener_with_its_own_inputs() {
+        let x = concat!(
+            "#pragma once\n",
+            "#if FLAG\n#include \"missing.h\"\n#endif\n",
+            "#if ABSENT\n#include \"missing.h\"\n#endif\n",
+        );
+        let dep = "#include \"x.h\"\n";
+        let main = "#define FLAG 0\n#include \"x.h\"\n#include \"dep/dep.h\"\nint use_it();\n";
+        let files = [("dep/dep.h", dep), ("x.h", x), ("main.cpp", main)];
+        fixture_with(&files, &[], |input, ro| {
+            let output = crate::digest(input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            assert_eq!(pending.groups.len(), 2);
+            assert_eq!(pending.opener, Some((b"x.h".to_vec(), 2, 1)));
+            for (group, line) in pending.groups.iter().zip([2, 5]) {
+                assert_eq!(group.opener.as_ref().unwrap().1, line);
+                assert_eq!(
+                    group.causes,
+                    [crate::Cause::Unsupported("ownership/skipped-group-in-tainted-file")]
+                );
+            }
+            assert_eq!(pending.groups[0].definitions, [(b"main.cpp".to_vec(), 0, 14)]);
+            assert!(pending.groups[1].definitions.is_empty());
+        });
+    }
+
+    #[test]
+    fn pending_unplaced_definition_is_distinct_from_no_definition() {
+        fixture(|input, ro| {
+            let mut inc = input.inclusions.unwrap().clone();
+            let def = inc
+                .stream
+                .defs
+                .iter_mut()
+                .find(|d| inc.stream.name_strs[d.name as usize].as_ref() == "Y_H")
+                .unwrap();
+            def.directive.1 = slip_kiln::kiln::source::Loc::INVALID;
+            let input = Input { inclusions: Some(&inc), ..*input };
+            let output = crate::digest(&input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            assert_eq!(pending.groups.len(), 1);
+            assert!(pending.groups[0].unknown_definition);
+            assert!(pending.groups[0].definitions.is_empty());
+        });
+    }
+
     /// SF-D2: a first match after the decision fails the walk, in release
     /// builds as in debug ones (`assert!`, not `debug_assert!`): here in
     /// the caller's closure of `run_decided`, the window the decision
