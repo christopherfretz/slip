@@ -2245,16 +2245,45 @@ The observer is **verified** when there is no finding.
    `ok`, including a failed default instantiation or an incomplete
    class whose deferred declarations were never replayed.
 
-   **Kiln assumptions.** Kiln leaves the bit set when it attaches the
-   expression. Equal pairs of absence and the bit on corresponding
-   parameters of complete, error-free units mean only that those two
-   parameters have no instantiated default to compare. A different
-   parameter can hold one, including a constructor selected by class
-   template argument deduction or a concrete member specialisation.
-   Such expressions, eagerly parsed defaults (including local classes),
-   and the pattern's written expression are compared as before.
-   The contract includes overload resolution with Clang's `enable_if`
-   attribute. A default template argument is outside this rule.
+   **Kiln assumptions.** This rule relies on Kiln WP-5474,
+   `spec/ast.md` §16.10 and the cases in
+   `crates/kiln_driver/tests/default_arg_pending.rs`.
+
+   - **Materialisation on use.** A function produced by instantiation
+     can defer a default until the first use that needs it. Every such
+     use materialises the expression on the corresponding parameter or
+     diagnoses an error. This includes unevaluated operands (`noexcept`,
+     `decltype`, `sizeof` and `requires`), exception specifications,
+     default member initialisers, uses between redeclarations, and overload
+     resolution with Clang's `enable_if` attribute. Failed instantiation
+     restores the pending pair and emits an error. Class replay either
+     finishes or leaves an error. Neither failure can qualify here.
+   - **Inheritance.** A merged declaration that writes no default can
+     inherit a deferred one. For an explicit specialisation of a function
+     or member, read the pair on its first declaration. Later declarations,
+     including a separate definition, can say `(None, clear)` in either
+     case. That pair describes only that declaration. The strict stream
+     and the definition tree retain a pending first declaration when the
+     chain supplies no expression. A default materialised before the
+     specialisation was written can already be present on the first
+     declaration.
+   - **Import.** A module declaration image may defer a parameter's
+     default until its bodies are available. Kiln replays the default
+     for a specialisation that needs it. A materialised imported pattern
+     already carries the expression.
+   - **Pair semantics.** Setting the expression leaves the pending bit
+     unchanged. `(Some, set)` records a materialised deferred default,
+     `(Some, clear)` an expression never deferred on that declaration.
+     Compare both expressions normally. Generic lambda call operators
+     can be eager or lazy depending on the closure's scope. The same
+     pair rule applies in either case.
+
+   Equal `(None, set)` pairs therefore mean only that neither corresponding
+   parameter has an instantiated default to compare. The selected
+   constructor can have one while a deduction guide has none, as can a
+   concrete member specialisation while its pattern has none. Compare
+   those expressions and the written pattern as before. Default template
+   arguments are outside this rule.
 
    The section counts each such key under cause
    `ParamData/flags-default-arg-pending`, kind `default_argument`,
