@@ -1638,7 +1638,7 @@ fn wp329_conversion_id_inside_an_opaque_profile_fails_closed() {
     );
 }
 
-/// WP-467: the TinyPtrVector shape. `{conv}` names a conversion from the
+/// WP-467: the `TinyPtrVector` shape. `{conv}` names a conversion from the
 /// conversion function template's body.
 fn wp467_tiny(conv: &str) -> String {
     format!(
@@ -1665,7 +1665,8 @@ fn wp467_tiny(conv: &str) -> String {
 /// The digest of the conversion function template whose body names a
 /// conversion by `conv`.
 fn wp467_digest(conv: &str) -> U {
-    let name = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+    let name =
+        "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
     let units = units(&wp467_tiny(conv));
     let unit = units.get(name).unwrap_or_else(|| panic!("{conv}: {:?}", units.keys()));
     assert!(unit.causes.is_empty(), "{conv}: {unit:?}");
@@ -1720,7 +1721,8 @@ fn wp467_conversion_name_of_another_denoted_type_differs() {
 fn wp467_alias_operand_is_kept_through_a_qualifier() {
     let prelude = "namespace n { template<class...> using void_t = void; }\n\
         template<class> struct W {};\n\
-        template<class> struct Q { typedef int type; };\n";
+        template<class> struct Q { typedef int type; };\n\
+        template<class, class> struct Q2 { typedef int type; };\n";
     let name = "template <class> void observe(type-parameter-0-0)";
     let digest = |conv: &str| {
         let source = format!(
@@ -1738,6 +1740,7 @@ fn wp467_alias_operand_is_kept_through_a_qualifier() {
         "n::void_t<n::void_t<typename T::conv>> *",
         "W<n::void_t<typename T::conv>>",
         "typename Q<W<n::void_t<typename T::conv>>>::type",
+        "typename Q2<n::void_t<typename T::conv>, T>::type",
         "typename T::template R<n::void_t<typename T::conv>>",
     ] {
         let missing = conv.replace("T::conv", "T::missing");
@@ -1766,4 +1769,17 @@ fn wp467_alias_operand_is_kept_through_a_typedef() {
         unit.digest
     };
     assert_ne!(digest("conv"), digest("missing"));
+}
+
+/// spec/landed/digest/WP-467.md: a level the walk does not enter (here a
+/// member pointer, whose class drops the alias's argument) carries
+/// `spelling/conversion-name`, as before.
+#[test]
+fn wp467_a_level_the_walk_does_not_enter_is_a_cause() {
+    let source = "template<class...> using void_t = void;\n\
+        template<class> struct W {};\n\
+        template<class T> void observe(T t) { (void)t.operator int W<void_t<typename T::conv>>::*(); }\n";
+    let units = units(source);
+    let unit = &units["template <class> void observe(type-parameter-0-0)"];
+    assert!(unit.causes.contains(&Cause::Unaccounted("spelling/conversion-name")), "{unit:?}");
 }

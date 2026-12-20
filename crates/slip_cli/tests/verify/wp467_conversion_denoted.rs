@@ -74,7 +74,7 @@ fn assert_refuted(out: &super::Out, report: &Value, holder: &str) {
     );
 }
 
-/// The TinyPtrVector shape: a class template whose conversion function
+/// The `TinyPtrVector` shape: a class template whose conversion function
 /// template calls the plain conversion by its conversion-function-id.
 fn tiny(ns: &str, arr: &str) -> String {
     format!(
