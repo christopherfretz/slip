@@ -1606,7 +1606,9 @@ wrong, so the harness gets it wrong on purpose. From the run's edit set
 it makes, one at a time:
 
 - the edit set without edit `i`, for every `i` if there are at most 8
-  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7`;
+  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7` (with it go the instances at
+  its range, which no other edit or site refusal has: an instance stands
+  at one, `spec/edits.md` §6.1);
 - the edit set with one more edit: the pieces of the first edit, at a
   `kept` range (the first 4 in order);
 - the edit set with the `key` of one spelled piece replaced by its
@@ -2050,7 +2052,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   judge's stringized split), `source=judge_pair` (class
   `directive_visibility_unknown`, a judge directive pair) and
   `source=verify_gate` (class `verify_rejected`, an edit under a reader the
-  publication gate rejected). A pin none of these names is `unattributed`
+  publication gate rejected, or a unit refuted by the ownership fold or a
+  spelling obligation). For these unit pins the run's `refutations` list
+  records the specific cause, evidence and adopted key
+  ([WP-477](landed/migrate/WP-477.md)). A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
   With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
   caller set it) each round also writes the refusal-chain census

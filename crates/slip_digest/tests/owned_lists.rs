@@ -182,6 +182,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: true,
                     },
                 );
@@ -197,6 +198,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     },
                 );
@@ -212,6 +214,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     },
                 );
@@ -386,6 +389,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     names: false,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: true,
                 },
             );
@@ -567,6 +571,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             names: true,
                             rule_use,
                             reach_net: false,
+                            tokens: &[],
                             owned_lists,
                         },
                     )
@@ -742,6 +747,7 @@ fn wp172_instantiated_hidden_friend_variants() {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: true,
                 },
             );

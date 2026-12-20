@@ -331,7 +331,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, a.findings as usize, &|pos| {
+        .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
@@ -414,6 +414,12 @@ fn collect_ladder(
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
     evidence.insert(observer, data);
+}
+
+// The in-process planner needs every made key for repair. Standalone
+// verify (including harness selections) retains its display limit.
+fn ownership_limit(a: &VerifyArgs, migration: bool) -> usize {
+    if migration && a.harness_selection.is_none() { usize::MAX } else { a.findings as usize }
 }
 
 // An unchanged candidate outside the overlay needs the exact pre-shard
@@ -741,6 +747,7 @@ mod tests {
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,

@@ -50,6 +50,7 @@ fn digested(p: &Parsed<'_>) -> Digested {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let out = slip_digest::digest(&input, &options);

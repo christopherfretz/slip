@@ -63,6 +63,7 @@ fn digest_counted(label: &str, src: &str, names: bool, max_steps: u64) -> (usize
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let (out, work) = slip_digest::digest_counted(&input, &opts);
                 let deep = out.causes.iter().filter(|(_, c)| *c == TOO_DEEP).count();
@@ -277,6 +278,7 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let (out, work) = slip_digest::digest_counted(&input, &opts);
                 let causes: BTreeMap<Digest, Cause> = out.causes.iter().copied().collect();
@@ -767,6 +769,7 @@ fn units_under(
                     rule_use: !rules.is_empty(),
                     owned_lists: !rules.is_empty(),
                     reach_net: false,
+                    tokens: &[],
                 };
                 let out = slip_digest::digest(&input, &opts);
                 let causes: BTreeMap<Digest, Cause> = out.causes.iter().copied().collect();

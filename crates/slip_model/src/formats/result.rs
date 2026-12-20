@@ -458,6 +458,10 @@ fn violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
 
 fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
     let ts = &x.tokens.tokens;
+    // Row 4 retains the by-outcome state even with row 5's residue.
+    // Multiple post-image landings can share one listed source edit.
+    let labelled = x.state == State::VerifiedByOutcome
+        && x.residue.iter().any(|r| r.reasons == residue_reasons::NOT_INSTANTIATED);
     for (i, t) in ts.iter().enumerate() {
         if i > 0 && ts[i - 1].token >= t.token {
             return Some((Loc::Token(i), "tokens are not strictly ascending by token"));
@@ -481,7 +485,10 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
                 "reason is present without outcome_only or absent with it",
             ));
         }
-        if matches!(x.state, State::Verified | State::VerifiedByOutcome) && unvouched != 0 {
+        if unvouched != 0
+            && (x.state == State::Verified
+                || (x.state == State::VerifiedByOutcome && (!labelled || t.outcome_only != 0)))
+        {
             return Some((
                 Loc::Token(i),
                 "a verified result has a token that is not vouched or covered",

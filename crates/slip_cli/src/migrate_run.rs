@@ -66,6 +66,7 @@ use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 mod blame;
+mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
@@ -181,6 +182,8 @@ struct RoundSummary {
 /// not be bound and the image was published unverified.
 #[derive(Clone, Debug, Default)]
 struct GateRecord {
+    issues: Vec<issues::Issue>,
+    issue_pins: BTreeMap<Digest, BTreeSet<String>>,
     checked: bool,
     verify_round: u64,
     /// Rejected readers, by observer, with their main files.
@@ -1128,7 +1131,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             judge_counts = metrics;
             let rejected = winner.as_mut().and_then(|w| w.rejected.take());
-            if let (Some(winner), Some((overlay, verdict))) = (&winner, rejected) {
+            if let (Some(winner), Some((overlay, mut verdict))) = (&winner, rejected) {
+                verdict.attribute(&fold_out, &overlay, &winner.set);
                 // WP-250: the judged image has a reader rejected outright. It
                 // is repaired as a stop's image would be, and its sites wait
                 // for the next judge pass rather than being pinned.
@@ -1345,13 +1349,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
             };
-            let checked = basis.publication(
+            let mut checked = basis.publication(
                 edit_set_id,
                 &edit_set,
                 || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
+            checked.verdict.attribute(&fold_out, &checked.image.1, &edit_set);
             let verdict = &checked.verdict;
             let decision = publication::decide(
                 &verdict.no_pre_image,
@@ -1377,9 +1382,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));
             }
         }
+        let mut withheld_issue = false;
         if let Some((mut record, repairs, stops)) = pending {
             if repairs.is_empty() {
-                if stops {
+                if !record.issues.is_empty() {
+                    withheld_issue = true;
+                    let ownership =
+                        record.issues.iter().any(|i| i.ownership() && i.entity.is_none());
+                    let spelling =
+                        record.issues.iter().any(|i| !i.ownership() && i.entity.is_none());
+                    issues::unplaced(ownership, spelling)
+                        .unwrap_or("unresolved_refutation")
+                        .clone_into(&mut stop_reason);
+                } else if stops {
                     "verify_rejected".clone_into(&mut stop_reason);
                 }
             } else {
@@ -1388,13 +1403,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 record.holders_added = repairs.holders.len() as u64;
                 pins_added += record.pins_added;
                 frozen_added += record.frozen_added;
+                for issue in &record.issues {
+                    if let Some(key) = issue.entity.filter(|k| repairs.pins.contains(k)) {
+                        record.issue_pins.entry(key).or_default().insert(issue.cause.to_owned());
+                    }
+                }
                 for key in &repairs.pins {
                     if !pins.adopted.contains(key) {
                         adopted_now.push((*key, PinSource::VerifyGate));
                     }
-                    pinned_by
-                        .entry(*key)
-                        .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
+                    pinned_by.entry(*key).or_insert_with(|| {
+                        record.issue_pins.get(key).cloned().unwrap_or_else(|| {
+                            BTreeSet::from([publication::FROZEN_CAUSE.to_owned()])
+                        })
+                    });
                 }
                 pins.adopted.extend(repairs.pins);
                 frozen.extend(repairs.frozen);
@@ -1488,8 +1510,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Re-fold guard pins before applying the image. On a pin or round
         // limit, report the stop with an empty image.
-        final_edit_set = if blocked || stop_reason == "verify_rejected" {
-            let cause = if stop_reason == "verify_rejected" {
+        final_edit_set = if blocked || withheld_issue || stop_reason == "verify_rejected" {
+            let cause = if withheld_issue || stop_reason == "verify_rejected" {
                 publication::FROZEN_CAUSE
             } else if stringized_blocked {
                 "stringized_argument_unverified"
@@ -1678,9 +1700,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    let (ownership_issues, failed_spellings) =
+        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
+            if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
+        });
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -1796,6 +1822,7 @@ fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
 fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> GateRecord {
     let mut record = GateRecord {
         checked: verdict.checked,
+        issues: verdict.issues.clone(),
         verify_round: verdict.verify_round,
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
@@ -3003,6 +3030,16 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
+fn refutations(rounds: &[RoundSummary]) -> impl Iterator<Item = (u64, &issues::Issue, bool)> {
+    rounds.iter().flat_map(|r| {
+        r.publication.iter().flat_map(move |g| {
+            g.issues
+                .iter()
+                .map(move |i| (r.round, i, i.entity.is_some_and(|k| g.issue_pins.contains_key(&k))))
+        })
+    })
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -3125,6 +3162,14 @@ fn render_summary_json(
         ("to", Value::Str(MigrateRule::format_path(&rule.to))),
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
+        (
+            "refutations",
+            Value::Array(
+                refutations(rounds)
+                    .map(|(round, issue, pinned)| issue.json(round, pinned))
+                    .collect(),
+            ),
+        ),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
         ("frozen_observers", frozen_observers_json(frozen_explain)),

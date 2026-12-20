@@ -7,9 +7,9 @@ claims:
   main.cpp:2:34+1 replace "g" t0 votes=1 none [d53c5070]
   main.cpp:3:17+1 keep t0 votes=1 none
   main.cpp:3:34+1 keep t0 votes=1 none
-  main.cpp:4:43+1 replace "g" t0 votes=1 none [d53c5070]
-  main.cpp:4:51+1 replace "g" t0 votes=1 none [85f5d4ed]
-  main.cpp:4:59+1 replace "g" t0 votes=1 none [85f5d4ed]
+  main.cpp:4:43+1 replace dependent("g", "f") t0 votes=1 none [d53c5070]
+  main.cpp:4:51+1 replace dependent("g", "f") t0 votes=1 none [85f5d4ed]
+  main.cpp:4:59+1 replace dependent("g", "f") t0 votes=1 none [85f5d4ed]
 changed:
 instances:
   main.cpp:4:43+1 7a3aeeab n::t<n::S>(n::S, n::S *) [d53c5070]

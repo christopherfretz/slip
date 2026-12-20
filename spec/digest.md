@@ -2778,6 +2778,84 @@ same candidates and of the exact same kinds, and equal `sel`:
    resistance), so the strict unit digests cannot differ (`verify.md` §4 step
    2r treats that contradiction as a `CompareError`).
 
+
+### 8.2 A declared dependent token (WP-294)
+
+A rename that edits a dependent name declares the token it wrote
+(`Declared.tokens`, `spec/verify.md` §2; `spec/landed/edits/WP-154.md`):
+a post-image file, a byte range, the name before (`was`) and after
+(`now`). Only the verify job's walks of the post-image are given the
+tokens (`Options::tokens`): step 1's, and step 6's second parse that
+locates the findings (whose digests must be step 1's, else the observer
+is `unverifiable`); every other walk is given none and nothing below
+runs.
+
+Before any unit is written, the walk decides, for each pattern node of
+a dependent name (Kiln `spec/ast.md` §18.9.4: `PatternNode::Expr` of an
+`UnresolvedLookupExpr`, a `DependentScopeDeclRefExpr` or a
+`CXXDependentScopeMemberExpr`), whether it is **respelled**:
+
+1. its entry's name range (§18.2, the name alone), taken to where it is
+   spelled, starts at a declared token's file and `lo`, and the node's
+   name is the identifier `now`;
+2. **every** row of the entry in this parse (Kiln's per-specialisation
+   table, §18.9) has an entity, and that entity's origin
+   (`slip_kiln::written::origin`) gets its key, under the run's rules and
+   ownership, through a rule that applies to the origin and whose `name`
+   is `now` and `to_name` is `was`. An entry with no row is respelled
+   too (no specialisation of this observer depends on it); whether its
+   token is verified is the run's (below, "Homes and cover").
+
+A respelled node writes its name as `Name::Identifier(was)` (the name
+word of `digest-kinds.md` §4.6) wherever the name is written into a
+unit's own stream; inside a key, a type or a profile it is written as
+spelled. Nothing else changes: the found set of an unresolved call is
+written as before (its references mapped by the rules), each
+specialisation writes the entity it resolved to by its mapped key, and
+every other name of the holder is compared as before. So the holder's
+digest is equal only when the token is its one difference and each
+instantiated use denotes a renamed subject; a node that fails rule 2 is
+written as `now` and the holder is `changed`.
+
+The walk counts `digest.tokens.at_token` (pattern nodes at a token
+with its new name), `digest.tokens.respelled`,
+`digest.tokens.rows_failed` and `digest.tokens.without_rows` (the nodes
+respelled whose entry has no row), only when given tokens.
+
+**Homes and cover.** For each entry it respelled the walk records its
+**homes** (shard section 39, `token_homes`, `spec/model.md` §8.14): the
+units whose own stream wrote the name, each as `(key, digest, ordinal)`,
+the ordinal being the entry's rank among the token's entries with that
+unit as a home, in the order of their name locations. A write is traced
+to the unit being written when that unit's stream is hashed; the digest
+names the unit, which must be the one unit of the observer with that
+digest and determinate. The writes of the numbering mode are no digest's
+and are not traced. An entry is `complete` when every write was traced.
+The run then decides each token (`slip_verify::tokens`,
+`spec/landed/edits/WP-154.md` §6.7 as WP-294 builds it):
+
+- An entry with rows is **vouched** in its observer: each row binds a
+  renamed subject (rule 2).
+- An entry with no row is **covered** when it is complete, has a home,
+  and another observer of the run whose state is `verified` vouches an
+  entry of the same token whose homes include every home of it: the same
+  key, the same digest, the same ordinal. One observer's evidence never
+  covers another observer's different copy of the pattern.
+- An entry with no row that is not covered is **not instantiated**: no
+  observer of the run instantiates that copy. Its token is residue of
+  category `dependent` with the reason `not_instantiated`
+  (`spec/edits.md` §8.4): the edit is written, the state is
+  `verified_with_residue`, the site is listed, and the exit is a
+  mention's (a label: it asks for no `--allow-residue` and alone leaves
+  the exit status 0).
+
+**What it does not check.** It reads the post-image's rows only. What
+the name bound before is compared through the units that write it (each
+specialisation); where none does and the outcome is equal, a different
+binding is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
+one-sided"). A token no observer instantiates is not verified: it is
+the residue above, never silent and never accepted as verified.
+
 ## 9. Values that come from names and positions
 
 `__func__`, `__PRETTY_FUNCTION__` and the fields of `std::source_location`

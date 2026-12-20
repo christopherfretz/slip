@@ -796,6 +796,9 @@ pub struct FoldOutput {
     /// `m4.fold.movers` of them), sorted. Diagnostic, as `stay_why` is: no part of the
     /// basis.
     pub mover_units: Vec<Digest>,
+    /// Sole namespace unit recorded for each non-unit entity. Used to
+    /// attribute post-image findings to movers, never to seed a plan.
+    pub member_owners: BTreeMap<Digest, Digest>,
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
@@ -3608,6 +3611,11 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         mover_units: mover_units.into_iter().collect(),
+        member_owners: entities
+            .iter()
+            .filter(|(_, e)| !e.ever_unit && e.units.len() == 1)
+            .map(|(key, e)| (*key, *e.units.first().unwrap()))
+            .collect(),
         stayer_units: stayer_units.into_iter().collect(),
         adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
