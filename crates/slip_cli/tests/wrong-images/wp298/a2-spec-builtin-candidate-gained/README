@@ -1,0 +1,8 @@
+RIGHT IMAGE (WP-298, a specialisation's built-in place): `lib::g<T>` (a namespace that stays)
+applies `~` to its parameter. `acme` (an existing entity of the target) holds the failing
+template `acme::operator~`. Before the move `F` is in `outer::legacy` and argument-dependent
+lookup in `g<F>` does not reach `acme`; after it `F` is `acme::F`, the template is tried and
+fails, and the built-in operator is selected on both sides. The attempt is on the post-image's
+side only, placed at `g<F>`'s row with `SPEC_BUILTIN`; `g<F>`'s units are the same, so it is
+accepted. clang++-19: both compile, exit code 254 both. `outer::stays` keeps `outer` in the
+post-image. Observed at `-fclang-compat=19`.

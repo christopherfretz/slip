@@ -743,6 +743,12 @@ struct NotVerified {
     /// The rule of the tier that refused the observer: the `<rule>` of its
     /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
     tier_refused: Option<String>,
+    /// Of a `mismatch`'s `derived_changed` findings, the expected
+    /// consequences of declared changes ([`CONSEQUENCE_COUNTER`], §7.4).
+    consequence: u64,
+    /// Whether the tier would waive every other finding
+    /// ([`CONSEQUENCE_ONLY_COUNTER`], §7.4).
+    consequence_only: bool,
 }
 
 /// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
@@ -906,6 +912,16 @@ pub const NOMINATIONS_WITNESSED_COUNTER: &str = "verify.findings.nominations_wit
 /// each reason of its gaps (Kiln `spec/ast.md` §18.16.7); written only when
 /// not 0.
 pub const NOMINATION_GAP_COUNTER_PREFIX: &str = "verify.findings.nomination_gap.";
+
+/// §7.2, §7.4: of a shard's `derived_changed` findings, the expected
+/// consequences of declared changes (`consequence`): a label, read by no
+/// verdict and no tier; written only when not 0.
+pub const CONSEQUENCE_COUNTER: &str = "verify.findings.consequence";
+
+/// §7.2, §7.4: 1 when a shard has a consequence and the tier of §4 step 5
+/// would waive every other finding of it: a label, the observer stays
+/// where §4 put it; written only when not 0.
+pub const CONSEQUENCE_ONLY_COUNTER: &str = "verify.outcome.consequence_only";
 
 /// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
 #[derive(Clone, Debug, Default)]
@@ -1723,6 +1739,8 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                consequence: 0,
+                consequence_only: false,
                 not_waived: Vec::new(),
                 classes: Vec::new(),
                 overlay_read: None,
@@ -2369,6 +2387,7 @@ impl Report {
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
         let (mut kinds, mut tier_refused) = ([0; 8], None);
+        let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
@@ -2390,6 +2409,12 @@ impl Report {
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
+                consequence = ours
+                    .and_then(|s| counter(s, CONSEQUENCE_COUNTER))
+                    .unwrap_or(0)
+                    .min(counts[kind_index(FindingKind::DerivedChanged)]);
+                consequence_only = consequence > 0
+                    && ours.and_then(|s| counter(s, CONSEQUENCE_ONLY_COUNTER)).unwrap_or(0) > 0;
                 if !self.has_residue(observer) {
                     if findings == indeterminate {
                         self.indeterminate_only += 1;
@@ -2472,6 +2497,8 @@ impl Report {
                 kinds,
                 notes: strict,
                 tier_refused,
+                consequence,
+                consequence_only,
             },
             ours,
         );
@@ -2534,6 +2561,8 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                consequence: 0,
+                consequence_only: false,
                 not_waived: Vec::new(),
                 classes: Vec::new(),
                 overlay_read,

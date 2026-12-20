@@ -1,0 +1,8 @@
+RIGHT IMAGE (WP-298, the BitmaskEnum.h shape): `outer::operator~` and `outer::operator|`,
+constrained on `kit::is_mask<E>`, are tried for `~A` in `S::set` and for `S::A | S::B` in `both`
+and fail; the built-in operators are selected. Moving `legacy` out of `outer` drops both templates
+from the candidates: their failed attempts are on the pre-image's side only. Kiln records each
+place as an operator row that selected a built-in operator (`REF_BUILTIN`). The attempt is
+compared through the selection it fed (`spec/verify.md` §4 step 3): the units of `S::set` and
+`both` are the same, so it is accepted. clang++-19: both compile, exit code 9 both. Observed at
+`-fclang-compat=19`, as the twins are.

@@ -1131,7 +1131,13 @@ position and `Noexcept` (Kiln §18.14.11 and §18.14.12, WP-4742). A
 Deduction row or failure entry outside them still refuses with
 `substitution/attempt-entry`. Kiln leaves a Deduction key's not-reached
 and after-failure lists empty. Flag bit 3 marks the attempt for §4 step 3
-of `spec/verify.md`.
+of `spec/verify.md`. For that step the walk also gives each attempt unit
+the holders of the places Kiln links its key to (`Output::attempts`, part
+of no digest; `spec/landed/verify/WP-345.md` §2, WP-391, WP-298): a
+place proves when its row records what the construct selected, a
+function or a built-in operator (a well-formed `REF_BUILTIN` operator
+row, a specialisation's `SPEC_BUILTIN` row of an operator entry), and
+its holder is the row's enclosing declaration or the specialisation.
 
 **What a root is read for.** Its result, slot by slot (canonical types and
 values), and its expressions: every `decltype` and `typeof` operand,

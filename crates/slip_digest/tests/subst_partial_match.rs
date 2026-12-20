@@ -40,6 +40,8 @@ use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 #[path = "subst_partial_match/attempt_adl.rs"]
 mod attempt_adl;
+#[path = "subst_partial_match/attempt_builtin.rs"]
+mod attempt_builtin;
 #[path = "subst_partial_match/attempt_places.rs"]
 mod attempt_places;
 #[path = "subst_partial_match/attempts.rs"]
