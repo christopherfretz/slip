@@ -9566,3 +9566,39 @@ fn wp466_macro_root_holds_its_nested_text_but_not_other_openings() {
     assert_eq!(out.mover_units, vec![d(2)]);
     assert_eq!(out.stay_why[0].arm, "unwritable_opening");
 }
+
+/// An observation of the same member under another unit must erase the
+/// unique owner, even if both units move. Repeated agreement is harmless.
+#[test]
+fn wp477_only_a_unique_member_owner_can_receive_the_refutation() {
+    let (a, b, member) = (d(1), d(2), d(3));
+    for second in [a, b] {
+        let mut blobs = BTreeMap::new();
+        let mut items = Vec::new();
+        for (observer, owner) in [(d(4), a), (d(5), second)] {
+            let ownership = OwnershipFact {
+                entities: vec![
+                    owned(a, KeyKind::Class, "legacy::A", false),
+                    owned(b, KeyKind::Class, "legacy::B", false),
+                    OwnershipEntry {
+                        is_unit: false,
+                        unit: Some(owner),
+                        ..owned(member, KeyKind::Function, "legacy::member", false)
+                    },
+                ],
+                local: vec![],
+            };
+            let blob = FactBlob::new(
+                b"/src/shared.h".to_vec(),
+                vec![ownership.into_row(), members_row(&[a, b])],
+            );
+            let id = put_blob(&mut blobs, &blob);
+            items.push((observer, Some(make_shard(observer, true, vec![id]))));
+        }
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        let result = fold(&VecShards { items }, &blobs, &NoFiles, &mut opts).unwrap();
+        assert_eq!(result.mover_units, [a, b]);
+        let expected = if second == a { BTreeMap::from([(member, a)]) } else { BTreeMap::new() };
+        assert_eq!(result.member_owners, expected);
+    }
+}

@@ -1319,7 +1319,7 @@ mod tests {
                 let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
                 report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
             }
-            let checked = report
+            let mut checked = report
                 .migration_verdicts(JudgeInput {
                     plan,
                     declared: declared_id,
@@ -1328,7 +1328,14 @@ mod tests {
                     sites: &[],
                 })
                 .unwrap();
+            if reason == "unseen" {
+                // The file appeared in a failed parse. With no rejected
+                // reader to repair, the spelling must still be charged.
+                checked.unparsed_files.insert(input.path.clone());
+                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
+            }
             let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());
                 assert!(verdict.accepts());
