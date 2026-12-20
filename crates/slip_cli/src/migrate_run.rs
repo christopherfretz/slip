@@ -73,6 +73,8 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 mod publication;
 mod requal_chains;
+#[cfg(test)]
+mod zz_wp477_review;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
