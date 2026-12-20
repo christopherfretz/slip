@@ -58,6 +58,15 @@ impl Survey {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn with_units(pairs: &[(Digest, Digest)]) -> Self {
+        let mut survey = Self::default();
+        for &(key, unit) in pairs {
+            survey.units.entry(key).or_default().insert(unit);
+        }
+        survey
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())
