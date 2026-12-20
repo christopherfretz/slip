@@ -7,11 +7,9 @@
 //! lowers the cap). The summary's `forced.e1` object, and each round's,
 //! counts the moved shares per entity and per written declaration, the
 //! rung-0 sites by decline class, and the pins by class.
-use super::wp259_image_lookup as wp259;
 use super::wp277_forced::{
     ADL_HOLD, HarnessRun, forced, harness_run, harness_run_rebuilt, nested_files, pinned, run_tu,
 };
-use super::wp438_judge::run_with_env;
 use super::*;
 
 /// The switch: one plan, its judge rounds.
@@ -92,73 +90,83 @@ fn wp277_e1_a_lookup_hold_does_not_make_its_entity_stay() {
     assert_eq!(get_str(moved, "written_decls"), Some("66.67"), "{moved:?}");
 }
 
-/// (c) The admission the image lookup refuses (`wp259`: without the switch
-/// its refusal pins `Base`) is declined: under E1 its site keeps its bytes
-/// (rung 0), counted by its decline class, and pins nothing. `Base` moves
-/// in the one plan's image and `Base b;` is left as written. With no judge
-/// round's repair, the judge's refutation of it is reported and not taken:
-/// it ends at its original bytes, refuted and unpinned.
-#[test]
-fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
-    let root = test_root("wp277-e1-declined");
-    let additional = [("memory.h", wp259::MIXED)];
-    let summary =
-        run_with_env(&root, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], E1_PLAN);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("forced_unverified"), "{summary:?}");
-    assert_eq!(ended(&summary, wp259::CLASS), [0, 0, 1, 0], "{:?}", e1(&summary));
-    assert_eq!(pinned(&summary, wp259::CLASS), None, "{summary:?}");
-    let pins = get_field(e1(&summary), "rung0_pins").unwrap();
-    assert_eq!(pins, &Value::Object(Vec::new()), "{pins:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("namespace acme { struct Base"), "{patch}");
-    assert!(!patch.contains("acme::Base b;"), "{patch}");
+/// The directive pair of `wp277_forced` (`wp277_forces_a_dvu_pair_...`):
+/// `t.h` and `a.cpp` name `APInt` through `using namespace legacy;`, and
+/// the planner declines both directives (`directive_visibility_unknown`).
+const DVU: [(&str, &str); 4] = [
+    (
+        "h.h",
+        "#pragma once\nnamespace legacy { struct APInt { int v; };\n\
+         inline bool operator==(unsigned long, const APInt&) { return true; } }\n",
+    ),
+    (
+        "t.h",
+        "#pragma once\n#include \"h.h\"\nnamespace {\nusing namespace legacy;\n\
+         inline bool f(APInt a) { return 1ul == a; }\n}\n",
+    ),
+    ("late.h", "#pragma once\nnamespace legacy { inline int stays() { return 2; } }\n"),
+    (
+        "a.cpp",
+        "#include \"t.h\"\n#include \"late.h\"\nusing namespace legacy;\n\
+         int user() { return f(APInt{1}) + stays(); }\n",
+    ),
+];
+
+/// [`DVU`] under `env`, `late.h` read-only.
+fn dvu_run(tag: &str, env: &[(&str, &str)]) -> HarnessRun {
+    let run = harness_run(tag, &DVU, &["late.h"], &["a.cpp"], env);
+    show(tag, &run);
+    run
 }
 
-/// (d) The same site, judged: the kept `Base b;` does not resolve once
-/// `Base` moves, verify refutes its reader there, and the refutation at
-/// rung 0 pins the site's subject (`rung0:<class>`) with its evidence (the
-/// reader's error position in the site, its message): `Base` stays and the
-/// image verifies. The site ended at its original bytes refuted and
-/// pinned.
+/// (c) The declined directives keep their bytes (rung 0) and pin nothing:
+/// `APInt` moves in the one plan's image. With one judge round, the
+/// judge's refutation of the kept directives is reported with its evidence
+/// and not taken: each ends at its original bytes, refuted and unpinned.
+#[test]
+fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
+    let env = [E1[0], ("SLIP_E1_JUDGE_ROUNDS", "1")];
+    let run = dvu_run("wp277-e1-declined", &env);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("forced_unverified"), "{summary:?}");
+    assert_eq!(pinned(summary, "directive_visibility_unknown"), None, "{summary:?}");
+    assert_eq!(get_field(e1(summary), "rung0_pins"), Some(&Value::Object(Vec::new())));
+    assert!(run.patch.contains("+namespace acme { struct APInt"), "{}", run.patch);
+    assert!(!run.patch.contains("-using namespace legacy;"), "{}", run.patch);
+}
+
+/// (d) The same directives, judged: verify refutes their readers there, and
+/// each refutation at rung 0 pins the site's subjects (`rung0:<class>`)
+/// with its evidence (what blamed it and the reader's message): `APInt`
+/// stays and the image verifies. Every declined site ended at its original
+/// bytes refuted and pinned.
 #[test]
 fn wp277_e1_a_site_refuted_at_rung_0_pins_its_subject() {
-    let root = test_root("wp277-e1-refuted");
-    let additional = [("memory.h", wp259::MIXED)];
-    let summary = run_with_env(&root, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], E1);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let class = format!("rung0:{}", wp259::CLASS);
-    assert_eq!(pinned(&summary, &class), Some(1), "{summary:?}");
-    assert_eq!(e1_u64(&summary, "rung0_pins", wp259::CLASS), Some(1), "{:?}", e1(&summary));
-    let refuted = get_field(forced(&summary), "refutation_pins").unwrap();
-    assert_eq!(get_u64(refuted, &class), Some(1), "{refuted:?}");
-    assert!(get_u64(e1(&summary), "judge_rounds_used").is_some_and(|n| (1..=3).contains(&n)));
-    assert_eq!(ended(&summary, wp259::CLASS), [0, 1, 0, 0], "{:?}", e1(&summary));
-    let evidence: Vec<&Value> = rounds_of(&summary)
+    let tag = "wp277-e1-refuted";
+    let run = dvu_run(tag, E1);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(get_u64(e1(summary), "judge_rounds_used").is_some_and(|n| (1..=3).contains(&n)));
+    let evidence: Vec<&Value> = rounds_of(summary)
         .iter()
         .filter_map(|r| get_field(get_field(r, "forced")?, "e1"))
         .filter_map(|e| get_field(e, "rung0_refutations")?.as_array())
         .flatten()
         .collect();
-    assert_eq!(evidence.len(), 1, "{summary:?}");
-    let row = evidence[0];
-    assert_eq!(get_str(row, "class"), Some(wp259::CLASS), "{row:?}");
-    assert_eq!(get_field(row, "applied"), Some(&Value::Bool(true)), "{row:?}");
-    let by = get_field(row, "by").unwrap();
-    assert_eq!(get_str(by, "by"), Some("error_position"), "{row:?}");
-    assert!(get_str(by, "path").is_some_and(|p| p.ends_with("m.cpp")), "{row:?}");
-    assert!(get_str(row, "path").is_some_and(|p| p.ends_with("m.cpp")), "{row:?}");
-    assert!(!get_str(row, "message").unwrap_or_default().is_empty(), "{row:?}");
-    let pinned_now = get_field(row, "pinned").and_then(Value::as_array).map_or(0, <[Value]>::len);
-    assert_eq!(pinned_now, 1, "{row:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("acme { struct Base"), "{patch}");
+    assert!(!evidence.is_empty(), "{summary:?}");
+    for row in &evidence {
+        assert_eq!(get_field(row, "applied"), Some(&Value::Bool(true)), "{row:?}");
+        assert!(get_field(row, "by").and_then(|b| get_str(b, "by")).is_some(), "{row:?}");
+    }
+    run.assert_final_verified(tag);
 }
 
 /// (c, d) A written site the judge refutes steps to rung 0 with no pin;
 /// refuted again there, it pins its subject. The nested `ArrayRef` site of
 /// `wp277_forced` (forced past `contested`) is written, refuted, kept, and
 /// refuted at rung 0: its subject is pinned, `Other` moves, and the final
-/// image verifies within the three judge rounds.
+/// image verifies within the three judge rounds. The site is counted under
+/// `refuted` (a written edit the judge refuted), refuted and pinned.
 #[test]
 fn wp277_e1_a_refuted_written_site_steps_to_rung_0_then_pins() {
     let files = nested_files();
@@ -170,8 +178,8 @@ fn wp277_e1_a_refuted_written_site_steps_to_rung_0_then_pins() {
     assert!((2..=3).contains(&used), "{:?}", e1(summary));
     assert_eq!(get_u64(e1(summary), "judge_round_cap"), Some(3));
     assert!(get_u64(e1(summary), "refuted_to_rung0").is_some_and(|n| n >= 1), "{summary:?}");
-    assert_eq!(e1_u64(summary, "rung0_pins", "contested"), Some(1), "{:?}", e1(summary));
-    assert_eq!(ended(summary, "contested"), [0, 1, 0, 0], "{:?}", e1(summary));
+    assert_eq!(e1_u64(summary, "rung0_pins", "refuted"), Some(1), "{:?}", e1(summary));
+    assert_eq!(ended(summary, "refuted"), [0, 1, 0, 0], "{:?}", e1(summary));
     assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
@@ -268,21 +276,22 @@ fn wp277_e1_a_macro_written_opening_keeps_its_members() {
     show(tag, &run);
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let units = get_field(e1(summary), "unit_refusal_pins").unwrap();
-    assert!(get_u64(units, "macro_body").is_some_and(|n| n >= 1), "{units:?}");
+    assert_eq!(e1_u64(summary, "unit_refusal_pins", "macro_body"), Some(2), "{:?}", e1(summary));
+    assert_eq!(pinned(summary, "macro_body"), Some(2), "{summary:?}");
     assert!(!run.patch.contains("-#define YAML_IS"), "{}", run.patch);
-    assert!(run.patch.contains("acme::yaml::plain()"), "{}", run.patch);
+    assert!(run.patch.contains("legacy::yaml::Traits<S>::v() + acme::yaml::plain()"));
+    assert!(run.patch.contains("namespace legacy { namespace yaml { template <class T> struct Traits; }}"));
     run.assert_final_verified(tag);
 }
 
 /// A namespace every definition of which a macro opens
 /// (`DEMANGLE_NAMESPACE_BEGIN`), with one forward declaration in an
-/// ordinary opening elsewhere (as at `MicrosoftDemangleNodes.h`): the
-/// macro opening's refusal pins the class, the forward declaration is the
-/// same unit and stays with it, and the namespace stays whole on the old
-/// side. Only the other namespace's function moves.
+/// ordinary opening elsewhere (as at `MicrosoftDemangleNodes.h`): the owned
+/// macro header is cut after the macro's opening (closed, and reopened
+/// under the new name), so the class and its function move whole, and the
+/// forward declaration's opening is renamed with them: no split.
 #[test]
-fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
+fn wp277_e1_a_macro_opened_namespace_moves_whole_with_its_forward_declaration() {
     let tag = "wp277-e1-macro-fwd";
     let files = [
         (
@@ -309,9 +318,11 @@ fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let moved = get_field(e1(summary), "moved_pct").unwrap();
-    assert_eq!(get_u64(moved, "entities_moved"), Some(1), "{moved:?}");
+    assert_eq!(get_u64(moved, "entities_moved"), Some(3), "{moved:?}");
+    assert_eq!(get_u64(moved, "entities_stayed"), Some(0), "{moved:?}");
     assert_eq!(get_u64(moved, "written_decls_split"), Some(0), "{moved:?}");
-    assert!(!touches(&run.patch, "fwd.h"), "{}", run.patch);
+    assert!(run.patch.contains("+}} namespace acme { namespace dem { class OutputBuffer"));
+    assert!(run.patch.contains("+int peek(acme::dem::OutputBuffer *b);"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
 

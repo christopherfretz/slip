@@ -826,8 +826,8 @@ pub(super) fn harness_run(
     harness_run_refuting(tag, files, readonly, units, env, &[])
 }
 
-/// [`harness_run`] with `rebuilt` (files of `files`) also passed as
-/// `--rebuilt`: written by the build, as a generated header is.
+/// [`harness_run`] with `rebuilt` (files of `files`) passed as `--rebuilt`:
+/// written by the build, as a generated header is.
 pub(super) fn harness_run_rebuilt(
     tag: &str,
     files: &[(&str, &str)],
@@ -853,7 +853,7 @@ fn harness_run_refuting(
 }
 
 /// [`harness_run_refuting`] with `roles`: the files passed `--readonly`, and
-/// those passed `--rebuilt` as well as `--owned`.
+/// those passed `--rebuilt` (the rest `--owned`).
 fn harness_run_in(
     tag: &str,
     files: &[(&str, &str)],
@@ -866,11 +866,14 @@ fn harness_run_in(
     let mut scope = Vec::new();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();
-        let flag = if readonly.contains(name) { "--readonly" } else { "--owned" };
+        let flag = if readonly.contains(name) {
+            "--readonly"
+        } else if rebuilt.contains(name) {
+            "--rebuilt"
+        } else {
+            "--owned"
+        };
         scope.extend([OsString::from(flag), root.join(name).into()]);
-        if rebuilt.contains(name) {
-            scope.extend([OsString::from("--rebuilt"), root.join(name).into()]);
-        }
     }
     let rows: String = refuted
         .iter()
