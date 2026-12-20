@@ -1328,3 +1328,423 @@ fn wp288_limit_control_the_declared_change_alone() {
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
     assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
 }
+
+// WP-291 (`spec/verify.md` §4.5, Rule S): a declared change is a site.
+
+/// A tree whose `src/lib.h` declares `lib::foo` and `lib::bar` (two `int`
+/// parameters, returning `int` unless `lib` declares them itself) and
+/// then holds `lib`, all in namespace `lib`; `src/a.cpp` includes it and
+/// holds `a`. One unit, compiled as `std` (`-std=c++17` or later).
+fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
+    let t = Tree::new(name);
+    let decls = if lib.contains(" foo(") {
+        String::new()
+    } else {
+        "int foo(int a, int b);\nint bar(int a, int b);\n".to_owned()
+    };
+    t.write("src/lib.h", &format!("#pragma once\nnamespace lib {{\n{decls}{lib}}}\n"));
+    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{a}"));
+    let extra = format!("-std={std}");
+    t.db(&[("src/a.cpp", extra.as_str())]);
+    t
+}
+
+/// The four stages of `t` with the transform at `transform`.
+fn site_run(t: &Tree, transform: &Path) -> Stages {
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    t.run(transform, &[], "16", &dir)
+}
+
+/// A transform: `swap_arguments`, then `body` (statements of a consteval
+/// function, `slip` names qualified), written to `name.cpp` of `t`.
+fn site_transform(t: &Tree, name: &str, body: &str) -> PathBuf {
+    let file = format!("{name}.cpp");
+    t.write(
+        &file,
+        &format!(
+            "#include <slip/meta.h>\n#define transform swap_inner\n\
+             #include <../examples/swap_arguments.cpp>\n#undef transform\n\
+             consteval void transform() {{\n  swap_inner();\n{body}\n}}\n"
+        ),
+    );
+    t.path(&file)
+}
+
+/// `t`'s run was accepted by outcome through Rule S: `n` findings
+/// accepted, each declared site of `sites` (`<path>:<line>:<column>`)
+/// listed with the keys it accepted, and `template` the pattern named.
+fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], template: &str) {
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
+    assert!(
+        s.check.has_line("tier by_outcome: strict 0, by_outcome 1, not_accepted 0"),
+        "{}",
+        s.check.stdout
+    );
+    assert_eq!(s.check.code(), Some(0), "{s:?}");
+    for (site, k) in sites {
+        let line = format!("  waived declared_site {site} {k}");
+        assert!(s.check.stdout.lines().any(|l| l == line), "{line}\n{}", s.check.stdout);
+    }
+    assert!(s.check.stdout.contains(&format!(" {template}")), "{template}\n{}", s.check.stdout);
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [n]);
+    assert_eq!(verify_counters(t, "verify.findings.consequence"), [0]);
+}
+
+/// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
+/// Rule S, and `finding` printed.
+fn assert_site_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.has_line(finding), "{finding}\n{}", s.check.stdout);
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+}
+
+/// The counter `verify.sites.refused.<reason>` of the one verify shard.
+fn site_refused(t: &Tree, reason: &str) -> u64 {
+    verify_counters(t, &format!("verify.sites.refused.{reason}"))[0]
+}
+
+/// The reduced shape of the case Rule S is for (a reduction of a
+/// `parallelForEachError`-like helper): the declared swap is in a lambda
+/// written in a function template's body, and the template is
+/// instantiated with a caller's lambda type. The specialisation's
+/// definition differs only inside the site.
+const PARALLEL: &str = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+                        return f(g(r[0]), g(r[5]));\n}\n\
+                        template <class R, class G> int each(R &&r, G g) {\n  \
+                        return reduce(r, [](int a, int b) { return foo(a, b); }, g);\n}\n";
+const PARALLEL_USE: &str = "int ua() {\n  int x[6] = {};\n  \
+                            return lib::each(x, [](int v) { return v; });\n}\n";
+
+/// WP-291: the reduced shape is accepted by outcome, the site listed.
+#[test]
+fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
+    let t = site_tree("wp291-parallel", "c++17", PARALLEL, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:39", 1)], "lib::each");
+}
+
+/// WP-291, wrong twin w1: the declared swap plus an undeclared edit in the
+/// same lambda body that makes `h(1)` call another overload. Refused: the
+/// difference is outside the hole.
+#[test]
+fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
+    let lib = "int h(int);\nlong h(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + int(h(1)); }, g);\n}\n";
+    let t = site_tree("wp291-w1", "c++17", lib, PARALLEL_USE);
+    let x = site_transform(
+        &t,
+        "w1",
+        "  for (slip::info e : slip::lookup(\"lib::h\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e))\n        \
+         slip::replace(slip::extent_of(slip::arguments_as_written(call)[0]), \
+         slip::text(\"1L\"));",
+    );
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+}
+
+/// WP-291, wrong twin w2: a call containing the hole whose callee changes
+/// because the hole's type changed (`bar` returns `long`, so `k` selects
+/// `k(long)`). Refused.
+#[test]
+fn wp291_w2_a_call_around_the_hole_that_resolves_anew_is_refused() {
+    let lib = "int foo(int a, int b);\nlong bar(int a, int b);\nint k(int);\nint k(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return k(foo(a, b)); }, g);\n}\n";
+    let t = site_tree("wp291-w2", "c++17", lib, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+}
+
+/// WP-291, wrong twin w3: an implicit conversion appears at the hole's
+/// edge (`bar` returns `long`, the lambda returns `int`). The conversion is
+/// an implicit node, never a hole (`locate` tie rule 1), so it is compared
+/// outside the hole. Refused.
+#[test]
+fn wp291_w3_a_conversion_at_the_hole_edge_is_refused() {
+    let lib = "int foo(int a, int b);\nlong bar(int a, int b);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) -> int { return foo(a, b); }, g);\n}\n";
+    let t = site_tree("wp291-w3", "c++17", lib, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+}
+
+/// WP-291, wrong twin w4: the declared site's new content instantiates a
+/// specialisation the pre-image does not have (`twice<long>`). The new
+/// derived unit has no counterpart: refused, whatever the hole says.
+#[test]
+fn wp291_w4_a_specialisation_on_one_side_only_is_refused() {
+    let lib = "int foo(int a, int b);\nint bar(int a, int b);\n\
+               template <class T> int twice(T a, int b) { return int(a) + b; }\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b); }, g);\n}\n";
+    let t = site_tree("wp291-w4", "c++17", lib, PARALLEL_USE);
+    let x = t.path("w4.cpp");
+    t.write(
+        "w4.cpp",
+        "#include <slip/meta.h>\nconsteval void transform() {\n  \
+         for (slip::info e : slip::lookup(\"lib::foo\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e)) {\n        \
+         slip::replace(slip::extent_of(call), slip::text(\"twice<long>(b, a)\"));\n        \
+         slip::expect_changed(call, \"w4\");\n      }\n}\n",
+    );
+    let s = site_run(&t, &x);
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.stdout.contains("twice<long>"), "{}", s.check.stdout);
+}
+
+/// WP-291, wrong twin w5: the site is inside a fold's pattern, expanded
+/// once per element: never a hole (condition 4 and `locate` tie rule 4).
+#[test]
+fn wp291_w5_a_site_in_a_pack_expansion_is_refused() {
+    let lib = "template <class... T> int each(T... x) {\n  \
+               return (0 + ... + (foo(1, 2) * int(x)));\n}\n";
+    let t = site_tree("wp291-w5", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+}
+
+/// WP-291, wrong twin w6 (`08` §9.2 "The place"): the site sits under an
+/// instantiation-dependent call, `g(t, foo(1, 2))`: `unaligned`, the
+/// finding kept, and labelled `consequence` (its holed comparison is
+/// aligned).
+#[test]
+fn wp291_w6_a_site_under_a_dependent_call_is_refused() {
+    let lib = "template <class T> int g(T, int) { return 0; }\n\
+               template <class T> int each(T t) { return g(t, foo(1, 2)); }\n";
+    let t = site_tree("wp291-w6", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
+    assert_eq!(site_refused(&t, "under_dependent"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+}
+
+/// WP-291, wrong twin w7: a partial specialisation of the pattern that
+/// does not hold the site, changed by an undeclared edit. Its
+/// specialisation is instantiated from the partial specialisation, which
+/// holds no declared site: refused.
+#[test]
+fn wp291_w7_a_partial_specialisation_without_the_site_is_refused() {
+    let lib = "int lt(int a, int b);\n\
+               template <class T> struct box { int get() { return foo(1, 2); } };\n\
+               template <class T> struct box<T *> { int get() { return lt(3, 4); } };\n";
+    let a = "int ua() { return lib::box<int>().get() + lib::box<int *>().get(); }\n";
+    let t = site_tree("wp291-w7", "c++17", lib, a);
+    let x = site_transform(
+        &t,
+        "w7",
+        "  for (slip::info e : slip::lookup(\"lib::lt\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e))\n        \
+         slip::replace(slip::extent_of(slip::arguments_as_written(call)[0]), \
+         slip::text(\"5\"));",
+    );
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::box<int *>::get()::<definition>");
+}
+
+/// WP-291, wrong twin w8: the edit set's declared place shifted by one
+/// token (past the callee's name), rewritten by hand under its new content
+/// id. No expression has that exact extent: refused.
+#[test]
+fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
+    let t = site_tree("wp291-w8", "c++17", PARALLEL, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:39", 1)], "lib::each");
+    let mut set = s.set.clone();
+    assert_eq!(set.changed.len(), 1, "{set:?}");
+    set.changed[0].place.lo += "foo".len() as u64;
+    let bytes = set.to_bytes();
+    let id = slip_model::formats::content_id(&bytes).unwrap();
+    std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
+    let plan = t.plan();
+    let id = id.to_string();
+    let check = t.slip(
+        &["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"],
+        &[],
+    );
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+}
+
+/// `08` §9.2 `alignment-dependent-place-unaligned` (review 4's
+/// `r4_dependent_place.cpp`): `g(t, kZero)` to `g(t, 0)`, the database
+/// instantiating `<int>` only. The site sits under a dependent call.
+#[test]
+fn wp291_alignment_dependent_place_unaligned() {
+    let lib = "constexpr int kZero = 0;\n\
+               template <class T> int g(T, int) { return 0; }\n\
+               template <class T> int each(T t) { return g(t, kZero); }\n";
+    let t = site_tree("wp291-dependent-place", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let x = t.path("zero.cpp");
+    t.write(
+        "zero.cpp",
+        "#include <slip/meta.h>\nconsteval void transform() {\n  \
+         for (slip::info e : slip::lookup(\"lib::kZero\"))\n    \
+         for (slip::info r : slip::references_to(e)) {\n      \
+         slip::replace(slip::extent_of(r), slip::text(\"0\"));\n      \
+         slip::expect_changed(r, \"kZero -> 0\");\n    }\n}\n",
+    );
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
+}
+
+/// `08` §9.2 `alignment-templated-unwrap-before-dependent-call-unaligned`:
+/// `g(t, wrap(1))` to `g(t, 1)`: the unwrapped site sits under the
+/// dependent call `g(t, …)`.
+#[test]
+fn wp291_alignment_templated_unwrap_before_dependent_call_unaligned() {
+    let lib = "int wrap(int v);\n\
+               template <class T> int g(T, int) { return 0; }\n\
+               template <class T> int each(T t) { return g(t, wrap(1)); }\n";
+    let t = site_tree("wp291-unwrap", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let x = t.path("unwrap.cpp");
+    t.write(
+        "unwrap.cpp",
+        "#include <slip/meta.h>\nconsteval void transform() {\n  \
+         for (slip::info e : slip::lookup(\"lib::wrap\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e)) {\n        \
+         slip::replace(slip::extent_of(call), \
+         slip::copy(slip::arguments_as_written(call)[0]));\n        \
+         slip::expect_changed(call, \"unwrap\");\n      }\n}\n",
+    );
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
+}
+
+/// D1 (a Kiln extent gap at the pin): an instantiated `sizeof...(pack)`
+/// has only `sizeof` as its written extent. A body whose pattern holds a
+/// `sizeof...` is refused (`pack_query`) even where the site is plain.
+#[test]
+fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + int(sizeof...(ts));\n}\n";
+    let t = site_tree("wp291-d1", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "pack_query"), 1);
+}
+
+/// D2 (a Kiln extent gap at the pin): an instantiated pack index on a
+/// function parameter pack is the bare element, its parents cut there. A
+/// body whose pattern holds a pack index is refused (`pack_query`).
+#[test]
+fn wp291_d2_a_body_with_a_pack_index_is_refused() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + \
+               [&](int a) { return a + ts...[0]; }(1);\n}\n";
+    let t = site_tree("wp291-d2", "c++2c", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "pack_query"), 1);
+}
+
+/// WP-291 variant: the site in a lambda nested in the lambda of the
+/// reduced shape. The innermost lambda body bounds the full-expression.
+#[test]
+fn wp291_variant_nested_lambdas() {
+    let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return [&] { return foo(a, b); }(); }, g);\n}\n";
+    let t = site_tree("wp291-nested", "c++17", lib, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:61", 1)], "lib::each");
+}
+
+/// WP-291 variant: the site in a function template's default argument.
+/// A default argument is read by its callers, not part of the
+/// specialisation's definition: no hole there.
+#[test]
+fn wp291_variant_default_argument() {
+    let lib = "template <class T> int each(T x, int d = foo(1, 2)) { return d + int(x); }\n";
+    let t = site_tree("wp291-default", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+}
+
+/// WP-291 variant: the site in a requires-clause: in the declaration, not
+/// the definition, so no hole.
+#[test]
+fn wp291_variant_requires_clause() {
+    let lib = "constexpr int foo(int a, int b) { return a - b; }\n\
+               constexpr int bar(int a, int b) { return a - b; }\n\
+               template <class T> requires(foo(2, 1) > 0) int each(T x) { return int(x); }\n";
+    let t = site_tree("wp291-requires", "c++20", lib, "int ua() { return lib::each(2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+}
+
+/// WP-291 variant: the site in the branch of an `if constexpr` that the
+/// specialisation keeps. The condition is dependent; the site is not
+/// under it.
+#[test]
+fn wp291_variant_constexpr_if_branch() {
+    let lib = "template <class T> int each(T x) {\n  \
+               if constexpr (sizeof(T) == 4) {\n    return foo(1, 2);\n  }\n  \
+               return int(x);\n}\n";
+    let t = site_tree("wp291-constexpr-if", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:6:12", 1)], "lib::each");
+}
+
+/// WP-291 variant: two declared sites in one lambda body.
+#[test]
+fn wp291_variant_two_sites_in_one_body() {
+    let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + foo(b, a); }, g);\n}\n";
+    let t = site_tree("wp291-two-sites", "c++17", lib, PARALLEL_USE);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(
+        &t,
+        &s,
+        1,
+        &[("src/lib.h:9:39", 1), ("src/lib.h:9:51", 1)],
+        "lib::each",
+    );
+}
+
+/// WP-291 variant: the site in a member function of a class template.
+#[test]
+fn wp291_variant_member_of_a_class_template() {
+    let lib = "template <class T> struct box {\n  int get() { return foo(1, 2); }\n  T t;\n};\n";
+    let t = site_tree("wp291-member", "c++17", lib, "int ua() { return lib::box<int>().get(); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:6:22", 1)], "lib::box");
+}
+
+/// WP-291 variant: the site written as a macro argument.
+#[test]
+fn wp291_variant_macro_argument_site() {
+    let lib = "#define LIB_ID(x) (x)\n\
+               template <class T> int each(T x) {\n  \
+               return [](int a, int b) { return LIB_ID(foo(a, b)); }(1, 2) + int(x);\n}\n";
+    let t = site_tree("wp291-macro", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state "), "{s:?}");
+}

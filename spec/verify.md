@@ -2872,6 +2872,103 @@ sides. G-pat and G-dep stay behind the namespace rule: without one no set site
 is recorded, step 2r accepts none, and the fold refuses a shard with one
 (§9.3).
 
+### 4.5 Declared sites in specialisations (Rule S)
+
+A declared change (`changed`, §2) exempts the unit it names, and no
+exemption reaches a derived key (§4 step 3): a template whose body holds
+a declared edit instantiates specialisations whose `definition` units
+differ with it, and each of those is a `derived_changed` finding. Rule S
+(WP-291; `docs/design/08-transform-api-v1.md` §9.2 "Templated
+entities") accepts such a finding **by outcome** when the only
+difference is at the declared site: a declared change is a **site**,
+not an entity.
+
+**The sites.** The edit set the overlay names (`Overlay.edits`, read
+from the store and checked against its content id) gives each
+`changed` entry its place (`Exempt.place`, `edits.md` §6.2). A place is
+a site when the entry is in force, its key is a `changed` key of the
+job's declared changes, the edit set's file is the overlay's file with
+the same pre-image content, and an applied span of the overlay lies
+inside the place. The place is mapped to the post-image through the
+overlay's own spans: a span that straddles either end leaves no site,
+and an insertion exactly at either end stays outside it (its bytes are
+compared). With a rule table that is not empty, or without a declared
+change, an overlay or its edit set in the store, there is no site and
+the rule is inert.
+
+**The rule.** A determinate `derived_changed` finding on key D is
+accepted by Rule S when all five hold:
+
+1. D is the `definition` unit of an entity instantiated from a pattern
+   (a specialisation), on both images, and its definition tree holds
+   the same declared sites on both (each by its exact written extent,
+   in the tree's file and bounds).
+2. Each site is one written node of the definition tree, of exactly
+   the site's extent (never a list run, never a narrower range: `locate`
+   tie rules, `digest.md` §15.5), on both images.
+3. `slip_digest::tree::edit_verdict` of D's entity tree (compared
+   whole, no hole) with its definition tree holed at the sites is
+   `Aligned` on the flat sides of the same walk: no indeterminate unit,
+   the derived units under it equal, nothing differs outside the holes.
+4. **The place** (`08` §9.2 "The place"), decided on each image from
+   Kiln's records alone: some expression has the site's exact written
+   extent; none of those, and no expression inside the site, is
+   instantiation-dependent or a pack; no expression enclosing the site
+   up to its full-expression (bounded by the body of the innermost
+   lambda that holds it) is instantiation-dependent or a pack
+   expansion, fold, `sizeof...` or pack index; no lambda that holds the
+   site is generic or captures a pack, and no such lambda's body holds
+   a pack expression; and the definition's extent holds no `sizeof...`
+   and no pack index expression (Kiln gives the instantiated forms of
+   those an extent that is only a prefix of the pattern's).
+5. Within the budget: at most 256 specialisations accepted per
+   observer (`08` §9.2 "A budget per site"); past it, `budget`.
+
+Anything else keeps the finding. The pre-image's answer comes from step
+4's parse; the post-image's from a parse of its own through the same
+entries as step 1's, whose inputs must equal step 1's (G3); a parse
+that differs gives no post answer and the rule accepts nothing. A
+specialisation's local declarations are numbered through the offset
+map, so a post-image local's place is the pre-image's (`08` §9.2 rule 4).
+
+**Why by outcome.** Inside a hole nothing is claimed: the site's new
+expression means something else in each specialisation by design, and
+no comparison says what. What the rule proves is that everything
+outside the site is unchanged, in every specialisation it accepts, and
+that the site's place is not one where instantiation could reach into
+the hole. The build and the tests judge what the hole does; the
+observer is never strict.
+
+**The report member.** The accepted findings are waived in the
+observer's section 49 (`ByOutcome`) under the cause `declared_site`,
+one entry per site with its place as the kind (`<path>:<line>:<column>`
+of the pre-image, 1-based, by bytes) and the keys it accepted; the
+patterns are its `templates` (by display name). `check` and `rename`
+print them as `waived declared_site <path>:<line>:<column> <keys>` and
+`template <keys> <name>` under the observer's `verified_by_outcome`
+line, and §7.4 lists the observer with the reason `declared_site { n }`.
+The counters are `verify.sites.accepted` and
+`verify.sites.refused.<reason>` (§7.2). The tier of §4 step 5 runs over
+the other findings: an observer with another finding the tier refuses
+stays `not_accepted`.
+
+**What a reader must trust** (the trusted-base addition of Rule S).
+`slip_digest::tree::site` (`site_sides`, `site_place`, `site_verdict`),
+which builds both images' trees with the comparison's walk (no rule) and
+compares them through `edit_verdict`; Kiln's written extents of
+instantiated nodes (`ExprExtents`, `StmtExtents`: a node of an
+instantiated body has the written extent of the pattern node it was
+made from, rebuilt or shared; Kiln `spec/ast.md` §21.2, pinned by
+`slip_kiln`'s `rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent`),
+Kiln's `is_instantiation_dependent` bit, its lambda records
+(`LambdaData::body`, `call_op`, `captures`) and its expression kinds.
+Slip pairs no instance node with a pattern node: each tree is searched
+by extent on its own. The edit set's places and the overlay's spans are
+read through `slip_model`'s checked decoders; the mapping of a place to
+the post-image (`verify_sites::map_place`) and the fold into the tier
+(`verify_sites::decide`, `tier_with_sites`) are in the verify job and
+trusted with it.
+
 ## 5. The verify job
 
 One job per observer and round, run by a worker (`spec/exec.md` §5, §8.4),
@@ -3388,13 +3485,18 @@ changed files from the store, leaving the files on disk untouched.
    (`compare_groups`, with the three lists of `Declared`), and make the
    verdict from the comparison with `limit` (§6). A `CompareError` here
    is a defect of the walk, not a fact about the subject: the job fails
-   (`spec/exec.md` §5.4), it gives no verdict.
+   (`spec/exec.md` §5.4), it gives no verdict. With declared sites
+   (§4.5) and a `derived_changed` finding on a specialisation that holds
+   one, step 4's parse also gives the pre-image's Rule S sides, and the
+   post-image is parsed once more for its own (G3 as in step 6); Rule S
+   then decides those findings before the tier of §4 step 5.
 6. If there is a finding and `locate` is not 0, name and localise the
    first `locate` findings (§6.1). This parses the post-image once more.
 
 The parses of a job run one after another; no two are in memory together.
 A job whose observer verifies at the sums parses once; one that does not
-parses twice, or three times when it localises.
+parses twice, or three times when it localises (one more when Rule S
+needs the post-image's sides, §4.5).
 
 Steps 0 to 5 decide the verdict's `kind`, `total`, counts and `used`, and
 each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
@@ -4294,7 +4396,9 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
-| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: the derived key is one Kiln's instantiation links reach from an entity whose own unit is a declared, in-force `changed` key (§7.4 `consequence`, WP-288); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.sites.accepted` | of a `mismatch`'s `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
+| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
@@ -4412,7 +4516,7 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `string_qualified_name` (sites: of a `not_accepted` observer
+`strict`), `declared_site` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
 without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
@@ -4464,17 +4568,15 @@ own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
 accept: the outcome set is §4 step 5's, and the closed-world waiver
 §9.3's.
 
-**`consequence`** (WP-288; design `verify-general-acceptance` §5.3,
-until the site-level rule lands). A determinate `derived_changed` finding
-on key D is an expected consequence of a declared change when D is one
-of the derived keys Kiln's instantiation links (`instantiated_from` and
-the specialisation records, with the member and closure edges a derived
-unit is keyed by, `slip_digest::query::Keys::derived`) reach from an
-entity whose own (not derived) unit key is a `changed` key in force in
-the job's declared changes (§5.2). The verify job decides it on its
-pre-image, with the reader that made the walk and nothing more; a
-declared key that is itself derived names no entity here, so a
-transform cannot name derived keys into it. Such findings are counted
+**`consequence`** (WP-288, keyed to the site by WP-291; design
+`verify-general-acceptance` §5.3). A determinate `derived_changed`
+finding on key D is an expected consequence of a declared change when
+Rule S (§4.5) finds D a specialisation's definition holding a declared
+site on both images, its comparison holed at the sites is aligned
+(nothing differs outside them), and the rule still does not accept it:
+the place fails condition 4, or the budget is spent. A difference
+outside the hole (`holed_differs`, `derived_differs`) or a comparison
+that was refused is never labelled. Such findings are counted
 (`verify.findings.consequence`, §7.2) and listed as
 `consequence { n, only }` instead of `finding { derived_changed }`;
 `only` is true when no other reason but `tier_rule` applies to the
@@ -4486,19 +4588,16 @@ not a consequence (`verify.outcome.consequence_only`).
 It is a **label**: it never accepts. No exemption reaches a derived key
 (§4 step 3 is unchanged), the observer stays `not_accepted`, the result
 stays where §4 and §7 put it, and `permits` (`edits.md` §8.5) is false.
-A `derived_changed` whose derived key is not reached from a declared
-change keeps `finding`. The build and the tests judge the candidate
-(`edits.md` §8.6).
+A `derived_changed` that is not a consequence keeps `finding`. The
+build and the tests judge the candidate (`edits.md` §8.6). Because the
+label is keyed to the site, an undeclared change beside a declared
+site in the same body is a difference outside the hole: its finding
+keeps `finding`, and the observer is not `only`.
 
-*Limit.* The label names entities, not edits: D is reached from the
-entity whose unit holds a declared change, whatever else changed in that
-entity. An undeclared change beside the declared site in the same body
-(a plain `replace` that declares nothing) changes the same derived unit,
-and its finding is labelled `consequence` too, `only` included. The
-label says "differences only in entities holding a declared change",
-never "only the declared change". Narrowing it to the edit places is a
-later rule; until then the build and the tests are the judge, and the
-label decides nothing.
+**`declared_site`** (n: WP-291): Rule S accepted `n` `derived_changed`
+findings of the observer (`verify.sites.accepted`, §4.5). Listed only
+for an observer in the outcome set; the observer is `by_outcome`, never
+`strict`.
 
 `rename` and `check` print one line after `verify:`:
 
@@ -4520,6 +4619,7 @@ the first count over `not_accepted` observers whose reasons are
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
 pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
+                  DeclaredSite { n: u64 },
                   Notes { n: u64 }, TierRule { rule: String },
                   Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
                   OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },

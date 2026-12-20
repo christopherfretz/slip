@@ -166,15 +166,13 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
     out
 }
 
-/// What the pre-image's parse gives Rule S: per key its side, per site
-/// its place condition and its label (`<path>:<line>:<column>`), and the
-/// display name of each specialisation with a side.
+/// What the pre-image's parse gives Rule S: per key its side, and per site
+/// its place condition and its label (`<path>:<line>:<column>`).
 #[derive(Debug, Default)]
 pub struct PreSites {
     pub sides: Vec<(Digest, Result<SiteSide, NoSide>)>,
     pub places: Vec<Result<(), PlaceRefusal>>,
     pub labels: Vec<String>,
-    pub names: BTreeMap<Digest, String>,
 }
 
 /// The keys of the determinate `derived_changed` findings, ascending.
@@ -205,8 +203,7 @@ pub fn pre_sites(
     }
     let places = sites.iter().map(|s| site_place(input, tokens, s)).collect();
     let labels = sites.iter().map(|s| label(input, s)).collect();
-    let names = BTreeMap::new();
-    PreSites { sides, places, labels, names }
+    PreSites { sides, places, labels }
 }
 
 /// `<path>:<line>:<column>` of `site` in `input` (1-based, by bytes).
@@ -273,10 +270,11 @@ pub type PostSites = (Vec<(Digest, Result<SiteSide, NoSide>)>, Vec<Result<(), Pl
 /// accepted when both images give it a side holding the same sites, every
 /// site's place holds condition 4 on both images, and the verdict of
 /// [`site_verdict`] is aligned, within [`SPECIALISATION_BUDGET`]. A key
-/// both images give a side and that is not accepted, with a verdict that
-/// is not a difference (the holed half or a derived unit differing), is
-/// the `consequence` label (§7.4): the change of a declared site is what
-/// reaches it, though Rule S cannot say it is the only one.
+/// whose holed comparison is aligned and that is not accepted (a place
+/// that fails condition 4, or past the budget) is the `consequence` label
+/// (§7.4): its only difference is inside a declared site, though Rule S
+/// cannot vouch for what the site's new content does there. A difference
+/// outside the hole, or a refused comparison, is never labelled.
 pub fn decide(pre: &PreSites, post: Option<&PostSites>) -> Decided {
     let mut d = Decided::default();
     let Some((post_sides, post_places)) = post else {
@@ -306,30 +304,34 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>) -> Decided {
                 pre.err().or(post.err())
             })
         });
-        let reason = match (place, site_verdict(pre_side, post_side)) {
-            (_, TreeVerdict::HoledDiffers) => {
+        let reason = match site_verdict(pre_side, post_side) {
+            // A difference outside the hole, or nothing compared: no label.
+            TreeVerdict::HoledDiffers => {
                 *d.refused.entry("holed_differs".to_owned()).or_default() += 1;
                 continue;
             }
-            (_, TreeVerdict::DerivedDiffers) => {
+            TreeVerdict::DerivedDiffers => {
                 *d.refused.entry("derived_differs".to_owned()).or_default() += 1;
                 continue;
             }
-            (Some(p), _) => p.name().to_owned(),
-            (None, TreeVerdict::Refused(r)) => refusal_name(r),
-            (None, TreeVerdict::Aligned) if d.accepted.len() >= SPECIALISATION_BUDGET => {
-                "budget".to_owned()
-            }
-            (None, TreeVerdict::Aligned) => {
-                let held: Vec<usize> = pre_side.held.iter().map(|&(i, _)| i).collect();
-                for &i in &held {
-                    let l = pre.labels.get(i).cloned().unwrap_or_default();
-                    *d.by_site.entry(l).or_default() += 1;
-                }
-                *d.templates.entry(pre_side.template.clone()).or_default() += 1;
-                d.accepted.insert(*key, held);
+            TreeVerdict::Refused(r) => {
+                *d.refused.entry(refusal_name(r)).or_default() += 1;
                 continue;
             }
+            TreeVerdict::Aligned => match place {
+                Some(p) => p.name().to_owned(),
+                None if d.accepted.len() >= SPECIALISATION_BUDGET => "budget".to_owned(),
+                None => {
+                    let held: Vec<usize> = pre_side.held.iter().map(|&(i, _)| i).collect();
+                    for &i in &held {
+                        let l = pre.labels.get(i).cloned().unwrap_or_default();
+                        *d.by_site.entry(l).or_default() += 1;
+                    }
+                    *d.templates.entry(pre_side.template.clone()).or_default() += 1;
+                    d.accepted.insert(*key, held);
+                    continue;
+                }
+            },
         };
         *d.refused.entry(reason).or_default() += 1;
         d.consequences.push(*key);
