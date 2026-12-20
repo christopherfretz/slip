@@ -1,0 +1,7 @@
+WRONG IMAGE (WP-298, a specialisation's built-in operator to function): a2 with
+`acme::operator~(F)` beside the template. Before the move `g<F>` selects the built-in operator;
+after it argument-dependent lookup finds both `acme` operators, the template fails and the
+function is selected. clang++-19: both compile; exit code 254 before, 7 after. The attempt is on
+the post-image's side only; its holder `g<F>` differs (its definition unit), so it stays a
+finding (`holder/differs`). Observed at `-fclang-compat=19`: at 22 the non-template's perfect
+match is picked before the template is deduced.

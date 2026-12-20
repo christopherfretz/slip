@@ -2475,8 +2475,11 @@ must be a failed attempt whose places that image's walk proves
 links the key to (Kiln §18.14.12, WP-4790) is the head row of the
 construct that performed the selection (a call's or member access's
 name, an operator, a converting constructor's or conversion function's
-token-less row, a range-for's implicit call) and names the function it
-selected, and its holder
+token-less row, a range-for's implicit call) and records what it
+selected: it names the function, or it is Kiln's record of a built-in
+operator (a well-formed `REF_BUILTIN` operator row, or a
+specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
+`spec/landed/verify/WP-298.md`), and its holder
 (the row's enclosing declaration, a specialisation's row's
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote. Then every unit of every
@@ -2490,10 +2493,16 @@ construct selected. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
-entry, and a place whose row records no selected
-function (a type row, an on-demand token-less row, a row that names
-nothing or what is not a function: its entity is an equal tag at
-operand site 9 and in G-pat's `sel`, whatever was selected). The
+entry, and a place whose row records no selection
+(a type row, an on-demand token-less row, a row that names nothing
+and is no built-in operator's record, or names what is not a
+function: its entity is an equal tag at operand site 9 and in G-pat's
+`sel`, whatever was selected). A built-in operator's row proves
+because its holder writes the built-in operator and a selected
+function differently (another expression, and no callee; a
+specialisation's row is written `builtin` against an entity), so a
+change between them, or of the operand's conversion, changes the
+holder. The
 finding then stays, and it is `derived_changed`, which step 5's R1
 never waives. An attempt made inside another substitution, linked to
 that substitution's key (`subst:<outer key>`), proves when every such
@@ -2521,7 +2530,8 @@ the key's unmatched digests, pre-image first:
   renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
   `place/unswept` (an `unswept:*` site), `place/none` (no place),
   `place/no-construct` (a specialisation's own entry),
-  `place/no-selection` (a row that records no selected function),
+  `place/no-selection` (a row that records no selection: no function
+  and no built-in operator),
   `place/no-holder-unit` (a holder without a unit the walk wrote),
   `place/no-outer-unit` (an outer substitution without a unit the walk
   wrote), `place/not-selection` (neither a selection attempt nor a

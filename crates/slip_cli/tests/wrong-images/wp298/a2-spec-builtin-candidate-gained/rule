@@ -1,0 +1,2 @@
+relocate outer::legacy => :: acme
+existing template <class, class> type-parameter-0-0 acme::operator~(type-parameter-0-0)
