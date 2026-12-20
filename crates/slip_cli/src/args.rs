@@ -1521,7 +1521,7 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     for (i, arg) in args.iter().enumerate() {
         expanded.push(arg.clone());
         if arg == "--passes"
-            && args.get(i + 1).is_none_or(|v| v.as_encoded_bytes().starts_with(b"--"))
+            && args.get(i + 1).is_none_or(|v| v == "-j" || v.as_encoded_bytes().starts_with(b"--"))
         {
             expanded.push("2".into());
         }

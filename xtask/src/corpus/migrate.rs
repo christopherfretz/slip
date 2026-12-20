@@ -516,7 +516,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
-        let bare_passes = it.as_slice().first().is_none_or(|v| v.starts_with("--"));
+        let bare_passes = it.as_slice().first().is_none_or(|v| v == "-j" || v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("`{arg}` needs a value"));
         let twice = || format!("`{arg}` is given twice");
         match arg.as_str() {
@@ -1021,6 +1021,9 @@ fn judge_fields(opts: &Options, used: Option<u64>) -> Vec<(&'static str, Value)>
         ("site_ladders", Value::Bool(opts.site_ladders)),
         ("judge_rounds", used.map_or(Value::Null, u64_val)),
     ];
+    if let Some(limit) = opts.passes.filter(|n| *n > 1) {
+        fields.push(("passes_limit", u64_val(limit)));
+    }
     if let Some(limit) = opts.judge_rounds {
         fields.push(("judge_rounds_limit", u64_val(limit)));
     }

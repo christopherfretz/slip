@@ -900,7 +900,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             .ok_or_else(|| format!("{arg}: `{v}` is not a positive integer"))
     };
     while let Some(arg) = it.next() {
-        let bare_passes = it.as_slice().first().is_none_or(|v| v.starts_with("--"));
+        let bare_passes = it.as_slice().first().is_none_or(|v| v == "-j" || v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,

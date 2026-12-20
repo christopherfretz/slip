@@ -1070,8 +1070,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         if image.files.iter().all(|f| f.pre == f.post) {
                             accepted = false;
                             state = "no_advance";
-                        } else {
-                            let built = passes::combined(&store, &flat, &prior.overlay, image)?;
+                        } else if let Some(built) =
+                            passes::combined(&store, &flat, &prior.overlay, image)?
+                        {
                             published = built;
                             *judged = store
                                 .publish_object(Object::Overlay, &published.to_bytes())
@@ -1083,6 +1084,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 lines.directives += previous.directives;
                                 lines.shifted_edits += previous.shifted_edits;
                             }
+                        } else {
+                            accepted = false;
+                            "unprojectable_obligations".clone_into(&mut result.stop);
                         }
                     }
                     if accepted {
@@ -1095,9 +1099,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             &declared,
                             verify,
                             local_id,
+                            *lines,
                         )?);
                         frames.push(passes::Frame {
                             base: bank.take(),
+                            trials: std::mem::take(&mut result.trials),
+                            prior_created: sweep_created.clone(),
                             ladders: std::mem::take(&mut result.ladders),
                             offers,
                             retained,
@@ -1717,6 +1724,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )?;
             if let Some(repaired) = repaired {
+                if repaired.set.state != SetState::Accepted {
+                    "base_verified".clone_into(&mut final_stop_reason);
+                }
                 final_edit_set = Some((repaired.image.edits, repaired.set));
                 final_judged = Some((checked.id, repaired.image, repaired.lines));
                 final_declared = Some(repaired.declared);
@@ -1739,6 +1749,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
             last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
             last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
+            last.edit_set_state = final_edit_set.as_ref().map(|(_, s)| s.state.name().into());
             last.stop_reason.clone_from(&final_stop_reason);
             if let Some(fold) = &final_fold {
                 last.movers = fold.mover_units.len() as u64;

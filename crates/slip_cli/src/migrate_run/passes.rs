@@ -49,6 +49,8 @@ pub(super) struct Bank {
     pub bytes: BTreeMap<Vec<u8>, Arc<[u8]>>,
     pub survey: u64,
     pub judged: Digest,
+    declared: Declared,
+    lines: slip_apply::LineCounts,
 }
 
 impl Bank {
@@ -150,6 +152,7 @@ impl Bank {
         declared: &Declared,
         survey: u64,
         judged: Digest,
+        lines: slip_apply::LineCounts,
     ) -> Result<Self> {
         let problem = |e| commands::store_failure(store.root(), &e);
         let flat_id = store.publish_object(Object::EditSet, &flat.to_bytes()).map_err(problem)?;
@@ -180,7 +183,7 @@ impl Bank {
                 .ok_or_else(|| Failure::Input("missing bank blob".into()))?;
             bytes.insert(file.path.clone(), Arc::from(blob));
         }
-        Ok(Self { id, flat, overlay, bytes, survey, judged })
+        Ok(Self { id, flat, overlay, bytes, survey, judged, declared: declared.clone(), lines })
     }
 }
 
@@ -306,7 +309,7 @@ pub fn combined(
     flat: &EditSet,
     prior: &Overlay,
     next: &Overlay,
-) -> Result<Arc<Overlay>> {
+) -> Result<Option<Arc<Overlay>>> {
     let built = slip_apply::flatten::build_flat(flat, &DiskFiles)
         .map_err(|e| Failure::Input(format!("flat image: {e:?}")))?;
     let mut overlay = built.overlay;
@@ -336,9 +339,15 @@ pub fn combined(
             overlay.files.sort_by(|a, b| a.path.cmp(&b.path));
         }
     }
-    carry_obligations(prior, next, &mut overlay)?;
-    overlay.validate().map_err(Failure::Input)?;
-    Ok(Arc::new(overlay))
+    // An ambiguous projection of two reader scopes cannot be compared
+    // against T(0). Keep the last bank with its original obligations.
+    if carry_obligations(prior, next, &mut overlay).is_none()
+        || overlay.validate().is_err()
+        || slip_verify::run::migration::final_sites(&overlay).is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(Arc::new(overlay)))
 }
 
 fn original_range(f: &slip_model::overlay::OverlayFile, lo: u64, hi: u64) -> Option<(u64, u64)> {
@@ -350,7 +359,7 @@ fn original_range(f: &slip_model::overlay::OverlayFile, lo: u64, hi: u64) -> Opt
     Some((prev.pre_hi.checked_add(lo - prev.post_hi)?, prev.pre_hi.checked_add(hi - prev.post_hi)?))
 }
 
-fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> Result<()> {
+fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> Option<()> {
     // The next judge expects keys in T(k-1), the final judge in T(0).
     // Follow an existing reader through its exact Kiln range, retaining
     // the original key even when its namespace has since changed.
@@ -388,9 +397,7 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
                         role.candidate_only &= old.candidate_only;
                     } else {
                         (role.pre_lo, role.pre_hi) =
-                            original_range(&prior.files[i], role.pre_lo, role.pre_hi).ok_or_else(
-                                || Failure::Input("no original spelling range".into()),
-                            )?;
+                            original_range(&prior.files[i], role.pre_lo, role.pre_hi)?;
                     }
                 }
                 overlay.spellings.push(slot);
@@ -424,7 +431,7 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
     }
     overlay.spelling_roles.sort_unstable();
     overlay.spelling_roles.dedup();
-    Ok(())
+    Some(())
 }
 
 pub fn gate(
@@ -492,6 +499,8 @@ pub(super) struct Gate {
 /// In particular none of these offers or coordinates belongs to a later pass.
 pub(super) struct Frame {
     pub base: Option<Bank>,
+    pub trials: super::repairs::Trials,
+    pub prior_created: BTreeSet<Digest>,
     pub ladders: Ladders,
     pub offers: super::judge_sites::Offers,
     pub retained: super::RetainedSpellings,
@@ -544,43 +553,132 @@ fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<Provena
     if hits.is_empty() { units } else { hits }
 }
 
-fn source_json(set: &EditSet, origin: ProvenanceSite) -> Value {
-    json_obj(vec![
-        ("pass", json_u64(origin.pass)),
-        ("site", blame::location(&physical(set, origin))),
-        ("rung", json_u64(origin.rung)),
-    ])
+/// Resolve file numbers before another projection can renumber them.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Origin {
+    pass: u64,
+    site: Site,
+    rung: u64,
+}
+
+impl Origin {
+    fn from_set(set: &EditSet, o: ProvenanceSite) -> Self {
+        Self { pass: o.pass, site: physical(set, o), rung: o.rung }
+    }
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("pass", json_u64(self.pass)),
+            ("site", blame::location(&self.site)),
+            ("rung", json_u64(self.rung)),
+        ])
+    }
 }
 
 fn step(frame: &mut Frame, at: &Site, force: bool) -> BTreeSet<Digest> {
     if !force && frame.ladders.advance(at) {
         return BTreeSet::new();
     }
-    let Some(ladder) = frame.ladders.sites.get(at) else { return BTreeSet::new() };
-    let members = ladder
-        .unit
-        .map_or_else(|| std::slice::from_ref(at), |id| frame.ladders.units[&id].as_slice());
-    let units: BTreeSet<_> = members
-        .iter()
-        .flat_map(|s| frame.ladders.sites[s].subjects.intersection(&frame.movers).copied())
-        .collect();
-    frame.ladders.undo(at);
-    let linked: Vec<_> = frame
-        .ladders
-        .sites
-        .iter()
-        .filter(|(_, l)| !l.subjects.is_disjoint(&units))
-        .map(|(s, _)| s.clone())
-        .collect();
-    for s in linked {
-        frame.ladders.undo(&s);
+    // Atomic peers may themselves name multiple movers. Close over those
+    // declarations before resetting any independent uses of their keys.
+    let mut pending = BTreeSet::from([at.clone()]);
+    let mut units = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    while let Some(site) = pending.pop_first() {
+        if !seen.insert(site.clone()) {
+            continue;
+        }
+        let Some(ladder) = frame.ladders.sites.get(&site) else { continue };
+        if let Some(id) = ladder.unit {
+            pending.extend(frame.ladders.units[&id].iter().cloned());
+        }
+        let mut added = false;
+        for key in ladder
+            .subjects
+            .intersection(&frame.movers)
+            .filter(|_| &site == at || ladder.unit.is_some())
+        {
+            added |= units.insert(*key);
+        }
+        if added {
+            pending.extend(
+                frame
+                    .ladders
+                    .sites
+                    .iter()
+                    .filter(|(s, l)| !seen.contains(*s) && !l.subjects.is_disjoint(&units))
+                    .map(|(s, _)| s.clone()),
+            );
+        }
+        frame.ladders.undo(&site);
     }
     frame.stayed.extend(&units);
     frame.movers.retain(|k| !units.contains(k));
     units
 }
 
+fn respond(
+    frames: &mut Vec<Frame>,
+    log: &mut Log,
+    hits: &BTreeSet<Origin>,
+    dropped: &BTreeSet<Origin>,
+    bound: u64,
+) -> Option<(u64, bool)> {
+    let pass = hits.first()?.pass;
+    let force = log.replays.len() as u64 >= REPLAYS || log.sweeps.saturating_add(1) >= bound;
+    frames.truncate(pass as usize);
+    let frame = frames.last_mut()?;
+    let mut undone = BTreeSet::new();
+    for o in hits.iter().take_while(|o| o.pass == pass) {
+        undone.extend(step(frame, &o.site, force));
+    }
+    log.replays.push(json_obj(vec![
+        ("action", Value::Str(if force { "undo" } else { "step_back" }.into())),
+        ("refuted", Value::Array(hits.iter().map(Origin::json).collect())),
+        ("dropped", Value::Array(dropped.iter().map(Origin::json).collect())),
+        ("units_undone", Value::Array(undone.iter().map(|d| Value::Str(d.to_string())).collect())),
+    ]));
+    Some((pass, force))
+}
+
 impl Frame {
+    // Recompute forwarder creations from surviving insertion slots only.
+    fn replay_declared(
+        &self,
+        store: &Store,
+        survey: &KeyedShards<'_>,
+        created: Vec<Digest>,
+    ) -> Result<Declared> {
+        let kept = crate::declare::cover_records::kept(
+            store,
+            survey,
+            &self.stayed,
+            self.declared.rules(),
+        )?;
+        let d = &self.declared;
+        Declared::new(
+            d.rules().rules().to_vec(),
+            d.changed().to_vec(),
+            created,
+            d.removed().to_vec(),
+        )
+        .map(|d2| d2.with_files(d.files().cloned()).with_tokens(d.tokens().to_vec()))
+        .and_then(|d2| d2.with_existing(d.existing().to_vec(), d.existing_local().to_vec()))
+        .and_then(|d2| d2.with_existing_openings(d.existing_openings().to_vec()))
+        .and_then(|d2| {
+            d2.with_kept(
+                self.declared
+                    .kept()
+                    .iter()
+                    .chain(&kept)
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            )
+        })
+        .map_err(|e| Failure::Input(e.to_string()))
+    }
+
     fn rebuild(
         &self,
         basis: &super::judge::Basis<'_>,
@@ -601,9 +699,23 @@ impl Frame {
             basis.args.run.jobs.unwrap_or(1).max(1),
             &self.ladders,
         )?;
-        if set.state != slip_model::editset::SetState::Accepted {
+        let identity = set.state == slip_model::editset::SetState::Refused
+            && set.refusals.len() == 1
+            && set.refusals[0].cause == slip_model::editset::Cause::NoEdit
+            && set.insertions.refusals.is_empty();
+        if identity && let Some(base) = &self.base {
+            return Ok(Some(Repair {
+                set: base.flat.clone(),
+                image: Arc::clone(&base.overlay),
+                lines: base.lines,
+                declared: base.declared.clone(),
+                movers: BTreeSet::new(),
+            }));
+        }
+        if !identity && set.state != slip_model::editset::SetState::Accepted {
             return Ok(None);
         }
+        let created = self.prior_created.union(&self.trials.created(&set)).copied().collect();
         let actions = self.offers.sweep_actions(&self.ladders);
         let choices = self.offers.sweep_choices(&actions);
         let mut kept = super::kept_spellings(&set, self.retained.clone())?;
@@ -613,48 +725,40 @@ impl Frame {
         let heads = super::head_obligations(&set, &self.heads)?;
         let base = Base { rule, bank: self.base.as_ref() };
         let blobs = super::StoreBlobs(store);
-        let (mut image, lines) =
+        let (mut image, mut lines) = if identity {
+            (sweep::original(&set, id, &all, &blobs)?, slip_apply::LineCounts::default())
+        } else {
             slip_apply::build_counted(&set, id, &base, &all, &heads, &mut |_, b| {
                 blobs.put(b).map(drop)
             })
-            .map_err(|e| Failure::Input(format!("replay apply: {e:?}")))?;
+            .map_err(|e| Failure::Input(format!("replay apply: {e:?}")))?
+        };
         if let Some(b) = &self.base {
             include_base(&mut image, &b.overlay);
+            lines.directives += b.lines.directives;
+            lines.shifted_edits += b.lines.shifted_edits;
         }
         let sites = judge_sites::bind(&set, &mut image, &choices, &kept);
         if sites.iter().any(|s| s.ordinary.is_none()) {
             return Ok(None);
         }
-        let flat =
-            compose(self.base.as_ref(), &set, pass, &self.ladders, basis.args.assert_flatten_i4)?;
+        let flat = if identity {
+            set
+        } else {
+            compose(self.base.as_ref(), &set, pass, &self.ladders, basis.args.assert_flatten_i4)?
+        };
         let image = if let Some(base) = &self.base {
-            combined(store, &flat, &base.overlay, &image)?
+            let Some(built) = combined(store, &flat, &base.overlay, &image)? else {
+                return Ok(None);
+            };
+            built
         } else {
             image.edits = store
                 .publish_object(Object::EditSet, &flat.to_bytes())
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
             Arc::new(image)
         };
-        let kept = crate::declare::cover_records::kept(
-            store,
-            survey,
-            &self.stayed,
-            self.declared.rules(),
-        )?;
-        let declared = self
-            .declared
-            .clone()
-            .with_kept(
-                self.declared
-                    .kept()
-                    .iter()
-                    .chain(&kept)
-                    .copied()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-            )
-            .map_err(|e| Failure::Input(e.to_string()))?;
+        let declared = self.replay_declared(store, survey, created)?;
         Ok(Some(Repair { set: flat, image, lines, declared, movers: self.movers.clone() }))
     }
 }
@@ -685,51 +789,36 @@ pub(super) fn replay(
         .passes
         .saturating_mul(basis.args.judge_rounds.saturating_add(1))
         .saturating_add(REPLAYS);
-    let mut last = BTreeSet::new();
-    for attempt in 0..=REPLAYS {
-        let mut hits = origins(&set, &image, checked);
+    let mut last = BTreeSet::<Origin>::new();
+    while log.sweeps < bound {
+        let mut hits: BTreeSet<_> =
+            origins(&set, &image, checked).into_iter().map(|o| Origin::from_set(&set, o)).collect();
         if hits.is_empty() {
-            hits.clone_from(&last);
+            // A site stepped back to base has no flat edit left. Preserve
+            // its physical identity even when another file disappeared.
+            hits = std::mem::take(&mut last);
         }
         if hits.is_empty() {
-            // Unlocated evidence cannot authorize a choice. Discard this pass.
             hits.extend(
                 set.flat
                     .iter()
                     .flat_map(|f| &f.provenance)
                     .flat_map(|p| &p.origins)
                     .filter(|s| s.pass == frames.len() as u64)
-                    .copied(),
+                    .map(|&o| Origin::from_set(&set, o)),
             );
         }
-        let Some(pass) = hits.iter().map(|o| o.pass).min() else { return Ok(None) };
-        let force = attempt == REPLAYS || log.sweeps + 1 >= bound;
-        let dropped: BTreeSet<_> = set
+        let Some(first) = hits.first() else { break };
+        let dropped = set
             .flat
             .iter()
             .flat_map(|f| f.provenance.iter().chain(&f.cancelled))
             .flat_map(|p| &p.origins)
-            .filter(|o| o.pass > pass)
-            .copied()
+            .filter(|o| o.pass > first.pass)
+            .map(|&o| Origin::from_set(&set, o))
             .collect();
-        frames.truncate(pass as usize);
-        let Some(frame) = frames.last_mut() else { return Ok(None) };
-        let mut undone = BTreeSet::new();
-        for &o in hits.iter().filter(|o| o.pass == pass) {
-            undone.extend(step(frame, &physical(&set, o), force));
-        }
-        log.replays.push(json_obj(vec![
-            ("action", Value::Str(if force { "undo" } else { "step_back" }.into())),
-            ("refuted", Value::Array(hits.iter().map(|&o| source_json(&set, o)).collect())),
-            ("dropped", Value::Array(dropped.iter().map(|&o| source_json(&set, o)).collect())),
-            (
-                "units_undone",
-                Value::Array(undone.iter().map(|d| Value::Str(d.to_string())).collect()),
-            ),
-        ]));
-        if log.sweeps >= bound {
-            break;
-        }
+        let Some((pass, force)) = respond(frames, log, &hits, &dropped, bound) else { break };
+        let frame = frames.last().expect("replay origin");
         let Some(mut candidate) = frame.rebuild(basis, pass, rule, survey)? else { break };
         candidate.movers.extend(frames.iter().take(pass as usize - 1).flat_map(|f| &f.movers));
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
@@ -741,9 +830,103 @@ pub(super) fn replay(
         if force {
             break;
         }
-        last = hits.into_iter().filter(|o| o.pass == pass).collect();
+        last = hits
+            .into_iter()
+            .filter(|o| o.pass == pass)
+            .map(|mut o| {
+                o.rung = frame.ladders.sites.get(&o.site).map_or(0, |l| l.number() as u64);
+                o
+            })
+            .collect();
         image = (*candidate.image).clone();
         set = candidate.set;
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_reduce::ladder::{Base as Start, Piece, Proposal, Proposals, Rung};
+
+    const F: Digest = Digest([1; 32]);
+    const G: Digest = Digest([2; 32]);
+
+    fn at(lo: u64) -> Site {
+        Site::Range(Range { path: b"/source.h".to_vec(), lo, hi: lo + 1 })
+    }
+
+    fn frame() -> Frame {
+        let mut proposals = Proposals::default();
+        for (lo, key) in [(0, F), (2, F), (4, F), (6, G)] {
+            proposals.add(Proposal {
+                site: at(lo),
+                subjects: vec![key],
+                rungs: (1u8..=4)
+                    .map(|r| (u32::from(r), Rung::replace(vec![Piece::Literal(vec![r])])))
+                    .collect(),
+                unit: if lo < 4 { vec![at(0), at(2)] } else { vec![] },
+            });
+        }
+        Frame {
+            ladders: proposals.reduce(|_, _| Start { rank: u32::MAX, start: false }),
+            offers: super::super::judge_sites::Offers::default(),
+            trials: super::super::repairs::Trials::default(),
+            base: None,
+            retained: BTreeSet::new(),
+            heads: BTreeSet::new(),
+            movers: BTreeSet::from([F, G]),
+            stayed: BTreeSet::new(),
+            prior_created: BTreeSet::new(),
+            declared: Declared::none(),
+        }
+    }
+
+    #[test]
+    fn wp476_perturbed_independent_answers_leave_both_stay_sets_alone() {
+        for outcomes in 0..16 {
+            let mut frames = [frame(), frame()];
+            for (i, f) in frames.iter_mut().enumerate() {
+                for (j, lo) in [4, 6].into_iter().enumerate() {
+                    let rejected = outcomes & (1 << (2 * i + j)) != 0;
+                    if rejected {
+                        assert!(step(f, &at(lo), false).is_empty());
+                    }
+                    assert_eq!(f.ladders.sites[&at(lo)].number(), 1 + usize::from(rejected));
+                }
+                assert_eq!(f.movers, BTreeSet::from([F, G]));
+                assert!(f.stayed.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn wp476_two_replays_then_undo_the_unit_and_list_every_dropped_origin() {
+        let mut frames = vec![frame(), frame()];
+        let mut log = Log::default();
+        let mut suffix = BTreeSet::from([Origin { pass: 2, site: at(6), rung: 1 }]);
+        for rung in 1..=3 {
+            let rejected = BTreeSet::from([Origin { pass: 1, site: at(4), rung }]);
+            let forced = rung == 3;
+            assert_eq!(respond(&mut frames, &mut log, &rejected, &suffix, 10), Some((1, forced)));
+            log.sweeps += 1;
+            suffix.clear();
+            assert_eq!(frames.len(), 1);
+            let f = &frames[0];
+            assert_eq!(f.ladders.sites[&at(6)].number(), 1);
+            assert_eq!(f.movers.contains(&F), !forced);
+            assert_eq!(f.stayed.contains(&F), forced);
+            assert_eq!(
+                f.ladders.sites[&at(4)].number(),
+                if forced { 0 } else { rung as usize + 1 }
+            );
+            for decl in [at(0), at(2)] {
+                assert_eq!(f.ladders.sites[&decl].number(), usize::from(!forced));
+            }
+        }
+        assert_eq!(list(&log.replays[0], "dropped").len(), 1);
+        let last = &log.replays[2];
+        assert_eq!(last.get("action").and_then(Value::as_str), Some("undo"));
+        assert_eq!(list(last, "units_undone"), [Value::Str(F.to_string())]);
+    }
 }

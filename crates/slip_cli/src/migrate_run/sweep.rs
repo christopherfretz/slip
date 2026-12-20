@@ -267,6 +267,7 @@ pub(super) fn project(
 }
 
 pub(super) struct ResultOfPass {
+    pub trials: Trials,
     pub judges: u64,
     pub ladders: Ladders,
     pub winner: Option<Winner>,
@@ -1024,6 +1025,7 @@ impl Projection {
         Ok(ResultOfPass {
             judges,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
+            trials: self.trials,
             winner,
             stop: stop.into(),
             counts,
@@ -1149,7 +1151,7 @@ fn record(
 
 // EDTS represents no writes with the NoEdit sentinel. Judge an actual
 // identity overlay in that case, checking every re-read against the base.
-fn original(
+pub(super) fn original(
     set: &EditSet,
     id: Digest,
     kept: &[(slip_model::edits::Place, Digest)],
