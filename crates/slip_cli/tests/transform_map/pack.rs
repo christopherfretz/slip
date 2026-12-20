@@ -1,9 +1,31 @@
 //! Rule S checks the whole definition, including names used only in types.
 //! Keep the site plain so that dependence at the site cannot mask a missed pack.
 use super::{
-    assert_site_accepted, by_outcome, check_with_places, example, site_refused, site_run,
-    site_tree, verify_counters,
+    PARALLEL, PARALLEL_USE, SetState, Stages, Tree, assert_observer_sites, check_again,
+    check_with_places, counter, example, site_observer, verify_shards,
 };
+
+const MOVE_ONLY: &str = r"struct Error {
+  int value;
+  Error(int n) : value(n) {}
+  Error(Error &&);
+  Error(const Error &) = delete;
+  ~Error();
+};
+using Ref = Error *;
+Error unwrap(Ref);
+Ref wrap(Error);
+Error foo(Error, Error);
+Error bar(Error, Error);
+template<class R, class F, class G> Ref reduce(R &&r, F f, G g) {
+  return f(g(r[0]), g(r[5]));
+}
+template<class R, class G> Error each(R &&r, G g) {
+  return unwrap(reduce(r, [](Ref Lhs, Ref Rhs) {
+    return wrap(foo(unwrap(Lhs), unwrap(Rhs)));
+  }, [&](auto &&v) { return wrap(g(v)); }));
+}
+";
 
 const CONTROLS: &str = r#"template <class... T> int head(int a) { return foo(a, 2); }
 template <class... T> struct box { int each(int a) { return foo(a, 2); } };
@@ -68,15 +90,75 @@ const CALLS: &str = r"int ua() {
 }
 ";
 
-/// Exercise the accepted controls in one observer. Each control has
-/// its own derived key and site in section 49, even when the same
-/// key holds two sites. Every site must be present in the applied file.
+/// One transform, three independent observers. Keep the two reduction
+/// fixtures at C++17 and the pack controls at C++26.
 #[test]
 fn wp291_pack_free_sites_are_accepted_and_listed() {
-    let t = site_tree("wp291-controls", "c++26", CONTROLS, CALLS);
+    let t = Tree::new("wp291-accepted");
+    let declarations = "int foo(int a, int b);\nint bar(int a, int b);\n";
+    let header = |body: &str| format!("#pragma once\nnamespace lib {{\n{declarations}{body}}}\n");
+    let controls = header(CONTROLS);
+    let parallel = header(PARALLEL);
+    let moves = format!("#pragma once\nnamespace moves {{\n{MOVE_ONLY}}}\n");
+    let restore = || {
+        t.write("src/lib.h", &controls);
+        t.write("src/parallel.h", &parallel);
+        t.write("src/moves.h", &moves);
+    };
+    restore();
     t.write("src/frag.inc", "int(sizeof(int))\n");
-    let original = t.read("src/lib.h");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
+    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{CALLS}"));
+    t.write("src/b.cpp", &format!("#include \"parallel.h\"\n{PARALLEL_USE}"));
+    t.write(
+        "src/c.cpp",
+        "#include \"moves.h\"\nint use_moves() { int nums[6] = {};
+        return moves::each(nums, [](int v) -> moves::Error { return moves::Error(v); }).value; }\n",
+    );
+    t.db(&[("src/a.cpp", "-std=c++26"), ("src/b.cpp", "-std=c++17"), ("src/c.cpp", "-std=c++17")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"lib::foo","lib::bar"},{"moves::foo","moves::foo"}"#],
+        "16",
+        &dir,
+    );
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
+    assert!(s.check.has_line("tier by_outcome: strict 0, by_outcome 3, not_accepted 0"), "{s:?}");
+    assert_eq!(s.check.code(), Some(0));
+    assert_eq!(s.apply.as_ref().unwrap().code(), Some(0));
+    let shards = verify_shards(&t);
+    assert_eq!(shards.len(), 3);
+    controls_listed(&t, site_observer(&shards, &t, "src/lib.h"));
+    assert_observer_sites(
+        site_observer(&shards, &t, "src/parallel.h"),
+        1,
+        &[("src/parallel.h:9:46", 1)],
+        "lib::each",
+    );
+    assert_observer_sites(
+        site_observer(&shards, &t, "src/moves.h"),
+        1,
+        &[("src/moves.h:20:17", 1)],
+        "moves::each",
+    );
+    assert!(
+        s.check.has_line("finding derived_changed moves::each<int (&)[6], (lambda)>"),
+        "{}",
+        s.check.stdout
+    );
+    assert!(t.read("src/moves.h").contains("foo(unwrap(Rhs), unwrap(Lhs))"));
+    assert!(t.read("src/parallel.h").contains("return bar(b, a);"));
+    restore();
+    let out = check_again(&t, &s, &["--report", "r.json"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let report = t.read("r.json");
+    assert!(report.contains("\"declared_site\""), "{report}");
+    wrong_places(&t, &s, &controls);
+}
+
+fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
     let sites = [
         ("src/lib.h:5:48", 1),
         ("src/lib.h:6:61", 1),
@@ -93,8 +175,8 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
         ("src/lib.h:51:55", 1),
         ("src/lib.h:54:43", 1),
     ];
-    assert_site_accepted(&t, &s, 13, &sites, "lib::head");
-    let section = by_outcome(&t);
+    assert_observer_sites(shard, 13, &sites, "lib::head");
+    let section = shard.by_outcome.as_ref().unwrap();
     for name in [
         "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested", "twice",
         "kept", "member", "argument",
@@ -106,18 +188,38 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
         );
     }
     assert_eq!(t.read("src/lib.h").matches("bar(").count(), sites.len() + 1);
-    // Widen only the generic lambda's place to its parentheses. Its
-    // previously accepted key must drop out, leaving every other key.
-    t.write("src/lib.h", &original);
-    let lo = original.find("(foo(a, b)) + 0").unwrap() as u64;
-    let check = check_with_places(&t, &s, |p| {
-        if p.lo == lo + 1 {
+}
+
+/// w8 shifts the reduction's place past the callee. A second observer
+/// widens just the generic lambda's place to its parentheses. The third
+/// keeps its valid swap and must still be accepted.
+fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
+    let lo = controls.find("(foo(a, b)) + 0").unwrap() as u64;
+    let check = check_with_places(t, s, |p| {
+        let path = &s.set.files[p.file as usize].path;
+        if path.ends_with(b"/parallel.h") {
+            p.lo += "foo".len() as u64;
+        } else if path.ends_with(b"/lib.h") && p.lo == lo + 1 {
             p.lo = lo;
             p.hi = lo + "(foo(a, b))".len() as u64;
         }
     });
     assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::generic<"), "{}", check.stdout);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [12]);
-    assert_eq!(site_refused(&t, "unaligned"), 1);
+    let shards = verify_shards(t);
+    for (file, name, count) in [("src/lib.h", "generic", 12), ("src/parallel.h", "each", 0)] {
+        let shard = site_observer(&shards, t, file);
+        assert!(
+            check.has_line(&format!("finding derived_changed lib::{name}<")),
+            "{}",
+            check.stdout
+        );
+        assert_eq!(counter(shard, "verify.sites.accepted"), count);
+        assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1);
+    }
+    assert_observer_sites(
+        site_observer(&shards, t, "src/moves.h"),
+        1,
+        &[("src/moves.h:20:17", 1)],
+        "moves::each",
+    );
 }

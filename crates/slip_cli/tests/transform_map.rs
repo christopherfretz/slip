@@ -1339,24 +1339,6 @@ fn wp288_limit_control_the_declared_change_alone() {
 
 // WP-291 (`spec/verify.md` §4.5, Rule S): a declared change is a site.
 
-/// A tree whose `src/lib.h` declares `lib::foo` and `lib::bar` (two `int`
-/// parameters, returning `int` unless `lib` declares them itself) and
-/// then holds `lib`, all in namespace `lib`; `src/a.cpp` includes it and
-/// holds `a`. One unit, compiled as `std` (`-std=c++17` or later).
-fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
-    let t = Tree::new(name);
-    let decls = if lib.contains(" foo(int") || lib.contains("Error foo(Error") {
-        String::new()
-    } else {
-        "int foo(int a, int b);\nint bar(int a, int b);\n".to_owned()
-    };
-    t.write("src/lib.h", &format!("#pragma once\nnamespace lib {{\n{decls}{lib}}}\n"));
-    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{a}"));
-    let extra = format!("-std={std}");
-    t.db(&[("src/a.cpp", extra.as_str())]);
-    t
-}
-
 /// The four stages of `t` with the transform at `transform`.
 fn site_run(t: &Tree, transform: &Path) -> Stages {
     let dir = t.path("times");
@@ -1391,10 +1373,16 @@ fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], tem
         s.check.stdout
     );
     assert_eq!(s.check.code(), Some(0), "{s:?}");
+    let shards = verify_shards(t);
+    assert_eq!(shards.len(), 1);
+    assert_observer_sites(&shards[0], n, sites, template);
+}
+
+fn assert_observer_sites(shard: &slip_model::Shard, n: u64, sites: &[(&str, u64)], template: &str) {
     // Section 49: one entry per site under `declared_site`, its place the
     // pre-image's path (absolute here) with line and column, and the
     // pattern among its templates.
-    let section = by_outcome(t);
+    let section = shard.by_outcome.as_ref().expect("a by_outcome section");
     let declared: Vec<(&str, u64)> = section
         .waived
         .iter()
@@ -1410,15 +1398,22 @@ fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], tem
         section.templates.iter().any(|x| x.name.starts_with(template)),
         "{template}\n{section:?}"
     );
-    assert_eq!(verify_counters(t, "verify.sites.accepted"), [n]);
-    assert_eq!(verify_counters(t, "verify.findings.consequence"), [0]);
+    assert_eq!(counter(shard, "verify.sites.accepted"), n);
+    assert_eq!(counter(shard, "verify.findings.consequence"), 0);
 }
 
-/// Section 49 (`ByOutcome`) of the one verify shard.
-fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
-    let mut shards = verify_shards(t);
-    assert_eq!(shards.len(), 1);
-    shards.pop().unwrap().by_outcome.expect("a by_outcome section")
+fn site_observer<'a>(
+    shards: &'a [slip_model::Shard],
+    t: &Tree,
+    file: &str,
+) -> &'a slip_model::Shard {
+    let path = t.path(file);
+    let mut found = shards.iter().filter(|s| {
+        s.inputs.as_ref().unwrap().iter().any(|f| f.path == path.as_os_str().as_encoded_bytes())
+    });
+    let only = found.next().unwrap_or_else(|| panic!("no observer of {file}"));
+    assert!(found.next().is_none(), "multiple observers of {file}");
+    only
 }
 
 /// The counter `verify.sites.refused.<reason>` of the one verify shard.
@@ -1437,27 +1432,6 @@ const PARALLEL: &str = "template <class R, class F, class G> int reduce(R &&r, F
                         return reduce(r, [](int a, int b) { return foo(a, b); }, g);\n}\n";
 const PARALLEL_USE: &str = "int ua() {\n  int x[6] = {};\n  \
                             return lib::each(x, [](int v) { return v; });\n}\n";
-
-/// WP-291: the reduced shape is accepted by outcome, the site listed.
-#[test]
-fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
-    let t = site_tree("wp291-parallel", "c++17", PARALLEL, PARALLEL_USE);
-    let pre = std::fs::read(t.path("src/lib.h")).unwrap();
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
-    // The run applied the accepted edits (the result is
-    // `verified_by_outcome`).
-    let applied = s.apply.as_ref().expect("applied");
-    assert_eq!(applied.code(), Some(0), "{applied:?}");
-    assert_ne!(std::fs::read(t.path("src/lib.h")).unwrap(), pre);
-    // §7.4: the JSON report lists the observer with `declared_site`.
-    std::fs::write(t.path("src/lib.h"), &pre).unwrap();
-    let out = check_again(&t, &s, &["--report", "r.json"]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    let report = std::fs::read_to_string(t.path("r.json")).unwrap();
-    assert!(report.contains("\"declared_site\""), "{report}");
-    w8_shifted_place(&t, &s);
-}
 
 /// w1 changes an overload selection by an undeclared write beside a
 /// declared swap. The other observer changes the selection from outside
@@ -1497,17 +1471,7 @@ fn wp291_widened_places_cannot_hide_either_overload_change() {
         let shards = verify_shards(&t);
         assert_eq!(shards.len(), cases.len());
         for (file, name, ..) in cases {
-            let path = t.path(file);
-            let shard = shards
-                .iter()
-                .find(|s| {
-                    s.inputs
-                        .as_ref()
-                        .unwrap()
-                        .iter()
-                        .any(|f| f.path == path.as_os_str().as_encoded_bytes())
-                })
-                .unwrap();
+            let shard = site_observer(&shards, &t, file);
             assert!(
                 check.has_line(&format!("finding derived_changed lib::{name}<")),
                 "{}",
@@ -1537,31 +1501,6 @@ fn wp291_widened_places_cannot_hide_either_overload_change() {
     refused(&check, true);
 }
 
-/// WP-291, wrong twin w8: the edit set's declared place shifted by one
-/// token (past the callee's name), rewritten by hand under its new content
-/// id. No node of the definition tree has that exact extent: refused,
-/// `unaligned`.
-fn w8_shifted_place(t: &Tree, s: &Stages) {
-    let mut set = s.set.clone();
-    assert!(!set.changed.is_empty(), "{set:?}");
-    for c in &mut set.changed {
-        c.place.lo += "foo".len() as u64;
-    }
-    let bytes = set.to_bytes();
-    let id = slip_model::formats::content_id(&bytes).unwrap();
-    std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
-    let plan = t.plan();
-    let id = id.to_string();
-    let check = t
-        .slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[]);
-    assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    // The observer's verify shard is this check's now: `(a, b)` is no
-    // node of the definition tree.
-    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0]);
-    assert_eq!(site_refused(t, "unaligned"), 1);
-}
-
 fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Place)) -> Out {
     let mut set = s.set.clone();
     assert!(!set.changed.is_empty(), "{set:?}");
@@ -1574,50 +1513,4 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     let plan = t.plan();
     let id = id.to_string();
     t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
-}
-
-#[test]
-fn wp291_parallel_move_only_arguments_in_the_reduction_lambda() {
-    let lib = r"struct Error {
-  int value;
-  Error(int n) : value(n) {}
-  Error(Error &&);
-  Error(const Error &) = delete;
-  ~Error();
-};
-using Ref = Error *;
-Error unwrap(Ref);
-Ref wrap(Error);
-Error foo(Error, Error);
-Error bar(Error, Error);
-template<class R, class F, class G> Ref reduce(R &&r, F f, G g) {
-  return f(g(r[0]), g(r[5]));
-}
-template<class R, class G> Error each(R &&r, G g) {
-  return unwrap(reduce(r, [](Ref Lhs, Ref Rhs) {
-    return wrap(foo(unwrap(Lhs), unwrap(Rhs)));
-  }, [&](auto &&v) { return wrap(g(v)); }));
-}
-";
-    let t = site_tree(
-        "wp291-move-only",
-        "c++17",
-        lib,
-        "int ua() { int nums[6] = {}; return lib::each(nums, [](int v) -> lib::Error { return lib::Error(v); }).value; }\n",
-    );
-    let dir = t.path("times");
-    std::fs::create_dir_all(&dir).unwrap();
-    let s = t.run(
-        &example("swap_arguments.cpp"),
-        &[r#"-DSWAP_PAIRS={"lib::foo","lib::foo"}"#],
-        "16",
-        &dir,
-    );
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:20:17", 1)], "lib::each");
-    assert!(
-        s.check.has_line("finding derived_changed lib::each<int (&)[6], (lambda)>"),
-        "{}",
-        s.check.stdout
-    );
-    assert!(t.read("src/lib.h").contains("foo(unwrap(Rhs), unwrap(Lhs))"));
 }
