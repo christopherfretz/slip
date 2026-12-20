@@ -287,7 +287,7 @@ pub fn not_instantiated(
             io::Error::new(e.kind(), format!("{}: {e}", String::from_utf8_lossy(&file)))
         })?;
         let before = &bytes[..usize::try_from(lo).unwrap_or(usize::MAX).min(bytes.len())];
-        let line = before.iter().filter(|&&b| b == b'\n').count() as u64 + 1;
+        let line = before.split(|&b| b == b'\n').count() as u64;
         let start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let column = (before.len() - start) as u64 + 1;
         out.push(Residue {

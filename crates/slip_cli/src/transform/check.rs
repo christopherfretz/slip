@@ -24,7 +24,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
-use slip_model::result::{SCHEME, State, TransformResult};
+use slip_model::result::{Residue, SCHEME, State, TransformResult};
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
@@ -437,6 +437,26 @@ fn guard_g1(input: &CheckInput<'_>) -> Result<(), CommandError> {
 /// `state` line of §10.5. A refused set runs none of apply, verify and
 /// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
 /// the result is concluded without a report, `incomplete` (§10.6).
+/// WP-294: adds residue `not_instantiated` for the declared tokens no
+/// observer instantiates and no verified observer vouches (the run's cover
+/// check), at the pre-image site of each edit they landed from.
+fn add_not_instantiated(
+    set: &EditSet,
+    d: &Declared,
+    r: &Report,
+    found: &mut Vec<Residue>,
+) -> Result<(), CommandError> {
+    let tokens: Vec<u64> = r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
+    let more = not_instantiated(set, d.tokens(), &tokens)
+        .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+    if !more.is_empty() {
+        found.extend(more);
+        found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
+        found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
+    }
+    Ok(())
+}
+
 pub fn check(
     input: &CheckInput<'_>,
     record: &mut Record,
@@ -489,18 +509,8 @@ pub fn check(
                 residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
             })
             .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-            // WP-294: the declared tokens no observer instantiates and no
-            // verified observer vouches (the run's cover check).
             if let Some(r) = &report {
-                let tokens: Vec<u64> =
-                    r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
-                let more = not_instantiated(set, d.tokens(), &tokens)
-                    .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-                if !more.is_empty() {
-                    found.extend(more);
-                    found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
-                    found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
-                }
+                add_not_instantiated(set, d, r, &mut found)?;
             }
             record.steps.push(clock.end(None));
             scanned = true;
