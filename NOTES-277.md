@@ -393,12 +393,9 @@ not_forced class.
 - Done: (5) code (step back) and (6) code (contested and the
   judge-decidable kept classes forced), pushed as WIP. Fixtures: see "(5)"
   and "(6)" below.
-- In progress: the (5)/(6) permanent tests (wp277_forced.rs:
-  `wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes`,
-  `wp277_a_contested_site_is_forced_and_judged`; slip_reduce outcome.rs
-  unit test `wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones`),
-  and the call-site mutants. (6) analysis done (below).
-- Left: full suites; push; freeze; report.
+- Done: the (5)/(6) permanent tests and call-site mutants (below), and
+  the (6) analysis.
+- Left: full suites, then freeze.
 
 ### (5) a refusal with no pin candidate steps back
 
@@ -522,6 +519,56 @@ round-1 pins":
 - Classes that exist with zero pins: linkage_identity (29),
   shadow_declined (113), spell_rejected (8), stay_not_honoured (1),
   tag_declares (2).
+
+### (5)(6) tests and mutants
+
+Tests (slip_cli tests/migrate_run/wp277_forced.rs, harness-style runs with
+the final verify; helper `harness_run_refuting` takes refuted sites and a
+policy):
+- `wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes`: inv5,
+  the nested site listed refuted. Checks:
+  - `forced.stepped_back` in the round and the summary;
+  - not forced after the step back;
+  - `refutation_pins.stepped_back` 1 and `blamed_from: stepped_back`;
+  - `Other` moved, TinyPtrVector not, final verify;
+  - unforced: `pin_none`, nothing.
+- `wp277_a_contested_site_is_forced_and_judged`: inv5 with no list. The
+  geometry-form contested site is forced in round 1. If refuted (today,
+  by the digest finding), it steps back and pins `stepped_back`. Final
+  verify.
+- `wp277_a_block_that_cannot_split_respells_its_forward_declaration`: the
+  mixed macro invocation shape, forced and unforced. Checks:
+  - stay_not_honoured 1 at the opening;
+  - unforced: tag_declares 1 and `rq_contested` 1;
+  - forced: both are forced sites (no longer block refusals), and
+    `not_forced:stay_not_honoured` 1;
+  - pins, then final verify.
+- slip_reduce outcome.rs unit
+  `wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones`; slip_model
+  force.rs `wp277_ladder_round_trips` (Back = 3).
+
+Mutants (hand, one at a time, at the call site; tests above):
+- M1 KILLED: `step_back` called with no sites (migrate_run.rs) -> both inv5
+  tests.
+- M2 KILLED: the Back block in `outcome::site` off -> both inv5 tests.
+- M3 SURVIVED: `forcing = step != Refuse` in `site`. Equivalent here: at
+  Back the Back block clears whatever forcing wrote. It would only show in
+  the report, for a pin-none rejected site of a forced class at Back,
+  which no fixture has.
+- M4 SURVIVED: claims.rs `step != Refuse`. Equivalent for the same reason:
+  reduce's Back block keeps the site either way.
+- M5 KILLED: harness.rs range `pin_none_sites` not pushed -> both inv5 tests.
+- M6 KILLED: set.rs geometry (range) `forces_past_contest` not called ->
+  `wp277_a_contested_site_is_forced_and_judged`.
+- M7 KILLED: `Cause::Contested` not a forced class in `site` -> the block
+  split test.
+- M8 KILLED: `kept_by_force` without TagDeclares -> the unit test and the
+  block split test. Each other entry is covered by the unit test only.
+- M9 KILLED: `repairs` never pins `back_subjects` -> both inv5 tests.
+- M10 KILLED: `rung()` returns Refuse for a refuted site (no `max`) ->
+  the step-back test.
+- Not run, expected SURVIVED (no insertion fixture): the Back block in
+  `insert_site`, and the insert call of `forces_past_contest`.
 
 ### The digest finding (trusted base; recorded, not fixed here)
 

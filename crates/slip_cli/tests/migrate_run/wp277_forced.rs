@@ -1169,13 +1169,15 @@ fn wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes() {
     assert!(get_str(backed[0], "path").unwrap().ends_with("tiny.h"));
     assert_eq!(stepped_back_by_class(&run.summary), Some(1), "{:?}", forced(&run.summary));
     // Stepped back, the site is no longer forced in any later round.
-    let after = run.rounds().iter().skip_while(|r| {
-        get_field(get_field(r, "forced").unwrap(), "stepped_back")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty)
-    });
+    let forced_list = |r: &Value, key: &str| {
+        get_field(r, "forced").and_then(|f| get_field(f, key)).and_then(Value::as_array).cloned()
+    };
+    let after = run
+        .rounds()
+        .iter()
+        .skip_while(|r| forced_list(r, "stepped_back").is_none_or(|v| v.is_empty()));
     for r in after.skip(1) {
-        let sites = get_field(get_field(r, "forced").unwrap(), "sites").and_then(Value::as_array);
+        let sites = forced_list(r, "sites");
         let at = |s: &&Value| get_u64(s, "lo") == Some(lo as u64);
         assert!(sites.is_none_or(|v| !v.iter().any(|s| at(&s))), "{r:?}");
     }
