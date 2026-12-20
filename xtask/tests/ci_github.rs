@@ -2447,9 +2447,9 @@ fn rebalance_shards_rejects_boolean_exit_status_and_negative_duration() {
     assert!(!ok && stderr.contains("invalid duration"), "negative duration must fail: {stderr}");
 }
 
-/// WP-485: when `runner-timing` is absent and no `--run-id` is given, the
-/// generator fails closed instead of writing `Measured: GitHub run unknown`;
-/// passing `--run-id` yields a named header.
+/// WP-485: when `runner-timing` is absent, both `--run-id` and `--date` are
+/// required (fail closed instead of writing `unknown` in the header); passing
+/// both yields a fully named header with no `unknown`.
 #[test]
 fn rebalance_shards_requires_run_identity() {
     let f = Fixture::empty("rebalance-missing-run-id");
@@ -2463,7 +2463,15 @@ fn rebalance_shards_requires_run_identity() {
     );
 
     let (ok, stdout, stderr) = run_rebalance(f.root(), &["--run-id", "50651096629"]);
+    assert!(
+        !ok && stderr.contains("missing run date"),
+        "missing runner-timing without --date must fail closed: ok={ok} out={stdout} err={stderr}"
+    );
+
+    let (ok, stdout, stderr) =
+        run_rebalance(f.root(), &["--run-id", "50651096629", "--date", "2026-12-20"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("Measured: GitHub run 50651096629"), "{stdout}");
-    assert!(!stdout.contains("GitHub run unknown"), "{stdout}");
+    assert!(stdout.contains("2026-12-20"), "{stdout}");
+    assert!(!stdout.contains("unknown"), "header must not contain `unknown`:\n{stdout}");
 }
