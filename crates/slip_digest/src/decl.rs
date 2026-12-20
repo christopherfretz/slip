@@ -467,8 +467,8 @@ impl Walk<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use slip_kiln::kiln::ast::DeclId;
     use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+    use slip_kiln::kiln::ast::{Ast, DeclId};
 
     use crate::Cause;
     use crate::decl_func::tests::{named, of_kind, with_walk};
@@ -527,6 +527,115 @@ mod tests {
         let (_, cause) =
             local_spec("void k() { struct L { ~L() = default; }; }\n", DeclKind::CXXDestructor);
         assert_eq!(cause, Some(crate::local::DEFERRED_EXCEPTION_SPEC));
+    }
+
+    fn local_ctor(w: &Walk<'_>) -> DeclId {
+        let ctors: Vec<_> = of_kind(w, DeclKind::CXXConstructor)
+            .into_iter()
+            .filter(|&d| w.is_local(d) && !w.ast.decls.get(d).has(DeclFlags::IMPLICIT))
+            .collect();
+        let [d] = ctors[..] else { panic!("one local constructor: {ctors:?}") };
+        d
+    }
+
+    fn assert_deferred_unknown(w: &mut Walk<'_>, d: DeclId) {
+        let proto = w.own_proto(d).unwrap();
+        assert!(matches!(w.ast.types.exc_spec(&proto), super::ExcSpec::Deferred(_)));
+        let mut s = Stream::new();
+        w.own_exception_spec(&mut s, d);
+        // A reference to a failed substitution can already have contributed
+        // a cause. Require the local-specification cause independently.
+        let (_, causes) = s.finish_unit(crate::stream::UNIT_TAG);
+        assert!(causes.as_slice().contains(&crate::local::DEFERRED_EXCEPTION_SPEC), "{causes:?}");
+    }
+
+    // Isolate each guard in a snapshot of an error-free program. Read the
+    // field directly, bypassing the enclosing declaration's invalidity check.
+    fn with_local_ctor(
+        src: &str,
+        change: impl FnOnce(&mut Ast, DeclId, DeclId),
+        check: impl FnOnce(&mut Walk<'_>, DeclId),
+    ) {
+        use slip_kiln::kiln::snap;
+
+        with_walk(src, |w| {
+            let d = local_ctor(w);
+            let class = w.ast.decls.get(d).ctx().unwrap();
+            assert!(!w.ast.decls.get(class).has(DeclFlags::INVALID));
+            assert!(!w.ast.decls.get(d).has(DeclFlags::INVALID));
+            let mut ast: Ast = snap::from_bytes(&snap::to_bytes(w.ast)).expect("decode AST");
+            ast.written_refs = w.ast.written_refs.clone();
+            change(&mut ast, d, class);
+            let input = crate::Input {
+                ast: &ast,
+                sm: w.sm,
+                subject_path: w.subject_path,
+                inclusions: w.inclusions,
+            };
+            check(&mut Walk::new(&input, w.rules), d);
+        });
+    }
+
+    #[test]
+    fn wp475_deferred_constructor_of_dependent_local_is_unknown() {
+        with_local_ctor(
+            "template<class T> void f() { struct L { T t; L() = default; }; }",
+            |ast, d, class| {
+                assert!(ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX));
+                // Kiln stores None on the written pattern. Supply the
+                // Deferred specification an implicit member can carry.
+                let p = *ast.types.proto(ast.decls.get(d).ty().unwrap()).unwrap();
+                assert!(ast.types.params(&p).is_empty());
+                let ty = ast.types.function(p.ret(), &[], p.info(), super::ExcSpec::Deferred(d));
+                ast.decls.set_ty(d, ty);
+            },
+            assert_deferred_unknown,
+        );
+    }
+
+    // Kiln can retain an INVALID local in a clean unit following a failed
+    // substitution. Mark only one of the class and its constructor.
+    fn fail_local(ast: &mut Ast, d: DeclId) {
+        use slip_kiln::kiln::ast::decl::SubstFailedKind;
+        ast.decls.set_flags(d, DeclFlags::INVALID);
+        ast.decls.set_subst_failed(d, SubstFailedKind::LocalOfFailedSignature);
+    }
+
+    #[test]
+    fn wp475_deferred_constructor_of_invalid_local_is_unknown() {
+        with_local_ctor(
+            "void f() { struct L { L() = default; }; }",
+            |ast, _, class| fail_local(ast, class),
+            assert_deferred_unknown,
+        );
+    }
+
+    #[test]
+    fn wp475_invalid_deferred_member_of_valid_local_is_unknown() {
+        with_local_ctor(
+            "void f() { struct L { L() = default; }; }",
+            |ast, d, _| fail_local(ast, d),
+            assert_deferred_unknown,
+        );
+    }
+
+    #[test]
+    fn wp475_invalid_constructor_body_cannot_prove_its_list() {
+        use crate::decl_class::{CtorLists, ctor_inits, ctor_lists};
+
+        with_local_ctor(
+            "void f() { struct L { int n; L() : n(1) {} }; }",
+            |ast, d, _| fail_local(ast, d),
+            |w, d| {
+                assert!(w.ast.decls.function(d).unwrap().body.is_some());
+                assert!(w.ast.pattern_mem_inits(d).is_none());
+                assert_eq!(w.ast.ctor_inits(d).count(), 1);
+                let mut s = Stream::new();
+                ctor_inits(w, &mut s, d);
+                assert_eq!(s.cause(), Some(Cause::Unaccounted("ref/failed-substitution")));
+                assert!(matches!(ctor_lists(w, &mut Stream::new(), d), CtorLists::Absent));
+            },
+        );
     }
 
     /// The tag `spec/digest-kinds.md` §5.3 gives a declaration of kind
