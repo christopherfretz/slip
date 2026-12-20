@@ -2147,9 +2147,10 @@ The observer is **verified** when there is no finding.
    (§7), and the tier is recorded in the shard's `by_outcome` section
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
-   - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key; no other kind (so none of the emitted rule's `derived_only_pre`
-     and `derived_only_post`). A difference on a using-directive or a
+   - **R1. Findings.** Every finding has a key. It must be
+     `derived_indeterminate` or the `indeterminate` of a matched
+     pending default (WP-486 below). This excludes the emitted rule's
+     `derived_only_pre` and `derived_only_post`. A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
      (`revisit7/s2-using-directive`). Such findings are counted in
@@ -2182,14 +2183,16 @@ The observer is **verified** when there is no finding.
      pattern a miss belongs to is not compared, so no miss is waived
      beside an accepted pair (stricter than the design note's "no pair
      whose pattern's template is the miss's specialisation"). Other
-     operand units, instantiations, `<order>` (whatever the class of its
-     miss) and every declared unit must be determinate and equal.
+     operand units, instantiations and `<order>` (whatever the class of
+     its miss) must be determinate and equal. The only exception for
+     declared units is WP-486 below.
    - **R3. Causes.** In each image, **every** cause of the key (the
      every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
      Kiln declares it did not record: `unaccounted substitution/unaccounted`,
      `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`; on an
      operand unit that R2 admits, it is `unaccounted kiln/spec-row-miss`
-     only, so any other cause beside the miss fails here. Never
+     only, so any other cause beside the miss fails here. A matched
+     pending default admits only its single cause below. Never
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
@@ -2215,9 +2218,45 @@ The observer is **verified** when there is no finding.
      finding's key is indeterminate in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
 
+   **Matched pending defaults (WP-486).** The exception to R1 to R3
+   applies to an `indeterminate` finding on a declared function or
+   specialisation. Both walks must have the same key and kind and
+   exactly the cause `unaccounted ParamData/flags-default-arg-pending`.
+   For the instantiated or merged declaration each walk takes, in
+   parameter order, the indices of the parameters where Kiln records
+   both `default_arg == None` and `DEFAULT_ARG_PENDING`. These lists
+   must be nonempty and equal. R4 still requires equal unit digests
+   and flags on both sides, without its one-sided exception. R5 and
+   every other finding still have to pass.
+
+   Both images must be complete and free of errors. The verify job
+   admits only an `ok` parse on each side, including the pre-image
+   reparse. `slip_kiln::parse` takes the completed value and error
+   count from Kiln's front-end report. A withheld or cut-short result
+   cannot supply that value. An error anywhere in the unit prevents
+   `ok`, including a failed default instantiation or an incomplete
+   class whose deferred declarations were never replayed.
+
+   **Kiln assumptions.** Kiln leaves the bit set when it attaches the
+   expression. Equal pairs of absence and the bit on corresponding
+   parameters of complete, error-free units mean only that those two
+   parameters have no instantiated default to compare. A different
+   parameter can hold one, including a constructor selected by class
+   template argument deduction or a concrete member specialisation.
+   Such expressions, eagerly parsed defaults (including local classes),
+   and the pattern's written expression are compared as before.
+   The contract includes overload resolution with Clang's `enable_if`
+   attribute. A default template argument is outside this rule.
+
+   The section counts each such key under cause
+   `ParamData/flags-default-arg-pending`, kind `default_argument`,
+   naming the function in the template census. Verification by outcome
+   leaves the mismatch and the finding in place.
+
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
-   class word; the kind is Kiln's key kind word, or `sentinel`), and the
+   class word, with Kiln's key kind word or `sentinel` for a substitution
+   and `default_argument` for a matched pending default), and the
    16 templates with the most waived keys (keys descending, then name) and
    how many more there were; an operand unit counts under kind
    `operands` and, as its template, the entity whose operands it holds.
@@ -4218,11 +4257,12 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
   `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
-  in `verified`: the two counts are apart and never summed. A shard whose
-  section waives findings its counters say are not all
-  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
-  section's `keys`, or that has the counter without the section, is not
-  believed: the observer is `failed` (§7).
+  in `verified`. The two counts are apart and never summed. The count
+  of `indeterminate` findings must equal the section's count of matched
+  pending defaults. Every remaining finding must be
+  `derived_indeterminate`. The counter `verify.outcome.waived` must
+  equal the section's `keys` and is absent without the section.
+  Any disagreement makes the observer `failed` (§7).
 - `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
   "What was not waived"): an `indeterminate` or `derived_indeterminate`
   group has `cause`, the cause the shard of its shown finding (the one

@@ -30,6 +30,7 @@ fn finding(kind: FindingKind, key: u8) -> Finding {
 fn facts(key: u8, causes: &[&str], template: &str) -> KeyFacts {
     KeyFacts {
         key: d(key),
+        pending_defaults: vec![],
         kinds: vec![KeyKind::Substitution],
         causes: causes.iter().map(|c| (*c).to_owned()).collect(),
         subst_kind: "class".to_owned(),
@@ -847,4 +848,86 @@ fn wp299_r4_refuses_a_listed_key_that_is_no_one_sided_attempt() {
     let mut c = lost_attempt_case();
     c.post_group.units = None;
     assert_eq!(c.run().map_err(|r| r.rule()), Err("r4"));
+}
+
+fn pending_default() -> Case {
+    let mut c = Case::good();
+    let mut k = facts(1, &["unaccounted ParamData/flags-default-arg-pending"], "f<int>");
+    k.kinds = vec![KeyKind::Specialisation];
+    k.pending_defaults = vec![1, 2];
+    k.subst_kind = "default_argument".into();
+    c.pre = vec![k.clone()];
+    c.post = vec![k];
+    c.findings = vec![finding(FindingKind::Indeterminate, 1)];
+    c.pre_group = group(&[(1, 10)]);
+    c.pre_group.class = GroupClass::Declared;
+    c.post_group = c.pre_group.clone();
+    c
+}
+
+#[test]
+fn wp486_same_pending_positions_are_waived_and_counted() {
+    let c = pending_default();
+    let b = c.run().unwrap();
+    assert_eq!(
+        b.waived,
+        [Waived {
+            cause: "ParamData/flags-default-arg-pending".into(),
+            kind: "default_argument".into(),
+            keys: 1,
+        }]
+    );
+    assert!(c.not_waived().is_empty());
+}
+
+fn still_refused(c: &Case) {
+    assert!(c.run().is_err());
+    assert!(!c.not_waived().is_empty());
+}
+
+#[test]
+fn wp486_equal_unit_bytes_never_excuse_missing_or_different_parameter_pairs() {
+    for pre in [false, true] {
+        for positions in [vec![], vec![1], vec![0, 2], vec![1, 2, 3]] {
+            let mut c = pending_default();
+            let side = if pre { &mut c.pre } else { &mut c.post };
+            side[0].pending_defaults = positions;
+            still_refused(&c);
+        }
+        let mut c = pending_default();
+        if pre {
+            c.pre.clear();
+        } else {
+            c.post.clear();
+        }
+        still_refused(&c);
+    }
+}
+
+#[test]
+fn wp486_pending_never_waives_a_second_cause_or_another_unit_change() {
+    let mut c = pending_default();
+    c.pre[0].causes.push(UNACC.into());
+    still_refused(&c);
+    let mut c = pending_default();
+    c.post_group.units.as_mut().unwrap()[0].digest = d(123);
+    still_refused(&c);
+    let mut c = pending_default();
+    c.post_group.units.as_mut().unwrap()[0].flags |= Unit::EMITTED;
+    still_refused(&c);
+    let mut c = pending_default();
+    c.post_group.units = None;
+    still_refused(&c);
+    let mut c = pending_default();
+    c.post_counters = counters(1);
+    still_refused(&c);
+    let mut c = pending_default();
+    c.findings[0].kind = FindingKind::Changed;
+    still_refused(&c);
+    let mut c = pending_default();
+    c.findings[0].kind = FindingKind::DerivedIndeterminate;
+    still_refused(&c);
+    let mut c = pending_default();
+    c.pre[0].kinds.push(KeyKind::Alias);
+    still_refused(&c);
 }

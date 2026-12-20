@@ -29,9 +29,10 @@ const VAR_SPEC_UNACCOUNTED: Cause = Cause::Unaccounted("VarSpec/0");
 const PARAM_FLAGS_UNACCOUNTED: Cause = Cause::Unaccounted("ParamData/flags");
 /// Declarations of one entity that disagree on `constexpr`/`consteval`.
 const CONSTEXPR_CONFLICT: Cause = Cause::Unaccounted("FnSpec/0-constexpr-kind");
-/// A late-parsed default argument that is still missing in a function
-/// that is no instantiation (§11.4).
-const DEFAULT_ARG_MISSING: Cause = Cause::Unaccounted("ParamData/flags-default-arg-pending");
+/// A declaration still lacks a default after merging (§11.4). An
+/// explicit specialisation can inherit a deferred one from its primary.
+pub(crate) const DEFAULT_ARG_MISSING: Cause =
+    Cause::Unaccounted("ParamData/flags-default-arg-pending");
 /// `VarEvalState::Evaluating` after the translation unit (§11.3).
 const EVALUATING: Cause = Cause::Unaccounted("VarEvalState/Evaluating");
 /// `ScopeData` `aux` bits no row accounts for.
@@ -451,6 +452,29 @@ pub(crate) fn param_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     );
     // flags-scope-depth: uv.
     s.uv(u64::from(data.scope_depth()));
+}
+
+/// The positions where a specialisation still defers a default. Kiln
+/// never clears the bit when it attaches the expression at first use.
+/// The active parameter list, including members, supplies the positions.
+pub(crate) fn pending_defaults(w: &Walk<'_>, d: DeclId) -> Vec<u16> {
+    let ast = w.ast;
+    let Some(f) = ast.decls.function(d) else { return Vec::new() };
+    if ast.spec_info(d).is_none()
+        && ast.member_spec_info(w.entity(d)).is_none()
+        && ast.member_spec_info(d).is_none()
+        && ast.first(d) == d
+    {
+        return Vec::new();
+    }
+    ast.lists
+        .iter::<DeclId>(f.params)
+        .filter_map(|p| {
+            let data = ast.decls.param(p)?;
+            (data.default_arg.is_none() && data.flags & ParamData::DEFAULT_ARG_PENDING != 0)
+                .then_some(data.index)
+        })
+        .collect()
 }
 
 /// The default argument the unit of parameter `p`'s function writes for
@@ -1108,5 +1132,67 @@ pub(crate) mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn wp486_present_expression_does_not_count_even_with_the_bit_set() {
+        let source = "template<class T> int f(T, int a = 1, int b = 2) { return a + b; }
+            template<> int f<int>(int, int a, int b) { return a + b; }
+            int use() { return f(1, 3); }";
+        with_walk(source, |w| {
+            let ast = w.ast;
+            let f = named(w, "f", DeclKind::Function)
+                .into_iter()
+                .find(|&d| ast.spec_info(d).is_some())
+                .unwrap();
+            let params = ast.decls.function(f).unwrap().params;
+            let used = ast.decls.param(ast.lists.iter::<DeclId>(params).nth(2).unwrap()).unwrap();
+            assert!(used.default_arg.is_some());
+            assert_ne!(used.flags & slip_kiln::kiln::ast::decl::ParamData::DEFAULT_ARG_PENDING, 0);
+            assert_eq!(super::pending_defaults(w, f), [1]);
+        });
+    }
+
+    /// Read the parameter facts of the two programs independently of the
+    /// verdict. Permit a pending parameter and a materialised one to coexist.
+    fn check_slots(source: &str, owner: &str, index: u16, expected: &[bool]) {
+        use slip_kiln::kiln::ast::decl::ParamData;
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+        for renamed in ["old", "fresh"] {
+            let text = format!("extern \"C\" int {renamed}(int x) {{ return x; }}\n{source}\n");
+            let files = [("a.cpp", text.as_str())];
+            let snippet = Snippet { files: &files, main: "a.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snippet, &Extra::default(), |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let ast = p.ast;
+                let found: Vec<bool> = ast
+                    .decls
+                    .ids()
+                    .filter_map(|d| {
+                        let param = ast.decls.param(d)?;
+                        if param.index != index || param.flags & ParamData::DEFAULT_ARG_PENDING == 0
+                        {
+                            return None;
+                        }
+                        let name = crate::display_name(ast, ast.decls.get(d).ctx()?);
+                        (name == owner).then_some(param.default_arg.is_some())
+                    })
+                    .collect();
+                assert_eq!(found, expected, "{owner}: {text}");
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn wp486_pending_and_present_defaults_on_distinct_parameters() {
+        const CTAD: &str = include_str!("../../../tests/common/wp486_ctad.cpp");
+        const MEMBER: &str = include_str!("../../../tests/common/wp486_member.cpp");
+        const LOCAL: &str = include_str!("../../../tests/common/wp486_local.cpp");
+        check_slots(CTAD, "<deduction guide for S><int>", 1, &[false]);
+        check_slots(CTAD, "S<int>::S(int, int)", 1, &[true]);
+        check_slots(MEMBER, "S<int>::m(type-parameter-0-0, int)", 1, &[false]);
+        check_slots(MEMBER, "S<int>::m<long>(long, int)", 1, &[true]);
+        check_slots(LOCAL, "run()::Local::f(int)", 0, &[true, true]);
     }
 }

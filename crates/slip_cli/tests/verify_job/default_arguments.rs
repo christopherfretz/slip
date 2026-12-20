@@ -203,3 +203,97 @@ fn wp486_default_template_argument_is_not_a_default_argument() {
         int use() { return f<>(); }",
     );
 }
+
+#[test]
+fn wp486_default_in_a_friend_definition() {
+    strict(
+        "friend-definition",
+        "template<class T> struct A {
+        friend int run(A, int b = sizeof(T)) { return b; }
+    };
+    int use() { return run(A<int>{}, 1); }",
+    );
+}
+
+#[test]
+fn wp486_changed_body_beside_the_unused_default() {
+    let post = DEFAULT.replace("2 : 3", "3 : 2");
+    refused("changed-body", DEFAULT, &post);
+}
+
+#[test]
+fn wp486_default_only_on_one_declaration() {
+    let post = DEFAULT.replace(" = false", "");
+    refused("lost-default", DEFAULT, &post);
+    refused("gained-default", &post, DEFAULT);
+}
+
+#[test]
+fn wp486_one_used_and_one_pending_default() {
+    waived(
+        "two-slots",
+        "template<class T> int f(T, int a = 1, int b = 2) { return a + b; }
+        template<> int f<int>(int, int a, int b) { return a + b; }
+        int use() { return f(1, 3); }",
+    );
+}
+
+#[test]
+fn wp486_changed_lookup_in_a_default_lambda() {
+    let s = "int fresh(long);
+        template<class T> int f(T t, int x = [] { return fresh(1); }()) { return x; }
+        template<> int f<int>(int, int x) { return x; }";
+    refused("lambda-lookup", s, s);
+}
+
+#[test]
+fn wp486_changed_lookup_in_a_friend_default() {
+    let s = "int fresh(long);
+        template<class T> struct A {
+            friend int run(A, int b = fresh(1)) { return b; }
+        };
+        int use() { return run(A<int>{}, 3); }";
+    refused("friend-lookup", s, s);
+}
+
+#[test]
+fn wp486_changed_lookup_in_a_template_default() {
+    let s = "long fresh(long);
+        template<class T = decltype(fresh(1))> struct A {};
+        A<> x;";
+    refused("template-lookup", s, s);
+}
+
+const CTAD: &str = include_str!("../../../../tests/common/wp486_ctad.cpp");
+const MEMBER: &str = include_str!("../../../../tests/common/wp486_member.cpp");
+const LOCAL: &str = include_str!("../../../../tests/common/wp486_local.cpp");
+
+fn changed_default(name: &str, source: &str, owner: &str) {
+    let v = rename(name, source, source);
+    assert_eq!(v.outcome.status, Status::Ok);
+    assert_eq!(kind(&v), VerdictKind::Mismatch);
+    assert!(v.by_outcome.is_none());
+    let findings = v.verdict.unwrap().findings;
+    let part = format!("{owner}::<default_argument 1>");
+    assert!(
+        findings.iter().any(|f| {
+            f.kind == super::FindingKind::DerivedChanged && f.name == part && f.pre != f.post
+        }),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn wp486_ctad_keeps_the_guide_pending_but_compares_the_constructor() {
+    changed_default("ctad", CTAD, "S<int>::S(int, int)");
+}
+
+#[test]
+fn wp486_member_pattern_stays_pending_but_the_concrete_default_is_compared() {
+    changed_default("member-concrete", MEMBER, "S<int>::m<long>(long, int)");
+}
+
+#[test]
+fn wp486_local_class_in_a_template_has_an_eager_default_without_a_call() {
+    strict("local", LOCAL);
+}

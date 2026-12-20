@@ -346,7 +346,7 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
 }
 
 /// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
-/// counters: every finding is `derived_indeterminate` and waived, and
+/// counters. Only matched pending defaults can waive direct indeterminacies.
 /// `verify.outcome.waived` is the section's `keys`; a shard without the
 /// section has no `verify.outcome.waived`. Section 49's own invariants
 /// (a `mismatch` verdict whose `total` is `keys`) are the decoder's.
@@ -360,10 +360,18 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
-    if counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total {
-        return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate"
-            .to_owned());
+    let defaults = b
+        .waived
+        .iter()
+        .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
+        .map_or(0, |w| w.keys);
+    if counts[kind_index(FindingKind::Indeterminate)] != defaults
+        || counts[kind_index(FindingKind::DerivedIndeterminate)].checked_add(defaults)
+            != Some(verdict.total)
+    {
+        return Err(
+            "the shard's by_outcome section disagrees with its indeterminate counts".to_owned()
+        );
     }
     if waived != Some(b.keys) {
         return Err(format!(

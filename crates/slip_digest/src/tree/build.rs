@@ -1726,7 +1726,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let (instantiated, def) = crate::decl_func::written_default(self.w, d);
                     if !instantiated && def.is_none() && flags & ParamData::DEFAULT_ARG_PENDING != 0
                     {
-                        s.indeterminate(Cause::Unaccounted("ParamData/flags-default-arg-pending"));
+                        s.indeterminate(crate::decl_func::DEFAULT_ARG_MISSING);
                     }
                     def
                 };

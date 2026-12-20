@@ -2436,7 +2436,8 @@ fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>
 /// `Output::outcome_keys` (WP-342): for each key of `all_causes`, the
 /// kinds of all its units and, for a substitution unit, Kiln's key kind
 /// and the template; else, for an operand unit (WP-350), `operands` and
-/// its entity.
+/// its entity. For a declared function pending only on default arguments,
+/// keep the parameter positions and the function's name (WP-486).
 fn outcome_keys(
     w: &Walk<'_>,
     written: &[Written],
@@ -2446,6 +2447,7 @@ fn outcome_keys(
         .iter()
         .map(|(key, _)| crate::OutcomeKey {
             key: *key,
+            pending_defaults: Vec::new(),
             kinds: Vec::new(),
             subst_kind: "",
             template: String::new(),
@@ -2456,6 +2458,17 @@ fn outcome_keys(
         let o = &mut out[at];
         if let Err(i) = o.kinds.binary_search(&u.kind) {
             o.kinds.insert(i, u.kind);
+        }
+        if u.class == slip_model::digests::GroupClass::Declared
+            && !u.collided
+            && u.causes() == [crate::decl_func::DEFAULT_ARG_MISSING]
+            && let Some(d) = u.read
+        {
+            o.pending_defaults = crate::decl_func::pending_defaults(w, d);
+            if !o.pending_defaults.is_empty() {
+                o.subst_kind = "default_argument";
+                o.template = crate::names::display_name(w.ast, d);
+            }
         }
         if let Some(part) = u.substitution() {
             if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {

@@ -2609,3 +2609,26 @@ fn wp287_overlay_read_by_path_and_identity_per_state() {
     assert_eq!(r.to_json().get("overlay_read"), None);
     assert!(!r.to_text().contains("overlay_read"), "{}", r.to_text());
 }
+
+#[test]
+fn wp486_a_declared_indeterminacy_needs_its_own_waiver_count() {
+    let mut s = tier_shard(1, 1, true);
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Indeterminate;
+    for c in &mut s.counters {
+        match c.name.as_str() {
+            "verify.findings.indeterminate" => c.value = 1,
+            "verify.findings.derived_indeterminate" => c.value = 0,
+            _ => {}
+        }
+    }
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+    let waived = &mut s.by_outcome.as_mut().unwrap().waived[0];
+    waived.cause = "ParamData/flags-default-arg-pending".into();
+    waived.kind = "default_argument".into();
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&s.observer, b"/a.cpp", Some(&s), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), [s.observer]);
+    assert!(r.to_text().contains("waived ParamData/flags-default-arg-pending default_argument 1"));
+    s.by_outcome.as_mut().unwrap().waived[0].kind = "class".into();
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+}
