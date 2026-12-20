@@ -143,6 +143,7 @@ fn job(observer: Digest, attempt: u64, end: End, cpu_ns: u64, peak_rss: u64) -> 
         attempt,
         end,
         shard: None,
+        verify: None,
         queued_ns: 0,
         wall_ns: 1_000,
         cpu_ns,
