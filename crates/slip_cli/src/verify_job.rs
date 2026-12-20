@@ -148,7 +148,6 @@ struct PreImage {
 /// or cannot be decoded when `Declared.existing_openings` is not empty; a
 /// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
 /// observer's main file.
-#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
 }
@@ -187,14 +186,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if job.transform.is_some() {
         return Err("a verify job with a transform".to_owned());
     }
-    let rules = params.declared.rules();
     let files = params.declared.files();
-    let rules_id = params.declared.rules_id();
     let observer = &job.observer;
 
     // Step 0: the pre shard.
     let pre = read_pre(store, job, params.pre)?;
-    let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
     let pre_digests = pre
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
@@ -214,46 +210,86 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let sums: Vec<GroupSum> =
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
-    // The overlay form (§5.1, WP-074) loads "the pre shard's inputs (every
-    // file of the overlay if the pre shard is not usable)" first.
-    let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
-    let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first, &active_openings, diagnostics)?;
+    let walk = VerifyWalk { params, observer, pre, active_openings: &active_openings };
+    let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some((mut output, lookups)) = output else {
+    let Some(Judged { mut post, verdict, made, fixed }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
+    // Publish only after the parse and its callback have both succeeded.
+    if !params.declared.rules().is_empty() {
+        post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
+    }
+    Ok(post.finish(&mut shard, verdict))
+}
+
+/// State kept while the front end owns the post unit. Only the final
+/// loading iteration consumes the pre shard and runs the comparison.
+struct VerifyWalk<'a> {
+    params: &'a Params,
+    observer: &'a Observer,
+    pre: Option<Pre>,
+    active_openings: &'a [ExistingOpening],
+}
+
+struct Judged {
+    post: Post,
+    verdict: Verdict,
+    made: Vec<slip_digest::Made>,
+    fixed: Vec<slip_digest::Fixed>,
+}
+
+impl VerifyWalk<'_> {
+    fn judge(
+        &mut self,
+        unit: &slip_kiln::Unit<'_>,
+        input: &slip_digest::Input<'_>,
+        mut output: Output,
+        through: Option<Through<'_>>,
+    ) -> Result<Judged, String> {
+        let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
+        let made = std::mem::take(&mut output.made);
+        let fixed = std::mem::take(&mut output.fixed);
+        let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        Ok(Judged { post, verdict, made, fixed })
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+fn compare_live(
+    walk: &mut VerifyWalk<'_>,
+    post_inputs: &[FileRef],
+    lookups: &Lookups,
+    input: &slip_digest::Input<'_>,
+    mut output: Output,
+    mut through: Option<Through<'_>>,
+) -> Result<(Post, Verdict), String> {
+    let (params, observer, active_openings) = (walk.params, walk.observer, walk.active_openings);
+    let pre = walk.pre.take();
+    let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
+    let rules = params.declared.rules();
+    let files = params.declared.files();
+    let rules_id = params.declared.rules_id();
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
-    // WP-150 stage 2: section 35 (ownership list blobs) and its counters,
-    // on every `ok` verify shard under non-empty rules (inert for verdicts).
-    let ownership = if rules.is_empty() {
-        None
-    } else {
-        let made = std::mem::take(&mut output.made);
-        let fixed = std::mem::take(&mut output.fixed);
-        Some(publish_ownership_lists(store, &made, &fixed, published)?)
-    };
-    let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
+    let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
-    post.ownership = ownership;
-    let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
-        Ok(post.finish(&mut shard, unverifiable(reason, pre_id, rules_id)))
-    };
+    let unverifiable_now =
+        |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
 
     // Step 2: P1 to P3, G1, L1, G4, G5, G6, O2, N1, C.
     let Some(pre) = pre else {
-        return unverifiable_now(post, shard, "pre-image: no map shard");
+        return unverifiable_now(post, "pre-image: no map shard");
     };
     if pre.shard.outcome.status != Status::Ok {
         let reason = format!("pre-image: the map shard is {}", pre.shard.outcome.status.name());
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // WP-136 (`spec/digest.md` §10, §12): carry the pre-image map shard's
     // `digest.invalid.unmarked` count into the verify shard so `Report`
@@ -265,36 +301,33 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         .find(|c| c.name == "digest.invalid.unmarked")
         .map_or(0, |c| c.value);
     let Some(pre_digests) = pre.shard.digests.as_ref() else {
-        return unverifiable_now(post, shard, "pre-image: the map shard has no digests");
+        return unverifiable_now(post, "pre-image: the map shard has no digests");
     };
-    let Some(post_inputs) = shard.inputs.as_ref() else {
-        return Err("the post-image parsed without error and has no inputs".to_owned());
-    };
-    let guards = step_2_guards(params, observer, &pre, post_inputs, &lookups, through.as_ref());
+    let guards = step_2_guards(params, observer, &pre, post_inputs, lookups, through.as_ref());
     if let Some(reason) = guards {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // Guard RB (WP-118 R6.3): after the form's other guards, before
     // `comparable`.
     if let Some(reason) = guard_rb(&params.image, &walked_rebuilt.declares) {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     if let Some(reason) = not_comparable(pre_digests, &post.digests) {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // §4.4 (WP-112): the notes, on both paths that compare (a declared
     // rename leaves the sums equal). A map shard with digests has names
     // (`spec/model.md` §8.7), so this guard cannot fire on a shard the
     // store gave back; it is kept so that no note is ever "none" by default.
     let Some(pre_names) = pre.shard.names.as_ref() else {
-        return unverifiable_now(post, shard, "pre-image: the map shard has no names section");
+        return unverifiable_now(post, "pre-image: the map shard has no names section");
     };
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
+        AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
         AtSums::Differing(g) => g,
     };
     if g.is_empty() {
@@ -304,6 +337,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         return Err("at_sums gave no differing group for sums that differ".to_owned());
     }
     post.differing = g.len() as u64;
+
+    // Record the post lookup bindings before doing the pre-image work.
+    let witness =
+        (params.locate > 0).then(|| PostWitness::capture(params, observer, post_inputs, lookups));
 
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
@@ -338,7 +375,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
         Ok(parsed) => parsed,
-        Err(reason) => return unverifiable_now(post, shard, &reason),
+        Err(reason) => return unverifiable_now(post, &reason),
     };
 
     // Step 5: the verdict from the comparison.
@@ -406,31 +443,29 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
-    // Step 6: names, from a second parse of the post-image; G3.
+    // Step 6: trace just the chosen keys on the same live post unit.
+    // G3 still rechecks what a fresh parse would read, including files
+    // reached by a different spelling and the overlay's disk fallbacks.
+    let trace = |wanted: &[Digest]| {
+        let side = locate::take(
+            input,
+            rules,
+            files,
+            params.declared.existing(),
+            params.declared.existing_local(),
+            active_openings,
+            params.declared.tokens(),
+            wanted,
+        );
+        (*side.tu() == post.digests.tu
+            && witness
+                .as_ref()
+                .is_some_and(|w| w.matches(params, observer, post_inputs, through.as_ref())))
+        .then_some(side)
+    };
     if v.total > 0 && locate_n > 0 {
-        let existing = params.declared.existing();
-        let existing_local = params.declared.existing_local();
-        let take = |input: &slip_digest::Input<'_>| {
-            let tokens = params.declared.tokens();
-            locate::take(
-                input,
-                rules,
-                files,
-                existing,
-                existing_local,
-                &active_openings,
-                tokens,
-                &keys,
-            )
-        };
-        let again = post_again(params, through.as_ref(), observer, job.round, take);
-        post.reparsed += 1;
-        let (again_shard, post_side) = again?;
-        let same = again_shard.outcome.status == Status::Ok
-            && again_shard.inputs == shard.inputs
-            && post_side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
-        match post_side {
-            Some(post_side) if same => {
+        match trace(&keys) {
+            Some(post_side) => {
                 locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
                 locate::fill_one_sided(
                     &mut one_sided,
@@ -441,7 +476,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                 (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
                 sides = (pre_side, Some(post_side));
             }
-            _ => {
+            None => {
                 post.by_kind = [0; 8];
                 post.outcome = None;
                 post.not_waived.clear();
@@ -453,41 +488,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
-        let post_side = if post_keys.is_empty() {
-            None
-        } else {
-            let existing = params.declared.existing();
-            let existing_local = params.declared.existing_local();
-            let take = |input: &slip_digest::Input<'_>| {
-                locate::take(
-                    input,
-                    rules,
-                    files,
-                    existing,
-                    existing_local,
-                    &active_openings,
-                    params.declared.tokens(),
-                    &post_keys,
-                )
-            };
-            let again = post_again(params, through.as_ref(), observer, job.round, take);
-            post.reparsed += 1;
-            let (again_shard, side) = again?;
-            let same = again_shard.outcome.status == Status::Ok
-                && again_shard.inputs == shard.inputs
-                && side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
-            // Report-only: if the post-image moved during this informational
-            // re-parse, omit post-side names rather than changing a verified
-            // verdict.
-            side.filter(|_| same)
-        };
+        // Report-only: G3 failure omits post names without changing the verdict.
+        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys) };
         locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
     post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
-    Ok(post.finish(&mut shard, v))
+    Ok((post, v))
 }
 
 /// Whether `declared` contains at least one namespace rule (`m4-trusted-base-gaps.md` §5.1).
@@ -680,13 +689,8 @@ pub(crate) fn active_existing_openings(
 /// rule table (a `failed` one would be the coordinator's, which has none;
 /// WP-114 removed §9.3's exception for a tree image and no rule); under a
 /// rule table that is not empty the walk counts the rule use.
-fn post_walk(
-    params: &Params,
-    observer: &Observer,
-    round: u64,
-    detail: Detail<'_>,
-    existing_openings: &[ExistingOpening],
-) -> Result<(Shard, Option<(Output, Lookups)>), String> {
+fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result<Step1, String> {
+    let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
@@ -712,7 +716,7 @@ fn post_walk(
         |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
-                let out = with_input(unit, subject, |input| {
+                with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
                         rules,
@@ -729,7 +733,7 @@ fn post_walk(
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    match tables {
+                    let output = match tables {
                         Some(t) => digest_relaxed(
                             input,
                             &options,
@@ -737,26 +741,16 @@ fn post_walk(
                             Relax::production(t).with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
-                    }
-                });
-                (out, unit.lookups().cloned())
+                    };
+                    walk.judge(unit, input, output, None)
+                })?
             })
         },
     )?;
     if shard.outcome.status != Status::Failed {
         shard.binding = Some(binding(params));
     }
-    let value = match walked.flatten() {
-        Some((Ok(output), Some(lookups))) if shard.outcome.status == Status::Ok => {
-            Some((output, lookups))
-        }
-        Some((Ok(_), None)) if shard.outcome.status == Status::Ok => {
-            return Err("the front end recorded no lookup log".to_owned());
-        }
-        Some((Err(e), _)) => return Err(e),
-        _ => None,
-    };
-    Ok((shard, value))
+    Ok((shard, walked.flatten().transpose()?))
 }
 
 /// The `binding` of the job's shards (`spec/verify.md` §9.1), from its
@@ -767,42 +761,20 @@ fn binding(params: &Params) -> Binding {
     Binding { overlay: params.image.overlay_id(), declared: params.declared_id, pre: params.pre }
 }
 
-/// Step 1's shard, the walk's output with the lookups when it ran, and
-/// with an overlay image what [`Through`] adds.
-type Step1<'o> = (Shard, Option<(Output, Lookups)>, Option<Through<'o>>);
+/// The parse shard and, for a usable unit, steps 2–6 on that unit.
+type Step1 = (Shard, Option<Judged>);
 
-/// Step 1 (§5.2): [`post_walk`] for a tree; for an overlay image,
-/// [`overlay_walk`] with the blobs this observer reads ([`Loaded`], made
-/// here: one job's), which the shard's [`Through`] keeps for step 6.
-#[allow(clippy::too_many_arguments, reason = "forwards step 1's parse controls and evidence sink")]
-fn step_1<'o>(
+fn step_1(
     store: &Store,
-    params: &'o Params,
-    observer: &Observer,
+    walk: VerifyWalk<'_>,
     round: u64,
     detail: Detail<'_>,
-    first: Option<&[FileRef]>,
-    existing_openings: &[ExistingOpening],
     diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
-) -> Result<Step1<'o>, String> {
-    match params.image.overlay_of() {
-        None => {
-            let (shard, output) = post_walk(params, observer, round, detail, existing_openings)?;
-            Ok((shard, output, None))
-        }
+) -> Result<Step1, String> {
+    match walk.params.image.overlay_of() {
+        None => post_walk(walk, round, detail),
         Some((id, overlay)) => {
-            let loaded = Loaded::new(overlay, id);
-            overlay_walk(
-                store,
-                params,
-                loaded,
-                observer,
-                round,
-                detail,
-                first,
-                existing_openings,
-                diagnostics,
-            )
+            overlay_walk(store, walk, Loaded::new(overlay, id), round, detail, diagnostics)
         }
     }
 }
@@ -810,7 +782,7 @@ fn step_1<'o>(
 /// What step 1's parse of an overlay image gives beside M1's: the blobs
 /// given, how the unit read each input (for guard O1) and section 26.
 struct Through<'o> {
-    loaded: Loaded<'o>,
+    loaded: &'o Loaded<'o>,
     read: Vec<Read>,
     spellings: Option<(Spellings, Vec<Counter>)>,
     /// Without a namespace rule, the claims whose post range is exactly one
@@ -819,14 +791,8 @@ struct Through<'o> {
     exact: Option<HashSet<u64>>,
 }
 
-/// The walk's result in the loading loop's last parse: the walk's output
-/// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
-
-/// What the closure of one parse of the loading loop gives back: how each
-/// input was read, the overlay files to give next, and (in the last parse,
-/// when the unit has no error) the walk with the lookups.
-type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option<Lookups>)>);
+/// Missing overlay files and, on the final error-free unit, its verdict.
+type LoopParse = (Vec<usize>, Option<Result<Judged, String>>);
 
 /// Step 1 (§5.2) of an overlay image: the loading loop of §5.1 "Loading",
 /// whose last parse is step 1's. `first` is the pre shard's `inputs` when
@@ -854,17 +820,22 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
     clippy::too_many_arguments,
     reason = "overlay loading loop, relaxed walk, and spelling check"
 )]
-fn overlay_walk<'o>(
+fn overlay_walk(
     store: &Store,
-    params: &Params,
-    mut loaded: Loaded<'o>,
-    observer: &Observer,
+    mut walk: VerifyWalk<'_>,
+    mut loaded: Loaded<'_>,
     round: u64,
     detail: Detail<'_>,
-    first: Option<&[FileRef]>,
-    existing_openings: &[ExistingOpening],
     mut diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
-) -> Result<Step1<'o>, String> {
+) -> Result<Step1, String> {
+    let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
+    // §5.1: start with the pre shard's inputs, or all overlay files
+    // when there is no usable pre shard.
+    let first = walk
+        .pre
+        .as_ref()
+        .filter(|p| p.shard.outcome.status == Status::Ok && p.shard.digests.is_some())
+        .and_then(|p| p.shard.inputs.as_deref());
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
     loaded.index()?;
@@ -904,7 +875,7 @@ fn overlay_walk<'o>(
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
-                    return (read, missing, None);
+                    return (missing, None);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
@@ -935,7 +906,7 @@ fn overlay_walk<'o>(
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;
                         let (heads, head_indices) = l.heads(unit.inputs())?;
-                        let walk = WalkInputs {
+                        let walk_inputs = WalkInputs {
                             rules,
                             read_only: ReadOnly::files(&read_only),
                             existing,
@@ -947,7 +918,7 @@ fn overlay_walk<'o>(
                         let (mut res, by_head) = check_spellings_and_heads_with_requirements(
                             unit,
                             input,
-                            &walk,
+                            &walk_inputs,
                             &obligations,
                             &heads,
                             &requirements,
@@ -956,21 +927,32 @@ fn overlay_walk<'o>(
                         // the numbering of `Overlay::obligation`.
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
-                        Ok((res, indices))
+                        Ok::<_, String>((res, indices))
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
                         .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
-                    (output, checked, exact)
+                    let spellings = checked
+                        .map(|c| {
+                            let (results, indices) = c?;
+                            spellings_section(
+                                &results,
+                                &indices,
+                                l.overlay().spellings.len() as u64,
+                            )
+                        })
+                        .transpose()?;
+                    let through = Through { loaded: l, read, spellings, exact };
+                    walk.judge(unit, input, output, Some(through))
                 });
-                (read, missing, Some((walked, unit.lookups().cloned())))
+                (missing, Some(walked.flatten()))
             },
         )?;
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
         }
-        let Some((read, missing, walked)) = ran else {
+        let Some((missing, walked)) = ran else {
             // No parse happened (a command the front end rejects).
-            return Ok((shard, None, None));
+            return Ok((shard, None));
         };
         if !missing.is_empty() && !stop {
             if loaded.load_indices(store, &mut missing.into_iter())? == 0 {
@@ -984,23 +966,9 @@ fn overlay_walk<'o>(
             {
                 points.clear();
             }
-            return Ok((shard, None, None));
+            return Ok((shard, None));
         }
-        let Some((walked, lookups)) = walked else {
-            return Err("the post-image parsed without error and the walk did not run".to_owned());
-        };
-        let (output, checked, exact) = walked?;
-        let Some(lookups) = lookups else {
-            return Err("the front end recorded no lookup log".to_owned());
-        };
-        let spellings = checked
-            .map(|c| {
-                let (results, indices) = c?;
-                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
-            })
-            .transpose()?;
-        let through = Through { loaded, read, spellings, exact };
-        return Ok((shard, Some((output, lookups)), Some(through)));
+        return Ok((shard, walked.transpose()?));
     }
 }
 
@@ -1016,66 +984,87 @@ fn step_2_guards(
     through: Option<&Through<'_>>,
 ) -> Option<String> {
     match through {
-        Some(t) => overlay_guards(params, observer, pre, post_inputs, &t.loaded, &t.read),
+        Some(t) => overlay_guards(params, observer, pre, post_inputs, t.loaded, &t.read),
         None => image_guards(params, observer, pre, post_inputs, lookups),
     }
 }
 
-/// Step 6's second parse (§5.2): [`Image::parse`] of the post-image for a
-/// tree, [`overlay_again`] for an overlay image (G3 through the overlay:
-/// the same entries as step 1's last parse).
-///
-/// # Errors
-///
-/// The parse's.
-fn post_again<R: Send>(
-    params: &Params,
-    through: Option<&Through<'_>>,
-    observer: &Observer,
-    round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
-) -> Result<(Shard, Option<R>), String> {
-    match through {
-        None => params.image.parse_pp(
-            observer,
-            Side::Post,
-            Phase::Verify,
-            round,
-            !params.declared.rules().is_empty(),
-            f,
-        ),
-        Some(t) => overlay_again(params, &t.loaded, observer, round, f),
+/// Step 6's G3. A live input proves which bytes the trace uses, but does
+/// not by itself detect a concurrent edit. Keep the command and the
+/// successful lookup bindings, including hard-link classes, and recheck
+/// them, the misses and every effective input before using the trace.
+struct PostWitness {
+    command: Command,
+    found: Option<slip_model::Found>,
+    missed: Vec<Vec<u8>>,
+}
+
+impl PostWitness {
+    fn capture(
+        params: &Params,
+        observer: &Observer,
+        inputs: &[FileRef],
+        lookups: &Lookups,
+    ) -> Self {
+        let command = params.image.command(&observer.command);
+        let found =
+            negatives::record(negatives::found_places(&command.directory, lookups), inputs).ok();
+        let missed = negatives::places(&command.directory, lookups);
+        Self { command, found, missed }
+    }
+
+    fn matches(
+        &self,
+        params: &Params,
+        observer: &Observer,
+        inputs: &[FileRef],
+        through: Option<&Through<'_>>,
+    ) -> bool {
+        let Some(found) = &self.found else { return false };
+        let places = found.places.iter().map(|p| p.path.clone()).collect();
+        if self.command != params.image.command(&observer.command)
+            || negatives::record(places, inputs).as_ref() != Ok(found)
+            || self.missed.iter().any(|p| negatives::exists(p))
+        {
+            return false;
+        }
+        let Some(t) = through else {
+            return inputs.iter().all(|f| still_there(f).is_ok());
+        };
+        // Replay only the bindings of the entries given to the final
+        // parse. Kiln identifies them by device and inode, including
+        // consulted files and hard links. Their bytes are the immutable
+        // blobs already checked by Loaded, never the pre-image on disk.
+        let mut entries = BTreeMap::new();
+        for (path, _) in t.loaded.entries() {
+            if let Some(id) = file_identity(path)
+                && entries.insert(id, *path).is_some()
+            {
+                return false;
+            }
+        }
+        inputs.iter().zip(&t.read).all(|(file, read)| {
+            let entry = file_identity(&file.path).and_then(|id| entries.get(&id));
+            match entry {
+                Some(path) => {
+                    let overlay = t.loaded.overlay();
+                    *read != Read::Disk
+                        && as_recorded(&file.path)
+                        && overlay.find(path).is_some_and(|i| {
+                            let post = &overlay.files[i].post;
+                            (post.size, post.content) == (file.size, file.content)
+                        })
+                }
+                None => *read != Read::Overlay && still_there(file).is_ok(),
+            }
+        })
     }
 }
 
-/// Step 6's second parse (§5.2) of an overlay image: the post-image through
-/// the same entries as step 1's last parse (guard G3 then compares the two),
-/// `f` on the input when the unit has no error and is `ok`.
-///
-/// # Errors
-///
-/// The parse's; `with_input`'s.
-fn overlay_again<R: Send>(
-    params: &Params,
-    loaded: &Loaded<'_>,
-    observer: &Observer,
-    round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
-) -> Result<(Shard, Option<R>), String> {
-    let mut options = loaded.parse_options();
-    options.pp_record |= !params.declared.rules().is_empty();
-    let (shard, ran) = params.image.parse_unit(
-        observer,
-        Side::Post,
-        Phase::Verify,
-        round,
-        options,
-        None,
-        |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
-    )?;
-    let value = ran.flatten().transpose()?;
-    let ok = shard.outcome.status == Status::Ok;
-    Ok((shard, value.filter(|_| ok)))
+fn file_identity(path: &[u8]) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(OsStr::from_bytes(path)).ok()?;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 
 fn candidate_requirements(
@@ -1388,7 +1377,7 @@ fn pre_image(
 
 /// What the post shard is made of, gathered along the steps.
 struct Post {
-    /// The parse's and the walk's counters of step 1.
+    /// The walk's counters of step 1.
     counters: Vec<Counter>,
     /// Step 1's `digests`, with the unit lists of detail `differing`.
     digests: Digests,
@@ -1591,14 +1580,10 @@ fn verdict_counters(
 }
 
 impl Post {
-    /// After step 1: the parse's counters (taken from `shard`) and the
-    /// walk's, its `digests`, and its rule use. §9.1: `rule_use` in every
-    /// `ok` shard under a rule table that is not empty (`counted`: the
-    /// walk counted only then), from step 1's walk, the only walk that counts (step
-    /// 6's second parse is tied to it by G3).
-    fn new(shard: &mut Shard, output: Output, rules_id: Digest, counted: bool) -> Post {
-        let mut counters = std::mem::take(&mut shard.counters);
-        counters.extend(walk_counters(&output));
+    /// Step 1's walk counters include every counter the tier reads.
+    /// The parse's input and token counters join them in `finish`.
+    fn new(output: Output, rules_id: Digest, counted: bool) -> Post {
+        let counters = walk_counters(&output);
         let outcome_keys = key_facts(&output);
         let nominations = output.nomination_keys.clone();
         let nomination_witnesses = output.nomination_witnesses.clone();
@@ -1732,6 +1717,7 @@ impl Post {
             finding_causes,
             blame,
         } = self;
+        counters.append(&mut shard.counters);
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         push_optional_counters(
             &mut counters,
