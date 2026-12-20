@@ -101,6 +101,27 @@ pub enum RunReason {
     PatternResidue = 8,
 }
 
+/// What a [`Limit`] is (`spec/verify.md` §7.4, §9.3; WP-290): the closed
+/// list, in code order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LimitKind {
+    /// An observer's shard has section 44 (`ownership_pending`) and the
+    /// declaration has no namespace rule: a read-only file skipped a group
+    /// that holds an inclusion, which another configuration may enter.
+    OpenConfiguration = 0,
+}
+
+/// What a run reports and does not check (`spec/verify.md` §7.4, §9.3;
+/// WP-290): never a state, a verdict or a run reason. A result stores
+/// them in version 6.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Limit {
+    pub kind: LimitKind,
+    pub observer: Digest,
+    /// The observer's section 44: its causes and the opener.
+    pub pending: crate::ownership::Pending,
+}
+
 /// The verify phase's verdict (`spec/verify.md` §7, §9.3). The one type:
 /// `slip_verify::run` re-exports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -259,4 +280,8 @@ pub struct TransformResult {
     /// (`spec/verify.md` §7.4, WP-284); strictly ascending; written in
     /// version 5, and empty in a result of a lower version.
     pub run_reasons: Vec<RunReason>,
+    /// The run's limits (`spec/verify.md` §7.4, §9.3; WP-290); strictly
+    /// ascending by `(kind, observer)`; written in version 6 when not
+    /// empty, and empty in a result of a lower version.
+    pub limits: Vec<Limit>,
 }
