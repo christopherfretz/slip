@@ -835,7 +835,7 @@ pub(super) fn harness_run_rebuilt(
     units: &[&str],
     env: &[(&str, &str)],
 ) -> HarnessRun {
-    harness_run_in(tag, files, (&[], rebuilt), units, env, &[])
+    harness_run_in(tag, files, (&[], rebuilt), units, env, (&[], ""))
 }
 
 /// [`harness_run`] with `SLIP_FORCE_REFUTED` naming `refuted`, each a file
@@ -851,7 +851,7 @@ fn harness_run_refuting(
     refuted: &[(&str, usize, usize)],
     policy: &str,
 ) -> HarnessRun {
-    harness_run_in(tag, files, (readonly, &[]), units, env, refuted)
+    harness_run_in(tag, files, (readonly, &[]), units, env, (refuted, policy))
 }
 
 /// [`harness_run_refuting`] with `roles`: the files passed `--readonly`, and
@@ -862,7 +862,7 @@ fn harness_run_in(
     (readonly, rebuilt): (&[&str], &[&str]),
     units: &[&str],
     env: &[(&str, &str)],
-    refuted: &[(&str, usize, usize)],
+    (refuted, policy): (&[(&str, usize, usize)], &str),
 ) -> HarnessRun {
     let root = test_root(tag);
     let mut scope = Vec::new();
