@@ -35,6 +35,7 @@ mod run;
 mod shard;
 pub mod spellings;
 pub mod text_escape;
+pub mod token_homes;
 pub mod token_use;
 pub mod transform;
 pub mod transform_run;
@@ -61,6 +62,7 @@ pub use shard::{
     Shard, Status,
 };
 pub use spellings::Spellings;
+pub use token_homes::{EntryHomes, TokenHomes};
 pub use token_use::TokenUse;
 pub use transform::Transform;
 pub use transform_run::TransformRun;
