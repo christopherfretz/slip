@@ -3437,3 +3437,6 @@ fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
 
 #[path = "rename/wp284_wrong_images.rs"]
 mod wp284_wrong_images;
+
+#[path = "rename/zz_wp294r2_review.rs"]
+mod zz_wp294r2_review;
