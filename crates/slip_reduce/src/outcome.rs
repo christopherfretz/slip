@@ -292,7 +292,10 @@ pub(crate) fn site(
         forced = Some(class);
     }
     // WP-277 E1: a unit's refusal keeps its pins: the physical closure.
-    if forcing && !(e1 && e1_unit) && let Outcome::Rejected { cause, reason, .. } = &outcome {
+    if forcing
+        && !(e1 && e1_unit)
+        && let Outcome::Rejected { cause, reason, .. } = &outcome
+    {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
             Cause::Divergent | Cause::Contested => Some(cause.name().to_owned()),

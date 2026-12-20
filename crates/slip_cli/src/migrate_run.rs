@@ -464,9 +464,7 @@ fn e1_round_json(forced: &Forced) -> Value {
 fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
     let records: Vec<&Forced> =
         rounds.iter().filter_map(|rs| rs.forced.as_ref()).filter(|f| f.e1.is_some()).collect();
-    let Some((last_forced, last)) =
-        records.last().and_then(|f| Some((*f, f.e1.as_ref()?)))
-    else {
+    let Some((last_forced, last)) = records.last().and_then(|f| Some((*f, f.e1.as_ref()?))) else {
         return Value::Null;
     };
     let mut pins = BTreeMap::new();
@@ -3527,10 +3525,7 @@ fn check_owned_closure(
 /// comma-separated, else empty, WP-378; `spell` a `spell_rejected` site's codes,
 /// comma-separated, else empty, WP-404), then a line per pinned key (`pin TAB key
 /// TAB sites=… TAB classes=a,b`), by key.
-fn pins_explain_text(
-    edit_set: &EditSet,
-    p: &PinsByClass,
-) -> String {
+fn pins_explain_text(edit_set: &EditSet, p: &PinsByClass) -> String {
     use slip_model::edits::{PinSite, Place};
     use slip_model::editset::InsertSite;
     use std::fmt::Write as _;
@@ -3686,11 +3681,7 @@ enum PinSource {
 /// own subject (`stringized` and `judge_pair` an edit's subjects, `verify_gate` the
 /// subjects of the edits under a rejected reader's error points), with no name or
 /// site and `sites=0`; a pin of none is `unattributed` with `source=none`.
-fn adopted_lines(
-    edit_set: &EditSet,
-    p: &PinsByClass,
-    adopted: &[(Digest, PinSource)],
-) -> String {
+fn adopted_lines(edit_set: &EditSet, p: &PinsByClass, adopted: &[(Digest, PinSource)]) -> String {
     use std::fmt::Write as _;
     let mut rows: Vec<(Digest, PinSource)> = adopted.to_vec();
     rows.sort_by_key(|(k, s)| (*k, *s as u8));

@@ -227,7 +227,6 @@ fn wp277_e1_the_judge_round_cap_publishes_the_last_judged_image() {
     assert_eq!(get_u64(e1(summary), "refuted_to_rung0"), Some(0), "{:?}", e1(summary));
 }
 
-
 /// Whether `patch` edits the file `name`.
 fn touches(patch: &str, name: &str) -> bool {
     patch.lines().any(|l| l.starts_with("+++ ") && l.trim_end().ends_with(name))
@@ -308,7 +307,10 @@ fn wp277_e1_a_macro_written_opening_keeps_its_members() {
     assert_eq!(pinned(summary, "macro_body"), Some(2), "{summary:?}");
     assert!(!run.patch.contains("-#define YAML_IS"), "{}", run.patch);
     assert!(run.patch.contains("legacy::yaml::Traits<S>::v() + acme::yaml::plain()"));
-    assert!(run.patch.contains("namespace legacy { namespace yaml { template <class T> struct Traits; }}"));
+    assert!(
+        run.patch
+            .contains("namespace legacy { namespace yaml { template <class T> struct Traits; }}")
+    );
     run.assert_final_verified(tag);
 }
 

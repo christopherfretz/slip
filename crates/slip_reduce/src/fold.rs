@@ -2585,7 +2585,8 @@ fn fold_from_summary(
     // WP-277 E1: the census by written declaration (a member's span in an
     // opening, every reading's), under forced proposals: moved when all its
     // owned units move, stayed when all stay, split otherwise.
-    let written_decls = forcing.then(|| written_decl_census(&blocks_by_file, &mover_units, &stayer_units));
+    let written_decls =
+        forcing.then(|| written_decl_census(&blocks_by_file, &mover_units, &stayer_units));
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
