@@ -5270,3 +5270,7 @@ fn s11_5_folding_root() {
 }
 
 use common::case_scratch;
+
+// Review probes (zz).
+#[path = "zz_wp294_review/mod.rs"]
+mod zz_wp294_review;
