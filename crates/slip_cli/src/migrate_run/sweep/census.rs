@@ -165,4 +165,66 @@ mod tests {
         assert!(check(&[b, b], &applied, &[a], &owned).is_err());
         assert!(check(&[b], &applied, &[], &owned).is_err());
     }
+
+    #[test]
+    fn wp495_a_reference_write_never_covers_a_missing_external_declarator() {
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::DeclarationRoot;
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let file = b"/f.cpp".to_vec();
+        let key = Digest([7; 32]);
+        let units = BTreeSet::from([key]);
+        let mut table = Physical::default();
+        table.roots.insert(
+            file.clone(),
+            vec![DeclarationRoot {
+                open: 0,
+                end: 30,
+                units: units.clone(),
+                sites: Spans::from([(10, 16)]),
+            }],
+        );
+        table.outside.insert(file.clone(), units.clone());
+        let mut names = Declarators::default();
+        names.direct.insert(file.clone(), BTreeMap::from([(key, Spans::from([(40, 49)]))]));
+        let mut proposals = Proposals::default();
+        let mut spans = Vec::new();
+        // The root, an out-of-line definition, and a reference all name
+        // the same key. The last cannot back up the second.
+        for (lo, hi) in [(10, 16), (40, 49), (75, 84)] {
+            proposals.add(Proposal {
+                site: Site::Range(Range { path: file.clone(), lo, hi }),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+            spans.push(OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo, post_hi: hi });
+        }
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path: file.clone(),
+                pre: Content { content: Digest([1; 32]), size: 90 },
+                post: Content { content: Digest([2; 32]), size: 90 },
+                spans,
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let complete = Census::measure(&table, &names, &ladders, Some(&image));
+        assert_eq!(complete.applied, units);
+        assert!(complete.held.is_empty());
+        image.files[0].spans.remove(1);
+        let partial = Census::measure(&table, &names, &ladders, Some(&image));
+        assert!(partial.applied.is_empty() && partial.held.is_empty());
+        assert!(check(&[key], &partial.applied, &[], &units).is_err());
+        ladders.undo(&Site::Range(Range { path: file, lo: 40, hi: 49 }));
+        let held = Census::measure(&table, &names, &ladders, Some(&image));
+        assert_eq!(held.held[&key], "rung_zero");
+        assert!(held.applied.is_empty());
+    }
 }
