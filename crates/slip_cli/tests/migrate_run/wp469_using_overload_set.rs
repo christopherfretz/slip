@@ -153,7 +153,9 @@ const HASHING_B: &str = "#include \"hashing.h\"\nunsigned long use_b() {\n  int 
 /// template alone, a.cpp both). The declaration names the set, so its anchor
 /// takes no key: one round writes `using ::acme::hash_value;` with no
 /// obligation on it, and the final verify verifies with no failed obligation.
-/// Keyed by the target each reader saw, b.cpp's obligation failed the run.
+/// Keyed by the target each reader saw, the site carried two obligations on
+/// one range, each failed by the other reader (`denotes_other`), and the
+/// final verify failed the run.
 #[test]
 fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
     let a = "#include \"apint.h\"\n#include \"hashing.h\"\nnamespace legacy {\n\
@@ -177,8 +179,9 @@ fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
 /// The twin whose set really changes: the `APInt` overload is declared in a
 /// read-only header, so it stays in `legacy` while the template moves. The
 /// using-declarator's found declarations are on two sides (a split), so the
-/// site is refused and pinned, `using ::legacy::hash_value;` is never
-/// respelled to the new root, and the final image verifies.
+/// site is refused and its movers pinned (`found_split`),
+/// `using ::legacy::hash_value;` is never respelled to the new root, and the
+/// final image verifies.
 #[test]
 fn wp469_a_using_declaration_whose_set_changes_is_still_refused() {
     let a = "#include \"apint.h\"\n#include \"hashing.h\"\nunsigned long use_a() {\n\
@@ -187,6 +190,9 @@ fn wp469_a_using_declaration_whose_set_changes_is_still_refused() {
     let tag = "wp469-set-changes";
     let run = harness_run(tag, &files, &["apint.h"], &["a.cpp", "b.cpp"]);
     assert!(run.pins_added() > 0, "{tag}: {:?}", run.summary);
+    let census = get_field(&run.summary, "stayer_census").unwrap();
+    let split = get_field(census, "pinned_by_class").and_then(|m| get_u64(m, "found_split"));
+    assert!(split.is_some_and(|n| n >= 1), "{tag}: {census:?}");
     assert!(!run.patch.contains("using ::acme::hash_value;"), "{tag}: {}", run.patch);
     if run.report != Value::Null {
         run.assert_final_verified(tag);
