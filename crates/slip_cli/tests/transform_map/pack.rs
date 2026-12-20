@@ -1,32 +1,9 @@
 //! Rule S checks the whole definition, including names used only in types.
 //! Keep the site plain so that dependence at the site cannot mask a missed pack.
 use super::{
-    PARALLEL_USE, assert_site_accepted, by_outcome, check_with_places, example, site_refused,
-    site_run, site_tree, verify_counters,
+    assert_site_accepted, by_outcome, check_with_places, example, site_refused, site_run,
+    site_tree, verify_counters,
 };
-
-#[test]
-fn wp291_place_widened_to_parentheses() {
-    let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
-               return f(g(r[0]), g(r[5]));\n}\n\
-               template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return (foo(a, b)) + 0; }, g);\n}\n";
-    let t = site_tree("wp291-paren", "c++17", lib, PARALLEL_USE);
-    let original = t.read("src/lib.h");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    // The accepted run applied the swap: put the pre-image back.
-    t.write("src/lib.h", &original);
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:47", 1)], "lib::each");
-    let lo = original.find("(foo(a, b))").unwrap() as u64;
-    let check = check_with_places(&t, &s, |p| {
-        p.lo = lo;
-        p.hi = lo + "(foo(a, b))".len() as u64;
-    });
-    assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
-    assert_eq!(site_refused(&t, "unaligned"), 1);
-}
 
 const CONTROLS: &str = r#"template <class... T> int head(int a) { return foo(a, 2); }
 template <class... T> struct box { int each(int a) { return foo(a, 2); } };
@@ -40,7 +17,7 @@ template <class... T> struct alias {
   int each(int a) { items l; (void)l; return foo(a, 2); }
 };
 template <class T> int generic(T t) {
-  int r = [](int a, int b) { return foo(a, b); }(1, 2);
+  int r = [](int a, int b) { return (foo(a, b)) + 0; }(1, 2);
   return r + [](auto v) { return v; }(0);
 }
 struct S { int x, y; };
@@ -98,13 +75,14 @@ const CALLS: &str = r"int ua() {
 fn wp291_pack_free_sites_are_accepted_and_listed() {
     let t = site_tree("wp291-controls", "c++26", CONTROLS, CALLS);
     t.write("src/frag.inc", "int(sizeof(int))\n");
+    let original = t.read("src/lib.h");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     let sites = [
         ("src/lib.h:5:48", 1),
         ("src/lib.h:6:61", 1),
         ("src/lib.h:8:28", 1),
         ("src/lib.h:14:46", 1),
-        ("src/lib.h:17:37", 1),
+        ("src/lib.h:17:38", 1),
         ("src/lib.h:22:37", 1),
         ("src/lib.h:27:37", 1),
         ("src/lib.h:32:37", 1),
@@ -128,4 +106,18 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
         );
     }
     assert_eq!(t.read("src/lib.h").matches("bar(").count(), sites.len() + 1);
+    // Widen only the generic lambda's place to its parentheses. Its
+    // previously accepted key must drop out, leaving every other key.
+    t.write("src/lib.h", &original);
+    let lo = original.find("(foo(a, b)) + 0").unwrap() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        if p.lo == lo + 1 {
+            p.lo = lo;
+            p.hi = lo + "(foo(a, b))".len() as u64;
+        }
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::generic<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [12]);
+    assert_eq!(site_refused(&t, "unaligned"), 1);
 }

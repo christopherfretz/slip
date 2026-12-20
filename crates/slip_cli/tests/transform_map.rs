@@ -1421,15 +1421,6 @@ fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
     shards.pop().unwrap().by_outcome.expect("a by_outcome section")
 }
 
-/// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
-/// Rule S, and `finding` printed.
-fn assert_site_refused(t: &Tree, s: &Stages, finding: &str) {
-    assert!(s.check.has_line("state not_verified"), "{s:?}");
-    assert_eq!(s.check.code(), Some(1), "{s:?}");
-    assert!(s.check.has_line(finding), "{finding}\n{}", s.check.stdout);
-    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
-}
-
 /// The counter `verify.sites.refused.<reason>` of the one verify shard.
 fn site_refused(t: &Tree, reason: &str) -> u64 {
     verify_counters(t, &format!("verify.sites.refused.{reason}"))[0]
@@ -1468,44 +1459,80 @@ fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
     w8_shifted_place(&t, &s);
 }
 
-/// WP-291, wrong twin w1 (mutants "widen the hole by one node" and "read
-/// the place from the body"): the declared swap plus an undeclared edit in
-/// the same lambda body that makes `h(1)` call the other overload
-/// (`h(1L)`, both `int`). Refused: the difference is outside the hole. One
-/// node up from the site, and the span of every edit in the body, are both
-/// `foo(a, b) + h(1)`, which would hide it.
+/// w1 changes an overload selection by an undeclared write beside a
+/// declared swap. The other observer changes the selection from outside
+/// that expression by renaming k(long). Each command has its own file
+/// and verdict. Neither attack may be hidden by widening to the addition.
 #[test]
-fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
-    let lib = "int h(int);\nint h(long);\n\
-               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
-               return f(g(r[0]), g(r[5]));\n}\n\
-               template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return foo(a, b) + h(1); }, g);\n}\n";
-    let t = site_tree("wp291-w1", "c++17", lib, PARALLEL_USE);
-    let x = site_transform(
+fn wp291_widened_places_cannot_hide_either_overload_change() {
+    let t = Tree::new("wp291-width");
+    let cases = [
+        ("src/adjacent.cpp", "each", "int h(int); int h(long);", "h(1)"),
+        ("src/outside.cpp", "more", "int j(int); int k(long);", "j(1L)"),
+    ];
+    for (file, name, declarations, call) in cases {
+        let body =
+            PARALLEL.replace("each", name).replace("foo(a, b)", &format!("foo(a, b) + {call}"));
+        let user = PARALLEL_USE.replace("each", name).replace("ua()", &format!("use_{name}()"));
+        t.write(file, &format!("namespace lib {{ int foo(int,int); int bar(int,int); {declarations}\n{body}}}\n{user}"));
+    }
+    t.db(&cases.map(|(path, ..)| (path, "-std=c++17")));
+    let transform = site_transform(
         &t,
-        "w1",
-        "  for (slip::info e : slip::lookup(\"lib::h\"))\n    \
-         if (slip::is_function(e))\n      \
-         for (slip::info call : slip::calls_to(e))\n        \
-         slip::replace(slip::extent_of(call), slip::text(\"h(1L)\"));",
+        "overloads",
+        r#"
+        for (slip::info e : slip::lookup("lib::h"))
+          if (slip::is_function(e))
+            for (slip::info call : slip::calls_to(e))
+              slip::replace(slip::extent_of(call), slip::text("h(1L)"));
+        for (slip::info e : slip::lookup("lib::k"))
+          for (slip::info d : slip::declarations_of(e))
+            slip::replace(slip::name_range_of(d), slip::identifier("j"));
+    "#,
     );
-    let s = site_run(&t, &x);
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "holed_differs"), 1);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
-    // Widening the declaration to an exact enclosing node must not
-    // conceal the separate h(1L) edit beside the atomic swap.
-    let text = t.read("src/lib.h");
-    let lo = text.find("foo(a, b) + h(1)").unwrap() as u64;
+    let s = site_run(&t, &transform);
+    let refused = |check: &Out, widened: bool| {
+        assert!(check.has_line("state not_verified"), "{check:?}");
+        assert_eq!(check.code(), Some(1));
+        let shards = verify_shards(&t);
+        assert_eq!(shards.len(), cases.len());
+        for (file, name, ..) in cases {
+            let path = t.path(file);
+            let shard = shards
+                .iter()
+                .find(|s| {
+                    s.inputs
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f.path == path.as_os_str().as_encoded_bytes())
+                })
+                .unwrap();
+            assert!(
+                check.has_line(&format!("finding derived_changed lib::{name}<")),
+                "{}",
+                check.stdout
+            );
+            assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
+            assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
+            if !widened {
+                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 1, "{file}");
+            } else if name == "more" {
+                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1, "{file}");
+            }
+        }
+    };
+    refused(&s.check, false);
+    assert_eq!(s.set.changed.len(), cases.len());
     let check = check_with_places(&t, &s, |p| {
-        p.lo = lo;
-        p.hi = lo + "foo(a, b) + h(1)".len() as u64;
+        let path = &s.set.files[p.file as usize].path;
+        let (file, _, _, call) =
+            cases.iter().find(|(f, ..)| path == t.path(f).as_os_str().as_encoded_bytes()).unwrap();
+        let expression = format!("foo(a, b) + {call}");
+        p.lo = t.read(file).find(&expression).unwrap() as u64;
+        p.hi = p.lo + expression.len() as u64;
     });
-    assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+    refused(&check, true);
 }
 
 /// WP-291, wrong twin w4: the declared site's new content instantiates a
@@ -1634,36 +1661,4 @@ template<class R, class G> Error each(R &&r, G g) {
         s.check.stdout
     );
     assert!(t.read("src/lib.h").contains("foo(unwrap(Rhs), unwrap(Lhs))"));
-}
-
-const RENAME_K: &str = "  for (slip::info e : slip::lookup(\"lib::k\"))\n    \
-                        for (slip::info d : slip::declarations_of(e))\n      \
-                        slip::replace(slip::name_range_of(d), slip::identifier(\"h\"));";
-
-/// Only the swap writes inside `foo(a, b) + h(1L)`. Renaming k(long)
-/// outside the widened place changes which overload h(1L) selects.
-#[test]
-fn wp291_widened_place_hides_a_selection_changed_from_outside() {
-    let lib = "int h(int);\nint k(long);\n\
-               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
-               return f(g(r[0]), g(r[5]));\n}\n\
-               template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return foo(a, b) + h(1L); }, g);\n}\n";
-    let t = site_tree("wp291-r3-widen-out", "c++17", lib, PARALLEL_USE);
-    let x = site_transform(&t, "rk", RENAME_K);
-    let s = site_run(&t, &x);
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "holed_differs"), 1);
-    let text = t.read("src/lib.h");
-    let lo = text.find("foo(a, b) + h(1L)").unwrap() as u64;
-    let hi = lo + "foo(a, b) + h(1L)".len() as u64;
-    let check = check_with_places(&t, &s, |p| {
-        p.lo = lo;
-        p.hi = hi;
-    });
-    assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
-    assert_eq!(site_refused(&t, "unaligned"), 1);
-    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
