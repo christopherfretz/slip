@@ -1,0 +1,156 @@
+//! WP-471. Attribute a newly broken site only to pins introduced since
+//! the image on which its last confirmation was observed.
+use super::*;
+
+#[test]
+fn wp471_replayed_pin_that_breaks_the_same_confirmed_site_is_traced() {
+    let mut table = repairs_at_origin();
+    // No route for a forwarder at the origin. The lookup at 123 still
+    // links the victim to MOVING, and the split family offers co-location.
+    table.lookups.get_mut(FILE).unwrap().remove(&42);
+    table.names.insert(HELD, table.names[&MOVING].clone());
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut p = plan(Reason::SpellRejected);
+    let origin = site(FILE, 42, 43);
+    let victim = site(FILE, 120, 126);
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    let mut transition = Transition::default();
+
+    p.last_round = 1;
+    p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
+    p.blame.push(json_obj(vec![]));
+    let mut batch = Batch {
+        failures: BTreeMap::from([(origin.clone(), "diagnostic")]),
+        evidence_round: Some(1),
+        ..Batch::default()
+    };
+    assert!(transition.compare(&mut p, &batch.failures, &table, true).is_none());
+    let failures = BTreeMap::from([(victim.clone(), "binding")]);
+    for (round, repair) in [(1, "wrap"), (2, "co_location"), (3, "hard_pin")] {
+        // Each replacement starts from the same confirmed image.
+        assert!(transition.apply(&mut p, &batch, round, cx, &movers));
+        assert_eq!(p.trials.records.last().unwrap().get("kind").unwrap().as_str(), Some(repair));
+        assert_eq!(p.pins, BTreeSet::from([MOVING]));
+        assert_eq!(p.ladders.sites[&victim].number(), 1);
+        p.last_round = round + 1;
+        p.checked_slots.insert(origin.clone(), SiteAnswer::Confirmed);
+        p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
+        p.blame.push(json_obj(vec![]));
+        let replay = transition.compare(&mut p, &failures, &table, true);
+        let pass = p.blame.last().unwrap();
+        for field in ["sites_newly_refuted", "implicated_pins", "undone_repairs"] {
+            assert_eq!(pass.get(field), Some(&json_u64(1)), "{repair}: {field}");
+        }
+        let broken = &pass.get("newly_refuted").unwrap().as_array().unwrap()[0];
+        assert_eq!(broken.get("site"), Some(&blame::location(&victim)));
+        let pin = &broken.get("pins").unwrap().as_array().unwrap()[0];
+        assert_eq!(pin.get("source"), Some(&blame::location(&origin)));
+        assert_eq!(pin.get("kind").unwrap().as_str(), Some(repair));
+        assert_eq!(pin.get("key"), Some(&Value::Str(MOVING.to_string())));
+        batch = replay.expect("rollback to the original failure");
+        assert_eq!(batch.failures, BTreeMap::from([(origin.clone(), "diagnostic")]));
+        assert!(p.pins.is_empty());
+    }
+    assert!(!transition.apply(&mut p, &batch, 4, cx, &movers));
+    assert!(p.trials.exhausted.contains(&origin));
+    assert!(p.pins.is_empty() && p.evidence.is_empty());
+    assert_eq!(p.ladders.sites[&victim].number(), 1);
+
+    // Only discarded images confirmed the origin. Its original failure
+    // is still present when the restored image is judged unchanged.
+    p.checked_slots.insert(origin, SiteAnswer::Refuted);
+    p.checked_slots.insert(victim, SiteAnswer::Confirmed);
+    p.blame.push(json_obj(vec![]));
+    assert!(transition.compare(&mut p, &batch.failures, &table, true).is_none());
+    assert_eq!(p.blame.last().unwrap().get("sites_newly_refuted"), Some(&json_u64(0)));
+}
+
+#[test]
+fn wp471_diagnostic_overrules_a_confirmed_slot_in_the_baseline() {
+    let mut p = plan(Reason::SpellRejected);
+    let table = Physical::default();
+    let mut transition = Transition::default();
+    let failed = site(FILE, 10, 16);
+    let clean = site(FILE, 120, 126);
+    for at in [&failed, &clean] {
+        p.checked_slots.insert(at.clone(), SiteAnswer::Confirmed);
+    }
+    let mut failures = BTreeMap::from([(failed, "diagnostic")]);
+    transition.compare(&mut p, &failures, &table, true);
+
+    failures.insert(clean.clone(), "binding");
+    p.blame.push(json_obj(vec![]));
+    transition.compare(&mut p, &failures, &table, true);
+    let rows = p.blame[0].get("newly_refuted").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("site"), Some(&blame::location(&clean)));
+}
+
+#[test]
+fn wp471_preexisting_pin_is_not_implicated_by_a_batch_adding_another_key() {
+    let table = Physical::default();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut p = plan(Reason::SpellRejected);
+    let mut transition = Transition::default();
+    let victim = site(FILE, 10, 16);
+    p.pins.insert(MOVING);
+    p.ladders.undo(&victim);
+    p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
+    // The site requests an existing pin. Only the unit adds a new one.
+    let batch = Batch {
+        failures: BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]),
+        units: BTreeMap::from([(OTHER, "binding")]),
+        ..Batch::default()
+    };
+    transition.compare(&mut p, &batch.failures, &table, true);
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    assert!(transition.apply(&mut p, &batch, 1, cx, &movers));
+    assert_eq!(p.pins, movers);
+    p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
+    p.blame.push(json_obj(vec![]));
+    let failures = BTreeMap::from([(victim, "binding")]);
+    assert!(transition.compare(&mut p, &failures, &table, true).is_none());
+    assert_eq!(p.blame[0].get("sites_newly_refuted"), Some(&json_u64(1)));
+    assert_eq!(p.blame[0].get("implicated_pins"), Some(&json_u64(0)));
+    assert_eq!(p.pins, movers);
+}
+
+#[test]
+fn wp471_a_staying_declaration_cannot_take_a_wrap() {
+    let table = repairs_at_origin();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut p = plan(Reason::SpellRejected);
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    // The unit pin is adopted first. The opening is still live when
+    // the site repair is selected in the same batch.
+    let batch = Batch {
+        units: BTreeMap::from([(MOVING, "binding")]),
+        failures: BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]),
+        ..Batch::default()
+    };
+    assert!(Transition::default().apply(&mut p, &batch, 1, cx, &movers));
+    let repair = &p.trials.records[1];
+    assert_eq!(repair.get("kind").unwrap().as_str(), Some("hard_pin"));
+    assert!(!p.ladders.sites.keys().any(|s| matches!(s, Site::Insert(_))));
+}
+
+#[test]
+fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
+    let table = Physical::default();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let failures = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    for already_pinned in [false, true] {
+        let mut p = plan(Reason::SpellRejected);
+        if already_pinned {
+            p.pins.insert(MOVING);
+        }
+        p.step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(cx));
+        let report = p.report(1, None);
+        let counts = report.get("hard_pin_no_candidate_by_class").unwrap();
+        assert_eq!(counts.get("spell_rejected"), (!already_pinned).then(|| json_u64(1)).as_ref());
+    }
+}

@@ -1575,6 +1575,8 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod rollback;
+
     use super::*;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
     use slip_reduce::fold::{Physical, Written};

@@ -109,14 +109,20 @@ impl Transition {
             }
             rows.push(json_obj(vec![("site", blame::location(at)), ("pins", Value::Array(links))]));
         }
-        self.confirmed = p
-            .checked_slots
-            .iter()
-            .filter(|&(at, answer)| *answer == SiteAnswer::Confirmed && !failures.contains_key(at))
-            .map(|(at, _)| at.clone())
-            .collect();
         p.impacts.clear();
         let rollback = choosing && !undo.is_empty() && self.before.is_some();
+        // A replay applies its replacement to the restored image. Keep
+        // that image's confirmations across every discarded choice.
+        if !rollback {
+            self.confirmed = p
+                .checked_slots
+                .iter()
+                .filter(|&(at, answer)| {
+                    *answer == SiteAnswer::Confirmed && !failures.contains_key(at)
+                })
+                .map(|(at, _)| at.clone())
+                .collect();
+        }
         if let Some(Value::Object(pass)) = p.blame.last_mut() {
             pass.extend([
                 ("sites_newly_refuted".into(), json_u64(rows.len() as u64)),
