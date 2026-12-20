@@ -71,3 +71,18 @@ fn wp291_pack_in_unrelated_header_and_outside_hull() {
     assert_eq!(d.accepted.len(), 1, "{d:?}");
     assert!(!d.refused.contains_key("pack"), "{d:?}");
 }
+
+#[test]
+fn wp291_repeated_inclusion_has_two_distinct_entry_points() {
+    let lib = "void elsewhere() {\n#include \"frag.inc\"\n}\n\
+               template <class U> int each(U u) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n\
+               #include \"frag.inc\"\n  return r;\n}\n";
+    let d = swapped(
+        "c++26",
+        lib,
+        "int ua() { return lib::each(1); }\n",
+        &[("frag.inc", "  [](auto...) { return 0; }(1, 2);\n")],
+    );
+    refused("same fragment before and inside the hull", &d);
+}

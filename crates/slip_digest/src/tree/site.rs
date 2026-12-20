@@ -15,7 +15,7 @@
 //! dependence bits and written extents, and [`site_verdict`] is the
 //! verdict of conditions 2 and 3 through [`super::edit_verdict`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::kiln::ast::Ast;
@@ -23,7 +23,7 @@ use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
-use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
@@ -254,27 +254,64 @@ fn is_pack(ast: &Ast, d: DeclId) -> bool {
 struct PackPositions(Vec<(FileId, u32, u32)>);
 
 impl PackPositions {
-    fn collect(ast: &Ast, position: impl Fn(Loc) -> Option<(FileId, u32)>) -> Option<Self> {
+    fn collect(
+        ast: &Ast,
+        sm: &SourceManager,
+        position: impl Fn(Loc) -> Option<(FileId, u32)>,
+    ) -> Option<Self> {
         let mut rows = Vec::new();
+        let mut entries = BTreeSet::new();
         // M1. Unnamed declarations also have a start.
         for d in ast.decls.ids().filter(|&d| is_pack(ast, d)) {
             let loc = ast.decl_extent(d).map_or_else(|| ast.decls.get(d).loc(), |e| e.own.lo);
+            let loc = sm.expansion_loc(loc);
             let (file, at) = position(loc)?;
             rows.push((file, at, at));
+            Self::include_points(sm, loc, &mut entries, &mut rows)?;
         }
         // M2. A macro name is positioned at its expansion.
         for (_, r) in ast.written_refs.iter() {
             if r.entity.is_some_and(|d| is_pack(ast, d)) {
-                let (file, lo) = position(r.range.lo)?;
-                let (end_file, hi) = position(r.range.hi)?;
-                if file != end_file || hi < lo {
+                let start = sm.expansion_loc(r.range.lo);
+                let end = sm.expansion_loc(r.range.hi);
+                let (file, lo) = position(start)?;
+                let (end_file, hi) = position(end)?;
+                if file != end_file || hi < lo || sm.loc_in_range_of(start, hi)? != end {
                     return None;
                 }
                 rows.push((file, lo, hi));
+                Self::include_points(sm, start, &mut entries, &mut rows)?;
             }
         }
         rows.sort_unstable();
         Some(Self(rows))
+    }
+
+    /// An included row also occurs at the directive in each ancestor.
+    /// Distinguish inclusions of the same buffer by their entry locations.
+    /// An earlier visit already recorded the rest of this exact chain.
+    fn include_points(
+        sm: &SourceManager,
+        mut loc: Loc,
+        entries: &mut BTreeSet<Loc>,
+        rows: &mut Vec<(FileId, u32, u32)>,
+    ) -> Option<()> {
+        loop {
+            let entry = sm.loc_in_range_of(loc, 0)?;
+            if !entries.insert(entry) {
+                return Some(());
+            }
+            let parent = sm.expansion_loc(sm.include_loc(loc));
+            if !parent.is_valid() {
+                // Only the buffer's own range is a root. An inclusion
+                // range without its entering location cannot be placed.
+                let (file, _) = sm.offset_of(loc)?;
+                return (entry == sm.loc(file, 0)).then_some(());
+            }
+            let (file, at) = sm.offset_of(parent)?;
+            rows.push((file, at, at));
+            loc = parent;
+        }
     }
 
     fn pack_free(packs: Option<&Self>, file: FileId, lo: u32, hi: u32) -> bool {
@@ -345,8 +382,7 @@ pub fn site_sides(
         }
         (FlatUnits::from_written(written, image), wanted)
     });
-    let packs =
-        PackPositions::collect(input.ast, |loc| input.sm.offset_of(input.sm.expansion_loc(loc)));
+    let packs = PackPositions::collect(input.ast, input.sm, |loc| input.sm.offset_of(loc));
     let mut ctx = TreeContext::new(input, tokens, &rules);
     keys.iter()
         .map(|&key| {
@@ -533,6 +569,24 @@ mod tests {
 
     use super::PackPositions;
 
+    #[test]
+    fn wp291_a_missing_include_point_is_not_a_root() {
+        use slip_kiln::kiln::source::Loc;
+        let snippet = Snippet {
+            files: &[("main.cpp", "int x;")],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            let orphan = p.sm.add_inclusion(p.main_file, Loc::INVALID).unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut rows = Vec::new();
+            assert!(PackPositions::include_points(p.sm, orphan, &mut seen, &mut rows).is_none());
+        })
+        .expect("parse");
+    }
+
     // A valid parse normally supplies both positions. Withhold each in
     // turn to exercise the fail-closed case independently for M1 and M2.
     #[test]
@@ -547,7 +601,7 @@ mod tests {
         parse_with_tables(&snippet, &Extra::default(), |p| {
             assert_eq!(p.errors, 0);
             let position = |loc| p.sm.offset_of(p.sm.expansion_loc(loc));
-            let all = PackPositions::collect(p.ast, position).expect("positioned pack");
+            let all = PackPositions::collect(p.ast, p.sm, position).expect("positioned pack");
             let &[(file, decl, _), (_, name, end)] = all.0.as_slice() else {
                 panic!("expected one declaration and one reference, got {:?}", all.0);
             };
@@ -555,7 +609,7 @@ mod tests {
             assert!(!PackPositions::pack_free(Some(&all), file, decl, decl + 1));
             assert!(!PackPositions::pack_free(Some(&all), file, name, end));
             for missing in [decl, name, end] {
-                let partial = PackPositions::collect(p.ast, |loc| {
+                let partial = PackPositions::collect(p.ast, p.sm, |loc| {
                     position(loc).filter(|&(_, at)| at != missing)
                 });
                 assert!(!PackPositions::pack_free(partial.as_ref(), file, decl + 1, name));

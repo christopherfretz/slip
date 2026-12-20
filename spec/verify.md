@@ -3002,8 +3002,17 @@ accepted by Rule S when all five hold:
      written range, mapping macro locations to their expansion point.
      A point at the start of H is inside and one at the end is outside.
 
+   For both tables, start at the macro expansion location. A row in
+   an included fragment also counts at the directive that entered it,
+   and at the directive that entered its parent, up to the root.
+   Follow Kiln's inclusion ranges, distinct even for two inclusions
+   of the same file. An include inside H puts the row inside H.
+   A chain disjoint from H adds no position in H.
+
    A pack declaration or reference that cannot be placed counts as
-   inside. A failure on either image gives `pack`, even if the same
+   inside. This includes an unknown include point or reference
+   endpoints in different inclusion ranges. A failure on either image
+   gives `pack`, even if the same
    comparison is unaligned. Only an aligned comparison can receive the
    `consequence` label.
 
@@ -3068,7 +3077,10 @@ Kiln's declaration and written-reference tables under three assumptions.
 On a clean parse with no unrecorded references, every resolved written
 name has a row naming its entity (K1). The two facts in condition 4
 identify every pack (K2). Every written declaration, even an unnamed
-pack, has a position (K3).
+pack, has a position (K3). The position mapping trusts Kiln's
+expansion locations and inclusion ranges (`spec/source.md`,
+“Inclusions”). Only the buffer's own range can terminate an inclusion
+chain without an entering directive.
 Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
 read through `slip_model`'s checked decoders. The judge trusts the edit
