@@ -873,13 +873,6 @@ pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_grou
 /// B, ledger row 86): counted, not refused, a lower bound until Kiln WP-3865.
 pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
 
-/// The post-image walk's count of dependent names compared mapped at a
-/// declared token whose entry has no row in that observer (`spec/digest.md`
-/// §8.2, WP-294): the observer instantiates nothing that depends on the
-/// name, and another observer's rows are the evidence. Listed, never
-/// refused (`spec/verify.md` §9.4).
-pub const TOKENS_WITHOUT_ROWS_COUNTER: &str = "digest.tokens.without_rows";
-
 /// Counter name for guard and once skips of read-only files that a
 /// command-line `-D`, `-U` or forced include decided (Kiln's
 /// `Inclusion::provenance` has `CMDLINE`; `spec/verify.md` §2.1 limit (iii),
@@ -1281,10 +1274,11 @@ pub struct Report {
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
-    /// [`TOKENS_WITHOUT_ROWS_COUNTER`] of every accepted `ok` shard where it
-    /// is not 0, by plan position, with the observer's main file.
-    /// Informational: does not affect the verdict.
-    tokens_without_rows: BTreeMap<u64, (Vec<u8>, u64)>,
+    /// Section 39 (`token_homes`, WP-294) of every accepted `ok` shard that
+    /// has it, by plan position, with the observer's main file and whether
+    /// its state is `verified`: the input of the cover check
+    /// ([`crate::tokens::cover`]).
+    token_homes: BTreeMap<u64, (Vec<u8>, bool, Vec<slip_model::TokenHomes>)>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
     /// plus `verify.ownership.cmdline_skipped_groups` and
@@ -1397,7 +1391,7 @@ impl Report {
             cmdline_skipped_by_macro: BTreeMap::new(),
             predefine_skipped_includes: 0,
             cmdline_once_guard_skips: 0,
-            tokens_without_rows: BTreeMap::new(),
+            token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
             files: declared.files().cloned(),
             read_only_cuts: BTreeMap::new(),
@@ -2822,8 +2816,9 @@ impl Report {
         // skipped inclusions (WP-216 round 4): informational, folded across
         // every accepted `ok` shard (does not affect verdict).
         self.fold_limit_iii(index, main, s);
-        if let Some(n) = counter(s, TOKENS_WITHOUT_ROWS_COUNTER).filter(|&n| n > 0) {
-            self.tokens_without_rows.insert(index, (main.to_vec(), n));
+        if let Some(t) = &s.token_homes {
+            let verified = state == State::Verified;
+            self.token_homes.insert(index, (main.to_vec(), verified, t.clone()));
         }
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
@@ -4111,20 +4106,55 @@ impl Report {
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
-        members.extend(self.tokens_without_rows_json().map(|v| ("tokens_without_rows", v)));
+        members.extend(self.token_cover_json().map(|v| ("token_cover", v)));
         obj(members)
     }
 
-    /// `agreement.tokens_without_rows` (`spec/verify.md` §9.4, WP-294): the
-    /// observers that compared a dependent name mapped with no row of their
-    /// own, in plan order; `None` when there is none.
-    fn tokens_without_rows_json(&self) -> Option<Value> {
-        let listed = self
-            .tokens_without_rows
-            .values()
-            .map(|(main, n)| obj(vec![("main", bytes(main)), ("names", uv(*n))]))
+    /// `agreement.token_cover` (`spec/verify.md` §9.4, WP-294): per declared
+    /// token some observer compared mapped, the observers that read it,
+    /// vouched it and had it covered, and the main files of those in which
+    /// it is not instantiated; `None` when there is none.
+    fn token_cover_json(&self) -> Option<Value> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        let listed: Vec<Value> = self
+            .token_cover()
+            .iter()
+            .map(|c| {
+                let not: Vec<Value> = c.not_instantiated.iter().map(|&i| bytes(mains[i])).collect();
+                obj(vec![
+                    ("token", uv(c.token)),
+                    ("read", uv(c.read)),
+                    ("vouched", uv(c.vouched)),
+                    ("covered", uv(c.covered)),
+                    ("not_instantiated", Value::Array(not)),
+                ])
+            })
             .collect();
-        (!self.tokens_without_rows.is_empty()).then_some(Value::Array(listed))
+        (!listed.is_empty()).then_some(Value::Array(listed))
+    }
+
+    /// The cover check over the run's `token_homes` (`crate::tokens`), in
+    /// plan order: `not_instantiated` indexes the observers that have the
+    /// section, in plan order.
+    pub fn token_cover(&self) -> Vec<crate::tokens::TokenCover> {
+        let observed: Vec<crate::tokens::Observed<'_>> = self
+            .token_homes
+            .values()
+            .map(|(_, verified, t)| crate::tokens::Observed { verified: *verified, tokens: t })
+            .collect();
+        crate::tokens::cover(&observed)
+    }
+
+    /// The declared tokens not instantiated in the run (residue
+    /// `not_instantiated`, `spec/edits.md` §8.4), each with the main files
+    /// of the observers in which it is not, ascending by token.
+    pub fn not_instantiated_tokens(&self) -> Vec<(u64, Vec<&[u8]>)> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        self.token_cover()
+            .into_iter()
+            .filter(|c| !c.not_instantiated.is_empty())
+            .map(|c| (c.token, c.not_instantiated.iter().map(|&i| mains[i]).collect()))
+            .collect()
     }
 
     /// JSON object for section 64 (`read_only_cuts`, `spec/verify.md` §9.4):
@@ -4669,7 +4699,7 @@ impl Report {
             }
             self.ownership_pending_text(out);
             self.cmdline_skipped_text(out);
-            self.tokens_without_rows_text(out);
+            self.token_cover_text(out);
             for (&rule, &(references, observers)) in &self.surplus {
                 let _ = writeln!(
                     out,
@@ -4694,28 +4724,31 @@ impl Report {
         }
     }
 
-    /// The observers that compared a dependent name mapped at a declared
-    /// token with no row of their own ([`TOKENS_WITHOUT_ROWS_COUNTER`];
-    /// `spec/verify.md` §9.4, WP-294): their count, then one line each.
-    /// Informational: such an observer instantiates nothing that depends on
-    /// the name, as never-instantiated template code is accepted.
-    pub fn tokens_without_rows_text(&self, out: &mut String) {
-        if self.tokens_without_rows.is_empty() {
+    /// The cover check's lines (`spec/verify.md` §9.4, WP-294): with a
+    /// declared token compared mapped, one line of counts, then one line per
+    /// token not instantiated and observer, at most [`TEXT_MAX`].
+    pub fn token_cover_text(&self, out: &mut String) {
+        let all = self.token_cover();
+        if all.is_empty() {
             return;
         }
+        let not = self.not_instantiated_tokens();
         let _ = writeln!(
             out,
-            "note: {TOKENS_WITHOUT_ROWS_COUNTER} in {} observer(s) (a dependent name at a \
-             declared token compared mapped where the observer instantiates nothing that \
-             depends on it; another observer's rows are the evidence; not refused)",
-            self.tokens_without_rows.len(),
+            "dependent tokens: compared mapped {}, not instantiated {} (no observer \
+             instantiates them and no verified observer vouches the same copy: residue \
+             not_instantiated)",
+            all.len(),
+            not.len(),
         );
-        for (main, n) in self.tokens_without_rows.values().take(TEXT_MAX) {
-            let _ = writeln!(out, "note: token without rows in {} ({n} name(s))", path(main));
+        let lines: Vec<(u64, &[u8])> =
+            not.iter().flat_map(|(t, mains)| mains.iter().map(move |m| (*t, *m))).collect();
+        for (t, main) in lines.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "token not instantiated: #{t} in {}", path(main));
         }
-        if self.tokens_without_rows.len() > TEXT_MAX {
-            let more = self.tokens_without_rows.len() - TEXT_MAX;
-            let _ = writeln!(out, "note: token without rows: {more} more (see the report)");
+        if lines.len() > TEXT_MAX {
+            let more = lines.len() - TEXT_MAX;
+            let _ = writeln!(out, "token not instantiated: {more} more (see the report)");
         }
     }
 

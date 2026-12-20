@@ -55,6 +55,20 @@ pub struct Residue {
     pub reasons: u64,
 }
 
+impl Residue {
+    /// Whether the entry is only a label (§8.4, §8.5): a mention, or a
+    /// dependent token no observer instantiates and none vouches
+    /// (`not_instantiated` alone, WP-294). A label is listed; it does not
+    /// stop `--write` or `--patch`, and alone it leaves the exit status 0.
+    /// A `not_instantiated` entry still makes the state
+    /// `verified_with_residue`; a mention does not.
+    pub fn is_label(&self) -> bool {
+        self.category == Category::Mention
+            || (self.category == Category::Dependent
+                && self.reasons == residue_reasons::NOT_INSTANTIATED)
+    }
+}
+
 /// The counts of the run (§8.5): the seven states of `spec/verify.md` §7
 /// and the four of the map phase.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

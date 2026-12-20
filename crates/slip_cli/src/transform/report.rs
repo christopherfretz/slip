@@ -93,9 +93,13 @@ pub fn result_summary(
     }
     if scanned {
         let n = |c: Category| result.residue.iter().filter(|r| r.category == c).count();
+        // WP-294: the dependent tokens no observer instantiates, a label.
+        let labels = result.residue.iter().filter(|r| r.is_label()).count() - n(Category::Mention);
+        let not_instantiated =
+            if labels == 0 { String::new() } else { format!(" (not_instantiated {labels})") };
         let _ = writeln!(
             out,
-            "residue: dependent {}, not_compiled {}, not_planned {}; mentions {}",
+            "residue: dependent {}{not_instantiated}, not_compiled {}, not_planned {}; mentions {}",
             n(Category::Dependent),
             n(Category::NotCompiled),
             n(Category::NotPlanned),
@@ -177,7 +181,7 @@ pub fn not_permitted_causes(
             }
         }
         State::VerifiedWithResidue | State::VerifiedByOutcome => {
-            let residue = result.residue.iter().filter(|r| r.category != Category::Mention).count();
+            let residue = result.residue.iter().filter(|r| !r.is_label()).count();
             if residue > 0 && !allow.residue {
                 causes.push(format!("residue {residue}"));
             }
@@ -277,11 +281,10 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut cuts = String::new();
         r.read_only_cuts_text(&mut cuts);
         let _ = out.write_all(cuts.as_bytes());
-        // WP-294: the observers that compared a dependent name mapped with
-        // no row of their own (informational).
-        let mut rowless = String::new();
-        r.tokens_without_rows_text(&mut rowless);
-        let _ = out.write_all(rowless.as_bytes());
+        // WP-294: the cover check of the dependent tokens compared mapped.
+        let mut cover = String::new();
+        r.token_cover_text(&mut cover);
+        let _ = out.write_all(cover.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
@@ -327,6 +330,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut line = format!("residue {}: ", r.category.name()).into_bytes();
         line.extend_from_slice(shown_path(&r.file, rel));
         line.extend_from_slice(format!(":{}:{}", r.line, r.column).as_bytes());
+        if r.is_label() && r.category != Category::Mention {
+            line.extend_from_slice(b" (not_instantiated)");
+        }
         line
     });
     write_capped("residue", residue, d.result_record, out);

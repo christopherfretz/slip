@@ -353,8 +353,9 @@ pub struct Allow {
 /// from it and from the result.
 ///
 /// - `Verified`: yes. `VerifiedWithResidue`: when every reason present is
-///   allowed: a residue entry that is not a mention, or a refusal in the
-///   set, needs `allow.residue`; `failed_runs` or `error_reports` not 0
+///   allowed: a residue entry that is not a label (a mention, or a token
+///   `not_instantiated` alone, `Residue::is_label`, WP-294), or a refusal in
+///   the set, needs `allow.residue`; `failed_runs` or `error_reports` not 0
 ///   needs `allow.errors`. `VerifiedByOutcome` (WP-284): as
 ///   `VerifiedWithResidue`, with or without a reason. Every other state:
 ///   no. A `partial` result: only with `allow.partial`.
@@ -417,14 +418,19 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
     if !verified {
         return false;
     }
-    let residue = result.residue.iter().any(|r| r.category != Category::Mention)
+    let residue = result.residue.iter().any(|r| !r.is_label())
         || !result.unwitnessed_patterns.is_empty()
         || set.has_refusals();
+    // A `not_instantiated` token (WP-294): a reason for the state, listed,
+    // and not one `--allow-residue` is asked for.
+    let labelled = result.residue.iter().any(|r| r.category != Category::Mention);
     let errors = t.failed_runs != 0 || t.error_reports != 0;
     match result.state {
-        State::Verified => !residue && !errors,
+        State::Verified => !residue && !labelled && !errors,
         State::VerifiedWithResidue => {
-            (residue || errors) && (!residue || allow.residue) && (!errors || allow.errors)
+            (residue || labelled || errors)
+                && (!residue || allow.residue)
+                && (!errors || allow.errors)
         }
         State::VerifiedByOutcome => (!residue || allow.residue) && (!errors || allow.errors),
         State::NotVerified | State::Incomplete | State::Refused => false,

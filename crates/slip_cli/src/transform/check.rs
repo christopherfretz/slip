@@ -24,7 +24,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
-use slip_model::result::{Category, SCHEME, State, TransformResult};
+use slip_model::result::{SCHEME, State, TransformResult};
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
@@ -34,7 +34,7 @@ use slip_verify::run::{FileId, Header, Report};
 use super::lines::edit_set_summary;
 use super::map::{observers_at, pool_error, selection};
 use super::report::{Details, details, result_summary};
-use super::residue::{extensions, residue};
+use super::residue::{extensions, not_instantiated, residue};
 use super::run_record::{Clock, Record, install_signals, interrupted, run_id};
 use super::store::{
     DiskFiles, StoreBlobs, StoreShards, map_phase_finished, map_shard_of_round, request_of_round,
@@ -489,6 +489,19 @@ pub fn check(
                 residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
             })
             .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+            // WP-294: the declared tokens no observer instantiates and no
+            // verified observer vouches (the run's cover check).
+            if let Some(r) = &report {
+                let tokens: Vec<u64> =
+                    r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
+                let more = not_instantiated(set, d.tokens(), &tokens)
+                    .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+                if !more.is_empty() {
+                    found.extend(more);
+                    found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
+                    found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
+                }
+            }
             record.steps.push(clock.end(None));
             scanned = true;
         }
@@ -556,7 +569,7 @@ pub fn check(
 /// `verified_with_residue` has (WP-284).
 pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
     let reason = || {
-        result.residue.iter().any(|r| r.category != Category::Mention)
+        result.residue.iter().any(|r| !r.is_label())
             || !result.unwitnessed_patterns.is_empty()
             || set.has_refusals()
             || result.tally.failed_runs != 0
@@ -565,7 +578,8 @@ pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
     match result.state {
         State::Incomplete => status::INCOMPLETE,
         State::Verified if wrote => status::OK,
-        State::VerifiedByOutcome if wrote && !reason() => status::OK,
+        // Only labels (WP-294): a token `not_instantiated` exits as a mention.
+        State::VerifiedWithResidue | State::VerifiedByOutcome if wrote && !reason() => status::OK,
         State::Verified
         | State::VerifiedWithResidue
         | State::VerifiedByOutcome

@@ -14,9 +14,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use slip_model::declared::Token;
 use slip_model::editset::EditSet;
 use slip_model::hash::content_digest;
-use slip_model::result::{Category, Residue};
+use slip_model::result::{Category, Residue, residue_reasons};
 use slip_model::transform::{Ownership, Transform};
 
 /// §8.4's extensions, without `--residue-ext`.
@@ -251,6 +252,55 @@ pub fn residue(
     found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
     found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
     Ok(found)
+}
+
+/// Residue `not_instantiated` (`spec/edits.md` §8.4, WP-294): one entry of
+/// category `dependent` with the reason `not_instantiated` per declared
+/// token in `tokens` (indices into `declared`, the run's cover check found
+/// no observer instantiating it and none vouching its copy). The site is
+/// the edit the token landed from, in the pre-image; a token no dependent
+/// landing of `set` gives (a declared set given by hand) is listed at its
+/// own place. Line and column are read from the file.
+pub fn not_instantiated(
+    set: &EditSet,
+    declared: &[Token],
+    tokens: &[u64],
+) -> io::Result<Vec<Residue>> {
+    if tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+    let landings = slip_model::landings::dependent_landings(set).unwrap_or_default();
+    let mut out = Vec::new();
+    for &t in tokens {
+        let Some(token) = usize::try_from(t).ok().and_then(|i| declared.get(i)) else {
+            return Err(io::Error::other(format!(
+                "a shard names declared token {t}, which the run does not declare"
+            )));
+        };
+        let site = landings
+            .iter()
+            .find(|l| set.files[l.file].path == token.file && l.lo == token.lo)
+            .and_then(|l| set.edits.get(l.edit))
+            .map(|e| (set.files[e.file as usize].path.clone(), e.lo, e.hi));
+        let (file, lo, hi) = site.unwrap_or_else(|| (token.file.clone(), token.lo, token.hi));
+        let bytes = fs::read(std::ffi::OsStr::from_bytes(&file)).map_err(|e| {
+            io::Error::new(e.kind(), format!("{}: {e}", String::from_utf8_lossy(&file)))
+        })?;
+        let before = &bytes[..usize::try_from(lo).unwrap_or(usize::MAX).min(bytes.len())];
+        let line = before.iter().filter(|&&b| b == b'\n').count() as u64 + 1;
+        let start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let column = (before.len() - start) as u64 + 1;
+        out.push(Residue {
+            category: Category::Dependent,
+            file,
+            lo,
+            hi,
+            line,
+            column,
+            reasons: residue_reasons::NOT_INSTANTIATED,
+        });
+    }
+    Ok(out)
 }
 
 /// `scan(i)` for every `i < n` on at most `threads` threads, the results

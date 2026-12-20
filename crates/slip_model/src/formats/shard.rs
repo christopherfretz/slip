@@ -17,8 +17,8 @@ use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
     names, negatives, open, owned_lists, ownership, ownership_pending, pins, read_container,
-    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes, token_use,
-    verdict, watched,
+    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes,
+    token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
