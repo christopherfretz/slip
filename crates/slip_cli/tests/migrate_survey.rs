@@ -1262,30 +1262,16 @@ impl SeededKeyMatrix {
     }
 }
 
-/// Shared read-only fixture for the store-only `KeyPart` tests so splitting the
-/// matrix into one test per `KeyPart` does not repeat the seed setup (WP-488).
-fn shared_key_matrix() -> &'static SeededKeyMatrix {
-    static SHARED: std::sync::OnceLock<SeededKeyMatrix> = std::sync::OnceLock::new();
-    SHARED.get_or_init(|| SeededKeyMatrix::new("key-matrix-shared"))
-}
-
-/// Shared serialized fixture for the `InputContent` per-observer tests
-/// (each cell restores `tree.src` byte-for-byte before releasing the lock).
-fn shared_input_content_matrix() -> &'static std::sync::Mutex<SeededKeyMatrix> {
-    static SHARED: std::sync::OnceLock<std::sync::Mutex<SeededKeyMatrix>> =
+/// Single process-wide seeded fixture shared by all 16 key-matrix tests
+/// (WP-488). Store-only tests take a shared read lock per cell so they run
+/// concurrently; tree-mutating tests (`InputContent`, `NegativeNowExists`) take
+/// the write lock and verify byte-for-byte restoration of `tree.src` before
+/// releasing it. Sharing one seed keeps whole-binary CPU identical to the
+/// single-test matrix (same 45 `slip` runs, zero repeated seed setups).
+fn shared_key_matrix() -> &'static std::sync::RwLock<SeededKeyMatrix> {
+    static SHARED: std::sync::OnceLock<std::sync::RwLock<SeededKeyMatrix>> =
         std::sync::OnceLock::new();
-    SHARED.get_or_init(|| std::sync::Mutex::new(SeededKeyMatrix::new("key-matrix-input-content")))
-}
-
-/// Shared serialized fixture for the `NegativeNowExists` per-observer tests
-/// (each cell removes the created negative file and verifies byte-for-byte
-/// restoration of `tree.src` before releasing the lock).
-fn shared_negative_now_exists_matrix() -> &'static std::sync::Mutex<SeededKeyMatrix> {
-    static SHARED: std::sync::OnceLock<std::sync::Mutex<SeededKeyMatrix>> =
-        std::sync::OnceLock::new();
-    SHARED.get_or_init(|| {
-        std::sync::Mutex::new(SeededKeyMatrix::new("key-matrix-negative-now-exists"))
-    })
+    SHARED.get_or_init(|| std::sync::RwLock::new(SeededKeyMatrix::new("key-matrix-shared")))
 }
 
 /// Store-only matrix parts (each has its own test sharing [`shared_key_matrix`];
@@ -1434,96 +1420,101 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
     fs::remove_dir_all(&store).unwrap();
 }
 
-fn run_key_matrix_part(m: &SeededKeyMatrix, part: KeyPart) {
-    for pos in 0..m.observers.len() {
-        run_key_matrix_cell(m, part, pos);
+fn run_key_matrix_part(part: KeyPart) {
+    let n = shared_key_matrix().read().unwrap().observers.len();
+    for pos in 0..n {
+        let guard = shared_key_matrix().read().unwrap();
+        run_key_matrix_cell(&guard, part, pos);
     }
+}
+
+#[allow(
+    clippy::readonly_write_lock,
+    reason = "exclusive lock guards on-disk mutations to tree.src against concurrent read-only tests"
+)]
+fn run_key_matrix_tree_cell(part: KeyPart, pos: usize) {
+    let guard = shared_key_matrix().write().unwrap();
+    run_key_matrix_cell(&guard, part, pos);
 }
 
 #[test]
 fn survey_store_key_matrix_tool() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::Tool);
+    run_key_matrix_part(KeyPart::Tool);
 }
 
 #[test]
 fn survey_store_key_matrix_files() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::Files);
+    run_key_matrix_part(KeyPart::Files);
 }
 
 #[test]
 fn survey_store_key_matrix_from() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::From);
+    run_key_matrix_part(KeyPart::From);
 }
 
 #[test]
 fn survey_store_key_matrix_to() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::To);
+    run_key_matrix_part(KeyPart::To);
 }
 
 #[test]
 fn survey_store_key_matrix_missing_blob() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::MissingBlob);
+    run_key_matrix_part(KeyPart::MissingBlob);
 }
 
 #[test]
 fn survey_store_key_matrix_status_not_ok() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::StatusNotOk);
+    run_key_matrix_part(KeyPart::StatusNotOk);
 }
 
 #[test]
 fn survey_store_key_matrix_errors_non_zero() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::ErrorsNonZero);
+    run_key_matrix_part(KeyPart::ErrorsNonZero);
 }
 
 #[test]
 fn survey_store_key_matrix_no_made_by() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::NoMadeBy);
+    run_key_matrix_part(KeyPart::NoMadeBy);
 }
 
 #[test]
 fn survey_store_key_matrix_no_facts() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::NoFacts);
+    run_key_matrix_part(KeyPart::NoFacts);
 }
 
 #[test]
 fn survey_store_key_matrix_no_digests() {
-    run_key_matrix_part(shared_key_matrix(), KeyPart::NoDigests);
+    run_key_matrix_part(KeyPart::NoDigests);
 }
 
 #[test]
 fn survey_store_key_matrix_input_content_obs_0() {
-    let guard = shared_input_content_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::InputContent, 0);
+    run_key_matrix_tree_cell(KeyPart::InputContent, 0);
 }
 
 #[test]
 fn survey_store_key_matrix_input_content_obs_1() {
-    let guard = shared_input_content_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::InputContent, 1);
+    run_key_matrix_tree_cell(KeyPart::InputContent, 1);
 }
 
 #[test]
 fn survey_store_key_matrix_input_content_obs_2() {
-    let guard = shared_input_content_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::InputContent, 2);
+    run_key_matrix_tree_cell(KeyPart::InputContent, 2);
 }
 
 #[test]
 fn survey_store_key_matrix_negative_now_exists_obs_0() {
-    let guard = shared_negative_now_exists_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 0);
+    run_key_matrix_tree_cell(KeyPart::NegativeNowExists, 0);
 }
 
 #[test]
 fn survey_store_key_matrix_negative_now_exists_obs_1() {
-    let guard = shared_negative_now_exists_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 1);
+    run_key_matrix_tree_cell(KeyPart::NegativeNowExists, 1);
 }
 
 #[test]
 fn survey_store_key_matrix_negative_now_exists_obs_2() {
-    let guard = shared_negative_now_exists_matrix().lock().unwrap();
-    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 2);
+    run_key_matrix_tree_cell(KeyPart::NegativeNowExists, 2);
 }
 
 /// WP-488: the union of the split `survey_store_key_matrix_*` tests covers
