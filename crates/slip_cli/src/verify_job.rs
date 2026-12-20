@@ -16,6 +16,8 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod pre_cache;
+
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::hash::BuildHasher;
@@ -210,7 +212,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let sums: Vec<GroupSum> =
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
-    let walk = VerifyWalk { params, observer, pre, active_openings: &active_openings };
+    let walk = VerifyWalk { store, params, observer, pre, active_openings: &active_openings };
     let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
@@ -229,6 +231,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 /// State kept while the front end owns the post unit. Only the final
 /// loading iteration consumes the pre shard and runs the comparison.
 struct VerifyWalk<'a> {
+    store: &'a Store,
     params: &'a Params,
     observer: &'a Observer,
     pre: Option<Pre>,
@@ -360,6 +363,8 @@ fn compare_live(
         post_held.retain(|idx| exact.contains(idx));
     }
     let parsed = pre_image(
+        walk.store,
+        &mut false,
         observer,
         params,
         &pre,
@@ -1155,6 +1160,8 @@ fn spellings_section(
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
+    store: &Store,
+    cached: &mut bool,
     observer: &Observer,
     params: &Params,
     pre: &Pre,
@@ -1193,14 +1200,7 @@ fn pre_image(
     // L0: the digest's ledger of written names reads the table (`image::parse_with`).
     base.written = true;
     let parse_opts = parse_options_with_edits(&params.declared, base, edits);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = {
-        let (shard, ran) = params.image.parse_unit(
-            observer,
-            Side::Pre,
-            Phase::Map,
-            params.pre,
-            parse_opts,
-            None,
+    let parsed = pre_cache::run(store, observer, params, pre, parse_opts, cached,
             |unit, subject| {
                 (unit.errors() == 0).then(|| {
                     let tables = relax_on.then(|| RelaxTables::from_unit(unit));
@@ -1331,31 +1331,10 @@ fn pre_image(
                 })
             },
         )?;
-        let value = match ran.flatten() {
-            Some(Ok(v)) if shard.outcome.status == Status::Ok => Some(v),
-            Some(Err(e)) => return Err(e),
-            _ => None,
-        };
-        (shard, value)
+    let (pre_parsed, comparison, pre_side, pre_keys) = match parsed {
+        Ok(value) => value,
+        Err(reason) => return Ok(Err(reason)),
     };
-    // R1.
-    if pre_shard.outcome.status != Status::Ok {
-        return Ok(Err(format!(
-            "pre-image: no longer parses ({}): {}",
-            pre_shard.outcome.status.name(),
-            pre_shard.outcome.message
-        )));
-    }
-    let Some((pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
-        return Err("the pre-image parsed without error and the walk did not run".to_owned());
-    };
-    // G2.
-    if let Some(path) = first_difference(
-        pre_shard.inputs.as_deref().unwrap_or_default(),
-        pre.shard.inputs.as_deref().unwrap_or_default(),
-    ) {
-        return Ok(Err(format!("pre-image: {} changed since the map phase", show_path(path))));
-    }
     // R2.
     let stored = pre.shard.digests.as_ref().map(without_units);
     if stored.as_ref() != Some(&without_units(&pre_parsed)) {

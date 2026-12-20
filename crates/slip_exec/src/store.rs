@@ -657,6 +657,10 @@ pub struct Store {
     inner: Arc<Inner>,
 }
 
+fn verify_pre_digest(key: &Digest, snapshot: &[u8]) -> Digest {
+    slip_model::hash::Hasher::new().update(key.as_bytes()).update(snapshot).finalize()
+}
+
 impl Drop for Store {
     fn drop(&mut self) {
         self.inner.clean();
@@ -953,6 +957,28 @@ impl Store {
     /// (not validated: the caller decodes it and fails closed on corruption).
     pub fn read_existing(&self, declared: &Digest) -> Result<Option<Vec<u8>>> {
         read_optional(&self.existing_path(declared))
+    }
+
+    /// Publish the completed pre-image of a verify job atomically. The
+    /// trailer binds the whole snapshot to the request, so moving a valid
+    /// entry under another key or truncating it is a cache miss.
+    pub fn publish_verify_pre(&self, key: &Digest, mut snapshot: Vec<u8>) -> Result<()> {
+        let sum = verify_pre_digest(key, &snapshot);
+        snapshot.extend_from_slice(sum.as_bytes());
+        self.inner.publish(&self.root().join("verify-pre").join(key.to_string()), &snapshot)
+    }
+
+    /// Read a complete, matching entry only. Missing and damaged entries
+    /// both fall back to a new front-end run.
+    pub fn read_verify_pre(&self, key: &Digest) -> Result<Option<Vec<u8>>> {
+        let path = self.root().join("verify-pre").join(key.to_string());
+        let Some(mut bytes) = read_optional(&path)? else { return Ok(None) };
+        let Some(end) = bytes.len().checked_sub(32) else { return Ok(None) };
+        if verify_pre_digest(key, &bytes[..end]).as_bytes() != &bytes[end..] {
+            return Ok(None);
+        }
+        bytes.truncate(end);
+        Ok(Some(bytes))
     }
 
     // -- shards --------------------------------------------------------------
