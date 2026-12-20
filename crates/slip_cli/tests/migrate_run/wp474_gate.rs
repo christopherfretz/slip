@@ -146,3 +146,56 @@ fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
     assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
+
+/// A plan-wide header-unit guard is still in force after its readers
+/// freeze. The independent insertion must stay too. A replacement in a
+/// different reader can still publish.
+#[test]
+fn wp474_nine_guard_readers_and_the_insertion_writer_stay() {
+    let root = test_root("wp474-g1");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let guards: Vec<_> = (0..9).map(|i| format!("guard{i}.cppm")).collect();
+    let mut tus = vec!["unit.cpp", "b.cpp"];
+    for name in &guards {
+        fs::write(src.join(name), "extern int untouched;\n").unwrap();
+        tus.push(name);
+    }
+    fs::write(src.join("unit.cpp"), "namespace legacy {\nint a(){ return 1; }\nint s(){return 1;}\n}\nusing namespace legacy;\nint f(){return a()+s();}\n").unwrap();
+    fs::write(src.join("b.cpp"), "namespace legacy { int spare(){return 9;} }\n").unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &tus);
+    let db = fs::read_to_string(&cdb)
+        .unwrap()
+        .replace("\"-std=c++20\"", "\"-x\", \"c++\", \"-std=c++20\"");
+    fs::write(&cdb, db).unwrap();
+    fs::write(root.join("policy"), "stay legacy::s()\n").unwrap();
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--policy", root.join("policy")),
+        ("--store", root.join("store")),
+        ("--patch", root.join("final.patch")),
+        ("--summary", root.join("summary.json")),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let rounds = rounds_of(&summary);
+    let reasons = get_field(&rounds[0], "pin_none_by_reason").unwrap();
+    assert_eq!(get_u64(reasons, "header_units"), Some(1));
+    assert_eq!(get_u64(&rounds[0], "frozen_added"), Some(10));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("header_units")));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    let gate = rounds.last().unwrap().get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(!patch.contains("unit.cpp") && !patch.contains(".cppm"), "{patch}");
+}

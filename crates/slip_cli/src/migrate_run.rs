@@ -1078,21 +1078,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         );
         // Try a named subject before moving from a site to its readers.
         // A held reader must also see no surviving write through a shared file.
+        let mut bounds = rollback::Bounds::new((pair_blocked, stringized_blocked), deferred);
+        if matches!(step, Step::Stop("pin_none" | "stuck")) {
+            bounds.collect(&edit_set, &selected, &round_shards.withholding(Some(&withheld)))?;
+        }
         let retry = rollback.retry(
             &edit_set,
             &tracks,
             &fold_out.mover_units,
             &step,
-            &rollback::Bounds {
-                guards: (pair_blocked, stringized_blocked),
-                deferred: deferred.clone(),
-            },
+            &bounds,
             &pins.adopted,
         );
         let mut stop_reason = match step {
             Step::Stop("pin_none")
                 if let Some(budget @ 1..) = a.residue_budget
-                    && deferred.is_empty()
+                    && bounds.deferred.is_empty()
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);

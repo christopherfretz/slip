@@ -2847,8 +2847,18 @@ the run withholds the reporting readers. A complete observer list
 identifies them. For a sampled list or one without an observer, the
 recorded inputs identify every reader of the refused physical file.
 This applies to range and insertion refusals and to unproved guarded
-pairs and stringized splits. A refusal with neither a subject nor a
-bounded reader set still stops the run. The round records the original
+pairs and stringized splits. A choice deferred by the judge remains
+available once the hard refusal is repaired.
+
+For a file-less subject refusal whose reporting set is sampled, read
+the contributing maps again. A mixed follower uses every record of the
+subject, including an unselected follower. A flag refusal uses the
+records carrying that flag. The set's sample and bytes are unchanged.
+For `header_units`, withdraw the selected G1 readers and the insertion
+writers. G1 remains in force for the plan, so even an unrelated writer
+cannot insert. A global refusal without a narrower bound, or a refused
+file with no known reader, covers the whole selection. The result still
+requires a complete verify of the base. The round records the original
 cause. A withheld reader is frozen by S8 and contributes no claims.
 No edit may survive in any of its inputs, even through another reader.
 A shared write pins its live subjects, or withholds its remaining readers

@@ -4,6 +4,10 @@ use super::*;
 use slip_apply::Files as _;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 
+#[cfg(test)]
+mod mixed;
+mod readers;
+
 #[derive(Default)]
 pub(super) struct Rollback {
     pub readers: BTreeSet<Digest>,
@@ -18,6 +22,38 @@ pub(super) struct Rollback {
 pub(super) struct Bounds {
     pub guards: (bool, bool),
     pub deferred: BTreeSet<Place>,
+    readers: readers::Readers,
+}
+
+impl Bounds {
+    fn guarded_files(&self, set: &EditSet, sites: &mut BTreeMap<u64, &'static str>) {
+        use slip_refactor::relocate::harness::guarded_directive_pair_origins;
+        if self.guards.0 {
+            for e in &set.insertions.edits {
+                if guarded_directive_pair_origins(e).next().is_some() {
+                    sites.insert(e.file, "directive_visibility_unknown");
+                }
+            }
+        }
+        if self.guards.1 {
+            for e in judge::stringized_splits(set) {
+                sites.insert(e.file, "stringized_argument_unverified");
+            }
+        }
+    }
+
+    pub fn new(guards: (bool, bool), deferred: BTreeSet<Place>) -> Self {
+        Self { guards, deferred, ..Self::default() }
+    }
+
+    pub fn collect(
+        &mut self,
+        set: &EditSet,
+        selected: &[Observer],
+        maps: &dyn slip_reduce::Shards,
+    ) -> Result<()> {
+        self.readers.collect(set, selected, maps)
+    }
 }
 
 #[derive(Default)]
@@ -103,10 +139,9 @@ impl Rollback {
         bounds: &Bounds,
         adopted: &BTreeSet<Digest>,
     ) -> Option<Retry> {
-        use slip_refactor::relocate::harness::guarded_directive_pair_origins;
         let mut retry = Retry::default();
         let mut sites = BTreeMap::new();
-        let mut unbounded = false;
+        let mut global = None;
         let live = |key: &Digest| movers.binary_search(key).is_ok() && !adopted.contains(key);
         match step {
             Step::Stop("pin_none" | "stuck") => {
@@ -132,12 +167,20 @@ impl Rollback {
                         if cause == Cause::SiteRefused { reason.name() } else { cause.name() };
                     if let Some(key) = subject.filter(live) {
                         retry.pins.insert(key, why);
+                    } else if let Some(readers) = bounds.readers.get((cause, subject)) {
+                        if cause != Cause::HeaderUnits && readers.len() as u64 != count {
+                            global = Some(why);
+                        } else {
+                            for observer in readers.difference(&self.readers) {
+                                retry.readers.insert(*observer, why);
+                            }
+                        }
                     } else if count > 0 && count == first.len() as u64 {
                         // The whole reader set is recorded. A sample alone
                         // cannot justify excluding unlisted readers.
                         for observer in first {
                             if !tracks.iter().any(|t| &t.observer == observer) {
-                                unbounded = true;
+                                global = Some(why);
                             } else if !self.readers.contains(observer) {
                                 retry.readers.insert(*observer, why);
                             }
@@ -145,21 +188,10 @@ impl Rollback {
                     } else if let Some(file) = file {
                         sites.insert(file, why);
                     } else {
-                        unbounded = true;
+                        global = Some(why);
                     }
                 }
-                if bounds.guards.0 {
-                    for e in &set.insertions.edits {
-                        if guarded_directive_pair_origins(e).next().is_some() {
-                            sites.insert(e.file, "directive_visibility_unknown");
-                        }
-                    }
-                }
-                if bounds.guards.1 {
-                    for e in judge::stringized_splits(set) {
-                        sites.insert(e.file, "stringized_argument_unverified");
-                    }
-                }
+                bounds.guarded_files(set, &mut sites);
             }
             Step::Stop("refusal_free" | "rq_unemitted") if !self.readers.is_empty() => {
                 for (file, subjects) in Self::writes(set) {
@@ -180,9 +212,6 @@ impl Rollback {
             retry.readers.clear();
             return Some(retry);
         }
-        if unbounded {
-            return None;
-        }
         for (file, cause) in sites {
             let path = &set.files.get(file as usize)?.path;
             let mut found = false;
@@ -193,7 +222,16 @@ impl Rollback {
                 }
             }
             if !found {
-                return None;
+                global = Some(cause);
+            }
+        }
+        // A global refusal with no narrower bound covers the selection.
+        // Recheck the identity candidate under the same strict gate.
+        if let Some(cause) = global {
+            for track in tracks {
+                if !self.readers.contains(&track.observer) {
+                    retry.readers.entry(track.observer).or_insert(cause);
+                }
             }
         }
         (!retry.readers.is_empty()).then_some(retry)
@@ -310,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn wp474_subject_then_reader_then_unbounded() {
+    fn wp474_subject_then_reader_then_selection() {
         let mut set = refused(Cause::NameTaken);
         let mut first = track();
         let other = Digest([28; 32]);
@@ -330,7 +368,7 @@ mod tests {
                 &BTreeSet::new(),
             )
         };
-        assert!(run(&set, "pin_none").is_none());
+        assert_eq!(run(&set, "pin_none").unwrap().readers.len(), tracks.len());
         set.refusals[0].file = Some(0);
         set.refusals[0].subject = Some(key);
         for step in ["pin_none", "stuck"] {
@@ -347,9 +385,33 @@ mod tests {
         set.refusals[0].file = None;
         set.refusals[0].first = vec![other];
         set.refusals[0].observers = 2;
-        assert!(run(&set, "pin_none").is_none());
+        assert_eq!(run(&set, "pin_none").unwrap().readers.len(), tracks.len());
         set.refusals[0].observers = 1;
         assert_eq!(run(&set, "pin_none").unwrap().readers, BTreeMap::from([(other, "name_taken")]));
+    }
+
+    #[test]
+    fn wp474_global_or_unread_refusal_withdraws_the_selection_for_verification() {
+        let tracks = [track(), UnitTrack { observer: Digest([41; 32]), ..track() }];
+        for cause in [Cause::NoSubject, Cause::RuleConflict, Cause::NoObserver, Cause::FileDiffers]
+        {
+            let mut set = refused(cause);
+            if cause == Cause::FileDiffers {
+                set.refusals[0].file = Some(0);
+                assert!(tracks.iter().all(|t| !t.inputs.contains(&set.files[0].path)));
+            }
+            let retry = Rollback::default()
+                .retry(
+                    &set,
+                    &tracks,
+                    &[],
+                    &Step::Stop("pin_none"),
+                    &Bounds::default(),
+                    &BTreeSet::new(),
+                )
+                .unwrap();
+            assert_eq!(retry.readers, tracks.iter().map(|t| (t.observer, cause.name())).collect());
+        }
     }
 
     #[test]

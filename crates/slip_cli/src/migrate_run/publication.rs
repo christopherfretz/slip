@@ -505,6 +505,19 @@ mod tests {
         let at = rejected(vec![(0, set.edits[0].lo + 1)]);
         let active = subjects(&set);
         let mut trials = Trials::from([(READER, active.clone())]);
+        // A second point could name another live subject. A second
+        // rejection must still end the first trial and freeze this reader.
+        let next = repairs(
+            &set,
+            &image(&set),
+            &at,
+            (&BTreeSet::new(), &StaySetPart::default(), &trials),
+            &BTreeMap::new(),
+            (&mains(), &BroughtKeeps::new()),
+            (2, false),
+        );
+        assert!(next.pins.is_empty());
+        assert_eq!(next.withdrawn, BTreeSet::from([READER]));
         let retry = |trials: &Trials| {
             repairs(
                 &set,

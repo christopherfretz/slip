@@ -1957,8 +1957,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - at a fixed point the run tries the named subject and then the
     reporting readers under `migrate.md` §8.3 (WP-474). An explicit residue
     budget retains the stop unless it admits every remaining site, in
-    which case the stop is `residue`. A refusal with no bounded repair
-    remains `pin_none` for an empty pin list or `stuck` for exhausted pins.
+    which case the stop is `residue`. A global refusal with no narrower
+    reader bound covers the selection. Explicit limits still apply.
     A repaired run with no surviving write can verify its unchanged image
     and stop with `base_verified`;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
