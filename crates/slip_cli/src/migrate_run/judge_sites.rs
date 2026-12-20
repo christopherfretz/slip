@@ -1073,4 +1073,81 @@ mod tests {
             assert!(checked.run_wide_failure);
         }
     }
+
+    /// The first reader's expensive fallback is the second reader's
+    /// preferred spelling. Arrival order must not set the merged rank.
+    #[test]
+    fn wp463_observer_and_offer_order_preserve_the_lowest_rank() {
+        use super::super::sweep::Sweep;
+        use JudgeRung::{Relative, Reroot, Rooted};
+        use slip_reduce::ladder::{Piece as Part, Rung};
+        use slip_refactor::relocate::requalify::{ContestTally, JudgeCandidate};
+
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../slip_model/tests/golden/shard-edits.json"
+        ))
+        .unwrap();
+        let mut map = Shard::from_json(&json).unwrap();
+        let edits = map.edits.as_mut().unwrap();
+        edits.groups.clear();
+        edits.claims.truncate(1);
+        edits.claims[0].pieces = vec![Piece::Literal(b"z".to_vec())];
+        map.counters = edits.section_counters();
+        let file = edits.files[0].clone();
+        let site = Site { file: file.clone(), lo: 10, hi: 11 };
+        let reader = |id, alternatives: &[(JudgeRung, &[u8])]| {
+            let mut shard = map.clone();
+            shard.observer = Digest([id; 32]);
+            let raw = encode(&[JudgeSite {
+                file: file.clone(),
+                lo: site.lo,
+                hi: site.hi,
+                original: Stance::Replace,
+                start: Reroot,
+                candidates: alternatives
+                    .iter()
+                    .map(|&(rung, text)| JudgeCandidate {
+                        rung,
+                        action: JudgeAction::Replace(text.to_vec()),
+                        expected: ExpectedBinding {
+                            key: shard.observer,
+                            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                        },
+                        check: JudgeCertificate::Plan,
+                    })
+                    .collect(),
+            }]);
+            (shard, raw)
+        };
+        let expensive = reader(1, &[(Relative, b"a"), (Rooted, b"x")]);
+        let cheap = reader(2, &[(Reroot, b"x"), (Rooted, b"z")]);
+        let project = |maps: [usize; 2], proposals: [usize; 2]| {
+            let readers = [&expensive, &cheap];
+            let mut sweep = Sweep::default();
+            let mut offers = Offers::default();
+            for i in maps {
+                sweep.observe(&readers[i].0, &[]).unwrap();
+            }
+            for i in proposals {
+                let (shard, raw) = readers[i];
+                offers
+                    .add(shard, slip_model::hash::content_digest(&shard.to_bytes()), raw)
+                    .unwrap();
+            }
+            sweep.finish(&offers, &ContestTally::default()).ladders
+        };
+        let forward = [0, 1];
+        let reverse = [1, 0];
+        let reference = project(forward, forward);
+        let ladder = &reference.sites[&site.physical()];
+        let write = |byte| Rung::replace(vec![Part::Literal(vec![byte])]);
+        assert_eq!(
+            ladder.rungs(),
+            &[(0, write(b'z')), (2, write(b'x')), (3, write(b'a')), (u32::MAX, Rung::Base)]
+        );
+        assert_eq!(ladder.chosen(), &write(b'z'));
+        for (maps, proposals) in [(reverse, forward), (forward, reverse), (reverse, reverse)] {
+            assert_eq!(project(maps, proposals), reference);
+        }
+    }
 }
