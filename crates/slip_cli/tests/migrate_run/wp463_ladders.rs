@@ -652,3 +652,6 @@ namespace legacy { void extra(){} }
     assert!(patch.contains("+namespace acme { void extra()"));
     assert!(!patch.contains("+namespace acme { template"));
 }
+
+#[path = "zz_review_304r2.rs"]
+mod zz_review_304r2;

@@ -984,6 +984,8 @@ mod physical_tests {
     const MOVING: Digest = Digest([1; 32]);
     const OTHER: Digest = Digest([2; 32]);
     const HELD: Digest = Digest([3; 32]);
+    #[path = "zz_review_304r2.rs"]
+    mod zz_review_304r2;
 
     fn plan(reason: Reason) -> Projection {
         let mut pass = Sweep::default();
