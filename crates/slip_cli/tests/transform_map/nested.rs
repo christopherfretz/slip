@@ -34,13 +34,35 @@ fn swap(t: &Tree, indivisible: bool) -> EditSet {
 
 #[test]
 fn wp478_indivisible_has_no_listed_groups() {
-    let t = fixture("nested-indivisible", "int k(){return foo(foo(1,2),3);}\n");
-    let set = swap(&t, true);
+    let t = fixture(
+        "nested-indivisible",
+        "int h(int); int h(long); int k(){return foo(foo(1,2),3)+h(1);}\n",
+    );
+    let mut set = swap(&t, true);
     assert_eq!(set.edits.len(), 6);
     assert!(set.groups.is_empty());
     assert_eq!(reduce_groups(&set), 1);
     let check = check_with_set(&t, &set);
     assert!(check.has_line("state verified_by_outcome"), "{}", check.stdout);
+    overload_twin(&t, &set, &t.read("src/lib.h"));
+
+    // The group count is diagnostic only. Without a matching checked
+    // request these are singleton replacements, even if a request at
+    // the wrong path happens to say indivisible.
+    let request = request(&t, &set.transform.to_string());
+    set.transform = slip_model::Digest([63; 32]);
+    let path = t.path("store").join("transforms").join(format!("{}.trfm", set.transform));
+    assert!(places(&t, &set).pre.is_empty());
+    std::fs::write(&path, b"bad request").unwrap();
+    assert!(places(&t, &set).pre.is_empty());
+    std::fs::write(path, request.to_bytes()).unwrap();
+    assert!(places(&t, &set).pre.is_empty());
+}
+
+fn overload_twin(t: &Tree, set: &EditSet, pre: &str) {
+    let mut twin = set.clone();
+    put(&mut twin, at(pre, "h(1)"), text("h(1L)"));
+    refused(t, &twin, "holed_differs");
 }
 
 fn copy_of_inner(set: &mut EditSet) -> &mut Vec<Piece> {
@@ -61,13 +83,17 @@ fn wp478_reader_allows_a_buried_edit() {
 
 #[test]
 fn wp478_enclosing_function_owns_the_lambda_call() {
-    let t = fixture("nested-moved-lambda", "int k(){return foo([]{return foo(1,2);}(),3);}\n");
+    let t = fixture(
+        "nested-moved-lambda",
+        "int h(int); int h(long); int k(){return foo([]{return foo(1,2);}(),3)+h(1);}\n",
+    );
     let set = swap(&t, false);
     assert_eq!(set.changed.len(), 2);
     assert_eq!(set.changed[0].key, set.changed[1].key);
     assert_eq!(set.groups.len(), 2);
     let check = check_with_set(&t, &set);
     assert!(check.has_line("state verified_by_outcome"), "{check:?}");
+    overload_twin(&t, &set, &t.read("src/lib.h"));
 }
 
 /// Add a hand-built write, renumbering the grouped replacements in EDTS
@@ -158,9 +184,13 @@ fn wp478_duplicate_and_absent_inner_declarations() {
     let inner = copy[0].clone();
     copy.extend([Piece::Literal(b" + ".to_vec()), inner]);
     accepted(&t, &set, 1);
-    let mut twin = set.clone();
-    put(&mut twin, at(&pre, "h(1)"), text("h(1L)"));
-    refused(&t, &twin, "holed_differs");
+    overload_twin(&t, &set, &pre);
+    let mut inactive = set.clone();
+    let mut extra = set.changed[1].clone();
+    extra.place = at(&pre, "h(1)");
+    extra.in_force = false;
+    inactive.changed.push(extra);
+    assert!(places(&t, &inactive).invalid_files.is_empty());
     set.changed.retain(|c| c.place == at(&pre, "foo(foo(1,2),3)"));
     refused(&t, &set, "unmappable_place");
 }
@@ -181,7 +211,10 @@ fn wp478_nested_call_cannot_borrow_an_unrelated_owner() {
 
 #[test]
 fn wp478_own_write_must_be_minimal() {
-    let t = fixture("nested-minimal", "int k(){return (foo(3,foo(1,2)));}\n");
+    let t = fixture(
+        "nested-minimal",
+        "int h(int); int h(long); int k(){return (foo(3,foo(1,2)))+h(1);}\n",
+    );
     let pre = t.read("src/lib.h");
     let mut set = swap(&t, false);
     let mut wide = set.clone();
@@ -195,6 +228,12 @@ fn wp478_own_write_must_be_minimal() {
     assert_eq!(set.edits.len(), 4);
     set.groups = vec![vec![1, 2, 3]];
     refused(&t, &set, "unaligned");
+
+    // When the child is in the same atomic group as the callee,
+    // all four replacements form the outer write.
+    set.groups = vec![vec![0, 1, 2, 3]];
+    accepted(&t, &set, 1);
+    overload_twin(&t, &set, &pre);
 }
 
 #[test]
@@ -285,12 +324,34 @@ fn wp478_undeclared_writes_and_crossings() {
         first: e.first.clone(),
     });
     refused(&t, &insert, "unmappable_place");
+    // The outermost overlay span conceals the crossed callee. The
+    // sweep must see it even though a carried child skips map_place.
+    let mut shifted = set.clone();
+    shifted.changed[1].place.lo += 1;
+    assert!(places(&t, &shifted).pre.is_empty());
+    refused(&t, &shifted, "unmappable_place");
     let mut crossed = set.clone();
     crossed.changed[1].place.hi = outer.hi + 1;
     refused(&t, &crossed, "unmappable_place");
     let mut ungrouped = set;
     ungrouped.groups.clear();
     refused(&t, &ungrouped, "unmappable_place");
+}
+
+#[test]
+fn wp478_crossing_only_in_the_gap() {
+    let t = fixture(
+        "nested-gap",
+        "int k(){return foo(1,2) + foo(3,4);}
+",
+    );
+    let mut set = swap(&t, false);
+    let left_end = set.changed[0].place.hi;
+    set.changed[0].place.hi = set.changed[1].place.lo;
+    set.changed[1].place.lo = left_end;
+    // No edit crosses a boundary. Only the two declarations cross.
+    assert!(places(&t, &set).pre.is_empty());
+    refused(&t, &set, "unmappable_place");
 }
 
 /// Inspect the same checked inputs as a worker before any verdict can
@@ -355,13 +416,16 @@ fn stationary(t: &Tree) -> Stages {
 fn wp478_stationary_lambda_in_third_argument() {
     let t = fixture(
         "nested-stationary",
-        "int tri(int,int,int); int k(){return tri(3,4,[]{return foo(1,2);}());}\n",
+        "int h(int); int h(long); int tri(int,int,int); int k(){return tri(3,4,[]{return foo(1,2);}())+h(1);}\n",
     );
+    let pre = t.read("src/lib.h");
     let s = stationary(&t);
     assert_eq!(s.set.changed.len(), 2, "{s:?}");
     assert_eq!(s.set.changed[0].key, s.set.changed[1].key);
     assert!(s.check.has_line("state verified_by_outcome"), "{:?}", s.check);
     assert_eq!(by_outcome(&t).waived.len(), 1);
+    t.write("src/lib.h", &pre);
+    overload_twin(&t, &s.set, &pre);
 }
 
 #[test]
@@ -401,25 +465,32 @@ fn wp478_unnested_call_declared_only_under_another_function() {
 fn wp478_nested_local_class_member() {
     let t = fixture(
         "nested-local",
-        "int k(){return foo([]{struct Local{int get(){return foo(1,2);}}; return Local{}.get();}(),3);}\n",
+        "int h(int); int h(long); int k(){return foo([]{struct Local{int get(){return foo(1,2);}}; return Local{}.get();}(),3)+h(1);}\n",
     );
     let set = swap(&t, false);
     assert_eq!(set.changed.len(), 2);
     assert_eq!(set.changed[0].key, set.changed[1].key);
     accepted(&t, &set, 1);
+    overload_twin(&t, &set, &t.read("src/lib.h"));
+}
+
+fn shared(call: &str) -> (Tree, EditSet) {
+    let t = Tree::new("nested-shared");
+    let decls = "int foo(int,int); int bar(int,int);";
+    t.write("src/lib.h", &format!("namespace lib {{ {decls} int HOLDER(){{return {call};}} }}\n"));
+    for (path, name) in [("src/a.cpp", "k"), ("src/b.cpp", "m")] {
+        t.write(path, &format!("#define HOLDER {name}\n#include \"lib.h\"\n"));
+    }
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let set = swap(&t, false);
+    (t, set)
 }
 
 /// A shared header can really have two holders. Neither key has
 /// declared both calls once the per-reader declarations are narrowed.
 #[test]
 fn wp478_two_disjoint_holders() {
-    let t = Tree::new("nested-disjoint");
-    t.write("src/lib.h", "namespace lib { int foo(int,int); int bar(int,int); int HOLDER(){return foo(foo(1,2),3);} }\n");
-    for (path, name) in [("src/a.cpp", "k"), ("src/b.cpp", "m")] {
-        t.write(path, &format!("#define HOLDER {name}\n#include \"lib.h\"\n"));
-    }
-    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
-    let mut set = swap(&t, false);
+    let (t, mut set) = shared("foo(foo(1,2),3)");
     assert_eq!(set.changed.len(), 4, "{:?}", set.changed);
     let first = set.changed[0].key;
     let lo = set.changed[0].place.lo;
@@ -436,10 +507,53 @@ fn wp478_two_disjoint_holders() {
 }
 
 #[test]
+fn wp478_every_outer_owner_must_declare_the_inner_call() {
+    let (t, mut set) = shared("foo(foo(1,2),3)");
+    assert_eq!(set.changed.len(), 4);
+    let check = check_with_set(&t, &set);
+    assert!(check.has_line("state verified_by_outcome"), "{check:?}");
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [1, 1]);
+
+    let outer = set.changed[0].place;
+    let m = set.changed[0].key;
+    // An extra owner of the inner site is harmless to the outer.
+    let mut extra = set.clone();
+    extra.changed.retain(|c| c.key == m || c.place != outer);
+    assert_eq!(places(&t, &extra).pre.len(), 2);
+    // Reversing this inclusion loses the second holder's declaration.
+    set.changed.retain(|c| c.key == m || c.place == outer);
+    assert_eq!(places(&t, &set).pre.len(), 1);
+    refused(&t, &set, "unmappable_place");
+    assert_eq!(verify_counters(&t, "verify.sites.refused.unmappable_place"), [1, 1]);
+}
+
+#[test]
+fn wp478_three_levels_cannot_switch_keys() {
+    let (t, mut set) = shared("foo(foo(foo(1,2),3),4)");
+    assert_eq!(set.changed.len(), 6);
+    let middle = set.changed[1].place;
+    let first = set.changed[0].key;
+    // k, then k+m, then m. Each adjacent pair has a common owner,
+    // but the middle cannot excuse the innermost write for k.
+    set.changed.retain(|c| c.place == middle || (c.key == first) == (c.place.lo < middle.lo));
+    assert_eq!(set.changed.len(), 4);
+    assert_eq!(places(&t, &set).pre.len(), 1);
+    refused(&t, &set, "unmappable_place");
+    assert_eq!(verify_counters(&t, "verify.sites.refused.unmappable_place"), [1, 1]);
+}
+
+#[test]
 fn wp478_nested_error_calls_and_an_independent_header_site() {
     let t = Tree::new("nested-errors");
-    t.write("src/other.h","namespace lib { int foo(int,int); int bar(int,int);\ninline int h(){return foo(6,7);}\n}\n");
-    t.write("src/ErrorTest.cpp","#include \"other.h\"\nnamespace lib {\nint k(){return foo(foo(1,2),3);}\nint l(){return foo(foo(1,2),foo(3,4));}\n}\n");
+    t.write(
+        "src/other.h",
+        "namespace lib { int foo(int,int); int bar(int,int);\ninline int h(){return foo(6,7);}\n}\n",
+    );
+    t.write(
+        "src/ErrorTest.cpp",
+        "#include \"other.h\"\nnamespace lib {\n\
+         int k(){return foo(foo(1,2),3);}\nint l(){return foo(foo(1,2),foo(3,4));}\n}\n",
+    );
     t.db(&[("src/ErrorTest.cpp", "")]);
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_accepted(
@@ -452,4 +566,141 @@ fn wp478_nested_error_calls_and_an_independent_header_site() {
     let image = t.read("src/ErrorTest.cpp");
     assert!(image.contains("bar(3,bar(2,1))"), "{image}");
     assert!(image.contains("bar(bar(4,3),bar(2,1))"), "{image}");
+}
+
+#[test]
+fn wp478_stationary_inner_cannot_hide_a_foreign_carrier() {
+    let t = fixture("nested-foreign", "int tri(int,int,int); int k(){return tri(3,4,foo(1,2));}\n");
+    let pre = t.read("src/lib.h");
+    let s = stationary(&t);
+    assert!(s.check.has_line("state verified_by_outcome"), "{:?}", s.check);
+    t.write("src/lib.h", &pre);
+    let mut set = s.set;
+    let inner = at(&pre, "foo(1,2)");
+    // Copy the edited interior and spell the closing parenthesis.
+    let carrier = put(
+        &mut set,
+        inner,
+        vec![Piece::Copy(Place { hi: inner.hi - 1, ..inner }), Piece::Literal(b")".to_vec())],
+    );
+    let outside = put(&mut set, at(&pre, ";}"), text("; }"));
+    set.groups.push(vec![carrier, outside]);
+    set.groups.sort();
+    refused(&t, &set, "unmappable_place");
+}
+
+#[test]
+fn wp478_mixed_group_and_endpoint_insertion() {
+    use slip_model::edits::{GroupMember, Side, TokenRange};
+    use slip_model::editset::InsertEdit;
+    let t =
+        fixture("nested-mixed", "int h(int); int h(long); int k(){return foo(foo(1,2),3)+h(1);}\n");
+    let mut set = swap(&t, false);
+    let e = &set.edits[0];
+    let at = set.changed[0].place.hi;
+    set.insertions.edits.push(InsertEdit {
+        file: 0,
+        at,
+        side: Side::Before,
+        rank: 0,
+        token: TokenRange { lo: at, hi: at + 1 },
+        pieces: text(" "),
+        subjects: vec![set.changed[0].key],
+        tiers: e.tiers,
+        macro_site: None,
+        notes: vec![],
+        observers: e.observers,
+        votes: e.votes,
+        first: e.first.clone(),
+    });
+    let mut mixed: Vec<_> = set.groups.remove(0).into_iter().map(GroupMember::Replace).collect();
+    mixed.push(GroupMember::Insert(0));
+    set.insertions.groups.push(mixed);
+    accepted(&t, &set, 1);
+    overload_twin(&t, &set, &t.read("src/lib.h"));
+}
+
+#[test]
+fn wp478_run_wide_failures_and_wrong_pre_image() {
+    use slip_cli::verify_sites::{Sites, sites};
+    use slip_exec::store::{Access, Object, Store};
+    use slip_model::Digest;
+    use slip_model::declared::Declared;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+    let t = fixture("nested-bad-input", "int k(){return foo(foo(1,2),3);}\n");
+    let set = swap(&t, false);
+    let store = Store::open(&t.path("store"), Access::Shared).unwrap();
+    let id = store.publish_object(Object::EditSet, &set.to_bytes()).unwrap();
+    let mut overlay =
+        slip_apply::build(&set, id, &slip_cli::transform::store::DiskFiles).unwrap().overlay;
+    let key = set.changed[0].key;
+    let make = |rules, keys| Declared::new(rules, keys, vec![], vec![]).unwrap().at_edit_sites();
+    let decl = make(vec![], vec![key]);
+    let void = |s: Sites| {
+        assert!(s.pre.is_empty() && s.post.is_empty());
+        assert!(s.invalid_files.is_empty());
+    };
+    assert_eq!(sites(&store, &decl, Some(&overlay)).pre.len(), 2);
+    void(sites(&store, &decl, None));
+    let mut keys = vec![key, Digest([17; 32])];
+    keys.sort();
+    void(sites(&store, &make(vec![], keys), Some(&overlay)));
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"one".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"two".to_vec()),
+    };
+    void(sites(&store, &make(vec![rule], vec![key]), Some(&overlay)));
+    overlay.files[0].pre.content = Digest([77; 32]);
+    let invalid = sites(&store, &decl, Some(&overlay));
+    assert!(invalid.pre.is_empty());
+    assert!(invalid.invalid_files.contains(&set.files[0].path));
+    overlay.files[0].pre.content = set.files[0].content;
+    overlay.edits = Digest([23; 32]);
+    void(sites(&store, &decl, Some(&overlay)));
+    let path = t.path("store").join("edits").join(format!("{}.edts", overlay.edits));
+    std::fs::write(&path, b"bad edit set").unwrap();
+    void(sites(&store, &decl, Some(&overlay)));
+    std::fs::write(path, set.to_bytes()).unwrap();
+    void(sites(&store, &decl, Some(&overlay)));
+}
+
+#[test]
+fn wp478_whole_outer_replacement_or_no_own_write() {
+    let t = fixture(
+        "nested-whole",
+        "int h(int); int h(long); int k(){return foo(foo(1,2),foo(3,4))+h(1);}\n",
+    );
+    let pre = t.read("src/lib.h");
+    let mut set = swap(&t, false);
+    let [outer, a, b] = std::array::from_fn(|i| set.changed[i].place);
+    set.edits.retain(|e| [a, b].iter().any(|q| q.lo <= e.lo && e.hi < q.hi));
+    assert_eq!(set.edits.len(), 6);
+    set.groups = vec![vec![0, 1, 2], vec![3, 4, 5]];
+    // Both children account for their writes. Nothing belongs to
+    // the outer call, so its declaration cannot supply a hole.
+    let judged = places(&t, &set);
+    assert_eq!(judged.pre.len(), 2);
+    assert_eq!(judged.invalid_files.len(), 1);
+    refused(&t, &set, "unmappable_place");
+    // An edit of exactly the outer place is now the entire remainder.
+    put(
+        &mut set,
+        outer,
+        vec![
+            Piece::Literal(b"bar(".to_vec()),
+            Piece::Copy(b),
+            Piece::Literal(b",".to_vec()),
+            Piece::Copy(a),
+            Piece::Literal(b")".to_vec()),
+        ],
+    );
+    let judged = places(&t, &set);
+    assert_eq!((judged.pre.len(), judged.post.len()), (3, 1));
+    assert_eq!(judged.pre[0].write, (judged.pre[0].lo, judged.pre[0].hi));
+    accepted(&t, &set, 1);
+    overload_twin(&t, &set, &pre);
 }

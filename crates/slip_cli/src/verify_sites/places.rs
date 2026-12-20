@@ -248,9 +248,10 @@ pub(super) fn collect(
             all
         };
         if let Some(parent) = c.parent {
-            // A declaration excuses a write only for a key it names.
-            // Geometric nesting alone cannot link unrelated holders.
-            let incoming = if c.owners.is_disjoint(&nodes[parent].owners) { all } else { left };
+            // Every holder that could use the outer hole must also
+            // declare this child. A single common key cannot answer
+            // for another observer of the same source text.
+            let incoming = if nodes[parent].owners.is_subset(&c.owners) { left } else { all };
             let p = &mut nodes[parent];
             p.all = p.all.plus(all);
             p.rest = p.rest.plus(incoming);

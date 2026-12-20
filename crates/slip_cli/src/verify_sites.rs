@@ -7,8 +7,8 @@
 //! The sites are the edit set's in-force `changed` places
 //! (`slip_model::editset::Exempt::place`) whose key the run declares
 //! changed, read from the store by the overlay's edit set id and checked
-//! against its content id; each is mapped to the post-image through the
-//! overlay's own spans. The trees, the flat sides and the place's
+//! against its content id. Each valid site outside a carrying write
+//! maps through the overlay's own spans. The trees, flat sides and place's
 //! condition come from `slip_digest::tree` (the trusted base); this module
 //! pairs the two images' answers and folds the result into the tier.
 
@@ -470,4 +470,34 @@ pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
     };
     let n = findings.iter().filter(|f| is(f)).count() as u64;
     (n, findings.iter().filter(|f| !is(f)).cloned().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::digests::{Digests, Group, GroupClass};
+
+    #[test]
+    fn wp478_scope_checks_each_image_without_unit_lists() {
+        let sums = |file: &[u8]| Digests {
+            scheme: 1,
+            tu: Digest([0; 32]),
+            groups: vec![Group {
+                class: GroupClass::Derived,
+                file: file.to_vec(),
+                count: 1,
+                indeterminate: 0,
+                digest: Digest([1; 32]),
+                units: None,
+            }],
+            alt: None,
+        };
+        let (a, b) = (sums(b"a"), sums(b"b"));
+        let mut sites = Sites::default();
+        assert!(sites.unmappable(&b, &b));
+        sites.invalid_files.insert(b"a".to_vec());
+        assert!(sites.unmappable(&a, &b));
+        assert!(sites.unmappable(&b, &a));
+        assert!(!sites.unmappable(&b, &b));
+    }
 }

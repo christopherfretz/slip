@@ -2963,39 +2963,93 @@ it. Its boundary still compares type and value category. Implicit
 conversions of the result, the callee of an enclosing call and the
 reader of a compile-time value stay outside. Changing a constexpr
 function can therefore be accepted while a changed array bound or
-template argument read from it remains a finding. Each of two sites in one function has its
-own hole. The interval between them is compared. A failed comparison
+template argument read from it remains a finding. Two disjoint sites in one function have separate holes. The interval between them is compared. A failed comparison
 can list changed reference targets from the existing traces of the
 whole unit. Those names are diagnostic and do not select the holes.
 
-**The sites.** The edit set the overlay names (`Overlay.edits`, read
-from the store and checked against its content id) gives each
-`changed` entry its place (`Exempt.place`, `edits.md` §6.2). A place is
-a site when the entry is in force, its key is a `changed` key of the
-job's declared changes, the edit set's file is the overlay's file with
-the same pre-image content, and an applied span of the overlay lies
-inside the place. Every replacement that intersects the place must be
-contained in it. They must form one atomic write, either a single edit
-or members of the same edit-set replacement group. This includes nested
-edits that the overlay represents by one outer span. An insertion in
-the interior disqualifies the place. Take the span from the first byte
-of those replacements to their last byte in the pre-image. No strictly
-smaller written node inside the place may contain that span. Otherwise
-even a single write could hide a change of binding next to it caused
-by a declaration edited elsewhere.
-The place is mapped to the post-image through the
-overlay's own spans: a span that straddles either end leaves no site,
-and an insertion exactly at either end stays outside it (its bytes are
-compared). With a rule table that is not empty, or without a declared
-change, an overlay or its edit set in the store, there is no site and
-the rule accepts nothing. A site-scoped declaration whose places
-cannot be mapped has reason `unmappable_place`. A missing or invalid
-place disables the set of holes, including for other entries of the
-same key. An observer with no findings or only `derived_indeterminate`
-findings in that case is unverifiable. An unrelated outcome waiver
-cannot validate an unmappable place. The transform report names the
-reason even when it has no concrete mismatch to list. The EDTS reader
-rejects an empty range.
+**The sites** (WP-478). Read the edit set named by `Overlay.edits`
+through the checked decoder and verify its content id. Each in-force
+`changed` entry whose key the job declares changed supplies a candidate
+place (`Exempt.place`, `edits.md` §6.2). Collect equal places together,
+retaining all of their declared keys. The reader rejects an empty
+range. Without an overlay, with a missing, malformed or mismatched
+edit set, with a nonempty rule table or with any declared changed key
+lacking an in-force entry, the entire job has no sites.
+
+The atomic groups are the replacement groups and the replacement
+members of mixed groups (`edits.md` §5.5). An ungrouped replacement is
+a singleton. For an indivisible run the edit set lists no groups.
+Treat all its replacements as one group only if both group lists
+are empty and the checked transform request named by `EditSet.transform`
+matches its content id and records indivisibility. A missing or bad
+request leaves the singletons in force. The reported group count
+carries no authority.
+
+**The own write.** Judge all candidates together for the declared
+changes and image. A worker reuses the result for observers with
+the same inputs. A child is a maximal candidate strictly inside its
+parent. Work from the children outwards. For a place P, call the
+replacements wholly inside P (including one exactly equal to P)
+`All(P)`. The following tests determine validity and the own write
+`W(P)`.
+
+1. The file and its pre-image content and size must match the overlay.
+   Places that overlap without containment are both invalid. Every
+   replacement intersecting P must contain P or lie inside it. No
+   insertion may lie strictly inside P. An insertion at either end
+   stays outside the hole and is compared.
+2. An empty `All(P)` invalidates P. If all these replacements belong
+   to one group, they are `W(P)`.
+3. Otherwise form `Rest(P)` by removing from `All(P)` the accounted
+   replacements `Acc(Q)` of each valid child Q for which
+   `owners(P) ⊆ owners(Q)`. Every key using P's hole must itself
+   declare Q. One common key would let a second holder of the same
+   source use a declaration made only for the first. Applying the
+   subset test at every level prevents switching keys across a deeper
+   nest. A child with extra owners can still account for its write.
+   A genuinely different holder with disjoint keys cannot. No relation
+   between owners is inferred from declaration extents.
+4. Let e be the replacement of exactly P's range, if present in
+   `Rest(P)`. When e is the entire remainder it is `W(P)`. Otherwise
+   the remainder excluding e must be nonempty and have exactly one
+   group. It is `W(P)`, together with e if e belongs to that group.
+   A foreign e carries P and stays in the parent's remainder. A valid
+   P accounts for all of `All(P)` except this foreign e. No edits of
+   an invalid P are subtracted from its parent's remainder.
+
+A place is **carried** if a replacement strictly contains it or a
+foreign e carries it. A copy can move or repeat the edited text.
+Its old slot does not locate it after the edit. A carried place
+therefore has only a pre-image location. Every other place must map
+through the overlay's spans to a nonempty post-image, with an applied
+span inside and none straddling an end. Failure invalidates that
+place. The pre-image span for minimality is the hull of `W(P)` alone.
+No strictly smaller written node inside P may cover this span. Nested
+writes removed in step 3 and foreign carriers cannot stretch the span
+and conceal a changed binding beside the write. The post-image span
+is the whole mapped place.
+
+**Which sites become holes.** In each tree independently, take the
+valid places in its file and root bounds. Keep only the maximal ones
+before restricting a direct holder to its own declarations. If any
+maximal place is carried, refuse that side with `carried_place`.
+An enclosing tree may therefore have one outer hole while another
+tree holding only the moved inner site keeps its finding. A stationary
+inner site can be a hole in a tree holding it alone. Both images must
+agree on the maximal sites used. Exact node, minimality, alignment,
+place checks and report rows apply to those holes. A nested site
+inside a hole needs no second location in that tree.
+
+**Refusal scope.** An invalid place supplies no site in any tree.
+If either image has a digest group for its file, the observer cannot
+be accepted. This test uses group sums even when the unit list is
+absent. Equal sums and comparisons that would otherwise qualify as
+verified or by outcome become unverifiable with reason
+`unmappable_place`. Concrete refusals keep their findings. A waiver
+for another site cannot clear the observer. A file absent from both
+images' groups does not block that observer. The run-wide failures
+above apply the same refusal to every observer of a site-scoped
+declaration.
 
 **The rule for specialisations.** A determinate `derived_changed` finding on key D is
 accepted by Rule S when all five hold:
@@ -3060,7 +3114,7 @@ observer is never strict.
 
 **The report member.** The accepted findings are waived in the
 observer's section 49 (`ByOutcome`) under the cause `declared_site`,
-one entry per site with its place as the kind (`<path>:<line>:<column>`
+one entry per maximal site with its place as the kind (`<path>:<line>:<column>`
 of the pre-image, 1-based, by bytes) and the keys it accepted; the
 direct holders and patterns are its `templates` (by display name). The run's text (§7.1,
 `slip verify`) prints them as `waived declared_site
@@ -3092,11 +3146,13 @@ Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
 read through `slip_model`'s checked decoders. The judge trusts the edit
 set's atomic grouping. `Exempt` does not identify individual edits.
-The check of group membership and interior insertions
-(`verify_sites::atomic_place`), the mapping of a place to
-the post-image (`verify_sites::map_place`) and the fold into the tier
-(`verify_sites::decide`, `tier_with_sites`) are in the verify job and
-trusted with it.
+The checked request's indivisibility flag, the child and owner
+tests, grouping, insertion and carrier checks and own-write hull
+(`verify_sites::places`), the mapping of a place to the post-image
+(`verify_sites::map_place`), selection of maximal sites
+(`tree::site::held_sites`), the file test on both digest group lists
+(`Sites::unmappable`) and the fold into the tier
+(`verify_sites::decide`, `tier_with_sites`) are trusted with the job.
 
 ## 5. The verify job
 
@@ -4577,7 +4633,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `changed` and `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
-| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `carried_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
