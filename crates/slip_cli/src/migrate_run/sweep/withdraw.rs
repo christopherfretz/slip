@@ -304,6 +304,44 @@ mod tests {
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 
     #[test]
+    fn wp463_retirement_requires_the_exact_failed_candidate_only_reading_at_base() {
+        use slip_verify::run::migration::{
+            CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SlotUse,
+        };
+        let [reader, other, target, foreign] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+        let at = site(b"/x", 1, 2);
+        let bindings = BTreeMap::from([(0, BTreeMap::from([(reader, target), (other, foreign)]))]);
+        for (zero, base, usage, retired) in [
+            (true, true, SlotUse::CandidateOnly, true),
+            (true, true, SlotUse::AlsoUnconditional, false),
+            (true, false, SlotUse::CandidateOnly, false),
+            (false, true, SlotUse::CandidateOnly, false),
+        ] {
+            let mut refuted = Refuted::default();
+            let trial = CandidateSite {
+                location: PhysicalSite { path: b"/x".to_vec(), lo: 1, hi: 2, pre_content: target },
+                ordinary: Some(OrdinarySlots {
+                    lo: 1,
+                    hi: 2,
+                    indices: BTreeMap::from([(0, usage), (1, usage)]),
+                }),
+                readers: Some(BTreeMap::from([
+                    (reader, CandidateReading::Slot(0)),
+                    (other, CandidateReading::Slot(1)),
+                ])),
+            };
+            let unchanged = if base { BTreeSet::from([reader, other]) } else { BTreeSet::new() };
+            refuted.observe(&at, &trial, &bindings, &unchanged, zero);
+            assert_eq!(refuted.keys, BTreeSet::from([target]));
+            assert_eq!(refuted.readers, BTreeSet::from([reader]));
+            assert_eq!(refuted.base.contains_key(&at), retired);
+            if retired {
+                assert_eq!(refuted.base[&at], BTreeSet::from([reader]));
+            }
+        }
+    }
+
+    #[test]
     fn wp463_refuted_unedited_slot_with_no_rejected_reader_withdraws_then_freezes() {
         let [target, other, survivor, reader] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
         let at = site(b"/a", 1, 2);
