@@ -3186,3 +3186,6 @@ mod wp474_rollback;
 
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
+
+#[path = "migrate_run/wp474_gate.rs"]
+mod wp474_gate;

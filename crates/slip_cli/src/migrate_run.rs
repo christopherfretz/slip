@@ -1209,7 +1209,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &withheld,
                 verdict.checked.then_some(verdict),
             );
-            if decision == publication::Decision::Publish && rollback.holds(verdict) {
+            if decision == publication::Decision::Publish && rollback.holds(verdict, original) {
                 if original {
                     "base_verified".clone_into(&mut stop_reason);
                 }
@@ -1298,6 +1298,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     );
                 }
                 rollback.repaired = true;
+                rollback.strict = true;
                 pins.pair_pin_none = false;
                 pins.pairs.clear();
                 final_judged = None;

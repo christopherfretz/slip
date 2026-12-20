@@ -7,7 +7,10 @@ use slip_model::overlay::{Content, Overlay, OverlayFile};
 #[derive(Default)]
 pub(super) struct Rollback {
     pub readers: BTreeSet<Digest>,
+    /// Any bounded repair may make the identity candidate available.
     pub repaired: bool,
+    /// A fixed-point withdrawal requires a fully verified remainder.
+    pub strict: bool,
 }
 
 #[derive(Default)]
@@ -50,8 +53,8 @@ impl Rollback {
 
     /// Unverified side evidence may be reported on an ordinary image. A
     /// rollback must actually validate the result before release.
-    pub fn holds(&self, verdict: &publication::Verdict) -> bool {
-        !self.repaired
+    pub fn holds(&self, verdict: &publication::Verdict, identity: bool) -> bool {
+        !(self.strict || identity)
             || (verdict.checked
                 && verdict.rejected.is_empty()
                 && verdict.no_pre_image.is_empty()
@@ -267,19 +270,22 @@ mod tests {
 
     #[test]
     fn wp474_final_check_must_hold_after_rollback() {
-        let rollback = Rollback { repaired: true, ..Rollback::default() };
+        let mut rollback = Rollback { repaired: true, ..Rollback::default() };
         let mut verdict = publication::Verdict::default();
-        assert!(!rollback.holds(&verdict));
+        assert!(rollback.holds(&verdict, false));
+        assert!(!rollback.holds(&verdict, true));
+        rollback.strict = true;
+        assert!(!rollback.holds(&verdict, false));
         verdict.checked = true;
-        assert!(rollback.holds(&verdict));
+        assert!(rollback.holds(&verdict, false));
         verdict.unverified = 1;
-        assert!(!rollback.holds(&verdict));
+        assert!(!rollback.holds(&verdict, false));
         verdict.unverified = 0;
         verdict.no_pre_image.insert(track().observer);
-        assert!(!rollback.holds(&verdict));
+        assert!(!rollback.holds(&verdict, false));
         verdict.no_pre_image.clear();
         verdict.rejected.insert(track().observer, publication::Rejection::default());
-        assert!(!rollback.holds(&verdict));
+        assert!(!rollback.holds(&verdict, false));
     }
 
     #[test]

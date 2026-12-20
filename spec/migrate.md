@@ -2860,9 +2860,12 @@ With no surviving mover or write, a bounded repair can leave only
 The run may then offer the base itself to the publication gate. The base
 overlay binds the selected main files to their plan content and changes
 no bytes. The refused edit set stays refused and is never applied.
-A successful check of that candidate gives `base_verified`. A rollback
-that leaves a rejected reader, a pre-image gap or an unverified reader
-cannot publish that candidate.
+A successful check of that candidate gives `base_verified`. Both the
+identity candidate and any image after a fixed-point withdrawal require
+a checked verdict without a rejected reader, a pre-image gap or an
+unverified reader. An ordinary publication-gate repair alone does not
+impose that requirement on later non-identity images. For example, a
+nomination-only reader continues to be reported as unverified.
 
 **D-3, residue budget.** After the ordinary pin and directive fallback loop
 settles, `slip migrate run --residue-budget N` may accept the remaining image

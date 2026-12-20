@@ -433,7 +433,7 @@ impl Basis<'_> {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
                 let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
-                if verdict.rejected.is_empty() && !self.rollback.holds(&verdict) {
+                if verdict.rejected.is_empty() && !self.rollback.holds(&verdict, false) {
                     // An unverified choice cannot finish a rollback. Use
                     // the ordinary reduction and its publication gate.
                     break;
