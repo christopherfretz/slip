@@ -2112,3 +2112,6 @@ fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
     assert_site_refused(&t, &s, "finding derived_changed");
     assert_eq!(site_refused(&t, "pack"), 1);
 }
+
+#[path = "transform_map/fragment.rs"]
+mod fragment;

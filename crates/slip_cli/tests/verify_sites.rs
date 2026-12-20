@@ -22,9 +22,15 @@ fn parsed_in<R: Send>(
     source: &str,
     f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
 ) -> R {
-    let files = [("main.cpp", source)];
-    let snippet =
-        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
+    parsed_files(std, &[("main.cpp", source)], f)
+}
+
+fn parsed_files<R: Send>(
+    std: &str,
+    files: &[(&str, &str)],
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
+    let snippet = slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std };
     let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
@@ -51,7 +57,7 @@ fn parsed_in<R: Send>(
         (r, p.errors)
     })
     .expect("the snippet parses");
-    assert_eq!(errors, 0, "{source}");
+    assert_eq!(errors, 0, "{files:?}");
     r
 }
 
@@ -88,13 +94,28 @@ fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
 }
 
 fn decided_in(std: &str, pre: &str, from: &str, post: &str, to: &str) -> Decided {
+    decided_with(std, pre, from, post, to, &[])
+}
+
+fn decided_with(
+    std: &str,
+    pre: &str,
+    from: &str,
+    post: &str,
+    to: &str,
+    includes: &[(&str, &str)],
+) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
     let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
-    let p = parsed_in(std, pre, |input, tokens| {
+    let mut files = includes.to_vec();
+    files.push(("main.cpp", pre));
+    let p = parsed_files(std, &files, |input, tokens| {
         pre_sites(input, tokens, &derived_parts(input), &sites.pre)
     });
-    let q = parsed_in(std, post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    files.pop();
+    files.push(("main.cpp", post));
+    let q = parsed_files(std, &files, |input, tokens| post_sides(input, tokens, &p, &sites));
     decide(&p, Some(&q), 0)
 }
 
@@ -328,3 +349,6 @@ fn wp291_checks_the_pack_guard_on_each_image() {
 
 #[path = "verify_sites/packs.rs"]
 mod packs;
+
+#[path = "verify_sites/pack_routes.rs"]
+mod pack_routes;
