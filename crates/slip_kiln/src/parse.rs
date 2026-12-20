@@ -1801,6 +1801,19 @@ mod tests {
 
     use super::{ParseOptions, merge_inputs, parse_observer_hooked, path_bytes, read_consulted};
 
+    // The outcome tier reads only Ok images. Kiln withholds an
+    // incomplete result even if its error count happens to be zero.
+    #[test]
+    fn wp486_incomplete_without_errors_is_not_an_ok_image() {
+        assert!(super::parse_outcome(0, 0, None, false).is_err());
+    }
+
+    #[test]
+    fn wp486_complete_with_errors_is_not_an_ok_image() {
+        let report = super::parse_outcome(1, 0, None, true).unwrap();
+        assert_ne!(report.status, Status::Ok);
+    }
+
     fn test_dir(name: &str) -> super::case_scratch::Scratch {
         super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-kiln-parse-unit-{name}"))
             .unwrap()

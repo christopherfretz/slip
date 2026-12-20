@@ -6120,3 +6120,6 @@ struct PostOnlyTrait {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "verify_job/default_arguments.rs"]
+mod default_arguments;
