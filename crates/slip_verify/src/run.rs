@@ -47,6 +47,8 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
+#[cfg(test)]
+mod attempts;
 pub mod migration;
 
 /// The report's format name (§7.1).
