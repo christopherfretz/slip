@@ -187,6 +187,7 @@ struct GateRecord {
     issues: Vec<issues::Issue>,
     issue_pins: BTreeMap<Digest, BTreeSet<String>>,
     checked: bool,
+    missing: BTreeMap<Digest, Vec<u8>>,
     verify_round: u64,
     /// Rejected readers, by observer, with their main files.
     rejected: BTreeMap<Digest, Vec<u8>>,
@@ -1397,7 +1398,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         let mut withheld_issue = false;
         if let Some((mut record, repairs, stops)) = pending {
-            if repairs.is_empty() {
+            if !record.missing.is_empty() {
+                withheld_issue = true;
+                "incomplete_verification".clone_into(&mut stop_reason);
+            } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     withheld_issue = true;
                     let ownership =
@@ -1842,6 +1846,14 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         nomination_only: verdict.nomination_only.len() as u64,
         ..GateRecord::default()
     };
+    for observer in &verdict.missing {
+        let main = tracks
+            .iter()
+            .find(|t| t.observer == *observer)
+            .map(|t| t.main_path.clone())
+            .unwrap_or_default();
+        record.missing.insert(*observer, main);
+    }
     for observer in verdict.rejected.keys() {
         if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
             record.rejected.insert(*observer, track.main_path.clone());
@@ -3072,6 +3084,7 @@ fn publication_json(gate: &GateRecord) -> Value {
     };
     json_obj(vec![
         ("checked", Value::Bool(gate.checked)),
+        ("missing", readers(&gate.missing)),
         ("verify_round", json_u64(gate.verify_round)),
         ("rejected", readers(&gate.rejected)),
         ("no_pre_image", readers(&gate.no_pre_image)),
