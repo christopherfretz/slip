@@ -205,9 +205,11 @@ impl Proposals {
     }
 
     /// The pass ranks base independently at every site, after seeing all
-    /// observations. A start at base can also skip earlier candidates.
+    /// observations. Only independent sites may start at base by request.
+    /// A unit needs a write at every member, regardless of base rank.
     pub fn reduce(mut self, base: impl Fn(&Site, &BTreeSet<Reason>) -> Base) -> Ladders {
         let mut sites = BTreeMap::new();
+        let mut unwritable = BTreeMap::new();
         let mut units: BTreeMap<Digest, Vec<Site>> = BTreeMap::new();
         for (site, entry) in self.entries {
             let Entry { mut candidates, subjects, reasons } = entry;
@@ -222,15 +224,21 @@ impl Proposals {
                 units.entry(id).or_default().push(site.clone());
             }
             let mut ladder = Ladder { rungs, subjects, reasons, unit, current: 0 };
-            if start {
+            if unit.is_some() {
+                if let Some(first) = ladder.rungs.iter().position(|(_, r)| r != &Rung::Base) {
+                    ladder.current = first;
+                } else {
+                    unwritable.insert(site.clone(), ladder.reasons.clone());
+                }
+            } else if start {
                 ladder.reset();
             }
             sites.insert(site, ladder);
         }
-        let mut result = Ladders { sites, units, dropped: BTreeMap::new() };
+        let mut result = Ladders { sites, units, unwritable, dropped: BTreeMap::new() };
         // A unit that cannot start together stays together.
         for members in result.units.values() {
-            if members.iter().any(|s| result.sites[s].chosen() == &Rung::Base) {
+            if members.iter().any(|s| result.unwritable.contains_key(s)) {
                 for site in members {
                     if let Some(ladder) = result.sites.get_mut(site) {
                         ladder.reset();
@@ -289,7 +297,10 @@ impl Ladder {
 pub struct Ladders {
     pub sites: BTreeMap<Site, Ladder>,
     pub units: BTreeMap<Digest, Vec<Site>>,
-    /// Lower-ranked crossing site to the incompatible retained site.
+    /// Unit members with no proposed write, with any observer reasons.
+    /// Even a tie alone (empty reasons) identifies a physical stay.
+    pub unwritable: BTreeMap<Site, BTreeSet<Reason>>,
+    /// Losing crossing site to the incompatible retained site.
     pub dropped: BTreeMap<Site, Site>,
 }
 
@@ -331,6 +342,8 @@ impl Ladders {
         // Reserve the ranges with reachable writes, including writes
         // after a mid-ladder base. Adjacent, equal-ended or contained
         // intervals never cross. An insertion is a point.
+        // A reference cannot displace a unit. Within each class rank
+        // wins, then the least site (members are in site order).
         let mut order = Vec::new();
         for (site, ladder) in &self.sites {
             if let Some(id) = ladder.unit {
@@ -346,19 +359,19 @@ impl Ladders {
                         })
                         .max();
                     if let Some(rank) = rank {
-                        order.push((rank, site.clone()));
+                        order.push((false, rank, site.clone()));
                     }
                 }
             } else if matches!(site, Site::Range(_))
                 && let Some((priority, _)) =
                     ladder.rungs[ladder.current..].iter().find(|(_, r)| r != &Rung::Base)
             {
-                order.push((*priority, site.clone()));
+                order.push((true, *priority, site.clone()));
             }
         }
         order.sort_unstable();
         let mut accepted: BTreeMap<Vec<u8>, Endpoints> = BTreeMap::new();
-        for (_, site) in order {
+        for (_, _, site) in order {
             let members = self.sites[&site]
                 .unit
                 .map_or_else(|| std::slice::from_ref(&site), |id| self.units[&id].as_slice());

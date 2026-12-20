@@ -236,7 +236,8 @@ fn wp462_crossing_drops_only_the_lower_ranked_group_and_releases_its_ranges() {
     let mut grouped = offer(&site(1, 4), 2, b"a", 1);
     grouped.unit.push(site(9, 12));
     p.add(grouped);
-    for (lo, hi, priority) in [(9, 12, 2), (10, 14, 1), (2, 5, 3), (10, 13, 3), (14, 16, 4)] {
+    p.tie([&site(10, 14), &site(14, 16)]);
+    for (lo, hi, priority) in [(9, 12, 2), (10, 14, 1), (2, 5, 3), (10, 13, 3), (14, 16, 1)] {
         p.add(offer(&site(lo, hi), priority, b"y", 1));
     }
     let ls = p.reduce(terminal);
@@ -246,5 +247,113 @@ fn wp462_crossing_drops_only_the_lower_ranked_group_and_releases_its_ranges() {
     }
     for at in [site(10, 14), site(10, 13), site(2, 5), site(14, 16)] {
         assert_eq!(ls.sites[&at].number(), 1);
+    }
+}
+
+#[test]
+fn wp462_unit_starts_at_first_write_despite_base_rank_or_start_request() {
+    let (a, b) = (site(1, 2), site(5, 6));
+    for rejected in [true, false] {
+        let mut p = Proposals::default();
+        let mut x = offer(&a, 1, b"x", 1);
+        x.unit.push(b.clone());
+        p.add(x);
+        p.add(offer(&b, 1, b"y", 1));
+        if rejected {
+            p.observe(b.clone(), &[key(1)], Reason::SpellRejected);
+        }
+        let ls = p.reduce(|s, r| Base {
+            rank: if !rejected && s == &b { 0 } else { u32::MAX },
+            start: r.contains(&Reason::SpellRejected),
+        });
+        assert_eq!(ls.sites[&a].number(), 1);
+        assert_eq!(ls.sites[&b].number(), 1);
+        assert!(ls.unwritable.is_empty());
+    }
+}
+
+#[test]
+fn wp462_missing_writes_list_every_physical_cause_and_release_the_unit() {
+    let (a, b, c) = (site(1, 4), site(5, 6), site(7, 8));
+    let mut p = Proposals::default();
+    p.tie([&a, &b]);
+    p.tie([&b, &c]);
+    p.add(offer(&a, 1, b"x", 1));
+    p.observe(b.clone(), &[key(1)], Reason::SpellRejected);
+    p.add(offer(&site(2, 5), 2, b"ref", 2));
+    let ls = p.reduce(terminal);
+    assert_eq!(
+        ls.unwritable,
+        BTreeMap::from([
+            (b.clone(), BTreeSet::from([Reason::SpellRejected])),
+            (c.clone(), BTreeSet::new())
+        ])
+    );
+    for s in [a, b, c] {
+        assert_eq!(ls.sites[&s].number(), 0);
+    }
+    assert_eq!(ls.sites[&site(2, 5)].number(), 1);
+    assert!(ls.dropped.is_empty());
+}
+
+#[test]
+fn wp462_crossing_reference_never_displaces_a_unit() {
+    for independent in [site(2, 6), site(6, 10)] {
+        for rank in [0, 1, 2] {
+            let (a, b) = (site(4, 8), site(20, 22));
+            let mut p = Proposals::default();
+            p.tie([&a, &b]);
+            p.add(offer(&a, 1, b"decl", 1));
+            p.add(offer(&b, 1, b"name", 1));
+            p.add(offer(&independent, rank, b"ref", 1));
+            let mut ls = p.reduce(terminal);
+            assert_eq!(ls.sites[&a].number(), 1);
+            assert_eq!(ls.sites[&b].number(), 1);
+            assert_eq!(ls.sites[&independent].number(), 0);
+            assert_eq!(ls.dropped[&independent], a);
+            assert!(!ls.advance(&independent));
+        }
+    }
+}
+
+#[test]
+fn wp462_crossings_within_each_class_use_weakest_rank_then_least_site() {
+    let (a, b, c, d) = (site(1, 5), site(30, 31), site(3, 8), site(40, 41));
+    for grouped in [false, true] {
+        for rank in [3, 5] {
+            let mut proposals = Proposals::default();
+            proposals.add(offer(&c, 3, b"c", 1));
+            proposals.add(offer(&a, if grouped { 1 } else { rank }, b"a", 1));
+            if grouped {
+                proposals.tie([&a, &b]);
+                proposals.tie([&c, &d]);
+                proposals.add(offer(&b, rank, b"b", 1));
+                proposals.add(offer(&d, 3, b"d", 1));
+            }
+            let ls = proposals.reduce(terminal);
+            let (winner, loser) = if rank == 3 { (&a, &c) } else { (&c, &a) };
+            assert_eq!(ls.dropped[loser], *winner);
+            assert_eq!(ls.sites[winner].number(), 1);
+            assert_eq!(ls.sites[loser].number(), 0);
+            if grouped {
+                assert_eq!(ls.sites[&b].number(), ls.sites[&a].number());
+                assert_eq!(ls.sites[&d].number(), ls.sites[&c].number());
+            }
+        }
+    }
+}
+
+#[test]
+fn wp462_nested_ranges_sharing_an_end_are_both_kept() {
+    for (outer, inner) in [(1u32, 2u32), (2, 1)] {
+        let mut p = Proposals::default();
+        p.add(offer(&site(1, 8), outer, b"outer", 1));
+        p.add(offer(&site(4, 8), inner, b"inner", 1));
+        p.add(offer(&site(1, 3), 3, b"head", 1));
+        let ls = p.reduce(terminal);
+        assert!(ls.dropped.is_empty(), "{:?}", ls.dropped);
+        for s in [site(1, 8), site(4, 8), site(1, 3)] {
+            assert_eq!(ls.sites[&s].number(), 1);
+        }
     }
 }
