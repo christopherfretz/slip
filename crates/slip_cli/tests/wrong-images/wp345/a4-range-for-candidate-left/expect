@@ -1,4 +1,7 @@
-states indeterminate_only mismatch
+states indeterminate_only mismatch verified_by_outcome
 findings 1
 finding derived_indeterminate bindings in deduction of template <class, class> outer::Val::Val(const type-parameter-0-0 &)<lib::It<int>>
-tier 0
+tier 1
+waived substitution/unaccounted deduction 1
+template 1 outer::Val::Val
+not_waived none

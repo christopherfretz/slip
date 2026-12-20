@@ -76,6 +76,7 @@ fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
             names: true,
             rule_use,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
     )
@@ -158,6 +159,7 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        token_homes: Vec::new(),
         ..on.clone()
     };
     if cleared != *off {
@@ -414,6 +416,7 @@ fn uses_and_lists(src: &str, rules: &RuleTable) -> String {
                         names: true,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: true,
                     },
                 );

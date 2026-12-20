@@ -1,4 +1,4 @@
-spec: edits.md §9.4 row 1 (the declarations found at the definition are all subjects: replace with a literal piece; no changed entry, the holder n::t compared mapped once docs/wp/WP-154.md lands), WP-073 part A
+spec: edits.md §9.4 row 1 (the declarations found at the definition are all subjects: replace with a dependent piece; no changed entry, the holder n::t compared with the name mapped, digest.md §8.2), WP-073 part A
 from: n::f
 to: g
 kind: function
