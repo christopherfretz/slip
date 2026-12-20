@@ -1263,198 +1263,267 @@ impl SeededKeyMatrix {
 }
 
 /// Shared read-only fixture for the store-only `KeyPart` tests so splitting the
-/// matrix does not repeat the seed setup on every store-only test (WP-488).
+/// matrix into one test per `KeyPart` does not repeat the seed setup (WP-488).
 fn shared_key_matrix() -> &'static SeededKeyMatrix {
     static SHARED: std::sync::OnceLock<SeededKeyMatrix> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| SeededKeyMatrix::new("key-matrix-shared"))
 }
 
-/// Store-only matrix groups (run against [`shared_key_matrix`]; never mutate
-/// `tree.src`).
-const MATRIX_STORE_GROUPS: &[&[KeyPart]] = &[
-    &[KeyPart::Tool],
-    &[KeyPart::Files, KeyPart::From],
-    &[KeyPart::To, KeyPart::MissingBlob],
-    &[KeyPart::StatusNotOk, KeyPart::ErrorsNonZero],
-    &[KeyPart::NoMadeBy, KeyPart::NoFacts],
-    &[KeyPart::NoDigests],
+/// Shared serialized fixture for the `InputContent` per-observer tests
+/// (each cell restores `tree.src` byte-for-byte before releasing the lock).
+fn shared_input_content_matrix() -> &'static std::sync::Mutex<SeededKeyMatrix> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<SeededKeyMatrix>> =
+        std::sync::OnceLock::new();
+    SHARED.get_or_init(|| std::sync::Mutex::new(SeededKeyMatrix::new("key-matrix-input-content")))
+}
+
+/// Shared serialized fixture for the `NegativeNowExists` per-observer tests
+/// (each cell removes the created negative file and verifies byte-for-byte
+/// restoration of `tree.src` before releasing the lock).
+fn shared_negative_now_exists_matrix() -> &'static std::sync::Mutex<SeededKeyMatrix> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<SeededKeyMatrix>> =
+        std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
+        std::sync::Mutex::new(SeededKeyMatrix::new("key-matrix-negative-now-exists"))
+    })
+}
+
+/// Store-only matrix parts (each has its own test sharing [`shared_key_matrix`];
+/// none mutates `tree.src`).
+const MATRIX_STORE_PARTS: &[KeyPart] = &[
+    KeyPart::Tool,
+    KeyPart::Files,
+    KeyPart::From,
+    KeyPart::To,
+    KeyPart::MissingBlob,
+    KeyPart::StatusNotOk,
+    KeyPart::ErrorsNonZero,
+    KeyPart::NoMadeBy,
+    KeyPart::NoFacts,
+    KeyPart::NoDigests,
 ];
 
-/// Source-tree-mutating matrix groups (each runs on its own [`SeededKeyMatrix`]
-/// so concurrent tests never observe transient edits to `tree.src`).
-const MATRIX_TREE_GROUPS: &[&[KeyPart]] =
-    &[&[KeyPart::InputContent], &[KeyPart::NegativeNowExists]];
+/// Source-tree-mutating matrix `(KeyPart, observer_pos)` cells (each cell has
+/// its own test so no single test exceeds 4 minutes on the hosted runner).
+const MATRIX_TREE_CELLS: &[(KeyPart, usize)] = &[
+    (KeyPart::InputContent, 0),
+    (KeyPart::InputContent, 1),
+    (KeyPart::InputContent, 2),
+    (KeyPart::NegativeNowExists, 0),
+    (KeyPart::NegativeNowExists, 1),
+    (KeyPart::NegativeNowExists, 2),
+];
 
-/// Runs every `(part, observer)` cell for `parts` against `m`
-/// (design 254r2 §1.3, §6 R1, class D).
+/// Runs one `(part, pos)` cell against `m` (design 254r2 §1.3, §6 R1, class D).
 #[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
-fn run_key_matrix_cases(m: &SeededKeyMatrix, parts: &[KeyPart]) {
+fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
     let t = &m.tree;
     let plan = m.plan;
-    for &part in parts {
-        for (pos, (o, main)) in m.observers.iter().enumerate() {
-            let case = format!("{part:?} at observer {pos}");
-            let store = t.store(&format!("case-{}-{pos}", part.name()));
-            let _ = fs::remove_dir_all(&store);
-            copy_dir(&m.seeded, &store);
-            let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
-                .file_stem()
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            let mut created: Option<PathBuf> = None;
-            match part {
-                KeyPart::Tool => edit_shard(&store, &plan, o, |s, _| restamp_other_tool(s)),
-                KeyPart::Files => edit_shard(&store, &plan, o, |s, _| {
-                    s.made_by.as_mut().unwrap().files =
-                        slip_model::hash::content_digest(b"other lists");
-                }),
-                KeyPart::From => edit_shard(&store, &plan, o, |s, _| {
-                    s.facts.as_mut().unwrap().rule.from = vec![b"older".to_vec()];
-                }),
-                KeyPart::To => edit_shard(&store, &plan, o, |s, _| {
-                    s.facts.as_mut().unwrap().rule.to = vec![b"newer".to_vec()];
-                }),
-                KeyPart::InputContent => {
-                    let extra = format!("int x{stem}(); ");
-                    fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, &extra))
-                        .unwrap();
-                }
-                KeyPart::NegativeNowExists => {
-                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
-                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
-                    let shard = Shard::from_bytes(&bytes).unwrap();
-                    let want = t.src.join(format!("neg_{stem}.h"));
-                    let negs = shard.negatives.expect("negatives");
-                    assert!(
-                        negs.iter().any(|n| n.as_slice() == want.as_os_str().as_encoded_bytes()),
-                        "{case}: {} is a negative input: {negs:?}",
-                        want.display()
-                    );
-                    fs::write(&want, format!("namespace legacy {{ int n{stem}(); }}\n")).unwrap();
-                    created = Some(want);
-                }
-                KeyPart::MissingBlob => {
-                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
-                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
-                    let shard = Shard::from_bytes(&bytes).unwrap();
-                    let blob = shard.facts.unwrap().blobs[0];
-                    fs::remove_file(store_h.blob_path(&blob)).unwrap();
-                }
-                KeyPart::StatusNotOk => edit_shard(&store, &plan, o, |s, _| {
-                    s.outcome = slip_model::Outcome {
-                        status: slip_model::Status::Diagnosed,
-                        errors: 1,
-                        warnings: 0,
-                        message: "poisoned".to_owned(),
-                    };
-                    s.digests = None;
-                    s.names = None;
-                }),
-                KeyPart::ErrorsNonZero => edit_shard(&store, &plan, o, |s, _| {
-                    // WP-273 FR1 SF-1: keep `Status::Ok`, `digests`, `names`,
-                    // `facts`, and `made_by` intact so `survey_key::valid`'s
-                    // outcome check is unmasked by `NoDigests` (`digests::violation`
-                    // forbids `digests` when `status != Status::Ok`).
-                    s.outcome.errors = 1;
-                }),
-                KeyPart::NoMadeBy => edit_shard(&store, &plan, o, |s, _| s.made_by = None),
-                KeyPart::NoFacts => edit_shard(&store, &plan, o, |s, _| {
-                    s.facts = None;
-                    s.made_by = None;
-                }),
-                KeyPart::NoDigests => edit_shard(&store, &plan, o, |s, _| {
-                    s.digests = None;
-                    s.names = None;
-                }),
-            }
-            // Store-only mutations leave the source tree unchanged, so their
-            // expected report is the initial `cold` report (WP-273). Every
-            // `KeyPart` chooses explicitly (no `_` arm).
-            let want = match part {
-                KeyPart::Tool
-                | KeyPart::Files
-                | KeyPart::From
-                | KeyPart::To
-                | KeyPart::MissingBlob
-                | KeyPart::StatusNotOk
-                | KeyPart::ErrorsNonZero
-                | KeyPart::NoMadeBy
-                | KeyPart::NoFacts
-                | KeyPart::NoDigests => {
-                    if matches!(part, KeyPart::Tool) && pos == 0 {
-                        assert_eq!(
-                            t.cold(),
-                            m.cold,
-                            "cold is deterministic over an unchanged tree"
-                        );
-                    }
-                    m.cold.clone()
-                }
-                KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
-            };
-            let got = t.report(&store, &[]);
-            assert_eq!(got, want, "{case}: the run must equal a cold store's");
-            if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
-                assert_ne!(want, m.cold, "{case}: the change reaches the report");
-            }
-            // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
-            if let Some(p) = created {
-                fs::remove_file(p).unwrap();
-            }
-            if matches!(part, KeyPart::InputContent) {
-                fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, "")).unwrap();
-            }
-            assert_eq!(
-                snapshot_dir(&t.src),
-                m.initial_src,
-                "{case}: source tree must be restored byte-for-byte"
-            );
-            fs::remove_dir_all(&store).unwrap();
+    let (o, main) = &m.observers[pos];
+    let case = format!("{part:?} at observer {pos}");
+    let store = t.store(&format!("case-{}-{pos}", part.name()));
+    let _ = fs::remove_dir_all(&store);
+    copy_dir(&m.seeded, &store);
+    let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut created: Option<PathBuf> = None;
+    match part {
+        KeyPart::Tool => edit_shard(&store, &plan, o, |s, _| restamp_other_tool(s)),
+        KeyPart::Files => edit_shard(&store, &plan, o, |s, _| {
+            s.made_by.as_mut().unwrap().files = slip_model::hash::content_digest(b"other lists");
+        }),
+        KeyPart::From => edit_shard(&store, &plan, o, |s, _| {
+            s.facts.as_mut().unwrap().rule.from = vec![b"older".to_vec()];
+        }),
+        KeyPart::To => edit_shard(&store, &plan, o, |s, _| {
+            s.facts.as_mut().unwrap().rule.to = vec![b"newer".to_vec()];
+        }),
+        KeyPart::InputContent => {
+            let extra = format!("int x{stem}(); ");
+            fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, &extra)).unwrap();
         }
+        KeyPart::NegativeNowExists => {
+            let store_h = Store::open(&store, Access::Exclusive).unwrap();
+            let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+            let shard = Shard::from_bytes(&bytes).unwrap();
+            let want = t.src.join(format!("neg_{stem}.h"));
+            let negs = shard.negatives.expect("negatives");
+            assert!(
+                negs.iter().any(|n| n.as_slice() == want.as_os_str().as_encoded_bytes()),
+                "{case}: {} is a negative input: {negs:?}",
+                want.display()
+            );
+            fs::write(&want, format!("namespace legacy {{ int n{stem}(); }}\n")).unwrap();
+            created = Some(want);
+        }
+        KeyPart::MissingBlob => {
+            let store_h = Store::open(&store, Access::Exclusive).unwrap();
+            let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+            let shard = Shard::from_bytes(&bytes).unwrap();
+            let blob = shard.facts.unwrap().blobs[0];
+            fs::remove_file(store_h.blob_path(&blob)).unwrap();
+        }
+        KeyPart::StatusNotOk => edit_shard(&store, &plan, o, |s, _| {
+            s.outcome = slip_model::Outcome {
+                status: slip_model::Status::Diagnosed,
+                errors: 1,
+                warnings: 0,
+                message: "poisoned".to_owned(),
+            };
+            s.digests = None;
+            s.names = None;
+        }),
+        KeyPart::ErrorsNonZero => edit_shard(&store, &plan, o, |s, _| {
+            // WP-273 FR1 SF-1: keep `Status::Ok`, `digests`, `names`,
+            // `facts`, and `made_by` intact so `survey_key::valid`'s
+            // outcome check is unmasked by `NoDigests` (`digests::violation`
+            // forbids `digests` when `status != Status::Ok`).
+            s.outcome.errors = 1;
+        }),
+        KeyPart::NoMadeBy => edit_shard(&store, &plan, o, |s, _| s.made_by = None),
+        KeyPart::NoFacts => edit_shard(&store, &plan, o, |s, _| {
+            s.facts = None;
+            s.made_by = None;
+        }),
+        KeyPart::NoDigests => edit_shard(&store, &plan, o, |s, _| {
+            s.digests = None;
+            s.names = None;
+        }),
+    }
+    // Store-only mutations leave the source tree unchanged, so their
+    // expected report is the initial `cold` report (WP-273). Every
+    // `KeyPart` chooses explicitly (no `_` arm).
+    let want = match part {
+        KeyPart::Tool
+        | KeyPart::Files
+        | KeyPart::From
+        | KeyPart::To
+        | KeyPart::MissingBlob
+        | KeyPart::StatusNotOk
+        | KeyPart::ErrorsNonZero
+        | KeyPart::NoMadeBy
+        | KeyPart::NoFacts
+        | KeyPart::NoDigests => {
+            if matches!(part, KeyPart::Tool) && pos == 0 {
+                assert_eq!(t.cold(), m.cold, "cold is deterministic over an unchanged tree");
+            }
+            m.cold.clone()
+        }
+        KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
+    };
+    let got = t.report(&store, &[]);
+    assert_eq!(got, want, "{case}: the run must equal a cold store's");
+    if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
+        assert_ne!(want, m.cold, "{case}: the change reaches the report");
+    }
+    // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
+    if let Some(p) = created {
+        fs::remove_file(p).unwrap();
+    }
+    if matches!(part, KeyPart::InputContent) {
+        fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, "")).unwrap();
+    }
+    assert_eq!(
+        snapshot_dir(&t.src),
+        m.initial_src,
+        "{case}: source tree must be restored byte-for-byte"
+    );
+    fs::remove_dir_all(&store).unwrap();
+}
+
+fn run_key_matrix_part(m: &SeededKeyMatrix, part: KeyPart) {
+    for pos in 0..m.observers.len() {
+        run_key_matrix_cell(m, part, pos);
     }
 }
 
 #[test]
 fn survey_store_key_matrix_tool() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[0]);
+    run_key_matrix_part(shared_key_matrix(), KeyPart::Tool);
 }
 
 #[test]
-fn survey_store_key_matrix_files_and_from() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[1]);
+fn survey_store_key_matrix_files() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::Files);
 }
 
 #[test]
-fn survey_store_key_matrix_to_and_missing_blob() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[2]);
+fn survey_store_key_matrix_from() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::From);
 }
 
 #[test]
-fn survey_store_key_matrix_status_and_errors() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[3]);
+fn survey_store_key_matrix_to() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::To);
 }
 
 #[test]
-fn survey_store_key_matrix_no_made_by_and_no_facts() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[4]);
+fn survey_store_key_matrix_missing_blob() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::MissingBlob);
+}
+
+#[test]
+fn survey_store_key_matrix_status_not_ok() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::StatusNotOk);
+}
+
+#[test]
+fn survey_store_key_matrix_errors_non_zero() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::ErrorsNonZero);
+}
+
+#[test]
+fn survey_store_key_matrix_no_made_by() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::NoMadeBy);
+}
+
+#[test]
+fn survey_store_key_matrix_no_facts() {
+    run_key_matrix_part(shared_key_matrix(), KeyPart::NoFacts);
 }
 
 #[test]
 fn survey_store_key_matrix_no_digests() {
-    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[5]);
+    run_key_matrix_part(shared_key_matrix(), KeyPart::NoDigests);
 }
 
 #[test]
-fn survey_store_key_matrix_input_content() {
-    let m = SeededKeyMatrix::new("key-matrix-input-content");
-    run_key_matrix_cases(&m, MATRIX_TREE_GROUPS[0]);
+fn survey_store_key_matrix_input_content_obs_0() {
+    let guard = shared_input_content_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::InputContent, 0);
 }
 
 #[test]
-fn survey_store_key_matrix_negative_now_exists() {
-    let m = SeededKeyMatrix::new("key-matrix-negative-now-exists");
-    run_key_matrix_cases(&m, MATRIX_TREE_GROUPS[1]);
+fn survey_store_key_matrix_input_content_obs_1() {
+    let guard = shared_input_content_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::InputContent, 1);
+}
+
+#[test]
+fn survey_store_key_matrix_input_content_obs_2() {
+    let guard = shared_input_content_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::InputContent, 2);
+}
+
+#[test]
+fn survey_store_key_matrix_negative_now_exists_obs_0() {
+    let guard = shared_negative_now_exists_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 0);
+}
+
+#[test]
+fn survey_store_key_matrix_negative_now_exists_obs_1() {
+    let guard = shared_negative_now_exists_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 1);
+}
+
+#[test]
+fn survey_store_key_matrix_negative_now_exists_obs_2() {
+    let guard = shared_negative_now_exists_matrix().lock().unwrap();
+    run_key_matrix_cell(&guard, KeyPart::NegativeNowExists, 2);
 }
 
 /// WP-488: the union of the split `survey_store_key_matrix_*` tests covers
@@ -1462,33 +1531,41 @@ fn survey_store_key_matrix_negative_now_exists() {
 /// tree-mutating groups cleanly separated.
 #[test]
 fn survey_store_key_matrix_covers_all_key_parts() {
-    let mut seen = std::collections::BTreeSet::new();
-    for group in MATRIX_STORE_GROUPS {
-        for &part in *group {
-            assert!(
-                !part.mutates_source_tree(),
-                "{part:?} mutates the source tree and must not share the read-only fixture"
-            );
-            assert!(seen.insert(part), "{part:?} appears in more than one matrix test");
-        }
-    }
-    for group in MATRIX_TREE_GROUPS {
-        for &part in *group {
-            assert!(
-                part.mutates_source_tree(),
-                "{part:?} does not mutate the source tree and belongs in MATRIX_STORE_GROUPS"
-            );
-            assert!(seen.insert(part), "{part:?} appears in more than one matrix test");
-        }
-    }
-    let expected: std::collections::BTreeSet<KeyPart> = KeyPart::ALL.into_iter().collect();
-    assert_eq!(seen, expected, "split matrix tests must cover every KeyPart exactly once");
-    let mut cases: Vec<String> = Vec::new();
-    for part in &seen {
+    let mut seen_cells = std::collections::BTreeSet::new();
+    for &part in MATRIX_STORE_PARTS {
+        assert!(
+            !part.mutates_source_tree(),
+            "{part:?} mutates the source tree and must not share the read-only fixture"
+        );
         for pos in 0..3 {
-            cases.push(format!("{}:{pos}", part.name()));
+            assert!(
+                seen_cells.insert((part, pos)),
+                "{part:?} at observer {pos} appears in more than one matrix test"
+            );
         }
     }
+    for &(part, pos) in MATRIX_TREE_CELLS {
+        assert!(
+            part.mutates_source_tree(),
+            "{part:?} does not mutate the source tree and belongs in MATRIX_STORE_PARTS"
+        );
+        assert!(
+            seen_cells.insert((part, pos)),
+            "{part:?} at observer {pos} appears in more than one matrix test"
+        );
+    }
+    let mut expected_cells = std::collections::BTreeSet::new();
+    for part in KeyPart::ALL {
+        for pos in 0..3 {
+            expected_cells.insert((part, pos));
+        }
+    }
+    assert_eq!(
+        seen_cells, expected_cells,
+        "split matrix tests must cover every (KeyPart, observer_pos) cell exactly once"
+    );
+    let mut cases: Vec<String> =
+        seen_cells.iter().map(|(part, pos)| format!("{}:{pos}", part.name())).collect();
     cases.sort();
     let digest = slip_model::hash::content_digest(cases.join("\n").as_bytes());
     eprintln!("survey_store_key_matrix cases={} digest={digest}", cases.len());
