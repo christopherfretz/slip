@@ -614,15 +614,18 @@ mod tests {
         assert_eq!(d.consequences.len(), 1, "{d:?}");
     }
 
-    /// Mutant "drop condition 3": a node the tree has no form for
-    /// (a user-defined literal) outside the site makes the
-    /// specialisation's tree indeterminate. Refused, never labelled.
+    /// Mutant "drop condition 3", its indeterminate half: a lambda in a
+    /// generic lambda's requires-clause beside the site makes the
+    /// specialisation's units `undeclared_local` (SF-E1), so its side is
+    /// indeterminate. In a run such a finding is `derived_indeterminate`
+    /// and never a candidate; here the side is given to [`decide`]
+    /// directly. Refused, never labelled.
     #[test]
     fn rule_s_refuses_an_indeterminate_specialisation() {
         let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
-                   int operator\"\"_k(unsigned long long v);\n\
                    template <class T> int each(T x) {\n  \
-                   return [](int a, int b) { return foo(a, b); }(1, 2) + 1_k + int(x);\n}\n\
+                   return []<class U>(U a) requires ([] { return sizeof(U) > 0; }()) \
+                   { return a; }(1) + [](int a, int b) { return foo(a, b); }(1, 2) + int(x);\n}\n\
                    int ua() { return each(2); }\n";
         let post = pre.replace("foo(a, b)", "bar(b, a)");
         let d = decided(pre, "foo(a, b)", &post, "bar(b, a)");
@@ -631,10 +634,30 @@ mod tests {
         assert!(d.consequences.is_empty(), "{d:?}");
     }
 
-    /// Mutant "accept DerivedDiffers": the site is an unevaluated operand
-    /// (`decltype`), which the walk digests as a derived unit under the
-    /// specialisation's definition. The tree's hole does not reach that
-    /// unit, so it differs: refused, `derived_differs`, never labelled.
+    /// Mutants "drop condition 3" and "accept DerivedDiffers": an
+    /// undeclared edit adds `make(int)` (in place of `mak2(int)`, so every
+    /// offset stays), and `decltype(make(1))` outside the site now names
+    /// it. The type is `int` either way, so both trees are equal; only the
+    /// operand unit under the specialisation's definition differs.
+    /// Refused, `derived_differs`, never labelled.
+    #[test]
+    fn rule_s_refuses_a_derived_unit_that_differs_outside_the_tree() {
+        let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
+                   int make(long);\nint mak2(int);\n\
+                   template <class T> int each(T x) {\n  \
+                   decltype(make(1)) y = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+                   return y + int(x);\n}\n\
+                   int ua() { return each(2); }\n";
+        let post = pre.replace("foo(a, b)", "bar(b, a)").replace("mak2(int)", "make(int)");
+        let d = decided(pre, "foo(a, b)", &post, "bar(b, a)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("derived_differs"), Some(&1), "{d:?}");
+        assert!(d.consequences.is_empty(), "{d:?}");
+    }
+
+    /// Variant: the site is an unevaluated operand (`decltype`). The
+    /// definition tree has no node of the site's extent: refused,
+    /// `unaligned`.
     #[test]
     fn rule_s_refuses_a_site_in_an_unevaluated_operand() {
         let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
@@ -644,7 +667,7 @@ mod tests {
         let post = pre.replace("foo(1, 2)", "bar(2, 1)");
         let d = decided(pre, "foo(1, 2)", &post, "bar(2, 1)");
         assert!(d.accepted.is_empty(), "{d:?}");
-        assert_eq!(d.refused.get("derived_differs"), Some(&1), "{d:?}");
+        assert_eq!(d.refused.get("unaligned"), Some(&1), "{d:?}");
         assert!(d.consequences.is_empty(), "{d:?}");
     }
 

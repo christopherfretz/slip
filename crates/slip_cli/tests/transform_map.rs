@@ -1444,16 +1444,19 @@ fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
     assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
 }
 
-/// WP-291, wrong twin w1: the declared swap plus an undeclared edit in the
-/// same lambda body that makes `h(1)` call another overload. Refused: the
-/// difference is outside the hole.
+/// WP-291, wrong twin w1 (mutants "widen the hole by one node" and "read
+/// the place from the body"): the declared swap plus an undeclared edit in
+/// the same lambda body that makes `h(1)` call the other overload
+/// (`h(1L)`, both `int`). Refused: the difference is outside the hole. One
+/// node up from the site, and the span of every edit in the body, are both
+/// `foo(a, b) + h(1)`, which would hide it.
 #[test]
 fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
-    let lib = "int h(int);\nlong h(long);\n\
+    let lib = "int h(int);\nint h(long);\n\
                template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
                return f(g(r[0]), g(r[5]));\n}\n\
                template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return foo(a, b) + int(h(1)); }, g);\n}\n";
+               return reduce(r, [](int a, int b) { return foo(a, b) + h(1); }, g);\n}\n";
     let t = site_tree("wp291-w1", "c++17", lib, PARALLEL_USE);
     let x = site_transform(
         &t,
@@ -1461,8 +1464,7 @@ fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
         "  for (slip::info e : slip::lookup(\"lib::h\"))\n    \
          if (slip::is_function(e))\n      \
          for (slip::info call : slip::calls_to(e))\n        \
-         slip::replace(slip::extent_of(slip::arguments_as_written(call)[0]), \
-         slip::text(\"1L\"));",
+         slip::replace(slip::extent_of(call), slip::text(\"h(1L)\"));",
     );
     let s = site_run(&t, &x);
     assert_site_refused(&t, &s, "finding derived_changed lib::each<");
@@ -1562,7 +1564,7 @@ fn wp291_w6_a_site_under_a_dependent_call_is_refused() {
 /// WP-291, wrong twin w7: a partial specialisation of the pattern that
 /// does not hold the site, changed by an undeclared edit. Its
 /// specialisation is instantiated from the partial specialisation, which
-/// holds no declared site: refused.
+/// holds no declared site: its finding stays, and the observer is refused.
 #[test]
 fn wp291_w7_a_partial_specialisation_without_the_site_is_refused() {
     let lib = "int lt(int a, int b);\n\
@@ -1580,7 +1582,42 @@ fn wp291_w7_a_partial_specialisation_without_the_site_is_refused() {
          slip::text(\"5\"));",
     );
     let s = site_run(&t, &x);
-    assert_site_refused(&t, &s, "finding derived_changed lib::box<int *>::get()::<definition>");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    let f = "finding derived_changed lib::box<int *>::get()::<definition>";
+    assert!(s.check.has_line(f), "{}", s.check.stdout);
+    // `box<int>::get` holds the site and is accepted; the partial
+    // specialisation's holds none, so it stays a finding and the observer
+    // is not accepted.
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0]);
+}
+
+/// WP-291, wrong twin w9 (conditions 3; mutant "accept DerivedDiffers"):
+/// beside the declared site, an undeclared edit renames `mak2(int)` to
+/// `make(int)`, so `decltype(make(1))` outside the site now names the new
+/// overload. The type is `int` either way and both trees are equal; only
+/// the operand unit under `each<int>`'s definition differs. Refused,
+/// `derived_differs`, and not labelled.
+#[test]
+fn wp291_w9_a_derived_unit_that_differs_outside_the_tree_is_refused() {
+    let lib = "int make(long);\nint mak2(int);\n\
+               template <class T> int each(T x) {\n  \
+               decltype(make(1)) y = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return y + int(x);\n}\n";
+    let t = site_tree("wp291-w9", "c++17", lib, "int ua() { return lib::each(2); }\n");
+    let x = site_transform(
+        &t,
+        "w9",
+        "  for (slip::info e : slip::lookup(\"lib::mak2\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info d : slip::declarations_of(e))\n        \
+         slip::replace(slip::name_range_of(d), slip::text(\"make\"));",
+    );
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
+    assert_eq!(site_refused(&t, "derived_differs"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
 
 /// WP-291, wrong twin w8: the edit set's declared place shifted by one
@@ -1592,8 +1629,10 @@ fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
     let mut set = s.set.clone();
-    assert_eq!(set.changed.len(), 1, "{set:?}");
-    set.changed[0].place.lo += "foo".len() as u64;
+    assert!(!set.changed.is_empty(), "{set:?}");
+    for c in &mut set.changed {
+        c.place.lo += "foo".len() as u64;
+    }
     let bytes = set.to_bytes();
     let id = slip_model::formats::content_id(&bytes).unwrap();
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
