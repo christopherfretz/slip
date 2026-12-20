@@ -103,6 +103,8 @@ mod wp285;
 mod wp289;
 #[path = "verify_wrong_images/wp291.rs"]
 mod wp291;
+#[path = "verify_wrong_images/zz_review_289.rs"]
+mod zz_review_289;
 
 use std::fmt::Write as _;
 use std::io::Read;
@@ -930,6 +932,7 @@ fn every_fixture_has_a_test() {
         .chain(wp285::FIXTURES)
         .chain(wp289::FIXTURES)
         .chain(wp291::FIXTURES)
+        .chain(zz_review_289::FIXTURES)
         .map(|s| (*s).to_owned())
         .collect();
     listed.sort();
