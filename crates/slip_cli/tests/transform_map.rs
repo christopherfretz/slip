@@ -1634,7 +1634,8 @@ fn wp291_w9_a_derived_unit_that_differs_outside_the_tree_is_refused() {
 
 /// WP-291, wrong twin w8: the edit set's declared place shifted by one
 /// token (past the callee's name), rewritten by hand under its new content
-/// id. No expression has that exact extent: refused.
+/// id. No node of the definition tree has that exact extent: refused,
+/// `unaligned`.
 #[test]
 fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     let t = site_tree("wp291-w8", "c++17", PARALLEL, PARALLEL_USE);
@@ -1660,10 +1661,10 @@ fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     );
     assert!(check.has_line("state not_verified"), "{check:?}");
     assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    // Two verify shards now: the first check's (accepted) and this one's.
-    let mut accepted = verify_counters(&t, "verify.sites.accepted");
-    accepted.sort_unstable();
-    assert_eq!(accepted, [0, 1]);
+    // The observer's verify shard is this check's now: `(a, b)` is no
+    // node of the definition tree.
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "unaligned"), 1);
 }
 
 /// `08` §9.2 `alignment-dependent-place-unaligned` (review 4's
@@ -1842,7 +1843,9 @@ fn wp291_variant_macro_argument_site() {
                return [](int a, int b) { return LIB_ID(foo(a, b)); }(1, 2) + int(x);\n}\n";
     let t = site_tree("wp291-macro", "c++17", lib, "int ua() { return lib::each(2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(s.check.has_line("state "), "{s:?}");
+    // The argument is spelled in the file, so its written extent is the
+    // site; the macro's parentheses are outside the hole and compared.
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:7:43", 1)], "lib::each");
 }
 
 /// D2 on a non-type template parameter pack (a Kiln extent gap at the
