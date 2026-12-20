@@ -109,3 +109,75 @@ int main(){return bad()+other::use()-legacy::unrelated();}
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
     assert!(!patch.contains("primary.h") && !patch.contains("value("), "{patch}");
 }
+
+/// The macro opening holds a static assertion. Its namespace survives
+/// even though every named member of inner moves. A one-sided directive
+/// loses that opening and rejects m.cpp. Withdrawing m.cpp then resets
+/// the declaration of both in lib.h along with the definition. Only that
+/// *new* image breaks lookup in the two readers that passed the first
+/// comparison. Repair the directive before withdrawing any of the three.
+#[test]
+fn wp500_split_nomination_keeps_three_readers_on_the_same_image() {
+    let root = test_root("wp500-cascade");
+    let src = r#"namespace legacy { int fixed(){return 5;} }
+#include "lib.h"
+#include "inner.h"
+using namespace legacy;
+using namespace legacy::inner;
+namespace legacy { int both() { return 0; } }
+int bad() { return moving()+fixed(); }
+"#;
+    let summary = run_with_options(
+        &root,
+        "10",
+        src,
+        "stay legacy::fixed\n",
+        &[
+            ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
+            (
+                "inner.h",
+                "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
+                 namespace legacy { namespace inner { inline int moving(){return 4;} } }\n",
+            ),
+            ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
+            ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
+            (
+                "c.cpp",
+                "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
+                 namespace legacy {int spare(){return 42;}}\n",
+            ),
+        ],
+        &["--site-ladders"],
+    );
+    let [round] = rows(&summary, "rounds") else { panic!("expected one sweep") };
+    let ladder = round.get("site_ladders").unwrap();
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    assert!(rows(withdrawal, "events").is_empty(), "{withdrawal:?}");
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    assert_eq!(rows(&summary, "units").len(), 3);
+    for reader in rows(&summary, "units") {
+        assert_eq!(reader.get("frozen"), Some(&Value::Bool(false)), "{reader:?}");
+        assert!(!rows(reader, "refusal_reasons").contains(&Value::Str("verify_rejected".into())));
+    }
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "missing").is_empty() && rows(gate, "rejected").is_empty());
+    let last = rows(ladder, "blame").last().unwrap();
+    assert_eq!(last.get("overlay"), summary.get("overlay"));
+    assert_eq!(last.get("verify_round"), gate.get("verify_round"));
+    assert!(rows(last, "refutations").is_empty());
+    wp495_census::check(&summary, 6, 1, 85.7, &[("S3:policy", 1)]);
+
+    let vfs = root.join("vfs.json");
+    assert_image_contains(&vfs, "m.cpp", "using namespace legacy::inner;");
+    assert_image_contains(&vfs, "m.cpp", "acme::inner;");
+    assert_image_contains(&vfs, "lib.h", "namespace acme { int both();");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "wp500-cascade",
+        &root.join("src"),
+        &vfs,
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
