@@ -8,7 +8,7 @@ use common::{edit, id_of, key_id, lit, set};
 use slip_apply::build;
 use slip_apply::flatten::{assert_i4, build_flat, flatten, post_file_refs};
 use slip_model::edits::{Place, Reason, Side};
-use slip_model::editset::{Cause, EditSet, FlatSet, InsertRefusal, Refusal};
+use slip_model::editset::{Cause, EditSet, FlatSet, InsertRefusal, Refusal, SetInsertions};
 use slip_model::overlay::ResidueSite;
 
 fn f0(like: &EditSet) -> EditSet {
@@ -17,7 +17,7 @@ fn f0(like: &EditSet) -> EditSet {
     s.files.clear();
     s.edits.clear();
     s.refusals.clear();
-    s.insertions = Default::default();
+    s.insertions = SetInsertions::default();
     s.residue.clear();
     s.basis = slip_model::editset::basis_id(&[]);
     s.flat = Some(FlatSet::default());
@@ -341,4 +341,72 @@ fn m4_residue_remaps_files_and_orders_distinct_sites_across_passes() {
     let want: Vec<_> =
         (1..=2).map(|file| contested_insert(file, 0, Place { file, lo: 2, hi: 4 })).collect();
     assert_eq!(flat.insertions.refusals, want);
+}
+
+/// The second replacement ends both /b ranges. After projection the
+/// first two rows differ only by path, the last two only by start.
+#[test]
+fn m4_residue_uses_the_last_intersection_in_its_own_file() {
+    let (first, _, mut files) = set(
+        &[("/b", b"held")],
+        vec![edit(0, 1, 2, vec![lit(b"extended")]), edit(0, 3, 4, vec![lit(b"pair")])],
+    );
+    files.0.insert(b"/a".to_vec(), b"abcd".to_vec());
+    let base = flatten(&f0(&first), &first, 1, &files).unwrap();
+    let (mut next, _, _) = set(
+        &[("/a", b"abcd"), ("/b", b"hextendedlpair")],
+        vec![edit(0, 0, 1, vec![lit(b"a")]), edit(1, 0, 1, vec![lit(b"h")])],
+    );
+    next.edits.clear();
+    next.round = 2;
+    let (template, _) = residue_set(false);
+    for (file, lo, hi) in [(0, 2, 4), (1, 9, 12), (1, 10, 13)] {
+        next.refusals.push(Refusal { file: Some(file), lo, hi, ..template.refusals[0].clone() });
+        next.residue.push(ResidueSite {
+            path: next.files[file as usize].path.clone(),
+            lo,
+            hi,
+            ..template.residue[0].clone()
+        });
+    }
+    let flat = checked(&base, &next, &files);
+    let sites: Vec<_> = flat.residue.iter().map(|s| (s.path.as_slice(), s.lo, s.hi)).collect();
+    assert_eq!(sites, [(b"/a".as_slice(), 2, 4), (b"/b", 2, 4), (b"/b", 3, 4)]);
+    let refusals: Vec<_> = flat.refusals.iter().map(|r| (r.file, r.lo, r.hi)).collect();
+    assert_eq!(refusals, [(Some(0), 2, 4), (Some(1), 2, 4), (Some(1), 3, 4)]);
+}
+
+/// Site identity and refusal identity are different. Projected ranges
+/// can share a location with a different cause, or points with a
+/// different insertion rank, without losing either supporting record.
+#[test]
+fn m4_one_residue_site_keeps_distinct_refusal_keys() {
+    let (base, mut next, files) = expanded();
+    next.refusals[0].lo = 2;
+    next.refusals[0].hi = 3;
+    next.refusals.push(Refusal {
+        cause: Cause::Divergent,
+        reason: Reason::None,
+        lo: 4,
+        hi: 5,
+        ..next.refusals[0].clone()
+    });
+    let peer = Place { file: 0, lo: 9, hi: 11 };
+    let mut second = contested_insert(0, 7, peer);
+    second.rank = 1;
+    next.insertions.refusals = vec![contested_insert(0, 6, peer), second];
+    let template = next.residue.pop().unwrap();
+    for (lo, hi, reason) in
+        [(2, 3, "macro_body"), (4, 5, "divergent"), (6, 6, "contested"), (7, 7, "contested")]
+    {
+        next.residue.push(ResidueSite { lo, hi, reasons: vec![reason.into()], ..template.clone() });
+    }
+    let flat = checked(&base, &next, &files);
+    assert_eq!(flat.residue.len(), 2);
+    assert_eq!(flat.residue[0].reasons, ["contested"]);
+    assert_eq!(flat.residue[1].reasons, ["divergent", "macro_body"]);
+    let ranges: Vec<_> = flat.refusals.iter().map(|r| (r.lo, r.hi, r.cause)).collect();
+    assert_eq!(ranges, [(1, 2, Cause::SiteRefused), (1, 2, Cause::Divergent)]);
+    let points: Vec<_> = flat.insertions.refusals.iter().map(|r| (r.at, r.rank)).collect();
+    assert_eq!(points, [(1, 0), (1, 1)]);
 }
