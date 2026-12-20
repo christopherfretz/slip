@@ -81,3 +81,31 @@ fn zz_wp294_decltype_in_body_record() {
     let r = end_to_end("zz-decltype", &files, &["main.cpp"], &["n", "S", "f"], "k", &right);
     eprintln!("zz-decltype: {r:?}");
 }
+
+/// The edited dependent name (row 1, unqualified) only in a default
+/// argument no call uses. Recorded: edited, verified or refused.
+#[test]
+fn zz_wp294_default_argument_dependent_record() {
+    let text = "namespace n {\nstruct A {};\nint f(A) { return 1; }\ntemplate <class T> int call(T t, int d = f(T())) { return d; }\n}\nint w() { return n::call(n::A(), 3); }\n";
+    let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
+    let r = end_to_end("zz-default-arg", &files, &["main.cpp"], &["n", "f"], "k", &right);
+    eprintln!("zz-default-arg: refusals={:?} differences={:?} edits={:?} instances={:?} verified={}", r.refusals, r.differences, r.edits, r.instances, zz_verified(&r));
+}
+
+/// The edited dependent name (row 1, unqualified) only in an `#ifdef`
+/// branch that a non-instantiating observer (`b.cpp`) sees; `a.cpp`
+/// instantiates the template without it. Recorded.
+#[test]
+fn zz_wp294_ifdef_branch_dependent_record() {
+    let header = "namespace n {\nstruct A {};\nint f(A) { return 1; }\ntemplate <class T> int call(T t) {\n#ifdef B_SIDE\n  return f(t);\n#else\n  return 0;\n#endif\n}\n}\n";
+    let files: [(&str, &[u8]); 3] = [
+        ("t.h", header.as_bytes()),
+        ("a.cpp", b"#include \"t.h\"\nint a() { return n::call(n::A()); }\n".as_slice()),
+        ("b.cpp", b"#define B_SIDE\n#include \"t.h\"\nint b() { return 0; }\n".as_slice()),
+    ];
+    for mains in [["a.cpp", "b.cpp"], ["b.cpp", "a.cpp"]] {
+        let n = format!("zz-ifdef-{}", mains[0].trim_end_matches(".cpp"));
+        let r = end_to_end(&n, &files, &mains, &["n", "f"], "k", &right);
+        eprintln!("{n}: refusals={:?} differences={:?} edits={:?} instances={:?} verified={}", r.refusals, r.differences, r.edits, r.instances, zz_verified(&r));
+    }
+}
