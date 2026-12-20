@@ -593,7 +593,10 @@ impl Projection {
                 &report,
                 &evidence,
             );
-            let clean = blame.can_accept() && !checked.run_wide_failure
+            // WP-250 gates publication on definite reader rejections. A
+            // run-wide verdict (e.g. an unfit kept C-linkage key) is
+            // separate evidence. It cannot refute a site or trigger a pin.
+            let clean = blame.can_accept()
                 && checked.sites.len() == choices.len()
                 && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
                 && verdict.rejected.is_empty()
@@ -601,9 +604,14 @@ impl Projection {
                 // WP-250 keeps evidence-only rows visible. Require actual
                 // parse coverage or an unchanged reader, and apply the
                 // existing definite-rejection and spelling rules above.
-                && checked.observers.iter().all(|o| o.tier == MigrationTier::Unchanged
-                    || checked.parsed_readers.contains(&o.observer));
-            self.blame.push(blame.json(round, &overlay_id));
+                && checked.observers.iter().all(|o| {
+                    use slip_verify::run::migration::MigrationReason;
+                    !o.reasons.contains(&MigrationReason::Coverage)
+                        && !o.reasons.contains(&MigrationReason::Spelling)
+                        && (o.tier == MigrationTier::Unchanged
+                            || checked.parsed_readers.contains(&o.observer))
+                });
+            self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             let withdrew =
                 !clean && self.trials.rejected_trials(&mut self.ladders, &mut blame.failures);
             gate = Some(verdict);

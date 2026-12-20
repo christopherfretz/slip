@@ -378,6 +378,37 @@ fn diagnostic_detail(d: &Diagnostic) -> Value {
     json_obj(vec![("message", Value::Str(d.message.clone())), ("sites", Value::Array(sites))])
 }
 
+/// Preserve verify's run-wide evidence separately from site and unit
+/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// its spelling held and every reader parsed the intended image.
+fn run_wide(
+    checked: &slip_verify::run::migration::MigrationReport,
+    report: &slip_verify::run::Report,
+) -> Value {
+    if !checked.run_wide_failure {
+        return Value::Null;
+    }
+    let reasons: BTreeSet<_> =
+        checked.observers.iter().flat_map(|o| o.reasons.iter().map(|r| r.name())).collect();
+    let kept = report
+        .kept()
+        .into_iter()
+        .filter(|&(_, held, _, unfit)| held == 0 || unfit != 0)
+        .map(|(key, held, via, unfit)| {
+            json_obj(vec![
+                ("key", digest(&key)),
+                ("held", json_u64(held)),
+                ("via", json_u64(via)),
+                ("unfit", json_u64(unfit)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("reasons", Value::Array(reasons.into_iter().map(|s| Value::Str(s.into())).collect())),
+        ("kept", Value::Array(kept)),
+    ])
+}
+
 #[derive(Default)]
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
@@ -477,13 +508,20 @@ impl Round {
         !terminal && (changed || !self.no_verdict.is_empty())
     }
 
-    pub fn json(&mut self, round: u64, overlay: &Digest) -> Value {
+    pub fn json(
+        &mut self,
+        round: u64,
+        overlay: &Digest,
+        checked: &slip_verify::run::migration::MigrationReport,
+        report: &slip_verify::run::Report,
+    ) -> Value {
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }
         json_obj(vec![
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
+            ("run_wide", run_wide(checked, report)),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
