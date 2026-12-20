@@ -285,7 +285,7 @@ impl Ladder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ladders {
     pub sites: BTreeMap<Site, Ladder>,
     pub units: BTreeMap<Digest, Vec<Site>>,

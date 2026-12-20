@@ -501,6 +501,91 @@ pub(super) fn choose<'a>(
         })
 }
 
+// WP-463. The map has already checked each offer against its claim and
+// original binding. Any reader may supply a spelling. All readers with
+// a binding test that spelling against their own key and written role.
+impl Site {
+    pub(super) fn physical(&self) -> slip_reduce::ladder::Site {
+        slip_reduce::ladder::Site::Range(slip_reduce::ladder::Range {
+            path: self.file.path.clone(),
+            lo: self.lo.into(),
+            hi: self.hi.into(),
+        })
+    }
+}
+
+impl Offers {
+    pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
+        use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
+        for (site, readers) in &self.by_site {
+            for offer in readers.values() {
+                if offer.original == Stance::Keep {
+                    // A reader proposing no change contributes only its
+                    // comparison. Do not turn its backups into a write.
+                    proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    continue;
+                }
+                let rungs = offer
+                    .candidates
+                    .iter()
+                    .filter_map(|c| {
+                        let JudgeAction::Replace(bytes) = &c.action else { return None };
+                        Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
+                    })
+                    .collect();
+                // Entity keys of written roles are not necessarily unit
+                // keys. Only the shard supplies the latter.
+                proposals.add(Proposal {
+                    site: site.physical(),
+                    rungs,
+                    subjects: Vec::new(),
+                    unit: Vec::new(),
+                });
+            }
+        }
+    }
+
+    pub(super) fn sweep_choices<'a>(
+        &'a self,
+        actions: &'a BTreeMap<Site, JudgeAction>,
+    ) -> BTreeMap<Site, Choice<'a>> {
+        let mut result = BTreeMap::new();
+        for (site, action) in actions {
+            let Some(offers) = self.by_site.get(site) else { continue };
+            let Some(readers) = self.readers.get(&site.file.path) else { continue };
+            // decode requires a common expected binding across a reader's
+            // rungs, including when that reader did not suggest this text.
+            let readings = offers
+                .iter()
+                .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
+                .collect();
+            let joined = Joined { rung: JudgeRung::Keep, action, readings };
+            result.insert(site.clone(), Choice { joined, readers, offers, tried: Vec::new() });
+        }
+        result
+    }
+
+    pub(super) fn sweep_actions(
+        &self,
+        ladders: &slip_reduce::ladder::Ladders,
+    ) -> BTreeMap<Site, JudgeAction> {
+        use slip_reduce::ladder::{Piece as Part, Rung};
+        self.by_site
+            .keys()
+            .filter_map(|site| {
+                let action = match ladders.sites.get(&site.physical())?.chosen() {
+                    Rung::Base => JudgeAction::Keep,
+                    Rung::Write { pieces, .. } => {
+                        let [Part::Literal(bytes)] = pieces.as_slice() else { return None };
+                        JudgeAction::Replace(bytes.clone())
+                    }
+                };
+                Some((site.clone(), action))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
