@@ -346,7 +346,15 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                 pre.err().or(post.err())
             })
         });
-        let reason = match site_verdict(pre_side, post_side) {
+        let verdict = site_verdict(pre_side, post_side);
+        // A repeated extent in a fold can also be unaligned. Prefer the
+        // definition-wide reason, keeping the consequence label exclusive
+        // to aligned comparisons.
+        if place == Some(PlaceRefusal::Pack) && !matches!(verdict, TreeVerdict::Aligned) {
+            *d.refused.entry(PlaceRefusal::Pack.name().to_owned()).or_default() += 1;
+            continue;
+        }
+        let reason = match verdict {
             // A difference outside the hole, or nothing compared: no label.
             TreeVerdict::HoledDiffers => {
                 *d.refused.entry("holed_differs".to_owned()).or_default() += 1;

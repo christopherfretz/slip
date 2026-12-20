@@ -14,13 +14,17 @@ use slip_model::Digest;
 /// Parses `source` as `main.cpp` and gives `f` the input and its
 /// tokens on a stack the walk can use.
 fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send) -> R {
+    parsed_in("c++20", source, f)
+}
+
+fn parsed_in<R: Send>(
+    std: &str,
+    source: &str,
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
     let files = [("main.cpp", source)];
-    let snippet = slip_kiln::snippet::Snippet {
-        files: &files,
-        main: "main.cpp",
-        include: &[""],
-        std: "c++20",
-    };
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
     let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
@@ -80,12 +84,17 @@ fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
 /// being `from` in `pre` and `to` in `post` (each of the same length
 /// and at the same offset, so the offset map is the identity).
 fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
+    decided_in("c++20", pre, from, post, to)
+}
+
+fn decided_in(std: &str, pre: &str, from: &str, post: &str, to: &str) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
     let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
-    let p =
-        parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
-    let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let p = parsed_in(std, pre, |input, tokens| {
+        pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+    });
+    let q = parsed_in(std, post, |input, tokens| post_sides(input, tokens, &p, &sites));
     decide(&p, Some(&q), 0)
 }
 
@@ -284,15 +293,15 @@ fn rule_s_refuses_a_specialisation_on_one_side_only() {
     assert_eq!(d.refused.get("not_definition"), Some(&1), "{d:?}");
 }
 
-/// WP-291. The definition and the site have independent checks. Pin the
-/// latter directly too, even when the definition would also refuse.
+/// Only a generic lambda body blocks the site itself. A pack in the
+/// definition is checked separately, even outside the enclosing lambda.
 #[test]
-fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
-    use slip_digest::tree::PlaceRefusal::{GenericLambda, Pack};
-    for (lambda, reason) in [
-        ("[ts...] { return foo(1, 2); }()", GenericLambda),
-        ("[](auto... v) { return foo(1, 2); }(ts...)", GenericLambda),
-        ("[&] { int r = foo(1, 2); return r + (0 + ... + int(ts)); }()", Pack),
+fn wp291_lambda_place_checks_genericity_independently_of_packs() {
+    use slip_digest::tree::PlaceRefusal::GenericLambda;
+    for (lambda, expected) in [
+        ("[ts...] { return foo(1, 2); }()", Ok(())),
+        ("[](auto... v) { return foo(1, 2); }(ts...)", Err(GenericLambda)),
+        ("[&] { int r = foo(1, 2); return r + (0 + ... + int(ts)); }()", Ok(())),
     ] {
         let source = format!(
             "int foo(int,int); template<class... T> int each(T... ts) {{ return {lambda}; }}
@@ -301,9 +310,32 @@ fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
         parsed(&source, |input, tokens| {
             assert_eq!(
                 site_place(input, tokens, &site(&source, "foo(1, 2)")),
-                Err(reason),
+                expected,
                 "{lambda}"
             );
         });
     }
 }
+
+/// Both images have the same template head. Exactly one names its pack
+/// in H, inside the declared edit. The site itself is dependent on that
+/// side too, so pin the definition's reason in both directions.
+#[test]
+fn wp291_checks_the_pack_guard_on_each_image() {
+    let with = "foo(0, sizeof...(T))";
+    let without = "foo(0,            1)";
+    let source = |call| {
+        format!(
+            "int foo(int,int); template<class... T> int each(int a) {{ return {call}; }}
+         int u() {{ return each<long>(2); }}"
+        )
+    };
+    for (from, to) in [(with, without), (without, with)] {
+        let d = decided(&source(from), from, &source(to), to);
+        assert!(d.accepted.is_empty(), "{from} -> {to}: {d:?}");
+        assert_eq!(d.refused.get("pack"), Some(&1), "{from} -> {to}: {d:?}");
+    }
+}
+
+#[path = "verify_sites/packs.rs"]
+mod packs;

@@ -709,3 +709,32 @@ fn wp478_whole_outer_replacement_or_no_own_write() {
     accepted(&t, &set, 1);
     overload_twin(&t, &set, &pre);
 }
+
+/// The written tree has just one node for each pack operation. Without
+/// an instantiation the declared call alone can change. A neighbouring
+/// call resolving to another overload remains outside the hole.
+pub(super) fn direct_pack_twins(std: &str, lib: &str) {
+    let source = format!("int h(int); int h(long);\n{}", lib.replace("foo(", "h(1) + foo("));
+    let t = site_tree("wp478-written-pack", std, &source, "int ua() { return 1; }\n");
+    let set = swap(&t, false);
+    accepted(&t, &set, 1);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [1]);
+    assert_eq!(site_refused(&t, "pack"), 0);
+    let pre = t.read("src/lib.h");
+    overload_twin(&t, &set, &pre);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+
+    // Also change the operation itself in the two pack index tests
+    // and the size query. The selected element or pack changes while
+    // the sole declared expression stays identical to the control.
+    for (from, to) in
+        [("ts...[0]", "ts...[1]"), ("xs...[0]", "xs...[1]"), ("sizeof...(ts)", "sizeof...(T)")]
+    {
+        if pre.contains(from) {
+            let mut twin = set.clone();
+            put(&mut twin, at(&pre, from), text(to));
+            refused(&t, &twin, "holed_differs");
+            assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+        }
+    }
+}

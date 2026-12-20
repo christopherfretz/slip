@@ -13,6 +13,8 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "transform_map/pack.rs"]
+mod pack;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
@@ -1420,10 +1422,21 @@ fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
 /// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
 /// Rule S, and `finding` printed.
 fn assert_site_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert_refusal(t, s, finding, 0);
+}
+
+/// The written holder can take its hole. Its instantiated definition
+/// must still be refused when the pack check fails.
+fn assert_derived_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert_refusal(t, s, finding, 1);
+    assert_eq!(site_refused(t, "pack"), 1, "{}", s.check.stdout);
+}
+
+fn assert_refusal(t: &Tree, s: &Stages, finding: &str, accepted: u64) {
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert_eq!(s.check.code(), Some(1), "{s:?}");
     assert!(s.check.has_line(finding), "{finding}\n{}", s.check.stdout);
-    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [accepted], "{}", s.check.stdout);
 }
 
 /// The counter `verify.sites.refused.<reason>` of the one verify shard.
@@ -1575,6 +1588,8 @@ fn wp291_w5_a_site_in_a_pack_expansion_is_refused() {
     let t = site_tree("wp291-w5", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "pack"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
 
 /// WP-291, wrong twin w6 (`08` §9.2 "The place"): the site sits under an
@@ -1730,22 +1745,19 @@ fn wp291_alignment_templated_unwrap_before_dependent_call_unaligned() {
     assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
 }
 
-/// D1 (a Kiln extent gap at the pin): an instantiated `sizeof...(pack)`
-/// has only `sizeof` as its written extent. A body whose pattern holds a
-/// `sizeof...` is refused (`pack_query`) even where the site is plain.
+/// D1. The pack query is separate from the plain site.
 #[test]
 fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
     let lib = "template <class... T> int each(T... ts) {\n  \
                return [](int a, int b) { return foo(a, b); }(1, 2) + int(sizeof...(ts));\n}\n";
     let t = site_tree("wp291-d1", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++17", lib);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
 }
 
-/// D2 (a Kiln extent gap at the pin): an instantiated pack index on a
-/// function parameter pack is the bare element, its parents cut there. A
-/// body whose pattern holds a pack index is refused (`pack_query`).
+/// D2. A sibling lambda indexes a function parameter pack.
 #[test]
 fn wp291_d2_a_body_with_a_pack_index_is_refused() {
     let lib = "template <class... T> int each(T... ts) {\n  \
@@ -1753,8 +1765,8 @@ fn wp291_d2_a_body_with_a_pack_index_is_refused() {
                [&](int a) { return a + ts...[0]; }(1);\n}\n";
     let t = site_tree("wp291-d2", "c++2c", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++2c", lib);
 }
 
 /// WP-291 variant: the site in a lambda nested in the lambda of the
@@ -1859,18 +1871,15 @@ fn wp291_variant_macro_argument_site() {
     assert_site_accepted(&t, &s, 2, &[("src/lib.h:7:43", 2)], "lib::each");
 }
 
-/// D2 on a non-type template parameter pack (a Kiln extent gap at the
-/// pin): `a + xs...[0]` instantiates cut to `a + xs`, the index ending the
-/// expression. A body whose pattern holds a pack index is refused
-/// (`pack_query`).
+/// D2. The non-type template parameter pack is declared outside the definition and indexed inside it.
 #[test]
 fn wp291_d2_a_body_with_an_nttp_pack_index_is_refused() {
     let lib = "template <int... xs> int each(int a) {\n  \
                return [](int a, int b) { return foo(a, b); }(1, 2) + (a + xs...[0]);\n}\n";
     let t = site_tree("wp291-d2-nttp", "c++2c", lib, "int ua() { return lib::each<1, 2>(3); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++2c", lib);
 }
 
 #[test]
@@ -1879,8 +1888,8 @@ fn wp291_site_lambda_captures_a_pack() {
                return [ts...](int a, int b) { return foo(a, b); }(1, 2);\n}\n";
     let t = site_tree("wp291-lcp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 #[test]
@@ -1890,7 +1899,7 @@ fn wp291_site_in_a_generic_lambda_with_its_own_pack() {
     let t = site_tree("wp291-glp", "c++17", lib, "int ua() { return lib::each(2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
+    assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
 }
 
 #[test]
@@ -1900,8 +1909,8 @@ fn wp291_site_lambda_body_holds_a_fold() {
                return r + (0 + ... + int(ts));\n  }(1, 2);\n}\n";
     let t = site_tree("wp291-lbf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 #[test]
@@ -1911,8 +1920,8 @@ fn wp291_lambda_pack_elsewhere_in_the_body() {
                return r + [](auto... v) { return (0 + ... + int(v)); }(ts...);\n}\n";
     let t = site_tree("wp291-lp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 #[test]
@@ -1922,8 +1931,8 @@ fn wp291_lambda_in_fold_elsewhere_in_the_body() {
                return r + (0 + ... + [&] { return int(ts); }());\n}\n";
     let t = site_tree("wp291-lf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Place)) -> Out {
@@ -2024,8 +2033,8 @@ fn wp291_sibling_lambda_with_an_unused_pack() {
         );
         let t = site_tree(name, "c++17", &lib, "int ua() { return lib::each(1, 2); }\n");
         let s = site_run(&t, &example("swap_arguments.cpp"));
-        assert_site_refused(&t, &s, "finding derived_changed");
-        assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
+        assert_derived_refused(&t, &s, "finding derived_changed");
+        nested::direct_pack_twins("c++17", &lib);
     }
 }
 
@@ -2429,8 +2438,8 @@ fn wp291_site_lambda_with_an_enclosing_pack_parameter() {
                return [](T... xs) { return foo(1, 2); }(ts...);\n}\n";
     let t = site_tree("wp291-r3-lpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert_eq!(site_refused(&t, "generic_lambda"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 /// The same lambda as a sibling of the site's lambda.
@@ -2441,8 +2450,8 @@ fn wp291_sibling_lambda_with_an_enclosing_pack_parameter() {
                return r + [](T... xs) { return 0; }(ts...);\n}\n";
     let t = site_tree("wp291-r3-slpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert_eq!(site_refused(&t, "generic_lambda"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 /// A type-level pack expansion (`list<T...>`) in the body of the lambda
@@ -2455,6 +2464,7 @@ fn wp291_site_lambda_body_holds_a_type_pack_expansion() {
     let t = site_tree("wp291-r3-ltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "pack"), 1);
 }
 
 /// The same, in a sibling lambda.
@@ -2466,20 +2476,20 @@ fn wp291_sibling_lambda_body_holds_a_type_pack_expansion() {
                return r + [] { list<T...> l; return l.n; }();\n}\n";
     let t = site_tree("wp291-r3-sltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert_eq!(site_refused(&t, "pack"), 2);
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
-/// Control: a pack-free generic sibling is allowed (spec 4.5); the site's
-/// own lambda is plain. Expected accepted by outcome.
+/// The generic sibling is pack-free, but the enclosing function declares a pack.
 #[test]
-fn wp291_control_pack_free_generic_sibling() {
+fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
     let lib = "template <class... T> int each(T... ts) {\n  \
                int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
                return r + [](auto v) { return v; }(0);\n}\n";
     let t = site_tree("wp291-r3-gs", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:37", 2)], "lib::each");
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }
 
 #[path = "transform_map/nested.rs"]
