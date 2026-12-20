@@ -18,9 +18,9 @@ struct Group {
     directive: Span,
     line: u64,
     column: u64,
+    unknown: bool,
     causes: Vec<String>,
     definitions: Vec<Span>,
-    unknown: bool,
 }
 
 pub(crate) fn publish(
@@ -184,6 +184,7 @@ pub(super) fn classify(
         return Ok(());
     }
     let mut issues = Vec::new();
+    let mut carried = Vec::new();
     for p in report.ownership_pending() {
         let pre = read(
             store,
@@ -192,18 +193,22 @@ pub(super) fn classify(
         let post = read(store, p.sites)?;
         // Older shards carry just the first opener. They cannot certify
         // that every group was already present.
-        if post.is_empty() {
+        let mut causes: Vec<_> = post.iter().flat_map(|g| g.causes.iter().cloned()).collect();
+        causes.sort();
+        causes.dedup();
+        if post.is_empty() || causes != p.pending.causes {
             return Ok(());
         }
         for g in post {
             let issue = g.issue(p.observer, image);
             if pre.iter().any(|old| old.matches(&g, image)) {
-                verdict.carried.push(issue.evidence);
+                carried.push(issue.evidence);
             } else {
                 issues.push(issue);
             }
         }
     }
+    verdict.carried = carried;
     verdict.issues.retain(|i| i.cause != "ownership_pending");
     verdict.issues.extend(issues);
     Ok(())
@@ -211,7 +216,9 @@ pub(super) fn classify(
 
 pub(super) fn assumptions(mut value: Value) -> Value {
     if let Value::Object(rows) = &mut value {
-        rows.push(("skipped_groups".into(),Value::Str("A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place.".into())));
+        let limit = "A declaration in an arm no selected command enters is not seen. \
+                     The carried pending rows name every such place.";
+        rows.push(("skipped_groups".into(), Value::Str(limit.into())));
     }
     value
 }
@@ -233,4 +240,103 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
         ("carried_pending_by_cause", map_to_json(&counts)),
         ("carried_pending", Value::Array(rows)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+
+    fn group() -> Group {
+        Group {
+            directive: (b"/a.h".to_vec(), 20, 32),
+            line: 3,
+            column: 1,
+            causes: vec!["skipped".into()],
+            definitions: vec![(b"/a.h".to_vec(), 0, 12)],
+            unknown: false,
+        }
+    }
+
+    fn image(start: u64, end: u64, len: u64) -> Overlay {
+        let content = Content { size: 80, content: Digest([1; 32]) };
+        Overlay {
+            edits: Digest([3; 32]),
+            files: vec![OverlayFile {
+                path: b"/a.h".to_vec(),
+                pre: content,
+                post: Content { size: 80 + len - (end - start), content: Digest([2; 32]) },
+                spans: vec![OverlaySpan {
+                    pre_lo: start,
+                    pre_hi: end,
+                    post_lo: start,
+                    post_hi: start + len,
+                }],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        }
+    }
+
+    #[test]
+    fn wp477_shifted_line_matches_only_the_same_skipped_directive_and_causes() {
+        let before = group();
+        let mut after = before.clone();
+        // Insert "x\n" in a different line between the definition and opener.
+        let overlay = image(16, 16, 2);
+        after.line += 1;
+        after.directive.1 += 2;
+        after.directive.2 += 2;
+        assert!(before.matches(&after, &overlay));
+        assert!(!before.matches(&before, &overlay));
+        after.causes.push("another".into());
+        assert!(!before.matches(&after, &overlay));
+        let encoded = encode(&[before.clone(), after.clone()]);
+        assert_eq!(decode(&encoded).unwrap(), [before, after]);
+        for end in 0..encoded.len() {
+            assert!(decode(&encoded[..end]).is_err());
+        }
+    }
+
+    #[test]
+    fn wp477_new_pending_refutes_the_edit_in_the_condition_or_its_owned_definition() {
+        let before = group();
+        for start in [8, 26] {
+            let overlay = image(start, start + 2, 2);
+            assert!(!before.matches(&before, &overlay));
+            let issue = before.issue(Digest([1; 32]), &overlay);
+            assert!(
+                matches!(issue.source,Source::Pending{file:0,lo,hi} if lo==start && hi==start+2)
+            );
+            assert_eq!(issue.cause, "ownership_pending");
+            let verdict = Verdict { checked: true, issues: vec![issue], ..Verdict::default() };
+            assert!(!verdict.accepts());
+        }
+        let overlay = image(16, 16, 0);
+        let mut after = before.clone();
+        after.definitions.clear();
+        assert!(!before.matches(&after, &overlay));
+        after = before.clone();
+        after.unknown = true;
+        assert!(!before.matches(&after, &overlay));
+    }
+
+    #[test]
+    fn wp477_no_opener_cannot_carry_or_blame_an_owned_definition() {
+        let overlay = image(8, 10, 2);
+        let mut row = group();
+        row.directive = Span::default();
+        row.line = 0;
+        assert!(!row.matches(&row, &overlay));
+        let issue = row.issue(Digest([2; 32]), &overlay);
+        assert!(matches!(issue.source, Source::Missing));
+        assert_eq!(
+            super::super::issues::unplaced(issue.ownership(), false),
+            Some("unattributed_ownership")
+        );
+        let verdict = Verdict { checked: true, issues: vec![issue], ..Verdict::default() };
+        assert!(!verdict.accepts());
+    }
 }

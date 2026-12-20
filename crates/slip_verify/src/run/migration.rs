@@ -730,6 +730,12 @@ impl Report {
             .collect()
     }
 
+    /// A pending opener cannot account for absent ownership lists.
+    pub fn migration_ownership_incomplete(&self) -> bool {
+        self.has_rules()
+            && self.ownership.as_ref().is_none_or(|o| o.folded_observers != self.rule_use_folded)
+    }
+
     fn migration_global_reasons(
         &self,
         overlay: Option<&OverlayRun>,
@@ -745,11 +751,8 @@ impl Report {
         if self.kept_rejected().next().is_some() {
             global.insert(MigrationReason::Stale);
         }
-        if self.has_rules()
-            && self
-                .ownership
-                .as_ref()
-                .is_none_or(|o| o.issue_count() > 0 || o.folded_observers != self.rule_use_folded)
+        if self.migration_ownership_incomplete()
+            || (self.has_rules() && self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0))
         {
             global.insert(MigrationReason::Ownership);
         }

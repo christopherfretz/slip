@@ -722,6 +722,14 @@ mod tests {
             "inclusion_hits must count loop iterations (4), not bulk stream.incs.len() (1000)"
         );
 
+        // Pending evidence must keep late hits even after all three classes
+        // have a first example. Each inclusion is still visited just once.
+        let mut detailed = early_stream;
+        detailed.incs[999] = mk_inc(true, PpIncOutcome::Other);
+        let all = run(&detailed, &mut cls, true);
+        assert_eq!(all.work_steps, 1_000);
+        assert_eq!(all.inclusions.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2, 999]);
+
         // Without early break (all Entered), loop scans all 1,000 entries.
         let full_incs = vec![mk_inc(false, PpIncOutcome::Entered); 1_000];
         let full_stream = PpStream { incs: full_incs, ..PpStream::default() };
