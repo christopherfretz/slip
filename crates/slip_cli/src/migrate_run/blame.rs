@@ -918,6 +918,22 @@ mod tests {
     }
 
     #[test]
+    fn wp471_pending_uses_the_applied_span_without_a_key_fallback() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let pending = |lo, hi| Source::Pending { file: 0, lo, hi };
+        assert_eq!(index.issue(&pending(7, 9)), Target::Edited(range(4)));
+        // The declaration at pre-image offset 6 now starts at 10.
+        // A nearby declaration does not identify the write to a directive.
+        let mut blame = Round::default();
+        let issue = Issue::new("ownership_pending", pending(10, 11), vec![]);
+        blame.issues(&index, &[issue], 3);
+        assert_eq!(blame.issue_stop(), Some("unattributed_ownership"));
+        assert!(blame.units.is_empty() && blame.failures.is_empty());
+    }
+
+    #[test]
     fn wp471_spelling_uses_the_post_slot_before_its_expected_unit() {
         use crate::migrate_run::issues::Source;
         let (survey, image, ladders, movers) = fixture();

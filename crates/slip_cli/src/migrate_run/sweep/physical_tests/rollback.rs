@@ -154,3 +154,72 @@ fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
         assert_eq!(counts.get("spell_rejected"), (!already_pinned).then(|| json_u64(1)).as_ref());
     }
 }
+
+#[test]
+fn wp471_unit_pin_is_undone_once_for_a_found_key_or_adl_bringer() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    for (found, kind, linked) in [
+        (MOVING, RouteKind::OrdNs, true),
+        (HELD, RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(MOVING)] }, true),
+        (HELD, RouteKind::OrdNs, false),
+    ] {
+        // Neither the written subject nor the holder names the pinned unit.
+        // Its only possible link to the previously confirmed site is the route.
+        let mut table = repairs_at_origin();
+        let row = &mut table.lookups.get_mut(FILE).unwrap().get_mut(&123).unwrap()[0];
+        row.holder = Some(UnitRef::Keyed(OTHER));
+        row.routes = vec![HoldRoute { found: UnitRef::Keyed(found), kind }];
+        let cx = Context { table: &table, rule: &rule };
+        let mut p = plan(Reason::None);
+        let mut transition = Transition::default();
+        let victim = site(FILE, 120, 126);
+        p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
+        let batch = Batch {
+            units: BTreeMap::from([(MOVING, "ownership_merge")]),
+            evidence_round: Some(1),
+            ..Batch::default()
+        };
+        transition.compare(&mut p, &batch.failures, &table, true);
+        assert!(transition.apply(&mut p, &batch, 1, cx, &movers));
+        assert_eq!(p.pins, BTreeSet::from([MOVING]));
+        p.last_round = 2;
+        p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
+        p.blame.push(json_obj(vec![]));
+        let failures = BTreeMap::from([(victim, "binding")]);
+        let replay = transition.compare(&mut p, &failures, &table, true);
+        assert_eq!(p.blame[0].get("implicated_pins"), Some(&json_u64(u64::from(linked))));
+        if !linked {
+            assert!(replay.is_none());
+            assert_eq!(p.pins, BTreeSet::from([MOVING]));
+            continue;
+        }
+        let replay = replay.expect("restore the image before the unit pin");
+        assert_eq!(replay.units, batch.units);
+        assert!(replay.failures.is_empty());
+        assert!(!transition.apply(&mut p, &replay, 2, cx, &movers));
+        assert!(p.pins.is_empty() && p.evidence.is_empty() && p.explain.is_empty());
+        assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+    }
+}
+
+#[test]
+fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
+    let (mut p, table) = shared_opening();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut origin = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    assert!(p.step(&origin, 1, false, &BTreeSet::from([MOVING, OTHER]), Some(cx)));
+    let mut other = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
+    assert!(!p.trials.rejected_trials(&mut p.ladders, &mut other, &mut p.pins));
+    let halves: Vec<_> = p
+        .ladders
+        .sites
+        .iter()
+        .filter_map(|(at, l)| matches!(at, Site::Insert(_)).then_some(l.number()))
+        .collect();
+    assert_eq!(halves, [1, 1]);
+    assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    assert!(p.trials.rejected_trials(&mut p.ladders, &mut origin, &mut p.pins));
+    assert!(p.pins.is_empty());
+}
