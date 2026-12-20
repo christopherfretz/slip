@@ -681,6 +681,18 @@ impl Projection {
                     ("candidates", json_u64((l.rungs().len() - 1) as u64)),
                     ("rung", json_u64(l.number() as u64)),
                     ("comparison", Value::Str(answer.to_owned())),
+                    (
+                        "base_readers",
+                        Value::Array(
+                            self.withdrawal
+                                .retired
+                                .get(at)
+                                .into_iter()
+                                .flatten()
+                                .map(|id| Value::Str(id.to_string()))
+                                .collect(),
+                        ),
+                    ),
                     ("refutations", Value::Array(records)),
                 ])
             })
@@ -790,7 +802,15 @@ impl Projection {
                 previous_stays.clone_from(applied);
             }
             let actions = offers.sweep_actions(&self.ladders);
-            let choices = offers.sweep_choices(&actions);
+            let mut choices = offers.sweep_choices(&actions);
+            choices.retain(|site, choice| {
+                let Some(retired) = self.withdrawal.retired.get(&site.physical()) else {
+                    return true;
+                };
+                let before = choice.joined.readings.len();
+                choice.joined.readings.retain(|id, _| !retired.contains(id));
+                before == 0 || !choice.joined.readings.is_empty()
+            });
             let mut kept = kept_spellings(&set, basis.retained.clone())?;
             kept.retain(|(place, _)| set.kept.binary_search(place).is_ok());
             let mut all_kept = kept.clone();
@@ -810,7 +830,19 @@ impl Projection {
                 )
                 .map_err(|e| Failure::Input(format!("site ladder apply: {e:?}")))?
             };
-            let sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
+            let mut sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
+            // Keep a retired reader in scope when a shared slot still has
+            // other trials. The judge must check its input identity afresh.
+            for (at, candidate) in choices.keys().zip(&mut sites) {
+                if let Some(retired) = self.withdrawal.retired.get(&at.physical())
+                    && let Some(readers) = &mut candidate.readers
+                {
+                    for &id in retired {
+                        readers
+                            .insert(id, slip_verify::run::migration::CandidateReading::BaseInputs);
+                    }
+                }
+            }
             overlay.validate().map_err(Failure::Input)?;
             let problem = |e| commands::store_failure(basis.store.root(), &e);
             let overlay_id = basis
@@ -847,6 +879,21 @@ impl Projection {
                 err,
             )?;
             let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+            let mut base_readers = report.migration_base_readers();
+            for track in basis.tracks {
+                if track.inputs.iter().any(|path| {
+                    overlay.find(path).is_some_and(|i| {
+                        let file = &overlay.files[i];
+                        file.pre != file.post
+                    })
+                }) {
+                    base_readers.remove(&track.observer);
+                }
+            }
+            if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
+                stop = "pass_abandoned";
+                break;
+            }
             self.tag_diagnostics(context.table, &verdict, &overlay, &evidence);
             let mut blame = blame::Round::default();
             let mut refuted = withdraw::Refuted::default();
@@ -856,16 +903,13 @@ impl Projection {
                 self.checked_slots.insert(at.physical(), *answer);
                 if *answer == SiteAnswer::Refuted {
                     blame.binding(at.physical(), self.ladders.sites[&at.physical()].number() != 0);
-                    // A slot can refute the image without a direct unit
-                    // mismatch. Its actual target can itself be a mover.
-                    if let Some(slots) = &candidate.ordinary {
-                        for index in slots.indices.keys() {
-                            if let Some(found) = bindings.get(&(*index as u64)) {
-                                refuted.keys.extend(found.values());
-                                refuted.readers.extend(found.keys());
-                            }
-                        }
-                    }
+                    refuted.observe(
+                        &at.physical(),
+                        candidate,
+                        &bindings,
+                        &base_readers,
+                        self.ladders.sites[&at.physical()].number() == 0,
+                    );
                 }
             }
             blame.attribute(
