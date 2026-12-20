@@ -4247,7 +4247,7 @@ fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
 // WP-289: a holder accepted through a string site discharges a failed attempt
 // ===========================================================================
 
-/// The stream kit of the ASSERT_NO_ERROR shape: a stream class derived from
+/// The stream kit of the `ASSERT_NO_ERROR` shape: a stream class derived from
 /// `raw_ostream`, and the template `operator<<(OS &&, const T &)` that is
 /// tried with `T = char[N]` for the stringized argument and fails.
 const WP289_STREAM: &str = "\

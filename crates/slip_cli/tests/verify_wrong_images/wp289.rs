@@ -4,7 +4,7 @@
 //! namespace rule. Every image here is a `slip rename` of `f` to `renamed`
 //! (no namespace rule) over `gstr-attempt/<probe>/pre/`, as in `wp285.rs`.
 //!
-//! The ASSERT_NO_ERROR shape: a stringized argument streamed into a
+//! The `ASSERT_NO_ERROR` shape: a stringized argument streamed into a
 //! stream class while a template `operator<<(OS &&, const T &)` is tried
 //! with `T = char[N]` and fails in both images. `N` follows the
 //! stringized text, so each image's attempt has its own key. A literal
