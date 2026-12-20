@@ -49,6 +49,8 @@ fn capture(root: &Path, summary: Value) -> Image {
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(summary.get("overlay"), last.get("overlay"));
     assert!(rows(gate, "rejected").is_empty());
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
     assert!(rows(gate, "no_pre_image").is_empty());
     assert!(rows(last, "no_verdict").is_empty());
     assert!(rows(last, "refutations").is_empty());
@@ -126,7 +128,14 @@ fn pair(
     holds: &str,
 ) -> Image {
     let run = |policy: &str| {
-        let summary = run_with_options(root, limit, source, policy, files, &["--site-ladders"]);
+        let summary = run_with_options(
+            root,
+            limit,
+            source,
+            policy,
+            files,
+            &["--site-ladders", "--max-rounds", "1"],
+        );
         capture(root, summary)
     };
     let after = run(policy);
@@ -171,9 +180,6 @@ fn wp489_nomination_reader_gets_both_directive_edits() {
         "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
     );
     let after = pair(&root, "10", &source, &[("traits.h", TRAITS_HEADER)], PICK, SCALAR);
-    let gate = rows(&after.summary, "rounds")[0].get("publication").unwrap();
-    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
-    assert_eq!(get_u64(gate, "unverified"), Some(0));
     assert!(rows(&rows(&after.summary, "units")[0], "final_refusal_reasons").is_empty());
     assert!(
         after.patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;")

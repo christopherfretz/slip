@@ -993,6 +993,36 @@ mod tests {
     }
 
     #[test]
+    fn wp489_terminal_reset_matches_the_independent_write_in_the_new_map() {
+        let [same, changed, grouped, sibling, vanished] =
+            [1, 3, 5, 7, 9].map(|lo| site(b"/test", lo, lo + 1));
+        let write = |text: &[u8]| Rung::replace(vec![Piece::Literal(text.to_vec())]);
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&grouped, &sibling]);
+        for at in [&same, &changed, &grouped, &sibling] {
+            let spelling = if at == &changed { write(b"::acme") } else { write(b"acme") };
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, spelling)],
+                subjects: vec![],
+                unit: vec![],
+            });
+        }
+        let mut fresh = pass.finish(&Offers::default(), &ContestTally::default());
+        let terminal_resets = [&same, &changed, &grouped, &vanished]
+            .into_iter()
+            .map(|at| (at.clone(), write(b"acme")))
+            .collect();
+        fresh.resume(Trace { terminal_resets, ..Trace::default() });
+        let sites = &fresh.ladders.sites;
+        assert_eq!(sites[&same].number(), 0);
+        assert_eq!(sites[&changed].chosen(), &write(b"::acme"));
+        assert_eq!(sites[&grouped].number(), 1);
+        assert_eq!(sites[&sibling].number(), 1);
+        assert!(!sites.contains_key(&vanished));
+    }
+
+    #[test]
     fn wp463_declined_and_stringized_starts_apply_only_to_independent_sites() {
         let mut pass = Sweep::default();
         let member = site(b"/x.h", 1, 2);
