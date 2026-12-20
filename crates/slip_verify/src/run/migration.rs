@@ -677,6 +677,33 @@ impl Report {
             .collect()
     }
 
+    /// Readers without a usable verdict, and whether both folds covered the
+    /// whole selection. A diagnosed post-image is a definite rejection. It
+    /// can be repaired, but the image itself has no complete comparison.
+    pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
+        // The two sections are required together on a ruled shard. Only
+        // verified and mismatching readers contribute to either fold. Check
+        // each total against that population, even when both totals are zero.
+        let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
+        let mut compared = 0;
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            match row.state {
+                State::Verified | State::Mismatch => compared += 1,
+                State::NotParsed => {}
+                _ => continue,
+            }
+            missing.remove(&row.id);
+        }
+        if self.has_rules()
+            && (self.rule_use_folded != compared
+                || self.ownership.as_ref().is_none_or(|o| o.folded_observers != compared))
+        {
+            // A discrepancy cannot safely be attributed to just one reader.
+            return (self.observers.iter().copied().collect(), false);
+        }
+        (missing, compared == self.selected)
+    }
+
     /// A pending opener cannot account for absent ownership lists.
     pub fn migration_ownership_incomplete(&self) -> bool {
         self.has_rules()

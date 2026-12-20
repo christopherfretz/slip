@@ -365,15 +365,6 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
-            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
-            let rechecked = driver.limit_pair_fallback(
-                &mut repairs,
-                self.directive_fallback,
-                pass_number,
-                budget,
-                &checked,
-                self.tracks,
-            );
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns: verification.run.jobs.iter().map(|job| job.cpu_ns).sum(),
@@ -387,6 +378,33 @@ impl Basis<'_> {
                 blinded: 0,
                 unattributed: checked.unattributed.clone(),
             };
+            // A partial comparison cannot drive a fallback, a pin or even a
+            // preview. Return the attempted image to the publication gate.
+            let mut verdict =
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            if !verdict.missing.is_empty() {
+                counts.passes.push(pass);
+                return Ok((
+                    Some(Winner {
+                        carried: None,
+                        set_id,
+                        set,
+                        final_image: None,
+                        sites: choices.into_keys().collect(),
+                        rejected: Some((overlay, verdict)),
+                    }),
+                    counts,
+                ));
+            }
+            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
+            let rechecked = driver.limit_pair_fallback(
+                &mut repairs,
+                self.directive_fallback,
+                pass_number,
+                budget,
+                &checked,
+                self.tracks,
+            );
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
             let mut exhausted = false;
@@ -432,8 +450,6 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let mut verdict =
-                    publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
                 super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
                 let carried =
                     (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
