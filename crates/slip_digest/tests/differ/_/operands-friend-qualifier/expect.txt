@@ -1,4 +1,8 @@
 exact derived
 removed lib::make(lib::X)
 derived-added make<lib::X>(lib::X)
-derived-changed F::<friend Q<4>::f()>::<operands>
+changed F
+added F::<friend Q<4>::f()>
+removed F::<friend Q<4>::f()>
+derived-added F::<friend Q<4>::f()>::<operands>
+derived-removed F::<friend Q<4>::f()>::<operands>
