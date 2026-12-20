@@ -581,6 +581,7 @@ fn key_names(p: &slip_kiln::snippet::Parsed<'_>) -> BTreeMap<Digest, String> {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 slip_digest::digest(&input, &options).names

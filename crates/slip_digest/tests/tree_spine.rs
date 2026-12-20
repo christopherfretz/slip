@@ -5292,6 +5292,7 @@ fn flat_trees_of(files: &[(&str, &str)], main: &str, defines: &[&str]) -> FlatTr
             names: false,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let (flat, _) = FlatUnits::walk(&input, &options);

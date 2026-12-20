@@ -99,6 +99,14 @@ pub fn dropped_indices(n: usize) -> Vec<usize> {
 fn drop_edit(set: &EditSet, i: usize) -> EditSet {
     let mut s = set.clone();
     s.edits.remove(i);
+    // An instance stands at an edit's range or a site refusal's
+    // (`spec/edits.md` §6.1): the dropped edit's instances go with it.
+    let (edits, refusals) = (&s.edits, &s.refusals);
+    s.instances.retain(|x| {
+        let p = &x.instance.place;
+        edits.iter().any(|e| (e.file, e.lo, e.hi) == (p.file, p.lo, p.hi))
+            || refusals.iter().any(|r| (r.file, r.lo, r.hi) == (Some(p.file), p.lo, p.hi))
+    });
     let i = i as u64;
     let mut groups: Vec<Vec<u64>> = s
         .groups
@@ -235,6 +243,9 @@ fn prune_files(s: &mut EditSet) {
         for c in &s.changed {
             mark(c.place.file);
         }
+        for x in &s.instances {
+            mark(x.instance.place.file);
+        }
         for p in s.kept.iter().chain(&s.unresolved) {
             mark(p.file);
         }
@@ -285,6 +296,9 @@ fn prune_files(s: &mut EditSet) {
     }
     for c in &mut s.changed {
         re(&mut c.place.file);
+    }
+    for x in &mut s.instances {
+        re(&mut x.instance.place.file);
     }
     for p in s.kept.iter_mut().chain(s.unresolved.iter_mut()) {
         re(&mut p.file);

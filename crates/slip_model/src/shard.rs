@@ -11,6 +11,7 @@ use crate::names::Names;
 use crate::owned_lists::OwnedLists;
 use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
+use crate::token_homes::TokenHomes;
 use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
 use crate::watched::WatchedRows;
@@ -135,6 +136,11 @@ pub struct Shard {
     /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
     /// and status `Ok`.
     pub token_use: Option<TokenUse>,
+    /// Section 39: where the verify walk wrote each declared dependent
+    /// token it compared mapped, per entry (`spec/model.md` §8.14,
+    /// `spec/digest.md` §8.2; WP-294); only for phase `Verify` and status
+    /// `Ok`, and absent when it would be empty.
+    pub token_homes: Option<Vec<TokenHomes>>,
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,

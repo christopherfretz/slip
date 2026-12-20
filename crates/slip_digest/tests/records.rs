@@ -66,6 +66,7 @@ fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -294,6 +295,7 @@ fn wp144_record_local_and_files() {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -684,6 +686,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
