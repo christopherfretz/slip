@@ -1,4 +1,4 @@
-//! WP-463. Real map, application and exact-overlay judge in a single plan.
+//! WP-463. Real map, application and exact-overlay judge in a single sweep.
 use super::wp438_judge::run_with_options;
 use super::*;
 
@@ -16,7 +16,7 @@ fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
 }
 
 #[test]
-fn wp463_zero_is_judged_then_pinned_without_replanning() {
+fn wp489_zero_is_judged_then_pinned_before_replanning() {
     let root = test_root("wp463-zero");
     let source = r"namespace legacy { int f() { return 0; } }
 #define XX(x) (#x, x)
@@ -238,11 +238,16 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
                     })
             }));
         }
+        // The refusal belongs to the initial map. It can disappear
+        // after the planner knows the pin.
+        let initial = rows(result, "replans").first().unwrap_or(result);
         assert!(
-            get_field(result, "counts").and_then(|c| get_u64(c, class)).is_some_and(|n| n > 0),
+            get_field(initial, "counts").and_then(|c| get_u64(c, class)).is_some_and(|n| n > 0),
             "missing {class} in {result:?}"
         );
-        assert!(sites.iter().any(|s| rows(s, "classes").contains(&Value::Str(class.into()))));
+        if initial == result {
+            assert!(sites.iter().any(|s| rows(s, "classes").contains(&Value::Str(class.into()))));
+        }
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         wp343_compile_image(class, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
     }
@@ -608,12 +613,15 @@ fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
 fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
     let root = test_root("wp465-terminal-unit");
     // The stringized argument pins legacy::f in the only choosing pass.
+    // Keep the second use stringized too. Otherwise the new plan now
+    // qualifies it and there is no terminal diagnostic to exercise.
     // Now g in acme finds ::f, whose result cannot be passed to h(int).
     // The candidate declaration blames a different unit at the terminal check.
     let source = r#"const char* f(int) { return "a"; }
 namespace legacy { int f(int) { return 2; } }
 namespace legacy { int h(int) { return 0; } }
-namespace legacy { int g() { return h(f(1)); } }
+#define CALL(x) (#x, x)
+namespace legacy { int g() { return h(CALL(f(1))); } }
 #define XX(x) (#x, x)
 int a() { return XX(legacy::f(1)); }
 "#;

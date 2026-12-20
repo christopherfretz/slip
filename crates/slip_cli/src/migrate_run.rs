@@ -531,6 +531,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_heads = HeadObligations::new();
     let mut final_judged = None;
     let mut sweep_pins = BTreeSet::new();
+    let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -546,9 +547,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // reader (finitely many) and does not count toward `max_rounds`.
     let mut gate_rounds = 0u64;
     let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds + gate_rounds {
+    // The ladder command has one logical sweep. A change to the pinned
+    // input uses a fresh map round and the remaining judge budget.
+    let mut sweep_replans = 0u64;
+    while round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds {
         round += 1;
-        let round_start = Instant::now();
+        let round_start = if a.site_ladders { plan_start } else { Instant::now() };
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
@@ -929,7 +933,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let projection = pass.finish(&offers, &tally);
+            let mut projection = pass.finish(&offers, &tally);
+            projection.resume(std::mem::take(&mut sweep_trace));
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
@@ -956,7 +961,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
             };
-            let mut result = projection.run(
+            let mut result = match projection.run(
                 &basis,
                 id,
                 &mut offers,
@@ -974,15 +979,35 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     )
                 },
                 &mut judge_driver,
+                basis_id,
                 err,
-            )?;
+            )? {
+                sweep::Outcome::Done(result) => *result,
+                sweep::Outcome::Replan(next) => {
+                    // These are keys of current movers. Each return to fold
+                    // strictly grows its input. No planner refusal can do so.
+                    for key in next.pins {
+                        if !pins.adopted.insert(key) {
+                            return Err(Failure::Input(format!(
+                                "site ladder: re-pinned a staying unit {key}"
+                            )));
+                        }
+                        pinned_by.entry(key).or_default().insert("judge".into());
+                    }
+                    ladder_survey = next.survey;
+                    sweep_trace = next.trace;
+                    sweep_replans += 1;
+                    continue;
+                }
+            };
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             let count = |name: &str| {
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
-            let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64;
+            // All earlier pins are already stayers in this fold.
+            let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
+            let held = (sweep_pins.len() + result.withdrawn.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
