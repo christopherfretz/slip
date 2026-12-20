@@ -211,14 +211,17 @@ fn blinded_by_cut<T>(answer: SiteAnswer, site: &CandidateSite, cut: &BTreeMap<Di
         && site.readers.as_ref().is_some_and(|readers| readers.keys().any(|r| cut.contains_key(r)))
 }
 
+/// A judged image: its overlay's id, the overlay, and its line counts.
+pub(super) type JudgedImage = (Digest, Arc<Overlay>, LineCounts);
+
 pub(super) struct Winner {
     pub set_id: Digest,
     pub set: EditSet,
-    pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
+    pub final_image: Option<JudgedImage>,
     pub sites: BTreeSet<Site>,
     /// An accepted judged image that has a reader rejected outright, with
     /// the gate's reading of it (WP-250): it is repaired, not published.
-    pub rejected: Option<((Digest, Arc<Overlay>, LineCounts), publication::Verdict)>,
+    pub rejected: Option<(JudgedImage, publication::Verdict)>,
     /// WP-277 (J4): the gate's reading of the published judged image.
     pub verdict: Option<publication::Verdict>,
 }

@@ -288,7 +288,7 @@ type E1Verdict = (BTreeMap<String, u64>, BTreeSet<Vec<u8>>);
 
 /// WP-277 E1: an image the gate judged of an accepted set: the set's id, the
 /// set, its image (overlay id, overlay, line counts) and the judging round.
-type E1Judged = (Digest, EditSet, (Digest, std::sync::Arc<Overlay>, slip_apply::LineCounts), u64);
+type E1Judged = (Digest, EditSet, judge::JudgedImage, u64);
 
 fn e1_verdict_of(verdict: &publication::Verdict, tracks: &[UnitTrack]) -> E1Verdict {
     let inputs = inputs_of(tracks);
