@@ -71,7 +71,7 @@ impl Walk<'_> {
 
     /// The operand of a conversion-function-id expression whose target is
     /// instantiation-dependent (Kiln `ColdExprData::conv_written_type`,
-    /// `spec/digest.md` §..., WP-467). The name word holds the type the name
+    /// `spec/landed/digest/WP-467.md`). The name word holds the type the name
     /// denotes: Kiln interns a conversion name by its canonical type, a
     /// type key like any other. What substitution reads beyond it is what
     /// canonicalisation drops: the arguments an alias template
