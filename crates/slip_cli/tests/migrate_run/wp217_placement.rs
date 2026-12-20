@@ -835,3 +835,52 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
     assert_eq!(shards_a, shards_b, "production shard content ids must be identical");
     assert_eq!(super::clang_runs_fixture(&first, &root.join("post"), Some(&vfs_a)), 0);
 }
+
+// A failed discovery with no other proposals used to emit unit_unknown
+// only on stderr. The full survey recovered both members and moved them,
+// so exit status, the patch and even the final counts alone missed it.
+#[test]
+fn wp482_discovery_and_publication_keep_both_friends() {
+    for friend in ["friend bool operator==(const H&, const H&) {return true;}", "friend class K;"] {
+        let root = test_root("wp482-discover-friend");
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("h.h"), format!("namespace legacy {{ struct H {{ {friend} }}; }}\n"))
+            .unwrap();
+        fs::write(src.join("a.cpp"), "#include \"h.h\"\nlegacy::H h;\n").unwrap();
+        let db = super::write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+        let (code, _, err) = run_slip_env(
+            &[
+                "migrate".into(),
+                "run".into(),
+                "--from".into(),
+                "legacy".into(),
+                "--to".into(),
+                "acme".into(),
+                "--placement-assumptions".into(),
+                "--closed-world".into(),
+                "--owned".into(),
+                src.into_os_string(),
+                "--db".into(),
+                db.into_os_string(),
+                "--store".into(),
+                root.join("store").into_os_string(),
+                "--summary".into(),
+                root.join("summary").into_os_string(),
+                "--patch".into(),
+                root.join("patch").into_os_string(),
+            ],
+            Some("1"),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(!err.contains("unit_unknown"), "{err}");
+        let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let sides = summary.get("sides").unwrap();
+        assert_eq!(sides.get("movers").unwrap().as_array().unwrap().len(), 2);
+        assert!(sides.get("stayers").unwrap().as_array().unwrap().is_empty());
+        let patch = fs::read_to_string(root.join("patch")).unwrap();
+        assert!(patch.contains(&format!("+namespace acme {{ struct H {{ {friend} }}; }}")));
+        assert!(patch.contains("+acme::H h;"));
+    }
+}
