@@ -22,8 +22,8 @@
 use slip_model::edits::Severity;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::result::{
-    Category, FailedSpelling, Residue, RunReason, RunVerdict, Spellings, Stale, State, Tally,
-    TransformResult, UnwitnessedPattern, Why,
+    Category, FailedSpelling, Limit, LimitKind, Residue, RunReason, RunVerdict, Spellings, Stale,
+    State, Tally, TransformResult, UnwitnessedPattern, Why,
 };
 use slip_model::{Overlay, formats};
 
@@ -236,6 +236,24 @@ pub struct Concluded {
     /// The run-wide reasons of the report's acceptance (§7.4, WP-284) for
     /// a `VerifiedByOutcome` state (version 5 stores them), else empty.
     pub run_reasons: Vec<RunReason>,
+    /// The report's limits (§9.3, WP-290), whatever the state, sorted by
+    /// `(kind, observer)` (version 6 stores them).
+    pub limits: Vec<Limit>,
+}
+
+/// The report's limits in the result's form and order (§8.5, WP-290).
+fn limits(r: &Report) -> Vec<Limit> {
+    let mut v: Vec<Limit> = r
+        .limits()
+        .into_iter()
+        .map(|l| match l {
+            crate::run::acceptance::Limit::OpenConfiguration { observer, pending, .. } => {
+                Limit { kind: LimitKind::OpenConfiguration, observer, pending }
+            }
+        })
+        .collect();
+    v.sort_by_key(|l| (l.kind, l.observer));
+    v
 }
 
 /// The report's stale pairs in the result's order, `(rule, observer)`.
@@ -316,6 +334,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
             spellings: spellings(r),
             unwitnessed_patterns: r.unwitnessed_patterns(),
             run_reasons,
+            limits: limits(r),
         };
     }
     let refused = facts.set.state == SetState::Refused;
@@ -335,6 +354,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
         spellings,
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     }
 }
 

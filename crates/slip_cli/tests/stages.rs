@@ -662,6 +662,7 @@ impl Fx {
             tokens: slip_model::result::Tokens::default(),
             unwitnessed_patterns: vec![],
             run_reasons: Vec::new(),
+            limits: Vec::new(),
         }
     }
 

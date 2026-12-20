@@ -2365,9 +2365,9 @@ every claim holding in both parses of this observer, with or without a
 namespace rule (WP-285: no step of G-str's argument reads a rule; what the
 rule supplied in the migration is the claim's mapping, and a claim carries its
 own key). Without a namespace rule step 2r compares string sites alone: no set
-site passes (none is recorded), and no failed attempt is discharged through
-its selection (step 3: every unmatched attempt is a `derived_changed`
-finding, as with no context). If every site passes yet no site's strict payloads
+site passes (none is recorded). Step 3 decides a failed attempt with or
+without one (WP-289: the attempt rule reads the walk's places and the
+holders' units, never a rule). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
 `CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
 frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
@@ -2484,12 +2484,21 @@ specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
-units) must be equal and determinate, accepted by step 2r with no
-changed string site, or among no group compared (§4.1). A changed
-string site needs a link from the attempt's deduced argument to that
-literal operand before it can discharge the attempt. A selection
-place alone does not supply that link. Those units write what each
-construct selected. A key
+units) must be equal and determinate, accepted by step 2r (whatever its
+sites were, a changed string site included: WP-289), or among no group
+compared (§4.1). Those units write what each construct selected. A
+holder accepted through a changed string site discharges like any
+other: G-str passes a literal only as the operand of an array-to-pointer
+decay, in a frame that is otherwise equal (the relaxed digest covers
+every row but the literal's own), so the holder's every selection is the
+same in both images and only the pointer's target text differs. What
+reads the literal's bound (`sizeof`, a reference to the array, a
+template deducing `N`, an array initialised from it, a literal as a
+template argument) leaves no string site: the literal is then a
+`changed` row of a holder step 2r does not accept, and the attempt
+stays. An attempt that fails for `T = char[N]` in each image (the
+stringized text changed its length) names the bound in its key only:
+the selection it fed is in the holder, and the holder is the same. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
@@ -2509,18 +2518,19 @@ that substitution's key (`subst:<outer key>`), proves when every such
 outer key is the same in both images or is itself proven, up the chain
 Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
-unmatched attempt a finding.
+unmatched attempt a finding. The verify job gives every comparison one,
+with or without a namespace rule (WP-289).
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
-a finding names one reason, from a closed list of sixteen
+a finding names one reason, from a closed list of fifteen
 (`slip_verify::compare::UNPROVEN_REASONS`). The comparison works it out
 after the decision, reading the same records in the same order as the
 rule, and no rule, state or verdict reads it. It goes to the report
 only (step 5, "Blame"). The reason is the first that applies, over
 the key's unmatched digests, pre-image first:
-- `attempt/no-context`: the comparison has no step 2r context, or one
-  without a namespace rule (WP-285: string sites alone), so no
-  attempt is decided (not counted in `verify.relaxed.attempts_unproven`);
+- `attempt/no-context`: the comparison has no step 2r context, so no
+  attempt is decided (not counted in `verify.relaxed.attempts_unproven`;
+  the verify job always gives one since WP-289);
 - `attempt/not-attempt`: an unmatched unit of the key is not a failed
   attempt;
 - `attempt/no-feed`: the image's walk records no places for the
@@ -2538,9 +2548,9 @@ the key's unmatched digests, pre-image first:
   substitution place);
 - `attempt/no-holder`: the places have no holder and no outer key;
 - for the first holder whose units are not all equal and determinate:
-  `holder/indeterminate` when a unit of it is indeterminate,
-  `holder/string` when step 2r accepts it with a changed string site,
-  else `holder/differs`;
+  `holder/indeterminate` when a unit of it is indeterminate, else
+  `holder/differs` (WP-289 retired `holder/string`: a holder step 2r
+  accepts is the same);
 - `outer/unproven`: every holder is the same, so an outer key
   (`subst:<outer key>`, WP-391) is neither the same in both images nor
   itself proven.
@@ -4477,7 +4487,8 @@ G-str does not accept, §4.4; the findings they cause are listed under
 sites); then the reasons that bar the run and leave the tier as the
 comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
 first observer in plan order that failed it, §10.3) and
-`ownership_pending` (§9.3).
+`ownership_pending` (§9.3: only when the declaration has a namespace
+rule).
 
 **Why a changed string is never strict** (WP-285). G-str (§4.4) proves that
 the only difference at the site is the spelling of a name whose change is
@@ -4511,7 +4522,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `spelling` | an obligation did not pass (§10.3) |
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
-| `ownership_pending` | an observer's ownership is pending (§9.3) |
+| `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
@@ -4560,7 +4571,7 @@ label decides nothing.
 `rename` and `check` print one line after `verify:`:
 
 ```
-tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
+tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
 
 and, only when some observer has a `consequence`, three more:
@@ -4574,6 +4585,18 @@ not accepted: <n> observer(s)
 the first count over `not_accepted` observers whose reasons are
 `consequence` with `only` (and `tier_rule`), the second over the others.
 
+**Limits** (WP-290). Beside the tiers and reasons, `Acceptance.limits`
+lists, in plan order, what the run knowingly does not check and does
+not hold against acceptance. One kind today: `open_configuration`, an
+observer whose shard has section 44 when the declaration has no
+namespace rule (§9.3), with its position, observer, main file and the
+section (causes, opener). A limit is no reason: it changes no tier, and
+no option makes it one. The tier line ends with `; limits
+open_configuration <n>` when there is one; the JSON acceptance has
+`limits` (each `{ "limit", "position", "observer", "main", "causes",
+"file", "line", "column" }`) only then, so a run without one prints and
+renders as before.
+
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
 pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
@@ -4583,8 +4606,10 @@ pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, o
                   StringQualifiedName { sites: u64 } }
 pub struct ObserverAcceptance { pub position: u64, pub observer: Digest, pub main: Vec<u8>,
                                 pub state: State, pub tier: Tier, pub reasons: Vec<Reason> }
+pub enum Limit { OpenConfiguration { position: u64, observer: Digest, main: Vec<u8>,
+                                    pending: slip_model::ownership::Pending } }
 pub struct Acceptance { pub run: Tier, pub observers: Vec<ObserverAcceptance>,
-                        pub reasons: Vec<RunReason> }
+                        pub reasons: Vec<RunReason>, pub limits: Vec<Limit> }
 impl Acceptance {
     pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
     pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
@@ -4592,7 +4617,8 @@ impl Acceptance {
     pub fn consequence_line(&self) -> Option<String>;
     pub fn to_json(&self) -> slip_model::json::Value;
 }
-impl Report { pub fn acceptance(&self) -> Acceptance; }
+impl Report { pub fn acceptance(&self) -> Acceptance; pub fn limits(&self) -> Vec<Limit>; }
+pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::run: any namespace rule
 ```
 
 ## 8. What this does not show
@@ -5622,19 +5648,23 @@ stale, or holds a kept key, exactly as it would be without Rule U.
 - **verified**: at least one observer was selected; every selected
   observer is `verified` or `unchanged`; *no selected observer is stale;
   every obligation passed (§10.3); the ownership fold found no
-  conflict and no unkeyable entry (§9.6); and no observer's shard has an
-  `ownership_pending` section*;
+  conflict and no unkeyable entry (§9.6); and, when the declaration has
+  a namespace rule, no observer's shard has an `ownership_pending`
+  section*;
 - **not verified**: some observer is `mismatch` or `not_parsed`; *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
-  unkeyable entry (§9.6); or some observer's shard (this run's, `ok`,
-  whatever its verdict) has an `ownership_pending` section*;
+  unkeyable entry (§9.6); or the declaration has a namespace rule and
+  some observer's shard (this run's, `ok`, whatever its verdict) has an
+  `ownership_pending` section*;
 - **incomplete**: neither of those.
 
 A stale observer, a failed obligation, an ownership conflict or
-unkeyable entry, and an `ownership_pending` section are facts about the
-post-image, like a `mismatch`: they make the run not verified also when
-other observers are `unverifiable` or `failed`.
+unkeyable entry, and (under a namespace rule) an `ownership_pending`
+section are facts about the post-image, like a `mismatch`: they make the
+run not verified also when other observers are `unverifiable` or
+`failed`. Without a namespace rule an `ownership_pending` section is the
+limit `open_configuration` (below) and bars nothing.
 
 **The ownership causes a translation unit dropped** (section 44, WP-180
 fix round 4, MF-D1). Step 1's walk of the post-image under the run's
@@ -5645,7 +5675,8 @@ of the translation unit, it drops them from `<order>` (`spec/digest.md`
 the first opener (`file`, `line`, `column`; 0, 0 when not located), in
 the shard's `ownership_pending` section. Its verdict is unchanged: a
 `verified` verdict with the section stays `verified` for the observer,
-and the run is not verified by the section (above). The section is
+and, under a namespace rule, the run is not verified by the section
+(above; without one it is a limit, below). The section is
 read from every `ok` shard of this run, whatever its verdict, after the
 shard passes the checks of "This run's shard". Section 44 is critical
 (`spec/model.md` §5): a reader that predates it refuses the shard
@@ -5655,6 +5686,53 @@ it was before the section existed. A consumer that turns the
 observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.
+
+**Section 44 and the declaration: the limit `open_configuration`**
+(WP-290). Whether section 44 bars the run is decided by the trusted base
+from the declaration alone (`slip_verify::run::ownership_pending_blocks`):
+it bars the run when `Declared.rules` holds a rule of kind namespace,
+alone or beside rules of other kinds. No consumer, flag or option
+decides it, and none turns the limit back into a bar. Under a namespace
+rule nothing changes: the section is the run reason `ownership_pending`
+(§7.4), the observer's reason of that name, the migration's reason
+`ownership` (§10.5), and the report's `ownership pending` lines and
+`agreement.ownership_pending` (§9.4), byte for byte as before WP-290.
+Without one, each observer whose shard has the section is a **limit**
+`open_configuration` at the section's opener: it is no reason of the
+observer or of the run, the run's verdict and tier are what the rest of
+the run gives, and the limit is printed by every consumer (`slip verify`,
+`rename`, `check` and `apply`, §9.4, `spec/edits.md` §10.5) and stored in
+the result (`limits`, `spec/edits.md` §8.5), each naming the opener
+(`file:line:column`) and the observer's main file so the user knows
+where to look. Slip does not resolve the skipped inclusion itself
+(where it would lead is the preprocessor's fact, and the section is the
+walk's record of it); it does not refuse at plan time.
+
+What the limit knowingly no longer stops: a read-only dependency header
+holds
+
+```
+#ifdef DEP_WITH_OUR_API
+#include "owned/api.h"
+inline void g() { owned::f(); }
+#endif
+```
+
+in a group no compile command of the run enters. Renaming `owned::f`
+(a function rule, no namespace rule) breaks the dependency's own build
+with `DEP_WITH_OUR_API` on, and neither this run nor the build sees it:
+the group's tokens are never parsed in any observer. When the walk holds
+a cause for the group (§2.1 rule (2): a condition that read an owned or
+influenced macro, a tainted file, or a command-line `-D`/`-U`,
+`kiln/skipped-include-rows`) in a translation unit no rule matched a key
+of, the run reports `limit open_configuration at <dep.h>:1:1 in <main>`.
+Where the walk holds no cause (a macro no build of the run defines or
+undefines) there is no section 44 and no limit: that is §2.1's named
+limit (iii), as before WP-290. Under a namespace rule the same shape
+still bars the run (a namespace move changes every entity under it, and
+the migration keeps its verdicts). A translation unit that matches a
+rule key applies the causes to `<order>` (indeterminate), with or
+without a namespace rule: the limit is only the dropped-cause case.
 
 **Command-line-hidden read-only skipped groups** (section 47, WP-180
 limit (iii) option (c)). Under a non-empty rule table, step 1's walk
@@ -5796,7 +5874,7 @@ Other members, each present only when it applies:
                "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2; name: the least name of a folded `kept_via` row whose key is the kept key or `kept_unfit` row of its index, null without one */
                "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
-                                        "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
+                                        "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4; only under a namespace rule (WP-290, §9.3) */
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
                                     "by_macro": [ { "macro": <name>, "groups": <n> }, … ],  /* top 20 root macros by groups desc, macro name asc; N-g1 */
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
@@ -5810,6 +5888,9 @@ Other members, each present only when it applies:
                                    "cuts_more": <n> },  /* omitted when empty; section 64 (ignorable) */
                "token_cover": [ { "token": <index>, "read": <n>, "vouched": <n>, "covered": <n>,
                                   "not_instantiated": [ <main file>, … ] }, … ] }  /* omitted when empty; one per declared token some observer compared mapped, ascending by token: the cover check over the verify shards' `token_homes` (section 39); `not_instantiated` lists, in plan order, the observers with an entry that has no row and is not covered (WP-294, `spec/digest.md` §8.2) */
+"limits": [ { "limit": "open_configuration", "position": <n>, "observer": <id>, "main": <path>,
+              "causes": [ <cause>, … ], "file": <path>, "line": <n>, "column": <n> }, … ]
+                                                           WP-290 (§7.4, §9.3): section 44 without a namespace rule; plan order; after "agreement", omitted when empty
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -5844,7 +5925,8 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
   not listed: <n> (see the report)               under a stale line, the entities of its counts the shard did not list (`named_more`)
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
-ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
+ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`; only under a namespace rule (WP-290, §9.3)
+limit open_configuration at <file>:<line>:<column> in <main file>: <causes, ", "> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    WP-290 (§9.3): section 44 without a namespace rule, in plan order; at most 100, then `limit open_configuration: <n> more (see the report)`
 note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0

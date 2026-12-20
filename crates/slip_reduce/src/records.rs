@@ -20,7 +20,7 @@ pub(crate) const NOTES_MAX: usize = 8;
 
 /// A range of a file, the file by path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Site {
+pub struct Site {
     pub path: Vec<u8>,
     pub lo: u64,
     pub hi: u64,
@@ -28,7 +28,7 @@ pub(crate) struct Site {
 
 /// An insertion site `(path, at, side, rank)`, the file by path (WP-174).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ISite {
+pub struct ISite {
     pub path: Vec<u8>,
     pub at: u64,
     pub side: Side,
@@ -38,7 +38,7 @@ pub(crate) struct ISite {
 /// A piece with its copy's file by path (§5.3: "a copy piece compared by
 /// its file's path and its range"). The variant order is the tag order.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum KPiece {
+pub enum KPiece {
     Literal(Vec<u8>),
     Copy(Site),
     Spelled { key: Digest, text: Vec<u8> },

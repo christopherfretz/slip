@@ -2400,55 +2400,66 @@ fn wp180_rename_f_tree(name: &str, b_flags: &str, b_define: bool) -> Tree {
     t
 }
 
-/// WP-180 re-check e SF-E3 + N-E2: section 44 (`ownership_pending`) driven end
-/// to end through `slip rename --write` / `slip check` / `conclude::permits`.
-/// Prints `ownership pending: 1 observer(s)` BEFORE `state not_verified`, prints
-/// the `ownership pending ... dep/dep.h:1:1` detail line, refuses `--write` with
-/// stderr naming `ownership pending 1`, and leaves the tree untouched. Also
-/// verifies `slip apply --write` names a cause on stderr.
+/// The one `limit open_configuration` line of `stdout` (`spec/verify.md`
+/// §9.4, WP-290): at `dep/dep.h:1:1`, in the observer of `main`, with
+/// the one cause `cause`.
+fn wp290_limit_line<'a>(stdout: &'a str, cause: &str, main: &str) -> &'a str {
+    let lines: Vec<&str> =
+        stdout.lines().filter(|l| l.starts_with("limit open_configuration at ")).collect();
+    assert_eq!(lines.len(), 1, "{stdout}");
+    let l = lines[0];
+    assert!(
+        l.contains("dep/dep.h:1:1 in ") && l.contains(&format!("{main}: unsupported {cause} (")),
+        "{l}"
+    );
+    l
+}
+
+/// WP-180 re-check e SF-E3 + N-E2, under WP-290 (`spec/verify.md` §9.3):
+/// section 44 (`ownership_pending`) driven end to end through `slip
+/// rename`, `slip check` and `slip apply`. `b.cpp` defines `DEP_NO_F`, so
+/// read-only `dep/dep.h` skips the group that includes `h.h` and calls
+/// `f`; a dependency build without it calls `f`. A rename's declaration
+/// has no namespace rule, so the section is the limit `open_configuration`:
+/// the run is verified, no `ownership pending` line is printed, every
+/// consumer prints the same limit line naming the opener and `b.cpp`, the
+/// tier line counts it, and the result permits `--patch` and `--write`.
+/// (Before WP-290 the result was `not_verified`, `ownership pending 1`;
+/// under a namespace rule it still is: `ownership_observers.rs`
+/// `wp180_fr4_*` and `wp290_fr4_namespace_rule_beside_a_rename_rule_still_blocks`.)
 #[test]
 fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
+    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
     let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
     let plan = t.plan("store");
     let before = t.snapshot();
-    let out = rename(&t, &plan, &["--readonly", "src/dep", "--write"]);
-    assert_eq!(out.code(), Some(1), "{out:?}");
-    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
-    // N-E2 tally line appears BEFORE `state not_verified`.
-    let tally_pos = out
-        .stdout
-        .find("ownership pending: 1 observer(s)\n")
-        .unwrap_or_else(|| panic!("missing ownership pending tally before state:\n{}", out.stdout));
-    let state_pos = out.stdout.find("state not_verified\n").unwrap();
-    assert!(tally_pos < state_pos, "tally must precede state:\n{}", out.stdout);
-    // Detail line after state names the cause and opener location.
-    assert!(
-        out.stdout.contains(
-            "ownership pending unsupported ownership/skipped-group-reads-owned-macro at "
-        ) && out.stdout.contains("dep/dep.h:1:1"),
-        "{}",
-        out.stdout
-    );
-    // N-E2 stderr refusal names `ownership pending 1`.
-    assert!(
-        out.stderr
-            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
-        "{}",
-        out.stderr
-    );
-    assert_eq!(t.snapshot(), before, "tree must not be written");
+    let out = rename(&t, &plan, &["--readonly", "src/dep"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+    let limit = wp290_limit_line(&out.stdout, CAUSE, "src/b.cpp");
+    let tier = out.stdout.lines().find(|l| l.starts_with("tier ")).unwrap();
+    assert!(tier.ends_with("; limits open_configuration 1"), "{tier}");
+    assert_eq!(t.snapshot(), before, "no --write");
 
-    // N-F4: `slip apply --write` (and `--patch`) on the stored result names
-    // `ownership pending 1` on stderr, matching `slip rename`.
+    // `slip check` of the same edit set: the same result and limit line.
+    let check = t.slip(&[
+        "check",
+        "--plan",
+        &plan,
+        "--round",
+        "1",
+        "--edits",
+        &out.id("edits"),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(check.code(), Some(0), "{check:?}");
+    assert_eq!(check.id("result"), out.id("result"), "{check:?}");
+    assert_eq!(wp290_limit_line(&check.stdout, CAUSE, "src/b.cpp"), limit);
+
+    // `slip apply` reads the limit from the stored result.
     let result_id = out.id("result");
-    let app = t.slip(&["apply", "--result", &result_id, "--write", "--store", "store"]);
-    assert_eq!(app.code(), Some(1), "{app:?}");
-    assert!(
-        app.stderr
-            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
-        "{}",
-        app.stderr
-    );
     let patch_path = t.path("out.patch");
     let app_patch = t.slip(&[
         "apply",
@@ -2459,21 +2470,139 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
         "--store",
         "store",
     ]);
-    assert_eq!(app_patch.code(), Some(1), "{app_patch:?}");
+    assert_eq!(app_patch.code(), Some(0), "{app_patch:?}");
+    assert_eq!(wp290_limit_line(&app_patch.stdout, CAUSE, "src/b.cpp"), limit);
+    assert!(patch_path.exists(), "the patch is written");
+    assert_eq!(t.snapshot(), before, "--patch writes no tree file");
+    let app = t.slip(&["apply", "--result", &result_id, "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(0), "{app:?}");
+    assert_eq!(wp290_limit_line(&app.stdout, CAUSE, "src/b.cpp"), limit);
+    assert!(app.stderr.is_empty(), "{}", app.stderr);
+    assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint renamed(int x) { return x + 1; }\n");
+}
+
+/// WP-290 (`spec/verify.md` §9.3): the dependency header of the stated
+/// limit, end to end. Read-only `dep/dep.h` calls owned `owned::f` under
+/// `#ifdef DEP_WITH_OUR_API`; `b.cpp`'s command line defines and then
+/// undefines the macro, so the walk holds `kiln/skipped-include-rows` for
+/// the group. `slip rename --write` renames `owned::f`, the run is
+/// verified, and the limit line names the opener `dep/dep.h:1:1` and
+/// `b.cpp`; `slip apply` of the stored result prints the same line.
+/// Without the command line no input reads the macro: no cause and no
+/// limit line (limit (iii) of §2.1).
+#[test]
+fn wp290_rename_dep_with_our_api_prints_the_limit() {
+    for flags in ["-DDEP_WITH_OUR_API -UDEP_WITH_OUR_API", ""] {
+        let name = if flags.is_empty() { "wp290-dep-api-plain" } else { "wp290-dep-api-cmd" };
+        let t = Tree::new(name);
+        t.write("src/owned/api.h", "#pragma once\nnamespace owned { int f(int); }\n");
+        t.write("src/a.cpp", "#include \"owned/api.h\"\nint owned::f(int x) { return x + 1; }\n");
+        t.write(
+            "src/dep/dep.h",
+            "#ifdef DEP_WITH_OUR_API\n#include \"../owned/api.h\"\n\
+             inline int g() { return owned::f(1); }\n#endif\nint dep_other();\n",
+        );
+        t.write("src/b.cpp", "#include \"dep/dep.h\"\nint user() { return dep_other(); }\n");
+        let dir = t.root.to_str().unwrap().to_owned();
+        let items: Vec<String> = [("src/a.cpp", ""), ("src/b.cpp", flags)]
+            .iter()
+            .map(|(u, f)| {
+                format!(
+                    "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                     -std=c++17 {f} -c {u}\"}}"
+                )
+            })
+            .collect();
+        t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+        let plan = t.plan("store");
+        let out = t.slip(&[
+            "rename",
+            "--plan",
+            &plan,
+            "--from",
+            "owned::f",
+            "--to",
+            "renamed",
+            "--owned",
+            "src",
+            "--readonly",
+            "src/dep",
+            "--store",
+            "store",
+            "-j",
+            "2",
+            "--write",
+        ]);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+        assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+        assert_eq!(
+            t.read("src/a.cpp"),
+            "#include \"owned/api.h\"\nint owned::renamed(int x) { return x + 1; }\n"
+        );
+        assert!(t.read("src/dep/dep.h").contains("owned::f(1)"), "the dependency is not edited");
+        let app = t.slip(&[
+            "apply",
+            "--result",
+            &out.id("result"),
+            "--patch",
+            "p.patch",
+            "--store",
+            "store",
+        ]);
+        if flags.is_empty() {
+            assert!(!out.stdout.contains("limit open_configuration"), "{}", out.stdout);
+            assert!(!app.stdout.contains("limit open_configuration"), "{}", app.stdout);
+        } else {
+            let limit = wp290_limit_line(&out.stdout, "kiln/skipped-include-rows", "src/b.cpp");
+            assert_eq!(
+                wp290_limit_line(&app.stdout, "kiln/skipped-include-rows", "src/b.cpp"),
+                limit
+            );
+        }
+    }
+}
+
+/// WP-290: `slip apply` names `ownership pending <n>` as a cause only under
+/// a namespace rule (`spec/edits.md` §10.5). The witness of
+/// [`wp180_sf_e3_and_ne2_rename_witness_pending_names_cause`] with `a.cpp`'s
+/// edits dropped: `not_verified` for `a.cpp` alone; `check` and `apply`
+/// name no pending cause, and both print the limit line.
+#[test]
+fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
+    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
+    let t = wp180_rename_f_tree("wp290-apply-cause", "", true);
+    let plan = t.plan("store");
+    let ren = rename(&t, &plan, &["--readonly", "src/dep"]);
+    assert_eq!(last_state(&ren), Some("verified"), "{ren:?}");
+    let mut set = edit_set(&t, "store", &ren.id("edits"));
+    let file_a = file_of(&set, &t, "src/a.cpp");
+    set.edits.retain(|e| e.file != file_a);
+    set.files.remove(file_a as usize);
+    for e in &mut set.edits {
+        if e.file > file_a {
+            e.file -= 1;
+        }
+    }
+    let chk = check_with(&t, &plan, &set, "stale.edts");
+    assert_eq!(last_state(&chk), Some("not_verified"), "{chk:?}");
+    assert!(!chk.stdout.contains("ownership pending"), "{}", chk.stdout);
+    let limit = wp290_limit_line(&chk.stdout, CAUSE, "src/b.cpp");
+    let app = t.slip(&["apply", "--result", &chk.id("result"), "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(1), "{app:?}");
+    assert_eq!(wp290_limit_line(&app.stdout, CAUSE, "src/b.cpp"), limit);
     assert!(
-        app_patch
-            .stderr
-            .contains("its state `not_verified` (ownership pending 1) does not permit `--patch`"),
+        app.stderr.contains("its state `not_verified` (") && app.stderr.contains("stale 1"),
         "{}",
-        app_patch.stderr
+        app.stderr
     );
-    assert!(!patch_path.exists(), "patch file must not be written");
-    assert_eq!(t.snapshot(), before, "tree must still not be written");
+    assert!(!app.stderr.contains("ownership"), "{}", app.stderr);
 }
 
 /// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
-/// indeterminate since WP-216 (D2: `state not_verified`, exit 1, the
-/// pending cause `kiln/skipped-include-rows`), records
+/// the pending cause `kiln/skipped-include-rows` since WP-216 (D2), which
+/// without a namespace rule is the limit `open_configuration` since WP-290
+/// (`state verified`, exit 0, the limit line naming the opener), records
 /// `verify.ownership.cmdline_skipped_groups` and per-site note naming
 /// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
 /// rename without cmdline-hidden read-only skipped groups.
@@ -2483,12 +2612,12 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
-    assert_eq!(out.code(), Some(1), "{out:?}");
-    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
-    assert!(
-        out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
-        "{out:?}"
-    );
+    // WP-290: without a namespace rule the pending cause is the limit
+    // `open_configuration`, and the run is verified.
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(!out.stdout.contains("ownership pending"), "{out:?}");
+    wp290_limit_line(&out.stdout, "kiln/skipped-include-rows", "src/b.cpp");
     assert!(
         out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
         "{}",

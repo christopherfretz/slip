@@ -99,7 +99,8 @@ impl MarkableEdit {
 /// The caller contract (`m4-trusted-base-gaps.md` §4.2, §5.1; WP-285): the
 /// list is the same whatever the rules. Without a namespace rule the caller
 /// also requires each claim's range to be exactly one name on both sides
-/// (`spelling::exact_name_claims`) and discharges no failed attempt.
+/// (`spelling::exact_name_claims`); failed attempts are decided with or
+/// without one (WP-289).
 pub fn markable_edits_from_overlay(overlay: &Overlay) -> Vec<MarkableEdit> {
     if !overlay.has_spans() {
         return Vec::new();
