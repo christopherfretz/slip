@@ -19,6 +19,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::{
@@ -34,6 +35,7 @@ use slip_model::{FileRef, Status};
 use slip_verify::conclude::{Allow, Concluded, Facts, Scan, conclude, permits, state, tally};
 use slip_verify::guards::overlay_inputs;
 use slip_verify::run::Report;
+use slip_verify::run::acceptance::{Limit, Tier};
 
 /// The report of a run without rules over two observers whose states give
 /// `verdict`, through `set`'s overlay (without obligations), and that
@@ -1491,4 +1493,231 @@ fn s8_5_wp284_run_wide_blockers_are_not_verified() {
     let r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
     let (c, _) = outcome_result(&s, &r, false, &[]);
     assert_eq!(c.state, State::NotVerified);
+}
+
+// ---------------------------------------------------------------------------
+// §9.3 (WP-290): section 44 is a run-wide reason under a namespace rule,
+// and the limit `open_configuration` under any other rules.
+
+/// Section 44 as the walk writes it for x1 of WP-180 fix round 4.
+fn pending_section() -> slip_model::ownership::Pending {
+    slip_model::ownership::Pending {
+        causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".to_owned()],
+        file: b"/s/dep/dep.h".to_vec(),
+        line: 1,
+        column: 1,
+    }
+}
+
+/// A run of `set` under `rules` over two observers: `0xa0`, `verified`
+/// with section 44, and `second`'s shard at `0xa1`.
+fn pending_report(set: &EditSet, rules: Vec<slip_model::keys::Rule>, by_outcome: bool) -> Report {
+    let run = outcome_run(set, rules);
+    let mut first = run.verified(0xa0);
+    first.ownership_pending = Some(pending_section());
+    first.validate().unwrap();
+    let second = if by_outcome { run.by_outcome(0xa1) } else { run.verified(0xa1) };
+    outcome_report(&run, &[first, second])
+}
+
+/// Everything a run with a namespace rule and section 44 prints and
+/// stores: the report's text and JSON, the acceptance, the conclusion,
+/// and the result's content id. Blessed at the base before WP-290: a
+/// namespace rule, alone or beside a rename rule, keeps every byte.
+#[test]
+fn s9_3_wp290_namespace_rule_pending_keeps_every_byte() {
+    let s = set(SetFacts::default());
+    let mut out = String::new();
+    for (name, rules) in [
+        ("namespace", vec![rule(KeyKind::Namespace, "n", "m")]),
+        (
+            "namespace_beside_rename",
+            vec![rule(KeyKind::Namespace, "n", "m"), rule(KeyKind::Function, "f", "g")],
+        ),
+    ] {
+        let r = pending_report(&s, rules, false);
+        assert_eq!(r.verdict(), RunVerdict::NotVerified, "{name}");
+        let (c, result) = outcome_result(&s, &r, false, &[]);
+        assert_eq!(c.state, State::NotVerified, "{name}");
+        assert!(!permits(&result, &s, ALL_ALLOWED), "{name}");
+        let a = r.acceptance();
+        let _ = writeln!(out, "## {name}\n{}", r.to_text());
+        let _ = writeln!(out, "{}", slip_model::json::write_pretty(&r.to_json()).unwrap());
+        let _ = writeln!(out, "{}", a.tier_line());
+        let _ = writeln!(out, "{}", slip_model::json::write_pretty(&a.to_json()).unwrap());
+        let _ = writeln!(out, "state {} verdict {:?}", c.state.name(), c.verdict);
+        let id = slip_model::formats::content_id(&result.to_bytes()).unwrap();
+        let _ = writeln!(out, "result {id}");
+    }
+    common::golden("conclude", "wp290_namespace_pending.txt", &out);
+}
+
+/// §9.3 (WP-290): under a rename rule only, section 44 bars nothing. The
+/// run is `verified` (or by outcome beside a `mismatch` in the tier), the
+/// limit is in the report's text and JSON, in the acceptance and its tier
+/// line, and in the stored result (version 6, both forms round trip), and
+/// the result permits a write.
+#[test]
+fn s9_3_wp290_rename_rule_pending_is_a_limit() {
+    let s = set(SetFacts::default());
+    for (by_outcome, want) in [(false, State::Verified), (true, State::VerifiedByOutcome)] {
+        let r = pending_report(&s, vec![rule(KeyKind::Function, "f", "g")], by_outcome);
+        assert_eq!(r.ownership_pending().count(), 0);
+        assert_eq!(r.open_configurations().count(), 1);
+        let want_verdict = if by_outcome { RunVerdict::NotVerified } else { RunVerdict::Verified };
+        assert_eq!(r.verdict(), want_verdict);
+        // The report: a limit line, no `ownership pending` line.
+        let text = r.to_text();
+        assert!(!text.contains("ownership pending"), "{text}");
+        let line = "limit open_configuration at /s/dep/dep.h:1:1 in /m.cc: unsupported \
+                    ownership/skipped-group-reads-owned-macro (";
+        assert_eq!(text.lines().filter(|l| l.starts_with(line)).count(), 1, "{text}");
+        let json = r.to_json();
+        assert!(json.get("agreement").and_then(|a| a.get("ownership_pending")).is_none());
+        let limits = json.get("limits").and_then(slip_model::json::Value::as_array).unwrap();
+        assert_eq!(limits.len(), 1);
+        let l = &limits[0];
+        assert_eq!(l.get("limit").and_then(|v| v.as_str()), Some("open_configuration"));
+        assert_eq!(l.get("file").and_then(|v| v.as_str()), Some("/s/dep/dep.h"));
+        assert_eq!(l.get("line").and_then(slip_model::json::Value::as_u64), Some(1));
+        // The acceptance: no reason, one limit.
+        let a = r.acceptance();
+        let tier = if by_outcome { Tier::ByOutcome } else { Tier::Strict };
+        assert_eq!((a.run, a.reasons.as_slice()), (tier, &[][..]));
+        assert!(a.observers.iter().all(|o| o.reasons.is_empty()), "{:?}", a.observers);
+        assert_eq!(
+            a.limits,
+            [Limit::OpenConfiguration {
+                position: 0,
+                observer: d(0xa0),
+                main: b"/m.cc".to_vec(),
+                pending: pending_section(),
+            }]
+        );
+        assert!(a.tier_line().ends_with("; limits open_configuration 1"), "{}", a.tier_line());
+        // The stored result.
+        let (c, result) = outcome_result(&s, &r, false, &[]);
+        assert_eq!(c.state, want);
+        let stored = [slip_model::result::Limit {
+            kind: slip_model::result::LimitKind::OpenConfiguration,
+            observer: d(0xa0),
+            pending: pending_section(),
+        }];
+        assert_eq!(result.limits, stored);
+        let bytes = result.to_bytes();
+        assert_eq!(slip_model::result::TransformResult::from_bytes(&bytes).unwrap(), result);
+        let back = slip_model::result::TransformResult::from_json(&result.to_json());
+        assert_eq!(back.unwrap(), result);
+        let version = result.to_json().get("version").and_then(slip_model::json::Value::as_u64);
+        assert_eq!(version, Some(6));
+        assert!(permits(&result, &s, Allow::default()));
+    }
+}
+
+/// §9.3 (WP-290): the policy is the declaration's. Any namespace rule in
+/// `Declared.rules` makes section 44 bar the run, beside rules of other
+/// kinds too; rules of other kinds alone, or none, never do.
+#[test]
+fn s9_3_wp290_policy_is_the_declarations() {
+    use slip_verify::run::ownership_pending_blocks;
+    let ns = || rule(KeyKind::Namespace, "n", "m");
+    let fun = || rule(KeyKind::Function, "f", "g");
+    let class = || rule(KeyKind::Class, "C", "D");
+    for (rules, blocks) in [
+        (vec![], false),
+        (vec![fun()], false),
+        (vec![class(), fun()], false),
+        (vec![ns()], true),
+        (vec![ns(), fun()], true),
+        (vec![class(), ns(), fun()], true),
+    ] {
+        let declared = common::declared(rules.clone());
+        assert_eq!(ownership_pending_blocks(&declared), blocks, "{rules:?}");
+        if rules.is_empty() {
+            continue;
+        }
+        let s = set(SetFacts::default());
+        let r = pending_report(&s, rules.clone(), false);
+        assert_eq!(r.ownership_pending().count(), usize::from(blocks), "{rules:?}");
+        assert_eq!(r.open_configurations().count(), usize::from(!blocks), "{rules:?}");
+        let want = if blocks { RunVerdict::NotVerified } else { RunVerdict::Verified };
+        assert_eq!(r.verdict(), want, "{rules:?}");
+        let (c, _) = outcome_result(&s, &r, false, &[]);
+        assert_eq!(c.limits.len(), usize::from(!blocks), "{rules:?}");
+        assert_eq!(c.state, if blocks { State::NotVerified } else { State::Verified }, "{rules:?}");
+    }
+}
+
+/// A report of `run` whose shards are added in the order given (plan
+/// order), each `verified` with section 44.
+fn pending_in_plan_order(run: &Run, observers: &[u8]) -> Report {
+    let mut r = run.report();
+    for &o in observers {
+        let mut s = run.verified(o);
+        s.ownership_pending = Some(pending_section());
+        s.validate().unwrap();
+        r.add(&s.observer, b"/m.cc", Some(&s), common::MAP_OK);
+    }
+    r
+}
+
+/// The policy reads every rule of the table, not its first: a namespace
+/// rule declared inside a namespace (`relocate n::sys => n :: os`, parent
+/// `Unit`) sorts after a rule at the root (`relocate f => g`, parent
+/// `Root`). The declaration still has a namespace rule, so section 44
+/// still bars the run.
+#[test]
+fn s9_3_wp290_nested_namespace_rule_sorted_after_a_root_rule_still_blocks() {
+    use slip_model::keys::{Name, Parent, Rule};
+    let n = d(0x77);
+    let ns = Rule {
+        parent: Parent::Unit(n),
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"sys".to_vec()),
+        disc: None,
+        to_parent: Parent::Unit(n),
+        to_name: Name::Identifier(b"os".to_vec()),
+    };
+    let rules = vec![ns, rule(KeyKind::Function, "f", "g")];
+    let declared = common::declared(rules.clone());
+    let kinds: Vec<KeyKind> = declared.rules().rules().iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, [KeyKind::Function, KeyKind::Namespace], "the namespace rule sorts last");
+    assert!(slip_verify::run::ownership_pending_blocks(&declared), "a namespace rule is declared");
+    let s = set(SetFacts::default());
+    let mut run = Run::new(rules, Some(overlay_for(&s)));
+    run.plan_observers = 1;
+    let r = pending_in_plan_order(&run, &[0xa0]);
+    assert_eq!(r.ownership_pending().count(), 1);
+    assert_eq!(r.open_configurations().count(), 0);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+}
+
+/// Two observers with section 44 under a rename rule only, in a plan
+/// order (`0xa1` then `0xa0`) that is not the digest order: the result's
+/// `limits` are strictly ascending by `(kind, observer)` (§8.5), so the
+/// result validates and round trips, and the run is verified.
+#[test]
+fn s8_5_wp290_limits_out_of_digest_order_are_stored_ascending() {
+    let s = set(SetFacts::default());
+    let mut run = Run::new(vec![rule(KeyKind::Function, "f", "g")], Some(overlay_for(&s)));
+    run.plan_observers = 2;
+    let r = pending_in_plan_order(&run, &[0xa1, 0xa0]);
+    assert_eq!(r.open_configurations().count(), 2);
+    let f = Facts {
+        set: &s,
+        selected: 2,
+        report: Some(&r),
+        allow_unparsed: false,
+        scan: Scan::Done(&[]),
+    };
+    let c = conclude(&f, Some(&overlay_for(&s)));
+    assert_eq!(c.state, State::Verified);
+    let observers: Vec<_> = c.limits.iter().map(|l| l.observer).collect();
+    assert_eq!(observers, [d(0xa0), d(0xa1)], "ascending by observer");
+    let result = result_of(&c, &s, false, false, &[]);
+    assert_eq!(result.validate(), Ok(()));
+    assert_eq!(
+        slip_model::result::TransformResult::from_bytes(&result.to_bytes()).unwrap(),
+        result
+    );
 }
