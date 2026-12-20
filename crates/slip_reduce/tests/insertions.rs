@@ -155,6 +155,7 @@ fn make_shard(
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,

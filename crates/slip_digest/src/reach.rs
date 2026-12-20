@@ -2591,6 +2591,7 @@ mod tests {
             names: true,
             rule_use: false,
             reach_net,
+            tokens: &[],
             owned_lists: false,
         }
     }

@@ -288,6 +288,7 @@ fn deep_nesting_is_order_and_warmth_independent() {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let out = slip_digest::digest(&input, &opts);
                 let lookup = |prefix: &str| {
@@ -395,6 +396,7 @@ fn deep_nesting_digest_matches_query_keys() {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let out_a = slip_digest::digest(&input, &opts);
                 let out_b = slip_digest::digest(&input, &opts);
