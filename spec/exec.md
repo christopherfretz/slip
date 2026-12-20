@@ -32,6 +32,7 @@ the **verify** phase with the commands `verify`, `declare` and `units`
   VERSION                                   the text "2\n"
   plans/<plan id>.plan                      PLAN containers, named by content id
   declared/<declared id>.decl               DECL containers (spec/verify.md §2), named by content id
+  verify-pre/<request id>                   optional completed pre-image for verify §5.2
   existing/<declared id>                    ExistingRecord staleness metadata (WP-172 Stage 2)
   shards/<plan id>/<phase>.<round>/<observer id>.shard
   runs/<plan id>/<phase>.<round>.<started_unix_ns>.run
@@ -52,6 +53,13 @@ created exclusively under its final name and written and synced there
 (§2.1 "The journal"). A store that holds `write.journal` has an unfinished write of the
 working tree, and a command that opens it exclusively refuses to run
 (`spec/edits.md` §7.3).
+
+A `verify-pre/` entry is private to the producing executable. Its request
+id is defined by `spec/verify.md` §5.2. Its bytes are the completed Kiln
+snapshot followed by the 32-byte content digest of the raw request id
+and snapshot concatenated in that order. The writer publishes both in
+one rename. Removing any or all entries costs another pre-image parse on
+the next request. The cache is optional and creates no round.
 
 A run of a transform takes a round of its own for both of its phases
 (`spec/edits.md` §8): one more than the greatest round the plan has

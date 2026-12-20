@@ -3426,7 +3426,7 @@ changed files from the store, leaving the files on disk untouched.
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
    has an indeterminate unit, the verdict is `verified` and the job ends.
-4. Otherwise, with `G` as §4.1 gives it, parse the **pre-image**: the
+4. Otherwise, with `G` as §4.1 gives it, parse or restore the **pre-image** using the
    observer's own command, digested with no rules, real paths as subject
    paths, and detail for the groups of `G`. Check, in this order: the
    parse is `ok`; guard G2; its `digests`, unit lists apart, are the pre
@@ -3464,6 +3464,48 @@ each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
 `name` and `where` (and the informational `one_sided_derived` names and
 first-mark positions) and can change nothing else, with one exception that
 only withdraws on the finding path: guard G3.
+
+**Reusing the pre-image in step 4 (WP-483).** A job may restore a
+completed Kiln unit from `verify-pre/` in its store. The entry ends at
+the parse boundary. It includes the AST, written references with keys,
+declaration extents, source manager, constant evaluator, requested
+preprocessing record, lexer options, main file and buffer-to-input
+indices. Each request still runs the walk for its own `G`, with its own
+ownership, relaxed scope, edits, claims and comparison. This also applies
+to traces and consequence keys selected by the new comparison. The only
+variable front-end recording choice derived from the post request is
+whether the full preprocessing record is needed.
+
+The entry key is `H("slip.verify.pre.v1", ...)` over the following
+encodings in order, using `spec/model.md` §2 and §7.
+
+1. The complete observer including its command.
+2. The running executable’s content digest and the declaration’s rules
+   digest, followed by the preprocessing-record boolean. Written names,
+   substitution keys, declaration extents and lookup recording are on.
+   Other options are at their defaults. Any other combination misses.
+3. The list of input file references including path, size and content
+   digest, the list of negative paths and the found record (places with
+   input indices, then the file-identity classes). All three must exist.
+
+A writer requires a successful, error-free parse. Its own input list and
+lookup records must match the map evidence used for the key. The reader
+checks the whole entry against that key, then rechecks every original
+input’s real path, size and bytes, N1 and N2 **without excluding subject
+roots**, including on an identity job. These checks establish R1 and G2
+for the saved parse. R2 compares the freshly walked sums to the current
+map shard as usual. Missing evidence, an unreadable executable, a damaged
+entry or a failed validation or restore falls back to the ordinary parse
+and its guards. The run record distinguishes that work from a hit.
+
+This is a completed pre-image walk only. It cannot continue compilation,
+make placement or shadow-preprocessing queries, or supply the post-image
+for an edit. Kiln’s written-reference section preserves the miss frame
+`DiscardedNoKey` (§18.9.4), which the by-outcome comparison reads. The
+separate discarded-only marks on substitution keys (§18.14.14) are
+absent after restore at this pin. No pre-image comparison reads them.
+A new consumer of a fact absent after restore must require a fresh parse
+or carry the fact before enabling reuse.
 
 ### 5.3 Guards and reasons
 
@@ -7164,10 +7206,6 @@ is pending, until Kiln records a range for it
   map shards, and can only answer `verified` or, through G2,
   `unverifiable`. A copy of the pre-image kept at map time (or the
   overlay, inverted) would give findings.
-- **The pre-image is parsed again** for every observer that does not
-  verify at the sums. Storing unit lists for owned files at map time
-  (`digest.md` "Open questions") would remove most of those parses and cost
-  shard size; to be measured on the corpus.
 - **Mapping allocates.** `RuleTable::map` encodes each key's match to
   look it up; with a table that is not empty that is one allocation per
   key of the post-image. To be measured on the corpus with the verify job.
