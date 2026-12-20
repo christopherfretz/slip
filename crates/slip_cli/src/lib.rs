@@ -57,6 +57,14 @@ pub fn version_line() -> String {
     format!("slip {} (kiln {})", env!("CARGO_PKG_VERSION"), slip_kiln::kiln_version())
 }
 
+/// Number of times this process has locally hashed its running executable
+/// image (WP-482). Exposed for integration tests verifying demand-driven
+/// hashing (zero hashes in standalone `parse` and `verify`).
+#[doc(hidden)]
+pub fn image_hash_count() -> usize {
+    survey_key::image_hash_count()
+}
+
 /// Runs the command line `args` (after `argv[0]`) and returns the exit
 /// status (§8.5). `main` passes it through `signals::finish`.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {

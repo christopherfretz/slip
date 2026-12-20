@@ -529,7 +529,8 @@ impl Basis<'_> {
         if driver.pre_unpublished.is_none() {
             let run = &self.args.run;
             let tokens = commands::token_pool(run.jobs);
-            let options = commands::pool_options(run, tokens.jobs(), err);
+            let mut options = commands::pool_options(run, tokens.jobs(), err);
+            options.image_identity = crate::survey_key::cached_coordinator_image_identity();
             let worker = commands::worker_command(run)?;
             let summary = pool::run_with(
                 self.store,
