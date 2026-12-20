@@ -778,3 +778,106 @@ fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
     };
     assert_eq!(run("1", &["a.cpp", "b.cpp"]), run("2", &["b.cpp", "a.cpp"]));
 }
+
+/// Each repair needs an actual refutation of the recorded site. A successful
+/// one-pass move, or pulling back the whole reader, cannot satisfy this check.
+fn wp466_repair(
+    tag: &str,
+    src: &str,
+    deps: &[(&str, &str)],
+    site: &str,
+    kind: &str,
+    pins: usize,
+) -> String {
+    let root = test_root(tag);
+    let summary = run_with_options(&root, "3", src, "", deps, &["--site-ladders"]);
+    let r = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{r:?}");
+    assert_eq!(get_u64(r, "judge_rounds"), Some(2));
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    let [repair] = rows(r, "repairs") else { panic!("{r:?}") };
+    let lo = src.find(site).unwrap() as u64;
+    assert_eq!(get_u64(repair, "lo"), Some(lo));
+    assert_eq!(get_str(repair, "kind"), Some(kind));
+    let keys = rows(repair, "keys");
+    assert_eq!(keys.len(), pins);
+    assert_eq!(rows(r, "pins").len(), pins);
+    for pin in rows(r, "pins") {
+        assert!(keys.contains(pin.get("key").unwrap()));
+        assert_eq!(get_str(pin, "repair"), Some(kind));
+        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+        assert_eq!(pin.get("verify_round"), repair.get("verify_round"));
+    }
+    let site = rows(r, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
+    let [failure] = rows(site, "refutations") else { panic!("{site:?}") };
+    assert_eq!(failure.get("verify_round"), repair.get("verify_round"));
+    assert_eq!(failure.get("verify_round"), rows(r, "blame")[0].get("verify_round"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    patch
+}
+
+#[test]
+fn wp466_wrap_only_the_refuted_tag_in_a_shared_opening() {
+    let src = "namespace acme { using S=int; }
+namespace legacy { struct S; int other(){return 0;} }
+int main(){return legacy::other();}
+";
+    let patch = wp466_repair("wp466-tag", src, &[], "S;", "wrap", 1);
+    let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("namespace legacy { struct S; } namespace acme { int other()"));
+    assert!(patch.contains("return acme::other()"));
+}
+
+#[test]
+fn wp466_soft_s6_co_locates_the_caller_only_after_refutation() {
+    // Kind 35 has a Pinned endpoint here. An unowned C-linkage function
+    // has no fold entity. The dependent call retains the ordinary route.
+    // Instantiate within the opening so the frame is unedited. With an
+    // edited caller WP-465 must first refute that write (tested below).
+    let src = "#include \"dep/fix.h\"
+namespace legacy { template<class T> int g(T t){return fx(t);} template int g<int>(int); }
+namespace legacy { int extra(){return 1;} }
+int main(){return legacy::extra()-1;}
+";
+    let deps =
+        [("dep/fix.h", "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n")];
+    let patch = wp466_repair("wp466-soft", src, &deps, "fx(t)", "co_location", 1);
+    assert!(patch.contains("return acme::extra()-1"));
+    assert!(!patch.contains("using ::"));
+}
+
+#[test]
+fn wp466_hard_pin_closes_over_the_separate_specialisation() {
+    let src = "namespace legacy { template<class T> struct Box {}; }
+namespace legacy { template<> struct Box<int> {}; }
+#define XX(x) (#x, x)
+int main(){return XX(sizeof(legacy::Box<long>))-1;}
+namespace legacy { void extra(){} }
+";
+    let patch = wp466_repair("wp466-primary", src, &[], "legacy::Box", "hard_pin", 2);
+    assert!(patch.contains("+namespace acme { void extra()"));
+    assert!(!patch.contains("+namespace acme { template"));
+}
+
+#[test]
+fn wp466_soft_s6_edited_instantiation_frame_is_refuted_first() {
+    let src = "#include \"dep/fix.h\"
+namespace legacy { template<class T> int g(T t){return fx(t);} }
+namespace legacy { int extra(){return 1;} }
+int main(){return legacy::g(1)-legacy::extra();}
+";
+    let deps =
+        [("dep/fix.h", "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n")];
+    let root = test_root("wp466-soft-frame");
+    let summary = run_with_options(&root, "3", src, "", &deps, &["--site-ladders"]);
+    let r = report(&summary);
+    let first = &rows(&rows(r, "blame")[0], "refutations")[0];
+    assert_eq!(get_str(first, "blame"), Some("edited"));
+    assert_eq!(
+        get_u64(first.get("target").unwrap(), "lo"),
+        Some(src.find("legacy::g").unwrap() as u64)
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
