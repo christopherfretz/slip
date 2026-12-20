@@ -896,14 +896,7 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int ok() { return legacy::spare(); }
 int use() { return legacy::next(); }
 "#;
-    let summary = run_with_options(
-        &root,
-        "10",
-        main,
-        "stay legacy::pick\n",
-        &[("t.h", header), ("b.cpp", second)],
-        &["--site-ladders"],
-    );
+    let summary = wp489_stepback::cross_reader(&root, main, header, second);
     let ladder = report(&summary);
     let pins = rows(ladder, "pins");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
@@ -914,7 +907,7 @@ int use() { return legacy::next(); }
     assert_eq!(rows(ladder, "replans").len(), 1);
     assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1);
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
-    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
     assert!(patch.contains("+int ok() { return acme::spare(); }"), "{patch}");

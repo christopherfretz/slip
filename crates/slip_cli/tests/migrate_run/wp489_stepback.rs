@@ -34,7 +34,7 @@ fn verify_shard(store: &Store, plan: Digest, observer: Digest, pass: &Value) -> 
     shard
 }
 
-fn capture(root: &Path, summary: Value) -> Image {
+fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan_id = id(&summary, "plan");
     let raw = store.read_plan(&plan_id).unwrap().unwrap();
@@ -49,7 +49,7 @@ fn capture(root: &Path, summary: Value) -> Image {
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(summary.get("overlay"), last.get("overlay"));
     assert!(rows(gate, "rejected").is_empty());
-    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(get_u64(gate, "unverified"), Some(direct.len() as u64));
     assert_eq!(get_u64(gate, "nomination_only"), Some(0));
     assert!(rows(gate, "no_pre_image").is_empty());
     assert!(rows(last, "no_verdict").is_empty());
@@ -73,16 +73,32 @@ fn capture(root: &Path, summary: Value) -> Image {
     // basis in plan order, using the published edit set's own map round.
     let mut map = Vec::new();
     let mut tiers = BTreeMap::new();
+    let mut actual = Vec::new();
     for observer in &plan.observers {
+        let file = Path::new(std::str::from_utf8(&observer.main.path).unwrap())
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
         let observer = observer.id;
         let raw = store.read_shard(&plan_id, Phase::Map, edits.round, &observer).unwrap().unwrap();
         let shard = Shard::from_bytes(&raw).unwrap();
         assert_eq!((shard.observer, shard.round, shard.phase), (observer, edits.round, Phase::Map));
         map.push(Basis { observer, shard: Some(content_id(&raw).unwrap()) });
         let shard = verify_shard(&store, plan_id, observer, last);
+        if !direct.is_empty() {
+            let uses = shard.rule_use.as_ref().unwrap();
+            assert_eq!(uses.named_more, [0; 3]);
+            for named in &uses.named {
+                assert!(named.keyed);
+                assert_eq!(named.how, slip_model::agreement::How::Direct);
+                actual.push((file, named.name.clone()));
+            }
+        }
         let tier = (shard.verdict.unwrap().kind, shard.by_outcome.is_some());
         assert!(tiers.insert(observer, tier).is_none());
     }
+    assert_eq!(actual.iter().map(|(f, n)| (*f, n.as_str())).collect::<Vec<_>>(), direct);
     assert_eq!(edits.basis, basis_id(&map));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let tus = rows(&summary, "units")
@@ -127,6 +143,18 @@ fn pair(
     policy: &str,
     holds: &str,
 ) -> Image {
+    pair_with_readers(root, limit, source, files, policy, holds, &[])
+}
+
+fn pair_with_readers(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    holds: &str,
+    direct: &[(&str, &str)],
+) -> Image {
     let run = |policy: &str| {
         let summary = run_with_options(
             root,
@@ -136,7 +164,7 @@ fn pair(
             files,
             &["--site-ladders", "--max-rounds", "1"],
         );
-        capture(root, summary)
+        capture(root, summary, direct)
     };
     let after = run(policy);
     fs::rename(root.join("store"), root.join("after")).unwrap();
@@ -310,4 +338,22 @@ namespace legacy { inline int a() { return b(); } }
     assert_ne!(trial.get("overlay"), last.get("overlay"));
     assert!(after.patch.contains("+namespace legacy { inline int a() { return ::acme::b(); } }"));
     assert_eq!(rows(report(summary), "pins").len(), 1);
+}
+
+pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) -> Value {
+    // Pinning the primary before map 1 also keeps the opening shared
+    // with next. Both shards verify, but migration separately records
+    // one direct use of next in b.cpp on both freshly judged images.
+    let run = pair_with_readers(
+        root,
+        "10",
+        main,
+        &[("t.h", header), ("b.cpp", second)],
+        PICK,
+        "stay legacy::A\n",
+        &[("b.cpp", "legacy::next()")],
+    );
+    assert_eq!(run.tiers.len(), 2);
+    assert!(run.tiers.values().all(|t| *t == (VerdictKind::Verified, false)));
+    run.summary
 }
