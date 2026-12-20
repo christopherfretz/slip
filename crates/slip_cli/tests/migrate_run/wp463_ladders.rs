@@ -58,23 +58,79 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     );
 }
 
+// Moving v1 alone makes the unedited using-declaration select ::a::f
+// instead of legacy::v1::a::f. Both have type int(int), but return
+// different values. The reader must catch the silent change in g.
+const SHADOW: &str = "namespace a { inline int f(int) { return 2; } }
+namespace legacy { inline namespace v1 { namespace a { inline int f(int) { return 1; } } } }
+namespace legacy { using a::f; inline int g() { return f(1); } }
+int main() { return legacy::g()-1; }";
+
+#[test]
+fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
+    let root = test_root("wp463-reader-veto");
+    let summary = run_with_options(
+        &root,
+        "3",
+        &format!("{SHADOW}\n"),
+        "stay legacy::g\n",
+        &[],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    let round = &rows(&summary, "rounds")[0];
+    let [pass] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    assert!(get_u64(pass, "m4.rq.cert.post").unwrap() > 0);
+    for field in ["m4.rq.judge.refuted", "m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
+        assert_eq!(get_u64(pass, field), Some(0));
+    }
+    assert!(rows(result, "sites").iter().all(|s| rows(s, "refutations").is_empty()));
+    let [reader] = rows(pass, "judge_unattributed_observers") else { panic!("{pass:?}") };
+    let [rejected, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(rejected.get("overlay"), pass.get("overlay"));
+    assert!(
+        rows(rejected.get("run_wide").unwrap(), "reasons").contains(&Value::Str("mismatch".into()))
+    );
+    let [event] = rows(result.get("withdrawal").unwrap(), "events") else { panic!("{result:?}") };
+    assert_eq!(event.get("verify_round"), pass.get("verify_round"));
+    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(rows(&summary, "changed_files").is_empty());
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_ne!(rejected.get("overlay"), summary.get("overlay"));
+    assert_eq!(rechecked.get("overlay"), summary.get("overlay"));
+    assert_eq!(
+        round.get("publication").unwrap().get("verify_round"),
+        rechecked.get("verify_round")
+    );
+}
+
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
-        ("shadow_declined", "namespace a { inline int f(int) { return 2; } }
-namespace legacy { namespace a { inline int f(int) { return 1; } } }
-namespace legacy { using a::f; inline int g() { return f(1); } }
-namespace z { using legacy::f; }
-int main() { return z::f(1); }", "stay legacy::g\n"),
+        ("shadow_declined", SHADOW, "stay legacy::g\n"),
         ("linkage_identity", "namespace legacy { enum class Mode { A }; using ModeAlias = Mode; int handle(ModeAlias); inline int moves() {return 7;} }
 int main() { return legacy::handle(legacy::Mode::A) - legacy::moves(); }", ""),
-        ("spell_rejected", "namespace legacy { int v = 1; }
-namespace n { int f() { int acme = 2; return legacy::v + acme;} }
-int main() {return n::f();}", ""),
-        ("tag_declares", "namespace legacy { struct S; int f(struct S *p) { return p ? 1 : 0; } }
-struct S {}; int main() { return legacy::f(nullptr); }", ""),
-        ("stay_not_honoured", "namespace legacy { inline int fixed() {return 1;} inline int other() {return 2;} }
-int main() {return legacy::fixed();}", "stay legacy::fixed\n"),
+        // The macro prevents a wrap of the mixed opening. That leaves
+        // no exact image lookup for Base in the staying function.
+        ("spell_rejected", "namespace legacy {int a() {return 0;} int b(){return 1;} }
+#define namespace namespace
+namespace legacy { struct Base { int v = 1; }; }
+namespace legacy { int stay() { Base b; return b.v - 1; } }
+int main() {return legacy::stay();}", "stay legacy::a\nstay legacy::stay\n"),
+        // The second S declares the tag again. Moving its definition
+        // alone would leave sizeof looking at an incomplete type.
+        ("tag_declares", "namespace legacy {struct S {}; }
+namespace legacy { struct S; int f(){return sizeof(S)-1;} }
+#define namespace namespace
+int main(){return legacy::f();}", "stay legacy::f\n"),
+        ("stay_not_honoured", "namespace legacy {
+int m1() { return 1; }
+int s() { return 2; }
+int m2() { return 3; }
+}
+#define namespace namespace
+int main() {return legacy::m1()-1;}", "stay legacy::s()\n"),
         ("uses_disagree", "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
 namespace other { namespace legacy = ::legacy::inner; }
 #define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }
@@ -117,14 +173,11 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
                     })
             }));
         }
-        if matches!(
-            class,
-            "linkage_identity" | "uses_disagree" | "pasted" | "found_split" | "unnamed_view"
-        ) {
-            assert!(
-                get_field(result, "counts").and_then(|c| get_u64(c, class)).is_some_and(|n| n > 0)
-            );
-        }
+        assert!(
+            get_field(result, "counts").and_then(|c| get_u64(c, class)).is_some_and(|n| n > 0),
+            "missing {class} in {result:?}"
+        );
+        assert!(sites.iter().any(|s| rows(s, "classes").contains(&Value::Str(class.into()))));
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         wp343_compile_image(class, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
     }
@@ -157,13 +210,19 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     let rejected = rows(shared, "refutations");
     assert_eq!(get_u64(&rejected[0], "rung"), Some(1));
     assert!(get_u64(result, "judge_rounds").unwrap() <= 3);
-    for pin in rows(result, "pins") {
-        assert_eq!(get_u64(pin, "rung"), Some(0));
-        assert!(
-            rejected.iter().any(|r| get_u64(r, "verify_round") == get_u64(pin, "verify_round"))
-        );
-    }
-    assert_ne!(get_str(&summary, "stop_reason"), Some("refused"));
+    // A reset after abandonment would also leave every site at zero.
+    // Require a judged identity after withdrawal of the rejected reader.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(rows(&summary, "changed_files").is_empty());
+    let withdrawal = result.get("withdrawal").unwrap();
+    let [recheck] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(event.get("verify_round"), result.get("terminal_verify_round"));
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(recheck)
+    );
+    assert!(rows(result, "pins").is_empty());
     assert!(!rows(result, "sites").is_empty());
     assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
 }
@@ -295,4 +354,75 @@ fn wp463_withdraw_contested_private() {
 #[test]
 fn wp463_withdraw_contested_shared() {
     withdraw_contested(true);
+}
+
+/// Keep the source paths identical, including for positional keys. This
+/// complements the unequal-rank tests that permute arrivals inside the sweep.
+#[test]
+fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
+    let root = test_root("wp463-order");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("lib.h"), "namespace legacy { inline int f() {return 0;} }\n").unwrap();
+    fs::write(src.join("a.cpp"), "#include \"lib.h\"\nint a(){return legacy::f();}\n").unwrap();
+    fs::write(
+        src.join("b.cpp"),
+        "#include \"lib.h\"\nint a(); int main(){return a()+legacy::f();}\n",
+    )
+    .unwrap();
+    let run = |jobs: &str, units: &[&str]| {
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), units);
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--site-ladders",
+            "-j",
+            jobs,
+        ]);
+        let summary = root.join(format!("summary-{jobs}.json"));
+        let patch = root.join(format!("final-{jobs}.patch"));
+        for (flag, path) in [
+            ("--db", cdb),
+            ("--owned", src.clone()),
+            ("--store", root.join(format!("store-{jobs}"))),
+            ("--summary", summary.clone()),
+            ("--patch", patch.clone()),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{out}\n{err}");
+        let doc = json::parse(&fs::read(summary).unwrap()).unwrap();
+        assert_eq!(get_str(&doc, "stop_reason"), Some("refusal_free"), "{doc:?}");
+        let bytes = fs::read(patch).unwrap();
+        assert!(!bytes.is_empty());
+        // Reversing the database changes its digest and the origin
+        // indices in the plan. Check each chain of IDs separately, then
+        // compare the actual overlay files, spans and obligations.
+        let result = report(&doc);
+        let [judged] = rows(result, "blame") else { panic!("{result:?}") };
+        assert_eq!(judged.get("overlay"), doc.get("overlay"));
+        let id = Digest::from_hex(get_str(&doc, "overlay").unwrap()).unwrap();
+        let store = Store::open(&root.join(format!("store-{jobs}")), Access::Shared).unwrap();
+        let image = Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
+            .unwrap();
+        let round = &rows(&doc, "rounds")[0];
+        assert_eq!(image.edits, Digest::from_hex(get_str(round, "edit_set_id").unwrap()).unwrap());
+        let choices = ["sites", "pins", "counts", "judge_rounds", "step_back_rounds", "withdrawal"]
+            .map(|field| result.get(field).unwrap().clone());
+        (
+            choices,
+            image.files,
+            image.spellings,
+            image.heads,
+            image.spelling_roles,
+            image.residue,
+            bytes,
+        )
+    };
+    assert_eq!(run("1", &["a.cpp", "b.cpp"]), run("2", &["b.cpp", "a.cpp"]));
 }
