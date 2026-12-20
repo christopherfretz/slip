@@ -2433,6 +2433,33 @@ fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>
     (first, all)
 }
 
+/// Hold every field of a real pending specialisation fixed except its
+/// group. Only the declared unit may carry default-argument evidence.
+#[test]
+fn wp486_derived_group_does_not_inherit_a_declared_waiver() {
+    use crate::decl_func::tests::{named, with_walk};
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_model::digests::GroupClass;
+    let src = "template<class T> int f(T, bool b = false) { return b; }
+        template<> int f<int>(int, bool b) { return b; }";
+    with_walk(src, |w| {
+        let f = named(w, "f", DeclKind::Function)
+            .into_iter()
+            .find(|&d| w.ast.spec_info(d).is_some())
+            .unwrap();
+        let mut unit = crate::units::write(w, f, UnitClass::Declared).unwrap();
+        assert_eq!(unit.causes(), [crate::decl_func::DEFAULT_ARG_MISSING]);
+        assert_eq!(unit.class, GroupClass::Declared);
+        let all = [(unit.key, unit.causes().to_vec())];
+        let get = |u: &Written| outcome_keys(w, std::slice::from_ref(u), &all).remove(0);
+        assert_eq!(get(&unit).pending_defaults, [1]);
+        unit.class = GroupClass::Derived;
+        let derived = get(&unit);
+        assert!(derived.pending_defaults.is_empty());
+        assert!(derived.subst_kind.is_empty());
+    });
+}
+
 /// `Output::outcome_keys` (WP-342): for each key of `all_causes`, the
 /// kinds of all its units and, for a substitution unit, Kiln's key kind
 /// and the template; else, for an operand unit (WP-350), `operands` and

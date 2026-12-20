@@ -3,7 +3,7 @@ use super::{
     KeyKind, Parent, Rule, Shard, Status, Tree, VerdictKind, declared_of, kind, rename_ns, write,
 };
 
-fn rename(name: &str, pre: &str, post: &str) -> Shard {
+pub(super) fn rename(name: &str, pre: &str, post: &str) -> Shard {
     let pre = format!("extern \"C\" int old(int x) {{ return x; }}\n{pre}\n");
     let post = format!("extern \"C\" int fresh(int x) {{ return x; }}\n{post}\n");
     let tree = Tree::new(name, &[("a.cpp", &pre)]);
@@ -21,7 +21,7 @@ fn rename(name: &str, pre: &str, post: &str) -> Shard {
     tree.verify_with(&o, &params).unwrap()
 }
 
-fn waived(name: &str, source: &str) {
+pub(super) fn waived(name: &str, source: &str) {
     let v = rename(name, source, source);
     assert_eq!(v.outcome.status, Status::Ok, "{name}: {:?}", v.outcome);
     assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}: {:?}", v.causes);
@@ -142,6 +142,27 @@ fn wp486_default_used_on_one_side() {
     let passed = format!("{DEFAULT}\nint use() {{ return f(1, false); }}");
     refused("only-pre", &used, &passed);
     refused("only-post", &passed, &used);
+}
+
+#[test]
+fn wp486_split_specialisation_reads_the_first_declarations_default() {
+    let split = "template<class T> int f(T, bool b = false) { return b; }
+                 template<> int f<int>(int, bool);
+                 template<> int f<int>(int, bool b) { return b ? 2 : 3; }";
+    let used = format!("{split}\nint use() {{ return f(1); }}");
+    let passed = format!("{split}\nint use() {{ return f(1, false); }}");
+    strict("split-used", &used);
+    waived("split-passed", &passed);
+    for (name, pre, post) in [("split-pre", &used, &passed), ("split-post", &passed, &used)] {
+        let v = rename(name, pre, post);
+        assert_eq!(v.outcome.status, Status::Ok);
+        assert_eq!(kind(&v), VerdictKind::Mismatch);
+        assert!(v.by_outcome.is_none());
+        // A change in use() would suffice to reject the image. Require
+        // the specialisation itself to see the first declaration's slot.
+        let findings = &v.verdict.as_ref().unwrap().findings;
+        assert!(findings.iter().any(|f| f.name == "f<int>(int, bool)" && f.pre != f.post));
+    }
 }
 
 #[test]
@@ -296,4 +317,26 @@ fn wp486_member_pattern_stays_pending_but_the_concrete_default_is_compared() {
 #[test]
 fn wp486_local_class_in_a_template_has_an_eager_default_without_a_call() {
     strict("local", LOCAL);
+}
+
+/// Kiln can instantiate a call operator's default eagerly or lazily.
+/// Neither choice may reject an unmodified lambda. A changed default
+/// must still be visible at a call that uses it.
+#[test]
+fn wp486_generic_lambda_default_at_block_and_namespace_scope() {
+    for (place, prefix, body) in [("block", "int use() { ", ""), ("namespace", "", "int use() { ")]
+    {
+        let source = format!(
+            "{prefix}auto f = [](auto x, bool b = false) {{ return x + b; }}; {body}return f(1, false); }}"
+        );
+        let v = rename(place, &source, &source);
+        assert_eq!(v.outcome.status, Status::Ok);
+        assert!(
+            kind(&v) == VerdictKind::Verified || v.by_outcome.is_some(),
+            "{place}: {:?}",
+            v.causes
+        );
+        let used = source.replace("f(1, false)", "f(1)");
+        refused(place, &used, &used.replace("b = false", "b = true"));
+    }
 }
