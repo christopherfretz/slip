@@ -1,0 +1,3719 @@
+{
+ "head": "bf78df7a5",
+ "target": "lib-support-slice (157 units, 3089 owned entities)",
+ "result": "moved 0/3089, wrong 0, stop_reason verify_rejected, judge_rounds 9 of 10, pins 858, frozen 30",
+ "site_classes": {
+  "declarator_placement_unknown": 138,
+  "include_split": 6,
+  "macro_body": 1,
+  "proposed": 1501,
+  "spell_rejected": 44,
+  "stringized": 88,
+  "unedited": 37549
+ },
+ "passes": [
+  {
+   "pass": 0,
+   "evidence_rows_by_blame": {
+    "edited": 6,
+    "unattributed": 299,
+    "unedited": 1709,
+    "unit": 4
+   },
+   "sites_refuted": 178,
+   "units_refuted": 1,
+   "readers_rejected": 116,
+   "top_messages": {
+    "unedited": [
+     [
+      "no member named 'X' in namespace 'X'",
+      1334
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      323
+     ],
+     [
+      "redefinition of 'X' with a different type: 'X' vs 'X'",
+      35
+     ],
+     [
+      "unknown type name 'X'",
+      14
+     ],
+     [
+      "assigning to 'X' from incompatible type 'X'",
+      1
+     ]
+    ],
+    "edited": [
+     [
+      "reference to 'X' is ambiguous",
+      5
+     ],
+     [
+      "expected namespace name",
+      1
+     ]
+    ],
+    "unattributed": [
+     [
+      "unexpected type name 'X': expected expression",
+      252
+     ],
+     [
+      "expected 'X' after top level declarator",
+      36
+     ],
+     [
+      "unknown type name 'X'",
+      6
+     ],
+     [
+      "variable 'X' declared with deduced type 'X' cannot appear in its own initializer",
+      2
+     ],
+     [
+      "cannot initialize a variable of type 'X' with an rvalue of type 'X'",
+      2
+     ]
+    ],
+    "unit": [
+     [
+      "no matching function for call to 'X'",
+      4
+     ]
+    ]
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "spell_rejected",
+     1562
+    ],
+    [
+     "declarator_placement_unknown",
+     134
+    ],
+    [
+     "unedited",
+     13
+    ],
+    [
+     "proposed",
+     6
+    ]
+   ]
+  },
+  {
+   "pass": 1,
+   "evidence_rows_by_blame": {
+    "edited": 3737,
+    "unattributed": 5533,
+    "unedited": 7239,
+    "unit": 414
+   },
+   "sites_refuted": 1931,
+   "units_refuted": 22,
+   "readers_rejected": 129,
+   "top_messages": {
+    "unedited": [
+     [
+      "unknown type name 'X'",
+      2244
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      1633
+     ],
+     [
+      "no template named 'X'",
+      989
+     ],
+     [
+      "expected class name",
+      808
+     ],
+     [
+      "no template named 'X' in namespace 'X'",
+      404
+     ]
+    ],
+    "edited": [
+     [
+      "no member named 'X' in namespace 'X'",
+      3427
+     ],
+     [
+      "no template named 'X' in namespace 'X'",
+      220
+     ],
+     [
+      "no type named 'X' in namespace 'X'",
+      62
+     ],
+     [
+      "no member named 'X' in 'X'",
+      12
+     ],
+     [
+      "reference to 'X' is ambiguous",
+      5
+     ]
+    ],
+    "unattributed": [
+     [
+      "expected unqualified-id",
+      1021
+     ],
+     [
+      "expected 'X' after base class list",
+      606
+     ],
+     [
+      "expected 'X' after class",
+      505
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      445
+     ],
+     [
+      "expected 'X' for function-style cast or type construction",
+      415
+     ]
+    ],
+    "unit": [
+     [
+      "no viable conversion from 'X' to 'X'",
+      123
+     ],
+     [
+      "no viable conversion from 'X' to 'X' (aka 'X')",
+      113
+     ],
+     [
+      "reference to 'X' is ambiguous",
+      77
+     ],
+     [
+      "no matching function for call to 'X'",
+      42
+     ],
+     [
+      "constexpr variable 'X' must be initialized by a constant expression",
+      30
+     ]
+    ]
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     7213
+    ],
+    [
+     "proposed",
+     3743
+    ],
+    [
+     "macro_body",
+     20
+    ]
+   ]
+  },
+  {
+   "pass": 2,
+   "evidence_rows_by_blame": {
+    "edited": 3968,
+    "unattributed": 3069,
+    "unedited": 12195,
+    "unit": 104
+   },
+   "sites_refuted": 2878,
+   "units_refuted": 15,
+   "readers_rejected": 133,
+   "top_messages": {
+    "unedited": [
+     [
+      "unknown type name 'X'",
+      7543
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      2293
+     ],
+     [
+      "no template named 'X'",
+      1096
+     ],
+     [
+      "no template named 'X'; did you mean 'X'?",
+      282
+     ],
+     [
+      "class template partial specialization of 'X' not in a namespace enclosing 'X'",
+      218
+     ]
+    ],
+    "edited": [
+     [
+      "no member named 'X' in namespace 'X'",
+      2067
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      878
+     ],
+     [
+      "explicit instantiation of non-template class 'X'",
+      248
+     ],
+     [
+      "forward declaration of class cannot have a nested name specifier",
+      248
+     ],
+     [
+      "expected a type",
+      88
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      522
+     ],
+     [
+      "expected unqualified-id",
+      345
+     ],
+     [
+      "unknown type name 'X'",
+      213
+     ],
+     [
+      "no template named 'X'",
+      166
+     ],
+     [
+      "no member named 'X' in 'X'",
+      141
+     ]
+    ],
+    "unit": [
+     [
+      "no matching member function for call to 'X'",
+      35
+     ],
+     [
+      "redefinition of 'X' as different kind of symbol",
+      27
+     ],
+     [
+      "constexpr variable 'X' must be initialized by a constant expression",
+      18
+     ],
+     [
+      "no matching constructor for initialization of 'X'",
+      9
+     ],
+     [
+      "duplicate member 'X'",
+      8
+     ]
+    ]
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     12191
+    ],
+    [
+     "proposed",
+     3972
+    ]
+   ]
+  },
+  {
+   "pass": 3,
+   "evidence_rows_by_blame": {
+    "edited": 2631,
+    "unattributed": 1685,
+    "unedited": 891,
+    "unit": 100
+   },
+   "sites_refuted": 704,
+   "units_refuted": 6,
+   "readers_rejected": 132,
+   "top_messages": {
+    "unedited": [
+     [
+      "use of undeclared identifier 'X'",
+      418
+     ],
+     [
+      "unknown type name 'X'",
+      276
+     ],
+     [
+      "no template named 'X'",
+      74
+     ],
+     [
+      "expected class name",
+      49
+     ],
+     [
+      "no template named 'X' in namespace 'X'",
+      17
+     ]
+    ],
+    "edited": [
+     [
+      "no member named 'X' in the global namespace",
+      1501
+     ],
+     [
+      "no member named 'X' in namespace 'X'",
+      823
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      144
+     ],
+     [
+      "expected a type",
+      123
+     ],
+     [
+      "out-of-line definition of 'X' does not match any declaration in namespace 'X'",
+      12
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      444
+     ],
+     [
+      "expected unqualified-id",
+      347
+     ],
+     [
+      "unknown type name 'X'",
+      317
+     ],
+     [
+      "data member 'X' cannot be a member template",
+      122
+     ],
+     [
+      "no return statement in constexpr function",
+      71
+     ]
+    ],
+    "unit": [
+     [
+      "duplicate member 'X'",
+      72
+     ],
+     [
+      "no matching constructor for initialization of 'X' (aka 'X')",
+      26
+     ],
+     [
+      "no matching function for call to 'X'",
+      2
+     ]
+    ]
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "proposed",
+     2643
+    ],
+    [
+     "unedited",
+     879
+    ]
+   ]
+  },
+  {
+   "pass": 4,
+   "evidence_rows_by_blame": {
+    "edited": 430,
+    "unattributed": 235,
+    "unedited": 428,
+    "unit": 0
+   },
+   "sites_refuted": 430,
+   "units_refuted": 0,
+   "readers_rejected": 120,
+   "top_messages": {
+    "unedited": [
+     [
+      "use of undeclared identifier 'X'",
+      185
+     ],
+     [
+      "unknown type name 'X'",
+      117
+     ],
+     [
+      "",
+      49
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      38
+     ],
+     [
+      "no template named 'X'",
+      21
+     ]
+    ],
+    "edited": [
+     [
+      "use of undeclared identifier 'X'",
+      176
+     ],
+     [
+      "no member named 'X' in the global namespace",
+      156
+     ],
+     [
+      "no member named 'X' in namespace 'X'",
+      88
+     ],
+     [
+      "expected class name",
+      4
+     ],
+     [
+      "friend declaration of 'X' does not match any declaration in namespace 'X'",
+      4
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      72
+     ],
+     [
+      "only virtual member functions can be marked 'X'",
+      51
+     ],
+     [
+      "unknown type name 'X'",
+      22
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      10
+     ],
+     [
+      "'X' is a private member of 'X'",
+      8
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "proposed",
+     431
+    ],
+    [
+     "unedited",
+     417
+    ],
+    [
+     "spell_rejected",
+     10
+    ]
+   ]
+  },
+  {
+   "pass": 5,
+   "evidence_rows_by_blame": {
+    "edited": 214,
+    "unattributed": 163,
+    "unedited": 266,
+    "unit": 0
+   },
+   "sites_refuted": 219,
+   "units_refuted": 0,
+   "readers_rejected": 118,
+   "top_messages": {
+    "unedited": [
+     [
+      "unknown type name 'X'",
+      93
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      57
+     ],
+     [
+      "",
+      49
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      38
+     ],
+     [
+      "no template named 'X'",
+      21
+     ]
+    ],
+    "edited": [
+     [
+      "use of undeclared identifier 'X'",
+      172
+     ],
+     [
+      "no member named 'X' in namespace 'X'",
+      40
+     ],
+     [
+      "no member named 'X' in the global namespace",
+      1
+     ],
+     [
+      "no member named 'X' in 'X'",
+      1
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      60
+     ],
+     [
+      "only virtual member functions can be marked 'X'",
+      18
+     ],
+     [
+      "unknown type name 'X'",
+      15
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      10
+     ],
+     [
+      "expected expression",
+      7
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     256
+    ],
+    [
+     "proposed",
+     214
+    ],
+    [
+     "spell_rejected",
+     10
+    ]
+   ]
+  },
+  {
+   "pass": 6,
+   "evidence_rows_by_blame": {
+    "edited": 210,
+    "unattributed": 161,
+    "unedited": 266,
+    "unit": 0
+   },
+   "sites_refuted": 215,
+   "units_refuted": 0,
+   "readers_rejected": 116,
+   "top_messages": {
+    "unedited": [
+     [
+      "unknown type name 'X'",
+      93
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      57
+     ],
+     [
+      "",
+      49
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      38
+     ],
+     [
+      "no template named 'X'",
+      21
+     ]
+    ],
+    "edited": [
+     [
+      "no member named 'X' in the global namespace",
+      171
+     ],
+     [
+      "no member named 'X' in namespace 'X'",
+      38
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      1
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      60
+     ],
+     [
+      "only virtual member functions can be marked 'X'",
+      18
+     ],
+     [
+      "unknown type name 'X'",
+      15
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      10
+     ],
+     [
+      "expected expression",
+      7
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     256
+    ],
+    [
+     "proposed",
+     210
+    ],
+    [
+     "spell_rejected",
+     10
+    ]
+   ]
+  },
+  {
+   "pass": 7,
+   "evidence_rows_by_blame": {
+    "edited": 1,
+    "unattributed": 161,
+    "unedited": 276,
+    "unit": 0
+   },
+   "sites_refuted": 258,
+   "units_refuted": 0,
+   "readers_rejected": 31,
+   "top_messages": {
+    "unedited": [
+     [
+      "",
+      97
+     ],
+     [
+      "unknown type name 'X'",
+      93
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      57
+     ],
+     [
+      "no template named 'X'",
+      21
+     ],
+     [
+      "expected class name",
+      4
+     ]
+    ],
+    "edited": [
+     [
+      "no member named 'X' in the global namespace",
+      1
+     ]
+    ],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      60
+     ],
+     [
+      "only virtual member functions can be marked 'X'",
+      18
+     ],
+     [
+      "unknown type name 'X'",
+      15
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      10
+     ],
+     [
+      "expected expression",
+      7
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     250
+    ],
+    [
+     "spell_rejected",
+     26
+    ],
+    [
+     "proposed",
+     1
+    ]
+   ]
+  },
+  {
+   "pass": 8,
+   "evidence_rows_by_blame": {
+    "edited": 0,
+    "unattributed": 161,
+    "unedited": 276,
+    "unit": 0
+   },
+   "sites_refuted": 257,
+   "units_refuted": 0,
+   "readers_rejected": 30,
+   "top_messages": {
+    "unedited": [
+     [
+      "",
+      97
+     ],
+     [
+      "unknown type name 'X'",
+      93
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      57
+     ],
+     [
+      "no template named 'X'",
+      21
+     ],
+     [
+      "expected class name",
+      4
+     ]
+    ],
+    "edited": [],
+    "unattributed": [
+     [
+      "use of undeclared identifier 'X'",
+      60
+     ],
+     [
+      "only virtual member functions can be marked 'X'",
+      18
+     ],
+     [
+      "unknown type name 'X'",
+      15
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      10
+     ],
+     [
+      "expected expression",
+      7
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     250
+    ],
+    [
+     "spell_rejected",
+     26
+    ]
+   ]
+  },
+  {
+   "pass": 9,
+   "evidence_rows_by_blame": {
+    "edited": 0,
+    "unattributed": 0,
+    "unedited": 198,
+    "unit": 0
+   },
+   "sites_refuted": 198,
+   "units_refuted": 0,
+   "readers_rejected": 2,
+   "top_messages": {
+    "unedited": [
+     [
+      "",
+      99
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      55
+     ],
+     [
+      "unknown type name 'X'",
+      43
+     ],
+     [
+      "expected namespace name",
+      1
+     ]
+    ],
+    "edited": [],
+    "unattributed": [],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     172
+    ],
+    [
+     "spell_rejected",
+     26
+    ]
+   ]
+  },
+  {
+   "pass": 10,
+   "evidence_rows_by_blame": {
+    "edited": 0,
+    "unattributed": 7,
+    "unedited": 234,
+    "unit": 0
+   },
+   "sites_refuted": 234,
+   "units_refuted": 0,
+   "readers_rejected": 2,
+   "top_messages": {
+    "unedited": [
+     [
+      "",
+      99
+     ],
+     [
+      "unknown type name 'X'",
+      68
+     ],
+     [
+      "use of undeclared identifier 'X'",
+      60
+     ],
+     [
+      "unexpected type name 'X': expected expression",
+      7
+     ]
+    ],
+    "edited": [],
+    "unattributed": [
+     [
+      "expected expression",
+      7
+     ]
+    ],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     208
+    ],
+    [
+     "spell_rejected",
+     26
+    ]
+   ]
+  },
+  {
+   "pass": 11,
+   "evidence_rows_by_blame": {
+    "edited": 0,
+    "unattributed": 0,
+    "unedited": 99,
+    "unit": 0
+   },
+   "sites_refuted": 99,
+   "units_refuted": 0,
+   "readers_rejected": 1,
+   "top_messages": {
+    "unedited": [
+     [
+      "",
+      99
+     ]
+    ],
+    "edited": [],
+    "unattributed": [],
+    "unit": []
+   },
+   "evidence_rows_by_target_site_class": [
+    [
+     "unedited",
+     73
+    ],
+    [
+     "spell_rejected",
+     26
+    ]
+   ]
+  }
+ ],
+ "pins_by_pass": {
+  "0": {
+   "unit/diagnostic": 1,
+   "hard_pin/diagnostic": 89
+  },
+  "1": {
+   "unit/diagnostic": 102,
+   "hard_pin/diagnostic": 310,
+   "co_location/diagnostic": 3
+  },
+  "2": {
+   "unit/diagnostic": 19,
+   "hard_pin/diagnostic": 253,
+   "co_location/repair": 1
+  },
+  "3": {
+   "unit/diagnostic": 3,
+   "hard_pin/binding": 6,
+   "hard_pin/diagnostic": 47
+  },
+  "4": {
+   "hard_pin/binding": 5,
+   "hard_pin/diagnostic": 1
+  },
+  "7": {
+   "hard_pin/binding": 18
+  }
+ },
+ "repairs_by_pass": {
+  "0": {
+   "hard_pin": 176
+  },
+  "1": {
+   "hard_pin": 1767,
+   "forwarder": 2,
+   "co_location": 3
+  },
+  "2": {
+   "hard_pin": 2561,
+   "co_location": 1
+  },
+  "3": {
+   "hard_pin": 535
+  },
+  "4": {
+   "hard_pin": 370
+  },
+  "5": {
+   "hard_pin": 211
+  },
+  "6": {
+   "hard_pin": 211
+  },
+  "7": {
+   "hard_pin": 257
+  },
+  "8": {
+   "hard_pin": 257
+  }
+ },
+ "withdrawal": {
+  "readers": 30,
+  "entities": 402,
+  "events": [
+   {
+    "after_pass": 8,
+    "readers": 29,
+    "entities": 351
+   },
+   {
+    "after_pass": 9,
+    "readers": 1,
+    "entities": 44
+   },
+   {
+    "after_pass": 10,
+    "readers": 1,
+    "entities": 7
+   }
+  ]
+ },
+ "pass0_refuted_targets": [
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 8641,
+   "hi": 8658,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 9092,
+   "hi": 9109,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 9463,
+   "hi": 9480,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 9844,
+   "hi": 9859,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 10344,
+   "hi": 10359,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 12013,
+   "hi": 12023,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/bit.h",
+   "lo": 12259,
+   "hi": 12269,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 115,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     84
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     31
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/SwapByteOrder.h",
+   "lo": 2320,
+   "hi": 2334,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 104,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     103
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/Hashing.h",
+   "lo": 18538,
+   "hi": 18586,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 104,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     104
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/SwapByteOrder.h",
+   "lo": 2335,
+   "hi": 2354,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 103,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     103
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/STLExtras.h",
+   "lo": 52646,
+   "hi": 52661,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 101,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     101
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/STLExtras.h",
+   "lo": 53131,
+   "hi": 53146,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 101,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     101
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/STLExtras.h",
+   "lo": 61582,
+   "hi": 61592,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 101,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     101
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/STLExtras.h",
+   "lo": 61952,
+   "hi": 61962,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 101,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     101
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/BitmaskEnum.h",
+   "lo": 5398,
+   "hi": 5417,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 11,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     9
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     2
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/BitmaskEnum.h",
+   "lo": 7362,
+   "hi": 7381,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 11,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     9
+    ],
+    [
+     "use of undeclared identifier 'X'",
+     2
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/FoldingSet.h",
+   "lo": 32762,
+   "hi": 32781,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 5,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     5
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/ScaledNumber.h",
+   "lo": 11008,
+   "hi": 11025,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 2,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     2
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/BinaryStreamReader.h",
+   "lo": 3171,
+   "hi": 3198,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 2,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     2
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/Parallel.h",
+   "lo": 4127,
+   "hi": 4137,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/Parallel.h",
+   "lo": 7651,
+   "hi": 7661,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/ADT/BitmaskEnum.h",
+   "lo": 6896,
+   "hi": 6897,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "assigning to 'X' from incompatible type 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/BinaryStreamWriter.h",
+   "lo": 2529,
+   "hi": 2557,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1051,
+   "hi": 1055,
+   "blame": "edited",
+   "site_class": "proposed",
+   "readers": 1,
+   "messages": [
+    [
+     "expected namespace name",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1228,
+   "hi": 1230,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1270,
+   "hi": 1272,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1298,
+   "hi": 1300,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1346,
+   "hi": 1348,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1404,
+   "hi": 1406,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1666,
+   "hi": 1671,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 1968,
+   "hi": 1973,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2262,
+   "hi": 2267,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2306,
+   "hi": 2311,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2342,
+   "hi": 2347,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2394,
+   "hi": 2399,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2856,
+   "hi": 2861,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2928,
+   "hi": 2932,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 2934,
+   "hi": 2939,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 3027,
+   "hi": 3032,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 3502,
+   "hi": 3507,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 3730,
+   "hi": 3735,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 3985,
+   "hi": 3990,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 4935,
+   "hi": 4940,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 5035,
+   "hi": 5040,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 5583,
+   "hi": 5588,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 5635,
+   "hi": 5640,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 5687,
+   "hi": 5692,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6147,
+   "hi": 6152,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6178,
+   "hi": 6183,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6442,
+   "hi": 6447,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6550,
+   "hi": 6555,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6611,
+   "hi": 6616,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6879,
+   "hi": 6884,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 6987,
+   "hi": 6992,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7022,
+   "hi": 7027,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7085,
+   "hi": 7090,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7351,
+   "hi": 7356,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7472,
+   "hi": 7477,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7592,
+   "hi": 7597,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 7889,
+   "hi": 7894,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 8470,
+   "hi": 8475,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 8825,
+   "hi": 8830,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 8859,
+   "hi": 8870,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9028,
+   "hi": 9033,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9113,
+   "hi": 9118,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9204,
+   "hi": 9209,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9341,
+   "hi": 9349,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9350,
+   "hi": 9355,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9632,
+   "hi": 9637,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9648,
+   "hi": 9652,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9775,
+   "hi": 9780,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 9929,
+   "hi": 9934,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10107,
+   "hi": 10112,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10128,
+   "hi": 10132,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10230,
+   "hi": 10235,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10364,
+   "hi": 10369,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10544,
+   "hi": 10549,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10558,
+   "hi": 10563,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 10578,
+   "hi": 10582,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 12989,
+   "hi": 12994,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13071,
+   "hi": 13076,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13146,
+   "hi": 13151,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13372,
+   "hi": 13378,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13494,
+   "hi": 13500,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13529,
+   "hi": 13535,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13581,
+   "hi": 13587,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 13707,
+   "hi": 13713,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 14837,
+   "hi": 14843,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 15127,
+   "hi": 15133,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 15190,
+   "hi": 15196,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 15660,
+   "hi": 15666,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 15943,
+   "hi": 15949,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16090,
+   "hi": 16096,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16179,
+   "hi": 16185,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16244,
+   "hi": 16250,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16362,
+   "hi": 16368,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16401,
+   "hi": 16407,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16459,
+   "hi": 16465,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16602,
+   "hi": 16608,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 16907,
+   "hi": 16913,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 17006,
+   "hi": 17012,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 17313,
+   "hi": 17319,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 17507,
+   "hi": 17513,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 17597,
+   "hi": 17603,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 17929,
+   "hi": 17935,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18009,
+   "hi": 18015,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18078,
+   "hi": 18084,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18286,
+   "hi": 18292,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18418,
+   "hi": 18424,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18530,
+   "hi": 18536,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18678,
+   "hi": 18684,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18870,
+   "hi": 18876,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18935,
+   "hi": 18941,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 18970,
+   "hi": 18981,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 19230,
+   "hi": 19236,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 19676,
+   "hi": 19682,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 19801,
+   "hi": 19807,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 19850,
+   "hi": 19856,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 20415,
+   "hi": 20421,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 20487,
+   "hi": 20493,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 20515,
+   "hi": 20526,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 21711,
+   "hi": 21717,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 21934,
+   "hi": 21940,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 22108,
+   "hi": 22114,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 22949,
+   "hi": 22955,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23186,
+   "hi": 23192,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23530,
+   "hi": 23538,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23539,
+   "hi": 23545,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23607,
+   "hi": 23613,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23723,
+   "hi": 23729,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23851,
+   "hi": 23857,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 23955,
+   "hi": 23961,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "use of undeclared identifier 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 24264,
+   "hi": 24276,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "variable has incomplete type 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 24384,
+   "hi": 24396,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 24588,
+   "hi": 24600,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 24734,
+   "hi": 24746,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 24896,
+   "hi": 24908,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 25048,
+   "hi": 25060,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 25222,
+   "hi": 25234,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 25452,
+   "hi": 25464,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 25709,
+   "hi": 25721,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 25852,
+   "hi": 25864,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 26153,
+   "hi": 26165,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 26296,
+   "hi": 26308,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 26603,
+   "hi": 26615,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 26746,
+   "hi": 26758,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 26995,
+   "hi": 27007,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 27185,
+   "hi": 27197,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 27444,
+   "hi": 27456,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 27584,
+   "hi": 27596,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 27856,
+   "hi": 27868,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 27996,
+   "hi": 28008,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 28268,
+   "hi": 28280,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 28408,
+   "hi": 28420,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 28604,
+   "hi": 28616,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 28721,
+   "hi": 28733,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 28893,
+   "hi": 28905,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29008,
+   "hi": 29020,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29178,
+   "hi": 29190,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29307,
+   "hi": 29319,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29568,
+   "hi": 29580,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29701,
+   "hi": 29713,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 29968,
+   "hi": 29980,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 30101,
+   "hi": 30113,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 30374,
+   "hi": 30386,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 30507,
+   "hi": 30519,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 30722,
+   "hi": 30734,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/YAMLTraits.cpp",
+   "lo": 30897,
+   "hi": 30909,
+   "blame": "unedited",
+   "site_class": "declarator_placement_unknown",
+   "readers": 1,
+   "messages": [
+    [
+     "redefinition of 'X' with a different type: 'X' vs 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/GraphWriter.h",
+   "lo": 12522,
+   "hi": 12538,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Support/GraphWriter.h",
+   "lo": 13397,
+   "hi": 13413,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/include/llvm/Demangle/ItaniumDemangle.h",
+   "lo": 1237,
+   "hi": 1237,
+   "blame": "edited",
+   "site_class": "proposed",
+   "readers": 1,
+   "messages": [
+    [
+     "reference to 'X' is ambiguous",
+     5
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Demangle/ItaniumDemangle.cpp",
+   "lo": 10795,
+   "hi": 10804,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Demangle/ItaniumDemangle.cpp",
+   "lo": 11182,
+   "hi": 11191,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ],
+    [
+     "excess elements in scalar initializer",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Demangle/ItaniumDemangle.cpp",
+   "lo": 11290,
+   "hi": 11299,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Demangle/ItaniumDemangle.cpp",
+   "lo": 11842,
+   "hi": 11851,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Demangle/ItaniumDemangle.cpp",
+   "lo": 11874,
+   "hi": 11883,
+   "blame": "unedited",
+   "site_class": "unedited",
+   "readers": 1,
+   "messages": [
+    [
+     "unknown type name 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/APFloat.cpp",
+   "lo": 128814,
+   "hi": 128826,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  },
+  {
+   "path": "llvm/lib/Support/SourceMgr.cpp",
+   "lo": 3943,
+   "hi": 3960,
+   "blame": "unedited",
+   "site_class": "spell_rejected",
+   "readers": 1,
+   "messages": [
+    [
+     "no member named 'X' in namespace 'X'",
+     1
+    ]
+   ]
+  }
+ ],
+ "last_pass_residual": {
+  "pass": 11,
+  "top": [
+   [
+    [
+     "llvm/include/llvm/Support/Casting.h",
+     ""
+    ],
+    14
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/ScaledNumber.h",
+     ""
+    ],
+    13
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/ADL.h",
+     ""
+    ],
+    12
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/bit.h",
+     ""
+    ],
+    7
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/Parallel.h",
+     ""
+    ],
+    6
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/DenseMap.h",
+     ""
+    ],
+    5
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/STLExtras.h",
+     ""
+    ],
+    5
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/Endian.h",
+     ""
+    ],
+    5
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/YAMLTraits.h",
+     ""
+    ],
+    5
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/StringExtras.h",
+     ""
+    ],
+    4
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/FormatVariadic.h",
+     ""
+    ],
+    3
+   ],
+   [
+    [
+     "llvm/include/llvm/ADT/BitmaskEnum.h",
+     ""
+    ],
+    2
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/FormatProviders.h",
+     ""
+    ],
+    2
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/GraphWriter.h",
+     ""
+    ],
+    2
+   ],
+   [
+    [
+     "llvm/include/llvm/Support/SwapByteOrder.h",
+     ""
+    ],
+    2
+   ]
+  ]
+ }
+}
