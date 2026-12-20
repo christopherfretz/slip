@@ -232,7 +232,13 @@ fn wp383_friend_specialisation() {
         "friend",
         "template <int N> int fr() { return N; }\n\
          struct F { friend int fr<sizeof($X)>(); };\n",
-        &[changed("legacy::F::<friend legacy::fr<4>()>::<operands>")],
+        // WP-475: the written operand changes the friend's content key.
+        // F records that key, and the operand part follows its parent.
+        &[
+            ("changed", "legacy::F"),
+            ("removed", "legacy::F::<friend legacy::fr<4>()>"),
+            ("added", "acme::F::<friend acme::fr<4>()>"),
+        ],
     );
 }
 
