@@ -339,8 +339,9 @@ fn compare_live(
     post.differing = g.len() as u64;
 
     // Record the post lookup bindings before doing the pre-image work.
-    let witness =
-        (params.locate > 0).then(|| PostWitness::capture(params, observer, post_inputs, lookups));
+    let witness = (params.locate > 0).then(|| {
+        PostWitness::capture(params.image.command(&observer.command), post_inputs, lookups)
+    });
 
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
@@ -458,9 +459,9 @@ fn compare_live(
             wanted,
         );
         (*side.tu() == post.digests.tu
-            && witness
-                .as_ref()
-                .is_some_and(|w| w.matches(params, observer, post_inputs, through.as_ref())))
+            && witness.as_ref().is_some_and(|w| {
+                w.matches(&params.image.command(&observer.command), post_inputs, through.as_ref())
+            }))
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
@@ -1000,13 +1001,7 @@ struct PostWitness {
 }
 
 impl PostWitness {
-    fn capture(
-        params: &Params,
-        observer: &Observer,
-        inputs: &[FileRef],
-        lookups: &Lookups,
-    ) -> Self {
-        let command = params.image.command(&observer.command);
+    fn capture(command: Command, inputs: &[FileRef], lookups: &Lookups) -> Self {
         let found =
             negatives::record(negatives::found_places(&command.directory, lookups), inputs).ok();
         let missed = negatives::places(&command.directory, lookups);
@@ -1015,14 +1010,13 @@ impl PostWitness {
 
     fn matches(
         &self,
-        params: &Params,
-        observer: &Observer,
+        command: &Command,
         inputs: &[FileRef],
         through: Option<&Through<'_>>,
     ) -> bool {
         let Some(found) = &self.found else { return false };
         let places = found.places.iter().map(|p| p.path.clone()).collect();
-        if self.command != params.image.command(&observer.command)
+        if &self.command != command
             || negatives::record(places, inputs).as_ref() != Ok(found)
             || self.missed.iter().any(|p| negatives::exists(p))
         {
@@ -2986,6 +2980,54 @@ mod tests {
             &Exemptions::from_declared(&Declared::none()),
         );
         assert!(compared(ok, &observer).is_ok());
+    }
+
+    // A second path now selects another previously-read input with the
+    // same bytes. Checking just the set of inputs would miss the switch.
+    #[test]
+    fn g3_rechecks_lookup_routes_misses_and_content() {
+        let root = case_scratch::Scratch::in_test_root_or("wp483-g3", test_target_tmp)
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let command = Command {
+            directory: root.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec()],
+            env: Vec::new(),
+        };
+        let inputs = ["a.h", "b.h"].map(|name| {
+            let path = root.join(name);
+            std::fs::write(&path, b"abc").unwrap();
+            FileRef {
+                path: path.into_os_string().into_vec(),
+                size: 3,
+                content: content_digest(b"abc"),
+            }
+        });
+        let alias = root.join("which.h");
+        std::os::unix::fs::symlink("a.h", &alias).unwrap();
+        let lookups = Lookups {
+            found: vec![(".".into(), "which.h".into())],
+            missed: vec![(".".into(), "missing.h".into())],
+            ..Lookups::default()
+        };
+        let w = PostWitness::capture(command.clone(), &inputs, &lookups);
+        let unchanged = || w.matches(&command, &inputs, None);
+        assert!(unchanged());
+        let mut different = command.clone();
+        different.argv.push(b"-DOTHER".to_vec());
+        assert!(!w.matches(&different, &inputs, None));
+        std::fs::write(root.join("missing.h"), b"").unwrap();
+        assert!(!unchanged());
+        std::fs::remove_file(root.join("missing.h")).unwrap();
+        assert!(unchanged());
+        std::fs::write(root.join("b.h"), b"def").unwrap();
+        assert!(!unchanged());
+        std::fs::write(root.join("b.h"), b"abc").unwrap();
+        assert!(unchanged());
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink("b.h", &alias).unwrap();
+        assert!(!unchanged());
     }
 
     // §2.1 (WP-164 fix round 1): `still_there` carries non-not-found

@@ -340,8 +340,8 @@ fn s5_2_verified_at_the_sums() {
 }
 
 // §5.2 steps 4 to 6: a call that now resolves to another overload is a
-// mismatch, found by the comparison, named from the pre-image; three
-// parses (step 4 and step 6).
+// mismatch, found by the comparison, named from the pre-image. Step 6
+// traces the post unit of step 1. Only step 4 needs another parse.
 #[test]
 fn s5_2_mismatch_on_a_changed_callee() {
     let tree = Tree::new("callee", &[("a.cpp", OVERLOAD_PRE)]);
@@ -445,9 +445,8 @@ fn names_no_note_beside_unverifiable() {
     assert!(names.notes.is_empty(), "{:?}", names.notes);
 }
 
-// §5.2 step 6 and §6.1: with `locate` 0 no finding is named and the
-// post-image is parsed once more only for step 4; with `locate` 1 only
-// the first finding is.
+// §5.2 step 6 and §6.1: `locate` controls which findings are named.
+// Neither limit incurs another post-image parse.
 #[test]
 fn s6_1_locate() {
     let pre = "int a = 1;\nint b = 1;\nint c = 1;\n";
@@ -470,6 +469,25 @@ fn s6_1_locate() {
     let mut named: Vec<String> = v.verdict.unwrap().findings.into_iter().map(|f| f.name).collect();
     named.sort();
     assert_eq!(named, ["a", "b", "c"]);
+}
+
+// WP-483: this name and its site exist only in the post unit. The
+// comment shifts its location without changing the original declaration.
+#[test]
+fn added_named_and_localised_on_the_retained_post_unit() {
+    let tree = Tree::new("added", &[("a.cpp", "int kept = 1;\n")]);
+    write(&tree.post.join("a.cpp"), "int kept = 1;\n// spacing\nint added = 2;\n");
+    let o = tree.observer();
+    tree.map(&o);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Mismatch);
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
+    let findings = &v.verdict.as_ref().unwrap().findings;
+    let f = findings.iter().find(|f| f.kind == FindingKind::Added).unwrap();
+    assert_eq!(f.name, "added");
+    let site = &f.location.as_ref().unwrap().post;
+    assert_eq!(site.file, bytes(&tree.subject.join("a.cpp")));
+    assert_eq!(site.line, 3);
 }
 
 // §6.1: a finding of a unit the post-image no longer has is named from
@@ -851,7 +869,7 @@ fn r2_digests_not_those_of_the_map_shard() {
 
 // §5.3 G3, from real parses: a header of the post tree replaced, again
 // and again, by a writer outside the job. Each attempt is a mismatch
-// (the same post-image at both parses) or G3 (another one at step 6);
+// (the same post-image at both checks) or G3 (another one at step 6);
 // never `verified`. G3 has to be seen within the attempts. In the second
 // case the two contents differ in a space only: the `tu` digest is the
 // same and the `inputs` are not, which G3 refuses too (WP-052's reading,
