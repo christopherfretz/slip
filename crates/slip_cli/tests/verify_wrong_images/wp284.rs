@@ -243,7 +243,7 @@ check_forms! {
     wp284_check_wp345_a2_converting_ctor_candidate_left =>
         "wp345/a2-converting-ctor-candidate-left", Strict;
     wp284_check_wp345_a4_range_for_candidate_left =>
-        "wp345/a4-range-for-candidate-left", Refused;
+        "wp345/a4-range-for-candidate-left", ByOutcome;
     wp284_check_wp345_w3_operator_callee_changed => "wp345/w3-operator-callee-changed", Refused;
     wp284_check_wp345_w5_template_dependent_callee_changed =>
         "wp345/w5-template-dependent-callee-changed", Refused;
