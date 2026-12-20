@@ -130,16 +130,19 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
         _ => 0,
     };
     let same_side = |pin: &Value| get_str(pin, "reason") == Some("same_side");
-    assert_eq!(pins.iter().filter(|p| same_side(p)).count(), tied, "{class} {pins:?}");
+    let reset = rows(result, "shared_writes");
+    assert_eq!(reset.len(), tied, "{class} {pins:?}");
+    assert!(!pins.iter().any(same_side));
     if tied > 0 {
-        assert_eq!(pins.len(), tied + 1);
+        assert_eq!(pins.len(), 1);
+        assert!(reset.iter().all(|k| rows(summary.get("sides").unwrap(), "stayers").contains(k)));
         let sides = summary.get("sides").unwrap();
         assert!(rows(sides, "movers").is_empty());
         assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
         let first = &rows(result, "blame")[0];
         for pin in pins {
             assert_eq!(pin.get("verify_round"), first.get("verify_round"));
-            if same_side(pin) || class == "found_split" {
+            if class == "found_split" {
                 assert_eq!(pin.get("unit"), Some(&Value::Bool(true)));
             } else {
                 assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
@@ -842,7 +845,14 @@ fn wp465_opening_write_holds_its_neighbour_and_its_neighbours_template() {
         let ladder = report(&summary);
         let pins = rows(ladder, "pins");
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name} {pins:?}");
-        assert_eq!(get_u64(&summary, "pins_added"), Some(count), "{name} {pins:?}");
+        let identities = if primary_only { 1 } else { 3 };
+        let reset = rows(ladder, "shared_writes");
+        assert_eq!(get_u64(&summary, "pins_added"), Some(identities), "{name} {pins:?}");
+        assert_eq!(reset.len() as u64, count - identities, "{name}");
+        assert!(
+            reset.iter().all(|key| rows(summary.get("sides").unwrap(), "stayers").contains(key)
+                && !pins.iter().any(|p| p.get("key") == Some(key)))
+        );
         assert_eq!(get_u64(&summary, "judge_rounds"), Some(2), "{name} {pins:?}");
         let sides = summary.get("sides").unwrap();
         assert_eq!(rows(sides, "movers").len(), 1, "{name} {sides:?}");
@@ -903,8 +913,11 @@ int use() { return legacy::next(); }
     let pins = rows(ladder, "pins");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
     assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
-    assert_eq!(pins.len(), 4);
-    assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 3);
+    assert_eq!(pins.len(), 3);
+    assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 2);
+    let [reset] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
+    assert!(rows(summary.get("sides").unwrap(), "stayers").contains(reset));
+    assert!(pins.iter().all(|p| p.get("key") != Some(reset)));
     assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1);
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(get_u64(gate, "unverified"), Some(0));

@@ -145,6 +145,7 @@ impl Projection {
             movers.contains(key)
                 && !self.pins.contains(key)
                 && !self.withdrawal.entities.contains(key)
+                && !self.shared_writes.contains(key)
         });
         if !slots.keys.is_empty()
             && self.remove_writes(&BTreeMap::new(), table, movers, verdict, slots.keys)
@@ -219,8 +220,9 @@ impl Projection {
         true
     }
 
-    // Use exactly the same fixed point for a pin and a withdrawal.
-    // The latter also starts from all declarations and writes in files.
+    // Close resets on the current map. A withdrawal also starts from all
+    // declarations and writes in the affected files. Sharing a write is
+    // not itself a declaration-identity constraint for the next map.
     pub(super) fn close_writes<'a>(
         &mut self,
         files: &BTreeMap<&'a [u8], BTreeSet<Digest>>,
@@ -276,7 +278,11 @@ impl Projection {
         let keys: BTreeSet<_> = roots
             .intersection(movers)
             .copied()
-            .filter(|k| !self.pins.contains(k) && !self.withdrawal.entities.contains(k))
+            .filter(|k| {
+                !self.pins.contains(k)
+                    && !self.withdrawal.entities.contains(k)
+                    && !self.shared_writes.contains(k)
+            })
             .collect();
         for at in &removed {
             self.ladders.undo(at);

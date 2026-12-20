@@ -278,20 +278,20 @@ fn assert_retirement(
     patch: &str,
     stopped: bool,
 ) {
-    // WP-465 closes the pin over the entire namespace opening. The
-    // binding and both same-side declarations already stay at START,
-    // so an opening shared with pick cannot be withdrawn a second time.
-    let [binding, a, b] = rows(ladders, "pins") else { panic!("{ladders:?}") };
+    // The refuted binding alone is pinned. Resetting its shared write
+    // already returned both other declarations to base before withdrawal.
+    let [binding] = rows(ladders, "pins") else { panic!("{ladders:?}") };
     assert_eq!(binding.get("reason").unwrap().as_str(), Some("binding"));
     assert_eq!(binding.get("rung").unwrap().as_u64(), Some(0));
     assert_eq!(binding.get("lo").unwrap().as_u64(), Some(HEADER.find("pick(1)").unwrap() as u64));
-    for pin in [a, b] {
-        assert_eq!(pin.get("reason").unwrap().as_str(), Some("same_side"));
-    }
+    assert_eq!(binding.get("verify_round").unwrap().as_u64(), Some(START));
+    let [a, b] = rows(ladders, "shared_writes") else { panic!("{ladders:?}") };
     let sides = result.get("sides").unwrap();
-    for pin in [binding, a, b] {
-        assert_eq!(pin.get("verify_round").unwrap().as_u64(), Some(START));
-        assert!(rows(sides, "stayers").contains(pin.get("key").unwrap()));
+    assert_ne!(a, b);
+    assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
+    for reset in [a, b] {
+        assert_ne!(binding.get("key"), Some(reset));
+        assert!(rows(sides, "stayers").contains(reset));
     }
     assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
     assert_eq!(ladders.get("terminal_verify_round").unwrap().as_u64(), Some(START + 1));

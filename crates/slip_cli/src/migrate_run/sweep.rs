@@ -181,6 +181,7 @@ pub(super) struct ResultOfPass {
     pub gate: Option<publication::Verdict>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub shared_writes: BTreeSet<Digest>,
 }
 
 /// A confirmed slot answers only the corresponding binding. A kept
@@ -271,6 +272,7 @@ impl Progress {
 pub(super) struct Projection {
     trace: Trace,
     withdrawal: withdraw::Withdrawal,
+    shared_writes: BTreeSet<Digest>,
     pub ladders: Ladders,
     survey: blame::Survey,
     stringized: BTreeSet<Site>,
@@ -353,15 +355,23 @@ impl Projection {
         changed
     }
 
-    // Physical is the planner's bidirectional relation. Its closure may
-    // traverse a non-mover, but only a still moving unit adds a pin.
+    // A declaration-identity constraint survives a fresh plan. Sharing the
+    // current map's write only forces a reset in this projection. Keep the
+    // sets disjoint even if a later judgment pins a previously reset key.
     fn hold_ties(&mut self, table: &Physical, movers: &BTreeSet<Digest>, round: u64) {
-        if !self.pins.is_empty() {
-            let (tied, _, _) =
-                self.close_writes(&BTreeMap::new(), table, movers, self.pins.clone());
-            let repairs = tied.into_iter().map(|key| (key, "same_side")).collect();
-            self.repair_units(&repairs, round);
+        if self.pins.is_empty() {
+            return;
         }
+        let identities = table.close(self.pins.iter().copied());
+        let repairs = identities
+            .intersection(movers)
+            .filter(|k| !self.withdrawal.entities.contains(k))
+            .map(|&k| (k, "same_side"))
+            .collect();
+        self.repair_units(&repairs, round);
+        self.shared_writes.retain(|key| !self.pins.contains(key));
+        let (reset, _, _) = self.close_writes(&BTreeMap::new(), table, movers, identities);
+        self.shared_writes.extend(reset);
     }
 
     // Complete a previous step-back before issuing another judgment.
@@ -501,6 +511,12 @@ impl Projection {
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.trace.evidence.clone())),
             ("blame", Value::Array(self.trace.blame.clone())),
+            (
+                "shared_writes",
+                Value::Array(
+                    self.shared_writes.iter().map(|k| Value::Str(k.to_string())).collect(),
+                ),
+            ),
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.trace.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
@@ -591,7 +607,12 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
-            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
+            let stays = self
+                .pins
+                .union(&self.withdrawal.entities)
+                .chain(&self.shared_writes)
+                .copied()
+                .collect();
             let applied = if unchanged { &movers } else { &stays };
             if applied != &previous_stays {
                 let delta: BTreeSet<_> =
@@ -788,6 +809,7 @@ impl Projection {
             counts,
             report,
             pins: self.pins,
+            shared_writes: self.shared_writes,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
             frozen: self.withdrawal.frozen(),
             explain: self.trace.explain,
@@ -893,6 +915,7 @@ pub(super) fn record_sides(
     fold: &mut slip_reduce::fold::FoldOutput,
     pins: &BTreeSet<Digest>,
     withdrawn: &BTreeSet<Digest>,
+    shared_writes: &BTreeSet<Digest>,
     moved: bool,
     identity: bool,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
@@ -900,7 +923,7 @@ pub(super) fn record_sides(
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
-        if moved && !pinned && !frozen {
+        if moved && !pinned && !frozen && !shared_writes.contains(&key) {
             continue;
         }
         if pinned {
@@ -919,6 +942,8 @@ pub(super) fn record_sides(
                 "pin"
             } else if frozen {
                 "verify_rejected"
+            } else if shared_writes.contains(&key) {
+                "shared_write"
             } else if identity {
                 "base"
             } else {
@@ -932,7 +957,9 @@ pub(super) fn record_sides(
     }
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| moved && !pins.contains(key) && !withdrawn.contains(key));
+    fold.mover_units.retain(|key| {
+        moved && !pins.contains(key) && !withdrawn.contains(key) && !shared_writes.contains(key)
+    });
 }
 
 #[cfg(test)]
