@@ -313,17 +313,29 @@ fn s8_4_outcome_not_utf8() {
     assert_eq!(s.inputs, None);
 }
 
-// §8.4 inputs (new in WP-025): a missing header is `diagnosed`, and the
-// inputs are known, since a parse happened.
+// §8.4 inputs (WP-025, updated for Kiln WP-5444 withhold contract): a
+// missing header is a fatal error (`CutShort`), so Kiln withholds the unit
+// (`diagnosed`, `inputs: None`); a non-fatal error leaves the unit `Complete`
+// so `inputs` are still recorded.
 #[test]
 fn s8_4_inputs_missing_header_inputs_known() {
     let f = Fixture::new("missing");
-    let main = f.write("main.cpp", "#include \"nowhere.h\"\nint x;\n");
+    let _main = f.write("main.cpp", "#include \"nowhere.h\"\nint x;\n");
     let s = f.parse(".", &["c++", "main.cpp"]);
     assert_eq!(s.outcome.status, Status::Diagnosed, "{:?}", s.outcome);
     assert!(s.outcome.message.contains("nowhere.h"), "{}", s.outcome.message);
-    assert_eq!(s.inputs, Some(vec![file_ref(&main)]));
-    assert_eq!(counter(&s, "inputs.files"), Some(1));
+    assert_eq!(s.inputs, None, "WP-5444 withholds a unit cut short by a fatal missing header");
+    assert_eq!(counter(&s, "inputs.files"), None);
+
+    // Non-fatal error: unit completes, so inputs are still known.
+    let h = f.write("h.h", "int ok = 1;\n");
+    let err_main = f.write("err_main.cpp", "#include \"h.h\"\nint bad = undeclared;\n");
+    let s2 = f.parse(".", &["c++", "err_main.cpp"]);
+    assert_eq!(s2.outcome.status, Status::Diagnosed, "{:?}", s2.outcome);
+    let mut expected = vec![file_ref(&h), file_ref(&err_main)];
+    expected.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(s2.inputs, Some(expected));
+    assert_eq!(counter(&s2, "inputs.files"), Some(2));
 }
 
 // §8.4: `Err` only for a failure of the worker itself.
@@ -405,9 +417,10 @@ fn without_tokens(shard: &Shard) -> Shard {
 enum Documented {
     /// None: the shards agree but for `pp.tokens`.
     None,
-    /// A `diagnosed` unit whose `#include` was not found: the old flow
-    /// had no inputs (Kiln wrote no dependency rule), the new one has.
-    InputsOfMissingInclude,
+    /// A `diagnosed` unit cut short by `-ferror-limit=` (Kiln WP-5444):
+    /// the old `-MD` flow still wrote its dependency rule (`inputs: Some`),
+    /// while the library entry withholds the cut-short unit (`inputs: None`).
+    WithheldOnErrorLimit,
     /// The first error's message carries the ` [option]` suffix that the
     /// text sink prints and the JSON's `message` does not.
     OptionSuffix,
@@ -419,14 +432,15 @@ fn assert_parity(f: &Fixture, dir: &str, argv: &[&str], expect: Documented) -> S
     let new = f.parse(dir, argv);
     let (_oracle_scratch, old) = f.old(dir, argv);
     let mut got = without_tokens(&new);
+    let mut old = old;
     match expect {
         Documented::None => {}
-        Documented::InputsOfMissingInclude => {
+        Documented::WithheldOnErrorLimit => {
             assert_eq!(new.outcome.status, Status::Diagnosed, "{argv:?}");
-            assert_eq!(old.inputs, None, "{argv:?}: the old flow had no inputs");
-            assert!(got.inputs.is_some(), "{argv:?}: the new flow has");
-            got.inputs = None;
-            got.counters.clear();
+            assert_eq!(got.inputs, None, "{argv:?}: WP-5444 withholds the cut-short unit");
+            assert!(old.inputs.is_some(), "{argv:?}: the old -MD flow had inputs");
+            old.inputs = None;
+            old.counters.clear();
         }
         Documented::OptionSuffix => {
             let suffix = got.outcome.message.strip_prefix(&old.outcome.message);
@@ -446,7 +460,7 @@ fn assert_parity(f: &Fixture, dir: &str, argv: &[&str], expect: Documented) -> S
 // §8.4 parity (WP-025 "Tests"): each fixture of the WP against the oracle.
 #[test]
 fn s8_4_parity_with_the_old_flow() {
-    use Documented::{InputsOfMissingInclude, OptionSuffix};
+    use Documented::{OptionSuffix, WithheldOnErrorLimit};
     let f = Fixture::new("parity");
     let none = Documented::None;
 
@@ -515,14 +529,15 @@ fn s8_4_parity_with_the_old_flow() {
     let s = assert_parity(&f, ".", &["c++", "err.cpp"], none);
     assert!(s.outcome.message.contains("err.h:1:9: "), "{}", s.outcome.message);
 
-    // A fatal missing include.
+    // A fatal missing include: under Kiln WP-5444 (withhold contract), the
+    // cut-short unit has no inputs, matching the old `-MD` flow.
     f.write("fatal.cpp", "int before;\n#include \"nowhere.h\"\nint after;\n");
-    let s = assert_parity(&f, ".", &["c++", "fatal.cpp"], InputsOfMissingInclude);
+    let s = assert_parity(&f, ".", &["c++", "fatal.cpp"], none);
     assert_eq!(s.outcome.errors, 1);
 
-    // `-ferror-limit=1` with three errors.
+    // `-ferror-limit=1` with three errors: WP-5444 withholds the cut-short unit.
     f.write("limit.cpp", "int a = x1;\nint b = x2;\nint c = x3;\n");
-    let s = assert_parity(&f, ".", &["c++", "-ferror-limit=1", "limit.cpp"], none);
+    let s = assert_parity(&f, ".", &["c++", "-ferror-limit=1", "limit.cpp"], WithheldOnErrorLimit);
     assert_eq!(s.outcome.status, Status::Diagnosed);
 
     // An unknown `-std=`: rejected.

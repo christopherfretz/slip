@@ -1527,7 +1527,33 @@ impl ImageLookupError {
     fn query(reason: R, error: NsViewError) -> Self {
         match error {
             NsViewError::Unanswerable(_) => Self::Lookup(reason),
-            _ => Self::Structure(reason),
+            NsViewError::NotPlainText(_)
+            | NsViewError::NoSuchDecl(_)
+            | NsViewError::NoSuchNewNs(_)
+            | NsViewError::NotANamespace(_)
+            | NsViewError::RehomeNotNamespace(_)
+            | NsViewError::InvalidRename(_)
+            | NsViewError::OverlappingRename(_)
+            | NsViewError::MacroNamespaceName { .. }
+            | NsViewError::SharedMacroToken { .. }
+            | NsViewError::MacroOperatorOrDirective(_)
+            | NsViewError::ImportedOrPchNamespace(_)
+            | NsViewError::RenameComposedWithEdit
+            | NsViewError::NamespaceInAddRemove(_)
+            | NsViewError::NotAMember { .. }
+            | NsViewError::ParentCycle(_)
+            | NsViewError::MacroStateDiffers(_)
+            | NsViewError::MacroStateUnknown
+            | NsViewError::InlineNamespaceCollision(_)
+            | NsViewError::SplitRedeclaration(_)
+            | NsViewError::PositionBuiltin
+            | NsViewError::InvalidAddedDirective(_)
+            | NsViewError::InvalidDirectivePairs(_)
+            | NsViewError::InvalidDirectiveRespelling(_)
+            | NsViewError::InvalidSynthetic(_)
+            | NsViewError::Forwarder(_)
+            | NsViewError::UsingNamesNothing(_)
+            | NsViewError::LayoutNotRecorded => Self::Structure(reason),
         }
     }
 
@@ -2470,7 +2496,8 @@ mod wp404_tests {
             | NsViewError::InvalidDirectiveRespelling(_)
             | NsViewError::InvalidSynthetic(_)
             | NsViewError::Forwarder(_)
-            | NsViewError::UsingNamesNothing(_) => structure,
+            | NsViewError::UsingNamesNothing(_)
+            | NsViewError::LayoutNotRecorded => structure,
         };
         let errors = [
             NsViewError::PositionBuiltin,
@@ -2503,6 +2530,7 @@ mod wp404_tests {
             NsViewError::InvalidSynthetic(1),
             NsViewError::Forwarder(1),
             NsViewError::UsingNamesNothing(elsewhere),
+            NsViewError::LayoutNotRecorded,
         ];
         for error in errors {
             assert_eq!(
