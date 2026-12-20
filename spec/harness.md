@@ -1639,13 +1639,14 @@ nothing observable is turned off per test with `oracle: no-mutation
 cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
         [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
-        [--skip-census] [-j <n>] [--slip <path>]
+        [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]
 ```
 
 runs `slip rename` over the corpus's database (§8) with a store under the
 corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
-`--patch` (never `--write`: the corpus's source tree is shared and stays
-as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
+`--candidate-patch` (`spec/edits.md` §8.6: the patch whatever the state,
+its first line saying whether the result is accepted; never `--write`:
+the corpus's source tree is shared and stays as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
 relative `--owned`, `--readonly` and `--rebuilt` paths resolve against the
 corpus directory, `--owned` defaults to the corpus's source directory `src/`,
 and `--rebuilt` defaults to the corpus's build tree `build/` when that
@@ -1821,9 +1822,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   4. `expected unparsed observer <path> is <outcome>` (suffixed
      `(+<m> more)` when more than one expected unparsed observer parsed,
      changed outcome, or is absent from the plan).
-- **2 (`state`)** also fails a `verified` or `verified_with_residue` run
-  that wrote no patch (its `--patch` refused at apply, `spec/edits.md`
-  §7.2).
+- **2 (`state`)** also fails an accepted run that wrote no patch (its
+  `--candidate-patch` refused, `spec/edits.md` §7.2, §8.6).
 - **3 (`determinism`).** `slip reduce --plan <plan> --round <round> --store <store>` (and
   `-j`); status 0 or 1 with the run's edit set id passes, its lines
   printed after `reduce| `.
@@ -1845,7 +1845,28 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   crash; that direction fails loudly. Up to 20 failing
   commands are printed with their exit description and first crash or
   error line.
-- **5 (`build`).** Before `slip` runs (in addition to the always-on
+- **5 (`build`).** It runs when no check before it failed but `state`
+  (WP-288: the candidate is built whatever the state). Each `--test
+  <binary>` (a `CMake` target of a gtest binary; `--test` needs
+  `--build`) is then built in the copy (`make <binary>`), found in the
+  copy's `CMake` file API codemodel, and run with a JSON report; it
+  passes when it exits 0 within the test timeout and its report lists
+  tests, none failed. The tests are not compared with a run before the
+  rename: a test that fails on the corpus as fetched fails every
+  candidate. The check fails when the build or a test fails. The build
+  and the tests judge the candidate (`spec/edits.md` §8.6), each
+  recorded as `passed`, `failed` or `not_run`, never left out:
+  `candidate: <accepted|NOT accepted> (state <s>); build <b>, tests <t>:
+  wrong <n>, false refusals <n>, accepted builds untested <n>, refused
+  builds untested <n>`. `wrong` is 1 for an accepted result whose build
+  or tests fail; a false refusal is counted only for a result not
+  accepted whose tests ran and passed; a candidate that builds and ran
+  no test (no `--test`) is counted apart, as `accepted builds untested`
+  or `refused builds untested`, and is neither right nor a false
+  refusal. The limit: without `--test` this check judges only a build.
+  For the `llvm` corpus the test binary is `SupportTests` (the `support`
+  target of §6.6.1). Before `slip`
+  runs (in addition to the always-on
   database check above): the tools are found, the file system of the
   corpus directory must have at least twice the bytes of `src/`'s
   regular files free (`df -Pk`), and a `rename-copy/` or `rename-build/`
@@ -1888,7 +1909,13 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `measured`: the transform run's
   `wall_ns`, per step `wall_ns`, `cpu_ns` and `peak_rss`, per phase
   record §7.1's measurements, and each of the six checks' `wall_ns`
-  (`measured.checks`, in the same order). No absolute
+  (`measured.checks`, in the same order), then `candidate` (WP-288:
+  `accepted`; `build` and `tests`, each `passed`, `failed` or
+  `not_run`; `judged` one of `right`, `wrong`, `accepted_builds_untested`,
+  `false_refusal`, `refused_builds_untested`, `refused`, or null when the
+  build did not run; and the counts `wrong`, `false_refusals`,
+  `accepted_builds_untested` and `refused_builds_untested`, 0 or 1; not
+  compared). No absolute
   path is in it. The ids are not compared: every `slip rename` takes the
   store's next round, and the round is in every id after the plan's.
   The exact members are compared with the file there;

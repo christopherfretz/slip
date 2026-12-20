@@ -4304,6 +4304,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
+| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: the derived key is one Kiln's instantiation links reach from an entity whose own unit is a declared, in-force `changed` key (§7.4 `consequence`, WP-288); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
@@ -4410,7 +4412,9 @@ Per observer, in plan order, a **tier** with its **reasons**:
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
-n: the findings by kind of a `mismatch` outside the tier), `notes` (n:
+n: the findings by kind of a `mismatch` outside the tier, its
+`derived_changed` less its consequences), `consequence` (n, only: below),
+`notes` (n:
 strict findings from notes, `--strict-names`, `--strict-strings`),
 `tier_rule` (the rule of `verify.outcome.refused.<rule>`, §7.2),
 `coverage` (the state, for `not_parsed`, `unverifiable`, `never_parsed`,
@@ -4470,15 +4474,63 @@ own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
 accept: the outcome set is §4 step 5's, and the closed-world waiver
 §9.3's.
 
+**`consequence`** (WP-288; design `verify-general-acceptance` §5.3,
+until the site-level rule lands). A determinate `derived_changed` finding
+on key D is an expected consequence of a declared change when D is one
+of the derived keys Kiln's instantiation links (`instantiated_from` and
+the specialisation records, with the member and closure edges a derived
+unit is keyed by, `slip_digest::query::Keys::derived`) reach from an
+entity whose own (not derived) unit key is a `changed` key in force in
+the job's declared changes (§5.2). The verify job decides it on its
+pre-image, with the reader that made the walk and nothing more; a
+declared key that is itself derived names no entity here, so a
+transform cannot name derived keys into it. Such findings are counted
+(`verify.findings.consequence`, §7.2) and listed as
+`consequence { n, only }` instead of `finding { derived_changed }`;
+`only` is true when no other reason but `tier_rule` applies to the
+observer (no other finding, determinate or not, no `notes`,
+`strings_changed`, `string_qualified_name`, `stale`, `spelling`,
+`ownership_pending` or `pattern_residue`; it is settled once all of
+them are known) and the tier would waive every finding that is
+not a consequence (`verify.outcome.consequence_only`).
+It is a **label**: it never accepts. No exemption reaches a derived key
+(§4 step 3 is unchanged), the observer stays `not_accepted`, the result
+stays where §4 and §7 put it, and `permits` (`edits.md` §8.5) is false.
+A `derived_changed` whose derived key is not reached from a declared
+change keeps `finding`. The build and the tests judge the candidate
+(`edits.md` §8.6).
+
+*Limit.* The label names entities, not edits: D is reached from the
+entity whose unit holds a declared change, whatever else changed in that
+entity. An undeclared change beside the declared site in the same body
+(a plain `replace` that declares nothing) changes the same derived unit,
+and its finding is labelled `consequence` too, `only` included. The
+label says "differences only in entities holding a declared change",
+never "only the declared change". Narrowing it to the edit places is a
+later rule; until then the build and the tests are the judge, and the
+label decides nothing.
+
 `rename` and `check` print one line after `verify:`:
 
 ```
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
 ```
 
+and, only when some observer has a `consequence`, three more:
+
+```
+not accepted: <n> observer(s)
+  <n> with differences only in entities holding a declared change (build and tests judge)
+  <n> with other differences
+```
+
+the first count over `not_accepted` observers whose reasons are
+`consequence` with `only` (and `tier_rule`), the second over the others.
+
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
-pub enum Reason { Finding { kind: FindingKind, n: u64 }, Notes { n: u64 }, TierRule { rule: String },
+pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
+                  Notes { n: u64 }, TierRule { rule: String },
                   Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
                   OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },
                   StringQualifiedName { sites: u64 } }
@@ -4490,6 +4542,7 @@ impl Acceptance {
     pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
     pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
     pub fn tier_line(&self) -> String;
+    pub fn consequence_line(&self) -> Option<String>;
     pub fn to_json(&self) -> slip_model::json::Value;
 }
 impl Report { pub fn acceptance(&self) -> Acceptance; }

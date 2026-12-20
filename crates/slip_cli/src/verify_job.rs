@@ -99,13 +99,15 @@ struct Pre {
 }
 
 /// What the closure of step 4's parse gives back: the pre-image's
-/// digests, the comparison, and the pre side of localisation when the
-/// comparison has a finding to name.
+/// digests, the comparison, the pre side of localisation when the
+/// comparison has a finding to name, and the pre-image's facts (the last
+/// two the `verify.strings.qualified_name` count and the `consequence`
+/// keys, §7.4).
 type PreParse = (
     Digests,
     Result<Comparison, CompareError>,
     Option<locate::Side>,
-    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64),
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64, Vec<Digest>),
 );
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
@@ -126,6 +128,10 @@ struct PreImage {
     /// marks that [`qualified_name_claims`] gives and that does not hold
     /// (counter `verify.strings.qualified_name`, §7.4; WP-285).
     string_qualified: u64,
+    /// The keys of the determinate `derived_changed` findings that are
+    /// expected consequences of declared changes (`spec/verify.md` §7.4,
+    /// `consequence`), ascending: a label, read by no verdict.
+    consequences: Vec<Digest>,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -359,6 +365,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let name = slip_verify::run::STRING_QUALIFIED_COUNTER.to_owned();
         post.counters.push(Counter { name, value: pre_image.string_qualified });
     }
+    // The `consequence` label (§7.4): read by no verdict and no tier.
+    let (n, only) = consequence_counts(&comparison.findings, &pre_image.consequences, |rest| {
+        tier(rest, &g, &pre_image, &pre.shard.counters, &post)
+    });
+    post.counters.extend(consequence_counters(n, only));
     // WP-250: differences on a nomination are counted, never waived.
     let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
@@ -1238,11 +1249,20 @@ fn pre_image(
                             }
                             _ => None,
                         };
+                        let consequences = match &comparison {
+                            Ok(c) => {
+                                consequence_keys(&c.findings, params.declared.changed(), |k| {
+                                    slip_digest::query::Keys::new(input).derived_from_keys(k)
+                                })
+                            }
+                            Err(_) => Vec::new(),
+                        };
                         let keys = (
                             key_facts(&out),
                             out.nomination_keys,
                             out.directive_nominees,
                             string_qualified,
+                            consequences,
                         );
                         (out.digests, comparison, side, keys)
                     })
@@ -1288,6 +1308,7 @@ fn pre_image(
             nominations: pre_keys.1,
             nominees: pre_keys.2,
             string_qualified: pre_keys.3,
+            consequences: pre_keys.4,
         },
     )))
 }
@@ -1656,6 +1677,75 @@ impl Post {
         out.blame = blame;
         out
     }
+}
+
+/// The `consequence` label (`spec/verify.md` §7.4): the keys of the
+/// `derived_changed` findings of `findings` (each determinate: an
+/// indeterminate unit makes a `derived_indeterminate` one) that `reach`
+/// gives for `changed`, the in-force declared changes, ascending, each
+/// once. `reach` is [`slip_digest::query::Keys::derived_from_keys`] on
+/// the pre-image: the derived units Kiln's instantiation links lead to
+/// from an entity whose own declared unit has a key in `changed`. It is
+/// called only when there is such a finding and a declared change. A
+/// label: no verdict and no tier reads it, and no key-level exemption
+/// reaches a derived key through it.
+fn consequence_keys(
+    findings: &[Finding],
+    changed: &[Digest],
+    reach: impl FnOnce(&[Digest]) -> Vec<Digest>,
+) -> Vec<Digest> {
+    let mut derived: Vec<Digest> = findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::DerivedChanged)
+        .filter_map(|f| f.key)
+        .collect();
+    if derived.is_empty() || changed.is_empty() {
+        return Vec::new();
+    }
+    derived.sort_unstable();
+    derived.dedup();
+    let reached = reach(changed);
+    derived.retain(|k| reached.binary_search(k).is_ok());
+    derived
+}
+
+/// Of `findings`, how many are `derived_changed` with a key in
+/// `consequences` ([`consequence_keys`]), and whether there is one and
+/// the tier of §4 step 5 (`tier`, given the other findings) would waive
+/// every other finding: what `verify.findings.consequence` and
+/// `verify.outcome.consequence_only` count (§7.2). A label: the observer
+/// stays where §4 put it.
+fn consequence_counts(
+    findings: &[Finding],
+    consequences: &[Digest],
+    tier: impl FnOnce(&[Finding]) -> Option<Result<ByOutcome, outcome::Refused>>,
+) -> (u64, bool) {
+    let is = |f: &Finding| {
+        f.kind == FindingKind::DerivedChanged
+            && f.key.is_some_and(|k| consequences.binary_search(&k).is_ok())
+    };
+    let n = findings.iter().filter(|f| is(f)).count() as u64;
+    if n == 0 {
+        return (0, false);
+    }
+    let rest: Vec<Finding> = findings.iter().filter(|f| !is(f)).cloned().collect();
+    let only = rest.is_empty() || matches!(tier(&rest), Some(Ok(b)) if b.keys == rest.len() as u64);
+    (n, only)
+}
+
+/// The counters of §7.2 for [`consequence_counts`]'s `(n, only)`:
+/// `verify.findings.consequence` when `n` is not 0, and
+/// `verify.outcome.consequence_only` when `only` too. A label.
+fn consequence_counters(n: u64, only: bool) -> Vec<Counter> {
+    let mut v = Vec::new();
+    if n > 0 {
+        v.push(Counter { name: slip_verify::run::CONSEQUENCE_COUNTER.to_owned(), value: n });
+        if only {
+            let name = slip_verify::run::CONSEQUENCE_ONLY_COUNTER.to_owned();
+            v.push(Counter { name, value: 1 });
+        }
+    }
+    v
 }
 
 /// An `indeterminate` or `derived_indeterminate` finding; every other

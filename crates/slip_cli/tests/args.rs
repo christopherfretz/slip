@@ -1107,3 +1107,30 @@ fn wp092_script_worker_jobs() {
     assert_eq!(jobs(&[], false), DEFAULT_WORKER_JOBS);
     assert_eq!(jobs(&["--worker-jobs", "4"], false), 4);
 }
+
+/// `spec/edits.md` §8.6 `--candidate-patch`: `rename` refuses it on the
+/// file `--patch` names (one file, two patches), and `check` refuses
+/// `--relative-to` without it. Each refusal is one exact usage line.
+#[test]
+fn wp288_candidate_patch_usage_refusals() {
+    let rename = ["rename", "--plan", "abcd", "--from", "n::f", "--to", "g", "--owned", "src"];
+    let with = |extra: &[&'static str]| -> Vec<&'static str> {
+        rename.iter().copied().chain(extra.iter().copied()).collect()
+    };
+    assert_eq!(
+        usage_error(&with(&["--patch", "p.patch", "--candidate-patch", "p.patch"])),
+        "`--patch` and `--candidate-patch` name the same file"
+    );
+    assert!(parse(&with(&["--patch", "p.patch", "--candidate-patch", "c.patch"])).is_ok());
+    assert!(parse(&with(&["--candidate-patch", "c.patch"])).is_ok());
+    let check = ["check", "--plan", "abcd", "--round", "1", "--edits", "abcd"];
+    let with = |extra: &[&'static str]| -> Vec<&'static str> {
+        check.iter().copied().chain(extra.iter().copied()).collect()
+    };
+    assert_eq!(
+        usage_error(&with(&["--relative-to", "src"])),
+        "`check` takes `--relative-to` with `--candidate-patch` only"
+    );
+    assert!(parse(&with(&["--relative-to", "src", "--candidate-patch", "c.patch"])).is_ok());
+    assert!(parse(&with(&[])).is_ok());
+}

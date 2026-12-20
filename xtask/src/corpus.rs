@@ -28,6 +28,7 @@
 pub mod asked;
 pub mod build_env;
 pub mod build_tree;
+pub mod candidate;
 pub mod closure;
 pub mod judge;
 pub mod migrate;
