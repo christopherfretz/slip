@@ -102,15 +102,23 @@ fn wp474_gate_freeze_then_nomination_only_still_publishes() {
     assert!(patch.contains(MOVED), "{patch}");
 }
 
-/// The macro refusal withdraws q.cpp before the dependent call can be
-/// judged. The judge certifies the call but still sees the dropped
-/// nomination. Only the ordinary gate can now decide the run.
+/// The macro refusal withdraws q.cpp first. If enabled, the judge can
+/// certify a dependent call but cannot release the unverified image.
 #[test]
 fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
-    let root = test_root("wp474-judge-after-rollback");
+    nominated_after_rollback("wp474-judge-after-rollback", "4");
+}
+
+#[test]
+fn wp474_ordinary_gate_withdraws_the_unverified_reader_after_rollback() {
+    nominated_after_rollback("wp474-ordinary-after-rollback", "0");
+}
+
+fn nominated_after_rollback(tag: &str, judge: &str) {
+    let root = test_root(tag);
     let summary = wp438_judge::run_with_options(
         &root,
-        "4",
+        judge,
         wp438_judge::SOURCE,
         "stay legacy::s()\n",
         &[
@@ -130,21 +138,41 @@ fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
     );
     let rounds = rounds_of(&summary);
     let withdrawal = rounds.iter().position(|r| get_u64(r, "frozen_added") == Some(1)).unwrap();
-    let judged = rounds[withdrawal + 1..]
-        .iter()
-        .find(|r| get_u64(r, "m4.rq.judge.passes") == Some(1))
-        .unwrap();
-    let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
-    assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
-    assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
-    assert_eq!(get_u64(judged, "m4.rq.cert.post"), Some(0));
-    let gate = get_field(rounds.last().unwrap(), "publication").unwrap();
-    assert!(get_u64(gate, "verify_round").unwrap() > get_u64(pass, "verify_round").unwrap());
+    let gate = rounds[withdrawal + 1..].iter().find_map(|r| get_field(r, "publication")).unwrap();
+    if judge != "0" {
+        let judged = rounds[withdrawal + 1..]
+            .iter()
+            .find(|r| get_u64(r, "m4.rq.judge.passes") == Some(1))
+            .unwrap();
+        let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
+        assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
+        assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
+        assert_eq!(get_u64(judged, "m4.rq.cert.post"), Some(0));
+        assert!(get_u64(gate, "verify_round").unwrap() > get_u64(pass, "verify_round").unwrap());
+    }
     assert_eq!(get_u64(gate, "unverified"), Some(1));
     assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
-    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 2);
+    assert!(frozen.iter().any(|r| get_str(r, "cause") == Some("nomination_only")
+        && get_str(r, "main_path").unwrap().ends_with("/a.cpp")));
+    let checked = get_field(rounds.last().unwrap(), "publication").unwrap();
+    assert!(get_u64(checked, "verify_round").unwrap() > get_u64(gate, "verify_round").unwrap());
+    assert_eq!(get_field(checked, "checked"), Some(&Value::Bool(true)));
+    for key in ["unverified", "nomination_only", "frozen_added"] {
+        assert_eq!(get_u64(checked, key), Some(0));
+    }
+    for key in ["rejected", "no_pre_image"] {
+        assert!(checked.get(key).unwrap().as_array().unwrap().is_empty());
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert!(get_str(&summary, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme::detail"), "{patch}");
+    let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+    assert_eq!(changed, ["m.cpp"]);
 }
 
 /// A plan-wide header-unit guard is still in force after its readers

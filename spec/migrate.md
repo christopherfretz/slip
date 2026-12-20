@@ -2853,7 +2853,11 @@ available once the hard refusal is repaired.
 For a file-less subject refusal whose reporting set is sampled, read
 the contributing maps again. A mixed follower uses every record of the
 subject, including an unselected follower. A flag refusal uses the
-records carrying that flag. The set's sample and bytes are unchanged.
+records carrying that flag. The recovered population must match the
+recorded observer count. A discrepancy loses the bound and withholds the
+whole selection, even if every sampled observer was recovered. The set's
+sample and bytes are unchanged.
+
 For `header_units`, withdraw the selected G1 readers and the insertion
 writers. G1 remains in force for the plan, so even an unrelated writer
 cannot insert. A global refusal without a narrower bound, or a refused
@@ -2873,9 +2877,19 @@ no bytes. The refused edit set stays refused and is never applied.
 A successful check of that candidate gives `base_verified`. Both the
 identity candidate and any image after a fixed-point withdrawal require
 a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. An ordinary publication-gate repair alone does not
-impose that requirement on later non-identity images. For example, a
-nomination-only reader continues to be reported as unverified.
+unverified reader. If the ordinary gate would publish and this stricter
+check fails, withdraw the still-contributing readers that verify marked
+unverified, including those with only a cleared nomination. Their causes
+are `unverified` and `nomination_only` respectively. Re-fold and verify the
+remainder, including the inputs of every withdrawn reader. Only a new
+withdrawal earns another gate round. A reader already withheld may still
+see a shared write, so try the shared-write repair above before concluding
+there is no repair. A repeated unverified result alone cannot release the
+image or earn another round. Readers without a pre-image remain separate.
+
+An ordinary publication-gate repair alone does not impose that requirement
+on later non-identity images. A nomination-only reader on such an image
+continues to be reported as unverified.
 
 **D-3, residue budget.** After the ordinary pin and directive fallback loop
 settles, `slip migrate run --residue-budget N` may accept the remaining image
@@ -2930,8 +2944,8 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-A reader whose only direct findings are cleared nominations is not verified,
-but it is not rejected: it is published unverified, and counted as
+A reader whose only direct findings are cleared nominations is unverified.
+Outside the strict rollback above, it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses

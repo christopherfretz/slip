@@ -108,7 +108,7 @@ impl Rollback {
             || (verdict.checked
                 && verdict.rejected.is_empty()
                 && verdict.no_pre_image.is_empty()
-                && verdict.unverified == 0)
+                && verdict.unverified.is_empty())
     }
 
     fn observes(&self, path: &[u8], tracks: &[UnitTrack]) -> bool {
@@ -337,9 +337,9 @@ mod tests {
         assert!(!rollback.holds(&verdict, false));
         verdict.checked = true;
         assert!(rollback.holds(&verdict, false));
-        verdict.unverified = 1;
+        verdict.unverified.insert(track().observer);
         assert!(!rollback.holds(&verdict, false));
-        verdict.unverified = 0;
+        verdict.unverified.clear();
         verdict.no_pre_image.insert(track().observer);
         assert!(!rollback.holds(&verdict, false));
         verdict.no_pre_image.clear();
@@ -465,6 +465,44 @@ mod tests {
     }
 
     #[test]
+    fn wp474_strict_hold_withdraws_only_new_unverified_readers() {
+        let [held, plain, nomination, gap, clean] = [1, 2, 3, 4, 5].map(|n| Digest([n; 32]));
+        let mut tracks =
+            [held, plain, nomination, gap, clean].map(|observer| UnitTrack { observer, ..track() });
+        let verdict = publication::Verdict {
+            checked: true,
+            no_pre_image: BTreeSet::from([gap]),
+            unverified: BTreeSet::from([held, plain, nomination]),
+            nomination_only: BTreeSet::from([nomination]),
+            ..publication::Verdict::default()
+        };
+        let mut rollback = Rollback { strict: true, repaired: true, ..Rollback::default() };
+        rollback.readers.insert(held);
+        let shared = Retry { shared: true, ..Retry::default() };
+        let repairs =
+            publication::strict_repair(&verdict, &rollback.readers, &mut tracks, 3, Some(&shared))
+                .unwrap();
+        assert_eq!(repairs.withdrawn, BTreeSet::from([plain, nomination]));
+        assert_eq!(repairs.frozen.len(), 2);
+        assert_eq!(repairs.frozen[&plain].cause, "unverified");
+        assert_eq!(repairs.frozen[&nomination].cause, "nomination_only");
+        assert_eq!(repairs.frozen[&plain].round, 3);
+        assert!(tracks[1].refusal_reasons.contains("unverified"));
+        assert!(tracks[2].refusal_reasons.contains("nomination_only"));
+        rollback.record(&repairs, &BTreeSet::new());
+        assert_eq!(rollback.readers, verdict.unverified);
+        // All three are held now. Repeating the same verdict cannot
+        // grow the round limit or turn an unverified image into a pass.
+        assert!(!rollback.holds(&verdict, false));
+        for retry in [None, Some(&Retry::default())] {
+            let again =
+                publication::strict_repair(&verdict, &rollback.readers, &mut tracks, 4, retry)
+                    .unwrap();
+            assert!(again.is_empty());
+        }
+    }
+
+    #[test]
     fn wp474_a_shared_write_cannot_reenter_a_held_reader() {
         let mut set = refused(Cause::NoEdit);
         set.edits.truncate(1);
@@ -494,6 +532,23 @@ mod tests {
         };
         let pin = run(&[key]);
         assert!(pin.shared && pin.readers.is_empty());
+        // The publication gate has no new reader to withdraw, but the
+        // remaining writer can still be pinned by the shared retry.
+        let verdict = publication::Verdict {
+            checked: true,
+            unverified: rollback.readers.clone(),
+            ..publication::Verdict::default()
+        };
+        assert!(
+            publication::strict_repair(
+                &verdict,
+                &rollback.readers,
+                &mut tracks.clone(),
+                2,
+                Some(&pin),
+            )
+            .is_none()
+        );
         assert_eq!(pin.pins, BTreeMap::from([(key, "shared_with_held_reader")]));
         assert_eq!(
             run(&[]).readers,

@@ -1220,6 +1220,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 gate = Some(gate_record(verdict, &mut tracks));
                 final_judged = Some(checked.image);
+            } else if decision == publication::Decision::Publish {
+                let record = gate_record(verdict, &mut tracks);
+                if let Some(repairs) = publication::strict_repair(
+                    verdict,
+                    &withheld,
+                    &mut tracks,
+                    round,
+                    retry.as_ref(),
+                ) {
+                    pending = Some((record, repairs, true));
+                } else {
+                    gate = Some(record);
+                }
             } else {
                 // A rejected reader, or one with no pre-image to read it by:
                 // nothing publishes unchecked.
@@ -1702,7 +1715,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
     let mut record = GateRecord {
         checked: verdict.checked,
         verify_round: verdict.verify_round,
-        unverified: verdict.unverified,
+        unverified: verdict.unverified.len() as u64,
         nomination_only: verdict.nomination_only.len() as u64,
         ..GateRecord::default()
     };

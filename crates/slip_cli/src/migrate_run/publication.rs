@@ -5,7 +5,8 @@
 //! the run plans again. A reader with no usable pre-image cannot be read:
 //! it is frozen before the others are checked, never published unchecked.
 //! Derived, indeterminate, ownership and residue findings are evidence,
-//! reported and not gated.
+//! reported and not gated on ordinary images. A strict rollback also
+//! withdraws unverified readers and rechecks the remaining writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -97,10 +98,11 @@ pub(super) struct Verdict {
     /// or a changed, removed or added unit other than a cleared nomination.
     pub rejected: BTreeMap<Digest, Rejection>,
     /// Readers whose only direct findings are dropped nominations Kiln's
-    /// directive witnesses clear (WP-255): published unverified, counted.
+    /// directive witnesses clear (WP-255). Counted as unverified.
     pub nomination_only: BTreeSet<Digest>,
-    /// Readers left unverified for a reason the gate does not act on.
-    pub unverified: u64,
+    /// Retain the exact readers for a strict rollback. An ordinary image
+    /// reports their count without withdrawing them.
+    pub unverified: BTreeSet<Digest>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -238,7 +240,8 @@ pub(super) fn verdict_of(
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
-        .count() as u64;
+        .map(|row| row.observer)
+        .collect();
     Verdict {
         checked: true,
         verify_round: round,
@@ -254,8 +257,8 @@ pub(super) type Trials = BTreeMap<Digest, BTreeSet<Digest>>;
 /// What one gate does about its rejected readers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Repairs {
-    /// Readers withdrawn after a definite rejection, including a last-round
-    /// freeze. A pre-image gap alone never authorizes an identity image.
+    /// Readers withdrawn after a definite rejection or by a strict hold.
+    /// A pre-image gap alone never authorizes an identity image.
     pub withdrawn: BTreeSet<Digest>,
     /// Subjects of the edits under the readers' error points.
     pub pins: BTreeSet<Digest>,
@@ -267,6 +270,37 @@ pub(super) struct Repairs {
     /// WP-264: units that become bringer holders, whose names the next round
     /// walks with every bringer held (basis root extension 34).
     pub holders: BTreeSet<Digest>,
+}
+
+/// A strict hold failed on an image the ordinary gate would publish.
+/// Only a newly withheld reader earns another gate round. Return None to
+/// run an existing shared-write retry instead of stopping with no repair.
+pub(super) fn strict_repair(
+    verdict: &Verdict,
+    withheld: &BTreeSet<Digest>,
+    tracks: &mut [super::UnitTrack],
+    round: u64,
+    retry: Option<&super::rollback::Retry>,
+) -> Option<Repairs> {
+    let mut repairs = Repairs::default();
+    for track in tracks {
+        let id = track.observer;
+        if withheld.contains(&id) || !verdict.unverified.contains(&id) {
+            continue;
+        }
+        let cause =
+            if verdict.nomination_only.contains(&id) { "nomination_only" } else { "unverified" };
+        track.refuse(cause.to_owned());
+        repairs.withdrawn.insert(id);
+        repairs.frozen.insert(
+            id,
+            FrozenMapFailure { main_file: track.main_path.clone(), round, cause: cause.to_owned() },
+        );
+    }
+    if repairs.is_empty() && retry.is_some_and(|r| r.shared) {
+        return None;
+    }
+    Some(repairs)
 }
 
 impl Repairs {

@@ -66,6 +66,15 @@ fn shard(index: u8, transform: Digest) -> Shard {
 
 #[test]
 fn wp474_mixed_follower_outside_the_selected_subjects_keeps_all_nine_readers() {
+    mixed_follower(false);
+}
+
+#[test]
+fn wp474_incomplete_recovery_withdraws_the_whole_selection() {
+    mixed_follower(true);
+}
+
+fn mixed_follower(lose_map: bool) {
     let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp474-mixed").unwrap();
     let store = Store::open(dir.as_ref(), Access::Exclusive).unwrap();
     let request = Transform::from_json(
@@ -116,11 +125,25 @@ fn wp474_mixed_follower_outside_the_selected_subjects_keeps_all_nine_readers() {
     assert_eq!(r.cause, Cause::MixedFollower);
     assert_eq!(r.observers, 9);
     assert_eq!(r.first.len(), 8);
+    // Reduce saw all nine reports. Hide the ninth only on the second
+    // read, so the recovered set still matches every sampled observer.
+    let missing = BTreeSet::from([selected[8].id]);
+    let maps = maps.withholding(lose_map.then_some(&missing));
     let mut bounds = Bounds::default();
     bounds.collect(&set, selected, &maps).unwrap();
     let retry = Rollback::default()
         .retry(&set, &tracks, &[], &Step::Stop("pin_none"), &bounds, &BTreeSet::new())
         .unwrap();
+    if lose_map {
+        let recovered = bounds.readers.get((r.cause, r.subject)).unwrap();
+        assert_eq!(*recovered, r.first.iter().copied().collect());
+        // The unrelated tenth map must also stay when the bound is lost.
+        assert_eq!(
+            retry.readers.into_keys().collect::<BTreeSet<_>>(),
+            selected.iter().map(|o| o.id).collect()
+        );
+        return;
+    }
     assert_eq!(retry.readers.len(), 9);
     let (id, set, _) = reduce(&retry.readers.into_keys().collect());
     assert_eq!(set.state, SetState::Accepted);
