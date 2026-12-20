@@ -760,13 +760,28 @@ pub(super) fn written_declarations(
                 })
                 .flatten()
                 .unwrap_or_default();
-            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors));
+            // A tag can collide in the new namespace even when its name
+            // needed no spelling proposal. Retain its exact written token
+            // for an eventual diagnostic, without making an edit claim.
+            let node = ast.decls.get(d);
+            let tag = (matches!(node.kind(), DeclKind::CXXRecord | DeclKind::Enum)
+                && !node.loc().is_macro()
+                && anchors != (0, 0))
+                .then(|| {
+                    let (f, a) = sm.offset_of(node.loc())?;
+                    let (g, b) = sm.offset_of(unit.token_end(node.loc())?)?;
+                    (f == file && g == file && lo <= a && a < b && b <= hi)
+                        .then_some((u64::from(a), u64::from(b)))
+                })
+                .flatten()
+                .unwrap_or_default();
+            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors, tag));
         }
     }
     let mut e = slip_model::wire::Encoder::new();
     e.count(rows.len());
-    for (file, lo, hi, key, (after, before)) in rows {
-        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before);
+    for (file, lo, hi, key, (after, before), (a, b)) in rows {
+        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before).uv(a).uv(b);
     }
     e.into_bytes()
 }

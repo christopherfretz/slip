@@ -17,6 +17,9 @@ pub struct Physical {
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     written: ByExtent<BTreeSet<Digest>>,
+    /// Name tokens of owned, file-written tags. Only a judge diagnostic
+    /// on the token can turn one into a new comparison site.
+    pub tags: ByExtent<BTreeSet<Digest>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -210,6 +213,10 @@ impl Physical {
             let key = d.digest()?;
             let pair = (d.uv()?, d.uv()?);
             let anchors = (pair != (0, 0)).then_some(pair);
+            let tag = (d.uv()?, d.uv()?);
+            if tag != (0, 0) {
+                self.tags.entry(path.to_vec()).or_default().entry(tag).or_default().insert(key);
+            }
             self.written.entry(path.to_vec()).or_default().entry(span).or_default().insert(key);
             self.anchors
                 .entry(path.to_vec())

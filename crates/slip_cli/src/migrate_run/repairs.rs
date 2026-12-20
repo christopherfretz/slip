@@ -21,7 +21,18 @@ pub(super) struct Trials {
     origins: BTreeMap<Site, Site>,
     created: BTreeMap<Site, [Digest; 2]>,
     pub records: Vec<Value>,
-    protected: BTreeMap<Site, BTreeSet<Site>>,
+    wraps: BTreeMap<Site, Wrap>,
+    // Keep tentative adoptions out of the final pin ledger until they survive.
+    pub pending: BTreeMap<Digest, (Value, String)>,
+    unbound: BTreeSet<Site>,
+}
+
+#[derive(Clone)]
+struct Wrap {
+    opening: Site,
+    key: Digest,
+    closed: BTreeSet<Digest>,
+    halves: BTreeSet<Site>,
 }
 
 pub(super) struct Choice {
@@ -68,8 +79,24 @@ impl Trials {
         })
     }
 
-    pub fn preserves(&self, at: &Site) -> bool {
-        self.protected.values().any(|members| members.contains(at))
+    pub fn preserves(&self, at: &Site, key: &Digest) -> bool {
+        self.wraps.values().any(|w| w.key == *key && (&w.opening == at || w.halves.contains(at)))
+    }
+
+    // Returning an opening to its original namespace makes the matching
+    // close/reopen pair redundant. Leaving the second half would move the
+    // rest of the block back to the destination.
+    pub fn settle_openings(&mut self, ladders: &mut Ladders) {
+        self.wraps.retain(|_, w| {
+            if ladders.sites[&w.opening].number() != 0 {
+                return true;
+            }
+            for half in &w.halves {
+                ladders.undo(half);
+                self.origins.remove(half);
+            }
+            false
+        });
     }
 
     /// A failed trial has no standing of its own. If the new text
@@ -78,6 +105,7 @@ impl Trials {
         &mut self,
         ladders: &mut Ladders,
         failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
     ) -> bool {
         let rejected: BTreeSet<_> = self
             .origins
@@ -89,7 +117,15 @@ impl Trials {
             .map(|(_, source)| source.clone())
             .collect();
         for source in &rejected {
-            self.protected.remove(source);
+            if let Some(wrap) = self.wraps.remove(source) {
+                for key in wrap.closed {
+                    if !self.wraps.values().any(|w| w.closed.contains(&key))
+                        && self.pending.remove(&key).is_some()
+                    {
+                        pins.remove(&key);
+                    }
+                }
+            }
             failures.entry(source.clone()).or_insert("repair");
         }
         self.origins.retain(|at, source| {
@@ -120,20 +156,25 @@ impl Trials {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Site::Range(r) = at {
-            if ladders.sites[at].reasons.contains(&Reason::TagDeclares)
+            let tag = ladders.sites[at].reasons.contains(&Reason::TagDeclares)
+                || cx.table.tags.get(&r.path).is_some_and(|rows| rows.contains_key(&(r.lo, r.hi)));
+            if tag
                 && self.attempted.insert((at.clone(), "wrap"))
                 && let Some((key, opening, slots)) = wrap(cx, r, &keys, ladders)
                 && ladders.insert_repair(&slots, key)
             {
                 keys = BTreeSet::from([key]);
                 kind = "wrap";
-                let protected = self.protected.entry(at.clone()).or_default();
-                protected.insert(opening);
+                let mut halves = BTreeSet::new();
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
-                    protected.insert(s.clone());
+                    halves.insert(s.clone());
                     self.origins.insert(s, at.clone());
                 }
+                self.wraps.insert(
+                    at.clone(),
+                    Wrap { opening, key, closed: cx.table.close([key]), halves },
+                );
             } else if self.attempted.insert((at.clone(), "forwarder"))
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays)
                 && ladders.insert_repair(std::slice::from_ref(&slot), key)
@@ -153,6 +194,12 @@ impl Trials {
             }
         }
         let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        if kind == "hard_pin" && keys.is_empty() {
+            kind = "no_subject";
+            if !self.unbound.insert(at.clone()) {
+                return Choice { kind, keys, trial: false };
+            }
+        }
         let (path, lo, hi) = match at {
             Site::Range(r) => (&r.path, r.lo, r.hi),
             Site::Insert(i) => (&i.path, i.at, i.at),
