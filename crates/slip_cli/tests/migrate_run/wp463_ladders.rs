@@ -43,6 +43,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     assert_eq!(get_u64(&evidence[0], "rung"), Some(0));
     assert_eq!(get_str(&evidence[0], "reason"), Some("diagnostic"));
     assert_eq!(get_str(at("S)"), "comparison"), Some("confirmed"));
+    assert!(rows(at("S)"), "refutations").is_empty(), "{result:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
         patch.contains("+namespace acme { struct S") && !patch.contains("+namespace acme { int f"),
