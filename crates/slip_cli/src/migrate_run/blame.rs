@@ -1,0 +1,695 @@
+//! WP-465. Join each piece of judge evidence independently against the exact
+//! image the worker read. No tokenization or lookup is done here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_apply::{Blobs as _, Files as _};
+use slip_exec::store::Store;
+use slip_model::hash::content_digest;
+use slip_model::json::Value;
+use slip_model::migrate::{
+    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+};
+use slip_model::overlay::{Content, Overlay};
+use slip_model::verdict::{Finding, Site as Mark};
+use slip_model::{Digest, Shard};
+use slip_reduce::ladder::{Ladders, Site};
+
+use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
+use crate::commands::{Failure, Result};
+use crate::transform::store::{DiskFiles, StoreBlobs};
+use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
+
+/// Facts from the adopted survey, including unchanged files omitted from
+/// the overlay. A declaration note can name a unit even when its name
+/// needed no edit. Only Kiln's declaration records supply that relation.
+#[derive(Default)]
+pub(super) struct Survey {
+    seen: BTreeSet<Digest>,
+    files: BTreeMap<Vec<u8>, Content>,
+    members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+    units: BTreeMap<Digest, BTreeSet<Digest>>,
+}
+
+impl Survey {
+    pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
+        for f in shard.inputs.iter().flatten() {
+            self.files.insert(f.path.clone(), Content { size: f.size, content: f.content });
+        }
+        for &id in shard.facts.iter().flat_map(|f| &f.blobs) {
+            if !self.seen.insert(id) {
+                continue;
+            }
+            let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+            let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+            let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
+                let members = self.members.entry(blob.file.clone()).or_default();
+                for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                    members.extend(opening.members);
+                }
+            }
+            if let Some(row) = blob.row(FACT_KIND_ROOT_ENTITIES) {
+                for e in RootEntitiesFact::from_bytes(row).map_err(malformed)?.entities {
+                    self.units.entry(e.key).or_default().insert(e.unit);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unit(&self, key: Digest) -> Option<Digest> {
+        let Some(units) = self.units.get(&key) else { return Some(key) };
+        (units.len() == 1).then(|| *units.first().unwrap())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Target {
+    Edited(Site),
+    Unit(Digest),
+    Unedited(Site),
+    Unattributed,
+}
+
+impl Target {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Edited(_) => "edited",
+            Self::Unit(_) => "unit",
+            Self::Unedited(_) => "unedited",
+            Self::Unattributed => "unattributed",
+        }
+    }
+}
+
+fn text(bytes: &[u8]) -> Value {
+    Value::Str(String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn digest(id: &Digest) -> Value {
+    Value::Str(id.to_string())
+}
+
+fn location(site: &Site) -> Value {
+    let (path, lo, hi, slot) = coordinates(site);
+    json_obj(vec![("path", text(path)), ("lo", json_u64(lo)), ("hi", json_u64(hi)), ("slot", slot)])
+}
+
+/// Prefer a precise written point over an enclosing range; a tie at the
+/// best rank is evidence of ambiguity, never an order-dependent choice.
+#[derive(Default)]
+struct Matches {
+    edited: BTreeMap<u8, BTreeSet<Site>>,
+    units: BTreeSet<Digest>,
+    unchanged: BTreeMap<u8, BTreeSet<Site>>,
+}
+
+impl Matches {
+    fn resolve(self) -> Target {
+        if let Some((_, edits)) = self.edited.into_iter().next() {
+            return if edits.len() == 1 {
+                Target::Edited(edits.into_iter().next().unwrap())
+            } else {
+                Target::Unattributed
+            };
+        }
+        if self.units.len() == 1 {
+            return Target::Unit(*self.units.first().unwrap());
+        }
+        if self.units.is_empty()
+            && let Some((_, sites)) = self.unchanged.into_iter().next()
+            && sites.len() == 1
+        {
+            return Target::Unedited(sites.into_iter().next().unwrap());
+        }
+        Target::Unattributed
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Address<'a> {
+    path: &'a [u8],
+    lo: u64,
+    hi: u64,
+    post: bool,
+}
+
+impl Address<'_> {
+    fn names(self, lo: u64, hi: u64) -> bool {
+        lo < hi
+            && ((lo <= self.lo && self.lo < hi && self.hi <= hi)
+                || (self.lo <= lo && hi <= self.hi))
+    }
+}
+
+/// Pre- and post-image intervals are indexed separately. Several slots
+/// folded into a single apply span remain ambiguous.
+struct Interval<'a> {
+    lo: u64,
+    hi: u64,
+    site: &'a Site,
+    edited: bool,
+}
+
+type Intervals<'a> = BTreeMap<&'a [u8], Vec<Interval<'a>>>;
+
+struct Index<'a> {
+    pre: Intervals<'a>,
+    post: Intervals<'a>,
+    survey: &'a Survey,
+    image: &'a Overlay,
+    movers: &'a BTreeSet<Digest>,
+    lines: BTreeMap<Digest, Vec<u64>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(
+        survey: &'a Survey,
+        image: &'a Overlay,
+        ladders: &'a Ladders,
+        movers: &'a BTreeSet<Digest>,
+    ) -> Self {
+        let mut this = Self {
+            pre: BTreeMap::new(),
+            post: BTreeMap::new(),
+            survey,
+            image,
+            movers,
+            lines: BTreeMap::new(),
+        };
+        for (site, ladder) in &ladders.sites {
+            let (path, lo, hi, _) = coordinates(site);
+            let edited = ladder.number() != 0;
+            let post = if let Some(i) = image.find(path) {
+                let f = &image.files[i];
+                if edited {
+                    // Insertions sort before replacements at the same byte.
+                    f.spans
+                        .binary_search_by_key(&(lo, hi), |s| (s.pre_lo, s.pre_hi))
+                        .ok()
+                        .map(|i| &f.spans[i])
+                        .map(|s| (s.post_lo, s.post_hi))
+                } else {
+                    f.kept_post_range(lo, hi)
+                }
+            } else {
+                (!edited && survey.files.contains_key(path)).then_some((lo, hi))
+            };
+            // Never count a replaced or swallowed site as unchanged.
+            let Some((post_lo, post_hi)) = post else { continue };
+            this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
+            this.post.entry(path).or_default().push(Interval {
+                lo: post_lo,
+                hi: post_hi,
+                site,
+                edited,
+            });
+        }
+        this
+    }
+
+    fn content(&self, path: &[u8], post: bool) -> Option<Content> {
+        if let Some(i) = self.image.find(path) {
+            let f = &self.image.files[i];
+            Some(if post { f.post } else { f.pre })
+        } else {
+            self.survey.files.get(path).copied()
+        }
+    }
+
+    fn add(&self, found: &mut Matches, address: Address<'_>, rank: u8) {
+        let rows = if address.post { &self.post } else { &self.pre };
+        for row in rows.get(address.path).into_iter().flatten() {
+            if address.names(row.lo, row.hi) {
+                let hits = if row.edited { &mut found.edited } else { &mut found.unchanged };
+                hits.entry(rank).or_default().insert(row.site.clone());
+            }
+        }
+    }
+
+    fn declaration(&self, found: &mut Matches, at: Address<'_>) {
+        // Map an unchanged declaration point back through earlier edits.
+        // A point in a write is handled by the edited-site matcher.
+        let mut offset = at.lo;
+        if let Some(i) = self.image.find(at.path) {
+            let spans = &self.image.files[i].spans;
+            let i = spans.partition_point(|span| span.post_hi <= offset);
+            if spans.get(i).is_some_and(|span| span.post_lo <= offset) {
+                return;
+            }
+            if i > 0 {
+                let s = spans[i - 1];
+                offset = s.pre_hi + (offset - s.post_hi);
+            }
+        }
+        for member in self.survey.members.get(at.path).into_iter().flatten() {
+            if (member.lo..member.hi).contains(&offset) && self.movers.contains(&member.key) {
+                found.units.insert(member.key);
+            }
+        }
+    }
+
+    fn diagnostic(&self, d: &Diagnostic) -> Target {
+        let mut found = Matches::default();
+        for site in &d.sites {
+            let path = &site.file.path;
+            if self.content(path, true)
+                != Some(Content { size: site.file.size, content: site.file.content })
+            {
+                continue;
+            }
+            let at = Address { path, lo: site.lo.into(), hi: site.hi.into(), post: true };
+            let rank = match site.kind {
+                Kind::Subject | Kind::Caret => 0,
+                Kind::Frame => 1,
+                Kind::Range => 2,
+                Kind::Declaration => {
+                    self.declaration(&mut found, at);
+                    3
+                }
+                Kind::Note => continue,
+            };
+            self.add(&mut found, at, rank);
+        }
+        found.resolve()
+    }
+
+    fn finding(
+        &mut self,
+        f: &Finding,
+        read: &impl Fn(&[u8], Content, bool) -> Option<Vec<u8>>,
+    ) -> Target {
+        let mut found = Matches::default();
+        if let Some(location) = &f.location {
+            for (mark, post) in [(&location.post, true), (&location.pre, false)] {
+                let path = mark.file.as_slice();
+                let Some(content) = self.content(path, post) else { continue };
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    self.lines.entry(content.content)
+                {
+                    let Some(bytes) = read(path, content, post) else { continue };
+                    if bytes.len() as u64 != content.size
+                        || content_digest(&bytes) != content.content
+                    {
+                        continue;
+                    }
+                    entry.insert(line_starts(&bytes));
+                }
+                let Some(lo) = point(&self.lines[&content.content], content.size, mark) else {
+                    continue;
+                };
+                self.add(&mut found, Address { path, lo, hi: lo, post }, 0);
+            }
+        }
+        if let Some(unit) =
+            f.key.and_then(|k| self.survey.unit(k)).filter(|k| self.movers.contains(k))
+        {
+            found.units.insert(unit);
+        }
+        found.resolve()
+    }
+}
+
+// Kiln's physical line/column is one-based in bytes, with CR, LF and CRLF
+// line endings. Do not let a bad column spill into a different line.
+fn line_starts(bytes: &[u8]) -> Vec<u64> {
+    let mut starts = vec![0];
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+            starts.push(i as u64 + 1);
+        }
+    }
+    starts
+}
+
+fn point(lines: &[u64], size: u64, mark: &Mark) -> Option<u64> {
+    let i = usize::try_from(mark.line.checked_sub(1)?).ok()?;
+    let point = lines.get(i)?.checked_add(mark.column.checked_sub(1)?)?;
+    (point < lines.get(i + 1).copied().unwrap_or(size)).then_some(point)
+}
+
+fn mark(m: &Mark) -> Value {
+    json_obj(vec![
+        ("path", text(&m.file)),
+        ("line", json_u64(m.line)),
+        ("column", json_u64(m.column)),
+        ("node", Value::Str(m.node.clone())),
+        ("what", Value::Str(m.what.clone())),
+    ])
+}
+
+fn finding_detail(f: &Finding) -> Value {
+    json_obj(vec![
+        ("kind", Value::Str(format!("{:?}", f.kind))),
+        ("key", f.key.as_ref().map_or(Value::Null, digest)),
+        ("file", text(&f.file)),
+        ("pre", f.location.as_ref().map_or(Value::Null, |w| mark(&w.pre))),
+        ("post", f.location.as_ref().map_or(Value::Null, |w| mark(&w.post))),
+    ])
+}
+
+fn diagnostic_detail(d: &Diagnostic) -> Value {
+    let sites = d
+        .sites
+        .iter()
+        .map(|s| {
+            json_obj(vec![
+                ("kind", Value::Str(format!("{:?}", s.kind))),
+                ("path", text(&s.file.path)),
+                ("lo", json_u64(s.lo.into())),
+                ("hi", json_u64(s.hi.into())),
+            ])
+        })
+        .collect();
+    json_obj(vec![("message", Value::Str(d.message.clone())), ("sites", Value::Array(sites))])
+}
+
+#[derive(Default)]
+pub(super) struct Round {
+    pub failures: BTreeMap<Site, &'static str>,
+    pub units: BTreeMap<Digest, &'static str>,
+    pub unattributed: BTreeSet<Digest>,
+    no_verdict: BTreeSet<Digest>,
+    rows: Vec<Value>,
+    counts: BTreeMap<String, u64>,
+}
+
+impl Round {
+    pub fn binding(&mut self, at: Site, written: bool) {
+        self.add(
+            None,
+            "binding",
+            if written { Target::Edited(at) } else { Target::Unedited(at) },
+            Value::Null,
+        );
+    }
+
+    fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
+        let name = target.name();
+        let value = match target {
+            Target::Edited(site) | Target::Unedited(site) => {
+                let value = location(&site);
+                self.failures.insert(site, reason);
+                value
+            }
+            Target::Unit(key) => {
+                self.units.insert(key, reason);
+                digest(&key)
+            }
+            Target::Unattributed => {
+                self.unattributed.extend(reader);
+                Value::Null
+            }
+        };
+        *self.counts.entry(name.into()).or_default() += 1;
+        self.rows.push(json_obj(vec![
+            ("reader", reader.as_ref().map_or(Value::Null, digest)),
+            ("reason", Value::Str(reason.into())),
+            ("blame", Value::Str(name.into())),
+            ("target", value),
+            ("evidence", detail),
+        ]));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn attribute(
+        &mut self,
+        survey: &Survey,
+        store: &Store,
+        image: &Overlay,
+        ladders: &Ladders,
+        movers: &BTreeSet<Digest>,
+        rejected: &publication::Verdict,
+        report: &slip_verify::run::Report,
+        evidence: &Evidence,
+    ) {
+        self.coverage(evidence);
+        if rejected.rejected.is_empty() {
+            return;
+        }
+        let mut index = Index::new(survey, image, ladders, movers);
+        let read = |path: &[u8], content: Content, post: bool| {
+            if post && image.find(path).is_some() {
+                StoreBlobs(store).get(content.content).ok()
+            } else {
+                DiskFiles.read(path).ok()
+            }
+        };
+        for &id in rejected.rejected.keys() {
+            let before = self.rows.len();
+            if let Some(unit) = evidence.get(&id) {
+                for d in &unit.diagnostics {
+                    self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+                }
+            }
+            for f in report.ladder_findings(&id) {
+                self.add(Some(id), "finding", index.finding(f, &read), finding_detail(f));
+            }
+            if self.rows.len() == before {
+                self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
+            }
+        }
+    }
+
+    fn coverage(&mut self, evidence: &Evidence) {
+        self.no_verdict.extend(evidence.iter().filter_map(|(&id, u)| u.cut_short.then_some(id)));
+    }
+
+    pub fn can_accept(&self) -> bool {
+        self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
+    }
+
+    pub fn retry(&self, changed: bool, terminal: bool) -> bool {
+        !terminal && (changed || !self.no_verdict.is_empty())
+    }
+
+    pub fn json(&mut self, round: u64, overlay: &Digest) -> Value {
+        for class in ["edited", "unit", "unedited", "unattributed"] {
+            self.counts.entry(class.into()).or_default();
+        }
+        json_obj(vec![
+            ("verify_round", json_u64(round)),
+            ("overlay", digest(overlay)),
+            ("counts", map_to_json(&self.counts)),
+            ("sites_refuted", json_u64(self.failures.len() as u64)),
+            ("units_refuted", json_u64(self.units.len() as u64)),
+            ("no_verdict", Value::Array(self.no_verdict.iter().map(digest).collect())),
+            ("refutations", Value::Array(std::mem::take(&mut self.rows))),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify_diagnostics::{Site as Written, UnitEvidence};
+    use slip_model::FileRef;
+    use slip_model::edits::Side;
+    use slip_model::overlay::{OverlayFile, OverlaySpan};
+    use slip_model::verdict::{FindingKind, Where};
+    use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
+
+    const PATH: &[u8] = b"/src/pattern.h";
+    const KEY: Digest = Digest([2; 32]);
+    const READER: Digest = Digest([3; 32]);
+    const PRE: &[u8] = b"a b c d\r\ne";
+    const POST: &[u8] = b"+aaa b cc d\r\ne";
+
+    fn range(lo: u64) -> Site {
+        Site::Range(Range { path: PATH.to_vec(), lo, hi: lo + 1 })
+    }
+
+    fn content(bytes: &[u8]) -> Content {
+        Content { size: bytes.len() as u64, content: content_digest(bytes) }
+    }
+
+    fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+        let mut proposals = Proposals::default();
+        for (site, bytes) in [
+            (
+                Site::Insert(Insertion { path: PATH.to_vec(), at: 0, side: Side::Before, rank: 1 }),
+                b"+".as_slice(),
+            ),
+            (range(0), b"aaa"),
+            (range(4), b"cc"),
+        ] {
+            proposals.add(Proposal {
+                site,
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(bytes.to_vec())]))],
+                subjects: vec![KEY],
+                unit: vec![],
+            });
+        }
+        proposals.observe(range(2), &[KEY], slip_model::edits::Reason::None);
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut survey = Survey::default();
+        survey.members.entry(PATH.to_vec()).or_default().insert(MemberUnit {
+            lo: 6,
+            hi: 7,
+            key: KEY,
+        });
+        let image = Overlay {
+            edits: READER,
+            files: vec![OverlayFile {
+                path: PATH.to_vec(),
+                pre: content(PRE),
+                post: content(POST),
+                spans: [(0, 0, 0, 1), (0, 1, 1, 4), (4, 5, 7, 9)]
+                    .map(|(pre_lo, pre_hi, post_lo, post_hi)| OverlaySpan {
+                        pre_lo,
+                        pre_hi,
+                        post_lo,
+                        post_hi,
+                    })
+                    .to_vec(),
+            }],
+            spellings: vec![],
+            spelling_roles: vec![],
+            heads: vec![],
+            residue: vec![],
+        };
+        image.validate().unwrap();
+        (survey, image, ladders, BTreeSet::from([KEY]))
+    }
+
+    fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
+        Diagnostic {
+            message: "bad reference".into(),
+            sites: sites
+                .iter()
+                .map(|&(kind, lo)| Written {
+                    file: FileRef {
+                        path: PATH.to_vec(),
+                        size: POST.len() as u64,
+                        content: content_digest(POST),
+                    },
+                    lo,
+                    hi: lo,
+                    kind,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn wp465_frame_names_the_edit_before_a_declaration_or_unchanged_caret() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let d = |sites: &[(Kind, u32)]| index.diagnostic(&diag(sites));
+        assert_eq!(
+            d(&[(Kind::Caret, 5), (Kind::Frame, 2), (Kind::Declaration, 10)]),
+            Target::Edited(range(0))
+        );
+        assert_eq!(d(&[(Kind::Caret, 5), (Kind::Declaration, 10)]), Target::Unit(KEY));
+        assert_eq!(d(&[(Kind::Caret, 5)]), Target::Unedited(range(2)));
+        assert_eq!(d(&[(Kind::Caret, 10)]), Target::Unattributed);
+        assert_eq!(d(&[(Kind::Frame, 2), (Kind::Frame, 7)]), Target::Unattributed);
+        let mut stale = diag(&[(Kind::Caret, 2)]);
+        stale.sites[0].file.content = content_digest(PRE);
+        assert_eq!(index.diagnostic(&stale), Target::Unattributed);
+    }
+
+    fn finding(pre: u64, post: u64) -> Finding {
+        let mark = |column| Mark { file: PATH.to_vec(), line: 1, column, ..Mark::default() };
+        Finding {
+            kind: FindingKind::Changed,
+            key: Some(KEY),
+            file: PATH.to_vec(),
+            pre: Some(KEY),
+            post: Some(READER),
+            name: String::new(),
+            location: Some(Where { pre: mark(pre), post: mark(post) }),
+        }
+    }
+
+    #[test]
+    fn wp465_finding_uses_exact_pre_and_post_marks_before_the_unit_key() {
+        let (survey, image, ladders, movers) = fixture();
+        let mut index = Index::new(&survey, &image, &ladders, &movers);
+        let mut lookup =
+            |f| index.finding(&f, &|_, _, post| Some(if post { POST } else { PRE }.to_vec()));
+        assert_eq!(lookup(finding(5, 8)), Target::Edited(range(4)));
+        assert_eq!(lookup(finding(0, 2)), Target::Edited(range(0)));
+        assert_eq!(lookup(finding(5, 0)), Target::Edited(range(4)));
+        assert_eq!(lookup(finding(0, 0)), Target::Unit(KEY));
+        assert_eq!(lookup(finding(3, 6)), Target::Unit(KEY));
+        assert_eq!(
+            point(
+                &line_starts(POST),
+                POST.len() as u64,
+                &Mark { line: 2, column: 1, ..Mark::default() }
+            ),
+            Some(13)
+        );
+    }
+
+    #[test]
+    fn wp465_conflicting_finding_sites_are_listed_unattributed_and_never_accepted() {
+        let (survey, image, ladders, movers) = fixture();
+        let mut index = Index::new(&survey, &image, &ladders, &movers);
+        // A change at B first differs at A in the old trace. The new
+        // trace points at B. Choosing either by order would guess.
+        let f = finding(1, 8);
+        let target = index.finding(&f, &|_, _, post| Some(if post { POST } else { PRE }.to_vec()));
+        let mut round = Round::default();
+        round.add(Some(READER), "finding", target, finding_detail(&f));
+        assert!(!round.can_accept());
+        assert!(round.failures.is_empty() && round.units.is_empty());
+        assert_eq!(round.unattributed, BTreeSet::from([READER]));
+        assert_eq!(round.counts["unattributed"], 1);
+        assert_eq!(round.rows.len(), 1);
+    }
+
+    #[test]
+    fn wp465_wrong_first_blame_is_rechecked_against_the_remaining_write() {
+        // Plant B's bad edit and a first comparison that points only at A.
+        // With A undone, verify can still point at A in the base but at B
+        // in the image. A stale index would refute A twice or pin the unit.
+        let (survey, mut image, mut ladders, movers) = fixture();
+        let bad = range(4);
+        let wrong = range(0);
+        for (round_id, expected) in [(1, wrong), (2, bad)] {
+            let mut index = Index::new(&survey, &image, &ladders, &movers);
+            let (post, f) = if round_id == 1 {
+                (POST, finding(1, 2))
+            } else {
+                (b"+a b cc d\r\ne".as_slice(), finding(1, 6))
+            };
+            let target =
+                index.finding(&f, &|_, _, after| Some(if after { post } else { PRE }.to_vec()));
+            let mut round = Round::default();
+            round.add(Some(READER), "finding", target, finding_detail(&f));
+            assert!(!round.can_accept());
+            assert_eq!(round.failures, BTreeMap::from([(expected.clone(), "finding")]));
+            assert!(round.units.is_empty());
+            assert!(ladders.advance(&expected));
+            assert_eq!(ladders.sites[&expected].number(), 0);
+            if round_id == 1 {
+                let file = &mut image.files[0];
+                file.spans.remove(1);
+                file.spans[1].post_lo -= 2;
+                file.spans[1].post_hi -= 2;
+                file.post = content(b"+a b cc d\r\ne");
+                image.validate().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn wp465_cut_reader_retries_without_a_step_and_never_confirms_the_unseen_site() {
+        let mut round = Round::default();
+        round.coverage(&Evidence::from([(
+            READER,
+            UnitEvidence { cut_short: true, diagnostics: vec![] },
+        )]));
+        assert_eq!(round.no_verdict, BTreeSet::from([READER]));
+        assert!(!round.can_accept());
+        assert!(round.retry(false, false));
+        assert!(!round.retry(false, true));
+        let mut next = Round::default();
+        next.coverage(&Evidence::new());
+        assert!(next.can_accept());
+        assert!(!next.retry(false, false));
+    }
+}

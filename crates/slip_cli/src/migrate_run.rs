@@ -65,6 +65,7 @@ use crate::transform::apply::write_patch;
 use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
+mod blame;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
@@ -357,6 +358,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
+    let mut ladder_survey = blame::Survey::default();
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
         let mut track = UnitTrack {
@@ -376,6 +378,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            if a.site_ladders && shard.outcome.status == Status::Ok {
+                ladder_survey.observe(&store, &shard)?;
+            }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
                     track.inputs.insert(f.path.clone());
@@ -736,7 +741,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals =
             (a.residue_budget != 0 || a.judge_rounds > 0).then(ResidueProposals::default);
-        let mut sweep = a.site_ladders.then(sweep::Sweep::default);
+        let mut sweep =
+            a.site_ladders.then(|| sweep::Sweep::new(std::mem::take(&mut ladder_survey)));
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
         let mut chains = census.then(requal_chains::Census::default);
 

@@ -52,9 +52,7 @@ use slip_model::verdict::{
     Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind, FindingName,
     NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
-use slip_model::{
-    Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
-};
+use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
@@ -180,7 +178,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     job: &Job,
     params: &Params,
     published: &mut HashSet<Digest, S>,
-    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Shard, String> {
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
@@ -771,7 +769,7 @@ fn step_1<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
-    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
@@ -851,7 +849,7 @@ fn overlay_walk<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
-    mut diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -956,7 +954,24 @@ fn overlay_walk<'o>(
             shard.binding = Some(binding(params));
         }
         let Some((read, missing, walked)) = ran else {
-            // No parse happened (a command the front end rejects).
+            // A stopped parse gives input identities but never runs the
+            // walk. As in the completed case, retry only for files this
+            // parse actually reached, including aliases of replacements.
+            if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics
+                && let Some(inputs) = &shard.inputs
+            {
+                let entries: Vec<_> = inputs
+                    .iter()
+                    .filter_map(|f| loaded.entry_of(&f.path))
+                    .filter(|&i| !loaded.is_gone(i))
+                    .collect();
+                if loaded.load_indices(store, &mut entries.into_iter())? != 0 {
+                    if !stop {
+                        continue;
+                    }
+                    unit.diagnostics.clear();
+                }
+            }
             return Ok((shard, None, None));
         };
         if !missing.is_empty() && !stop {

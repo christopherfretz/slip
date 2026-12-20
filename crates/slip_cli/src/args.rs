@@ -544,6 +544,8 @@ pub struct WorkerArgs {
     pub migrate_census: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+    /// Collect written error sites and instantiation frames, including on stopped readers.
+    pub verify_ladders: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1676,9 +1678,16 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-diagnostics-dir",
+            "--verify-ladders",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites", "--migrate-census"],
+        &[
+            "--survey-cover-records",
+            "--closed-world",
+            "--migrate-judge-sites",
+            "--migrate-census",
+            "--verify-ladders",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1737,6 +1746,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_sites_dir,
         migrate_judge_sites,
         migrate_census,
+        verify_ladders: values.flag("--verify-ladders"),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

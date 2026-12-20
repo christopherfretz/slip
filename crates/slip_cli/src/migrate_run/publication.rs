@@ -180,6 +180,7 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            None,
             err,
         )?;
         let checked = report

@@ -1,0 +1,136 @@
+//! Written diagnostic sites, with identities from the very buffers Kiln read.
+//! No display paths, presumed positions or message text enter attribution.
+
+use kiln_diag::{DiagRecord, NoteKind, PrimaryRange, Subject, SubjectRole, TokenSite};
+use slip_model::{FileRef, MigrationDiagnostic};
+
+use super::DiagnosticInputs;
+
+/// Which diagnostic data the caller needs for the last parse.
+#[derive(Debug)]
+pub enum Capture {
+    /// The original migration judge's primary and ambiguity notes.
+    Points(Vec<MigrationDiagnostic>),
+    /// All errors for the site ladder, including errors without a location.
+    Ladder(UnitEvidence),
+}
+
+impl Capture {
+    /// Discard a provisional parse before trying a more complete overlay.
+    pub fn clear(&mut self) {
+        match self {
+            Self::Points(points) => points.clear(),
+            Self::Ladder(unit) => *unit = UnitEvidence::default(),
+        }
+    }
+}
+
+/// A reader with errors. A stopped reader supplies refutations only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnitEvidence {
+    pub cut_short: bool,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// One error, with the written sites that Kiln supplies in its record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub message: String,
+    pub sites: Vec<Site>,
+}
+
+/// A physical post-image place. A point has equal endpoints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub file: FileRef,
+    pub lo: u32,
+    pub hi: u32,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Subject,
+    Declaration,
+    Caret,
+    Frame,
+    Range,
+    Note,
+}
+
+impl UnitEvidence {
+    pub(super) fn collect(
+        &mut self,
+        total: u32,
+        diagnostics: &[DiagRecord],
+        inputs: &[FileRef],
+        source: Option<&DiagnosticInputs>,
+    ) {
+        // File ids are local to a SourceManager. Retain each error even
+        // when the report includes errors from other engines, but never
+        // join their locations to a possibly unrelated buffer.
+        let source = source.filter(|s| s.errors == total);
+        for record in diagnostics.iter().flat_map(|head| std::iter::once(head).chain(&head.notes)) {
+            if !record.counts_as_error {
+                continue;
+            }
+            let sites = source.map_or_else(Vec::new, |source| source.sites(record, inputs));
+            self.diagnostics.push(Diagnostic { message: record.message.clone(), sites });
+        }
+    }
+}
+
+impl DiagnosticInputs {
+    fn sites(&self, record: &DiagRecord, inputs: &[FileRef]) -> Vec<Site> {
+        let mut sites = Vec::new();
+        let mut record_site = |kind, begin: &TokenSite, end: Option<&TokenSite>| {
+            let Some(loc) = begin.spelled_at() else { return };
+            let Some((index, path)) = self.by_buffer.get(&loc.file) else { return };
+            let file = &inputs[*index];
+            if loc.path != *path || u64::from(loc.offset) >= file.size {
+                return;
+            }
+            // A macro span can cross buffers. Keep the exact spelling
+            // point, never manufacture a range between unrelated tokens.
+            let hi = end
+                .and_then(TokenSite::spelled_at)
+                .filter(|p| {
+                    p.file == loc.file
+                        && p.path == *path
+                        && p.offset >= loc.offset
+                        && u64::from(p.offset) <= file.size
+                })
+                .map_or(loc.offset, |p| p.offset);
+            sites.push(Site { file: file.clone(), lo: loc.offset, hi, kind });
+        };
+        if let Subject::Sites(subjects) = &record.subject {
+            for subject in subjects {
+                let kind = if subject.role == SubjectRole::Declaration {
+                    Kind::Declaration
+                } else {
+                    Kind::Subject
+                };
+                record_site(kind, &subject.begin, Some(&subject.end));
+            }
+        }
+        record_site(Kind::Caret, &record.caret, None);
+        for frame in &record.instantiation {
+            record_site(Kind::Frame, &frame.poi, None);
+        }
+        if let PrimaryRange::Range { begin, end } = &record.range {
+            record_site(Kind::Range, begin, Some(end));
+        }
+        for note in &record.notes {
+            match note.note_kind {
+                Some(NoteKind::Candidate | NoteKind::PreviousDefinition) => {
+                    record_site(Kind::Declaration, &note.caret, None);
+                }
+                Some(NoteKind::UsedHere | NoteKind::InCallTo) => {
+                    record_site(Kind::Note, &note.caret, None);
+                }
+                _ => {}
+            }
+        }
+        sites
+    }
+}
