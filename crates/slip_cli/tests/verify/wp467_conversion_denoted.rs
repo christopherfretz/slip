@@ -1,0 +1,274 @@
+//! WP-467: a conversion-function name is compared by the type it denotes
+//! (`spec/digest.md` §2.5 "Conversion-function names"), under the run's
+//! declared rules, in a declaration, a definition and a use alike. The
+//! written qualifier of the conversion operand is not part of the key; a
+//! real change of the denoted type stays a finding.
+
+use super::{Fixture, Value, assert_verdict, declare, groups, image, oracle, run_bounded, states};
+
+/// `dep.h`: read-only, it stays in `legacy` under the run's rules.
+const DEP: &str = "#pragma once
+namespace legacy {
+template <typename T> class ArrayRef {
+public:
+  ArrayRef() {}
+  template <typename U> ArrayRef(const ArrayRef<U> &) {}
+  int size() const { return 1; }
+};
+struct Alloc1 {};
+struct Alloc2 {};
+template <typename T, typename A = Alloc1> class Vec {
+public:
+  int size() const { return 3; }
+};
+template <class...> using void_t = void;
+}
+namespace other {
+template <typename T> class ArrayRef {
+public:
+  int size() const { return 2; }
+};
+}
+";
+
+/// Both trees build with the oracle; `relocate legacy => :: acme` is
+/// declared with `dep.h` read-only, and the post tree is verified.
+fn verify_moved(name: &str, pre: &str, post: &str) -> (super::Out, Value) {
+    let fixture = Fixture::new(name);
+    fixture.both("dep.h", DEP);
+    fixture.write("s/main.cpp", pre);
+    fixture.write("post/main.cpp", post);
+    fixture.db(&["main.cpp"]);
+    for dir in ["s", "post"] {
+        let mut clang = oracle::oracle().compile();
+        clang.current_dir(fixture.path(dir)).args(["-std=c++17", "-fsyntax-only", "main.cpp"]);
+        let built = run_bounded(clang);
+        assert_eq!(built.code(), Some(0), "{dir}: {built:?}");
+    }
+    let plan = fixture.parse();
+    fixture.write("relocation.txt", "relocate legacy => :: acme\n");
+    let mut paths = Vec::new();
+    let mut args = image(&fixture, &mut paths);
+    let mut declaration = args.clone();
+    declaration.extend(["--owned", "s", "--readonly", "s/dep.h"]);
+    let declared = declare(&fixture, &plan, "relocation.txt", &declaration);
+    assert_eq!(declared.code(), Some(0), "{declared:?}");
+    args.extend(["--declared", "d.decl", "--locate", "16"]);
+    fixture.verify_report(&plan, &args)
+}
+
+fn assert_verified(out: &super::Out, report: &Value) {
+    assert_verdict(out, report, "verified");
+    assert_eq!(states(report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(report).is_empty(), "{out:?}");
+}
+
+/// Refuted, with a `changed` group whose name is `holder`.
+fn assert_refuted(out: &super::Out, report: &Value, holder: &str) {
+    assert_verdict(out, report, "not_verified");
+    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    let groups = groups(report);
+    assert!(
+        groups.iter().any(|(kind, name)| kind == "changed" && name == holder),
+        "{groups:?}\n{out:?}"
+    );
+}
+
+/// The TinyPtrVector shape: a class template whose conversion function
+/// template calls the plain conversion by its conversion-function-id.
+fn tiny(ns: &str, arr: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+template <typename EltTy> class TinyPtrVector {{
+public:
+  operator {arr}<EltTy>() const {{ return {arr}<EltTy>(); }}
+  template <typename U> operator {arr}<U>() const {{ return operator {arr}<EltTy>(); }}
+}};
+}}
+int main() {{
+  {ns}::TinyPtrVector<int *> v;
+  legacy::ArrayRef<int *const> r = v;
+  legacy::ArrayRef<int *> s = v;
+  return r.size() + s.size() != 2;
+}}
+"#
+    )
+}
+
+// The -277 closure shape: the class moves, the converted-to type stays in
+// the old root, so every `ArrayRef` is respelled `legacy::ArrayRef`.
+#[test]
+fn wp467_tiny_ptr_vector_respelled_with_a_qualifier_verifies() {
+    let (out, report) =
+        verify_moved("wp467-tiny-stay", &tiny("legacy", "ArrayRef"), &tiny("acme", "legacy::ArrayRef"));
+    assert_verified(&out, &report);
+}
+
+/// [`tiny`] with its own `Ref` template, owned, so it moves too: the
+/// class qualifies it `{q}Ref` in its own namespace.
+fn tiny_own(ns: &str, q: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+template <typename T> class Ref {{
+public:
+  Ref() {{}}
+  template <typename U> Ref(const Ref<U> &) {{}}
+  int size() const {{ return 1; }}
+}};
+template <typename EltTy> class TinyPtrVector {{
+public:
+  operator {q}Ref<EltTy>() const {{ return {q}Ref<EltTy>(); }}
+  template <typename U> operator {q}Ref<U>() const {{ return operator {q}Ref<EltTy>(); }}
+}};
+}}
+int main() {{
+  {ns}::TinyPtrVector<int *> v;
+  {ns}::Ref<int *const> r = v;
+  {ns}::Ref<int *> s = v;
+  return r.size() + s.size() != 2;
+}}
+"#
+    )
+}
+
+// The converted-to template moves with the class: `legacy::Ref` becomes
+// `acme::Ref`, and an unqualified `Ref` becomes `::acme::Ref`.
+#[test]
+fn wp467_tiny_ptr_vector_respelled_to_the_new_root_verifies() {
+    let (out, report) =
+        verify_moved("wp467-tiny-moved", &tiny_own("legacy", "legacy::"), &tiny_own("acme", "acme::"));
+    assert_verified(&out, &report);
+    let (out, report) =
+        verify_moved("wp467-tiny-moved-root", &tiny_own("legacy", ""), &tiny_own("acme", "::acme::"));
+    assert_verified(&out, &report);
+}
+
+/// A non-template class, an out-of-line definition, uses by an explicit
+/// conversion-function-id (dependent and not), a using-declaration, a
+/// friend, an explicit instantiation and an explicit specialisation, all
+/// naming `{q}ArrayRef`.
+fn kinds(ns: &str, q: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+struct Holder {{
+  operator {q}ArrayRef<int>() const {{ return {q}ArrayRef<int>(); }}
+}};
+template <typename T> class C {{
+public:
+  operator {q}ArrayRef<T>() const;
+  int get() const {{ return this->operator {q}ArrayRef<T>().size(); }}
+}};
+template <typename T> C<T>::operator {q}ArrayRef<T>() const {{ return {q}ArrayRef<T>(); }}
+template <typename T> int use(const C<T> &t) {{
+  return t.operator {q}ArrayRef<int>().size() + t.operator {q}ArrayRef<T>().size();
+}}
+template <typename T> class D : public C<T> {{
+public:
+  using C<T>::operator {q}ArrayRef<T>;
+}};
+struct Conv {{
+  operator {q}ArrayRef<long>() const;
+}};
+class Peer {{
+  friend Conv::operator {q}ArrayRef<long>() const;
+  static int secret() {{ return 1; }}
+}};
+Conv::operator {q}ArrayRef<long>() const {{
+  return Peer::secret() ? {q}ArrayRef<long>() : {q}ArrayRef<long>();
+}}
+template <typename E> class Tiny {{
+public:
+  template <typename U> operator {q}ArrayRef<U>() const {{ return {q}ArrayRef<U>(); }}
+}};
+template Tiny<int>::operator {q}ArrayRef<int *>() const;
+template <> template <> Tiny<char>::operator {q}ArrayRef<char>() const {{ return {q}ArrayRef<char>(); }}
+template class C<long>;
+}}
+int main() {{
+  {ns}::Holder h;
+  {ns}::C<int> c;
+  {ns}::D<int> d;
+  legacy::ArrayRef<int> r = h;
+  legacy::ArrayRef<long> l = {ns}::Conv();
+  legacy::ArrayRef<char> ch = {ns}::Tiny<char>();
+  return r.size() + c.get() + d.get() + {ns}::use(c) + l.size() + ch.size() != 7;
+}}
+"#
+    )
+}
+
+// Each place a conversion-function name is written compares by the type
+// it denotes: the declaration, the definition, a use, a using-declaration,
+// a friend, an explicit instantiation and an explicit specialisation.
+#[test]
+fn wp467_every_kind_of_conversion_name_respelled_with_a_qualifier_verifies() {
+    let (out, report) =
+        verify_moved("wp467-kinds", &kinds("legacy", ""), &kinds("acme", "legacy::"));
+    assert_verified(&out, &report);
+}
+
+/// A class template whose `pick()` names one of its conversion functions
+/// by `{target}`; every other `ArrayRef`, `Vec` and `Alloc2` is
+/// `{q}`-qualified. `use` names it the same way from outside.
+fn picks(ns: &str, q: &str, target: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+template <typename EltTy> class Box {{
+public:
+  operator {q}ArrayRef<EltTy>() const {{ return {q}ArrayRef<EltTy>(); }}
+  operator {q}ArrayRef<EltTy *>() const {{ return {q}ArrayRef<EltTy *>(); }}
+  operator const {q}ArrayRef<EltTy> &() const {{ static {q}ArrayRef<EltTy> r; return r; }}
+  operator other::ArrayRef<EltTy>() const {{ return other::ArrayRef<EltTy>(); }}
+  operator {q}Vec<EltTy>() const {{ return {q}Vec<EltTy>(); }}
+  operator {q}Vec<EltTy, {q}Alloc2>() const {{ return {q}Vec<EltTy, {q}Alloc2>(); }}
+  int pick() const {{ return operator {target}().size(); }}
+}};
+template <typename EltTy> int use(const Box<EltTy> &b) {{ return b.operator {target}().size(); }}
+}}
+int main() {{
+  {ns}::Box<int> b;
+  return b.pick() + {ns}::use(b) == 0;
+}}
+"#
+    )
+}
+
+fn verify_pick(name: &str, pre: &str, post: &str) -> (super::Out, Value) {
+    verify_moved(name, &picks("legacy", "", pre), &picks("acme", "legacy::", post))
+}
+
+// The control: only the qualifier changes, so the pick verifies; so does a
+// default template argument written out that the name already denoted.
+#[test]
+fn wp467_pick_respelled_with_a_qualifier_or_its_default_argument_verifies() {
+    for (name, pre, post) in [
+        ("wp467-pick-same", "ArrayRef<EltTy>", "legacy::ArrayRef<EltTy>"),
+        ("wp467-pick-cref", "const ArrayRef<EltTy> &", "const legacy::ArrayRef<EltTy> &"),
+        ("wp467-pick-default", "Vec<EltTy>", "legacy::Vec<EltTy, legacy::Alloc1>"),
+    ] {
+        let (out, report) = verify_pick(name, pre, post);
+        assert_verified(&out, &report);
+    }
+}
+
+// A real change of the denoted type stays a finding: a same-spelled
+// template in another namespace, another specialisation, a cv or reference
+// difference, a different default template argument.
+#[test]
+fn wp467_pick_of_another_denoted_type_is_refuted() {
+    for (name, pre, post) in [
+        ("wp467-pick-other-ns", "ArrayRef<EltTy>", "other::ArrayRef<EltTy>"),
+        ("wp467-pick-other-spec", "ArrayRef<EltTy>", "legacy::ArrayRef<EltTy *>"),
+        ("wp467-pick-cref-to-value", "const ArrayRef<EltTy> &", "legacy::ArrayRef<EltTy>"),
+        ("wp467-pick-value-to-cref", "ArrayRef<EltTy>", "const legacy::ArrayRef<EltTy> &"),
+        ("wp467-pick-default-arg", "Vec<EltTy>", "legacy::Vec<EltTy, legacy::Alloc2>"),
+    ] {
+        let (out, report) = verify_pick(name, pre, post);
+        assert_verdict(&out, &report, "not_verified");
+        eprintln!("{name}: {:?}", groups(&report));
+    }
+}
