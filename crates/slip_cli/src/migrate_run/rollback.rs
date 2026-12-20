@@ -11,6 +11,7 @@ pub(super) struct Rollback {
     pub repaired: bool,
     /// A fixed-point withdrawal requires a fully verified remainder.
     pub strict: bool,
+    pub trials: publication::Trials,
 }
 
 #[derive(Default)]
@@ -21,7 +22,14 @@ pub(super) struct Retry {
 }
 
 impl Rollback {
-    pub fn record(&mut self, repairs: &publication::Repairs) {
+    pub fn record(&mut self, repairs: &publication::Repairs, adopted: &BTreeSet<Digest>) {
+        if !repairs.frozen.values().any(|f| f.cause == publication::NO_PRE_IMAGE_CAUSE) {
+            self.trials.clone_from(&repairs.trials);
+            for keys in self.trials.values_mut() {
+                keys.retain(|key| !adopted.contains(key));
+            }
+            self.trials.retain(|_, keys| !keys.is_empty());
+        }
         self.repaired |= !repairs.pins.is_empty() || !repairs.withdrawn.is_empty();
         self.readers.extend(&repairs.withdrawn);
     }

@@ -658,12 +658,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
         panic!("{summary:?}")
     };
-    let route = frozen
-        .iter()
-        .flat_map(|row| get_field(row, "pins").unwrap().as_array().unwrap())
-        .find(|pin| get_str(pin, "name") == Some("legacy::route"))
-        .unwrap();
-    let key = get_str(route, "key").unwrap();
+    let third = get_field(&r3, "publication").unwrap();
+    let withdrawn = get_field(third, "pins_withdrawn").unwrap().as_array().unwrap();
+    let [Value::Str(key)] = withdrawn else { panic!("{third:?}") };
+    assert_eq!(get_u64(&r3, "pins_total"), get_u64(&r1, "pins_total"));
     let pins = fs::read_to_string(migrate_store.join("pins-explain.2")).unwrap();
     assert!(
         pins.contains(&format!(

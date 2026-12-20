@@ -190,6 +190,7 @@ struct GateRecord {
     nomination_only: u64,
     unverified: u64,
     pins_added: u64,
+    pins_withdrawn: BTreeSet<Digest>,
     frozen_added: u64,
     /// WP-264: units made bringer holders for the next round.
     holders_added: u64,
@@ -974,7 +975,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &winner.set,
                     &overlay,
                     &verdict,
-                    (&pins.adopted, &fold_out.stay_set),
+                    (&pins.adopted, &fold_out.stay_set, &rollback.trials),
                     &frozen,
                     (&mains_of(&tracks), &brought),
                     (round, last_round),
@@ -1223,7 +1224,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &edit_set,
                     &checked.image.1,
                     verdict,
-                    (&pins.adopted, &fold_out.stay_set),
+                    (&pins.adopted, &fold_out.stay_set, &rollback.trials),
                     &frozen,
                     (&mains_of(&tracks), &brought),
                     (round, last_round),
@@ -1234,6 +1235,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let repairing_gate = pending.is_some();
         let mut gate_blocked = false;
         if let Some((mut record, repairs, stops)) = pending {
+            for key in &repairs.released {
+                if pins.adopted.remove(key) {
+                    pinned_by.remove(key);
+                    record.pins_withdrawn.insert(*key);
+                }
+            }
             if a.max_pins.is_some_and(|max| (pins.adopted.len() + repairs.pins.len()) as u64 > max)
             {
                 "max_pins".clone_into(&mut stop_reason);
@@ -1257,7 +1264,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         .entry(*key)
                         .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
                 }
-                rollback.record(&repairs);
+                rollback.record(&repairs, &pins.adopted);
                 pins.adopted.extend(repairs.pins);
                 frozen.extend(repairs.frozen);
                 bringer_holders.extend(repairs.holders);
@@ -2890,6 +2897,12 @@ fn publication_json(gate: &GateRecord) -> Value {
         ("nomination_only", json_u64(gate.nomination_only)),
         ("unverified", json_u64(gate.unverified)),
         ("pins_added", json_u64(gate.pins_added)),
+        (
+            "pins_withdrawn",
+            Value::Array(
+                gate.pins_withdrawn.iter().map(|key| Value::Str(key.to_string())).collect(),
+            ),
+        ),
         ("frozen_added", json_u64(gate.frozen_added)),
         ("holders_added", json_u64(gate.holders_added)),
     ])

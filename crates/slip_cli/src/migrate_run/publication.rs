@@ -249,6 +249,8 @@ pub(super) fn verdict_of(
     }
 }
 
+pub(super) type Trials = BTreeMap<Digest, BTreeSet<Digest>>;
+
 /// What one gate does about its rejected readers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Repairs {
@@ -257,6 +259,10 @@ pub(super) struct Repairs {
     pub withdrawn: BTreeSet<Digest>,
     /// Subjects of the edits under the readers' error points.
     pub pins: BTreeSet<Digest>,
+    /// Temporary pins attempted on behalf of each still-active reader.
+    pub trials: Trials,
+    /// Failed trials with no other reader still relying on the pin.
+    pub released: BTreeSet<Digest>,
     pub frozen: BTreeMap<Digest, FrozenMapFailure>,
     /// WP-264: units that become bringer holders, whose names the next round
     /// walks with every bringer held (basis root extension 34).
@@ -286,12 +292,13 @@ pub(super) fn repairs(
     set: &EditSet,
     overlay: &Overlay,
     verdict: &Verdict,
-    settled: (&BTreeSet<Digest>, &StaySetPart),
+    settled: (&BTreeSet<Digest>, &StaySetPart, &Trials),
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     (mains, brought): (&BTreeMap<Digest, Vec<u8>>, &BroughtKeeps),
     (round, last_round): (u64, bool),
 ) -> Repairs {
-    let (adopted, stay_set) = settled;
+    let (adopted, stay_set, trials) = settled;
+    let mut permanent = BTreeSet::new();
     let open = |edits: &mut dyn Iterator<Item = &[Digest]>| -> BTreeSet<Digest> {
         edits
             .flatten()
@@ -327,19 +334,41 @@ pub(super) fn repairs(
         } else {
             BTreeSet::new()
         };
-        if let Some(main) = main.filter(|_| (under.is_empty() && revert.is_empty()) || last_round) {
+        if let Some(main) = main.filter(|_| {
+            (under.is_empty() && revert.is_empty()) || last_round || trials.contains_key(observer)
+        }) {
             out.withdrawn.insert(*observer);
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
             out.frozen.insert(*observer, failure);
         } else if !under.is_empty() {
-            out.pins.extend(under);
+            out.pins.extend(&under);
+            if main.is_some() {
+                out.trials.insert(*observer, under);
+            } else {
+                permanent.extend(under);
+            }
         } else if !revert.is_empty() {
             out.holders.extend(revert);
         } else {
-            out.pins.extend(open(&mut edits_in(set, overlay, &rejection.files)));
+            permanent.extend(open(&mut edits_in(set, overlay, &rejection.files)));
         }
     }
+    out.pins.extend(&permanent);
+    for keys in out.trials.values_mut() {
+        keys.retain(|key| !permanent.contains(key));
+    }
+    out.trials.retain(|_, keys| !keys.is_empty());
+    // Only a fresh reading can disprove a trial. Do not release a key
+    // shared with a repaired reader or a frozen reader's permanent pin.
+    for (reader, keys) in trials {
+        if out.withdrawn.contains(reader) {
+            out.released.extend(keys);
+        } else {
+            permanent.extend(keys);
+        }
+    }
+    out.released.retain(|key| !permanent.contains(key));
     out
 }
 
@@ -461,13 +490,39 @@ mod tests {
             &set,
             &image(&set),
             &at,
-            (&BTreeSet::new(), &stay),
+            (&BTreeSet::new(), &stay, &Trials::new()),
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (2, false),
         );
         assert_eq!(out.pins, set.edits[0].subjects.iter().copied().collect());
         assert!(out.frozen.is_empty());
+    }
+
+    #[test]
+    fn wp474_failed_trial_releases_only_a_pin_no_other_reader_needs() {
+        let set = golden_set();
+        let at = rejected(vec![(0, set.edits[0].lo + 1)]);
+        let active = subjects(&set);
+        let mut trials = Trials::from([(READER, active.clone())]);
+        let retry = |trials| {
+            repairs(
+                &set,
+                &image(&set),
+                &at,
+                (&active, &StaySetPart::default(), trials),
+                &BTreeMap::new(),
+                (&mains(), &BroughtKeeps::new()),
+                (2, false),
+            )
+        };
+        let failed = retry(&trials);
+        assert_eq!(failed.withdrawn, BTreeSet::from([READER]));
+        assert_eq!(failed.released, active);
+        trials.insert(Digest([73; 32]), active.clone());
+        let shared = retry(&trials);
+        assert_eq!(shared.withdrawn, failed.withdrawn);
+        assert!(shared.released.is_empty());
     }
 
     #[test]
@@ -482,7 +537,7 @@ mod tests {
                 &set,
                 &image(&set),
                 at,
-                (&BTreeSet::new(), &StaySetPart::default()),
+                (&BTreeSet::new(), &StaySetPart::default(), &Trials::new()),
                 &BTreeMap::new(),
                 (&mains(), &BroughtKeeps::new()),
                 (2, false),
@@ -540,7 +595,7 @@ mod tests {
             &set,
             &image(&set),
             &at,
-            (&BTreeSet::new(), &stay),
+            (&BTreeSet::new(), &stay, &Trials::new()),
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (4, true),
@@ -562,7 +617,7 @@ mod tests {
             &set,
             &image(&set),
             &at,
-            (&BTreeSet::new(), &stay),
+            (&BTreeSet::new(), &stay, &Trials::new()),
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (1, false),
@@ -589,7 +644,7 @@ mod tests {
                 &set,
                 &image(&set),
                 at,
-                (&BTreeSet::new(), &stay),
+                (&BTreeSet::new(), &stay, &Trials::new()),
                 &BTreeMap::new(),
                 (&mains(), brought),
                 (2, last_round),
@@ -642,7 +697,7 @@ mod tests {
             &set,
             &image(&set),
             &no_pre,
-            (&BTreeSet::new(), &stay),
+            (&BTreeSet::new(), &stay, &Trials::new()),
             &frozen,
             (&mains, &BroughtKeeps::new()),
             (3, false),
@@ -659,7 +714,7 @@ mod tests {
             &set,
             &image(&set),
             &no_pre,
-            (&BTreeSet::new(), &stay),
+            (&BTreeSet::new(), &stay, &Trials::new()),
             &frozen,
             (&BTreeMap::new(), &BroughtKeeps::new()),
             (3, false),
@@ -710,7 +765,7 @@ mod tests {
                 &set,
                 &image,
                 &at,
-                (&BTreeSet::new(), &stay),
+                (&BTreeSet::new(), &stay, &Trials::new()),
                 &frozen,
                 (&mains(), &BroughtKeeps::new()),
                 (2, last_round),
@@ -723,7 +778,7 @@ mod tests {
             &set,
             &image,
             &at,
-            (&subjects(&set), &stay),
+            (&subjects(&set), &stay, &Trials::new()),
             &frozen,
             (&mains(), &BroughtKeeps::new()),
             (3, false),

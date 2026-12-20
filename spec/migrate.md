@@ -2947,6 +2947,13 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    shares: the subjects of every edit in the files it read are pinned.
 5. In the last round, a reader not yet frozen is frozen instead of pinned.
 
+A gate pin for an active reader is a trial. If the next check still rejects
+that reader, withdraw the trial before freezing the reader. A key also
+needed by a repaired reader or an already frozen reader remains pinned.
+The gate records the withdrawn keys in `pins_withdrawn`. The earlier
+`pins_added` counts and pin explanations remain historical, while the
+round's `pins_total` counts the keys still in force.
+
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
 crash or timeout, or its map is not `ok`, as for a unit that never parses, or
