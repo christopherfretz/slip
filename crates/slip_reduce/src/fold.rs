@@ -42,6 +42,8 @@ use crate::Shards;
 use crate::directives::U1Directives;
 
 mod body;
+#[cfg(test)]
+mod zz_body_review;
 mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
