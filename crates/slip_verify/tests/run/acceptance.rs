@@ -10,7 +10,7 @@ use slip_model::relaxed::{Accepted, CHANGED_OWNED, ChangedSite};
 use slip_model::result::RunReason;
 use slip_verify::ownership::OwnershipFoldResult;
 use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
-use slip_verify::run::migration::MigrationTier;
+use slip_verify::run::migration::{MigrationReason, MigrationTier};
 
 use super::migration::{add_parse, input, overlay_only, rule_shard, with_overlay};
 use super::{
@@ -341,6 +341,70 @@ fn s7_4_c2_run_wide_blockers() {
     let a = base(&kept, rule_shard(1, &kept), 0);
     assert_eq!(a.run, Tier::NotAccepted);
     assert!(a.reasons.contains(&RunReason::KeptRejected), "{:?}", a.reasons);
+}
+
+/// The declaration of a rename rule only (a function `f` renamed `g`),
+/// with the files of [`existing_declared`].
+pub(super) fn rename_declared() -> Declared {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+    let rename = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Function,
+        name: Name::Identifier(b"f".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"g".to_vec()),
+    };
+    let files = slip_model::transform::Ownership {
+        owned: vec![b"/s".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    Declared::new(vec![rename], vec![], vec![], vec![]).unwrap().with_files(Some(files))
+}
+
+/// §9.3, §7.4 (WP-290): whether section 44 bars the run is the
+/// declaration's, whatever form the consumer builds the report in: the
+/// form of `rename` and `check` (no closed world, no migration verdicts)
+/// and the migration's (closed world requested, its verdicts on). Under a
+/// namespace rule it is the reason `ownership_pending` in both; under a
+/// rename rule only it is the limit `open_configuration` in both, and the
+/// run is accepted.
+#[test]
+fn s9_3_wp290_decision_ignores_the_consumer() {
+    for (declared, blocks) in [(existing_declared(&[], &[]), true), (rename_declared(), false)] {
+        for migration in [false, true] {
+            let report = existing_report(&declared, 2);
+            let mut r = if migration {
+                with_overlay(report, true, false, vec![])
+            } else {
+                overlay_only(report, false, false, vec![])
+            };
+            let mut pending = rule_shard(1, &declared);
+            pending.ownership_pending = Some(slip_model::ownership::Pending {
+                causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],
+                file: b"/s/dep.h".to_vec(),
+                line: 2,
+                column: 1,
+            });
+            add_parse(&mut r, 0, pending);
+            add_parse(&mut r, 1, rule_tier_shard(2, &declared));
+            r.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });
+            let a = r.acceptance();
+            let what = format!("blocks {blocks} migration {migration}");
+            assert_eq!(a.reasons.contains(&RunReason::OwnershipPending), blocks, "{what}");
+            assert_eq!(a.observers[0].reasons.contains(&Reason::OwnershipPending), blocks);
+            assert_eq!(a.limits.len(), usize::from(!blocks), "{what}");
+            assert_eq!(a.run == Tier::NotAccepted, blocks, "{what}: {:?}", a.reasons);
+            assert_eq!(r.to_text().contains("limit open_configuration at /s/dep.h:2:1"), !blocks);
+            if migration {
+                let rows = r.migration_verdicts(input(&[])).unwrap().observers;
+                let vetoed = rows[0].reasons.contains(&MigrationReason::Ownership);
+                assert_eq!(vetoed, blocks, "{what}");
+                assert_eq!(rows[0].tier == MigrationTier::Unverified, blocks, "{what}");
+            }
+        }
+    }
 }
 
 /// §7.4: no observer accepted is `no_observer`, and the run is not
