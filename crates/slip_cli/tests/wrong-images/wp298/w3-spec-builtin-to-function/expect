@@ -1,0 +1,9 @@
+declare ok
+states mismatch
+finding derived_changed bindings in deduction of template <class, class> type-parameter-0-0 acme::operator~(type-parameter-0-0)<acme::F>
+finding derived_changed lib::g<outer::legacy::F>(outer::legacy::F)::<definition>
+findings 2
+group_field lib::g<outer::legacy::F>(outer::legacy::F)::<definition> => UnaryOperator
+group_reason bindings in deduction of template <class, class> type-parameter-0-0 acme::operator~(type-parameter-0-0)<acme::F> => holder/differs
+class 1 1 derived_changed UnaryOperator
+class 1 1 derived_changed holder/differs
