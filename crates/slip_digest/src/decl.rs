@@ -21,6 +21,14 @@ const MISC_FRIEND_SHIFT: u32 = 2;
 /// WP-4738) holding 3, which Kiln does not define.
 const MISC_EXPL_INST_DUMP_KIND_SHIFT: u32 = 6;
 
+/// The two streams of a content-keyed declaration, from the same
+/// computation, including when that computation stopped at the depth limit.
+#[derive(Clone, Copy)]
+pub(crate) struct Content {
+    pub unit: Hashed,
+    pub operands: Option<Hashed>,
+}
+
 impl Walk<'_> {
     /// A declaration's stream (§5.1): read from `d`, for the entity `e`
     /// (§2.3).
@@ -42,9 +50,13 @@ impl Walk<'_> {
     }
 
     /// The unit digest of a content-keyed entity (`spec/digest.md` §3.3),
-    /// which is also its discriminator: written once, with the state of
-    /// the unit being written put aside.
+    /// before incorporating any operand unit into its key.
     pub(crate) fn content_hash(&mut self, e: DeclId) -> Hashed {
+        self.content_parts(e).unit
+    }
+
+    /// Write both streams once with the enclosing unit's state put aside.
+    pub(crate) fn content_parts(&mut self, e: DeclId) -> Content {
         if let Some(&(h, height)) = self.content.get(&e)
             && self.fits_depth(height)
         {
@@ -55,10 +67,13 @@ impl Walk<'_> {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
             self.cycle_aborts += 1;
-            return Hashed {
-                digest: slip_model::Digest([0; 32]),
-                cause: Some(CONTENT_CYCLE),
-                bytes: 0,
+            return Content {
+                unit: Hashed {
+                    digest: slip_model::Digest([0; 32]),
+                    cause: Some(CONTENT_CYCLE),
+                    bytes: 0,
+                },
+                operands: None,
             };
         }
         if let Some((h, f)) = self.content_abort_memo.get(&(e, self.depth))
@@ -113,6 +128,7 @@ impl Walk<'_> {
         let (h, causes) = s.finish_unit(UNIT_TAG);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
+        let operand_hash = operands.as_ref().map(|(op, _)| *op);
         // The operand unit, the emits and the templated mark are kept only
         // from a computation that does not depend on its depth: one that met
         // no abort (every such computation writes the same), or one entered
@@ -129,11 +145,12 @@ impl Walk<'_> {
         self.restore_types(types);
         self.restore_unit(saved);
         let h = self.hashed(h);
+        let content = Content { unit: h, operands: operand_hash };
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
         self.content_in_progress.remove(e);
         if !already_memoised && self.aborts == aborts {
-            self.content.insert(e, (h, height));
+            self.content.insert(e, (content, height));
             if let Some(r) = relaxed {
                 self.content_relaxed.insert(e, r);
             }
@@ -142,7 +159,7 @@ impl Walk<'_> {
             && self.node_aborts == node_aborts
             && self.local.self_rooted == rooted
         {
-            self.content_abort_memo.insert((e, h_mark.1), (h, filter));
+            self.content_abort_memo.insert((e, h_mark.1), (content, filter));
         }
         if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);
@@ -153,7 +170,7 @@ impl Walk<'_> {
         if kept && stream_templated {
             self.content_templated.insert(e);
         }
-        h
+        content
     }
 
     /// The rows of `DeclNode` (§5.3) of `d`, a declaration of entity `e`.

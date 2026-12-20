@@ -57,6 +57,8 @@ mod wp398_adl_bringer;
 
 #[path = "verify/wp287_traced.rs"]
 mod wp287_traced;
+#[path = "verify/wp475_content.rs"]
+mod wp475_content;
 
 use std::collections::BTreeMap;
 use std::io::Read;

@@ -550,6 +550,12 @@ specialisation, a content-keyed unit, a resolved unit (`definition`,
 `exception_spec`), a `default_argument` unit. An operand unit has no
 operand unit. Its cause is its parent's (§10), and its own.
 
+For a content-keyed parent, the operand digest participates in the
+parent's discriminator (§3.3, WP-475). The operand stream is available
+before the key is formed. The operand key still follows from the parent
+key alone, so the verifier can find the part in either image without
+walking its contents.
+
 **Where the operands are read: the holders of a written type.** A
 declaration's written type (the return type, each parameter's type
 before adjustment, a variable's and a variable template
@@ -1438,9 +1444,21 @@ with everything else.
   P2169) names nothing, since a scope may hold several: it is skipped, and
   the rules after it apply.
 - A declaration that introduces no name at all (§2.1) is **keyed by
-  content**: `name` is `content` and `disc` is the unit's own digest. Two
-  identical `static_assert`s in one scope are one unit. Adding or removing
-  such a declaration adds or removes a key; it never renumbers another.
+  content**. Its `name` is `content`. Without an operand unit, `disc` is
+  the unit's own digest. With an operand unit (§2.4), `disc` is
+  `H("slip.content-operands.v1", unit digest ‖ operand digest)`, in that
+  order, two fixed-width digests from the same walk. Each contributes its
+  cause to the key. The two units retain their separate streams and
+  digests. Both digests use the mapped references of this image.
+
+  For example, `static_assert(Same<It>::value)` and
+  `static_assert(Same<Jt>::value)` can both name the same canonical
+  specialization while the written template arguments name different
+  types. Previously their operand collision prevented the walk from
+  losing that distinction. The two owner keys now distinguish it directly.
+  Changing one argument removes one pair of keys and adds another.
+  An exact repeat in the same scope is one unit with one operand unit.
+  Adding or removing a declaration never renumbers a neighbour.
 
 ### 3.4 Mapped keys
 
@@ -1908,6 +1926,10 @@ join into one entity (a using-declaration and its using-shadows, a
 namespace alias, and every declaration keyed by content) are the same
 entity when their keys and their digests are equal, and a collision when
 only their keys are.
+An operand unit of a repeatable declaration follows the same rule.
+Equal operand digests under the same key coalesce. Different digests
+under that key still collide. An owner's collision still marks every
+one of its parts, even if the parts have equal digests.
 The exception is namespaces: two namespaces that a rule gives one key (the
 new namespace mapped onto the old one, which still exists for what stays in
 it) are **merged**. Each is written as a unit with that key; if what the

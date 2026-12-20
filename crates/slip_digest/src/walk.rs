@@ -425,10 +425,10 @@ pub(crate) struct Walk<'a> {
     pub keys_in_progress: crate::pure::InProgress,
     /// The unit digests of content-keyed entities, needed by their keys,
     /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
-    pub content: FastMap<DeclId, (Hashed, u32)>,
+    pub content: FastMap<DeclId, (crate::decl::Content, u32)>,
     /// Per-walk depth-aborted content digests, keyed by `(entity, entry_depth)`
     /// (WP-208 FR1). Swapped with [`ProbeMemos`].
-    pub content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    pub content_abort_memo: FastMap<(DeclId, u32), (crate::decl::Content, crate::pure::Filter)>,
     pub content_in_progress: crate::pure::InProgress,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
     /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
@@ -938,8 +938,8 @@ pub(crate) struct ProbeMemos {
     depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
     keys_in_progress: crate::pure::InProgress,
     views: HashMap<(DeclId, bool), (KeyRes, u32)>,
-    content: FastMap<DeclId, (Hashed, u32)>,
-    content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    content: FastMap<DeclId, (crate::decl::Content, u32)>,
+    content_abort_memo: FastMap<(DeclId, u32), (crate::decl::Content, crate::pure::Filter)>,
     content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,

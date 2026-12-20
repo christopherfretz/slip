@@ -497,7 +497,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 6 | `literal_operator` | `bytes`: the suffix |
 | 7 | `deduction_guide` | |
 | 8 | `anonymous` | the unnamed namespace |
-| 9 | `content` | nothing; `disc` is the unit's digest (digest §3.3) |
+| 9 | `content` | nothing; `disc` includes the operand digest when present (digest §3.3) |
 | 10 | `local` | `uv`: the ordinal among the unit's local types (digest §4.3) |
 | 11 | `unnamed_by` | a `Name`: the name that names an unnamed class or enumeration (digest §3.3) |
 | 12 | `unnamed_ordinal` | `uv`: the ordinal among the unnamed types of the scope |
@@ -525,10 +525,10 @@ parent key and nothing else.
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
 | `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg` or `NttpType`, or the encoded `DeductionExtra` (`uv`) for `Deduction`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
-| every content-keyed kind, `template_param_object` | the unit's own stream |
+| every content-keyed kind, including `template_param_object` | unit digest alone or paired with the operand digest (digest §3.3) |
 | every other kind | absent |
 
-A discriminator is a stream of its own, hashed with the tag
+Except for content keys (digest §3.3), a discriminator is a stream of its own, hashed with the tag
 `slip.disc.v1`; the entities in it are `Ref`s and its types are type
 digests, so it maps under relocation with everything else (digest §3.4).
 
@@ -8020,7 +8020,9 @@ The operand unit of a unit (digest §2.4, WP-156) holds the expressions
 inside its written types that the type's canonical form or a constant's
 value leaves out. Its key: `KeyKind` `operands` (§3.1), `Name`
 `operands` (§3.2), parent the unit's key, no discriminator; it is a
-derived unit, in the derived group of its parent's file. Its stream:
+derived unit, in the derived group of its parent's file. A content-keyed
+parent includes this unit's digest in its discriminator (digest §3.3).
+Its stream:
 
 ```text
 operands = group* own-spelling-list
