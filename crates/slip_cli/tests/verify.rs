@@ -45,6 +45,8 @@ mod wp336_conversion_name;
 mod wp383_explicit_instantiation;
 #[path = "verify/wp383_review_variants.rs"]
 mod wp383_review_variants;
+#[path = "verify/wp467_conversion_denoted.rs"]
+mod wp467_conversion_denoted;
 
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;

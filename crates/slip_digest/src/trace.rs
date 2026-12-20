@@ -672,6 +672,7 @@ int v = h(1);
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         }
     }

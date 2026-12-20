@@ -111,6 +111,7 @@ impl Walk<'_> {
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
         let (h, causes) = s.finish_unit(UNIT_TAG);
+        self.respell_unit(h.digest);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
         // The operand unit, the emits and the templated mark are kept only

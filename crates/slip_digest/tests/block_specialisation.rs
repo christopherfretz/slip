@@ -42,6 +42,7 @@ fn units(files: Vec<(String, String)>, std: &'static str) -> Vec<String> {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let out = slip_digest::digest(&input, &opts);
                 let causes: BTreeMap<Digest, Cause> = out.causes.iter().copied().collect();

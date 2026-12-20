@@ -232,6 +232,7 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
                             names: true,
                             rule_use: !rules.is_empty(),
                             reach_net: false,
+                            tokens: &[],
                             owned_lists: false,
                         },
                     )
