@@ -431,8 +431,9 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
-                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                let verdict =
+                    publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+                let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
                     self.publish(&set, set_id)?;
@@ -806,6 +807,7 @@ mod tests {
             unattributed: BTreeSet::from([post]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([pre, post]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let mut counts = Counts::default();
@@ -849,6 +851,7 @@ mod tests {
             unattributed: BTreeSet::from([other]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let pass = Pass {
@@ -905,6 +908,7 @@ mod tests {
             unattributed: BTreeSet::from([reader]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
         };
         let mut driver = Driver::default();
@@ -1047,6 +1051,7 @@ mod tests {
             unattributed: BTreeSet::new(),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([r1, r2]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
 

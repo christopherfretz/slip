@@ -4,7 +4,8 @@
 //! error points are pinned by their subjects, or the reader is frozen, and
 //! the run plans again. A reader with no usable pre-image cannot be read:
 //! it is frozen before the others are checked, never published unchecked.
-//! Derived, indeterminate, ownership and residue findings are evidence,
+//! Ownership and ordinary spelling failures refute their exact subjects.
+//! Derived, indeterminate and residue findings are evidence,
 //! reported and not gated.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +74,7 @@ pub(super) fn decide(
     }
     match verdict {
         None => Decision::Verify,
-        Some(verdict) if verdict.rejected.is_empty() => Decision::Publish,
+        Some(verdict) if verdict.accepts() => Decision::Publish,
         Some(_) => Decision::Repair,
     }
 }
@@ -89,6 +90,7 @@ pub(super) struct Verdict {
     /// Whether verify read the image. It does not while a reader without a
     /// usable pre-image is still to be frozen.
     pub checked: bool,
+    pub issues: Vec<super::issues::Issue>,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
@@ -116,6 +118,18 @@ pub(super) struct Rejection {
 /// By reader: the units holding a name P0 kept this round only because its
 /// dead routes died at a bringer (WP-264).
 pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
+
+impl Verdict {
+    pub fn accepts(&self) -> bool {
+        self.rejected.is_empty() && self.issues.is_empty()
+    }
+
+    pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
+        for issue in &mut self.issues {
+            issue.attribute(fold, image, set);
+        }
+    }
+}
 
 impl Basis<'_> {
     /// Build `set`'s image and verify it against the pre-image. A reader with
@@ -191,7 +205,8 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        Ok(Publication { image, verdict: verdict_of(&report, &checked, round, no_pre_image) })
+        let verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
+        Ok(Publication { image, verdict })
     }
 }
 
@@ -202,6 +217,7 @@ impl Basis<'_> {
 pub(super) fn verdict_of(
     report: &Report,
     checked: &MigrationReport,
+    image: &Overlay,
     round: u64,
     no_pre_image: BTreeSet<Digest>,
 ) -> Verdict {
@@ -230,6 +246,7 @@ pub(super) fn verdict_of(
         .count() as u64;
     Verdict {
         checked: true,
+        issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
         verify_round: round,
         no_pre_image,
         rejected,
@@ -285,6 +302,16 @@ pub(super) fn repairs(
             .collect()
     };
     let mut out = Repairs::default();
+    if verdict.issues.iter().any(|i| i.entity.is_none()) {
+        return out;
+    }
+    out.pins.extend(
+        verdict
+            .issues
+            .iter()
+            .filter_map(|i| i.entity)
+            .filter(|k| !adopted.contains(k) && !stay_set.contains(k)),
+    );
     // A reader frozen for a failed round map is frozen again: its recovered
     // map would still contribute claims.
     let withheld = |o: &Digest| frozen.get(o).is_some_and(|f| withholds(&f.cause));
@@ -322,7 +349,7 @@ pub(super) fn repairs(
 }
 
 /// The edits whose applied spans hold one of `points`.
-fn edits_at<'a>(
+pub(super) fn edits_at<'a>(
     set: &'a EditSet,
     overlay: &Overlay,
     points: &[(usize, u64)],
