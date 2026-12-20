@@ -209,6 +209,7 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert_eq!(get_u64(shared, "rung"), Some(0));
     let rejected = rows(shared, "refutations");
     assert_eq!(get_u64(&rejected[0], "rung"), Some(1));
+    assert!(rows(shared, "base_readers").is_empty());
     assert!(get_u64(result, "judge_rounds").unwrap() <= 3);
     // A reset after abandonment would also leave every site at zero.
     // Require a judged identity after withdrawal of the rejected reader.
@@ -217,6 +218,7 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     let withdrawal = result.get("withdrawal").unwrap();
     let [recheck] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
     let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert!(event.get("base_only").is_none());
     assert_eq!(event.get("verify_round"), result.get("terminal_verify_round"));
     assert_eq!(
         rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
