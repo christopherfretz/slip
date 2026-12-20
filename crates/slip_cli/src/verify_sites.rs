@@ -114,6 +114,34 @@ pub fn map_back(file: Option<&OverlayFile>, post: u32) -> u32 {
     u32::try_from(i128::from(p) - shift).unwrap_or(u32::MAX)
 }
 
+/// An Exempt names a place, not edit ids. Require every replacement
+/// inside it (including nested writes hidden by a root overlay span) to
+/// belong to one atomic write. An interior insertion cannot be vouched
+/// for by a replacement group. Edge insertions stay outside in `map_place`.
+fn atomic_place(set: &EditSet, place: &slip_model::edits::Place) -> bool {
+    if set
+        .insertions
+        .edits
+        .iter()
+        .any(|i| i.file == place.file && place.lo < i.at && i.at < place.hi)
+    {
+        return false;
+    }
+    let mut writes = set
+        .edits
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.file == place.file && e.lo < place.hi && place.lo < e.hi);
+    let Some((first, edit)) = writes.next() else { return false };
+    if edit.lo < place.lo || edit.hi > place.hi {
+        return false;
+    }
+    let group = set.groups.iter().find(|g| g.contains(&(first as u64)));
+    writes.all(|(i, e)| {
+        place.lo <= e.lo && e.hi <= place.hi && group.is_some_and(|g| g.contains(&(i as u64)))
+    })
+}
+
 /// The run's declared sites (Rule S condition 1): none unless the rule
 /// table is empty, the run declares a change, and the edit set the
 /// overlay names is in `store` under its content id. A place whose key
@@ -146,7 +174,10 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
         let Some(of) = overlay_file(overlay, &file.path) else {
             continue;
         };
-        if of.pre.content != file.content || of.pre.size != file.size {
+        if of.pre.content != file.content
+            || of.pre.size != file.size
+            || !atomic_place(&set, &c.place)
+        {
             continue;
         }
         let Some((plo, phi)) = map_place(of, c.place.lo, c.place.hi) else {

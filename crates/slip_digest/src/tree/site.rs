@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use slip_kiln::Tokens;
 use slip_kiln::kiln::ast::expr::ExprKind;
-use slip_kiln::kiln::ast::ids::{ExprId, LambdaId};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
@@ -59,7 +59,8 @@ pub struct SiteSide {
     pub template: String,
     /// [`PlaceRefusal::PackQuery`] when the definition's written extent
     /// holds a `sizeof...` or a pack index expression (by Kiln's kind and
-    /// written extent, the pattern's own or an instance's).
+    /// written extent, the pattern's own or an instance's). Also refuses
+    /// lambdas combined with packs anywhere in this definition.
     pub body: Result<(), PlaceRefusal>,
 }
 
@@ -272,26 +273,89 @@ pub fn site_place(
     Ok(())
 }
 
-/// The written starts of every `sizeof...` and pack index expression of
-/// `input`, ascending: the pattern's (whose written extent Kiln states
-/// whole) and the instances' (a prefix of it, at the same start).
-fn pack_queries(input: &Input<'_>, tokens: Tokens<'_>) -> Vec<(FileId, u32)> {
-    let ast = input.ast;
-    let ee = ExprExtents::new(ast, input.sm, tokens.interner(), tokens.lex_options());
-    let mut v: Vec<(FileId, u32)> = (1..=ast.exprs.len())
-        .filter_map(|i| u32::try_from(i).ok().and_then(ExprId::try_new))
-        .filter(|&e| {
-            matches!(ast.exprs.get(e).kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr)
-        })
-        .filter_map(|e| ee.written_range(e).map(|(f, lo, _)| (f, lo)))
-        .collect();
-    v.sort_unstable();
-    v
+/// Kiln has not guaranteed rebuilt extents for pack queries or for
+/// lambdas combined with packs. Index these by written position, including
+/// shapes in siblings of the declared expression.
+#[derive(Default)]
+struct PackHazards {
+    queries: Vec<(FileId, u32)>,
+    captures_or_parameters: Vec<(FileId, u32)>,
+    nested: Vec<(FileId, u32)>,
+}
+
+impl PackHazards {
+    fn collect(input: &Input<'_>, tokens: Tokens<'_>) -> Self {
+        let ast = input.ast;
+        let ee = ExprExtents::new(ast, input.sm, tokens.interner(), tokens.lex_options());
+        let mut hazards = Self::default();
+        let mut ranges = Vec::new();
+        for e in
+            (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok().and_then(ExprId::try_new))
+        {
+            let node = ast.exprs.get(e);
+            let lambda = node.kind() == ExprKind::LambdaExpr;
+            if !lambda && !packish(node.kind()) {
+                continue;
+            }
+            let Some((file, lo, hi)) = ee.written_range(e) else { continue };
+            if matches!(node.kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr) {
+                hazards.queries.push((file, lo));
+            }
+            if lambda {
+                let data = ast.exprs.lambdas.get(LambdaId::try_new(node.a()).expect("lambda id"));
+                let own_pack = data
+                    .call_op
+                    .and_then(|op| ast.described_template(op))
+                    .and_then(|t| ast.template_info(t))
+                    .is_some_and(|info| {
+                        let list = ast.templates.param_list(info.params);
+                        ast.lists
+                            .iter::<DeclId>(list.params)
+                            .any(|p| ast.template_parm(p).is_some_and(|tp| tp.pack))
+                    });
+                if own_pack || data.captures.iter().any(|c| c.ellipsis.is_valid()) {
+                    hazards.captures_or_parameters.push((file, lo));
+                }
+            }
+            ranges.push((file, lo, hi, lambda));
+        }
+        // Sweep in start order. Overlap in either direction covers both
+        // a fold around a lambda and a pack expression inside a lambda.
+        // A macro's imprecise overlap can only refuse more.
+        ranges.sort_unstable();
+        let mut ends = [None; 2];
+        for (file, lo, hi, lambda) in ranges {
+            if ends[usize::from(!lambda)].is_some_and(|(f, end)| f == file && lo < end) {
+                hazards.nested.push((file, lo));
+            }
+            let end = &mut ends[usize::from(lambda)];
+            *end = (*end).max(Some((file, hi)));
+        }
+        hazards.queries.sort_unstable();
+        hazards.captures_or_parameters.sort_unstable();
+        hazards
+    }
+
+    fn check(&self, file: FileId, lo: u32, hi: u32) -> Result<(), PlaceRefusal> {
+        let holds = |starts: &[(FileId, u32)]| {
+            let i = starts.partition_point(|&q| q < (file, lo));
+            starts.get(i).is_some_and(|&(f, offset)| f == file && offset < hi)
+        };
+        if holds(&self.queries) {
+            Err(PlaceRefusal::PackQuery)
+        } else if holds(&self.captures_or_parameters) {
+            Err(PlaceRefusal::GenericLambda)
+        } else if holds(&self.nested) {
+            Err(PlaceRefusal::Pack)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// A key's entity and owner key, from the walk's units.
 struct Wanted {
-    entity: slip_kiln::kiln::ast::DeclId,
+    entity: DeclId,
     owner: Digest,
 }
 
@@ -346,7 +410,7 @@ pub fn site_sides(
         }
         (FlatUnits::from_written(written, image), wanted)
     });
-    let queries = pack_queries(input, tokens);
+    let hazards = PackHazards::collect(input, tokens);
     let mut ctx = TreeContext::new(input, tokens, &rules);
     keys.iter()
         .map(|&key| {
@@ -392,12 +456,7 @@ pub fn site_sides(
                             definition.base_offset.saturating_add(lo),
                             definition.base_offset.saturating_add(hi),
                         );
-                        let i = queries.partition_point(|&q| q < (f, lo));
-                        if queries.get(i).is_some_and(|&(qf, qo)| qf == f && qo < hi) {
-                            Err(PlaceRefusal::PackQuery)
-                        } else {
-                            Ok(())
-                        }
+                        hazards.check(f, lo, hi)
                     }
                     _ => Err(PlaceRefusal::NoNode),
                 };

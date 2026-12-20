@@ -1494,9 +1494,9 @@ fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
         p.hi = lo + "foo(a, b) + h(1)".len() as u64;
     });
     assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}",check.stdout);
-    assert_eq!(verify_counters(&t,"verify.sites.accepted"),[0]);
-    assert_eq!(verify_counters(&t,"verify.findings.consequence"),[0]);
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
 
 /// WP-291, wrong twin w2: a call containing the hole whose callee changes
@@ -1876,7 +1876,7 @@ fn wp291_site_lambda_captures_a_pack() {
     let t = site_tree("wp291-lcp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}",s.check.stdout);
+    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
 }
 
 #[test]
@@ -1886,7 +1886,7 @@ fn wp291_site_in_a_generic_lambda_with_its_own_pack() {
     let t = site_tree("wp291-glp", "c++17", lib, "int ua() { return lib::each(2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}",s.check.stdout);
+    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
 }
 
 #[test]
@@ -1897,7 +1897,7 @@ fn wp291_site_lambda_body_holds_a_fold() {
     let t = site_tree("wp291-lbf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "pack") > 0, "{}",s.check.stdout);
+    assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
 }
 
 #[test]
@@ -1908,7 +1908,7 @@ fn wp291_lambda_pack_elsewhere_in_the_body() {
     let t = site_tree("wp291-lp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}",s.check.stdout);
+    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
 }
 
 #[test]
@@ -1919,7 +1919,7 @@ fn wp291_lambda_in_fold_elsewhere_in_the_body() {
     let t = site_tree("wp291-lf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "pack") > 0, "{}",s.check.stdout);
+    assert!(site_refused(&t, "pack") > 0, "{}", s.check.stdout);
 }
 
 fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Place)) -> Out {
@@ -1936,21 +1936,22 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
 }
 
-
 #[test]
 fn wp291_budget_keeps_the_257th_specialisation_as_a_consequence() {
     use std::fmt::Write as _;
-    let lib = "template<int N> int each() { return [](int a,int b) { return foo(a, b); }(N, 2); }\n";
+    let lib =
+        "template<int N> int each() { return [](int a,int b) { return foo(a, b); }(N, 2); }\n";
     let mut user = String::from("int ua() { int n = 0;\n");
     for i in 0..257 {
         writeln!(user, "n += lib::each<{i}>();").unwrap();
     }
     user.push_str("return n; }\n");
-    let t = site_tree("wp291-budget", "c++17",lib,&user);
+    let t = site_tree("wp291-budget", "c++17", lib, &user);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(s.check.has_line("state not_verified")); assert_eq!(verify_counters(&t, "verify.sites.accepted"),[256]);
-    assert_eq!(site_refused(&t,"budget"),1);
-    assert_eq!(verify_counters(&t,"verify.findings.consequence"),[1]);
+    assert!(s.check.has_line("state not_verified"));
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [256]);
+    assert_eq!(site_refused(&t, "budget"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
 }
 
 #[test]
@@ -1976,8 +1977,46 @@ template<class R, class G> Error each(R &&r, G g) {
   }, [&](auto &&v) { return wrap(g(v)); }));
 }
 ";
-    let t = site_tree("wp291-move-only","c++17",lib,"int ua() { int nums[6] = {}; return lib::each(nums, [](int v) -> lib::Error { return lib::Error(v); }).value; }\n");
-    let s=site_run(&t,&example("swap_arguments.cpp"));
-    eprintln!("{} {:?}",s.check.stdout,["one_sided_specialisation","holed_differs","derived_differs","indeterminate","generic_lambda","unaligned","dependent","under_dependent","no_node","pack","tree","mispaired"].map(|k|(k,site_refused(&t,k))));
-    assert!(s.check.has_line("state verified_by_outcome"));
+    let t = site_tree(
+        "wp291-move-only",
+        "c++17",
+        lib,
+        "int ua() { int nums[6] = {}; return lib::each(nums, [](int v) -> lib::Error { return lib::Error(v); }).value; }\n",
+    );
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"lib::foo","lib::foo"}"#],
+        "16",
+        &dir,
+    );
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:20:17", 1)], "lib::each");
+    assert!(
+        s.check.has_line("finding derived_changed lib::each<int (&)[6], (lambda)>"),
+        "{}",
+        s.check.stdout
+    );
+    assert!(t.read("src/lib.h").contains("foo(unwrap(Rhs), unwrap(Lhs))"));
+}
+
+/// A pack need not be expanded in the sibling's body. A declaration
+/// or capture alone is enough to make its rebuilt extent untrusted.
+#[test]
+fn wp291_sibling_lambda_with_an_unused_pack() {
+    for (name, sibling) in [
+        ("wp291-unused-param", "[](auto... v) { return 0; }(1, 2)"),
+        ("wp291-unused-capture", "[ts...] { return 0; }()"),
+    ] {
+        let lib = format!(
+            "template <class... T> int each(T... ts) {{
+                int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);
+                return r + {sibling};
+            }}\n"
+        );
+        let t = site_tree(name, "c++17", &lib, "int ua() { return lib::each(1, 2); }\n");
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert_site_refused(&t, &s, "finding derived_changed");
+        assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
+    }
 }

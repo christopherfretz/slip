@@ -2914,7 +2914,13 @@ from the store and checked against its content id) gives each
 a site when the entry is in force, its key is a `changed` key of the
 job's declared changes, the edit set's file is the overlay's file with
 the same pre-image content, and an applied span of the overlay lies
-inside the place. The place is mapped to the post-image through the
+inside the place. Every replacement that intersects the place must be
+contained in it. They must form one atomic write, either a single edit
+or members of the same edit-set replacement group. This includes nested
+edits that the overlay represents by one outer span. An insertion in
+the interior disqualifies the place. An exact enclosing node cannot
+therefore hide an independent edit next to the declared write.
+The place is mapped to the post-image through the
 overlay's own spans: a span that straddles either end leaves no site,
 and an insertion exactly at either end stays outside it (its bytes are
 compared). With a rule table that is not empty, or without a declared
@@ -2942,8 +2948,11 @@ accepted by Rule S when all five hold:
    up to its full-expression (bounded by the body of the innermost
    lambda that holds it) is instantiation-dependent or a pack
    expansion, fold, `sizeof...` or pack index; no lambda that holds the
-   site is generic or captures a pack, and no such lambda's body holds
-   a pack expression; and the definition's extent holds no `sizeof...`
+   site is generic. Anywhere in the definition, even in a sibling of
+   the site, a lambda with a pack capture or parameter, a lambda in
+   a fold or expansion, or a pack expression inside a lambda refuses
+   the definition. A generic sibling without a pack is allowed.
+   The definition's extent also holds no `sizeof...`
    and no pack index expression (Kiln gives the instantiated forms of
    those an extent that is only a prefix of the pattern's).
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
@@ -2997,10 +3006,14 @@ instantiated body has the written extent of the pattern node it was
 made from, rebuilt or shared; Kiln `spec/ast.md` §21.2, pinned by
 `slip_kiln`'s `rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent`),
 Kiln's `is_instantiation_dependent` bit, its lambda records
-(`LambdaData::body`, `call_op`, `captures`) and its expression kinds.
+(`LambdaData::body`, `call_op`, `captures`), template parameter pack flags
+and expression kinds.
 Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
-read through `slip_model`'s checked decoders; the mapping of a place to
+read through `slip_model`'s checked decoders. The judge trusts the edit
+set's atomic grouping. `Exempt` does not identify individual edits.
+The check of group membership and interior insertions
+(`verify_sites::atomic_place`), the mapping of a place to
 the post-image (`verify_sites::map_place`) and the fold into the tier
 (`verify_sites::decide`, `tier_with_sites`) are in the verify job and
 trusted with it.

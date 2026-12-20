@@ -243,3 +243,27 @@ fn rule_s_refuses_a_specialisation_on_one_side_only() {
     assert!(d.accepted.is_empty(), "{d:?}");
     assert_eq!(d.refused.get("not_definition"), Some(&1), "{d:?}");
 }
+
+/// WP-291. The definition and the site have independent checks. Pin the
+/// latter directly too, even when the definition would also refuse.
+#[test]
+fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
+    use slip_digest::tree::PlaceRefusal::{GenericLambda, Pack};
+    for (lambda, reason) in [
+        ("[ts...] { return foo(1, 2); }()", GenericLambda),
+        ("[](auto... v) { return foo(1, 2); }(ts...)", GenericLambda),
+        ("[&] { int r = foo(1, 2); return r + (0 + ... + int(ts)); }()", Pack),
+    ] {
+        let source = format!(
+            "int foo(int,int); template<class... T> int each(T... ts) {{ return {lambda}; }}
+            int u() {{ return each(1, 2); }}"
+        );
+        parsed(&source, |input, tokens| {
+            assert_eq!(
+                site_place(input, tokens, &site(&source, "foo(1, 2)")),
+                Err(reason),
+                "{lambda}"
+            );
+        });
+    }
+}
