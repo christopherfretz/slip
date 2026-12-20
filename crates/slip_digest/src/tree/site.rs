@@ -41,7 +41,7 @@ pub struct DeclaredSite {
     pub file: Vec<u8>,
     pub lo: u32,
     pub hi: u32,
-    /// Absolute envelope of the replacements in this pre-image place.
+    /// Absolute envelope of the place's own pre-image write.
     /// On the post-image the place itself is mapped from the pre-image.
     pub write: (u32, u32),
     /// Another replacement carries this place. It has no post-image site.
