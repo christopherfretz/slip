@@ -51,12 +51,12 @@ pub(super) const FIXTURES: &[&str] = &[
 
 /// One rename of a fixture: its work directory, `pre/`, the plan, and what
 /// `slip rename` printed.
-struct Renamed {
+pub(super) struct Renamed {
     rel: &'static str,
-    work: Scratch,
-    pre: PathBuf,
+    pub(super) work: Scratch,
+    pub(super) pre: PathBuf,
     plan: String,
-    out: Out,
+    pub(super) out: Out,
 }
 
 /// `slip rename --from f --to renamed` over the fixture `rel`, owning
@@ -66,7 +66,7 @@ fn rename(rel: &'static str, tag: &str) -> Renamed {
 }
 
 /// [`rename`] with the further arguments `extra`.
-fn rename_with(rel: &'static str, tag: &str, extra: &[&str]) -> Renamed {
+pub(super) fn rename_with(rel: &'static str, tag: &str, extra: &[&str]) -> Renamed {
     let work =
         Scratch::from_root(common::work_root, &format!("wp285-{}-{tag}", rel.replace('/', "__")))
             .unwrap();
@@ -96,7 +96,7 @@ fn rename_with(rel: &'static str, tag: &str, extra: &[&str]) -> Renamed {
 }
 
 impl Renamed {
-    fn shown(&self, out: &Out) -> String {
+    pub(super) fn shown(&self, out: &Out) -> String {
         format!("{}: {:?}\n{}\n{}", self.rel, out.code(), out.stdout, out.stderr)
     }
 
@@ -152,13 +152,13 @@ impl Renamed {
     }
 }
 
-fn line<'a>(out: &'a Out, prefix: &str) -> Option<&'a str> {
+pub(super) fn line<'a>(out: &'a Out, prefix: &str) -> Option<&'a str> {
     out.stdout.lines().find(|l| l.starts_with(prefix))
 }
 
 /// The run is accepted by outcome (never strictly) and lists `strings`
 /// changed string literals of `holder`.
-fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u64) {
+pub(super) fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u64) {
     let shown = r.shown(out);
     assert_eq!(out.code(), Some(0), "{shown}");
     assert!(out.stdout.lines().any(|l| l == "state verified_by_outcome"), "{shown}");
@@ -173,7 +173,7 @@ fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u64) {
 
 /// The run is not accepted: `not_verified`, `tier not_accepted`, exit 1,
 /// and a finding of `kind` on `holder`.
-fn assert_refused(r: &Renamed, out: &Out, kind: &str, holder: &str) {
+pub(super) fn assert_refused(r: &Renamed, out: &Out, kind: &str, holder: &str) {
     let shown = r.shown(out);
     assert_eq!(out.code(), Some(1), "{shown}");
     assert!(out.stdout.lines().any(|l| l == "state not_verified"), "{shown}");
@@ -526,47 +526,24 @@ fn wp285_other_entity_is_changed() {
     assert!(line(&out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
 }
 
-/// C1 end to end: without a namespace rule no failed attempt is decided.
-/// In one observer, `t()`'s `CHECK(f(k)==3)` is accepted by G-str, and the
-/// rename of the template `f` to `renamed` adds it to the candidates of
-/// `renamed(1)` in `u()`, where it fails in substitution (`int::type`): a
-/// failed attempt in the post-image only. The call still selects
-/// `m::renamed(long)`, so its holder `u()` is the same in both images; a
-/// namespace rule would discharge the attempt through it. Without one it
-/// stays a `derived_changed` finding whose reason is `attempt/no-context`
-/// (`spec/verify.md` §4 step 3, §4 step 5 "Blame").
+/// C1 end to end, as WP-289 changed it: the attempt rule runs without a
+/// namespace rule. In one observer, `t()`'s `CHECK(f(k)==3)` is accepted
+/// by G-str, and the rename of the template `f` to `renamed` adds it to
+/// the candidates of `renamed(1)` in `u()`, where it fails in substitution
+/// (`int::type`): a failed attempt in the post-image only. The call still
+/// selects `m::renamed(long)`, so its holder `u()` is the same in both
+/// images and the attempt is discharged through it: the rename is accepted
+/// by outcome (the changed string). WP-285 kept it as a finding
+/// (`attempt/no-context`). The refused twin, where the rename also changes
+/// a selection in `u()`, is `wp289_rename_w2_attempt_beside_a_changed_selection_is_changed`
+/// (`spec/verify.md` §4 step 3).
 #[test]
-fn wp285_attempt_beside_a_string_is_not_discharged_without_a_namespace_rule() {
-    let r = rename_with(ATTEMPT_KEPT, "wrong", &["--report", "report.json"]);
+fn wp285_attempt_beside_a_string_is_discharged_without_a_namespace_rule() {
+    let r = rename_with(ATTEMPT_KEPT, "right", &["--report", "report.json"]);
+    assert_by_outcome(&r, &r.out, "t()", 1);
     let shown = r.shown(&r.out);
-    assert_eq!(r.out.code(), Some(1), "{shown}");
-    assert!(r.out.stdout.lines().any(|l| l == "state not_verified"), "{shown}");
-    assert!(line(&r.out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
-    // The string is accepted by G-str: the attempt alone refuses.
-    let note =
-        format!("note: stringised argument changed {} t() (1)", path_str(&r.pre.join("m.cpp")));
-    assert!(r.out.stdout.lines().any(|l| l == note), "{note}: {shown}");
-    let findings: Vec<&str> = r.out.stdout.lines().filter(|l| l.starts_with("finding ")).collect();
-    assert_eq!(findings.len(), 1, "{shown}");
-    assert!(
-        findings[0].starts_with("finding derived_changed bindings in deduction of ")
-            && findings[0].contains(" renamed("),
-        "{shown}"
-    );
     let bytes = std::fs::read(r.work.join("report.json")).expect("report.json");
     let report = slip_model::json::parse(&bytes).expect("the report");
-    let classes: Vec<(String, u64)> = report
-        .get("classes")
-        .and_then(slip_model::json::Value::as_array)
-        .expect("classes")
-        .iter()
-        .map(|c| {
-            let class = c.get("class").and_then(slip_model::json::Value::as_str).expect("a class");
-            (
-                class.to_owned(),
-                c.get("keys").and_then(slip_model::json::Value::as_u64).expect("keys"),
-            )
-        })
-        .collect();
-    assert_eq!(classes, [("derived_changed attempt/no-context".to_owned(), 1)], "{shown}");
+    let classes = report.get("classes").and_then(slip_model::json::Value::as_array);
+    assert!(classes.is_none_or(<[_]>::is_empty), "{shown}");
 }
