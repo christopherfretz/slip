@@ -7010,3 +7010,851 @@ fn wp287_verify_blame_lines_and_json() {
         assert!(migrate::verify_blame(&json::parse(bad).unwrap()).is_err());
     }
 }
+
+// ===========================================================================
+// WP-480: --iteration and --reuse-store
+// ===========================================================================
+
+fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::Shard {
+    slip_model::Shard {
+        observer,
+        phase,
+        round,
+        outcome: slip_model::Outcome {
+            status: slip_model::Status::Ok,
+            errors: 0,
+            warnings: 0,
+            message: String::new(),
+        },
+        inputs: Some(Vec::new()),
+        counters: Vec::new(),
+        digests: None,
+        verdict: None,
+        edits: None,
+        binding: None,
+        rule_use: None,
+        spellings: None,
+        names: None,
+        negatives: None,
+        found: None,
+        rebuilt_use: None,
+        surplus: None,
+        existing_use: None,
+        ownership: None,
+        token_use: None,
+        token_homes: None,
+        watched_rows: None,
+        facts: None,
+        consulted: None,
+        relaxed: None,
+        owned_lists: None,
+        ownership_pending: None,
+        pins: None,
+        cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
+        by_outcome: None,
+        causes: None,
+        blame: None,
+        one_sided_derived: None,
+    }
+}
+
+/// Populates a `MigrateFixture`'s staged store with genuine tool-judge
+/// `Phase::Map` (`round = TOOL_JUDGE_PRE_ROUND`) and `Phase::Verify` shards
+/// plus a `verify.<round>.1.run` `RunRecord`, and attaches either a
+/// `publication` gate or a non-preview `judge_passes` entry to the last round
+/// of `summary.json`.
+fn install_tool_judge_verify_artifacts(
+    fx: &MigrateFixture,
+    verify_round: u64,
+    via_judge_pass: bool,
+    reject_first_edited: bool,
+) {
+    use slip_model::agreement::Binding;
+    use slip_model::digests::{Digests, tu_digest};
+    use slip_model::names::Names;
+    use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
+    use xtask::corpus::iteration::TOOL_JUDGE_PRE_ROUND;
+
+    let mut summary = read_json(&fx.stage.join("summary.json"));
+    let plan_hex = get_field(&summary, "plan").unwrap().as_str().unwrap().to_owned();
+    let plan_id = Digest::from_hex(&plan_hex).unwrap();
+    let ov_hex = get_field(&summary, "overlay").unwrap().as_str().unwrap().to_owned();
+    let ov_id = Digest::from_hex(&ov_hex).unwrap();
+
+    let decl_bytes = fs::read(fx.stage.join("declared.decl")).unwrap();
+    let (decl, decl_id) = Declared::from_bytes_with_id(&decl_bytes).unwrap();
+
+    let store_dir = fx.stage.join("store");
+    let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+    let plan_bytes = store.read_plan(&plan_id).unwrap().unwrap();
+    let plan = Plan::from_bytes(&plan_bytes).unwrap();
+
+    let edited_first = get_field(&summary, "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| get_field(u, "edited") == Some(&Value::Bool(true)))
+        .and_then(|u| get_field(u, "observer"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    let empty_digests = Digests {
+        scheme: slip_model::digests::SCHEME,
+        tu: tu_digest(&[]),
+        groups: Vec::new(),
+        alt: None,
+    };
+    let overlay_bytes = store.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
+    let overlay = Overlay::from_bytes(&overlay_bytes).unwrap();
+    let overlay_files: BTreeMap<&[u8], FileRef> = overlay
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.path.as_slice(),
+                FileRef { path: f.path.clone(), size: f.post.size, content: f.post.content },
+            )
+        })
+        .collect();
+    let mut jobs = Vec::new();
+    for obs in &plan.observers {
+        let mut pre = wp480_empty_shard(obs.id, Phase::Map, TOOL_JUDGE_PRE_ROUND);
+        pre.inputs = Some(vec![obs.main.clone()]);
+        pre.digests = Some(empty_digests.clone());
+        pre.names = Some(Names::default());
+        let pre_bytes = pre.to_bytes();
+        pre.validate().expect("pre shard valid");
+        let pre_id = slip_model::formats::content_id(&pre_bytes).unwrap();
+        store
+            .publish_shard(&plan_id, Phase::Map, TOOL_JUDGE_PRE_ROUND, &obs.id, &pre_bytes)
+            .unwrap();
+
+        let mut ver = wp480_empty_shard(obs.id, Phase::Verify, verify_round);
+        let post_ref = overlay_files
+            .get(obs.main.path.as_slice())
+            .cloned()
+            .unwrap_or_else(|| obs.main.clone());
+        ver.inputs = Some(vec![post_ref]);
+        ver.digests = Some(empty_digests.clone());
+        ver.names = Some(Names::default());
+        ver.binding =
+            Some(Binding { overlay: Some(ov_id), declared: decl_id, pre: TOOL_JUDGE_PRE_ROUND });
+        let is_clang_rej = obs.main.path.ends_with(b"clang_rejected_tu.cpp")
+            && overlay_files.contains_key(obs.main.path.as_slice());
+        let is_rejected = is_clang_rej
+            || (reject_first_edited
+                && edited_first.as_deref() == Some(obs.id.to_string().as_str()));
+        ver.counters = [
+            ("verify.findings", u64::from(is_rejected)),
+            ("verify.findings.added", 0),
+            ("verify.findings.changed", u64::from(is_rejected)),
+            ("verify.findings.derived_changed", 0),
+            ("verify.findings.derived_indeterminate", 0),
+            ("verify.findings.derived_only_post", 0),
+            ("verify.findings.derived_only_pre", 0),
+            ("verify.findings.indeterminate", 0),
+            ("verify.findings.removed", 0),
+        ]
+        .into_iter()
+        .map(|(name, value)| slip_model::Counter { name: name.to_owned(), value })
+        .collect();
+        ver.verdict = Some(if is_rejected {
+            Verdict {
+                kind: VerdictKind::Mismatch,
+                pre: pre_id,
+                rules: decl.rules_id(),
+                reason: String::new(),
+                only_pre: 0,
+                only_post: 0,
+                used: Vec::new(),
+                total: 1,
+                findings: vec![Finding {
+                    kind: FindingKind::Changed,
+                    key: Some(content_digest(b"wp480-changed-unit")),
+                    file: obs.main.path.clone(),
+                    pre: Some(content_digest(b"pre")),
+                    post: Some(content_digest(b"post")),
+                    name: "legacy::ok_fn".to_owned(),
+                    location: None,
+                }],
+            }
+        } else {
+            Verdict {
+                kind: VerdictKind::Verified,
+                pre: pre_id,
+                rules: decl.rules_id(),
+                reason: String::new(),
+                only_pre: 0,
+                only_post: 0,
+                used: Vec::new(),
+                total: 0,
+                findings: Vec::new(),
+            }
+        });
+        ver.validate().expect("ver shard valid");
+        let ver_bytes = ver.to_bytes();
+        let ver_id = slip_model::formats::content_id(&ver_bytes).unwrap();
+        store.publish_shard(&plan_id, Phase::Verify, verify_round, &obs.id, &ver_bytes).unwrap();
+        jobs.push(Job {
+            observer: obs.id,
+            attempt: 1,
+            end: End::Completed,
+            shard: Some(ver_id),
+            queued_ns: 0,
+            wall_ns: 1,
+            cpu_ns: 1,
+            peak_rss: 0,
+            estimate: 0,
+        });
+    }
+    let record = RunRecord {
+        run: Run {
+            tool_slip: "0.0.0".to_owned(),
+            tool_kiln: "1.4.0".to_owned(),
+            plan: plan_id,
+            phase: Phase::Verify,
+            round: verify_round,
+            started_unix_ns: 1,
+            wall_ns: 1,
+            cores: 1,
+            workers_max: 1,
+            memory_budget: 0,
+            peak_rss_sum: 0,
+        },
+        jobs,
+    };
+    store.publish_run(&plan_id, Phase::Verify, verify_round, 1, &record.to_bytes()).unwrap();
+    drop(store);
+
+    if !reject_first_edited
+        && !plan.observers.iter().any(|o| {
+            o.main.path.ends_with(b"clang_rejected_tu.cpp")
+                && overlay_files.contains_key(o.main.path.as_slice())
+        })
+    {
+        let sel: Vec<&Observer> = plan.observers.iter().collect();
+        let rep = xtask::corpus::iteration::read_tool_judge_report(
+            &store_dir,
+            &plan,
+            plan_id,
+            ov_id,
+            &fx.stage.join("declared.decl"),
+            verify_round,
+            &sel,
+        )
+        .unwrap();
+        assert_eq!(
+            get_field(&rep, "not_verified"),
+            Some(&Value::Array(Vec::new())),
+            "synthetic tool-judge report should have no failures: {rep:?}"
+        );
+    }
+
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else {
+        unreachable!();
+    };
+    let Value::Object(last_fields) = rounds.last_mut().unwrap() else {
+        unreachable!();
+    };
+    last_fields.retain(|(k, _)| k != "publication" && k != "judge_passes");
+    if via_judge_pass {
+        last_fields.push((
+            "judge_passes".to_owned(),
+            Value::Array(vec![object(&[
+                ("verify_round", Value::Int(i128::from(verify_round))),
+                ("overlay", Value::Str(ov_hex)),
+                ("preview", Value::Bool(false)),
+            ])]),
+        ));
+    } else {
+        last_fields.push((
+            "publication".to_owned(),
+            object(&[
+                ("checked", Value::Bool(true)),
+                ("verify_round", Value::Int(i128::from(verify_round))),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+}
+
+#[test]
+fn wp480_iteration_and_reuse_store_argument_parsing() {
+    let (_, m_opts) = parse_args(&strs(&[
+        "mini",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--iteration",
+        "--reuse-store",
+        "tmp/store",
+    ]))
+    .unwrap();
+    assert!(m_opts.iteration);
+    assert_eq!(m_opts.reuse_store, Some(PathBuf::from("tmp/store")));
+
+    for bad in [
+        &["mini", "--from", "a", "--to", "b", "--iteration", "--iteration"][..],
+        &["mini", "--from", "a", "--to", "b", "--reuse-store", "x", "--reuse-store", "y"],
+        &["mini", "--from", "a", "--to", "b", "--reuse-store"],
+        &["mini", "--from", "a", "--to", "b", "--reuse-store", ""],
+    ] {
+        assert!(parse_args(&strs(bad)).is_err(), "{bad:?}");
+    }
+
+    let t_opts = targets::parse_run_args(&strs(&[
+        "mini-target",
+        "--iteration",
+        "--reuse-store",
+        "/abs/store",
+    ]))
+    .unwrap();
+    assert!(t_opts.iteration);
+    assert_eq!(t_opts.reuse_store, Some(PathBuf::from("/abs/store")));
+
+    for bad in [
+        &["mini-target", "--iteration", "--iteration"][..],
+        &["mini-target", "--reuse-store", "a", "--reuse-store", "b"],
+        &["mini-target", "--reuse-store"],
+        &["mini-target", "--reuse-store", ""],
+    ] {
+        assert!(targets::parse_run_args(&strs(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn wp480_iteration_skips_step_2b_labels_output_forces_met_false_and_writes_no_record_of_record() {
+    use xtask::corpus::iteration::TOOL_JUDGE_PRE_ROUND;
+
+    let fx = MigrateFixture::one_edit();
+    install_tool_judge_verify_artifacts(&fx, TOOL_JUDGE_PRE_ROUND + 1, false, false);
+    fs::write(fx.stage.join("record-slip-args"), "").unwrap();
+
+    let run_fx = |f: &MigrateFixture, extra: &[&str]| {
+        let mut args = vec![
+            "mini".to_owned(),
+            "--from".to_owned(),
+            "legacy".to_owned(),
+            "--to".to_owned(),
+            "acme".to_owned(),
+            "--owned".to_owned(),
+            "src".to_owned(),
+            "--readonly".to_owned(),
+            "src/dep".to_owned(),
+            "--slip".to_owned(),
+            f.slip.display().to_string(),
+        ];
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        let mut buf = Vec::new();
+        let env = f.env();
+        let ok = migrate::run(&f.repo, &args, &env, &mut buf).unwrap();
+        (ok, String::from_utf8(buf).unwrap())
+    };
+
+    // 1. Without `--iteration`: default behaviour unchanged (step 2b runs,
+    //    no audit=skipped label, normal result & history files written).
+    let (ok_norm, out_norm) = run_fx(&fx, &[]);
+    assert!(ok_norm, "{out_norm}");
+    assert!(!out_norm.contains("audit=skipped"), "{out_norm}");
+    assert!(!out_norm.contains("verify_source="), "{out_norm}");
+    assert!(!out_norm.contains("survey_reused="), "{out_norm}");
+    let args_norm = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(
+        args_norm.contains("\nparse "),
+        "step 2b parse must run without --iteration:\n{args_norm}"
+    );
+    assert!(
+        args_norm.contains("\nverify "),
+        "step 2b verify must run without --iteration:\n{args_norm}"
+    );
+    let norm_res_path = result_path(&fx.repo, "mini", "legacy", "acme");
+    let norm_hist_path = history_path(&fx.repo, "mini");
+    let norm_res_before = fs::read(&norm_res_path).unwrap();
+    let norm_hist_before = fs::read(&norm_hist_path).unwrap();
+    let norm_res_json = read_json(&norm_res_path);
+    assert!(get_field(&norm_res_json, "audit").is_none(), "{norm_res_json:?}");
+
+    // 2. With `--iteration` on `corpus migrate`: step 2b skipped, labels
+    //    present, `met=false`, run-of-record result & history untouched.
+    fs::write(fx.stage.join("slip-args"), "").unwrap();
+    let (ok_iter, out_iter) = run_fx(&fx, &["--iteration"]);
+    assert!(ok_iter, "{out_iter}");
+    let args_iter = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(
+        !args_iter.contains("\nparse "),
+        "step 2b parse must NOT run under --iteration:\n{args_iter}"
+    );
+    assert!(
+        !args_iter.contains("\nverify "),
+        "step 2b verify must NOT run under --iteration:\n{args_iter}"
+    );
+    assert!(
+        out_iter.contains("step verify: skipped (audit=skipped; verify_source=tool_judge"),
+        "{out_iter}"
+    );
+    assert!(out_iter.contains("verified=1"), "tool judge count must be reported:\n{out_iter}");
+    assert!(out_iter.contains("verify_source=tool_judge audit=skipped met=false"), "{out_iter}");
+    assert!(out_iter.contains("history skipped (audit=skipped)"), "{out_iter}");
+    assert!(
+        out_iter.contains("corpus migrate: ok (audit=skipped verify_source=tool_judge met=false)"),
+        "{out_iter}"
+    );
+    // Records of record are byte-for-byte untouched!
+    assert_eq!(fs::read(&norm_res_path).unwrap(), norm_res_before);
+    assert_eq!(fs::read(&norm_hist_path).unwrap(), norm_hist_before);
+    let iter_res_path = xtask::corpus::iteration::iteration_result_path(&norm_res_path);
+    let iter_doc = read_json(&iter_res_path);
+    assert_eq!(get_field(&iter_doc, "audit").and_then(Value::as_str), Some("skipped"));
+    assert_eq!(get_field(&iter_doc, "verify_source").and_then(Value::as_str), Some("tool_judge"));
+    assert_eq!(get_field(&iter_doc, "met"), Some(&Value::Bool(false)));
+
+    // 3. Tool judge rejection is faithfully reported under `--iteration` (also
+    //    exercising the `judge_passes` fallback when `publication` is absent).
+    let fx_rej = MigrateFixture::one_edit();
+    install_tool_judge_verify_artifacts(&fx_rej, TOOL_JUDGE_PRE_ROUND + 2, true, true);
+    let (ok_rej, out_rej) = run_fx(&fx_rej, &["--iteration"]);
+    assert!(ok_rej, "{out_rej}");
+    assert!(out_rej.contains("verify_rejected=1"), "tool judge rejection must show:\n{out_rej}");
+    assert!(out_rej.contains("verify_source=tool_judge audit=skipped met=false"), "{out_rej}");
+    assert!(!history_path(&fx_rej.repo, "mini").exists());
+
+    // 4. `corpus target run` with `--iteration` (slice target via `--no-tests`
+    //    AND defense-in-depth mutant test on `targets::line`): even if `judge`
+    //    claims `met=true`, `audit=skipped` forces `met=false` and writes no
+    //    bench/history line!
+    fs::write(
+        fx.repo.join(targets::REGISTRY),
+        "[mini-iter]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+         tier = \"manual\"\nstate = \"bring-up\"\n\
+         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
+    )
+    .unwrap();
+    fs::write(fx.stage.join("slip-args"), "").unwrap();
+    let t_opts = RunOptions { no_tests: true, iteration: true, ..target_options(&fx, "mini-iter") };
+    let mut buf = Vec::new();
+    let env = fx.env();
+    let t_res = targets::run(&fx.repo, &t_opts, &env, &mut buf);
+    let t_out = String::from_utf8(buf).unwrap();
+    assert!(matches!(t_res, Ok(true)), "{t_res:?}\n{t_out}");
+    let t_args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(!t_args.contains("\nparse "), "{t_args}");
+    assert!(!t_args.contains("\nverify "), "{t_args}");
+    let t_line = t_out.lines().rev().find(|l| l.starts_with("target=mini-iter")).unwrap();
+    assert!(t_line.contains("verify_source=tool_judge"), "{t_line}");
+    assert!(t_line.contains("audit=skipped"), "{t_line}");
+    assert!(t_line.contains("met=false"), "{t_line}");
+    assert!(!t_line.contains("met=true"), "{t_line}");
+    assert!(!targets::history_file(&targets::history_dir(&fx.repo, None), "mini-iter").exists());
+    assert!(!targets::result_path(&fx.repo, "mini-iter").exists());
+    let t_iter_res = xtask::corpus::iteration::iteration_result_path(&targets::result_path(
+        &fx.repo,
+        "mini-iter",
+    ));
+    assert!(t_iter_res.is_file());
+
+    // Mutant guard: a point with `audit="skipped"` and `judge.met=true` MUST
+    // still print `audit=skipped` and `met=false` (never `met=true`).
+    let mutant_point = json::parse(
+        br#"{"target":"m","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+             "rounds":1,"audit":"skipped","verify_source":"tool_judge",
+             "totals":{"total":1,"verified":1,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                       "verify_rejected":0,"refused":0,"frozen":0,"broken":0,"wrong":0},
+             "judge":{"build":"ok","link":"ok","met":true,"tests_passed":10,"tests_total":10}}"#,
+    )
+    .unwrap();
+    let mline = targets::line(&mutant_point, None);
+    assert!(mline.contains("audit=skipped"), "{mline}");
+    assert!(mline.contains("verify_source=tool_judge"), "{mline}");
+    assert!(mline.contains("met=false"), "{mline}");
+    assert!(!mline.contains("met=true"), "{mline}");
+}
+
+#[test]
+fn wp480_iteration_refuses_when_driver_produces_no_tool_judge_results() {
+    // Default MigrateFixture has no `publication` or `judge_passes` in summary.json.
+    let fx = MigrateFixture::one_edit();
+    let env = fx.env();
+    let mut buf = Vec::new();
+    let res = migrate::run(
+        &fx.repo,
+        &strs(&[
+            "mini",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--owned",
+            "src",
+            "--readonly",
+            "src/dep",
+            "--slip",
+            &fx.slip.display().to_string(),
+            "--iteration",
+        ]),
+        &env,
+        &mut buf,
+    );
+    let err = format!("{res:?}");
+    assert!(
+        err.contains("--iteration") && err.contains("no tool judge verify results"),
+        "expected clear refusal, got {err}"
+    );
+    // Must write neither a result file nor a history file on refusal.
+    let norm_res = result_path(&fx.repo, "mini", "legacy", "acme");
+    assert!(!norm_res.exists());
+    assert!(!xtask::corpus::iteration::iteration_result_path(&norm_res).exists());
+    assert!(!history_path(&fx.repo, "mini").exists());
+}
+
+#[test]
+fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidates() {
+    use xtask::corpus::iteration::{SurveyReuse, SurveySnapshot};
+
+    // Part A: Direct truth tests on `SurveySnapshot::measure` (cold, warm,
+    // full remap with identical bytes, partial store, foreign plan).
+    let fx = Fixture::new("wp480-reuse-snapshot");
+    let store_dir = fx.root.join("store");
+    let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+    let plan_a = content_digest(b"plan-a");
+    let plan_b = content_digest(b"plan-b");
+    let o1 = content_digest(b"obs-1");
+    let o2 = content_digest(b"obs-2");
+    let selected: std::collections::BTreeSet<Digest> = [o1, o2].into_iter().collect();
+
+    let s1_bytes = wp480_empty_shard(o1, Phase::Map, 0).to_bytes();
+    let s2_bytes = wp480_empty_shard(o2, Phase::Map, 0).to_bytes();
+    let s1_id = slip_model::formats::content_id(&s1_bytes).unwrap();
+    let s2_id = slip_model::formats::content_id(&s2_bytes).unwrap();
+    let run_record = |plan, ts, obs_ids: &[(Digest, Digest)]| {
+        RunRecord {
+            run: Run {
+                tool_slip: "0.0.0".to_owned(),
+                tool_kiln: "1.4.0".to_owned(),
+                plan,
+                phase: Phase::Map,
+                round: 0,
+                started_unix_ns: ts,
+                wall_ns: 1,
+                cores: 1,
+                workers_max: 1,
+                memory_budget: 0,
+                peak_rss_sum: 0,
+            },
+            jobs: obs_ids
+                .iter()
+                .map(|&(observer, shard)| Job {
+                    observer,
+                    attempt: 1,
+                    end: End::Completed,
+                    shard: Some(shard),
+                    queued_ns: 0,
+                    wall_ns: 1,
+                    cpu_ns: 1,
+                    peak_rss: 0,
+                    estimate: 0,
+                })
+                .collect(),
+        }
+        .to_bytes()
+    };
+
+    // 1. Cold store -> 0 reused, 2 recomputed.
+    let snap1 = SurveySnapshot::capture(&store_dir);
+    store.publish_shard(&plan_a, Phase::Map, 0, &o1, &s1_bytes).unwrap();
+    store.publish_shard(&plan_a, Phase::Map, 0, &o2, &s2_bytes).unwrap();
+    store
+        .publish_run(
+            &plan_a,
+            Phase::Map,
+            0,
+            10,
+            &run_record(plan_a, 10, &[(o1, s1_id), (o2, s2_id)]),
+        )
+        .unwrap();
+    assert_eq!(
+        snap1.measure(&store_dir, plan_a, &selected).unwrap(),
+        SurveyReuse { reused: 0, recomputed: 2 }
+    );
+
+    // 2. Warm identical run (no new map.0.*.run) -> 2 reused, 0 recomputed.
+    let snap2 = SurveySnapshot::capture(&store_dir);
+    assert_eq!(
+        snap2.measure(&store_dir, plan_a, &selected).unwrap(),
+        SurveyReuse { reused: 2, recomputed: 0 }
+    );
+
+    // 3. Recomputed with identical shard bytes (e.g. partial store or rule/tool
+    //    change wrote a new map.0.*.run) -> MUST report 0 reused, 2 recomputed!
+    let snap3 = SurveySnapshot::capture(&store_dir);
+    store
+        .publish_run(
+            &plan_a,
+            Phase::Map,
+            0,
+            20,
+            &run_record(plan_a, 20, &[(o1, s1_id), (o2, s2_id)]),
+        )
+        .unwrap();
+    assert_eq!(
+        snap3.measure(&store_dir, plan_a, &selected).unwrap(),
+        SurveyReuse { reused: 0, recomputed: 2 }
+    );
+
+    // 4. Stale store from another plan (`plan_b` has no shards yet) -> 0 reused, 2 recomputed.
+    let snap4 = SurveySnapshot::capture(&store_dir);
+    store.publish_shard(&plan_b, Phase::Map, 0, &o1, &s1_bytes).unwrap();
+    store.publish_shard(&plan_b, Phase::Map, 0, &o2, &s2_bytes).unwrap();
+    assert_eq!(
+        snap4.measure(&store_dir, plan_b, &selected).unwrap(),
+        SurveyReuse { reused: 0, recomputed: 2 }
+    );
+    drop(store);
+
+    // Part B: End-to-end harness test with `--reuse-store` (WITHOUT --iteration,
+    // proving Step 2b STILL uses its own clean `verify-store` while migrate run
+    // uses the reused store, and Run 1 vs Run 2 produce identical outcomes!).
+    let mfx = MigrateFixture::one_edit();
+    fs::write(mfx.stage.join("record-slip-args"), "").unwrap();
+    let reuse_dir = mfx.stage.join("shared-migrate-store");
+    let reuse_arg = reuse_dir.display().to_string();
+
+    // Seed round-0 shards on the first run by wrapping `mfx.slip` with a tiny
+    // script that writes round-0 shards + run record only on a cache miss (keyed
+    // on binary digest, rule, ownership, db, and source file contents).
+    let summary_val = read_json(&mfx.stage.join("summary.json"));
+    let plan_hex = get_field(&summary_val, "plan").unwrap().as_str().unwrap().to_owned();
+    let plan_id = Digest::from_hex(&plan_hex).unwrap();
+    let staged_store = Store::open(&mfx.stage.join("store"), Access::Shared).unwrap();
+    let plan = Plan::from_bytes(&staged_store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    let obs_count = plan.observers.len() as u64;
+    drop(staged_store);
+
+    // Pre-generate real round-0 shards + run record in stage/r0 so the wrapper
+    // publishes them on miss and skips on hit.
+    let r0_dir = mfx.stage.join("r0-store");
+    let r0_store = Store::open(&r0_dir, Access::Exclusive).unwrap();
+    let mut r0_jobs = Vec::new();
+    for obs in &plan.observers {
+        let b = wp480_empty_shard(obs.id, Phase::Map, 0).to_bytes();
+        let id = slip_model::formats::content_id(&b).unwrap();
+        r0_store.publish_shard(&plan_id, Phase::Map, 0, &obs.id, &b).unwrap();
+        r0_jobs.push((obs.id, id));
+    }
+    r0_store.publish_run(&plan_id, Phase::Map, 0, 1, &run_record(plan_id, 1, &r0_jobs)).unwrap();
+    drop(r0_store);
+
+    let make_wrapper = |name: &str, salt: &str| {
+        let p = mfx.stage.join(name);
+        let script = format!(
+            "#!/bin/sh\n\
+             set -eu\n\
+             # salt: {salt}\n\
+             if [ \"$1\" = \"migrate\" ] && [ \"$2\" = \"run\" ]; then\n\
+               store=\"\"; key=\"salt={salt}\"\n\
+               prev=\"\"\n\
+               for a in \"$@\"; do\n\
+                 case \"$prev\" in\n\
+                   --store) store=\"$a\" ;;\n\
+                   --from|--to|--owned|--readonly) key=\"$key|$prev=$a\" ;;\n\
+                   --db) key=\"$key|db=$(sha256sum \"$a\" | cut -d' ' -f1)\" ;;\n\
+                 esac\n\
+                 prev=\"$a\"\n\
+               done\n\
+               key=\"$key|src=$(sha256sum \"{src}\" | cut -d' ' -f1)\"\n\
+               \"{inner}\" \"$@\"\n\
+               mkdir -p \"$store/shards/{plan}/map.0\" \"$store/runs/{plan}\"\n\
+               if [ -f \"$store/.r0-key\" ] && [ \"$(cat \"$store/.r0-key\")\" = \"$key\" ] && [ -f \"$store/shards/{plan}/map.0/{first_obs}.shard\" ]; then\n\
+                 :\n\
+               else\n\
+                 cp \"{r0}/shards/{plan}/map.0/\"*.shard \"$store/shards/{plan}/map.0/\"\n\
+                 ts=$(date +%s%N)\n\
+                 cp \"{r0}/runs/{plan}/map.0.1.run\" \"$store/runs/{plan}/map.0.$ts.run\"\n\
+                 printf '%s' \"$key\" > \"$store/.r0-key\"\n\
+               fi\n\
+               exit 0\n\
+             fi\n\
+             exec \"{inner}\" \"$@\"\n",
+            inner = mfx.slip.display(),
+            src = mfx.src_files[0].display(),
+            plan = plan_hex,
+            first_obs = plan.observers[0].id,
+            r0 = r0_dir.display(),
+        );
+        fs::write(&p, script).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let slip_v1 = make_wrapper("slip-reuse-v1", "v1");
+    let slip_v2 = make_wrapper("slip-reuse-v2", "v2");
+
+    let run_with = |slip: &Path, from: &str, to: &str| {
+        let mut buf = Vec::new();
+        let env = mfx.env();
+        let ok = migrate::run(
+            &mfx.repo,
+            &strs(&[
+                "mini",
+                "--from",
+                from,
+                "--to",
+                to,
+                "--owned",
+                "src",
+                "--readonly",
+                "src/dep",
+                "--slip",
+                &slip.display().to_string(),
+                "--reuse-store",
+                &reuse_arg,
+            ]),
+            &env,
+            &mut buf,
+        )
+        .unwrap();
+        (ok, String::from_utf8(buf).unwrap())
+    };
+
+    // Run 1: cold reuse store -> 0 reused, obs_count recomputed.
+    let (ok1, out1) = run_with(&slip_v1, "legacy", "acme");
+    assert!(ok1, "{out1}");
+    assert!(
+        out1.contains(&format!("step survey reuse: reused=0 recomputed={obs_count}")),
+        "{out1}"
+    );
+    // Verify Step 2b did NOT share `--reuse-store`!
+    let args1 = fs::read_to_string(mfx.stage.join("slip-args")).unwrap();
+    let parse_line = args1.lines().find(|l| l.starts_with("parse ")).unwrap();
+    let verify_line = args1.lines().find(|l| l.starts_with("verify ")).unwrap();
+    assert!(
+        !parse_line.contains(&reuse_arg),
+        "step 2b parse must use a clean store:\n{parse_line}"
+    );
+    assert!(
+        !verify_line.contains(&reuse_arg),
+        "step 2b verify must use a clean store:\n{verify_line}"
+    );
+
+    // Run 2: identical -> obs_count reused, 0 recomputed; outcomes line
+    // identical except reuse counts!
+    let (ok2, out2) = run_with(&slip_v1, "legacy", "acme");
+    assert!(ok2, "{out2}");
+    assert!(
+        out2.contains(&format!("step survey reuse: reused={obs_count} recomputed=0")),
+        "{out2}"
+    );
+    let strip_reuse = |s: &str| {
+        s.lines()
+            .find(|l| l.starts_with("outcomes "))
+            .unwrap()
+            .split(" survey_reused=")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(strip_reuse(&out1), strip_reuse(&out2));
+
+    // Run 3: different executable digest -> recomputes!
+    let (ok3, out3) = run_with(&slip_v2, "legacy", "acme");
+    assert!(ok3, "{out3}");
+    assert!(
+        out3.contains(&format!("step survey reuse: reused=0 recomputed={obs_count}")),
+        "{out3}"
+    );
+
+    // Run 4: changed input file -> recomputes!
+    let orig_src = fs::read_to_string(&mfx.src_files[0]).unwrap();
+    fs::write(&mfx.src_files[0], format!("{orig_src}// changed\n")).unwrap();
+    let (ok4, out4) = run_with(&slip_v2, "legacy", "acme");
+    assert!(ok4, "{out4}");
+    assert!(
+        out4.contains(&format!("step survey reuse: reused=0 recomputed={obs_count}")),
+        "{out4}"
+    );
+
+    // Run 5: changed rule -> recomputes!
+    let (ok5, out5) = run_with(&slip_v2, "legacy", "beta");
+    assert!(ok5, "{out5}");
+    assert!(
+        out5.contains(&format!("step survey reuse: reused=0 recomputed={obs_count}")),
+        "{out5}"
+    );
+
+    // Run 6: partial/interrupted store (remove one round-0 shard) -> recomputes!
+    let victim = reuse_dir
+        .join("shards")
+        .join(&plan_hex)
+        .join("map.0")
+        .join(format!("{}.shard", plan.observers[0].id));
+    fs::remove_file(&victim).unwrap();
+    let (ok6, out6) = run_with(&slip_v2, "legacy", "beta");
+    assert!(ok6, "{out6}");
+    assert!(
+        out6.contains(&format!("step survey reuse: reused=0 recomputed={obs_count}")),
+        "{out6}"
+    );
+}
+
+#[test]
+fn wp480_iteration_forces_met_false_on_passing_target_judge_and_slice() {
+    use xtask::corpus::iteration::{TOOL_JUDGE_PRE_ROUND, iteration_result_path};
+
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    install_tool_judge_verify_artifacts(&fx, TOOL_JUDGE_PRE_ROUND + 1, false, false);
+    let benign_patch =
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b passed\n+b passed\n";
+    let env = tests_fixture(&fx, benign_patch, "");
+
+    // Both a test-less slice target (`run_slice`) and a tested target (`run`)
+    // reach `met=true` normally, and MUST report `met=false`, `audit=skipped`,
+    // `verify_source=tool_judge`, and write no run-of-record result or history
+    // under `--iteration`.
+    for (target, has_tests_json) in [("mini-all.child", false), ("mini-all", true)] {
+        let base_opts = target_options(&fx, target);
+        let (r_norm, out_norm) = tests_run(&fx, &env, &base_opts);
+        assert!(matches!(r_norm, Ok(true)), "{target} normal: {r_norm:?}\n{out_norm}");
+        let res_path = targets::result_path(&fx.repo, target);
+        let tests_res_path = xtask::corpus::target_tests::result_path(&fx.repo, target);
+        let hist_path = fx.repo.join(format!("curves/{target}.jsonl"));
+        let res_before = fs::read(&res_path).unwrap();
+        let tests_before =
+            (has_tests_json && tests_res_path.exists()).then(|| fs::read(&tests_res_path).unwrap());
+        let hist_before = fs::read(&hist_path).unwrap();
+        assert_eq!(get_field(&read_json(&res_path), "met"), Some(&Value::Bool(true)));
+
+        let iter_opts = RunOptions { iteration: true, ..base_opts };
+        let (r_iter, out_iter) = tests_run(&fx, &env, &iter_opts);
+        assert!(matches!(r_iter, Ok(true)), "{target} iter: {r_iter:?}\n{out_iter}");
+        let line =
+            out_iter.lines().rev().find(|l| l.starts_with(&format!("target={target} "))).unwrap();
+        assert!(line.contains("verify_source=tool_judge"), "{line}");
+        assert!(line.contains("audit=skipped"), "{line}");
+        assert!(line.contains("met=false"), "{line}");
+        assert!(!line.contains("met=true"), "{line}");
+
+        // Run-of-record files & history are byte-for-byte untouched.
+        assert_eq!(fs::read(&res_path).unwrap(), res_before);
+        if let Some(tb) = &tests_before {
+            assert_eq!(fs::read(&tests_res_path).unwrap(), *tb);
+        }
+        assert_eq!(fs::read(&hist_path).unwrap(), hist_before);
+
+        // Iteration files exist and record `audit=skipped`, `verify_source=tool_judge`, `met=false`.
+        let iter_doc = read_json(&iteration_result_path(&res_path));
+        assert_eq!(get_field(&iter_doc, "audit").and_then(Value::as_str), Some("skipped"));
+        assert_eq!(
+            get_field(&iter_doc, "verify_source").and_then(Value::as_str),
+            Some("tool_judge")
+        );
+        assert_eq!(get_field(&iter_doc, "met"), Some(&Value::Bool(false)));
+        if tests_before.is_some() {
+            let iter_tests = read_json(&iteration_result_path(&tests_res_path));
+            assert_eq!(get_field(&iter_tests, "audit").and_then(Value::as_str), Some("skipped"));
+            assert_eq!(get_field(&iter_tests, "met"), Some(&Value::Bool(false)));
+        }
+    }
+}

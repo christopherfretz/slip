@@ -42,8 +42,9 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+       cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--iteration]
+               [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
@@ -866,6 +867,8 @@ pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
     pub no_tests: bool,
+    pub iteration: bool,
+    pub reuse_store: Option<PathBuf>,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -900,6 +903,14 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         match arg.as_str() {
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
+            "--iteration" if !o.iteration => o.iteration = true,
+            "--reuse-store" if o.reuse_store.is_none() => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("--reuse-store must not be empty".to_owned());
+                }
+                o.reuse_store = Some(PathBuf::from(v));
+            }
             "--keep" if !o.keep => o.keep = true,
             "-j" if o.jobs.is_none() => {
                 let n = positive(arg, &value()?)?;
@@ -916,8 +927,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            "--plan-only" | "--no-tests" | "--iteration" | "--reuse-store" | "--keep" | "-j"
+            | "--slip" | "--verify-timeout" | "--history-dir" | "--test-timeout"
+            | "--fresh-baseline" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1076,6 +1088,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
         plan_only: o.plan_only,
+        iteration: o.iteration,
+        reuse_store: o.reuse_store.clone(),
     }
 }
 
@@ -1329,12 +1343,39 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
         put("plan_only", Some("true".to_owned()));
     }
+    append_iteration_and_reuse_fields(point, &mut fields);
     let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
     if let Some(Value::Bool(closed)) = point.get("closed_world") {
         line.push(' ');
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
     line
+}
+
+fn append_iteration_and_reuse_fields(point: &Value, fields: &mut Vec<(&'static str, String)>) {
+    if let Some(reused) = point.get("survey_reused").and_then(Value::as_u64) {
+        fields.push(("survey_reused", reused.to_string()));
+    }
+    if let Some(recomputed) = point.get("survey_recomputed").and_then(Value::as_u64) {
+        fields.push(("survey_recomputed", recomputed.to_string()));
+    }
+    if point
+        .get("audit")
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == super::iteration::AUDIT_SKIPPED)
+    {
+        let source = point
+            .get("verify_source")
+            .and_then(Value::as_str)
+            .unwrap_or(super::iteration::VERIFY_SOURCE_TOOL_JUDGE);
+        fields.push(("verify_source", source.to_owned()));
+        fields.push(("audit", super::iteration::AUDIT_SKIPPED.to_owned()));
+        if let Some((_, value)) = fields.iter_mut().find(|(k, _)| *k == "met") {
+            "false".clone_into(value);
+        } else {
+            fields.push(("met", "false".to_owned()));
+        }
+    }
 }
 
 fn judge_fields(
