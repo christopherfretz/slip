@@ -1186,6 +1186,26 @@ struct ByOutcomeAt {
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
+/// The recorded scope of the run's changed keys (§4.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChangeScope {
+    Site,
+    WholeEntity,
+}
+
+impl ChangeScope {
+    fn of(declared: &Declared) -> Self {
+        if declared.site_scoped() { Self::Site } else { Self::WholeEntity }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Site => "site",
+            Self::WholeEntity => "whole_entity",
+        }
+    }
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -1216,7 +1236,7 @@ pub struct Report {
     /// The observer and main file of every plan position that became the
     /// `first` of an obligation's failure.
     firsts: BTreeMap<usize, (Digest, Vec<u8>)>,
-    site_scoped: bool,
+    change_scope: ChangeScope,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -1422,7 +1442,7 @@ impl Report {
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
-            site_scoped: declared.site_scoped(),
+            change_scope: ChangeScope::of(declared),
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
@@ -2037,7 +2057,7 @@ impl Report {
         if s.verdict.as_ref().is_some_and(|v| v.rules != h.rules) {
             return Err("the shard's verdict was made under other rules than the run's".to_owned());
         }
-        if !self.site_scoped
+        if self.change_scope == ChangeScope::WholeEntity
             && s.by_outcome.is_some()
             && counter(s, "verify.findings.changed").unwrap_or(0) != 0
         {
@@ -3557,6 +3577,24 @@ impl Report {
         ])
     }
 
+    fn exemptions_json(&self) -> Vec<Value> {
+        self.exemptions()
+            .into_iter()
+            .map(|e| {
+                let mut m = vec![("list", Value::Str(e.list.to_owned())), ("key", digest(&e.key))];
+                if let Some(f) = e.file {
+                    m.push(("file", bytes(f)));
+                }
+                if e.list == "changed" {
+                    let scope = self.change_scope.name();
+                    m.push(("scope", Value::Str(scope.to_owned())));
+                }
+                m.push(("observers", uv(e.observers)));
+                obj(m)
+            })
+            .collect()
+    }
+
     /// The JSON document of §7.1.
     pub fn to_json(&self) -> Value {
         let h = &self.header;
@@ -3567,22 +3605,6 @@ impl Report {
             .collect();
         let outcome = self.outcome_observers();
         let not_verified = self.not_verified_json();
-        let exemptions = self
-            .exemptions()
-            .into_iter()
-            .map(|e| {
-                let mut m = vec![("list", Value::Str(e.list.to_owned())), ("key", digest(&e.key))];
-                if let Some(f) = e.file {
-                    m.push(("file", bytes(f)));
-                }
-                if e.list == "changed" {
-                    let scope = if self.site_scoped { "site" } else { "whole_entity" };
-                    m.push(("scope", Value::Str(scope.to_owned())));
-                }
-                m.push(("observers", uv(e.observers)));
-                obj(m)
-            })
-            .collect();
         let mut members = vec![
             ("report", Value::Str(REPORT.to_owned())),
             ("plan", digest(&h.plan)),
@@ -3604,7 +3626,7 @@ impl Report {
             ("observers", self.observers_json(outcome.len() as u64)),
             ("findings", self.findings_json()),
             ("not_verified", Value::Array(not_verified)),
-            ("exemptions", Value::Array(exemptions)),
+            ("exemptions", Value::Array(self.exemptions_json())),
         ]);
         if !self.cause_rows.is_empty() {
             members.push(("causes", self.causes_json()));
@@ -4644,7 +4666,7 @@ impl Report {
     fn exemptions_text(&self, out: &mut String) {
         for e in self.exemptions() {
             if e.list == "changed" {
-                let scope = if self.site_scoped { "site" } else { "whole_entity" };
+                let scope = self.change_scope.name();
                 let _ = writeln!(out, "declared {scope} {}", short(&e.key));
             }
             match e.file {

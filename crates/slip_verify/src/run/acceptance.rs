@@ -363,6 +363,24 @@ impl Acceptance {
 }
 
 impl Report {
+    /// Reasons attributed to a plan position outside its own verdict.
+    fn extra_reasons(&self) -> BTreeMap<u64, Vec<Reason>> {
+        let mut extra: BTreeMap<u64, Vec<Reason>> = BTreeMap::new();
+        for &(rule, pos) in self.stale.keys() {
+            extra.entry(pos).or_default().push(Reason::Stale { rule });
+        }
+        for (i, o) in (0u64..).zip(self.spellings()) {
+            if let Outcome::DenotesOther { first, .. } = o {
+                extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
+            }
+        }
+        // §9.3 (WP-290): a reason only under a namespace rule; else a limit.
+        for &pos in self.ownership_pending.keys().filter(|_| self.pending_blocks) {
+            extra.entry(pos).or_default().push(Reason::OwnershipPending);
+        }
+        extra
+    }
+
     /// The acceptance of the run (`spec/verify.md` §7.4, WP-284), from
     /// the fields the report holds:
     ///
@@ -385,19 +403,7 @@ impl Report {
     pub fn acceptance(&self) -> Acceptance {
         let outcome = self.outcome_observers();
         let residue = self.pattern_residue();
-        let mut extra: BTreeMap<u64, Vec<Reason>> = BTreeMap::new();
-        for &(rule, pos) in self.stale.keys() {
-            extra.entry(pos).or_default().push(Reason::Stale { rule });
-        }
-        for (i, o) in (0u64..).zip(self.spellings()) {
-            if let Outcome::DenotesOther { first, .. } = o {
-                extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
-            }
-        }
-        // §9.3 (WP-290): a reason only under a namespace rule; else a limit.
-        for &pos in self.ownership_pending.keys().filter(|_| self.pending_blocks) {
-            extra.entry(pos).or_default().push(Reason::OwnershipPending);
-        }
+        let mut extra = self.extra_reasons();
         let limits = self.limits();
         let positions = self.accepted.keys().chain(self.not_verified.keys());
         let mut positions: Vec<u64> = positions.copied().collect();
