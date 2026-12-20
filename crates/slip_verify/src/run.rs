@@ -1195,6 +1195,10 @@ enum ChangedScope {
 }
 
 impl ChangedScope {
+    fn of(declared: &Declared) -> Self {
+        if declared.site_scoped() { Self::Site } else { Self::WholeEntity }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::WholeEntity => "whole_entity",
@@ -1442,11 +1446,7 @@ impl Report {
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
-            scope: if declared.site_scoped() {
-                ChangedScope::Site
-            } else {
-                ChangedScope::WholeEntity
-            },
+            scope: ChangedScope::of(declared),
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
