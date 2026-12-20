@@ -523,7 +523,9 @@ pub(super) struct Rung0Refutation {
 
 /// WP-277 E1: the most bytes of a reader's verify message a refutation's
 /// evidence keeps.
-const EVIDENCE_MESSAGE: usize = 240;: its post-image did not
+const EVIDENCE_MESSAGE: usize = 240;
+
+/// WP-277: why a rejected reader is unattributed: its post-image did not
 /// parse and its error 0 has no place in the image.
 pub(super) const UNPLACED: &str = "first_error_unplaced";
 
@@ -1051,7 +1053,7 @@ fn forced_classes(set: &EditSet) -> BTreeMap<(u64, u64, u64), String> {
     // E1: a declined name's site is named by its decline's class.
     for (place, class) in &mut out {
         if let Some(decline) = declines.get(place) {
-            decline.clone_into(class);
+            (*decline).clone_into(class);
         }
     }
     out

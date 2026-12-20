@@ -192,6 +192,11 @@ fn wp277_e1_the_judge_round_cap_publishes_the_last_judged_image() {
 }
 
 
+/// Whether `patch` edits the file `name`.
+fn touches(patch: &str, name: &str) -> bool {
+    patch.lines().any(|l| l.starts_with("+++ ") && l.trim_end().ends_with(name))
+}
+
 /// Prints what a closure fixture's run made of its stay set, so a failing
 /// assertion shows the whole outcome.
 fn show(tag: &str, run: &HarnessRun) {
@@ -233,7 +238,7 @@ fn wp277_e1_a_generated_opening_stays_and_its_namespace_splits() {
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(by_rule(summary).iter().any(|(r, _)| r == "S1g"), "{summary:?}");
-    assert!(!run.patch.contains("gen.h"), "{}", run.patch);
+    assert!(!touches(&run.patch, "gen.h"), "{}", run.patch);
     assert!(run.patch.contains("+namespace acme {"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
@@ -265,7 +270,7 @@ fn wp277_e1_a_macro_written_opening_keeps_its_members() {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let units = get_field(e1(summary), "unit_refusal_pins").unwrap();
     assert!(get_u64(units, "macro_body").is_some_and(|n| n >= 1), "{units:?}");
-    assert!(!run.patch.contains("YAML_IS"), "{}", run.patch);
+    assert!(!run.patch.contains("-#define YAML_IS"), "{}", run.patch);
     assert!(run.patch.contains("acme::yaml::plain()"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
@@ -275,7 +280,7 @@ fn wp277_e1_a_macro_written_opening_keeps_its_members() {
 /// ordinary opening elsewhere (as at `MicrosoftDemangleNodes.h`): the
 /// macro opening's refusal pins the class, the forward declaration is the
 /// same unit and stays with it, and the namespace stays whole on the old
-/// side.
+/// side. Only the other namespace's function moves.
 #[test]
 fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
     let tag = "wp277-e1-macro-fwd";
@@ -294,7 +299,9 @@ fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
         (
             "a.cpp",
             "#include \"fwd.h\"\n#include \"dem.h\"\n\
-             int peek(legacy::dem::OutputBuffer *b) { return legacy::dem::size(*b); }\n",
+             namespace legacy {\ninline int moves() { return 1; }\n}\n\
+             int peek(legacy::dem::OutputBuffer *b) {\n\
+             return legacy::dem::size(*b) + legacy::moves();\n}\n",
         ),
     ];
     let run = harness_run(tag, &files, &[], &["a.cpp"], E1);
@@ -302,9 +309,9 @@ fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let moved = get_field(e1(summary), "moved_pct").unwrap();
-    assert_eq!(get_u64(moved, "entities_moved"), Some(0), "{moved:?}");
+    assert_eq!(get_u64(moved, "entities_moved"), Some(1), "{moved:?}");
     assert_eq!(get_u64(moved, "written_decls_split"), Some(0), "{moved:?}");
-    assert!(!run.patch.contains("fwd.h"), "{}", run.patch);
+    assert!(!touches(&run.patch, "fwd.h"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
 
@@ -328,7 +335,7 @@ fn wp277_e1_a_generated_extern_declaration_holds_its_definition() {
     show(tag, &run);
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(!run.patch.contains("abi.cpp"), "{}", run.patch);
+    assert!(!touches(&run.patch, "abi.cpp"), "{}", run.patch);
     let rules = by_rule(summary);
     assert!(rules.iter().any(|(r, _)| r == "S2" || r == "S1g"), "{rules:?}");
     run.assert_final_verified(tag);

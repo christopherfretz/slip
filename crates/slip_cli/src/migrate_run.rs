@@ -3529,7 +3529,7 @@ fn check_owned_closure(
 /// TAB sites=… TAB classes=a,b`), by key.
 fn pins_explain_text(
     edit_set: &EditSet,
-    p: &slip_refactor::relocate::harness::PinsByClass,
+    p: &PinsByClass,
 ) -> String {
     use slip_model::edits::{PinSite, Place};
     use slip_model::editset::InsertSite;
@@ -3688,7 +3688,7 @@ enum PinSource {
 /// site and `sites=0`; a pin of none is `unattributed` with `source=none`.
 fn adopted_lines(
     edit_set: &EditSet,
-    p: &slip_refactor::relocate::harness::PinsByClass,
+    p: &PinsByClass,
     adopted: &[(Digest, PinSource)],
 ) -> String {
     use std::fmt::Write as _;
