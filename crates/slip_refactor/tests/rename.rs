@@ -1502,7 +1502,9 @@ fn end_to_end_kind(
         .collect();
     let not_instantiated = slip_verify::tokens::cover(&observed)
         .iter()
-        .flat_map(|c| c.not_instantiated.iter().map(move |&i| format!("{} in {}", c.token, mains[i])))
+        .flat_map(|c| {
+            c.not_instantiated.iter().map(move |&i| format!("{} in {}", c.token, mains[i]))
+        })
         .collect();
     EndToEnd { _trees: trees, differences, not_instantiated, ..out }
 }
@@ -1536,6 +1538,22 @@ fn declared_tokens(
         .collect()
 }
 
+thread_local! {
+    /// The tree's paths the post-image's walk reads as read-only
+    /// ([`with_post_read_only`]); empty: every file is owned.
+    static POST_READ_ONLY: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `f` with the post-image walks of [`digest_units`] (those under rules)
+/// reading the files `paths` of the tree as read-only (a dependency's
+/// headers, `spec/verify.md` §2.1): their entities are not mapped.
+fn with_post_read_only<R>(paths: &[&str], f: impl FnOnce() -> R) -> R {
+    POST_READ_ONLY.with(|r| *r.borrow_mut() = paths.iter().map(|p| (*p).to_owned()).collect());
+    let out = f();
+    POST_READ_ONLY.with(|r| r.borrow_mut().clear());
+    out
+}
+
 /// The units of an observer: key to digest, whether it is indeterminate,
 /// and its name.
 type Units = std::collections::BTreeMap<Digest, (Digest, bool, String)>;
@@ -1558,6 +1576,8 @@ fn digest_units(
     (Units, Vec<slip_model::agreement::Use>, Vec<slip_model::TokenHomes>),
 ) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let read_only_paths: Vec<String> =
+        if rules.is_empty() { Vec::new() } else { POST_READ_ONLY.with(|r| r.borrow().clone()) };
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
@@ -1568,11 +1588,24 @@ fn digest_units(
             let prefix = format!("{root}/");
             let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
             slip_digest::map::with_input(u, &subject, |input| {
+                let read_only_ids: Vec<slip_kiln::kiln::source::FileId> = input
+                    .sm
+                    .file_ids()
+                    .filter(|f| {
+                        let p = (input.subject_path)(*f);
+                        read_only_paths.iter().any(|r| p == r.as_bytes())
+                    })
+                    .collect();
+                let is_read_only = |f: slip_kiln::kiln::source::FileId| read_only_ids.contains(&f);
                 let out = slip_digest::digest(
                     input,
                     &slip_digest::Options {
                         rules,
-                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        read_only: if read_only_ids.is_empty() {
+                            slip_digest::ReadOnly::NO_FILE
+                        } else {
+                            slip_digest::ReadOnly::new(&is_read_only)
+                        },
                         existing: &[],
                         existing_local: &[],
                         existing_openings: &[],
@@ -2044,7 +2077,10 @@ const WP139_FORMS: [Form; 6] = [
 /// dependent name edited (`dependent: offer`) is a declared token, and its
 /// holder is compared with the name mapped (`spec/digest.md` §8.2, WP-294).
 fn verified(r: &EndToEnd) -> bool {
-    r.refusals.is_empty() && r.exempt == 0 && r.differences.is_empty() && r.not_instantiated.is_empty()
+    r.refusals.is_empty()
+        && r.exempt == 0
+        && r.differences.is_empty()
+        && r.not_instantiated.is_empty()
 }
 
 /// Accepted, no difference, and a declared token no observer instantiates
@@ -3973,6 +4009,132 @@ fn wp294_mapped_name_also_unedited() {
 /// constructors calling `PowerOf2Ceil` unqualified with a dependent
 /// argument, one observer per constructor, one observer that calls it
 /// directly): verified, nothing exempt.
+/// WP-294 first review's shapes (WP-139's second review, §1.2), each a
+/// dependent name no observer of the run instantiates: `(name, t.h, the
+/// observers' files)`. Renaming `n::f` to `k`.
+fn wp294_not_instantiated_shapes(big: bool) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
+    const HEAD: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n";
+    // The wrongness demonstration: a class whose own `k` the renamed name
+    // would find (pre 1, post 9) were the token taken as verified.
+    const BIG: &str =
+        "namespace q { struct Big : n::A { char pad[200]; }; int k(Big) { return 9; } }\n";
+    let arg = if big { "q::Big()" } else { "n::A()" };
+    let more = if big { BIG } else { "" };
+    vec![
+        (
+            "if-constexpr",
+            vec![
+                (
+                    "t.h",
+                    format!(
+                        "{HEAD}template <class T> int call(T t) {{\n  if constexpr (sizeof(T) > 100) \
+                         return f(t);\n  else return 0;\n}}\n}}\n"
+                    ),
+                ),
+                (
+                    "a.cpp",
+                    format!("#include \"t.h\"\n{more}int w() {{ return n::call({arg}); }}\n"),
+                ),
+            ],
+        ),
+        (
+            "default-argument",
+            vec![
+                (
+                    "t.h",
+                    format!(
+                        "{HEAD}template <class T> int call(T t, int d = f(T())) {{ return d; }}\n}}\n"
+                    ),
+                ),
+                (
+                    "a.cpp",
+                    format!(
+                        "#include \"t.h\"\n{more}int w() {{ return n::call({arg}{}); }}\n",
+                        if big { "" } else { ", 3" }
+                    ),
+                ),
+            ],
+        ),
+        (
+            "ifdef",
+            vec![
+                (
+                    "t.h",
+                    format!(
+                        "{HEAD}template <class T> int call(T t) {{\n#ifdef B_SIDE\n  return f(t);\n\
+                         #else\n  return 0;\n#endif\n}}\n}}\n"
+                    ),
+                ),
+                ("a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n".to_owned()),
+                (
+                    "b.cpp",
+                    format!(
+                        "#define B_SIDE\n#include \"t.h\"\n{more}int v() {{ return {}; }}\n",
+                        if big { "n::call(q::Big())" } else { "0" }
+                    ),
+                ),
+            ],
+        ),
+    ]
+}
+
+/// The shapes above: accepted, the edit written, no unit differs, and the
+/// token residue `not_instantiated` in the observer that reads the name
+/// (WP-154 §6.7 as ruled). With `q::Big` in the run the name is
+/// instantiated and `k` would find `q::k`: the site is refused
+/// (`captured_at_instance`). Mutant: the
+/// cover check counts an entry with no row as vouched (verified).
+#[test]
+fn wp294_names_no_observer_instantiates_are_residue() {
+    for big in [false, true] {
+        for (shape, files) in wp294_not_instantiated_shapes(big) {
+            let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_bytes())).collect();
+            let mains: Vec<&str> =
+                files.iter().map(|(p, _)| *p).filter(|p| p.ends_with(".cpp")).collect();
+            let n = format!("wp294-na-{shape}{}", if big { "-big" } else { "" });
+            let r = end_to_end(&n, &files, &mains, &["n", "f"], "k", &right);
+            if big {
+                assert!(
+                    r.refusals.iter().any(|x| x.starts_with("SiteRefused captured_at_instance")),
+                    "{n}: {r:?}"
+                );
+            } else {
+                let reader = if shape == "ifdef" { "b.cpp" } else { "a.cpp" };
+                assert!(not_instantiated(&r), "{n}: {r:?}");
+                assert_eq!(r.not_instantiated, [format!("0 in {reader}")], "{n}: {r:?}");
+            }
+        }
+    }
+}
+
+// A row that binds an entity whose key a rule gives but which is not
+// mapped (WP-294 F1): `n::f` is declared and defined only in `dep.h`,
+// which the post-image's walk reads as read-only, so no rule applies to
+// it there (`spec/verify.md` §2.1 rule 1) and the token is not compared
+// mapped: the pattern `call` is `changed`. Mutant: `renamed_by_rule`
+// without its `rule_applies` check (the key alone matches the rule, the
+// name is respelled, and the pattern compares equal).
+#[test]
+fn wp294_a_row_binding_a_read_only_entity_leaves_the_pattern_changed() {
+    let dep: &[u8] = b"namespace n {\nstruct A {};\ninline int f(A) { return 1; }\n}\n";
+    let main: &[u8] = b"#include \"dep.h\"\n\
+template <class T> int call(T t) { return f(t); }\nint w() { return call(n::A()); }\n";
+    let files: [(&str, &[u8]); 2] = [("dep.h", dep), ("main.cpp", main)];
+    let r = with_post_read_only(&["dep.h"], || {
+        end_to_end("wp294-read-only-row", &files, &["main.cpp"], &["n", "f"], "k", &right)
+    });
+    assert!(r.refusals.is_empty() && r.exempt == 0, "{r:?}");
+    assert!(r.edits.iter().any(|e| e.starts_with("main.cpp:")), "{r:?}");
+    assert!(
+        r.differences.iter().any(|d| d.starts_with("main.cpp: changed ") && d.contains("call")),
+        "{r:?}"
+    );
+    // The control: every file owned, the token compared mapped.
+    let owned =
+        end_to_end("wp294-read-only-row-owned", &files, &["main.cpp"], &["n", "f"], "k", &right);
+    assert!(verified(&owned), "{owned:?}");
+}
+
 #[test]
 fn wp294_dependent_call_in_class_template_constructors_verifies() {
     let math = "namespace llvm {\ninline unsigned long PowerOf2Ceil(unsigned long A) { return A + 1; }\n}\n";

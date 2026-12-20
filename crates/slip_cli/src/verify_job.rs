@@ -393,7 +393,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
+            let tokens = params.declared.tokens();
+            locate::take(
+                input,
+                rules,
+                files,
+                existing,
+                existing_local,
+                &active_openings,
+                tokens,
+                &keys,
+            )
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -1242,7 +1252,16 @@ fn pre_image(
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                                 let keys = locate::traced(&c.findings, limit, locate_n);
-                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
+                                Some(locate::take(
+                                    input,
+                                    &no_rules,
+                                    None,
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &keys,
+                                ))
                             }
                             _ => None,
                         };

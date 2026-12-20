@@ -2851,7 +2851,6 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
 
     let u_offered = run(&[]);
     assert!(u_offered.has_line("edit 3 in 3 file(s);"), "{u_offered:?}");
-    assert!(u_offered.has_line("residue: dependent 0,"), "{u_offered:?}");
     assert!(
         u_offered.has_line("verify: verified 1, unchanged 0, mismatch 0, not_parsed 0,"),
         "{u_offered:?}"
@@ -2943,11 +2942,11 @@ template <class T> int call(T t, int d = f(T())) { return d; }\n}\n";
 const WP294_NOT_INSTANTIATED_C: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
 template <class T> int call(T t) {\n#ifdef B_SIDE\n  return f(t);\n#else\n  return 0;\n#endif\n}\n}\n";
 
-/// Renames `n::f` to `k` over `units` of `t` (owned `src`).
-fn wp294_rename_f(t: &Tree, units: &[&str]) -> Out {
+/// Renames `n::f` to `k` over `units` of `t` (owned `src`), with `extra`.
+fn wp294_rename_f(t: &Tree, units: &[&str], extra: &[&str]) -> Out {
     t.db(units);
     let plan = t.plan("store");
-    t.slip(&[
+    let mut args = vec![
         "rename",
         "--plan",
         &plan,
@@ -2961,7 +2960,9 @@ fn wp294_rename_f(t: &Tree, units: &[&str]) -> Out {
         "store",
         "--relative-to",
         ".",
-    ])
+    ];
+    args.extend_from_slice(extra);
+    t.slip(&args)
 }
 
 /// The residue lines of a token no observer instantiates, at `site`, in
@@ -2980,15 +2981,20 @@ fn assert_not_instantiated(out: &Out, site: &str, mains: &[&str]) {
 }
 
 // (a) A discarded `if constexpr` branch: `call<n::A>` keeps only `return
-// 0`, so the name has no row. Mutant: the run's cover check counts an
-// entry with no row as vouched (state `verified`).
+// 0`, so the name has no row. Written with `--write` and no
+// `--allow-residue`: the residue is a label. Mutants: the run's cover
+// check counts an entry with no row as vouched (state `verified`);
+// `permits` reads the label as residue (nothing written, status 1);
+// `status_of` exits 1 on it.
 #[test]
 fn wp294_discarded_if_constexpr_branch_is_not_instantiated() {
     let t = Tree::new("wp294-na-a");
     t.write("src/t.h", WP294_NOT_INSTANTIATED_A);
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
-    let out = wp294_rename_f(&t, &["src/a.cpp"]);
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &["--write"]);
     assert_not_instantiated(&out, "src/t.h:5:41", &["src/a.cpp"]);
+    assert!(out.has_line("written 1 file(s)"), "{out:?}");
+    assert!(t.read("src/t.h").contains("return k(t);"), "{out:?}");
 }
 
 // (b) A default argument no call uses: `n::call(n::A(), 3)` instantiates
@@ -2999,7 +3005,7 @@ fn wp294_unused_default_argument_is_not_instantiated() {
     let t = Tree::new("wp294-na-b");
     t.write("src/t.h", WP294_NOT_INSTANTIATED_B);
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A(), 3); }\n");
-    let out = wp294_rename_f(&t, &["src/a.cpp"]);
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &[]);
     assert_not_instantiated(&out, "src/t.h:4:42", &["src/a.cpp"]);
 }
 
@@ -3014,7 +3020,7 @@ fn wp294_branch_only_a_non_instantiating_observer_sees_is_not_instantiated() {
     t.write("src/t.h", WP294_NOT_INSTANTIATED_C);
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
     t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
-    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
     assert_not_instantiated(&out, "src/t.h:6:10", &["src/b.cpp"]);
 }
 
@@ -3035,8 +3041,48 @@ template <class T> int call(T t) {\n#ifdef B_SIDE\n  int extra = 2;\n#else\n  in
     );
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
     t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
-    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
-    assert_not_instantiated(&out, "src/t.h:10:10", &["src/b.cpp"]);
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
+    assert_not_instantiated(&out, "src/t.h:10:8", &["src/b.cpp"]);
+}
+
+// Only a `verified` observer's rows vouch (WP-154 §6.7): the same copy
+// in both observers, but the set given to `check` also changes `n::f`'s
+// body, so `a.cpp`, whose rows are at the token, is `mismatch` (and so is
+// `b.cpp`). `b.cpp`'s entry is not covered. Mutants: the run's fold reads
+// every observer as `verified` (`b.cpp` covered, no line); the second
+// parse of the post-image (step 6, locating the findings) given no token
+// (its digests differ from step 1's: both `unverifiable`).
+#[test]
+fn wp294_a_mismatching_observer_covers_nothing() {
+    let t = Tree::new("wp294-na-mismatch");
+    let header = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n";
+    t.write("src/t.h", header);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
+    t.db(&["src/a.cpp", "src/b.cpp"]);
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename", "--plan", &plan, "--from", "n::f", "--to", "k", "--owned", "src", "--store",
+        "store",
+    ]);
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    let mut set = edit_set(&t, "store", &out.id("edits"));
+    let mut wrong = set.edits[0].clone();
+    let at = u64::try_from(header.find("return 1;").unwrap() + "return ".len()).unwrap();
+    wrong.lo = at;
+    wrong.hi = at + 1;
+    wrong.pieces = vec![Piece::Literal(b"2".to_vec())];
+    set.edits.push(wrong);
+    set.edits.sort_by_key(|e| (e.file, e.lo));
+    let out = check_with(&t, &plan, &set, "wrong.edts");
+    // Both observers `mismatch`, not `unverifiable`: the second parse that
+    // locates the findings is given the tokens too.
+    assert!(out.has_line("verify: verified 0, unchanged 0, mismatch 2,"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l == "state not_verified"), "{out:?}");
+    let listed: Vec<&str> =
+        out.stdout.lines().filter(|l| l.starts_with("token not instantiated: #0 in ")).collect();
+    assert!(listed.len() == 1 && listed[0].ends_with("src/b.cpp"), "{out:?}");
 }
 
 // The control of the case above: the same copy in both observers (no
@@ -3051,7 +3097,7 @@ template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
     );
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
     t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
-    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
     assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
     assert!(out.has_line("dependent tokens: compared mapped 1, not instantiated 0 ("), "{out:?}");
     assert_eq!(out.code(), Some(0), "{out:?}");

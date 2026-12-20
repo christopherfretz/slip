@@ -2772,9 +2772,11 @@ same candidates and of the exact same kinds, and equal `sel`:
 A rename that edits a dependent name declares the token it wrote
 (`Declared.tokens`, `spec/verify.md` §2; `spec/landed/edits/WP-154.md`):
 a post-image file, a byte range, the name before (`was`) and after
-(`now`). Only the verify job's walk of the post-image is given the
-tokens (`Options::tokens`); every other walk is given none and nothing
-below runs.
+(`now`). Only the verify job's walks of the post-image are given the
+tokens (`Options::tokens`): step 1's, and step 6's second parse that
+locates the findings (whose digests must be step 1's, else the observer
+is `unverifiable`); every other walk is given none and nothing below
+runs.
 
 Before any unit is written, the walk decides, for each pattern node of
 a dependent name (Kiln `spec/ast.md` §18.9.4: `PatternNode::Expr` of an

@@ -140,6 +140,7 @@ pub fn take(
     existing: &[Digest],
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
+    tokens: &[slip_model::declared::Token],
     keys: &[Digest],
 ) -> Side {
     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
@@ -153,7 +154,9 @@ pub fn take(
         names: true,
         rule_use: false,
         reach_net: false,
-        tokens: &[],
+        // The step 1 walk's tokens (WP-294): the same post-image digests
+        // the same only with them.
+        tokens,
         owned_lists: false,
     };
     let run = trace(input, &options, keys);
