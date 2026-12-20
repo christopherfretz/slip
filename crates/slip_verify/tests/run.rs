@@ -2632,3 +2632,22 @@ fn wp486_a_declared_indeterminacy_needs_its_own_waiver_count() {
     s.by_outcome.as_mut().unwrap().waived[0].kind = "class".into();
     assert_eq!(state(Some(&s), MAP_OK), State::Failed);
 }
+
+#[test]
+fn wp486_a_default_waiver_cannot_account_for_a_changed_unit() {
+    let mut s = tier_shard(1, 1, true);
+    for c in &mut s.counters {
+        match c.name.as_str() {
+            "verify.findings.derived_indeterminate" | "verify.findings.indeterminate" => {
+                c.value = 0
+            }
+            "verify.findings.changed" => c.value = 1,
+            _ => {}
+        }
+    }
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Changed;
+    let waived = &mut s.by_outcome.as_mut().unwrap().waived[0];
+    waived.cause = "ParamData/flags-default-arg-pending".into();
+    waived.kind = "default_argument".into();
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+}

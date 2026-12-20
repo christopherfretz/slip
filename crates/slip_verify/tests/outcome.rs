@@ -886,6 +886,40 @@ fn still_refused(c: &Case) {
 }
 
 #[test]
+fn wp486_pending_kinds_must_be_equal_on_both_sides() {
+    let mut c = pending_default();
+    c.post[0].kinds = vec![KeyKind::Function];
+    still_refused(&c);
+}
+
+#[test]
+fn wp486_pending_kind_must_be_a_function_or_specialisation() {
+    let mut c = pending_default();
+    for k in [&mut c.pre[0], &mut c.post[0]] {
+        k.kinds = vec![KeyKind::Substitution];
+    }
+    still_refused(&c);
+}
+
+#[test]
+fn wp486_pending_subst_kind_must_be_default_argument() {
+    let mut c = pending_default();
+    for k in [&mut c.pre[0], &mut c.post[0]] {
+        k.subst_kind = "class".into();
+    }
+    still_refused(&c);
+}
+
+#[test]
+fn wp486_pending_positions_must_be_nonempty_on_both_sides() {
+    let mut c = pending_default();
+    for k in [&mut c.pre[0], &mut c.post[0]] {
+        k.pending_defaults.clear();
+    }
+    still_refused(&c);
+}
+
+#[test]
 fn wp486_equal_unit_bytes_never_excuse_missing_or_different_parameter_pairs() {
     for pre in [false, true] {
         for positions in [vec![], vec![1], vec![0, 2], vec![1, 2, 3]] {
