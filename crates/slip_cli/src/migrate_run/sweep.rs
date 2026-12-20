@@ -1310,6 +1310,7 @@ mod tests {
 #[cfg(test)]
 mod physical_tests {
     use super::*;
+    mod zz_review_rollback;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
     use slip_reduce::fold::{Physical, Written};
     use slip_reduce::ladder::{Piece, Proposal, Rung};
