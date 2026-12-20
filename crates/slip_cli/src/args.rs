@@ -1723,6 +1723,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
     }
+    let migrate_physical = values.flag("--migrate-physical");
+    if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-physical` requires the migration plan and sites directory");
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1744,7 +1748,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
-        migrate_physical: values.flag("--migrate-physical"),
+        migrate_physical,
         migrate_census,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

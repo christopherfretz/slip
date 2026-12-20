@@ -436,7 +436,7 @@ impl Projection {
             // EDTS NoEdit is an identity image. The judge and the emitted
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
-            let created = self.trials.created(&self.ladders);
+            let created = self.trials.created(&set);
             let declared = declare(if unchanged { &movers } else { &self.pins }, &created)?;
             let declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
@@ -507,8 +507,8 @@ impl Projection {
         }
         let report = self.report(counts.passes.len() as u64, terminal);
         Ok(ResultOfPass {
+            created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             winner,
-            created: self.trials.created(&self.ladders),
             stop: stop.into(),
             counts,
             report,
