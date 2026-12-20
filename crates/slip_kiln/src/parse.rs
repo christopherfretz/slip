@@ -1885,10 +1885,13 @@ mod tests {
         std::fs::write(root.join("main.cpp"), src).unwrap();
         std::fs::write(root.join("a.h"), "#include \"b.h\"\n").unwrap();
         let observer = test_observer(&root, &["clang++", "-std=c++20", "-UALT", "main.cpp"]);
+        std::fs::write(root.join("b.h"), "int external();\n").unwrap();
+        let file = path_bytes(&root.join("b.h"));
         let probe = |nested: &str| {
-            std::fs::write(root.join("b.h"), nested).unwrap();
+            let entries = [(file.as_slice(), Arc::from(nested.as_bytes()))];
             let mut log = None;
             let opts = ParseOptions {
+                overlay: &entries,
                 pp_record: true,
                 decl_extents_only: true,
                 resolve_skipped_includes: true,
@@ -1911,8 +1914,10 @@ mod tests {
             assert_eq!(shard.outcome.status, Status::Ok);
             (shard.inputs.unwrap(), log.unwrap(), decision.unwrap())
         };
+        let before = super::observer_frontend_runs();
         let good = probe("int external();\n");
         let bad = probe("namespace extra {\n");
+        assert_eq!(super::observer_frontend_runs(), before + 2);
         assert_eq!(good.0, bad.0);
         assert_eq!(good.1, bad.1);
         assert!(good.2.is_ok(), "{:?}", good.2);

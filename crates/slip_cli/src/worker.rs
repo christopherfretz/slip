@@ -1524,17 +1524,14 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let placement = |dir| match args.migrate_sites_dir.as_deref() {
-        Some(sites) => placement::Pass::read(&sites.join(dir)),
-        None => Ok(None),
-    };
-    let (placement, fact_placement) = match (placement(""), placement("placement-facts")) {
-        (Ok(placement), Ok(facts)) => (placement, facts),
-        (Err(err), _) | (_, Err(err)) => {
-            let _ = writeln!(std::io::stderr(), "slip __worker: placement request: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let placement::Requests { placement, facts: fact_placement } =
+        match args.migrate_sites_dir.as_deref().map(placement::Requests::read).transpose() {
+            Ok(requests) => requests.unwrap_or_default(),
+            Err(err) => {
+                let _ = writeln!(std::io::stderr(), "slip __worker: placement request: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
     let (migrate_plan, survey_placement) = match (args.migrate_basis, args.migrate_transform) {
         (Some(basis_id), Some(transform_id)) => (
             Some(MigratePlanWorker {

@@ -19,13 +19,26 @@ use slip_model::{Digest, FileRef, Observer};
 
 use crate::commands::Failure;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Pass {
     Discover,
     Rediscover(BTreeSet<String>),
     /// The A5 names, A6 arms and A8 cuts every command answers for.
     Check(BTreeSet<String>, BTreeSet<Arm>, BTreeSet<Cut>),
     Plan(BTreeSet<String>, Closed),
+}
+
+/// The entire input from a sites directory, shared by dispatch and workers.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Requests {
+    pub(crate) placement: Option<Pass>,
+    pub(crate) facts: Option<Pass>,
+}
+
+impl Requests {
+    pub(crate) fn read(dir: &Path) -> Result<Self, String> {
+        Ok(Self { placement: Pass::read(dir)?, facts: Pass::read(&dir.join("placement-facts"))? })
+    }
 }
 
 impl Pass {

@@ -2886,6 +2886,12 @@ fn as_recorded_with(
     }
 }
 
+/// Recheck the captured file content keys before reusing a migration job.
+/// The separate invocation boundary covers Kiln's lazy placement reads.
+pub(crate) fn base_inputs_current(files: &[FileRef]) -> bool {
+    files.iter().all(|file| still_there(file).is_ok())
+}
+
 /// Whether the file the map parse read at `f.path` is still there: a
 /// regular file (links followed now) whose real path is `f.path`, of `f`'s
 /// size and content digest.

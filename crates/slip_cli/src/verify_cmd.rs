@@ -29,6 +29,7 @@ use slip_verify::run::{Header, MapShard, Report};
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
+use crate::migrate_run::reuse;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 
@@ -165,6 +166,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         &selected,
         0,
         migration,
+        None,
         err,
     )?;
 
@@ -230,6 +232,7 @@ pub(crate) fn verify_pass(
     selected: &[Observer],
     pre_round: u64,
     migration: bool,
+    reuse: Option<&mut reuse::Index>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let closed_world = plan.closed_world
@@ -244,25 +247,47 @@ pub(crate) fn verify_pass(
     if closed_world {
         worker.args.push("--closed-world".into());
     }
-    let diagnostics = diagnostic_dir(store, &mut worker.args, migration);
+    let mut output_args = Vec::new();
+    let diagnostics = diagnostic_dir(store, &mut output_args, migration);
     let extra = JobExtra {
         transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         files: None,
     };
 
-    let summary = match pool::run_with(
-        store,
-        &plan_id,
-        selected,
-        Phase::Verify,
-        a.round,
-        &extra,
-        &worker,
-        &options,
-        &tokens,
-        &ProcSampler,
-    ) {
+    let result = if let (Some(index), Some((id, overlay))) = (reuse, image.overlay_of()) {
+        let loaded = crate::worker::post::Loaded::new(overlay, id);
+        let edits = slip_digest::markable_edits_from_overlay(overlay);
+        let inputs = reuse::Inputs {
+            plan: plan_id,
+            worker,
+            extra,
+            tool: options.image_identity,
+            pass: reuse::Work::Verify {
+                post: crate::verify_job::overlay_walk_parse_options(declared, &loaded, &edits)
+                    .effective_recording(),
+                pre: crate::verify_job::pre_image_parse_options(declared, &edits)
+                    .effective_recording(),
+                diagnostics: diagnostics.is_some(),
+            },
+        };
+        index.run(store, selected, a.round, inputs, diagnostics.as_deref(), &options, &tokens)
+    } else {
+        worker.args.extend(output_args);
+        pool::run_with(
+            store,
+            &plan_id,
+            selected,
+            Phase::Verify,
+            a.round,
+            &extra,
+            &worker,
+            &options,
+            &tokens,
+            &ProcSampler,
+        )
+    };
+    let summary = match result {
         Ok(summary) => summary,
         Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
         Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),

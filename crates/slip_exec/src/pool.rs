@@ -440,6 +440,31 @@ pub struct JobExtra {
     pub files: Option<Digest>,
 }
 
+impl JobExtra {
+    /// Construct the exact worker request, also used by the migration
+    /// coordinator when comparing jobs across output rounds.
+    pub fn job(
+        &self,
+        store: &Store,
+        plan: Digest,
+        phase: Phase,
+        round: u64,
+        observer: &Observer,
+    ) -> Job {
+        let Self { transform, post, files } = self;
+        Job {
+            store: store.root().as_os_str().as_encoded_bytes().to_vec(),
+            plan,
+            phase,
+            round,
+            observer: observer.clone(),
+            transform: *transform,
+            post: post.clone(),
+            files: *files,
+        }
+    }
+}
+
 /// [`run_with`] with none of [`JobExtra`]'s fields: a map phase of
 /// `spec/model.md` §8.5. (Phase `verify` needs a `post` and is refused.)
 #[allow(clippy::too_many_arguments)]
@@ -500,6 +525,38 @@ pub fn run_with(
     tokens: &jobserver::Pool,
     sampler: &dyn Sampler,
 ) -> Result<Summary, PoolError> {
+    run_with_completed(
+        store,
+        plan_id,
+        observers,
+        phase,
+        round,
+        extra,
+        worker,
+        options,
+        tokens,
+        sampler,
+        &HashMap::new(),
+    )
+}
+
+/// As [`run_with`], with successful shards republished at this round by the
+/// coordinator before scheduling. They still need a RUNR identity for the
+/// reader gate. No worker, reservation, CPU or front-end run is charged.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_completed<S: std::hash::BuildHasher>(
+    store: &Store,
+    plan_id: &Digest,
+    observers: &[Observer],
+    phase: Phase,
+    round: u64,
+    extra: &JobExtra,
+    worker: &WorkerCommand,
+    options: &Options,
+    tokens: &jobserver::Pool,
+    sampler: &dyn Sampler,
+    completed: &HashMap<Digest, Digest, S>,
+) -> Result<Summary, PoolError> {
     if let Some(what) = refused_extra(phase, extra) {
         return Err(PoolError::Refused(what));
     }
@@ -539,6 +596,24 @@ pub fn run_with(
         workers_max: 0,
         peak_rss_sum: 0,
     };
+    c.admission.retain_pending(|&i| !completed.contains_key(&observers[i].id));
+    for (state, observer) in c.state.iter_mut().zip(observers) {
+        if let Some(&id) = completed.get(&observer.id) {
+            state.status = Some((Status::Ok, String::new()));
+            c.records.push(JobRecord {
+                observer: observer.id,
+                attempt: 1,
+                end: End::Completed,
+                shard: Some(id),
+                queued_ns: 0,
+                wall_ns: 0,
+                cpu_ns: 0,
+                peak_rss: 0,
+                estimate: 0,
+                verify: (phase == Phase::Verify).then(VerifyWork::default),
+            });
+        }
+    }
     match c.main_loop(&rx) {
         Ok(()) => c.summary(),
         Err(e) => {
@@ -667,16 +742,7 @@ impl Coordinator<'_> {
         let observer = &self.observers[key];
         let log = self.store.log_path(&self.plan, self.phase, self.round, &observer.id, attempt)?;
         let file = File::create(&log)?;
-        let job = Job {
-            store: self.store.root().as_os_str().as_encoded_bytes().to_vec(),
-            plan: self.plan,
-            phase: self.phase,
-            round: self.round,
-            observer: observer.clone(),
-            transform: self.extra.transform,
-            post: self.extra.post.clone(),
-            files: self.extra.files,
-        };
+        let job = self.extra.job(self.store, self.plan, self.phase, self.round, observer);
         let frame = ToWorker::Job(Box::new(job)).encode();
         let now = Instant::now();
         let mut attempt = Attempt {

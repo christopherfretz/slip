@@ -212,6 +212,11 @@ impl Admission {
         Self { config, jobs, pending: (0..observers.len()).collect(), running: Vec::new(), seq: 0 }
     }
 
+    /// Drop work already completed by the coordinator before the first pick.
+    pub(crate) fn retain_pending(&mut self, keep: impl FnMut(&JobKey) -> bool) {
+        self.pending.retain(keep);
+    }
+
     pub fn config(&self) -> &Config {
         &self.config
     }

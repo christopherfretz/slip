@@ -26,7 +26,7 @@ use std::time::Instant;
 use slip_apply::Blobs as _;
 use slip_apply::PreHead;
 use slip_exec::pool::{self, JobExtra, PoolError};
-use slip_exec::process::{self, ProcSampler};
+use slip_exec::process;
 use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
@@ -71,6 +71,7 @@ pub(crate) mod judge_sites;
 pub(crate) mod placement;
 mod publication;
 mod requal_chains;
+pub(crate) mod reuse;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -426,6 +427,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && tracks.iter().all(|track| track.round0_status == Status::Ok);
     let mut placement_report =
         placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let mut map_index = reuse::Index::default();
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -434,21 +436,41 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let sites = scratch.join("migrate-fact-placements");
         fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
         let result = (|| {
-            let mut survey = |round, sites: &Path, readers: &[Observer]| {
-                let (shards, peaks) =
-                    run_survey_map(&store, &key, readers, round, Some(sites), &a.run, err)?;
-                survey_peaks.max = survey_peaks.max.max(peaks.max);
-                survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
-                Ok::<_, Failure>(shards)
-            };
             fact_placement =
                 placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
-                    survey(round, dir, readers).map(drop)
+                    let summary = run_plan_map(
+                        &store,
+                        &plan_id,
+                        readers,
+                        round,
+                        &rule,
+                        files_id,
+                        None,
+                        dir,
+                        (false, false),
+                        &a.run,
+                        &mut map_index,
+                        err,
+                    )?;
+                    let peaks = WorkerPeaks::from_run(&summary.run);
+                    survey_peaks.max = survey_peaks.max.max(peaks.max);
+                    survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
+                    Ok(())
                 })?;
             if fact_placement.uses_assumptions() {
                 // Preliminary passes use the reserved discovery lane.
                 survey_round = 1 << 61;
-                let expected = survey(survey_round, &sites, &selected)?;
+                let (expected, peaks) = run_survey_map(
+                    &store,
+                    &key,
+                    &selected,
+                    survey_round,
+                    Some(&sites),
+                    &a.run,
+                    err,
+                )?;
+                survey_peaks.max = survey_peaks.max.max(peaks.max);
+                survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
                     placement_report.write_plan_hazards(&sites, &selected, out)
@@ -681,11 +703,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 round,
                 &rule,
                 files_id,
-                basis_id,
-                transform_id,
+                Some((basis_id, transform_id)),
                 dir,
                 (judge, census),
                 &a.run,
+                &mut map_index,
                 err,
             )
         };
@@ -2344,7 +2366,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
     }
 }
 
-/// Runs one round >= 1 map pool under `basis_id` and `transform_id`.
+/// Runs placement probes or a plan. Only planning and its discovery read a basis.
 #[allow(clippy::too_many_arguments)]
 fn run_plan_map(
     store: &Store,
@@ -2353,11 +2375,11 @@ fn run_plan_map(
     round: u64,
     rule: &MigrateRule,
     files_id: Digest,
-    basis_id: Digest,
-    transform_id: Digest,
+    plan: Option<(Digest, Digest)>,
     sites_dir: &Path,
     (collect_judge, census): (bool, bool),
     run_args: &crate::args::RunArgs,
+    index: &mut reuse::Index,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
     let tokens = commands::token_pool(run_args.jobs);
@@ -2368,12 +2390,17 @@ fn run_plan_map(
     worker.args.push(MigrateRule::format_path(&rule.from).into());
     worker.args.push("--survey-to".into());
     worker.args.push(MigrateRule::format_path(&rule.to).into());
-    worker.args.push("--migrate-basis".into());
-    worker.args.push(basis_id.to_string().into());
-    worker.args.push("--migrate-transform".into());
-    worker.args.push(transform_id.to_string().into());
-    worker.args.push("--migrate-sites-dir".into());
-    worker.args.push(sites_dir.as_os_str().to_owned());
+    let requests = placement::Requests::read(sites_dir).map_err(Failure::Input)?;
+    // A check only reads the exact query. Send the same check command in
+    // survey and planning, without an unused basis or transform.
+    if let Some((basis_id, transform_id)) = plan
+        && !matches!(requests.placement, Some(placement::Pass::Check(..)))
+    {
+        worker.args.push("--migrate-basis".into());
+        worker.args.push(basis_id.to_string().into());
+        worker.args.push("--migrate-transform".into());
+        worker.args.push(transform_id.to_string().into());
+    }
     if collect_judge {
         worker.args.push("--migrate-judge-sites".into());
     }
@@ -2382,18 +2409,14 @@ fn run_plan_map(
     }
 
     let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
-    let run = pool::run_with(
-        store,
-        plan_id,
-        selected,
-        Phase::Map,
-        round,
-        &extra,
-        &worker,
-        &options,
-        &tokens,
-        &ProcSampler,
-    );
+    let inputs = reuse::Inputs {
+        plan: *plan_id,
+        worker,
+        extra,
+        tool: options.image_identity,
+        pass: reuse::Work::base(requests, plan.is_none()),
+    };
+    let run = index.run(store, selected, round, inputs, Some(sites_dir), &options, &tokens);
     let summary = match run {
         Ok(s) => s,
         Err(PoolError::Cancelled) => return Err(Failure::Interrupted),

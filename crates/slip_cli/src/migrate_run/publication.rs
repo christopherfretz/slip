@@ -180,6 +180,7 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            Some(&mut driver.reuse),
             err,
         )?;
         let checked = report
