@@ -903,6 +903,31 @@ mod tests {
     }
 
     #[test]
+    fn wp476_reserve_the_last_sweep_for_confirmation() {
+        let bound = 10;
+        for (sweeps, undo) in [(bound - 2, false), (bound - 1, true)] {
+            let mut frames = vec![frame()];
+            let mut log = Log { sweeps, ..Log::default() };
+            let rejected = BTreeSet::from([Origin { pass: 1, site: at(4), rung: 1 }]);
+            assert_eq!(
+                respond(&mut frames, &mut log, &rejected, &BTreeSet::new(), bound),
+                Some((1, undo))
+            );
+            let [event] = log.replays.as_slice() else { panic!() };
+            assert_eq!(
+                event.get("action").and_then(Value::as_str),
+                Some(if undo { "undo" } else { "step_back" })
+            );
+            assert_eq!(frames[0].stayed.contains(&F), undo);
+            if undo {
+                assert_eq!(list(event, "units_undone"), [Value::Str(F.to_string())]);
+            } else {
+                assert!(list(event, "units_undone").is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn wp476_two_replays_then_undo_the_unit_and_list_every_dropped_origin() {
         let mut frames = vec![frame(), frame()];
         let mut log = Log::default();

@@ -339,3 +339,154 @@ fn wp476_abandoned_second_pass_retains_the_exact_first_patch() {
     assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
     check_bound(&result);
 }
+
+// The unbanked judge uses strict input cover records, including when a
+// qualified survey has supplied the member facts. The single-pass base
+// publishes no edit on this conditional envelope.
+#[test]
+fn wp476_qualified_anonymous_stayer_matches_the_single_pass_base() {
+    let header = r"#ifdef A6_SCOPE
+#define WRAP namespace hidden {
+WRAP
+#undef WRAP
+#define WRAP }
+WRAP
+#endif
+namespace legacy {
+inline int move() { return 1; }
+#if 1
+inline int together() { return 4; }
+inline int guarded() { return 5; }
+#endif
+inline int later_hold() { return 6; }
+namespace {
+int stay() { return 2; }
+int other() { return 3; }
+}
+}
+";
+    let command = |name: &str| {
+        format!(
+            "#include \"placement.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+        )
+    };
+    let policy = "stay legacy::(anonymous namespace)::stay()\nstay legacy::guarded()\nstay legacy::later_hold()\n";
+    for passes in [&[][..], &["--passes", "1"], &["--passes", "2"]] {
+        let root = test_root("wp476-qualified-anonymous");
+        let mut options = vec!["--closed-world", "--placement-assumptions", "--site-ladders"];
+        options.extend_from_slice(passes);
+        let result = run_with_options(
+            &root,
+            "4",
+            &command("first"),
+            policy,
+            &[("b.cpp", &command("second")), ("placement.h", header)],
+            &options,
+        );
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&result, "plan").unwrap()).unwrap();
+        let run = store.latest_run_of_round(&plan, Phase::Map, 1 << 61).unwrap().unwrap();
+        assert_eq!(RunRecord::from_bytes(&run).unwrap().jobs.len(), 2);
+        assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+        assert_eq!(get_str(&result, "plan_state"), Some("complete"));
+        assert!(rows(&result, "changed_files").is_empty());
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    }
+}
+
+// Both commands compile the wrong trial. Each selects the shadow h and
+// writes a full observation. The final spelling adds :: before acme.
+// Only that observation has a nine-byte second site in the next fold.
+#[test]
+fn wp476_refuted_but_complete_observations_do_not_feed_the_next_fold() {
+    let root = test_root("wp476-finding-bank");
+    let source = format!(
+        "{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{int* h();}}\n#include \"shared.h\"\n}}\n"
+    );
+    let result =
+        run_with_options(&root, "4", &source, "", &[("b.cpp", &source), ("shared.h", SHARED)], TWO);
+    let [first, next] = rows(&result, "passes") else { panic!("{result:?}") };
+    let ladders = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+    let blame = rows(ladders, "blame");
+    let rejected = &blame[0];
+    let banked = blame.last().unwrap();
+    assert_eq!(first.get("judge_round"), banked.get("verify_round"));
+    assert_ne!(rejected.get("overlay"), banked.get("overlay"));
+    let findings: std::collections::BTreeSet<_> = rows(rejected, "refutations")
+        .iter()
+        .filter(|r| get_str(r, "reason") == Some("finding"))
+        .map(|r| get_str(r, "reader").unwrap())
+        .collect();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(get_u64(first.get("refuted_by_cause").unwrap(), "finding"), Some(2));
+    let expected = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    let lo = expected.find("::acme::h").unwrap() as u64;
+    let [_, call] = rows(next, "sites") else { panic!("{next:?}") };
+    assert_eq!(get_u64(call, "lo"), Some(lo));
+    assert_eq!(get_u64(call, "hi"), Some(lo + 9));
+    assert_eq!(get_str(next, "state"), Some("no_advance"));
+    assert!(fs::read_to_string(root.join("final.patch")).unwrap().contains("FUN(::acme::h())"));
+}
+
+// Pass 1 moves h in the sources. Pass 2 moves f in the headers only.
+// The call of ::acme::h in the second judge cannot compile with the
+// original source bytes, where h is still in legacy.
+#[test]
+fn wp476_header_only_second_pass_reads_both_banked_sources() {
+    let root = test_root("wp476-pass-through");
+    let source = |shadow: &str| {
+        format!(
+            "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    let defs = format!("{TEMPLATE}\n");
+    let result = run_with_options(
+        &root,
+        "4",
+        &source(""),
+        "",
+        &[("b.cpp", &source("int h();")), ("shared.h", SHARED), ("defs.h", &defs)],
+        TWO,
+    );
+    let [a, b] = rows(&result, "passes") else { panic!("{result:?}") };
+    assert_eq!(get_str(a, "state"), Some("banked"));
+    assert_eq!(get_str(b, "state"), Some("banked"));
+    let second = rows(&result, "rounds")[1].get("site_ladders").unwrap();
+    let [trial] = rows(second, "blame") else { panic!("{second:?}") };
+    assert!(rows(trial, "refutations").is_empty());
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let overlay = |id: &str| {
+        Overlay::from_bytes(
+            &store.read_object(Object::Overlay, &Digest::from_hex(id).unwrap()).unwrap().unwrap(),
+        )
+        .unwrap()
+    };
+    let judged = overlay(get_str(trial, "overlay").unwrap());
+    let published = overlay(get_str(&result, "overlay").unwrap());
+    let shared = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    for (file, expected) in [
+        ("m.cpp", source("").replace("namespace legacy", "namespace acme")),
+        ("b.cpp", source("int h();").replace("namespace legacy", "namespace acme")),
+        ("shared.h", shared),
+        ("defs.h", defs.replace("namespace legacy", "namespace acme")),
+    ] {
+        let path = root.join("src").join(file);
+        let bytes = path.as_os_str().as_bytes();
+        let entry = &judged.files[judged.find(bytes).unwrap()];
+        assert_eq!(entry.pre == entry.post, file.ends_with(".cpp"));
+        assert_eq!(entry.post.content, content_digest(expected.as_bytes()));
+        let flat = &published.files[published.find(bytes).unwrap()];
+        assert_eq!(flat.post, entry.post);
+        assert_eq!(flat.pre.content, content_digest(&fs::read(path).unwrap()));
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("+namespace acme { inline int* h()").count(), 2);
+    assert!(patch.contains("+#define FUN ::acme::f"));
+    wp343_compile_image(
+        "wp476-pass-through",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}
