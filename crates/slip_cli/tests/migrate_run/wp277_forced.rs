@@ -823,11 +823,12 @@ fn harness_run(
     units: &[&str],
     env: &[(&str, &str)],
 ) -> HarnessRun {
-    harness_run_refuting(tag, files, readonly, units, env, &[])
+    harness_run_refuting(tag, files, readonly, units, env, &[], "")
 }
 
 /// [`harness_run`] with `SLIP_FORCE_REFUTED` naming `refuted`, each a file
-/// of `files` and the byte range of a site in it. A run that publishes
+/// of `files` and the byte range of a site in it, and `policy` as the
+/// policy file. A run that publishes
 /// nothing (no overlay) has no final verify: its report is null.
 fn harness_run_refuting(
     tag: &str,
@@ -836,6 +837,7 @@ fn harness_run_refuting(
     units: &[&str],
     env: &[(&str, &str)],
     refuted: &[(&str, usize, usize)],
+    policy: &str,
 ) -> HarnessRun {
     let root = test_root(tag);
     let mut scope = Vec::new();
@@ -856,8 +858,9 @@ fn harness_run_refuting(
         env.push(("SLIP_FORCE_REFUTED", tsv.as_str()));
     }
     let env = env.as_slice();
+    let policy_text = policy;
     let policy = root.join("policy");
-    fs::write(&policy, "").unwrap();
+    fs::write(&policy, policy_text).unwrap();
     let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(&["--closed-world", "--placement-assumptions"]));
@@ -1148,7 +1151,7 @@ fn wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes() {
     let files = nested_files();
     let units = ["a.cpp", "b.cpp", "c.cpp"];
     let tag = "wp277-5-step-back";
-    let run = harness_run_refuting(tag, &files, &["aref.h"], &units, STEP2, &[nested_site()]);
+    let run = harness_run_refuting(tag, &files, &["aref.h"], &units, STEP2, &[nested_site()], "");
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{:?}", run.summary);
     let backed: Vec<_> = run
         .rounds()
@@ -1165,6 +1168,17 @@ fn wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes() {
     );
     assert!(get_str(backed[0], "path").unwrap().ends_with("tiny.h"));
     assert_eq!(stepped_back_by_class(&run.summary), Some(1), "{:?}", forced(&run.summary));
+    // Stepped back, the site is no longer forced in any later round.
+    let after = run.rounds().iter().skip_while(|r| {
+        get_field(get_field(r, "forced").unwrap(), "stepped_back")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    });
+    for r in after.skip(1) {
+        let sites = get_field(get_field(r, "forced").unwrap(), "sites").and_then(Value::as_array);
+        let at = |s: &&Value| get_u64(s, "lo") == Some(lo as u64);
+        assert!(sites.is_none_or(|v| !v.iter().any(|s| at(&s))), "{r:?}");
+    }
     let pins = get_field(forced(&run.summary), "refutation_pins").unwrap();
     assert_eq!(get_u64(pins, "stepped_back"), Some(1), "{pins:?}");
     let blamed = run.rounds().iter().any(|r| {
@@ -1213,4 +1227,72 @@ fn wp277_a_contested_site_is_forced_and_judged() {
     }
     assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
     run.assert_final_verified(tag);
+}
+
+/// The round-2 shape of the closure run's `tag_declares` and claim-form
+/// `contested` (WP-277 (6)): a macro invocation defines a staying
+/// `unwrap` and a moving `wrap` together, so the block holding it cannot
+/// split and its opening is refused `stay_not_honoured`. The block's
+/// forward declaration of the mover `Sem` can then only be respelled in
+/// place (`tag_declares`), and `const Sem &` in the block splits its two
+/// readers (`contested`, one keeps). Forced, both are reported as forced
+/// sites; `stay_not_honoured` is not forced. Either way the next round
+/// pins and the final image verifies.
+const SPLIT_ADT: &str = "#pragma once\nnamespace legacy {\nstruct Sem;\nstruct Base {\n\
+    static const Sem &half();\n};\n} // namespace legacy\n";
+
+const SPLIT_IR: &str = "#pragma once\n#define DEFINE_CONV(T, R) \\\n\
+    inline T *unwrap(R p) { return reinterpret_cast<T *>(p); } \\\n\
+    inline R wrap(const T *p) { return reinterpret_cast<R>(const_cast<T *>(p)); }\n\
+    struct OpaqueTy;\ntypedef OpaqueTy *TyRef;\nnamespace legacy {\nstruct Sem;\nclass Ty {\n\
+    public:\n  const Sem &sem() const;\n};\nDEFINE_CONV(Ty, TyRef)\n} // namespace legacy\n";
+
+const SPLIT_SEM: &str = "#include \"adt.h\"\nnamespace legacy {\nstruct Sem {\n  int v = 1;\n};\n\
+    const Sem &Base::half() {\n  static Sem s;\n  return s;\n}\n} // namespace legacy\n";
+
+const SPLIT_TY: &str = "#include \"adt.h\"\n#include \"ir.h\"\nnamespace legacy {\n\
+    const Sem &Ty::sem() const { return Base::half(); }\n} // namespace legacy\n";
+
+const SPLIT_U: &str = "#include \"ir.h\"\nint u(TyRef t) {\n\
+    return &legacy::unwrap(t)->sem() != nullptr && legacy::wrap(legacy::unwrap(t)) != nullptr;\n}\n";
+
+#[test]
+fn wp277_a_block_that_cannot_split_respells_its_forward_declaration() {
+    let files = [
+        ("adt.h", SPLIT_ADT),
+        ("ir.h", SPLIT_IR),
+        ("sem.cpp", SPLIT_SEM),
+        ("ty.cpp", SPLIT_TY),
+        ("u.cpp", SPLIT_U),
+    ];
+    let units = ["sem.cpp", "ty.cpp", "u.cpp"];
+    let policy = "stay legacy::unwrap\n";
+    for (tag, env) in [("wp277-6-split-forced", STEP2), ("wp277-6-split", &[][..])] {
+        let run = harness_run_refuting(tag, &files, &[], &units, env, &[], policy);
+        let first = &run.rounds()[0];
+        let blocks = get_field(first, "block_refusals").unwrap();
+        assert_eq!(get_u64(blocks, "stay_not_honoured"), Some(1), "{tag}: {first:?}");
+        if env.is_empty() {
+            assert!(get_field(&run.summary, "forced").is_none());
+            assert_eq!(get_u64(blocks, "tag_declares"), Some(1), "{tag}: {first:?}");
+            let contested = get_field(first, "contested").unwrap();
+            assert_eq!(get_u64(contested, "rq_contested"), Some(1), "{tag}: {first:?}");
+        } else {
+            // Forced past, they are no longer block refusals.
+            assert_eq!(get_u64(blocks, "tag_declares"), None, "{tag}: {first:?}");
+            let forced = get_field(first, "forced").unwrap();
+            let classes: Vec<_> = get_field(forced, "sites")
+                .and_then(Value::as_array)
+                .unwrap()
+                .iter()
+                .filter_map(|s| get_str(s, "class"))
+                .collect();
+            assert!(classes.contains(&"tag_declares"), "{tag}: {forced:?}");
+            assert!(classes.contains(&"contested"), "{tag}: {forced:?}");
+            let by_rung = get_field(forced, "refusals_by_rung").unwrap();
+            assert_eq!(get_u64(by_rung, "not_forced:stay_not_honoured"), Some(1), "{forced:?}");
+        }
+        assert!(get_u64(first, "pins_added").unwrap() > 0, "{tag}: {first:?}");
+        run.assert_final_verified(tag);
+    }
 }
