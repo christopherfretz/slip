@@ -186,16 +186,28 @@ fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
 
 /// (d) The same directives with the judge rounds: a refutation at rung 0
 /// pins the site's subjects, and these sites have none, so nothing is
-/// pinned; the unattributed reader is frozen (`S8`) and its units stay.
+/// pinned; the unattributed reader is frozen (`S8`) and its units stay. The
+/// run then stops on `pin_none` with a refused set, and publishes the last
+/// image the gate judged (round 0's) as judged, recording the stop it
+/// replaced.
 #[test]
-fn wp277_e1_a_rung_0_site_with_no_subject_freezes_its_reader() {
+fn wp277_e1_a_pin_none_stop_publishes_the_last_judged_image() {
     let run = dvu_run("wp277-e1-frozen", E1);
     let summary = &run.summary;
-    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("forced_unverified"), "{summary:?}");
+    let rounds = rounds_of(summary);
+    let last = rounds.last().unwrap();
+    assert_eq!(get_str(last, "stop_reason"), Some("pin_none"), "{last:?}");
+    let replaced = get_field(e1(summary), "published_last_judged").unwrap();
+    assert_eq!(get_str(replaced, "stop"), Some("pin_none"), "{:?}", e1(summary));
+    let judged = get_u64(replaced, "round").unwrap();
+    assert_eq!(get_u64(&rounds[0], "round"), Some(judged), "{:?}", e1(summary));
+    assert!(get_str(summary, "overlay").is_some(), "{summary:?}");
+    assert!(run.patch.contains("+namespace acme { struct APInt"), "{}", run.patch);
     assert!(by_rule(summary).iter().any(|(r, _)| r == "S8"), "{summary:?}");
     assert_eq!(get_field(e1(summary), "rung0_pins"), Some(&Value::Object(Vec::new())));
     assert!(evidence(summary).is_empty(), "{summary:?}");
-    let first = get_field(get_field(&rounds_of(summary)[0], "forced").unwrap(), "e1").unwrap();
+    let first = get_field(get_field(&rounds[0], "forced").unwrap(), "e1").unwrap();
     let dvu =
         get_field(get_field(first, "original_bytes").unwrap(), "directive_visibility_unknown");
     assert_eq!(dvu.and_then(|d| get_u64(d, "rejected_unattributed")), Some(2), "{first:?}");

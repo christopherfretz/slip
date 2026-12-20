@@ -276,11 +276,19 @@ struct E1Round {
     /// The files the judge's rejected readers read: a site at its original
     /// bytes there that no refutation names is not counted accepted.
     rejected_files: BTreeSet<Vec<u8>>,
+    /// The run's last round only: the stop the last judged image replaced
+    /// (`pin_none`, `stuck`, or `judge_cap` for a judged winner rejected at
+    /// the cap) and the round that judged it.
+    published_last_judged: Option<(String, u64)>,
 }
 
 /// WP-277 E1: a judge verdict's rejected readers' findings by kind, and the
 /// files those readers read.
 type E1Verdict = (BTreeMap<String, u64>, BTreeSet<Vec<u8>>);
+
+/// WP-277 E1: an image the gate judged of an accepted set: the set's id, the
+/// set, its image (overlay id, overlay, line counts) and the judging round.
+type E1Judged = (Digest, EditSet, (Digest, std::sync::Arc<Overlay>, slip_apply::LineCounts), u64);
 
 fn e1_verdict_of(verdict: &publication::Verdict, tracks: &[UnitTrack]) -> E1Verdict {
     let inputs = inputs_of(tracks);
@@ -546,6 +554,12 @@ fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
     );
     json_obj(vec![
         ("judge_rounds_used", json_u64(judged)),
+        (
+            "published_last_judged",
+            last.published_last_judged.as_ref().map_or(Value::Null, |(stop, round)| {
+                json_obj(vec![("stop", Value::Str(stop.clone())), ("round", json_u64(*round))])
+            }),
+        ),
         ("judge_round_cap", json_u64(slip_model::force::e1_judge_rounds())),
         ("moved_pct", e1_moved_json(last)),
         ("original_bytes", ended),
@@ -1578,6 +1592,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut back_subjects: BTreeMap<publication::SiteKey, Digest> = BTreeMap::new();
     // WP-277 E1: the judge rounds (gate verdicts) the run has taken.
     let mut e1_judge_rounds = 0u64;
+    // WP-277 E1: the last image the gate judged of an accepted set, published
+    // as judged when the run then stops on `pin_none` or `stuck` with a set
+    // that is not accepted, or when a judged winner is rejected at the cap.
+    let mut e1_last_judged: Option<E1Judged> = None;
+    let mut e1_winner_capped = false;
     // WP-277: the readers the gate froze while a forced site of their files
     // was still above its own refusal (`Repairs::frozen_forced_left`).
     let mut forced_left: BTreeSet<Digest> = BTreeSet::new();
@@ -2119,7 +2138,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             judge_counts = metrics;
             let rejected = winner.as_mut().and_then(|w| w.rejected.take());
-            if let (Some(winner), Some((overlay, verdict))) = (&winner, rejected) {
+            if let (Some(winner), Some((image, verdict))) = (&winner, rejected) {
+                let overlay = std::sync::Arc::clone(&image.1);
+                if slip_model::force::e1() && winner.set.state == SetState::Accepted {
+                    e1_last_judged = Some((winner.set_id, winner.set.clone(), image, round));
+                }
                 // WP-250: the judged image has a reader rejected outright. It
                 // is repaired as a stop's image would be, and its sites wait
                 // for the next judge pass rather than being pinned.
@@ -2417,6 +2440,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 // A rejected reader, or one with no pre-image to read it by:
                 // nothing publishes unchecked.
+                if slip_model::force::e1() && verdict.checked {
+                    e1_last_judged =
+                        Some((edit_set_id, edit_set.clone(), checked.image.clone(), round));
+                }
                 let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
                 let inputs = inputs_of(&tracks);
                 let repairs = publication::repairs(
@@ -2469,6 +2496,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     "forced_unverified".clone_into(&mut stop_reason);
                 } else if stops {
                     "verify_rejected".clone_into(&mut stop_reason);
+                } else if e1
+                    && repin_spent
+                    && e1_last_judged.as_ref().is_some_and(|kept| kept.3 == round)
+                {
+                    // E1: a judged winner rejected at the cap publishes as
+                    // judged, as the gate's image would.
+                    e1_winner_capped = true;
+                    "forced_unverified".clone_into(&mut stop_reason);
                 }
             } else {
                 let mains = mains_of(&tracks);
@@ -2667,6 +2702,32 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         if final_stop_reason != "continue" {
             break;
+        }
+    }
+
+    // WP-277 E1: a run that stops on `pin_none` or `stuck` with a set that is
+    // not accepted publishes the last image the gate judged, as judged.
+    let e1_replaces = if e1_winner_capped {
+        Some("judge_cap".to_owned())
+    } else {
+        Some(final_stop_reason.clone())
+            .filter(|stop| matches!(stop.as_str(), "pin_none" | "stuck"))
+            .filter(|_| {
+                final_edit_set.as_ref().is_some_and(|(_, set)| set.state != SetState::Accepted)
+            })
+    };
+    if slip_model::force::e1()
+        && let Some(stop) = e1_replaces
+        && let Some((set_id, set, image, judged_round)) = e1_last_judged.take()
+    {
+        store
+            .publish_object(Object::EditSet, &set.to_bytes())
+            .map_err(|e| commands::store_failure(store.root(), &e))?;
+        final_edit_set = Some((set_id, set));
+        final_judged = Some(image);
+        "forced_unverified".clone_into(&mut final_stop_reason);
+        if let Some(e1) = rounds.last_mut().and_then(|rs| rs.forced.as_mut()?.e1.as_mut()) {
+            e1.published_last_judged = Some((stop, judged_round));
         }
     }
 

@@ -218,7 +218,7 @@ pub(super) struct Winner {
     pub sites: BTreeSet<Site>,
     /// An accepted judged image that has a reader rejected outright, with
     /// the gate's reading of it (WP-250): it is repaired, not published.
-    pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
+    pub rejected: Option<((Digest, Arc<Overlay>, LineCounts), publication::Verdict)>,
     /// WP-277 (J4): the gate's reading of the published judged image.
     pub verdict: Option<publication::Verdict>,
 }
@@ -460,7 +460,8 @@ impl Basis<'_> {
                     publication::verdict_of(&report, &checked, round, BTreeSet::new());
                 verdict.overlay = Some(overlay_id);
                 let published = verdict.rejected.is_empty().then(|| verdict.clone());
-                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                let rejected = (!verdict.rejected.is_empty())
+                    .then(|| ((overlay_id, overlay.clone(), line_counts), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
                     self.publish(&set, set_id)?;
