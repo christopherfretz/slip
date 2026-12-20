@@ -28,12 +28,7 @@ fn wp291_place_widened_to_parentheses() {
     assert_eq!(site_refused(&t, "unaligned"), 1);
 }
 
-/// Exercise the accepted controls in one observer. Each control has
-/// its own derived key and site in section 49, even when the same
-/// key holds two sites. Every site must be present in the applied file.
-#[test]
-fn wp291_pack_free_sites_are_accepted_and_listed() {
-    let lib = r#"template <class... T> int head(int a) { return foo(a, 2); }
+const CONTROLS: &str = r#"template <class... T> int head(int a) { return foo(a, 2); }
 template <class... T> requires (sizeof...(T) > 0) int constrained(int a) { return foo(a, 2); }
 template <class...> struct result { using type = int; };
 template <class... T> typename result<T...>::type leading(int a) { return foo(a, 2); }
@@ -88,7 +83,7 @@ template <class T> int argument(T x) {
   return [](int a, int b) { return LIB_ID(foo(a, b)); }(1, 2) + int(x);
 }
 "#;
-    let user = r#"int ua() {
+const CALLS: &str = r"int ua() {
   int x[6] = {};
   return lib::head<int, long>(1) + lib::constrained<int, long>(1) + lib::leading<int, long>(1)
       + lib::box<int, long>{}.each(1) + lib::sibling<int, long>{}.each(1)
@@ -97,8 +92,14 @@ template <class T> int argument(T x) {
       + lib::twice(x, [](int v) { return v; }) + lib::kept(2) + lib::member<int>().get()
       + lib::argument(2);
 }
-"#;
-    let t = site_tree("wp291-controls", "c++26", lib, user);
+";
+
+/// Exercise the accepted controls in one observer. Each control has
+/// its own derived key and site in section 49, even when the same
+/// key holds two sites. Every site must be present in the applied file.
+#[test]
+fn wp291_pack_free_sites_are_accepted_and_listed() {
+    let t = site_tree("wp291-controls", "c++26", CONTROLS, CALLS);
     t.write("src/frag.inc", "int(sizeof(int))\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     let sites = [

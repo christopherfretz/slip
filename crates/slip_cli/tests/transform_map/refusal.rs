@@ -26,8 +26,7 @@ const SCRIPT: &str = r#"
         slip::replace(slip::name_range_of(d), slip::text("make"));
 "#;
 
-#[test]
-fn wp291_refused_sites_by_observer() {
+fn refusal_tree() -> (Tree, usize) {
     let mut budget = String::from("int ua_budget() { int n = 0;\n");
     for i in 0..257 {
         writeln!(budget, "n += lib::budget<{i}>();").unwrap();
@@ -114,11 +113,17 @@ fn wp291_refused_sites_by_observer() {
         );
     }
     t.db(&cases.map(|(path, _, _)| (path, "")));
+    (t, cases.len())
+}
+
+#[test]
+fn wp291_refused_sites_by_observer() {
+    let (t, observers) = refusal_tree();
     let s = site_run(&t, &site_transform(&t, "refusals", SCRIPT));
     assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
     assert_eq!(s.check.code(), Some(1));
     let shards = verify_shards(&t);
-    assert_eq!(shards.len(), cases.len());
+    assert_eq!(shards.len(), observers);
     let observer = |file: &str| {
         let path = t.path(file);
         let shard = shards
