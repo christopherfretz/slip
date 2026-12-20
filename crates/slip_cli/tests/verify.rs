@@ -35,6 +35,8 @@ mod wp291_member_pointer;
 #[path = "verify/wp313_nttp_type.rs"]
 mod wp313_nttp_type;
 
+#[path = "verify/zz_wp483_environment.rs"]
+mod zz_wp483_environment;
 #[path = "verify/wp315_member_qualifier.rs"]
 mod wp315_member_qualifier;
 #[path = "verify/wp327_namespace_operands.rs"]
