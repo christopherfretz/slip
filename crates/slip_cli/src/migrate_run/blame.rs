@@ -893,6 +893,31 @@ mod tests {
     }
 
     #[test]
+    fn wp471_made_key_does_not_prove_the_declarations_file() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (mut survey, image, ladders, movers) = fixture();
+        let header = b"/src/unchanged.h";
+        survey.files.insert(header.to_vec(), content(PRE));
+        let member = Digest([5; 32]);
+        survey.units.entry(member).or_default().insert(KEY);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let made = |file: &[u8]| Source::Made { file: file.to_vec(), key: member };
+        assert_eq!(index.issue(&made(PATH)), Target::Unit(KEY));
+        assert_eq!(index.issue(&made(header)), Target::Unit(KEY));
+
+        // Even an unambiguous moving key in a known unit cannot establish
+        // that the made declaration came from a file read on either side.
+        let issue = Issue::new("ownership_merge", made(b"/outside/unchanged.h"), vec![]);
+        let mut blame = Round::default();
+        blame.issues(&index, &[issue], 3);
+        assert_eq!(blame.issue_stop(), Some("unattributed_ownership"));
+        assert!(!blame.can_accept());
+        assert!(blame.units.is_empty());
+        assert_eq!(blame.refutations[0].entity, None);
+        assert_eq!(blame.counts["unattributed"], 1);
+    }
+
+    #[test]
     fn wp471_spelling_uses_the_post_slot_before_its_expected_unit() {
         use crate::migrate_run::issues::Source;
         let (survey, image, ladders, movers) = fixture();
