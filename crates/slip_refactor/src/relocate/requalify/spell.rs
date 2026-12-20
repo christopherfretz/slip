@@ -1301,8 +1301,11 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         // overload set has no one entity to key: its row's entity is the
         // first target this reader saw, and the set (Kiln's shadows of the
         // using-declaration) can differ by reader. Its anchor is written
-        // unkeyed; the digest comparison carries what the set denotes.
-        let key = key.filter(|_| !names_overload_set(ast, r));
+        // unkeyed; the digest comparison carries what the set denotes. A
+        // macro body's anchor keeps its key: its landings combine by key
+        // into one edit of the body.
+        let overload_set = ask.tier != Tier::MacroBody && names_overload_set(ast, r);
+        let key = key.filter(|_| !overload_set);
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
         let (f, l, h) = if ask.tier == Tier::MacroBody {
