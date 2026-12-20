@@ -896,6 +896,7 @@ fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request()
     use slip_model::verdict::{Site, Where};
 
     let at = |column| Site {
+        source: None,
         file: FILE.to_vec(),
         line: 1,
         column,
@@ -914,7 +915,11 @@ fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request()
         let mut findings = direct.clone();
         findings.push(finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "c"));
         add_parse(&mut report, 0, mismatch(1, findings));
-        add_bound(&mut report, 1, verified(2));
+        let indirect = vec![
+            finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "d"),
+            finding(FindingKind::Indeterminate, 5, "/s/shared.h", "e"),
+        ];
+        add_parse(&mut report, 1, mismatch(2, indirect));
         assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2)].into());
         assert!(report.ladder_findings(&d(2)).is_empty());
         assert_eq!(report.ladder_findings(&d(1)), if enabled { direct.as_slice() } else { &[] });

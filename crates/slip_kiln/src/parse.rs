@@ -1972,6 +1972,38 @@ mod tests {
     }
 
     #[test]
+    fn wp465_foreign_engine_error_total_discards_sites_but_keeps_errors() {
+        use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink, diag_records};
+        use kiln_source::{SourceManager, Span};
+        let dir = test_dir("wp465-engine");
+        let path = dir.join("unit.cpp");
+        std::fs::write(&path, b"a b").unwrap();
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).unwrap();
+        let sink = MemorySink::new();
+        let options = DiagOptions::default();
+        let engine = DiagEngine::new(&sm, &options, sink.clone());
+        engine.emit(
+            Diag::new(DiagId::sema_ambiguous_reference, Span::empty(sm.loc(file, 0))).arg("a"),
+        );
+        let records = diag_records(&sm, &options, &sink.take());
+        let source = super::DiagnosticInputs {
+            errors: 1,
+            by_buffer: [(file, (0, sm.file_name(file).to_owned()))].into(),
+        };
+        let inputs =
+            [FileRef { path: path_bytes(&path), size: 3, content: content_digest(b"a b") }];
+        let mut same = super::diagnostics::UnitEvidence::default();
+        same.collect(1, &records, &inputs, Some(&source));
+        assert!(!same.diagnostics[0].sites.is_empty());
+        // Model an unrelated engine reusing the very same file id.
+        let mut mixed = super::diagnostics::UnitEvidence::default();
+        mixed.collect(2, &[records[0].clone(), records[0].clone()], &inputs, Some(&source));
+        assert_eq!(mixed.diagnostics.len(), 2);
+        assert!(mixed.diagnostics.iter().all(|d| d.sites.is_empty()));
+    }
+
+    #[test]
     fn wp438_uses_only_typed_candidate_notes_for_ambiguity() {
         use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink, diag_records};
         use kiln_source::{SourceManager, Span};

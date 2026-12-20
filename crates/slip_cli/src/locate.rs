@@ -493,6 +493,7 @@ fn first_of_least(s: &Side, key: &Digest, keep: impl Fn(&UnitAt) -> bool) -> Opt
 /// The site of a trace's first mark (offset 0), with `what`.
 fn first_mark(t: &Trace, what: &str) -> Site {
     let mut site = t.marks.first().map_or_else(Site::default, |m| Site {
+        source: m.source,
         file: m.file.clone(),
         line: m.line,
         column: m.column,
@@ -518,6 +519,7 @@ fn site(t: &Trace, d: u64, s: &Side) -> Site {
     let end = t.marks.partition_point(|m| m.offset <= d);
     let mut site = match end.checked_sub(1).map(|i| &t.marks[i]) {
         Some(m) => Site {
+            source: m.source,
             file: m.file.clone(),
             line: m.line,
             column: m.column,
@@ -601,7 +603,7 @@ mod tests {
     }
 
     fn mark(offset: u64, node: &'static str, line: u64) -> Mark {
-        Mark { offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
+        Mark { source: None, offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
     }
 
     /// A side holding one unit of `key` (class `class`) with the trace

@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_apply::{Blobs as _, Files as _};
+use slip_apply::Blobs as _;
 use slip_exec::store::Store;
-use slip_model::hash::content_digest;
+
 use slip_model::json::Value;
 use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
@@ -17,7 +17,7 @@ use slip_reduce::ladder::{Ladders, Site};
 
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
-use crate::transform::store::{DiskFiles, StoreBlobs};
+use crate::transform::store::StoreBlobs;
 use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 
 /// Facts from the adopted survey, including unchanged files omitted from
@@ -160,7 +160,6 @@ struct Index<'a> {
     survey: &'a Survey,
     image: &'a Overlay,
     movers: &'a BTreeSet<Digest>,
-    lines: BTreeMap<Digest, Vec<u64>>,
 }
 
 impl<'a> Index<'a> {
@@ -170,14 +169,7 @@ impl<'a> Index<'a> {
         ladders: &'a Ladders,
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
-        let mut this = Self {
-            pre: BTreeMap::new(),
-            post: BTreeMap::new(),
-            survey,
-            image,
-            movers,
-            lines: BTreeMap::new(),
-        };
+        let mut this = Self { pre: BTreeMap::new(), post: BTreeMap::new(), survey, image, movers };
         for (site, ladder) in &ladders.sites {
             let (path, lo, hi, _) = coordinates(site);
             let edited = ladder.number() != 0;
@@ -230,7 +222,7 @@ impl<'a> Index<'a> {
 
     fn declaration(&self, found: &mut Matches, at: Address<'_>) {
         // Map an unchanged declaration point back through earlier edits.
-        // A point in a write is handled by the edited-site matcher.
+        // A declaration inside a write has no unchanged point to map.
         let mut offset = at.lo;
         if let Some(i) = self.image.find(at.path) {
             let spans = &self.image.files[i].spans;
@@ -263,44 +255,32 @@ impl<'a> Index<'a> {
             let rank = match site.kind {
                 Kind::Subject | Kind::Caret => 0,
                 Kind::Frame => 1,
-                Kind::Range => 2,
                 Kind::Declaration => {
                     self.declaration(&mut found, at);
-                    3
+                    continue;
                 }
-                Kind::Note => continue,
+                Kind::Range | Kind::Note => continue,
             };
             self.add(&mut found, at, rank);
         }
         found.resolve()
     }
 
-    fn finding(
-        &mut self,
-        f: &Finding,
-        read: &impl Fn(&[u8], Content, bool) -> Option<Vec<u8>>,
-    ) -> Target {
+    fn finding(&self, f: &Finding) -> Target {
+        let Some(location) = &f.location else { return Target::Unattributed };
         let mut found = Matches::default();
-        if let Some(location) = &f.location {
-            for (mark, post) in [(&location.post, true), (&location.pre, false)] {
-                let path = mark.file.as_slice();
-                let Some(content) = self.content(path, post) else { continue };
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    self.lines.entry(content.content)
-                {
-                    let Some(bytes) = read(path, content, post) else { continue };
-                    if bytes.len() as u64 != content.size
-                        || content_digest(&bytes) != content.content
-                    {
-                        continue;
-                    }
-                    entry.insert(line_starts(&bytes));
-                }
-                let Some(lo) = point(&self.lines[&content.content], content.size, mark) else {
-                    continue;
-                };
-                self.add(&mut found, Address { path, lo, hi: lo, post }, 0);
+        let mut located = false;
+        for (mark, post) in [(&location.post, true), (&location.pre, false)] {
+            let Some(point) = mark.source else { continue };
+            let path = mark.file.as_slice();
+            if self.content(path, post) != Some(point.buffer) || point.offset >= point.buffer.size {
+                return Target::Unattributed;
             }
+            located = true;
+            self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);
+        }
+        if !located {
+            return Target::Unattributed;
         }
         if let Some(unit) =
             f.key.and_then(|k| self.survey.unit(k)).filter(|k| self.movers.contains(k))
@@ -311,27 +291,11 @@ impl<'a> Index<'a> {
     }
 }
 
-// Kiln's physical line/column is one-based in bytes, with CR, LF and CRLF
-// line endings. Do not let a bad column spill into a different line.
-fn line_starts(bytes: &[u8]) -> Vec<u64> {
-    let mut starts = vec![0];
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
-            starts.push(i as u64 + 1);
-        }
-    }
-    starts
-}
-
-fn point(lines: &[u64], size: u64, mark: &Mark) -> Option<u64> {
-    let i = usize::try_from(mark.line.checked_sub(1)?).ok()?;
-    let point = lines.get(i)?.checked_add(mark.column.checked_sub(1)?)?;
-    (point < lines.get(i + 1).copied().unwrap_or(size)).then_some(point)
-}
-
 fn mark(m: &Mark) -> Value {
     json_obj(vec![
         ("path", text(&m.file)),
+        ("offset", m.source.map_or(Value::Null, |p| json_u64(p.offset))),
+        ("content", m.source.map_or(Value::Null, |p| digest(&p.buffer.content))),
         ("line", json_u64(m.line)),
         ("column", json_u64(m.column)),
         ("node", Value::Str(m.node.clone())),
@@ -416,7 +380,6 @@ impl Round {
     pub fn attribute(
         &mut self,
         survey: &Survey,
-        store: &Store,
         image: &Overlay,
         ladders: &Ladders,
         movers: &BTreeSet<Digest>,
@@ -428,14 +391,7 @@ impl Round {
         if rejected.rejected.is_empty() {
             return;
         }
-        let mut index = Index::new(survey, image, ladders, movers);
-        let read = |path: &[u8], content: Content, post: bool| {
-            if post && image.find(path).is_some() {
-                StoreBlobs(store).get(content.content).ok()
-            } else {
-                DiskFiles.read(path).ok()
-            }
-        };
+        let index = Index::new(survey, image, ladders, movers);
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
@@ -444,7 +400,7 @@ impl Round {
                 }
             }
             for f in report.ladder_findings(&id) {
-                self.add(Some(id), "finding", index.finding(f, &read), finding_detail(f));
+                self.add(Some(id), "finding", index.finding(f), finding_detail(f));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
@@ -483,7 +439,9 @@ mod tests {
     use crate::verify_diagnostics::{Site as Written, UnitEvidence};
     use slip_model::FileRef;
     use slip_model::edits::Side;
+    use slip_model::hash::content_digest;
     use slip_model::overlay::{OverlayFile, OverlaySpan};
+    use slip_model::verdict::SourcePoint;
     use slip_model::verdict::{FindingKind, Where};
     use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
 
@@ -587,8 +545,45 @@ mod tests {
         assert_eq!(index.diagnostic(&stale), Target::Unattributed);
     }
 
+    #[test]
+    fn wp465_range_containing_an_edit_does_not_outrank_the_caret_site() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        for kind in [Kind::Range, Kind::Declaration] {
+            let mut d = diag(&[(Kind::Caret, 5), (kind, 1)]);
+            d.sites[1].hi = 6;
+            assert_eq!(index.diagnostic(&d), Target::Unedited(range(2)));
+            d.sites.remove(0);
+            assert_eq!(index.diagnostic(&d), Target::Unattributed);
+        }
+    }
+
+    #[test]
+    fn wp465_declaration_in_a_write_cannot_name_a_unit() {
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.members.get_mut(PATH).unwrap().insert(MemberUnit { lo: 1, hi: 2, key: KEY });
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Declaration, 2)])), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp465_ambiguous_key_cannot_choose_the_first_unit() {
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.units.insert(KEY, BTreeSet::from([KEY, READER]));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.finding(&finding(7, 11)), Target::Unattributed);
+    }
+
     fn finding(pre: u64, post: u64) -> Finding {
-        let mark = |column| Mark { file: PATH.to_vec(), line: 1, column, ..Mark::default() };
+        let mark = |column: u64, bytes| Mark {
+            file: PATH.to_vec(),
+            line: 99,
+            column: 999,
+            source: column
+                .checked_sub(1)
+                .map(|offset| SourcePoint { offset, buffer: content(bytes) }),
+            ..Mark::default()
+        };
         Finding {
             kind: FindingKind::Changed,
             key: Some(KEY),
@@ -596,39 +591,36 @@ mod tests {
             pre: Some(KEY),
             post: Some(READER),
             name: String::new(),
-            location: Some(Where { pre: mark(pre), post: mark(post) }),
+            location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
     }
 
     #[test]
     fn wp465_finding_uses_exact_pre_and_post_marks_before_the_unit_key() {
         let (survey, image, ladders, movers) = fixture();
-        let mut index = Index::new(&survey, &image, &ladders, &movers);
-        let mut lookup =
-            |f| index.finding(&f, &|_, _, post| Some(if post { POST } else { PRE }.to_vec()));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let lookup = |f| index.finding(&f);
         assert_eq!(lookup(finding(5, 8)), Target::Edited(range(4)));
         assert_eq!(lookup(finding(0, 2)), Target::Edited(range(0)));
         assert_eq!(lookup(finding(5, 0)), Target::Edited(range(4)));
-        assert_eq!(lookup(finding(0, 0)), Target::Unit(KEY));
+        assert_eq!(lookup(finding(0, 0)), Target::Unattributed);
         assert_eq!(lookup(finding(3, 6)), Target::Unit(KEY));
-        assert_eq!(
-            point(
-                &line_starts(POST),
-                POST.len() as u64,
-                &Mark { line: 2, column: 1, ..Mark::default() }
-            ),
-            Some(13)
-        );
+        let mut stale = finding(5, 8);
+        stale.location.as_mut().unwrap().post.source.as_mut().unwrap().buffer = content(PRE);
+        assert_eq!(lookup(stale), Target::Unattributed);
+        let mut absent = finding(5, 8);
+        absent.location = None;
+        assert_eq!(lookup(absent), Target::Unattributed);
     }
 
     #[test]
     fn wp465_conflicting_finding_sites_are_listed_unattributed_and_never_accepted() {
         let (survey, image, ladders, movers) = fixture();
-        let mut index = Index::new(&survey, &image, &ladders, &movers);
+        let index = Index::new(&survey, &image, &ladders, &movers);
         // A change at B first differs at A in the old trace. The new
         // trace points at B. Choosing either by order would guess.
         let f = finding(1, 8);
-        let target = index.finding(&f, &|_, _, post| Some(if post { POST } else { PRE }.to_vec()));
+        let target = index.finding(&f);
         let mut round = Round::default();
         round.add(Some(READER), "finding", target, finding_detail(&f));
         assert!(!round.can_accept());
@@ -647,14 +639,10 @@ mod tests {
         let bad = range(4);
         let wrong = range(0);
         for (round_id, expected) in [(1, wrong), (2, bad)] {
-            let mut index = Index::new(&survey, &image, &ladders, &movers);
-            let (post, f) = if round_id == 1 {
-                (POST, finding(1, 2))
-            } else {
-                (b"+a b cc d\r\ne".as_slice(), finding(1, 6))
-            };
-            let target =
-                index.finding(&f, &|_, _, after| Some(if after { post } else { PRE }.to_vec()));
+            let index = Index::new(&survey, &image, &ladders, &movers);
+            let mut f = if round_id == 1 { finding(1, 2) } else { finding(1, 6) };
+            f.location.as_mut().unwrap().post.source.as_mut().unwrap().buffer = image.files[0].post;
+            let target = index.finding(&f);
             let mut round = Round::default();
             round.add(Some(READER), "finding", target, finding_detail(&f));
             assert!(!round.can_accept());
@@ -671,6 +659,42 @@ mod tests {
                 image.validate().unwrap();
             }
         }
+    }
+
+    #[test]
+    fn wp465_rejected_reader_without_direct_findings_is_counted_once() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, ladders, movers) = fixture();
+        // Derived and indeterminate mismatches yield no direct findings
+        // (covered at the report boundary in run/migration.rs).
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+        let mut round = Round::default();
+        round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &Evidence::new());
+        assert!(!round.can_accept());
+        assert_eq!(round.unattributed, BTreeSet::from([READER]));
+        let row = round.json(1, &KEY, Value::Null);
+        assert_eq!(row.get("counts").unwrap().get("unattributed"), Some(&json_u64(1)));
+        let [one] = row.get("refutations").unwrap().as_array().unwrap() else { panic!("{row:?}") };
+        assert_eq!(one.get("reader"), Some(&digest(&READER)));
+        assert_eq!(one.get("reason").unwrap().as_str(), Some("rejected_reader"));
+        assert_eq!(one.get("blame").unwrap().as_str(), Some("unattributed"));
     }
 
     #[test]

@@ -518,7 +518,6 @@ impl Projection {
             }
             blame.attribute(
                 &self.survey,
-                basis.store,
                 &overlay,
                 &self.ladders,
                 &movers,
@@ -855,6 +854,15 @@ mod tests {
         projection.ladders.reset_all();
         assert!(projection.ladders.sites.values().all(|l| l.number() == 0));
     }
+    #[test]
+    fn wp465_stopped_reader_retries_once_without_a_new_choice() {
+        let mut progress = Progress::default();
+        let reader = Digest([1; 32]);
+        assert!(progress.retry_stopped(&BTreeSet::from([reader])));
+        assert!(!progress.retry_stopped(&BTreeSet::from([reader])));
+        assert!(!progress.retry_stopped(&BTreeSet::new()));
+    }
+
     #[test]
     fn wp463_progress_follows_each_refuted_rung_past_three_and_stops_on_repetition() {
         let at = site(b"/x.h", 1, 2);

@@ -79,21 +79,34 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
     );
     let result = report(&summary);
     let round = &rows(&summary, "rounds")[0];
-    let [pass] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    // WP-465 locates the changed reference even though every binding slot
+    // answered. The driver can now repair its subject before withdrawal.
+    let [pass, repaired] = rows(round, "judge_passes") else { panic!("{round:?}") };
     assert!(get_u64(pass, "m4.rq.cert.post").unwrap() > 0);
-    for field in ["m4.rq.judge.refuted", "m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
+    for field in ["m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
         assert_eq!(get_u64(pass, field), Some(0));
     }
-    assert!(rows(result, "sites").iter().all(|s| rows(s, "refutations").is_empty()));
-    let [reader] = rows(pass, "judge_unattributed_observers") else { panic!("{pass:?}") };
+    assert_eq!(get_u64(pass, "m4.rq.judge.refuted"), Some(2));
+    assert_eq!(get_u64(repaired, "m4.rq.judge.refuted"), Some(0));
+    assert!(rows(pass, "judge_unattributed_observers").is_empty());
     let [rejected, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(rejected.get("overlay"), pass.get("overlay"));
     assert!(
         rows(rejected.get("run_wide").unwrap(), "reasons").contains(&Value::Str("mismatch".into()))
     );
-    let [event] = rows(result.get("withdrawal").unwrap(), "events") else { panic!("{result:?}") };
-    assert_eq!(event.get("verify_round"), pass.get("verify_round"));
-    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader));
+    let changed = rows(rejected, "refutations")
+        .iter()
+        .find(|row| get_str(row.get("evidence").unwrap(), "kind") == Some("Changed"))
+        .unwrap();
+    let call = SHADOW.find("f(1)").unwrap() as u64;
+    assert_eq!(get_str(changed, "blame"), Some("unedited"));
+    assert_eq!(get_u64(changed.get("target").unwrap(), "lo"), Some(call));
+    let evidence = changed.get("evidence").unwrap();
+    assert_eq!(get_u64(evidence.get("pre").unwrap(), "offset"), Some(call));
+    assert_eq!(get_u64(evidence.get("post").unwrap(), "offset"), Some(call - 2));
+    assert_eq!(rows(result, "pins").len(), 1);
+    assert!(rows(result.get("withdrawal").unwrap(), "events").is_empty());
+    assert!(rows(rechecked, "refutations").is_empty());
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert!(rows(&summary, "changed_files").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());

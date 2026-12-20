@@ -179,6 +179,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Shard, String> {
+    let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
     }
@@ -419,6 +420,12 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         match post_side {
             Some(post_side) if same => {
                 locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+                if !ladders {
+                    for place in v.findings.iter_mut().filter_map(|f| f.location.as_mut()) {
+                        place.pre.source = None;
+                        place.post.source = None;
+                    }
+                }
                 locate::fill_one_sided(
                     &mut one_sided,
                     locate_n,
@@ -964,11 +971,9 @@ fn overlay_walk<'o>(
                     .filter_map(|f| loaded.entry_of(&f.path))
                     .filter(|&i| !loaded.is_gone(i))
                     .collect();
-                if loaded.load_indices(store, &mut entries.into_iter())? != 0 {
-                    if !stop {
-                        continue;
-                    }
-                    unit.diagnostics.clear();
+                let added = loaded.load_indices(store, &mut entries.into_iter())?;
+                if retry_stopped_overlay(unit, added != 0, stop) {
+                    continue;
                 }
             }
             return Ok((shard, None, None));
@@ -1047,6 +1052,19 @@ fn post_again<R: Send>(
         ),
         Some(t) => overlay_again(params, &t.loaded, observer, round, f),
     }
+}
+
+// A stopped parse of an incomplete overlay cannot supply final locations.
+// A retry starts with a fresh capture, even if the parse limit prevents it.
+fn retry_stopped_overlay(
+    unit: &mut slip_kiln::diagnostics::UnitEvidence,
+    added: bool,
+    stop: bool,
+) -> bool {
+    if added {
+        unit.diagnostics.clear();
+    }
+    added && !stop
 }
 
 /// Step 6's second parse (§5.2) of an overlay image: the post-image through
@@ -3022,6 +3040,21 @@ mod tests {
         assert!(!as_recorded_with(&f.path, missing));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
+        use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
+        let mut unit = UnitEvidence {
+            cut_short: true,
+            diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
+        };
+        assert!(!retry_stopped_overlay(&mut unit, false, true));
+        assert_eq!(unit.diagnostics.len(), 1);
+        let mut retried = unit.clone();
+        assert!(retry_stopped_overlay(&mut retried, true, false));
+        assert!(!retry_stopped_overlay(&mut unit, true, true));
+        assert!(unit.cut_short && unit.diagnostics.is_empty());
     }
 
     fn test_target_tmp() -> PathBuf {

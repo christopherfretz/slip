@@ -903,6 +903,7 @@ fn s7_1_groups_across_observers_and_their_order() {
     let named_at = |kind, k, file: &str, name: &str| Finding {
         location: Some(Where {
             pre: Site {
+                source: None,
                 file: file.as_bytes().to_vec(),
                 line: 3,
                 column: 7,
@@ -910,6 +911,7 @@ fn s7_1_groups_across_observers_and_their_order() {
                 what: "refers to a::f(int)".into(),
             },
             post: Site {
+                source: None,
                 file: file.as_bytes().to_vec(),
                 line: 3,
                 column: 7,
@@ -1137,6 +1139,7 @@ fn sample() -> Report {
     ];
     let mut r = Report::new(header(image, 6), &declared(&[0x21], &[0x22], &[0x21, 0x23]));
     let call = |what: &str| Site {
+        source: None,
         file: b"/src/app/main.cpp".to_vec(),
         line: 12,
         column: 5,
@@ -1243,6 +1246,7 @@ fn s7_1_text_escapes_paths_and_strings() {
     let image = vec![(nasty.as_bytes().to_vec(), b"/p\xff\n".to_vec())];
     let mut r = Report::new(header(image, 3), &Declared::none());
     let site = Site {
+        source: None,
         file: nasty.as_bytes().to_vec(),
         line: 1,
         column: 2,
