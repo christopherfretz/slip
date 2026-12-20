@@ -1,0 +1,5 @@
+WP-469: `using legacy::N;` names a class and a function of the same name. The class
+stays, the function moves, and the respelled `using ::acme::N;` names the function
+alone: the call is the same, but the using-declaration lost the class. The type side
+keeps its comparison: verify must not accept it.
+clang++-19 -std=c++20: pre and post both compile.

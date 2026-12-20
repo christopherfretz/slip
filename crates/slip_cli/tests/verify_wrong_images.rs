@@ -1286,6 +1286,13 @@ wrong_images! {
     wp298_function_to_builtin => "wp298/w2-function-to-builtin";
     wp298_spec_builtin_candidate_gained => "wp298/a2-spec-builtin-candidate-gained";
     wp298_spec_builtin_to_function => "wp298/w3-spec-builtin-to-function";
+    // WP-469: a using-declaration of an overload set is respelled with no key,
+    // so the digest comparison alone carries what its set denotes.
+    wp469_set_lost => "wp469/set-lost";
+    wp469_set_whole_right => "wp469/set-whole-right";
+    wp469_other_namespace_function => "wp469/other-namespace-function";
+    wp469_type_and_function_type_lost => "wp469/type-and-function-type-lost";
+    wp469_type_and_function_right => "wp469/type-and-function-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

@@ -112,3 +112,10 @@ rule without `created acme` rejected the right image too, with the same finding)
   are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
   `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
   (`holder/differs`). All observe at `-fclang-compat=19`.
+- wp469: a using-declaration of an overload set, respelled with no key (`spec/migrate.md`
+  §11.5), so no spelling obligation checks it and the digest comparison alone must
+  carry its set. `set-lost` (a target stays behind, the call selects another
+  overload), `other-namespace-function` (the new root already declared a same-named
+  function, which the call now selects) and `type-and-function-type-lost` (a class
+  and a function of one name, the class stays) are rejected; `set-whole-right` and
+  `type-and-function-right` move the whole set and are accepted.
