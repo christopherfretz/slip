@@ -2494,3 +2494,6 @@ fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
 
 #[path = "transform_map/nested.rs"]
 mod nested;
+
+#[path = "transform_map/zz_review478.rs"]
+mod zz_review478;
