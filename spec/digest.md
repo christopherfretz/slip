@@ -4288,6 +4288,19 @@ Walk-order ordinals are never used for written locals, so adding or removing a
 local inside an edit hole does not shift the digest of references outside the
 hole.
 
+**Expanded locals (WP-473).** Elements of a pack can share the same
+declaring name. For a local structured binding, also write the §4.3
+key form of its reference, including the decomposition variable's
+`Ast::local_index` and the binding's position in Kiln's full
+`decomp_bindings` list. This applies equally to ordinary bindings and
+expanded elements, including bindings before or after a pack. For a
+`DeclRefExpr` that Kiln marks in `TemplateTables::pack_index_written`
+and that names a `ParmVar`, also write the §4.3 key form with that
+parameter's `ParamData.index`. Read the declaration Kiln selected.
+The expression that spells the index can be identical on both sides
+even when the selected declaration changes. This adds no field to the
+flat digest.
+
 ### 15.2 Attribution table (entity digest field → node)
 
 Every field of the flat entity digest (§1–§9, `spec/digest-kinds.md`)
@@ -4315,7 +4328,7 @@ change to a fact of its parent.
 | **Expressions** (all 97 `ExprKind`s, `expr.rs`) | `ExprKind`, `ExprFlags`, `ValueCategory`, `ObjectKind`, expression `QualType`, `ExprDeps`, operator/cast/trait/literal/char/string/radix/fp-override/predefined (with `local::write_scope_names`)/source-loc (with `local::write_scope_names`)/storage-duration/construction/new-init/non-odr-use tags, resolved `Ref` (callee / `DeclRefExpr` / member / constructor / destructor / operator / `NonTypeTemplateParm`), `Designator` / `OffsetofStep` metadata, `own_spelling` | Expr node (`InitListExpr` — with synthetic `DOMAIN_SYNTH_INIT_RUN` for GNU range runs `len > 1` — and synthetic `ArgList` have `IS_LIST`); children: sub-expressions, callee & `ArgList`, cast operand, init elements, lambda closure `Decl` (via `LambdaId`) |
 | **Implicit conversions** (`ImplicitCastExpr`) | `CastKind`, target `QualType`, `ValueCategory`, `BasePath` steps, `own_spelling`; `L2R_SCALAR` flag set when `CastKind::LValueToRValue` on scalar type | `ImplicitCastExpr` node (implicit, `WRITTEN == 0`); child: operand `Expr` |
 | **Types & Qualifiers** (`types.rs`) | Canonical/sugar type stream written into the owning node's shallow stream (`write_type`), with any `own_spelling` facts drained into the same node | Owning `Decl`, `Stmt`, or `Expr` node |
-| **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
+| **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal), with the extra §4.3 identity for local bindings and selected parameters (§15.1) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
 | **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
 
 **Context facts and how verify covers them.** Five cross-declaration context

@@ -314,6 +314,62 @@ fn node_digest_local_by_place() {
     assert_eq!(h_pre, h_post);
 }
 
+/// At the WP-472 pin, an ordinary captured element names its enclosing
+/// parameter. A pack init-capture names an unnumbered closure variable.
+#[test]
+fn wp473_selected_capture_records() {
+    for (capture, name) in [
+        ("ts...", "ts"),
+        ("&ts...", "ts"),
+        ("=", "ts"),
+        ("&", "ts"),
+        ("...xs = ts", "xs"),
+        ("&...xs = ts", "xs"),
+    ] {
+        let pre = format!(
+            "template <class... T> int each(T... ts) {{ return [{capture}] {{ return {name}...[1]; }}(); }}\n\
+             int ua() {{ return each(1, 2); }}\n"
+        );
+        parse_cpp(&pre, "c++26", |input| {
+            let ast = input.ast;
+            let mut selected = ast.templates.pack_index_written.iter();
+            let (e, _) = selected.next().expect("one selected element");
+            assert!(selected.next().is_none(), "{capture}");
+            assert!(ast.templates.pack_index_origin.contains(e));
+            assert_eq!(ast.exprs.get(e).kind(), ExprKind::DeclRefExpr);
+            let d = ast.exprs.decl(e);
+            let owner = ast.decls.get(d).ctx().expect("enclosing function");
+            if name == "ts" {
+                assert_eq!(ast.decls.get(d).kind(), DeclKind::ParmVar, "{capture}");
+                assert_eq!(ast.decls.param(d).unwrap().index, 1, "{capture}");
+                assert_eq!(ast.decls.get(owner).kind(), DeclKind::Function, "{capture}");
+            } else {
+                assert_eq!(ast.decls.get(d).kind(), DeclKind::Var, "{capture}");
+                assert_eq!(ast.local_index(d), None, "{capture}");
+                assert_eq!(ast.decls.get(owner).kind(), DeclKind::CXXMethod, "{capture}");
+            }
+        });
+    }
+}
+
+/// Map two declaring places together to isolate the binding slot from
+/// the local place. A non-pack decomposition uses the very same index form.
+#[test]
+fn wp473_ordinary_binding_slots_survive_equal_mapped_places() {
+    let tree = |name: &str| {
+        let src =
+            format!("struct S {{ int x, y; }}; int f(S s) {{ auto [a, b] = s; return {name}; }}");
+        parse_cpp(&src, "c++20", |p| {
+            with_ctx(p, |c| c.entity_tree_mapped(find_fn(p.ast, "f"), &|_| 0))
+        })
+    };
+    let (a, b) = (tree("a"), tree("b"));
+    assert_eq!(a.cause, None);
+    assert_eq!(b.cause, None);
+    assert_ne!(a.t_root, b.t_root);
+    assert_eq!(a.t_root, tree("a").t_root);
+}
+
 // ===========================================================================
 // 3. holed-digest-hole-count-irrelevant
 #[test]

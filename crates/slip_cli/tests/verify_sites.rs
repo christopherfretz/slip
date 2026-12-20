@@ -14,13 +14,17 @@ use slip_model::Digest;
 /// Parses `source` as `main.cpp` and gives `f` the input and its
 /// tokens on a stack the walk can use.
 fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send) -> R {
+    parsed_as(source, "c++20", f)
+}
+
+fn parsed_as<R: Send>(
+    source: &str,
+    std: &str,
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
     let files = [("main.cpp", source)];
-    let snippet = slip_kiln::snippet::Snippet {
-        files: &files,
-        main: "main.cpp",
-        include: &[""],
-        std: "c++20",
-    };
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
     let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
@@ -80,12 +84,17 @@ fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
 /// being `from` in `pre` and `to` in `post` (each of the same length
 /// and at the same offset, so the offset map is the identity).
 fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
+    decided_as("c++20", pre, from, post, to)
+}
+
+fn decided_as(std: &str, pre: &str, from: &str, post: &str, to: &str) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
     let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
-    let p =
-        parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
-    let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let p = parsed_as(pre, std, |input, tokens| {
+        pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+    });
+    let q = parsed_as(post, std, |input, tokens| post_sides(input, tokens, &p, &sites));
     decide(&p, Some(&q), 0)
 }
 
@@ -361,4 +370,213 @@ fn wp473_pack_query_at_the_place_is_still_dependent() {
             assert_eq!(site_place(input, tokens, &site(pre, name)), Err(Dependent), "{name}");
         }
     });
+}
+
+/// `pre` with the swap only (control: accepted), and with the swap plus
+/// `from` -> `to` (same length; must not be accepted).
+fn control_and_twin(name: &str, std: &str, pre: &str, from: &str, to: &str) {
+    assert_eq!(from.len(), to.len(), "{name}: same length");
+    assert!(pre.contains(from), "{name}");
+    let swap = pre.replacen("foo(a, b)", "bar(b, a)", 1);
+    let control = decided_as(std, pre, "foo(a, b)", &swap, "bar(b, a)");
+    assert_eq!(control.accepted.len(), 1, "{name} control: {control:?}");
+    let twin = swap.replacen(from, to, 1);
+    assert_ne!(twin, swap);
+    let d = decided_as(std, pre, "foo(a, b)", &twin, "bar(b, a)");
+    assert!(d.accepted.is_empty(), "{name} twin accepted: {d:?}");
+    assert_eq!(d.refused.get("holed_differs"), Some(&1), "{name}: {d:?}");
+    assert!(d.consequences.is_empty(), "{name} twin labelled: {d:?}");
+}
+
+const DECLS: &str = "int foo(int a, int b);\nint bar(int a, int b);\n";
+
+/// A parameter pack index changed in the same statement as the swap:
+/// `ts...[0]` -> `ts...[1]` (a different element of the instance).
+#[test]
+fn wp473_param_index_same_statement() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + ts...[0];\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("param-same", "c++26", &pre, "ts...[0]", "ts...[1]");
+}
+
+/// The same in another statement of the body.
+#[test]
+fn wp473_param_index_other_statement() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         int r = ts...[0];\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + r;\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("param-other", "c++26", &pre, "ts...[0]", "ts...[1]");
+}
+
+/// An NTTP pack index: `xs...[0]` -> `xs...[1]`.
+#[test]
+fn wp473_nttp_index() {
+    let pre = format!(
+        "{DECLS}template <int... xs> int each(int a) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + (a + xs...[0]);\n}}\n\
+         int ua() {{ return each<1, 2>(3); }}\n"
+    );
+    control_and_twin("nttp", "c++26", &pre, "xs...[0]", "xs...[1]");
+}
+
+/// A type pack index: `T...[0]` -> `T...[1]` (int vs long).
+#[test]
+fn wp473_type_index() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + int(sizeof(T...[0]));\n}}\n\
+         int ua() {{ return each(1, 2LL); }}\n"
+    );
+    control_and_twin("type", "c++26", &pre, "T...[0]", "T...[1]");
+}
+
+/// `sizeof...` of another pack of the same length: `sizeof...(T)` ->
+/// `sizeof...(U)`.
+#[test]
+fn wp473_sizeof_other_pack() {
+    let pre = format!(
+        "{DECLS}template <class... T> struct P {{}};\n\
+         template <class... T, class... U> int each(P<T...>, P<U...>) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + int(sizeof...(T));\n}}\n\
+         int ua() {{ return each(P<int, int>{{}}, P<long, long>{{}}); }}\n"
+    );
+    control_and_twin("sizeof-other", "c++17", &pre, "sizeof...(T)", "sizeof...(U)");
+}
+
+/// A structured-binding pack: `xs...[0]` -> `xs...[1]`.
+#[test]
+fn wp473_structured_binding_index() {
+    let pre = format!(
+        "{DECLS}struct S {{ int x, y; }};\n\
+         template <class Q> int each(Q q) {{\n  \
+         auto [...xs] = q;\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + xs...[0];\n}}\n\
+         int ua() {{ return each(S{{1, 2}}); }}\n"
+    );
+    control_and_twin("binding", "c++26", &pre, "xs...[0]", "xs...[1]");
+}
+
+/// A sibling fold outside the lambda: left fold -> right fold of `-`
+/// (different values).
+#[test]
+fn wp473_sibling_fold() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + int(sizeof...(ts)) + (0 - ... - ts);\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("fold", "c++17", &pre, "(0 - ... - ts)", "(ts - ... - 0)");
+}
+
+/// A nested generic lambda whose index depends on its own parameter: the
+/// member named in the index changes (`value` 0 -> `other` 1).
+#[test]
+fn wp473_generic_lambda_own_index() {
+    let pre = format!(
+        "{DECLS}struct Index {{ static constexpr int value = 0; static constexpr int other = 1; }};\n\
+         template <class... T> int each(T... ts) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + \
+         [&](auto i) {{ return ts...[decltype(i)::value]; }}(Index{{}});\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("generic", "c++26", &pre, "::value]", "::other]");
+}
+
+/// The same lambda holds the swap and an index that changes.
+#[test]
+fn wp473_index_in_the_same_lambda() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         return [&](int a, int b) {{ int r = foo(a, b); return r + ts...[0]; }}(1, 2);\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("same-lambda", "c++26", &pre, "ts...[0]", "ts...[1]");
+}
+
+/// The site in a lambda inside a pack index's index expression: the
+/// instance keeps no node at the site, so it is refused (`unaligned`)
+/// whether or not `packish` lists the pack index.
+#[test]
+fn wp473_site_inside_a_pack_index() {
+    let pre = "constexpr int foo(int a, int b) { return a - b + 1; }\n\
+               constexpr int bar(int a, int b) { return b - a + 1; }\n\
+               template <class... T> int each(T... ts) {\n  \
+               return ts...[[](int a, int b) { return foo(a, b); }(0, 0)];\n}\n\
+               int ua() { return each(1, 2); }\n";
+    let post = pre.replacen("foo(a, b)", "bar(b, a)", 1);
+    let d = decided_as("c++26", pre, "foo(a, b)", &post, "bar(b, a)");
+    assert_eq!(d.refused.get("unaligned"), Some(&1), "{d:?}");
+    assert!(d.accepted.is_empty(), "{d:?}");
+    assert!(d.consequences.is_empty(), "{d:?}");
+}
+
+/// A default capture of the parameter pack is admissible. The element
+/// selected by the sibling lambda is still part of the comparison.
+#[test]
+fn wp473_captured_parameter_index() {
+    let pre = format!(
+        "{DECLS}template <class... T> int each(T... ts) {{\n  \
+         return [](int a, int b) {{ return foo(a, b); }}(1, 2) + \
+         [=] {{ return ts...[0]; }}();\n}}\nint ua() {{ return each(1, 2); }}\n"
+    );
+    control_and_twin("captured", "c++26", &pre, "ts...[0]", "ts...[1]");
+}
+
+/// An explicit pack capture or pack init-capture has its own definition-wide
+/// guard. Even the swap alone cannot certify that lambda.
+#[test]
+fn wp473_explicit_pack_captures_and_init_captures_still_refuse_both_images() {
+    for (capture, name) in
+        [("ts...", "ts"), ("&ts...", "ts"), ("...xs = ts", "xs"), ("&...xs = ts", "xs")]
+    {
+        let pre = format!(
+            "{DECLS}template <class... T> int each(T... ts) {{\n  \
+             return [{capture}](int a, int b) {{ return foo(a, b) + {name}...[0]; }}(1, 2);\n}}\n\
+             int ua() {{ return each(1, 2); }}\n"
+        );
+        let swap = pre.replace("foo(a, b)", "bar(b, a)");
+        for post in [swap.clone(), swap.replace("...[0]", "...[1]")] {
+            let d = decided_as("c++26", &pre, "foo(a, b)", &post, "bar(b, a)");
+            assert!(d.accepted.is_empty(), "{post}: {d:?}");
+            let reason =
+                if name == "ts" && post != swap { "holed_differs" } else { "generic_lambda" };
+            assert_eq!(d.refused.get(reason), Some(&1), "{post}: {d:?}");
+        }
+    }
+}
+
+/// The use and its written index are byte-identical. Only Kiln's selection
+/// differs. In each case there is also a preceding non-pack declaration.
+#[test]
+fn wp473_the_selected_element_matters_even_with_an_unchanged_index_expression() {
+    for (name, body) in [
+        ("parameter", "template<class... T> int each(int p, T... ts) { return [](int a, int b) { return foo(a, b); }(1, 2) + ts...[pick]; }
+            int ua() { return each(0, 1, 2); }"),
+        ("binding", "struct S { int a, b, c; };
+            template<class Q> int each(Q q) { auto [p, ...xs] = q; return [](int a, int b) { return foo(a, b); }(1, 2) + xs...[pick]; }
+            int ua() { return each(S{0, 1, 2}); }")
+    ] {
+        let pre = format!("{DECLS}constexpr int pick = 0;\n{body}\n");
+        control_and_twin(name, "c++26", &pre, "pick = 0", "pick = 1");
+    }
+}
+
+#[test]
+fn wp473_ordinary_and_pack_bindings_share_one_decomposition() {
+    let pre = format!(
+        "{DECLS}struct S {{ int a, b, c, d; }};
+         template<class Q> int each(Q q) {{
+           auto [x, ...xs, y] = q;
+           return [](int a, int b) {{ return foo(a, b); }}(1, 2) + xs...[0] + x;
+         }}
+         int ua() {{ return each(S{{0, 1, 2, 3}}); }}\n"
+    );
+    control_and_twin("first-last", "c++26", &pre, "+ x;", "+ y;");
+    control_and_twin("middle", "c++26", &pre, "xs...[0]", "xs...[1]");
 }

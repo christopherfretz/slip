@@ -1236,6 +1236,12 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     s.uv(REF_NONE).indeterminate(cause);
                 }
             }
+            // WP-473: pack and ordinary bindings use the same Kiln
+            // identity: decomposition variable and slot in its full list.
+            // Expanded elements share one written declaring name.
+            if kind == DeclKind::Binding {
+                crate::local::key_outer(self.w, s, d);
+            }
             return;
         }
         match self.w.key(d) {
@@ -3294,6 +3300,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 write_non_odr(&mut s, aux, "ExprNode/DeclRefExpr.aux");
                 if let Some(d) = DeclId::try_new(a) {
                     self.write_tree_ref(&mut s, d);
+                    // Kiln marks the reference selected by pack...[i].
+                    // Expanded parameters share the written place, but the
+                    // parameter index in §4.3 identifies the actual element.
+                    if ast.templates.pack_index_written.contains(e)
+                        && ast.decls.get(d).kind() == DeclKind::ParmVar
+                    {
+                        crate::local::key_outer(self.w, &mut s, d);
+                    }
                 } else {
                     s.uv(REF_NONE).indeterminate(Cause::Unaccounted("ExprNode/DeclRefExpr.a"));
                 }

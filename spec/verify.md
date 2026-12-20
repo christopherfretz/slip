@@ -3035,7 +3035,14 @@ accepted by Rule S when all five hold:
    to the queried pack. In `ts...[index]` this is the name `ts`, so a
    fold or expansion in `index` still counts. A separate reference to
    the same pack in the lambda is checked independently. The same
-   exact-node and one-write checks apply (WP-473).
+   exact-node and one-write checks apply (WP-473). When a pack index
+   selects a parameter or structured binding, compare the selected
+   element's identity in the surrounding tree (`spec/digest.md` §15.1).
+   A different selection outside the hole gives `holed_differs` even
+   if the pattern's declaring place is the same. A default capture
+   can still refer to the enclosing function's selected parameter.
+   Explicit pack captures and pack init-captures retain the definition-wide
+   lambda check above.
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
    one side only"): D is such a unit on both images, and the observer
    has no derived key on one side only (`verify.derived.only_pre` and
