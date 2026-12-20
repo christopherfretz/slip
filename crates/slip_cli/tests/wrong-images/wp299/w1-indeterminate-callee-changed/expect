@@ -1,0 +1,11 @@
+states mismatch
+tier 0
+refused r1
+findings 4
+finding changed outer::legacy::use(short)
+finding derived_changed bindings in alias kit::enable_if_t<false, lib::message &&>
+finding derived_indeterminate bindings in deduction of template <class, class> typename enable_if<!kit::is_reference_v<OS> && kit::is_base_of_v<raw_ostream, OS>, type-parameter-0-0 &&>::type outer::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<lib::message, short>
+finding derived_indeterminate bindings in the base-clause of kit::nothrow_dc<kit::del<int>>
+not_waived r1 changed 1 changed
+not_waived r1 derived_changed 1 derived_changed
+not_waived r4 deduction 1 unaccounted substitution/unaccounted
