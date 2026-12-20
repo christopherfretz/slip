@@ -44,11 +44,15 @@ pub struct TokenCover {
     pub not_instantiated: Vec<usize>,
 }
 
+/// Per token, each verified observer with the homes of its entries that
+/// have rows.
+type Vouching<'a> = BTreeMap<u64, Vec<(usize, Vec<&'a [Home]>)>>;
+
 /// The cover of every token some observer compared mapped, ascending by
 /// token (the module's rule).
 pub fn cover(observers: &[Observed<'_>]) -> Vec<TokenCover> {
     // Per token: the vouched homes of each verified observer.
-    let mut vouching: BTreeMap<u64, Vec<(usize, Vec<&[Home]>)>> = BTreeMap::new();
+    let mut vouching: Vouching<'_> = BTreeMap::new();
     for (i, o) in observers.iter().enumerate() {
         if !o.verified {
             continue;

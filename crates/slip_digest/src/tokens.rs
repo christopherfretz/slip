@@ -106,6 +106,9 @@ fn name_word(kind: ExprKind, a: u32, b: u32) -> Option<u32> {
     }
 }
 
+/// Per entry: its token, its rows, and its units by key and digest.
+type Entries = BTreeMap<WrittenRefId, (u64, u64, BTreeSet<(Digest, Digest)>)>;
+
 impl Walk<'_> {
     /// Decides, once before any unit is written, which pattern nodes the
     /// walk respells for `tokens` (the module's rules 1 to 3).
@@ -236,10 +239,9 @@ impl Walk<'_> {
         for u in written {
             by_digest.entry(u.digest).or_default().push(u);
         }
-        let mut homed: HashMap<ExprId, u64> = HashMap::new();
+        let mut traced: HashMap<ExprId, u64> = HashMap::new();
         // Per entry: (token, rows, units by key and digest).
-        let mut entries: BTreeMap<WrittenRefId, (u64, u64, BTreeSet<(Digest, Digest)>)> =
-            BTreeMap::new();
+        let mut entries: Entries = BTreeMap::new();
         let mut incomplete: BTreeSet<WrittenRefId> = BTreeSet::new();
         for (&e, &(entry, token, rows)) in &r.entry_of {
             entries.entry(entry).or_insert_with(|| (token, rows, BTreeSet::new()));
@@ -253,7 +255,7 @@ impl Walk<'_> {
             let Some(&(entry, _, _)) = r.entry_of.get(&e) else { continue };
             match by_digest.get(&digest).map(Vec::as_slice) {
                 Some([u]) if u.cause().is_none() && !u.collided => {
-                    *homed.entry(e).or_default() += 1;
+                    *traced.entry(e).or_default() += 1;
                     if let Some(x) = entries.get_mut(&entry) {
                         x.2.insert((u.key, u.digest));
                     }
@@ -264,7 +266,7 @@ impl Walk<'_> {
             }
         }
         for (e, &n) in &r.hits {
-            if homed.get(e).copied().unwrap_or(0) != n
+            if traced.get(e).copied().unwrap_or(0) != n
                 && let Some(&(entry, _, _)) = r.entry_of.get(e)
             {
                 incomplete.insert(entry);
