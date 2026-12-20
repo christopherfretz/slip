@@ -5698,7 +5698,8 @@ Other members, each present only when it applies:
                                                "observers": <n>, "affected_observers": <n>,
                                                "first": <main file> }, … ],
                                    "cuts_more": <n> },  /* omitted when empty; section 64 (ignorable) */
-               "tokens_without_rows": [ { "main": <path>, "names": <n> }, … ] }  /* omitted when empty; every observer whose verify shard's digest.tokens.without_rows is not 0, in plan order (WP-294, `spec/digest.md` §8.2) */
+               "token_cover": [ { "token": <index>, "read": <n>, "vouched": <n>, "covered": <n>,
+                                  "not_instantiated": [ <main file>, … ] }, … ] }  /* omitted when empty; one per declared token some observer compared mapped, ascending by token: the cover check over the verify shards' `token_homes` (section 39); `not_instantiated` lists, in plan order, the observers with an entry that has no row and is not covered (WP-294, `spec/digest.md` §8.2) */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -5739,8 +5740,8 @@ note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
-note: digest.tokens.without_rows in <n> observer(s) (a dependent name at a declared token compared mapped where the observer instantiates nothing that depends on it; another observer's rows are the evidence; not refused)    WP-294; omitted when no observer has one
-note: token without rows in <main file> (<n> name(s))       one per such observer in plan order, at most 100, then `note: token without rows: <n> more (see the report)`
+dependent tokens: compared mapped <n>, not instantiated <k> (no observer instantiates them and no verified observer vouches the same copy: residue not_instantiated)    WP-294; omitted when no observer compared a declared token mapped
+token not instantiated: #<index> in <main file>       one per token not instantiated and observer in which it is not, at most 100, then `token not instantiated: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)

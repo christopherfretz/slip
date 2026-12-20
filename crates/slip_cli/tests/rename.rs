@@ -2857,36 +2857,44 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
         "{u_offered:?}"
     );
     assert!(!u_offered.has_line("instances:"), "{u_offered:?}");
-    // No observer instantiates the constructor: the one observer is
-    // counted and listed (WP-294), and the state is not moved by it.
+    // No observer of the run instantiates the constructor (WP-294, the
+    // WP-154 §6.7 ruling): the edit is written, and the token is residue
+    // `not_instantiated`, listed at the edit's site; the state is
+    // `verified_with_residue` and the exit status is a mention's.
     assert!(
-        u_offered.has_line("note: digest.tokens.without_rows in 1 observer(s) ("),
+        u_offered.has_line("residue: dependent 1 (not_instantiated 1), not_compiled 0,"),
+        "{u_offered:?}"
+    );
+    assert!(
+        u_offered.has_line("residue dependent: src/set.h:7:28 (not_instantiated)"),
+        "{u_offered:?}"
+    );
+    assert!(u_offered.has_line("state verified_with_residue"), "{u_offered:?}");
+    assert!(
+        u_offered.has_line("dependent tokens: compared mapped 1, not instantiated 1 ("),
         "{u_offered:?}"
     );
     let listed: Vec<&str> = u_offered
         .stdout
         .lines()
-        .filter(|l| l.starts_with("note: token without rows in "))
+        .filter(|l| l.starts_with("token not instantiated: #0 in "))
         .collect();
-    assert!(
-        listed.len() == 1 && listed[0].ends_with("src/direct.cpp (1 name(s))"),
-        "{u_offered:?}"
-    );
-    assert!(u_offered.has_line("state verified"), "{u_offered:?}");
+    assert!(listed.len() == 1 && listed[0].ends_with("src/direct.cpp"), "{u_offered:?}");
+    assert_eq!(u_offered.code(), Some(0), "{u_offered:?}");
 
     let u_left = run(&["--dependent", "leave"]);
     assert!(u_left.has_line("edit 2 in 2 file(s);"), "{u_left:?}");
     assert!(u_left.has_line("residue dependent: src/set.h:7:28"), "{u_left:?}");
 }
 
-// WP-294, limit (b): an observer that instantiates nothing at the edited
-// dependent name compares its holder mapped on another observer's rows.
-// Accepted (as never-instantiated template code is), and the report counts
-// and lists exactly those observers: here `direct.cpp`, not `a.cpp`, whose
-// constructor has its row. Mutants: the report's fold drops the counter
-// (no line), or the walk counts every respelled node (both listed).
+// WP-294 cover (WP-154 §6.7): an observer that instantiates nothing at the
+// edited dependent name (`direct.cpp`) is covered by another observer of
+// the run (`a.cpp`) that vouches the same copy of the constructor's
+// pattern (the same unit key, digest and ordinal): verified, no residue.
+// Mutants: the run's fold reads no `token_homes` (the token is
+// `not_instantiated`), or the walk records no home (the same).
 #[test]
-fn wp294_report_lists_observers_without_rows() {
+fn wp294_another_observer_covers_an_observer_without_rows() {
     let t = Tree::new("ctor-dep-mixed");
     t.write("src/math.h", CTOR_DEP_MATH_H);
     t.write("src/set.h", CTOR_DEP_SET_H);
@@ -2916,11 +2924,137 @@ fn wp294_report_lists_observers_without_rows() {
         ".",
     ]);
     assert!(out.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"), "{out:?}");
-    assert!(out.has_line("state verified"), "{out:?}");
-    assert!(out.has_line("note: digest.tokens.without_rows in 1 observer(s) ("), "{out:?}");
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    assert!(out.has_line("residue: dependent 0, not_compiled 0,"), "{out:?}");
+    assert!(out.has_line("dependent tokens: compared mapped 1, not instantiated 0 ("), "{out:?}");
+    assert!(!out.has_line("token not instantiated:"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+}
+
+/// The shapes of WP-294's first review (WP-139's second review, §1.2): a
+/// dependent name no observer of the run instantiates. Each run writes the
+/// edit and lists the token as residue `not_instantiated`, never
+/// `verified`: a class added later (`q::Big` with its own `k`) can make the
+/// name bind elsewhere.
+const WP294_NOT_INSTANTIATED_A: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  if constexpr (sizeof(T) > 100) return f(t);\n  else return 0;\n}\n}\n";
+const WP294_NOT_INSTANTIATED_B: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t, int d = f(T())) { return d; }\n}\n";
+const WP294_NOT_INSTANTIATED_C: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n#ifdef B_SIDE\n  return f(t);\n#else\n  return 0;\n#endif\n}\n}\n";
+
+/// Renames `n::f` to `k` over `units` of `t` (owned `src`).
+fn wp294_rename_f(t: &Tree, units: &[&str]) -> Out {
+    t.db(units);
+    let plan = t.plan("store");
+    t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "n::f",
+        "--to",
+        "k",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ])
+}
+
+/// The residue lines of a token no observer instantiates, at `site`, in
+/// the observers `mains` (WP-294).
+fn assert_not_instantiated(out: &Out, site: &str, mains: &[&str]) {
+    assert!(out.has_line("residue: dependent 1 (not_instantiated 1), not_compiled 0,"), "{out:?}");
+    assert!(out.has_line(&format!("residue dependent: {site} (not_instantiated)")), "{out:?}");
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
     let listed: Vec<&str> =
-        out.stdout.lines().filter(|l| l.starts_with("note: token without rows in ")).collect();
-    assert!(listed.len() == 1 && listed[0].ends_with("src/direct.cpp (1 name(s))"), "{out:?}");
+        out.stdout.lines().filter(|l| l.starts_with("token not instantiated: #0 in ")).collect();
+    assert_eq!(listed.len(), mains.len(), "{out:?}");
+    for (l, m) in listed.iter().zip(mains) {
+        assert!(l.ends_with(m), "{out:?}");
+    }
+    assert_eq!(out.code(), Some(0), "{out:?}");
+}
+
+// (a) A discarded `if constexpr` branch: `call<n::A>` keeps only `return
+// 0`, so the name has no row. Mutant: the run's cover check counts an
+// entry with no row as vouched (state `verified`).
+#[test]
+fn wp294_discarded_if_constexpr_branch_is_not_instantiated() {
+    let t = Tree::new("wp294-na-a");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_A);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp"]);
+    assert_not_instantiated(&out, "src/t.h:5:41", &["src/a.cpp"]);
+}
+
+// (b) A default argument no call uses: `n::call(n::A(), 3)` instantiates
+// no default argument. Mutant: residue `not_instantiated` not added at
+// its call site in `check` (state `verified`).
+#[test]
+fn wp294_unused_default_argument_is_not_instantiated() {
+    let t = Tree::new("wp294-na-b");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_B);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A(), 3); }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp"]);
+    assert_not_instantiated(&out, "src/t.h:4:42", &["src/a.cpp"]);
+}
+
+// (c) A branch only an observer that instantiates nothing sees: `b.cpp`
+// defines `B_SIDE` and calls nothing; `a.cpp` calls `call` and sees
+// `return 0`. Mutant: the cover check does not exclude the observer
+// itself (no other observer vouches either way: the run's fold reading no
+// `token_homes` is the mutant that fails it, state `verified`).
+#[test]
+fn wp294_branch_only_a_non_instantiating_observer_sees_is_not_instantiated() {
+    let t = Tree::new("wp294-na-c");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_C);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
+    assert_not_instantiated(&out, "src/t.h:6:10", &["src/b.cpp"]);
+}
+
+// Another observer's evidence covers only the same copy (WP-154 §6.7:
+// the same key, digest and ordinal): `a.cpp` instantiates `call<n::A>`
+// and vouches its copy of the pattern; `b.cpp` reads a different copy
+// (`extra` is 2) and instantiates nothing. Its entry is not covered.
+// Mutant: the cover check compares homes by key alone (state
+// `verified`).
+#[test]
+fn wp294_another_observers_different_copy_is_not_covered() {
+    let t = Tree::new("wp294-na-copy");
+    t.write(
+        "src/t.h",
+        "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n#ifdef B_SIDE\n  int extra = 2;\n#else\n  int extra = 1;\n#endif\n\
+  return f(t) + extra;\n}\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
+    assert_not_instantiated(&out, "src/t.h:10:10", &["src/b.cpp"]);
+}
+
+// The control of the case above: the same copy in both observers (no
+// `#ifdef`), so `a.cpp`'s rows cover `b.cpp`'s entry: verified.
+#[test]
+fn wp294_another_observers_same_copy_is_covered() {
+    let t = Tree::new("wp294-na-same");
+    t.write(
+        "src/t.h",
+        "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"]);
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    assert!(out.has_line("dependent tokens: compared mapped 1, not instantiated 0 ("), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
 }
 
 // WP-294: the image form reads the tokens too. The rename's declared

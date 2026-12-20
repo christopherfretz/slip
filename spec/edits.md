@@ -2572,6 +2572,18 @@ A comment or a string or character literal that contains the old name as
 a whole word (not preceded or followed by an identifier character) is a
 **mention**. Mentions are listed and never change the state.
 
+Beside the scan, the run adds one entry per declared dependent token
+that no observer instantiates (WP-294; `spec/digest.md` §8.2, "Homes
+and cover"; the WP-154 ruling of §6.7): an entry of the token without a
+row in its observer that no other `verified` observer vouches for the
+same copy (the same unit key, digest and ordinal). The edit is written;
+the entry is category `dependent` with `reasons` `not_instantiated` (1)
+alone, at the site of the edit the token landed from (in the pre-image),
+and the report shows it as `residue dependent: <file>:<line>:<column>
+(not_instantiated)`. It makes the state `verified_with_residue`
+(§8.5 row 5) and is otherwise a **label**, as a mention is: it does not
+need `--allow-residue`, and alone it leaves the exit status 0.
+
 **What the scan does not find.** The scan lexes every file as C++26 (the
 latest standard Kiln has) and decodes no literal or comment. So these
 are never residue, and the result's report says so beside the residue
@@ -2770,8 +2782,9 @@ The state is the first that applies:
    reasons of row 5, which `--write` reads as for row 5.
 5. `verified_with_residue`: everything that was applied is verified, and
    something that was asked or found was not done: the residue has an
-   entry that is not a `mention`; or the edit set has a refusal (a group
-   was rejected); or `failed_runs` or `error_reports` is not 0.
+   entry that is not a `mention` (a token `not_instantiated`, §8.4,
+   included); or the edit set has a refusal (a group was rejected); or
+   `failed_runs` or `error_reports` is not 0.
 6. `verified`.
 
 Accepted by outcome is the acceptance of every consumer (`rename`,
@@ -2791,7 +2804,8 @@ row 3, no verdict, no state counted, every obligation `unseen`
 
 `--write` and `--patch` act only on `verified`, and on
 `verified_with_residue` when every reason for it is permitted:
-`--allow-residue` permits residue and refusals, `--allow-errors` permits
+`--allow-residue` permits residue (other than a token
+`not_instantiated` alone, a label: §8.4) and refusals, `--allow-errors` permits
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
 Neither is implied by the other or by anything else: by default a run
 with a failed run or an `error` report writes nothing, however good its
@@ -3693,7 +3707,7 @@ ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when 
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
-residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
+residue: dependent <n>[ (not_instantiated <k>)], not_compiled <n>, not_planned <n>; mentions <n>
 result <id>
 state <State>
 written <n> file(s)                       or: patch <path>
@@ -3778,7 +3792,7 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), or `verified_with_residue` whose only reasons are labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
 | 1 | `not_verified`, `verified_with_residue`, `verified_by_outcome` with a reason of row 5, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |
@@ -3786,7 +3800,8 @@ Exit status (`exec.md` §8.5):
 
 For `rename` and `check`, a `verified_with_residue` result written under
 the options that permit it exits with status 1: the command did what was
-asked and has something to report. `apply`'s status says what apply did,
+asked and has something to report; one whose only residue is tokens
+`not_instantiated` exits 0, as a mention does (WP-294). `apply`'s status says what apply did,
 not the result's verdict: status 1 never means that something was
 written, and a result written under the options that permit it exits 0
 (its state is the `state` line). `map`'s status is `parse`'s (`exec.md` §8.5), with a failed
@@ -3826,7 +3841,7 @@ action:
   `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
   `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
   verify phase did not finish;
-- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (non-mention entries, unless
+- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (entries that are not labels, §8.4, unless
   `--allow-residue`), `partial selection` (unless `--allow-partial`), and
   `error_reports <n>` (unless `--allow-errors`);
 - for `verified`: `partial selection` (unless `--allow-partial`) and

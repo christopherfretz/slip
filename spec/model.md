@@ -511,7 +511,8 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   (§8.8; `Found { places: Vec<FoundPlace>, classes: Vec<Vec<u64>> }`,
   `FoundPlace { path: Vec<u8>, input: u64 }`), `ownership: Option<Vec<Digest>>`
   (§8.9), `token_use: Option<TokenUse>` (`slip_model::token_use`,
-  `verify.md` §9.1), `watched_rows: Option<WatchedRows>`
+  `verify.md` §9.1), `token_homes: Option<Vec<TokenHomes>>`
+  (`slip_model::token_homes`, §8.14), `watched_rows: Option<WatchedRows>`
   (`slip_model::watched`, §8.10), `facts: Option<Facts>` (`slip_model::migrate`,
   `migrate.md` §3), `consulted: Option<Consulted>` (`slip_model::migrate`,
   `migrate.md` §6) and `pins: Option<Vec<PinEntry>>` (`slip_model::edits`,
@@ -677,6 +678,7 @@ the same bytes.
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
 | 37 | watched_rows | no | `WatchedRows` (§8.10): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
 | 38 | insertions | no | `Insertions` (`edits.md` §4.2): insertion claims and atomic groups that include an insertion (WP-174); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
+| 39 | token_homes | no | `list<TokenHomes>` (§8.14; `digest.md` §8.2): per declared token the walk compared mapped, its entries with their rows, whether every write was traced, and their homes (WP-294); phase `verify`, status `ok`, non-empty |
 | 40 | facts | no | `Facts` (`migrate.md` §3): migration rule, preprocessing completeness and content-addressed `FactBlob` digests (WP-175); phase `map`, status `ok` or `diagnosed` |
 | 41 | consulted | no | `Consulted` (`migrate.md` §6.2): basis root digest and consulted entry digests (WP-175); phase `map`, status `ok` |
 | 42 | — | — | retired (WP-189 FR2): `relaxed` before `ChangedSite::flags`; no writer writes it |
@@ -721,7 +723,7 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25, 42) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and 39 are
+reader knows: a file with one is `UnknownSection`. Id 30 is
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
 `insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
@@ -729,14 +731,15 @@ WP-187 took section 42 for `relaxed`, moved to 45 by WP-189 FR2; WP-172
 took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 `ownership_pending`; WP-193 took section 46 for `pins`; WP-180 limit (iii)
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
-for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; section 64 (ignorable,
+for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
+took section 39 for `token_homes`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes` and 67 `blame`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
-follow-up) and 48 by WP-220 (fix round 2) as critical sections, and 64 by the read-only includer diagnostic
+follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`) and 67 by the blame detail of the verify report
 (`blame`, WP-287) as ignorable sections (an older reader skips one without
@@ -760,19 +763,19 @@ cross-section presence semantics such as WP-112's required `names`), and
 shard of the old `digests` payload is already refused by retired id 19).
 An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `relaxed`, `ownership_pending` or `cmdline_skipped` section in a shard of phase
+`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending` or `cmdline_skipped` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins` and `cmdline_skipped` in a shard whose status is not `ok`,
+`ownership`, `token_use`, `token_homes`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins` and `cmdline_skipped` in a shard whose status is not `ok`,
 `facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
 `verify.md` §9.1, §9.3 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3, §6.2 and §8.2, checked after those of §8.1 to
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
-`ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
-`insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
+`ownership` (35, §8.9), `token_use` (36), `token_homes` (39, §8.14),
+`watched_rows` (37, §8.10), `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
 `consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11),
 `owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), and `cmdline_skipped` (47, `verify.md` §9.3), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
@@ -1771,6 +1774,36 @@ MadeBy := tool:  digest   content digest of the image of the process that wrote 
 - Because the id is ignorable, an older reader skips the section without
   refusing the shard; such a reader never reuses a shard by it either.
 - JSON form: `"made_by": { "tool": <digest>, "files": <digest> }`.
+
+### 8.14 The `token_homes` section
+
+Section **39, `token_homes`** (WP-294; `digest.md` §8.2): where the
+verify walk of the post-image wrote each declared dependent token it
+compared mapped. Written by the verify job from step 1's walk, in an
+`ok` shard of phase `verify`, when the walk respelled a name.
+
+```
+TokenHomes := token:   uv                 index into `Declared.tokens`
+              entries: list<EntryHomes>   in the order of their name locations; at least one
+EntryHomes := rows:     uv                rows of the entry (each binds a renamed subject); 0: none
+              complete: bool              every write of the name was traced to one determinate unit
+              homes:    list<Home>        strictly ascending by (key, digest, ordinal)
+Home       := key: KeyId, digest: Digest, ordinal: uv
+```
+
+- **Invariants** (checked after `token_use`, `Malformed` at the offset
+  named; JSON path `sections.token_homes…`): phase `verify`, status
+  `ok`, the list not empty, strictly ascending by `token`, each token
+  with an entry, each entry's `homes` strictly ascending by `(key,
+  digest, ordinal)`. A `token` out of range for the run's `Declared` is
+  the fold's (`slip_verify::run`), as for `existing_use`.
+- **Read by** the run's cover check (`slip_verify::tokens`, `verify.md`
+  §9.4 `token_cover`): it decides which tokens are residue
+  `not_instantiated` (`edits.md` §8.4), so the id is critical: a reader
+  that predates it refuses the shard rather than miss a token.
+- JSON form: `"token_homes": [ { "token": <n>, "entries": [ { "rows": <n>,
+  "complete": <bool>, "homes": [ { "key": <id>, "digest": <id>,
+  "ordinal": <n> }, … ] }, … ] }, … ]`.
 
 ## 9. The run record
 

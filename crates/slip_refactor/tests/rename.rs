@@ -1297,6 +1297,12 @@ struct EndToEnd {
     /// No row of §9.4 exempts a unit since WP-139's second review: always
     /// 0, asserted where a dependent name is edited.
     exempt: usize,
+    /// The declared tokens the run's cover check finds not instantiated
+    /// (`<token> in <main>`, WP-294, `slip_verify::tokens`): an entry with
+    /// no row in its observer that no other observer without differences
+    /// vouches for the same copy. Residue `not_instantiated`, not
+    /// verified.
+    not_instantiated: Vec<String>,
 }
 
 /// A tree's files: path and bytes.
@@ -1441,6 +1447,7 @@ fn end_to_end_kind(
         instances,
         reports,
         exempt: exempt.len(),
+        not_instantiated: Vec::new(),
     };
     if set.state != slip_model::editset::SetState::Accepted {
         return EndToEnd { _trees: trees, ..out };
@@ -1454,10 +1461,12 @@ fn end_to_end_kind(
         files.iter().map(|(p, b)| ((*p).to_owned(), b.to_vec())).collect();
     let tokens = declared_tokens(set, files);
     let mut differences = Vec::new();
+    let mut homes = Vec::new();
     for main in mains {
-        let (pre_scratch, pre_tree, (a, _)) =
+        let before = differences.len();
+        let (pre_scratch, pre_tree, (a, _, _)) =
             digest_units(&format!("{name}-pre"), &pre, main, std, &none, &[]);
-        let (post_scratch, post_tree, (b, uses)) =
+        let (post_scratch, post_tree, (b, uses, token_homes)) =
             digest_units(&format!("{name}-post"), &post, main, std, &table, &tokens);
         trees.extend([(pre_tree, pre_scratch), (post_tree, post_scratch)]);
         for u in uses.iter().filter(|u| u.direct != 0) {
@@ -1483,8 +1492,19 @@ fn end_to_end_kind(
                 differences.push(format!("{main}: added {n}"));
             }
         }
+        homes.push((differences.len() == before, token_homes));
     }
-    EndToEnd { _trees: trees, differences, ..out }
+    // The run's cover check (`spec/verify.md` §9.4): an observer is
+    // `verified` here when it has no difference.
+    let observed: Vec<slip_verify::tokens::Observed<'_>> = homes
+        .iter()
+        .map(|(verified, t)| slip_verify::tokens::Observed { verified: *verified, tokens: t })
+        .collect();
+    let not_instantiated = slip_verify::tokens::cover(&observed)
+        .iter()
+        .flat_map(|c| c.not_instantiated.iter().map(move |&i| format!("{} in {}", c.token, mains[i])))
+        .collect();
+    EndToEnd { _trees: trees, differences, not_instantiated, ..out }
 }
 
 /// The tokens the set declares (`Declared.tokens`, from the landings of
@@ -1522,8 +1542,9 @@ type Units = std::collections::BTreeMap<Digest, (Digest, bool, String)>;
 
 /// Every unit of observer `main` of the tree `files`, digested under
 /// `rules` (every file owned) and the declared `tokens` (the post-image's,
-/// `spec/digest.md` §8.2), and how each rule was used
-/// (`spec/verify.md` §9.1).
+/// `spec/digest.md` §8.2), how each rule was used
+/// (`spec/verify.md` §9.1), and the homes of the tokens it compared mapped
+/// (section 39, WP-294).
 fn digest_units(
     name: &str,
     files: &[(String, Vec<u8>)],
@@ -1531,7 +1552,11 @@ fn digest_units(
     std: &str,
     rules: &RuleTable,
     tokens: &[slip_model::declared::Token],
-) -> (case_scratch::Scratch, Tree, (Units, Vec<slip_model::agreement::Use>)) {
+) -> (
+    case_scratch::Scratch,
+    Tree,
+    (Units, Vec<slip_model::agreement::Use>, Vec<slip_model::TokenHomes>),
+) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &refs).unwrap();
@@ -1568,7 +1593,7 @@ fn digest_units(
                         units.insert(unit.key, (unit.digest, unit.is_indeterminate(), n));
                     }
                 }
-                (units, out.rule_use)
+                (units, out.rule_use, out.token_homes)
             })
             .expect("with_input")
         })
@@ -2019,7 +2044,17 @@ const WP139_FORMS: [Form; 6] = [
 /// dependent name edited (`dependent: offer`) is a declared token, and its
 /// holder is compared with the name mapped (`spec/digest.md` §8.2, WP-294).
 fn verified(r: &EndToEnd) -> bool {
-    r.refusals.is_empty() && r.exempt == 0 && r.differences.is_empty()
+    r.refusals.is_empty() && r.exempt == 0 && r.differences.is_empty() && r.not_instantiated.is_empty()
+}
+
+/// Accepted, no difference, and a declared token no observer instantiates
+/// (WP-294): the edit is written, the run is `verified_with_residue`,
+/// residue `not_instantiated` (`spec/edits.md` §8.4).
+fn not_instantiated(r: &EndToEnd) -> bool {
+    r.refusals.is_empty()
+        && r.exempt == 0
+        && r.differences.is_empty()
+        && !r.not_instantiated.is_empty()
 }
 
 /// Accepted and not verified, loudly: no refusal, no unit exempt, and

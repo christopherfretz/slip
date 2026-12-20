@@ -2788,8 +2788,9 @@ a dependent name (Kiln `spec/ast.md` §18.9.4: `PatternNode::Expr` of an
    table, §18.9) has an entity, and that entity's origin
    (`slip_kiln::written::origin`) gets its key, under the run's rules and
    ownership, through a rule that applies to the origin and whose `name`
-   is `now` and `to_name` is `was`. An entry with no row passes: no
-   specialisation of this observer depends on it.
+   is `now` and `to_name` is `was`. An entry with no row is respelled
+   too (no specialisation of this observer depends on it); whether its
+   token is verified is the run's (below, "Homes and cover").
 
 A respelled node writes its name as `Name::Identifier(was)` (the name
 word of `digest-kinds.md` §4.6) wherever the name is written into a
@@ -2807,16 +2808,39 @@ with its new name), `digest.tokens.respelled`,
 `digest.tokens.rows_failed` and `digest.tokens.without_rows` (the nodes
 respelled whose entry has no row), only when given tokens.
 
+**Homes and cover.** For each entry it respelled the walk records its
+**homes** (shard section 39, `token_homes`, `spec/model.md` §8.14): the
+units whose own stream wrote the name, each as `(key, digest, ordinal)`,
+the ordinal being the entry's rank among the token's entries with that
+unit as a home, in the order of their name locations. A write is traced
+to the unit being written when that unit's stream is hashed; the digest
+names the unit, which must be the one unit of the observer with that
+digest and determinate. The writes of the numbering mode are no digest's
+and are not traced. An entry is `complete` when every write was traced.
+The run then decides each token (`slip_verify::tokens`,
+`spec/landed/edits/WP-154.md` §6.7 as WP-294 builds it):
+
+- An entry with rows is **vouched** in its observer: each row binds a
+  renamed subject (rule 2).
+- An entry with no row is **covered** when it is complete, has a home,
+  and another observer of the run whose state is `verified` vouches an
+  entry of the same token whose homes include every home of it: the same
+  key, the same digest, the same ordinal. One observer's evidence never
+  covers another observer's different copy of the pattern.
+- An entry with no row that is not covered is **not instantiated**: no
+  observer of the run instantiates that copy. Its token is residue of
+  category `dependent` with the reason `not_instantiated`
+  (`spec/edits.md` §8.4): the edit is written, the state is
+  `verified_with_residue`, the site is listed, and the exit is a
+  mention's (a label: it asks for no `--allow-residue` and alone leaves
+  the exit status 0).
+
 **What it does not check.** It reads the post-image's rows only. What
 the name bound before is compared through the units that write it (each
 specialisation); where none does and the outcome is equal, a different
 binding is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
-one-sided"). An observer that instantiates nothing at the token respells
-it vacuously: its holder is equal, and the evidence is another
-observer's. That is accepted as never-instantiated template code is, and
-it is counted and listed, never silent: the run's report names every
-observer whose `digest.tokens.without_rows` is not 0 (`spec/verify.md`
-§9.4, `note: token without rows`). It changes no state and no tier.
+one-sided"). A token no observer instantiates is not verified: it is
+the residue above, never silent and never accepted as verified.
 
 ## 9. Values that come from names and positions
 
