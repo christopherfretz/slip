@@ -223,6 +223,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if !params.declared.rules().is_empty() {
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
+    post.counters.append(&mut shard.counters);
     Ok(post.finish(&mut shard, verdict))
 }
 
@@ -465,27 +466,19 @@ fn compare_live(
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        match trace(&keys) {
-            Some(post_side) => {
-                locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
-                locate::fill_one_sided(
-                    &mut one_sided,
-                    locate_n,
-                    pre_side.as_ref(),
-                    Some(&post_side),
-                );
-                (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
-                sides = (pre_side, Some(post_side));
-            }
-            None => {
-                post.by_kind = [0; 8];
-                post.outcome = None;
-                post.not_waived.clear();
-                post.finding_causes.clear();
-                post.operands_one_sided = 0;
-                one_sided.clear();
-                v = unverifiable("post-image: changed during the job", pre.id, rules_id);
-            }
+        if let Some(post_side) = trace(&keys) {
+            locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
+            (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
+            sides = (pre_side, Some(post_side));
+        } else {
+            post.by_kind = [0; 8];
+            post.outcome = None;
+            post.not_waived.clear();
+            post.finding_causes.clear();
+            post.operands_one_sided = 0;
+            one_sided.clear();
+            v = unverifiable("post-image: changed during the job", pre.id, rules_id);
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
@@ -1575,7 +1568,7 @@ fn verdict_counters(
 
 impl Post {
     /// Step 1's walk counters include every counter the tier reads.
-    /// The parse's input and token counters join them in `finish`.
+    /// The parse's input and token counters join them before `finish`.
     fn new(output: Output, rules_id: Digest, counted: bool) -> Post {
         let counters = walk_counters(&output);
         let outcome_keys = key_facts(&output);
@@ -1711,7 +1704,6 @@ impl Post {
             finding_causes,
             blame,
         } = self;
-        counters.append(&mut shard.counters);
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         push_optional_counters(
             &mut counters,
