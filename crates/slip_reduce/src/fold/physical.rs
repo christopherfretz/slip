@@ -237,6 +237,27 @@ impl Physical {
         d.finish()
     }
 
+    /// A tag wrap may protect the opening only if its cut contains every
+    /// writer of the closed keys there. Block members include out-of-line
+    /// definitions that need not have separate survey token anchors.
+    pub fn covers_opening(&self, path: &[u8], row: &Written, closed: &BTreeSet<Digest>) -> bool {
+        let (Some((_, start)), Some((end, _))) = (row.root_name, row.root_close) else {
+            return false;
+        };
+        let covered = |lo, hi, keys: &BTreeSet<Digest>| {
+            hi <= start || end <= lo || (row.lo <= lo && hi <= row.hi) || keys.is_disjoint(closed)
+        };
+        self.declarations
+            .get(path)
+            .is_some_and(|rows| rows.iter().all(|d| covered(d.lo, d.hi, &d.keys)))
+            && self
+                .written
+                .get(path)
+                .into_iter()
+                .flatten()
+                .all(|(&(lo, hi), keys)| covered(lo, hi, keys))
+    }
+
     /// One vote per physical declaration, even when several entities share
     /// its text. A declaration moves only if all its owned unit keys move.
     pub fn census(&self, movers: &[Digest], stayers: &[Digest]) -> (u64, u64) {

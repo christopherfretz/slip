@@ -730,6 +730,7 @@ impl Projection {
             // No speculative write is the pass result after abandonment.
             // A failed last comparison describes the attempted image only.
             self.ladders.reset_all();
+            self.trials.settle_openings(&mut self.ladders);
         }
         for (_, (record, line)) in std::mem::take(&mut self.trials.pending) {
             self.evidence.push(record);
@@ -768,6 +769,7 @@ impl Projection {
                 points.entry(index).or_default().insert(off);
             }
         }
+        self.trials.attribute_openings(overlay, &points, failures);
         if keys.is_empty() && points.is_empty() {
             return;
         }
@@ -1067,6 +1069,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod wraps;
     use super::*;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
     use slip_reduce::fold::{Physical, Written};
@@ -1165,7 +1168,7 @@ mod physical_tests {
                 hi: 51,
                 keys: BTreeSet::from([MOVING]),
                 root_name: Some((10, 16)),
-                root_close: Some((190, 191)),
+                root_close: Some((90, 91)),
             }],
         );
         table.anchors.insert(FILE.to_vec(), BTreeMap::from([((25, 51), Some((28, 50)))]));

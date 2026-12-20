@@ -66,9 +66,13 @@ namespace legacy { inline namespace v1 { namespace a { inline int f(int) { retur
 namespace legacy { using a::f; inline int g() { return f(1); } }
 int main() { return legacy::g()-1; }";
 
+// WP-466 can move the using-declaration independently of g.
+// Keep both for the rejected-reader case so that the call really rebinds.
+const KEEP_SHADOW: &str = "stay legacy::g\nstay legacy::f\n";
+
 #[test]
-fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
-    let root = test_root("wp463-reader-veto");
+fn wp466_separate_using_declaration_preserves_the_call() {
+    let root = test_root("wp466-move-using");
     let summary = run_with_options(
         &root,
         "3",
@@ -77,6 +81,33 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
         &[],
         &["--site-ladders"],
     );
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(rows(result, "pins").is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("namespace acme { using a::f;") && patch.contains("return ::acme::f(1)"),
+        "{patch}"
+    );
+    let program = root.join("program");
+    let linked = oracle::oracle()
+        .link()
+        .args(["-std=c++20", "-ivfsoverlay"])
+        .arg(root.join("vfs.json"))
+        .arg(root.join("src/m.cpp"))
+        .arg("-o")
+        .arg(&program)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert!(proc::program(&program).status().unwrap().success());
+}
+
+#[test]
+fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
+    let root = test_root("wp463-reader-veto");
+    let summary =
+        run_with_options(&root, "3", &format!("{SHADOW}\n"), KEEP_SHADOW, &[], &["--site-ladders"]);
     let result = report(&summary);
     let round = &rows(&summary, "rounds")[0];
     let [pass] = rows(round, "judge_passes") else { panic!("{round:?}") };
@@ -108,7 +139,7 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
-        ("shadow_declined", SHADOW, "stay legacy::g\n"),
+        ("shadow_declined", SHADOW, KEEP_SHADOW),
         ("linkage_identity", "namespace legacy { enum class Mode { A }; using ModeAlias = Mode; int handle(ModeAlias); inline int moves() {return 7;} }
 int main() { return legacy::handle(legacy::Mode::A) - legacy::moves(); }", ""),
         // The macro prevents a wrap of the mixed opening. That leaves
@@ -730,3 +761,6 @@ namespace legacy { void extra(){} }
     assert!(patch.contains("+namespace acme { void extra()"));
     assert!(!patch.contains("+namespace acme { template"));
 }
+
+#[path = "wp466_wraps.rs"]
+mod wp466_wraps;
