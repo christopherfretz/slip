@@ -1952,7 +1952,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         spellings: c.spellings.clone(),
         residue: Vec::new(),
         exempt: Vec::new(),
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens.clone(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: Vec::new(),
         limits: Vec::new(),

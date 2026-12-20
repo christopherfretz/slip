@@ -23,7 +23,7 @@ use slip_model::edits::Severity;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::result::{
     Category, FailedSpelling, Limit, LimitKind, Residue, RunReason, RunVerdict, Spellings, Stale,
-    State, Tally, TransformResult, UnwitnessedPattern, Why,
+    State, Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why,
 };
 use slip_model::{Overlay, formats};
 
@@ -230,6 +230,8 @@ pub struct Concluded {
     pub agreement: Vec<Stale>,
     pub unused: Vec<u64>,
     pub spellings: Spellings,
+    /// The report's dependent-token cover, in declared token order (§8.5).
+    pub tokens: Tokens,
     /// Unwitnessed G-pat changed set sites (`pattern_unwitnessed` residue,
     /// `spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
     pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
@@ -261,6 +263,26 @@ fn agreement(r: &Report) -> Vec<Stale> {
     let mut v = r.stale().to_vec();
     v.sort_by_key(|s| (s.rule, s.observer));
     v
+}
+
+/// Preserve every observer count from the cover, including for a run
+/// that did not verify. The offering form has no outcome-only entries or
+/// failed token rows. A failing row leaves the holder changed instead.
+fn tokens(r: &Report) -> Tokens {
+    let tokens = r
+        .token_cover()
+        .into_iter()
+        .map(|c| TokenSummary {
+            token: c.token,
+            read: c.read,
+            vouched: c.vouched,
+            covered: c.covered,
+            not_instantiated: c.not_instantiated.len() as u64,
+            outcome_only: 0,
+            reason: String::new(),
+        })
+        .collect();
+    Tokens { tokens, failed: Vec::new() }
 }
 
 /// The spellings of a result (`spec/verify.md` §10.3) from the fold's
@@ -302,7 +324,7 @@ fn unseen(i: u64) -> FailedSpelling {
     }
 }
 
-/// The `state`, `verdict`, `tally`, `agreement`, `unused` and `spellings`
+/// The `state`, `verdict`, `tally`, `agreement`, `unused`, `spellings` and `tokens`
 /// of a result: copied from the report and decided by
 /// [`state`].
 /// `overlay` is the run's overlay (`None` for a refused set, or when apply
@@ -332,6 +354,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
             agreement: agreement(r),
             unused: r.unused(),
             spellings: spellings(r),
+            tokens: tokens(r),
             unwitnessed_patterns: r.unwitnessed_patterns(),
             run_reasons,
             limits: limits(r),
@@ -352,6 +375,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
         agreement: Vec::new(),
         unused: Vec::new(),
         spellings,
+        tokens: Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
         limits: Vec::new(),

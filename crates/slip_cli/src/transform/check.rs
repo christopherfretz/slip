@@ -458,7 +458,7 @@ fn stored_result(
         spellings: c.spellings,
         residue,
         exempt: declared.map(|d| d.1.changed().to_vec()).unwrap_or_default(),
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens,
         unwitnessed_patterns: c.unwitnessed_patterns,
         run_reasons: c.run_reasons,
         limits: c.limits,

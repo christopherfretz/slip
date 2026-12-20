@@ -24,7 +24,7 @@ use slip_model::declared::Declared;
 use slip_model::edits::Piece;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::formats::content_id;
-use slip_model::result::{State, TransformResult};
+use slip_model::result::{State, TokenSummary, Tokens, TransformResult};
 use slip_model::transform_run::StepName::{Apply, Conclude, Map, Reduce, Scan, Verify, Write};
 use slip_model::transform_run::{StepName, TransformRun};
 use slip_model::{Digest, Phase, Plan, Shard};
@@ -3141,6 +3141,27 @@ fn assert_not_instantiated(out: &Out, site: &str, mains: &[&str]) {
     assert_eq!(out.code(), Some(0), "{out:?}");
 }
 
+// Read the published RSLT, independently of the text report. The two
+// WP-294 review cases exercise each side of the same-copy cover check.
+fn assert_token_summaries(t: &Tree, out: &Out, expected: &[[u64; 5]]) {
+    let id = out.id("result");
+    let bytes = std::fs::read(t.path("store").join("results").join(format!("{id}.rslt"))).unwrap();
+    let result = TransformResult::from_bytes(&bytes).unwrap();
+    let tokens = expected
+        .iter()
+        .map(|&[token, read, vouched, covered, not_instantiated]| TokenSummary {
+            token,
+            read,
+            vouched,
+            covered,
+            not_instantiated,
+            outcome_only: 0,
+            reason: String::new(),
+        })
+        .collect();
+    assert_eq!(result.tokens, Tokens { tokens, failed: vec![] });
+}
+
 // (a) A discarded `if constexpr` branch: `call<n::A>` keeps only `return
 // 0`, so the name has no row. Written with `--write` and no
 // `--allow-residue`: the residue is a label. Mutants: the run's cover
@@ -3154,6 +3175,7 @@ fn wp294_discarded_if_constexpr_branch_is_not_instantiated() {
     t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
     let out = wp294_rename_f(&t, &["src/a.cpp"], &["--write"]);
     assert_not_instantiated(&out, "src/t.h:5:41", &["src/a.cpp"]);
+    assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
     assert!(out.has_line("written 1 file(s)"), "{out:?}");
     assert!(t.read("src/t.h").contains("return k(t);"), "{out:?}");
 }
@@ -3244,6 +3266,7 @@ template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n";
     let listed: Vec<&str> =
         out.stdout.lines().filter(|l| l.starts_with("token not instantiated: #0 in ")).collect();
     assert!(listed.len() == 1 && listed[0].ends_with("src/b.cpp"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 2, 1, 0, 1]]);
 }
 
 // The control of the case above: the same copy in both observers (no
@@ -3265,6 +3288,28 @@ template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
         "{out:?}"
     );
     assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 2, 1, 1, 0]]);
+}
+
+// §8.5 records every compared token in declaration order. An observer
+// can vouch for the first call while leaving the second uninstantiated.
+#[test]
+fn wp294_result_distinguishes_two_tokens_of_one_rename() {
+    let t = Tree::new("wp294-two-tokens");
+    t.write(
+        "src/a.cpp",
+        "namespace n {
+struct A {};
+int f(A) { return 1; }
+template<class T> int call(T t) { return f(t); }
+template<class T> int unused(T t) { return f(t); }
+}
+int w() { return n::call(n::A()); }
+",
+    );
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &[]);
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 1, 1, 0, 0], [1, 1, 0, 0, 1]]);
 }
 
 // WP-294: the image form reads the tokens too. The rename's declared
@@ -3566,3 +3611,18 @@ fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
 
 #[path = "rename/wp284_wrong_images.rs"]
 mod wp284_wrong_images;
+
+// Coverage is independent of the comparison tier. An observer accepted
+// by outcome can also have an edited call which no instance reaches.
+#[test]
+fn wp294_uninstantiated_token_beside_a_by_outcome_rename() {
+    let t = by_outcome_tree("wp294-outcome-token", false);
+    let mut src = t.read("src/a.cpp");
+    src.push_str("template<class T> int unused(T t) { return make(t); }\n");
+    t.write("src/a.cpp", &src);
+    let out = rename_make(&t, &t.plan("store"), &["--write"]);
+    assert!(out.has_line("state verified_by_outcome"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert!(t.read("src/a.cpp").contains("return made(t);"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
+}

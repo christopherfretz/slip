@@ -576,7 +576,7 @@ pub fn result_of(
         spellings: c.spellings.clone(),
         residue: residue.to_vec(),
         exempt: vec![],
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens.clone(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: c.run_reasons.clone(),
         limits: c.limits.clone(),

@@ -2766,8 +2766,12 @@ read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
 `not_instantiated + outcome_only >= unvouched` (where `unvouched = read -
 (vouched + covered)`), `reason` empty iff `outcome_only == 0`, and when
 `state` is `verified`, every entry has `read == vouched + covered`
-(otherwise the run ends `verified_with_residue`); `tokens.failed`
-strictly ascending by `(token, spec, spec_name, found, name)` with
+(otherwise the run ends `verified_with_residue`). Row 4 keeps the state
+`verified_by_outcome` when it has a `not_instantiated` label. In that
+state an unvouched count requires that label in the residue and
+`outcome_only == 0` for the token. The format checks the presence of
+the label, since multiple landings can share one source edit.
+`tokens.failed` is strictly ascending by `(token, spec, spec_name, found, name)` with
 `observers >= 1` and each entry's `token` present in `tokens.tokens`;
 and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
 0`; then (WP-284) `run_reasons` strictly ascending, `by_outcome` at most
@@ -3855,8 +3859,8 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), or `verified_with_residue` whose only reasons are labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
-| 1 | `not_verified`, `verified_with_residue`, `verified_by_outcome` with a reason of row 5, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
+| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 1 | `not_verified`, `verified_with_residue` or `verified_by_outcome` with a reason other than a label, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |
 | 4 | `incomplete` | — | — | — |

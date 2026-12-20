@@ -311,3 +311,19 @@ impl Walk<'_> {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp294_only_dependent_name_writers_supply_a_word() {
+        // A pattern node at the same location may carry a declaration
+        // index in a(), not a name. It must never enter the counters.
+        assert_eq!(name_word(ExprKind::DeclRefExpr, 1, 2), None);
+        assert_eq!(name_word(ExprKind::MemberExpr, 1, 2), None);
+        assert_eq!(name_word(ExprKind::UnresolvedLookupExpr, 1, 2), Some(1));
+        assert_eq!(name_word(ExprKind::DependentScopeDeclRefExpr, 1, 2), Some(2));
+        assert_eq!(name_word(ExprKind::CXXDependentScopeMemberExpr, 1, 2), Some(2));
+    }
+}
