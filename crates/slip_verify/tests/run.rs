@@ -2639,7 +2639,7 @@ fn wp486_a_default_waiver_cannot_account_for_a_changed_unit() {
     for c in &mut s.counters {
         match c.name.as_str() {
             "verify.findings.derived_indeterminate" | "verify.findings.indeterminate" => {
-                c.value = 0
+                c.value = 0;
             }
             "verify.findings.changed" => c.value = 1,
             _ => {}
