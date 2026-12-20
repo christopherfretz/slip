@@ -2998,10 +2998,28 @@ Append the cancellation list in composition order, with new records in
 file and range order. The JSON member is `cancelled`. Omit the second
 list and the member when empty. Files named only by these origins
 remain in the file table. `F(0)` and a fully cancelled flat set may have
-no edits. Applying either to `T(0)` yields `T(0)`. Publish no overlay in
-that case. The overlay builder rejects an attempt to construct one.
+no edits. Applying either to `T(0)` yields `T(0)`. With no edits and no
+residue, publish no overlay. The overlay builder rejects an attempt to
+construct one.
 The one-pass reduce rule in §6.1 remains in force for non-flat sets
 (`m4_cancelled_insertion_keeps_both_passes_and_rungs`).
+
+**Admitted residue.** Preserve each pass's admitted sites and supporting
+range or insertion refusals, even when a later edit rewrites the site.
+An accepted flat set containing only residue builds the same identity
+overlay as the one-pass set. The corpus I4 check compares it as usual
+(`m4_residue_only_set_through_corpus_i4_path`, `m4_residue_kept_beside_edits`,
+`m4_later_write_keeps_earlier_residue`).
+
+Map both the site and its refusal to `T(0)`. Original gaps map exactly.
+A range includes the pre-image of every replacement whose output it
+intersects. A point in new text anchors to the start of that replacement.
+At an earlier deletion, a range starting there begins after the deletion
+and a range ending there stops before it. For repeated sites union the
+expected entities, reasons and observers, keeping one supporting refusal
+per §6 key (`m4_residue_excludes_adjacent_deletions`,
+`m4_project_repeated_residue_across_a_length_change`,
+`m4_insertion_residue_inside_new_text_anchors_at_original_start`).
 
 Given a base flat edit set `F` (in `T(0)` coordinates) and an accepted pass
 edit set `ES` (in `T(k - 1) = apply(F, T(0))` coordinates), `flatten(F, ES)`
@@ -3031,9 +3049,14 @@ composition:
 `m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
 The wide tests use seed `0x5eed` and accept `SLIP_I4_TRIALS` for the
 trial count. They check every valid pass against sequential apply and
-look for all source origins in active or cancelled rows. Invalid input
-layouts are discarded before flattening. A composition error fails a
-trial. The failure report shrinks the failing pass under the same input.
+look for all source origins in active or cancelled rows. At each copy
+destination, also check the origins and subjects of every prior writer
+whose bytes it takes. This applies equally when settlement materializes
+the copy. A carried edit contributes its own sources in place of the
+bytes it replaces (`m4_copy_of_pass1_text_keeps_writer_provenance`).
+Invalid input layouts are discarded before flattening. A composition
+error fails a trial. The failure report shrinks the failing pass under
+the same input.
 
 `cargo xtask corpus target run <target> --assert-flatten-i4` forwards
 the flag through corpus migration to `slip migrate run`. The first
@@ -3074,7 +3097,7 @@ Map-only, omitted when `None`:
 A map job fails if an image has a different content id than requested
 or a named overlay file was read from disk on the final parse
 (`m4_map_refuses_image_stored_under_wrong_id`,
-`m4_map_refuses_an_overlay_file_read_from_disk`).
+`m4_map_job_rejects_disk_header_on_final_parse`).
 
 Every shard given to a single `slip_reduce` invocation MUST share the same
 `base_image` (`None`, or the same `Some(id)`), including `Diagnosed` shards.

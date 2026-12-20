@@ -223,7 +223,8 @@ pub fn flatten_with_rungs(
         settle_to_flat_with_rungs(next, pass, next_edit_rungs, next_insert_rungs, &t_prev)?
     };
 
-    compose_flat(&base_flat, &next_flat, t0_files)
+    let materialized = (!next.insertions.edits.is_empty()).then_some(next);
+    compose_flat(&base_flat, &next_flat, materialized, t0_files)
 }
 
 /// Builds an [`OverlayFiles`] view representing `apply(flat, t0_files)`.
@@ -613,21 +614,96 @@ fn freeze_sources(set: &EditSet, edits: &mut [Edit], files: &dyn Files) -> Resul
     Ok(())
 }
 
+/// Settlement materializes every copy in a pass with insertions. Its
+/// recorded origins still identify the original copy nodes. Recover the
+/// writers of their source bytes, excluding bytes replaced by carried
+/// children (each child has an origin and supplies its own sources).
+fn include_settled_writers(
+    raw: &EditSet,
+    files: &[FileRef],
+    spans: &[Vec<RootPostSpan>],
+    before: &[TranslatedEs],
+    after: &mut [TranslatedEs],
+) -> Result<(), ApplyError> {
+    let lay = layout_for_settle(raw).map_err(map_layout_err)?;
+    let mut sources = BTreeMap::new();
+    for node in 0..lay.nodes() {
+        if lay.copies_of(node).is_empty() {
+            continue;
+        }
+        let key = if node < lay.edits() {
+            let e = lay.edit(node);
+            (e.file, e.lo, e.hi, None)
+        } else {
+            let i = lay.insert_edit(node);
+            (i.file, i.at, i.at, Some((i.side, i.rank)))
+        };
+        let mut writers = EditProvenance::default();
+        for c in lay.copies_of(node) {
+            let path = &raw.files[c.file].path;
+            // A source absent from the unified table was never edited.
+            let Ok(file) = files.binary_search_by_key(&path, |f| &f.path) else { continue };
+            let mut lo = c.lo;
+            for (hi, next) in lay
+                .carried(c)
+                .iter()
+                .map(|&i| {
+                    let e = lay.edit(i);
+                    (e.lo, e.hi)
+                })
+                .chain(std::iter::once((c.hi, c.hi)))
+            {
+                if lo < hi {
+                    let roots = &spans[file];
+                    let start = roots.partition_point(|s| s.post_hi <= lo);
+                    for span in roots[start..].iter().take_while(|s| s.post_lo < hi) {
+                        if span.post_lo < span.post_hi {
+                            writers.merge(&before[span.edit_idx].prov);
+                        }
+                    }
+                }
+                lo = next;
+            }
+        }
+        if !writers.origins.is_empty() {
+            sources.insert(key, writers);
+        }
+    }
+    for row in after {
+        let mut writers = EditProvenance::default();
+        for o in &row.prov.origins {
+            let file = raw.file_index(&files[o.file as usize].path).expect("settled origin");
+            let key = (file, o.lo, o.hi, o.insertion.map(|i| (i.side, i.rank)));
+            if let Some(p) = sources.get(&key) {
+                writers.merge(p);
+            }
+        }
+        row.prov.merge(&writers);
+    }
+    Ok(())
+}
+
 fn compose_flat(
     base: &EditSet,
     next: &EditSet,
+    materialized: Option<&EditSet>,
     t0_files: &dyn Files,
 ) -> Result<EditSet, ApplyError> {
     let (files, base_remap, next_remap) = unify_files(base, next);
-    let base_u = remap_editset_files(base, &files, &base_remap);
+    let mut base_u = remap_editset_files(base, &files, &base_remap);
     let base_lay = layout(base).map_err(map_layout_err)?;
     let next_lay = layout(next).map_err(map_layout_err)?;
     let before = expand_copies(&base_lay, &base_remap);
-    let after = expand_copies(&next_lay, &next_remap);
+    let mut after = expand_copies(&next_lay, &next_remap);
     let mut spans = vec![Vec::new(); files.len()];
     for (f, &mapped) in base_remap.iter().enumerate() {
         let roots = &base_lay.children[base_lay.root(f)];
         spans[mapped as usize] = build_root_post_spans(&base_lay, roots);
+    }
+    if !before.is_empty()
+        && let Some(raw) = materialized
+    {
+        include_settled_writers(raw, &files, &spans, &before, &mut after)?;
     }
     let mut root_edits = Vec::new();
     let mut cancelled = base_u.flat.as_ref().expect("base is flat").cancelled.clone();
@@ -674,7 +750,85 @@ fn compose_flat(
     root_edits.sort_by_key(|(e, _)| (e.file, e.lo, e.hi));
     let (mut edits, provenance) = normalize_zero_width_adjacency(root_edits);
     freeze_sources(&base_u, &mut edits, t0_files)?;
+    carry_residue(&mut base_u, next, &next_remap, &spans);
     assemble_flat_set(base_u, next, edits, FlatSet { provenance, cancelled })
+}
+
+/// A refused range in the previous image names the corresponding original
+/// bytes, including the whole pre-image of any replacement it intersects.
+/// A point inside new text anchors to that replacement's start. A deletion
+/// touching a boundary from outside contributes no bytes to the range.
+fn original_range(roots: &[RootPostSpan], lo: u64, hi: u64) -> (u64, u64) {
+    let i = roots.partition_point(|s| s.post_hi <= lo);
+    let start = match roots.get(i) {
+        Some(s) if s.post_lo <= lo => s.pre_lo,
+        _ if i == 0 => lo,
+        _ => roots[i - 1].pre_hi + (lo - roots[i - 1].post_hi),
+    };
+    if lo == hi {
+        return (start, start);
+    }
+    let j = roots.partition_point(|s| s.post_lo < hi);
+    let end = if j == 0 {
+        hi
+    } else {
+        let s = roots[j - 1];
+        s.pre_hi + hi.saturating_sub(s.post_hi)
+    };
+    (start, end)
+}
+
+/// Residue and its supporting refusals share a coordinate system and must
+/// move together. Repeated observations of the same original site share a
+/// single residue row, with all the evidence from every pass.
+fn carry_residue(out: &mut EditSet, next: &EditSet, remap: &[u64], spans: &[Vec<RootPostSpan>]) {
+    fn union<T: Ord>(old: &mut Vec<T>, new: &mut Vec<T>) {
+        old.append(new);
+        old.sort();
+        old.dedup();
+    }
+    if next.residue.is_empty() {
+        return;
+    }
+    let project = |p: Place| {
+        let file = remap[p.file as usize];
+        let (lo, hi) = original_range(&spans[file as usize], p.lo, p.hi);
+        Place { file, lo, hi }
+    };
+    for mut r in next.refusals.iter().cloned() {
+        let file = r.file.expect("admitted refusal has a site");
+        let p = project(Place { file, lo: r.lo, hi: r.hi });
+        (r.file, r.lo, r.hi) = (Some(p.file), p.lo, p.hi);
+        r.other = r.other.map(project);
+        out.refusals.push(r);
+    }
+    out.refusals.sort_by(slip_model::editset::Refusal::cmp_key);
+    out.refusals.dedup_by(|a, b| a.cmp_key(b).is_eq());
+    for mut r in next.insertions.refusals.iter().cloned() {
+        let p = project(Place { file: r.file, lo: r.at, hi: r.at });
+        (r.file, r.at) = (p.file, p.lo);
+        r.other = r.other.map(project);
+        out.insertions.refusals.push(r);
+    }
+    out.insertions.refusals.sort_by(slip_model::editset::InsertRefusal::cmp_key);
+    out.insertions.refusals.dedup_by(|a, b| a.cmp_key(b).is_eq());
+
+    for mut site in next.residue.iter().cloned() {
+        let file = next.file_index(&site.path).expect("validated residue file");
+        let p = project(Place { file, lo: site.lo, hi: site.hi });
+        (site.lo, site.hi) = (p.lo, p.hi);
+        out.residue.push(site);
+    }
+    out.residue.sort_by(|a, b| (&a.path, a.lo, a.hi).cmp(&(&b.path, b.lo, b.hi)));
+    out.residue.dedup_by(|new, old| {
+        if (&new.path, new.lo, new.hi) != (&old.path, old.lo, old.hi) {
+            return false;
+        }
+        union(&mut old.expected_entities, &mut new.expected_entities);
+        union(&mut old.reasons, &mut new.reasons);
+        union(&mut old.observers, &mut new.observers);
+        true
+    });
 }
 
 fn assemble_flat_set(
@@ -1391,7 +1545,4 @@ fn prune_unused_files(set: &mut EditSet) {
         }
     }
     *set = remap_editset_files(set, &new_files, &remap);
-    // Also drop any residue site whose file was pruned.
-    let kept_paths: BTreeSet<&[u8]> = set.files.iter().map(|f| f.path.as_slice()).collect();
-    set.residue.retain(|r| kept_paths.contains(r.path.as_slice()));
 }

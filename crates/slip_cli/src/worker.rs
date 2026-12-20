@@ -635,6 +635,10 @@ fn map_shard_with_reach_net(
             loop {
                 let mut opts = parse;
                 opts.overlay = loaded.entries();
+                #[cfg(test)]
+                if !opts.overlay.is_empty() && tests::OMIT_LOADED_OVERLAY.replace(false) {
+                    opts.overlay = &[];
+                }
                 let l = &loaded;
                 let (mut sh, step) =
                     parse_observer_with(observer, Phase::Map, round, opts, |unit| {
@@ -1565,21 +1569,32 @@ mod tests {
         (dir, shard)
     }
 
+    thread_local! {
+        // One-shot parse fault, isolated from jobs on other test threads.
+        pub(super) static OMIT_LOADED_OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     #[test]
-    fn m4_map_refuses_an_overlay_file_read_from_disk() {
-        use super::post::{Loaded, Read};
+    fn m4_map_job_rejects_disk_header_on_final_parse() {
+        use slip_exec::store::{Access, Object, Store};
+        use slip_exec::worker::{Job, Task};
+        use slip_model::image::ImageObject;
         use slip_model::overlay::{Content, Overlay, OverlayFile};
-        let (_dir, shard) = map_in("image-disk", &[("a.cpp", "int f();\n")], &["c++", "a.cpp"]);
-        let mut shard = shard.unwrap();
-        let inputs = shard.inputs.as_ref().unwrap();
-        let file = inputs.iter().find(|f| f.path.ends_with(b"/a.cpp")).unwrap();
-        let image = Digest([5; 32]);
+        let (dir, shard) = map_in(
+            "image-disk",
+            &[("a.cpp", "#include \"a.h\"\n"), ("a.h", "int f();\n")],
+            &["c++", "a.cpp"],
+        );
+        let inputs = shard.unwrap().inputs.unwrap();
+        let file = inputs.iter().find(|f| f.path.ends_with(b"/a.h")).unwrap();
+        let store = Store::open(&dir.join("store"), Access::Shared).unwrap();
+        let post = store.publish_blob(b"int g();\n").unwrap();
         let overlay = Overlay {
             edits: Digest([6; 32]),
             files: vec![OverlayFile {
                 path: file.path.clone(),
                 pre: Content { size: file.size, content: file.content },
-                post: Content { size: 9, content: super::content_digest(b"int g();\n") },
+                post: Content { size: 9, content: post },
                 spans: Vec::new(),
             }],
             heads: Vec::new(),
@@ -1587,11 +1602,49 @@ mod tests {
             spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
-        let loaded = Loaded::new(&overlay, Digest([7; 32]));
-        let disk = vec![Read::Disk; inputs.len()];
-        let err = super::finish_base_map(&mut shard, image, &loaded, &disk).unwrap_err();
-        assert!(err.ends_with("/a.cpp was not read through the overlay"), "{err}");
-        assert!(shard.base_image.is_none());
+        let image = ImageObject {
+            plan: Digest([1; 32]),
+            pass: 1,
+            flat: overlay.edits,
+            overlay: store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap(),
+            base: None,
+            declared: Digest([2; 32]),
+            residue: Vec::new(),
+        };
+        let id = store.publish_object(Object::Image, &image.to_bytes()).unwrap();
+        let command = Command {
+            directory: dir.as_os_str().as_encoded_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"a.cpp".to_vec()],
+            env: Vec::new(),
+        };
+        let job = Job {
+            store: store.root().as_os_str().as_encoded_bytes().to_vec(),
+            plan: image.plan,
+            phase: slip_model::Phase::Map,
+            round: 2,
+            observer: Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: inputs.iter().find(|f| f.path.ends_with(b"/a.cpp")).unwrap().clone(),
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            },
+            transform: None,
+            post: None,
+            files: None,
+            base_image: Some(id),
+        };
+        let mut task = super::MapTask::new();
+        let ok = task.run(&job).unwrap();
+        assert_eq!(ok.base_image, Some(id));
+        assert!(ok.inputs.unwrap().iter().any(|f| f.path == file.path && f.content == post));
+
+        // The first parse discovers the header and loads its blob. Withhold
+        // it from Kiln on the retry while leaving the loader's state intact.
+        OMIT_LOADED_OVERLAY.set(true);
+        let err = task.run(&job).unwrap_err();
+        assert!(err.ends_with("/a.h was not read through the overlay"), "{err}");
     }
 
     fn names(shard: &slip_model::Shard) -> Vec<&str> {

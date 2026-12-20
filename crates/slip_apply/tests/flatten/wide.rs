@@ -302,6 +302,9 @@ fn gen_wide(
             edits[i].pieces.insert(at, Piece::Copy(Place { file: of, lo, hi }));
         }
     }
+    for (index, edit) in edits.iter_mut().enumerate() {
+        edit.subjects = vec![d((round as u8) * 40 + index as u8)];
+    }
     make_set(round, files.to_vec(), edits, inserts)
 }
 
@@ -359,6 +362,117 @@ fn m4_insertion_before_replace_keeps_both_origins() {
     assert_eq!(flat.flat.unwrap().provenance[0].origins.len(), 2);
 }
 
+#[test]
+fn m4_copy_of_pass1_text_keeps_writer_provenance() {
+    let t0 = MemFiles::from_pairs(&[(b"/s/a.cc", b"aa bb cc\n")]);
+    let mut e1 = make_edit(0, 3, 5, vec![Piece::Literal(b"NN".to_vec())]);
+    e1.subjects = vec![d(0x55)];
+    let es1 = make_set(1, vec![t0.file_ref(b"/s/a.cc")], vec![e1], vec![]);
+    let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&f1, &t0));
+    assert_eq!(t1.0[b"/s/a.cc".as_slice()], b"aa NN cc\n");
+    // With an unrelated insertion, settlement materializes the copy.
+    // Without it, composition slices the writer directly.
+    let insert = make_insert(
+        0,
+        0,
+        Side::Before,
+        0,
+        TokenRange { lo: 0, hi: 2 },
+        vec![Piece::Literal(b"int ".to_vec())],
+    );
+    for inserts in [vec![], vec![insert]] {
+        let es2 = make_set(
+            2,
+            vec![t1.file_ref(b"/s/a.cc")],
+            vec![make_edit(0, 6, 8, vec![Piece::Copy(Place { file: 0, lo: 3, hi: 5 })])],
+            inserts,
+        );
+        let f2 = flatten(&f1, &es2, 2, &t0).unwrap();
+        assert_eq!(image(&f2, &t0), image(&es2, &t1));
+        let i = f2.edits.iter().position(|e| e.lo == 6 && e.hi == 8).expect("destination edit");
+        let prov = &f2.flat.as_ref().unwrap().provenance[i];
+        assert!(prov.origins.iter().any(|o| o.pass == 2 && o.lo == 6 && o.hi == 8));
+        assert!(
+            prov.origins.iter().any(|o| o.pass == 1 && o.lo == 3 && o.hi == 5),
+            "writer origin missing"
+        );
+        assert!(prov.subjects.contains(&d(0x55)), "writer subject missing");
+        assert!(f2.edits[i].subjects.contains(&d(0x55)), "edit subjects miss the writer");
+    }
+}
+
+/// For each copied byte identify the prior root which wrote it. Inspect the
+/// destination's own provenance, even when the writer is still live elsewhere.
+/// A carried replacement supplies its own text, so skip its input bytes.
+fn check_copy_writers(base: &EditSet, set: &EditSet, flat: &EditSet) -> Result<(), String> {
+    use slip_model::landings::layout;
+    let before = layout(base).unwrap();
+    let after = layout(set).unwrap();
+    let mut writers = BTreeMap::new();
+    for (file, input) in base.files.iter().enumerate() {
+        let mut bytes = Vec::new();
+        let mut cursor = 0;
+        for &index in &before.children[before.root(file)] {
+            let e = before.edit(index);
+            bytes.extend(std::iter::repeat_n(None, (e.lo - cursor) as usize));
+            bytes.extend(std::iter::repeat_n(Some(index), before.lengths[index] as usize));
+            cursor = e.hi;
+        }
+        bytes.extend(std::iter::repeat_n(None, (input.size - cursor) as usize));
+        writers.insert(&input.path, bytes);
+    }
+    let remap: Vec<_> = base.files.iter().map(|f| flat.file_index(&f.path).unwrap()).collect();
+    for (dest, prov) in flat.edits.iter().zip(&flat.flat.as_ref().unwrap().provenance) {
+        for site in prov.origins.iter().filter(|s| s.pass == set.round) {
+            let path = &flat.files[site.file as usize].path;
+            let file = set.file_index(path).unwrap();
+            let node = match site.insertion {
+                None => set
+                    .edits
+                    .iter()
+                    .position(|e| (e.file, e.lo, e.hi) == (file, site.lo, site.hi))
+                    .unwrap(),
+                Some(i) => {
+                    after.edits()
+                        + set
+                            .insertions
+                            .edits
+                            .iter()
+                            .position(|e| {
+                                (e.file, e.at, e.side, e.rank) == (file, site.lo, i.side, i.rank)
+                            })
+                            .unwrap()
+                }
+            };
+            for c in after.copies_of(node) {
+                let Some(bytes) = writers.get(&set.files[c.file].path) else { continue };
+                for at in c.lo..c.hi {
+                    let Some(index) = bytes[at as usize] else { continue };
+                    if after.carried(c).iter().any(|&idx| {
+                        let e = after.edit(idx);
+                        e.lo <= at && at < e.hi
+                    }) {
+                        continue;
+                    }
+                    let writer = base.flat.as_ref().unwrap().provenance[index].remap_files(&remap);
+                    if !writer.origins.iter().all(|o| prov.origins.contains(o))
+                        || !writer
+                            .subjects
+                            .iter()
+                            .all(|k| prov.subjects.contains(k) && dest.subjects.contains(k))
+                    {
+                        return Err(format!(
+                            "destination {dest:?} lost writer {index} at {at} through {site:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn round_trip(flat: &EditSet) -> Result<(), String> {
     let decoded = EditSet::from_bytes(&flat.to_bytes()).map_err(|e| e.to_string())?;
     if &decoded != flat {
@@ -412,6 +526,7 @@ fn check_stage(
         }
     }
     if let Some(f) = base {
+        check_copy_writers(f, set, &flat)?;
         let prior = f.flat.as_ref().unwrap();
         for p in prior.provenance.iter().chain(&prior.cancelled) {
             for o in &p.origins {
