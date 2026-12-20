@@ -1,0 +1,298 @@
+//! R1. Follow labels on bytes and seams, independent of how a copy was
+//! represented. The settler supplies the line-mode span and inline flags.
+//! Neither the output origins nor the production contributor fold is used
+//! to decide which sources belong in a destination.
+use super::*;
+use slip_apply::flatten::{RootFacts, settled_roots};
+use slip_model::editset::{InsertionOrigin, ProvenanceSite};
+use slip_model::landings::{Layout, layout};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct Labels {
+    bytes: Vec<Option<usize>>,
+    seams: Vec<(u64, usize)>,
+    ranges: Vec<(usize, u64, u64)>,
+}
+
+impl Labels {
+    fn new(before: &Layout<'_>, file: usize) -> Self {
+        let mut labels = Self::default();
+        let mut cursor = 0;
+        for &i in &before.children[before.root(file)] {
+            let e = before.edit(i);
+            labels.bytes.extend(std::iter::repeat_n(None, (e.lo - cursor) as usize));
+            let lo = labels.bytes.len() as u64;
+            if before.lengths[i] == 0 {
+                labels.seams.push((lo, i));
+            }
+            labels.bytes.extend(std::iter::repeat_n(Some(i), before.lengths[i] as usize));
+            labels.ranges.push((i, lo, labels.bytes.len() as u64));
+            cursor = e.hi;
+        }
+        labels
+            .bytes
+            .extend(std::iter::repeat_n(None, (before.set.files[file].size - cursor) as usize));
+        labels
+    }
+
+    fn take(&self, lo: u64, hi: u64, taken: &mut BTreeSet<usize>) {
+        taken.extend(self.bytes[lo as usize..hi as usize].iter().flatten().copied());
+        for &(at, index) in &self.seams {
+            if lo < at && at < hi {
+                taken.insert(index);
+            }
+        }
+    }
+
+    // Project the output pre-range forward to the preceding image. A
+    // zero-width member belongs to the row at either endpoint.
+    fn footprint(&self, base: &EditSet, dest: &Edit) -> (u64, u64) {
+        let mut left = dest.lo;
+        let mut right = dest.hi;
+        for &(i, lo, hi) in &self.ranges {
+            let row = &base.edits[i];
+            let advance = |x: u64| x - (row.hi - row.lo) + (hi - lo);
+            if row.hi <= dest.lo && row.lo < dest.lo {
+                left = advance(left);
+            }
+            if row.hi <= dest.hi {
+                right = advance(right);
+            }
+        }
+        (left, right)
+    }
+}
+
+#[derive(Default)]
+struct Fold {
+    row: EditProvenance,
+    first: Vec<Digest>,
+    votes: u64,
+    observers: u64,
+}
+
+impl Fold {
+    fn add(&mut self, row: &EditProvenance, first: &[Digest], observers: u64, votes: u64) {
+        self.row.origins.extend_from_slice(&row.origins);
+        self.row.subjects.extend_from_slice(&row.subjects);
+        self.row.tiers |= row.tiers;
+        self.row.macro_sites.extend_from_slice(&row.macro_sites);
+        self.row.notes.extend_from_slice(&row.notes);
+        for &id in first {
+            if !self.first.contains(&id) {
+                self.first.push(id);
+            }
+        }
+        self.observers = self.observers.max(observers);
+        self.votes = self.votes.max(votes).max(observers);
+    }
+
+    fn finish(mut self, edit: Option<&Edit>) -> Result<EditProvenance, String> {
+        fn union<T: Ord>(values: &mut Vec<T>) {
+            values.sort();
+            values.dedup();
+        }
+        union(&mut self.row.origins);
+        union(&mut self.row.subjects);
+        union(&mut self.row.macro_sites);
+        union(&mut self.row.notes);
+        if let Some(e) = edit {
+            self.first.truncate(FIRST_MAX.min(self.observers as usize));
+            if e.subjects != self.row.subjects
+                || e.tiers != self.row.tiers
+                || e.macro_site.as_ref() != self.row.macro_sites.first()
+                || e.notes != self.row.notes[..FIRST_MAX.min(self.row.notes.len())]
+                || e.first != self.first
+                || e.observers != self.observers
+                || e.votes != self.votes
+            {
+                return Err(format!(
+                    "R1 edit fields {e:?} expected {:?}, first {:?}, observers {}, votes {}",
+                    self.row, self.first, self.observers, self.votes
+                ));
+            }
+        }
+        Ok(self.row)
+    }
+}
+
+struct Oracle<'a> {
+    base: &'a EditSet,
+    pass: Layout<'a>,
+    labels: BTreeMap<&'a [u8], Labels>,
+    prior: Vec<EditProvenance>,
+    files: Vec<u64>,
+}
+
+impl Oracle<'_> {
+    fn site(&self, node: usize, inline: &BTreeMap<usize, bool>) -> ProvenanceSite {
+        let (file, lo, hi, insertion) = if node < self.pass.edits() {
+            let e = self.pass.edit(node);
+            (e.file, e.lo, e.hi, None)
+        } else {
+            let e = self.pass.insert_edit(node);
+            (
+                e.file,
+                e.at,
+                e.at,
+                Some(InsertionOrigin {
+                    at: e.at,
+                    token: e.token,
+                    side: e.side,
+                    rank: e.rank,
+                    inline: inline[&node],
+                }),
+            )
+        };
+        ProvenanceSite {
+            pass: self.pass.set.round,
+            file: self.files[file as usize],
+            lo,
+            hi,
+            rung: 0,
+            insertion,
+        }
+    }
+
+    fn prior(&self, i: usize, fold: &mut Fold) {
+        let e = &self.base.edits[i];
+        fold.add(&self.prior[i], &e.first, e.observers, e.votes);
+    }
+
+    fn node(&self, node: usize, inline: &BTreeMap<usize, bool>, fold: &mut Fold) {
+        let (subjects, tiers, site, notes, first, observers, votes) = if node < self.pass.edits() {
+            let e = self.pass.edit(node);
+            (&e.subjects, e.tiers, &e.macro_site, &e.notes, &e.first, e.observers, e.votes)
+        } else {
+            let e = self.pass.insert_edit(node);
+            (&e.subjects, e.tiers, &e.macro_site, &e.notes, &e.first, e.observers, e.votes)
+        };
+        fold.add(
+            &EditProvenance {
+                origins: vec![self.site(node, inline)],
+                subjects: subjects.clone(),
+                tiers,
+                macro_sites: site.iter().cloned().collect(),
+                notes: notes.clone(),
+            },
+            first,
+            observers,
+            votes,
+        );
+        let mut taken = BTreeSet::new();
+        let mut children = BTreeSet::new();
+        for ci in self.pass.copy_indices_of(node) {
+            let copy = &self.pass.copies[ci];
+            let labels = self.labels.get(self.pass.set.files[copy.file].path.as_slice());
+            let mut start = copy.lo;
+            for &i in self.pass.carried(copy) {
+                let e = self.pass.edit(i);
+                if let Some(l) = labels {
+                    l.take(start, e.lo, &mut taken);
+                }
+                start = e.hi;
+                children.insert(i);
+            }
+            if let Some(l) = labels {
+                l.take(start, copy.hi, &mut taken);
+            }
+            children.extend(&self.pass.carried_inserts[ci]);
+        }
+        for i in taken {
+            self.prior(i, fold);
+        }
+        let mut children: Vec<_> = children.into_iter().collect();
+        children.sort_by_key(|&n| self.site(n, inline));
+        for i in children {
+            self.node(i, inline, fold);
+        }
+    }
+
+    fn roots(&self, roots: &[RootFacts], select: impl Fn(u64, u64) -> bool, fold: &mut Fold) {
+        let mut visits = Vec::new();
+        for (span, nodes, inline) in roots {
+            if select(span.pre_lo, span.pre_hi) {
+                for &i in nodes {
+                    visits.push((self.site(i, inline), i, inline));
+                }
+            }
+        }
+        visits.sort_by_key(|v| v.0);
+        for (_, i, inline) in visits {
+            self.node(i, inline, fold);
+        }
+    }
+}
+
+pub(super) fn check(
+    base: &EditSet,
+    set: &EditSet,
+    flat: &EditSet,
+    previous: &MemFiles,
+) -> Result<(), String> {
+    let before = layout(base).unwrap();
+    let labels = base
+        .files
+        .iter()
+        .enumerate()
+        .map(|(f, file)| (file.path.as_slice(), Labels::new(&before, f)))
+        .collect();
+    let remap: Vec<_> =
+        base.files.iter().map(|f| flat.file_index(&f.path).unwrap_or(u64::MAX)).collect();
+    let section = base.flat.as_ref().unwrap();
+    let oracle = Oracle {
+        base,
+        labels,
+        pass: layout(set).unwrap(),
+        prior: section.provenance.iter().map(|r| r.remap_files(&remap)).collect(),
+        files: set.files.iter().map(|f| flat.file_index(&f.path).unwrap_or(u64::MAX)).collect(),
+    };
+    let roots = settled_roots(set, previous).map_err(|e| format!("R1 settling: {e:?}"))?;
+    let roots_for =
+        |path: &[u8]| set.file_index(path).map_or(&[][..], |f| roots[f as usize].as_slice());
+    let mut cancelled: Vec<_> = section.cancelled.iter().map(|r| r.remap_files(&remap)).collect();
+    let mut erased = BTreeSet::new();
+    for (&path, labels) in &oracle.labels {
+        let raw = roots_for(path);
+        for &(i, lo, hi) in &labels.ranges {
+            let e = &base.edits[i];
+            if e.lo == e.hi
+                && (lo..hi).all(|b| raw.iter().any(|(s, ..)| s.pre_lo <= b && b < s.pre_hi))
+            {
+                erased.insert(i);
+                let mut fold = Fold::default();
+                oracle.prior(i, &mut fold);
+                oracle.roots(raw, |a, b| a < hi && lo < b, &mut fold);
+                cancelled.push(fold.finish(None)?);
+            }
+        }
+    }
+    let out = flat.flat.as_ref().unwrap();
+    if out.cancelled != cancelled {
+        return Err(format!("R1 cancelled {:?}, expected {cancelled:?}", out.cancelled));
+    }
+    for (dest, row) in flat.edits.iter().zip(&out.provenance) {
+        let mut fold = Fold::default();
+        let path = flat.files[dest.file as usize].path.as_slice();
+        let mut range = (dest.lo, dest.hi);
+        if let Some(labels) = oracle.labels.get(path) {
+            range = labels.footprint(base, dest);
+            for &(i, _, _) in &labels.ranges {
+                let e = &base.edits[i];
+                if dest.lo <= e.lo && e.hi <= dest.hi && !erased.contains(&i) {
+                    oracle.prior(i, &mut fold);
+                }
+            }
+        }
+        oracle.roots(roots_for(path), |a, b| range.0 <= a && b <= range.1, &mut fold);
+        let expected = fold.finish(Some(dest))?;
+        if *row != expected {
+            return Err(format!(
+                "R1 at {path:?} {}..{} has {row:?}, expected {expected:?}",
+                dest.lo, dest.hi
+            ));
+        }
+    }
+    Ok(())
+}
