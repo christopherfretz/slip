@@ -1232,6 +1232,7 @@ fn map_shard_migrate_plan(
                 existing: &[],
                 existing_local: &[],
                 existing_openings: &[],
+                tokens: &[],
                 detail: Detail::None,
                 names: false,
                 rule_use: false,
