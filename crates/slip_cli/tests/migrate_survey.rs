@@ -1581,3 +1581,97 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
             .unwrap();
     assert_eq!(shard_remapped.made_by.expect("made_by").tool, orig_digest);
 }
+
+/// WP-482 item A (F4): in `migrate survey` on Linux, the coordinator hashes
+/// its own executable exactly once and every worker accepts the `(dev, ino)`
+/// hint and performs 0 local image hashes. Kills removing `options.image_identity`
+/// in `migrate_survey::run_survey_pool`.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp482_migrate_survey_hashes_once_in_coordinator_zero_in_workers() {
+    let t = KeyTree::new("wp482-survey-hash-counts", &["a", "b"]);
+    let store = t.store("store");
+    let log_dir = t.root.join("hash-log");
+    fs::create_dir_all(&log_dir).unwrap();
+    let args = t.args(&store, &[]);
+    let out = proc::program(slip_bin())
+        .env("SLIP_IMAGE_HASH_LOG", &log_dir)
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "migrate survey failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let mut coord_counts = Vec::new();
+    let mut worker_counts = Vec::new();
+    for entry in fs::read_dir(&log_dir).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let count: usize = fs::read_to_string(entry.path()).unwrap().trim().parse().unwrap();
+        if name.starts_with("coordinator.") {
+            coord_counts.push(count);
+        } else if name.starts_with("worker.") {
+            worker_counts.push(count);
+        }
+    }
+    assert_eq!(coord_counts, vec![1], "coordinator must hash its image exactly once");
+    assert!(
+        worker_counts.len() >= 2,
+        "expected >= 2 worker processes for 2 observers, got {worker_counts:?}"
+    );
+    assert!(
+        worker_counts.iter().all(|&c| c == 0),
+        "every migrate survey worker must accept the coordinator hint (0 local hashes), got {worker_counts:?}"
+    );
+}
+
+/// WP-482 item A (F6): a `migrate survey` run whose workers execute a
+/// different binary (or one replaced on disk) is refused with the exact
+/// `OtherTool` diagnostic ("migrate survey: workers ran another slip binary").
+/// Kills removing the `Stale::Tool => Err(MapGateError::OtherTool { .. })` gate.
+#[test]
+fn wp482_different_worker_binary_is_refused_with_diagnostic() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let t = KeyTree::new("wp482-other-worker-refused", &["a"]);
+    let store = t.store("store");
+    let other_bin = t.root.join("slip_other");
+    fs::copy(slip_bin(), &other_bin).unwrap();
+    let mut f = fs::OpenOptions::new().append(true).open(&other_bin).unwrap();
+    f.write_all(b"\0wp482-different-worker").unwrap();
+    drop(f);
+    fs::set_permissions(&other_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Also exercise atomic replacement at a live path while the original inode
+    // stays pinned (binary replaced on disk mid-run).
+    let live_bin = t.root.join("slip_live");
+    fs::copy(slip_bin(), &live_bin).unwrap();
+    fs::set_permissions(&live_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let _pinned = fs::File::open(&live_bin).unwrap();
+    fs::rename(&other_bin, &live_bin).unwrap();
+
+    let raw_args = t.args(&store, &[]);
+    let inv = slip_cli::args::parse(&raw_args).expect("parse survey args");
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = slip_cli::commands::dispatch_with_worker_program(inv, live_bin, &mut out, &mut err);
+    let stderr = String::from_utf8_lossy(&err);
+    assert_eq!(
+        code,
+        std::process::ExitCode::from(slip_cli::status::INPUT),
+        "expected INPUT refusal, got {code:?}; stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("migrate survey: workers ran another slip binary"),
+        "expected OtherTool diagnostic, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("was made by another image"),
+        "expected image mismatch detail, got:\n{stderr}"
+    );
+}

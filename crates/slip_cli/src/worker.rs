@@ -2285,4 +2285,185 @@ int use() { return hdr_a() + hdr_b(); }
             assert!(published.is_empty(), "discover must publish no fact/cover blobs");
         }
     }
+
+    /// WP-482 (F1, F2): `map_survey_discover` (using `decl_only_ties` +
+    /// `members::collect` under reduced `decl_extents_only` parse options)
+    /// produces byte-identical `.placement` and `.hazards` evidence to full
+    /// `extract_facts` (main's code path) across all three active-macro-
+    /// namespace tie fixtures (hidden friend + friend class, block-scope
+    /// entity, keyless partial specialisation + deduction guide).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "three active-macro tie fixtures compared byte-for-byte against full extract"
+    )]
+    fn wp482_discover_placement_evidence_matches_full_extract() {
+        use std::collections::{BTreeSet, HashSet};
+
+        use slip_exec::store::{Access, Store};
+        use slip_model::migrate::MigrateRule;
+        use slip_model::transform::Ownership;
+        use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+
+        let cases = [
+            (
+                "hidden-friend",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 #define LEGACY_FN(n, v) inline int n() { return v; }\n\
+                 namespace legacy {\n\
+                 struct hc { int v; friend struct partner; friend bool operator==(hc a, hc b) { return a.v == b.v; } };\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 LEGACY_FN(guarded, 5)\n\
+                 #endif\n\
+                 inline int move() { return 1; }\n\
+                 namespace { int stay() { return 2; } }\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 int main() { legacy::hc a{1}, b{1}; return (a == b) ? legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 12 : 1; }\n",
+            ),
+            (
+                "block-scope",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 namespace legacy {\n\
+                 inline int caller_fn() { extern int bx; return bx; }\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 #endif\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 namespace legacy { int bx = 7; }\n\
+                 int main() { return legacy::caller_fn() + legacy::together() - 11; }\n",
+            ),
+            (
+                "keyless-spec",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 namespace legacy {\n\
+                 template <class T> struct Box { T v; };\n\
+                 template <class T> requires ([] { return true; }()) struct Box<T *> { int m() { return 3; } };\n\
+                 template <class T> requires ([] { return true; }()) Box(T) -> Box<T>;\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 #endif\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 int main() { auto b = legacy::Box(1); return b.v + legacy::Box<int *>{}.m() + legacy::together() - 8; }\n",
+            ),
+        ];
+
+        for (label, hdr, cpp) in cases {
+            let dir =
+                crate::case_scratch::Scratch::in_test_root_or_temp(&format!("wp482-ev-{label}"))
+                    .unwrap();
+            let src = dir.join("src");
+            let store_dir = dir.join("store");
+            let discover_sites = dir.join("discover-sites");
+            let full_sites = dir.join("full-sites");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&discover_sites).unwrap();
+            std::fs::create_dir_all(&full_sites).unwrap();
+            std::fs::write(src.join("tied.h"), hdr).unwrap();
+            let main_cpp = src.join("first.cpp");
+            std::fs::write(&main_cpp, cpp).unwrap();
+
+            let observer = Observer {
+                id: Digest([9; 32]),
+                command: Command {
+                    directory: src.to_str().unwrap().as_bytes().to_vec(),
+                    argv: vec![
+                        b"clang++".to_vec(),
+                        b"-std=c++20".to_vec(),
+                        b"-c".to_vec(),
+                        main_cpp.to_str().unwrap().as_bytes().to_vec(),
+                    ],
+                    env: Vec::new(),
+                },
+                language: Language::Cxx,
+                main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            };
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let ownership = Ownership {
+                owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
+                readonly: vec![],
+                rebuilt: vec![],
+            };
+            let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+            let mut published = HashSet::new();
+
+            for pass in [
+                crate::migrate_run::placement::Pass::Discover,
+                crate::migrate_run::placement::Pass::Rediscover(BTreeSet::new()),
+            ] {
+                let d_ev = discover_sites.join(format!("{}.placement", observer.id));
+                let d_hz = discover_sites.join(format!("{}.hazards", observer.id));
+                let f_ev = full_sites.join(format!("{}.placement", observer.id));
+                let f_hz = full_sites.join(format!("{}.hazards", observer.id));
+                for p in [&d_ev, &d_hz, &f_ev, &f_hz] {
+                    let _ = std::fs::remove_file(p);
+                }
+
+                // 1. Head discover path (`map_survey_discover` under `decl_extents_only`).
+                let shard = super::map_shard_survey(
+                    &observer,
+                    1 << 62,
+                    false,
+                    &rule,
+                    (Digest([5; 32]), &ownership),
+                    Some((discover_sites.as_path(), &pass)),
+                    &store,
+                    &mut published,
+                )
+                .unwrap();
+                assert_eq!(shard.outcome.status, Status::Ok, "{label}: {}", shard.outcome.message);
+
+                // 2. Main full-extract path (`survey_plan_parse_options` + `extract_facts`).
+                let opts = pass.options();
+                let checks = pass.policy();
+                let parse = super::survey_plan_parse_options(Some(&opts), checks.as_ref());
+                let (full_shard, full_ev) =
+                    super::parse_observer_with(&observer, Phase::Map, 1 << 62, parse, |unit| {
+                        assert_eq!(unit.errors(), 0);
+                        let classify_path = |file| -> Vec<u8> {
+                            unit.real_path(file).map_or_else(Vec::new, <[u8]>::to_vec)
+                        };
+                        let _ = slip_refactor::relocate::extract_facts(
+                            unit,
+                            &rule,
+                            &ownership,
+                            &classify_path,
+                        )
+                        .unwrap();
+                        pass.evidence(unit)
+                    })
+                    .unwrap();
+                assert_eq!(full_shard.outcome.status, Status::Ok);
+                full_ev.unwrap().publish(&full_sites, &observer.id).unwrap();
+
+                assert_eq!(
+                    std::fs::read(&d_ev).unwrap(),
+                    std::fs::read(&f_ev).unwrap(),
+                    "{label}: .placement evidence bytes must match full extract byte-for-byte"
+                );
+                assert_eq!(
+                    std::fs::read(&d_hz).ok(),
+                    std::fs::read(&f_hz).ok(),
+                    "{label}: .hazards evidence bytes must match full extract byte-for-byte"
+                );
+            }
+        }
+    }
 }

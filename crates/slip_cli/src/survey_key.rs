@@ -39,6 +39,15 @@ pub(crate) fn image_hash_count() -> usize {
     IMAGE_HASH_COUNT.load(Ordering::Relaxed)
 }
 
+/// Records this process's local image-hash count to
+/// `$SLIP_IMAGE_HASH_LOG/<role>.<pid>` when the test-instrumentation variable
+/// is set (WP-482). No-op in normal runs.
+pub(crate) fn record_image_hash_count(role: &str) {
+    let Some(dir) = std::env::var_os("SLIP_IMAGE_HASH_LOG") else { return };
+    let path = std::path::PathBuf::from(dir).join(format!("{role}.{}", std::process::id()));
+    let _ = fs::write(path, format!("{}\n", image_hash_count()));
+}
+
 #[cfg(target_os = "linux")]
 struct PinnedImage {
     /// Kept open for the coordinator's lifetime to pin the running executable's
@@ -889,8 +898,10 @@ mod tests {
         assert_eq!(verify_image_hint_for_file(&file_b, hint_a), None);
 
         // Forged hint (wrong inode or wrong dev) -> rejected.
-        let forged = ImageIdentity { ino: hint_a.ino.wrapping_add(1), ..hint_a };
-        assert_eq!(verify_image_hint_for_file(&reopen_a, forged), None);
+        let forged_ino = ImageIdentity { ino: hint_a.ino.wrapping_add(1), ..hint_a };
+        assert_eq!(verify_image_hint_for_file(&reopen_a, forged_ino), None);
+        let forged_dev = ImageIdentity { dev: hint_a.dev.wrapping_add(1), ..hint_a };
+        assert_eq!(verify_image_hint_for_file(&reopen_a, forged_dev), None);
 
         // Replace `path_a` on disk via unlink + write while `pin_a` stays open:
         // new file has a new inode, so hint_a is rejected.

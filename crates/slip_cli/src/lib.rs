@@ -89,11 +89,16 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     // The worker keeps Rust's own panic report: it goes to the attempt's
     // log, and the coordinator records the observer as failed.
     if let Invocation::Worker(w) = &invocation {
-        return worker::main(w);
+        let code = worker::main(w);
+        survey_key::record_image_hash_count("worker");
+        return code;
     }
     install_panic_hook();
     match panic::catch_unwind(AssertUnwindSafe(|| commands::dispatch(invocation, out, err))) {
-        Ok(code) => code,
+        Ok(code) => {
+            survey_key::record_image_hash_count("coordinator");
+            code
+        }
         Err(payload) => {
             process::kill_live_children_now();
             jobserver::release_all();
