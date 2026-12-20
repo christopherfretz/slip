@@ -198,3 +198,101 @@ namespace legacy { int other() { return 1; } }
         &patch,
     );
 }
+
+/// Restoring the contested reference after its one choice breaks m.cpp.
+/// A second reader shares the spelling but resolves it inside other.
+fn withdraw_contested(shared: bool) {
+    let root = test_root(if shared { "wp463-shared-withdraw" } else { "wp463-withdraw" });
+    let f = "namespace legacy { inline int f(){return 1;} }\n";
+    let mut header = String::new();
+    let mut bad = String::from("#define BAD\n");
+    if shared {
+        header = format!("#ifdef BAD\n{f}#endif\n");
+        bad.push_str("namespace legacy { int private_move() {return 0;} }\n");
+    } else {
+        bad.push_str(f);
+        bad.push_str("namespace legacy { int both(); }\n");
+    }
+    header.push_str("inline int use(){return legacy::f();}\n");
+    bad.push_str("#include \"shared.h\"\nint bad() {return use();}\n");
+    let mut good = String::from(
+        "namespace other { namespace legacy { inline int f(){return 2;} }\n#include \"shared.h\"\n}\nnamespace legacy { int unrelated() {return 3;} }\nint bad();\n",
+    );
+    if shared {
+        good.push_str("int main(){return bad()+other::use()-legacy::unrelated();}\n");
+    } else {
+        good.push_str("namespace legacy { int both() {return 0;} }\nint main(){return legacy::both()+bad()+other::use()-legacy::unrelated();}\n");
+    }
+    let summary = run_with_options(
+        &root,
+        "1",
+        &bad,
+        "",
+        &[("shared.h", &header), ("good.cpp", &good)],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    let withdrawn = result.get("withdrawal").unwrap();
+    let readers = rows(withdrawn, "readers");
+    assert_eq!(readers.len(), 1);
+    let frozen = rows(&summary, "frozen_observers");
+    assert_eq!(frozen.len(), 1);
+    assert_eq!(frozen[0].get("observer"), Some(&readers[0]));
+    assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"));
+    assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_u64(&frozen[0], "marginal_units"), Some(2));
+    assert_eq!(rows(withdrawn, "entities").len(), 2);
+    let checks = rows(withdrawn, "recheck_rounds");
+    assert_eq!(checks.len(), if shared { 2 } else { 1 });
+    assert_eq!(withdrawn.get("multiple_rechecks"), Some(&Value::Bool(shared)));
+    let blame = rows(result, "blame");
+    assert_eq!(blame.len(), 2 + checks.len());
+    let events = rows(withdrawn, "events");
+    assert_eq!(events.len(), checks.len());
+    for (i, event) in events.iter().enumerate() {
+        assert_eq!(event.get("verify_round"), blame[i + 1].get("verify_round"));
+        assert!(rows(event, "readers").contains(&readers[0]));
+        assert_eq!(Some(&checks[i]), blame[i + 2].get("verify_round"));
+    }
+    let last = blame.last().unwrap();
+    assert_ne!(last.get("overlay"), blame[1].get("overlay"));
+    assert_eq!(last.get("overlay"), summary.get("overlay"));
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("verify_round"), checks.last());
+    assert!(rows(gate, "rejected").is_empty());
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1));
+
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int unrelated()")
+            && !patch.contains("+namespace acme { int both"),
+        "{patch}"
+    );
+    assert_eq!(rows(&summary, "changed_files").len(), 1);
+    let program = root.join("program");
+    let linked = oracle::oracle()
+        .link()
+        .args(["-std=c++20", "-ivfsoverlay"])
+        .arg(root.join("vfs.json"))
+        .arg(root.join("src/m.cpp"))
+        .arg(root.join("src/good.cpp"))
+        .arg("-o")
+        .arg(&program)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert!(proc::program(&program).status().unwrap().success());
+}
+
+#[test]
+fn wp463_withdraw_contested_private() {
+    withdraw_contested(false);
+}
+#[test]
+fn wp463_withdraw_contested_shared() {
+    withdraw_contested(true);
+}
