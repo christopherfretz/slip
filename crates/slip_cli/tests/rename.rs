@@ -428,6 +428,35 @@ fn s8_4_residue_in_a_file_no_observer_compiles() {
     assert_eq!(t.read("src/unused.cpp"), "int f(int);\nint z = f(1);\n");
 }
 
+// §8.5 row 5, §10.5, §8.6 (WP-288): `--candidate-patch` leaves the exit
+// status of a `verified_with_residue` run as it is, 1 with and without
+// `--allow-residue`; the candidate says it is accepted, and the tree is
+// not written.
+#[test]
+fn wp288_residue_keeps_its_exit_with_a_candidate_patch() {
+    let t = Tree::three_files("residue-candidate");
+    t.write("src/unused.cpp", "int f(int);\nint z = f(1);\n");
+    let plan = t.plan("store");
+    for extra in [&[][..], &["--allow-residue"][..]] {
+        let mut args = vec!["--candidate-patch", "c.patch"];
+        args.extend_from_slice(extra);
+        let out = rename(&t, &plan, &args);
+        assert_eq!(out.code(), Some(1), "{extra:?}: {out:?}");
+        assert!(out.has_line("state verified_with_residue"), "{out:?}");
+        assert!(
+            out.stdout.lines().any(|l| l.starts_with("candidate patch ")
+                && l.ends_with(": accepted (state verified_with_residue)")),
+            "{out:?}"
+        );
+        let patch = t.read("c.patch");
+        assert!(patch.starts_with("# slip candidate patch of result "), "{patch}");
+        assert!(
+            patch.lines().next().unwrap().ends_with(": accepted (state verified_with_residue)")
+        );
+        assert_eq!(t.read("src/h.h"), "#pragma once\nint f(int);\n");
+    }
+}
+
 // §8.4, WP-118 (design row 39; second review N-a, X12): a rebuilt file is
 // not scanned for residue: it is not owned, and its spelling is the
 // build's to change. `src/gen/unused.cpp` spells `f` as `unused.cpp`
