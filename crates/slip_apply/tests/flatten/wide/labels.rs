@@ -212,7 +212,7 @@ impl Oracle<'_> {
     fn roots(
         &self,
         roots: &[RootFacts],
-        select: impl Fn(usize, u64, u64) -> bool,
+        select: impl Fn(usize, u64, u64, &slip_model::overlay::OverlaySpan) -> bool,
         fold: &mut Fold,
     ) {
         let mut visits = Vec::new();
@@ -224,7 +224,7 @@ impl Oracle<'_> {
                 } else {
                     (span.pre_lo, span.pre_hi)
                 };
-                if select(i, a, b) {
+                if select(i, a, b, span) {
                     visits.push((self.site(i, inline), i, inline));
                 }
             }
@@ -255,7 +255,7 @@ pub(super) fn check(
     let oracle = Oracle {
         base,
         labels,
-        pass: layout(set).unwrap(),
+        pass: slip_model::landings::layout_for_settle(set).unwrap(),
         prior: section.provenance.iter().map(|r| r.remap_files(&remap)).collect(),
         files: set.files.iter().map(|f| flat.file_index(&f.path).unwrap_or(u64::MAX)).collect(),
     };
@@ -282,7 +282,11 @@ pub(super) fn check(
                 erased.insert(i);
                 let mut fold = Fold::default();
                 oracle.prior(i, &mut fold);
-                oracle.roots(raw, |n, a, b| n < oracle.pass.edits() && a < hi && lo < b, &mut fold);
+                oracle.roots(
+                    raw,
+                    |n, a, b, _| n < oracle.pass.edits() && a < hi && lo < b,
+                    &mut fold,
+                );
                 cancelled.push(fold.finish(None)?);
             }
         }
@@ -291,7 +295,13 @@ pub(super) fn check(
     if out.cancelled != cancelled {
         return Err(format!("R1 cancelled {:?}, expected {cancelled:?}", out.cancelled));
     }
-    for (dest, row) in flat.edits.iter().zip(&out.provenance) {
+    let final_layout = layout(flat).unwrap();
+    let mut cursors = vec![(0, 0); flat.files.len()];
+    for (index, (dest, row)) in flat.edits.iter().zip(&out.provenance).enumerate() {
+        let (pre, post) = &mut cursors[dest.file as usize];
+        let left = *post + (dest.lo - *pre);
+        let right = left + final_layout.lengths[index];
+        (*pre, *post) = (dest.hi, right);
         let mut fold = Fold::default();
         let path = flat.files[dest.file as usize].path.as_slice();
         let mut range = (dest.lo, dest.hi);
@@ -304,7 +314,17 @@ pub(super) fn check(
                 }
             }
         }
-        oracle.roots(roots_for(path), |_, a, b| range.0 <= a && b <= range.1, &mut fold);
+        // A point at a deletion seam can lie on the boundary of two
+        // destination ranges. Its settled bytes belong to only one.
+        oracle.roots(
+            roots_for(path),
+            |_, a, b, s| {
+                range.0 <= a
+                    && b <= range.1
+                    && (a != b || (left <= s.post_lo && s.post_hi <= right))
+            },
+            &mut fold,
+        );
         let expected = fold.finish(Some(dest))?;
         if *row != expected {
             return Err(format!(
