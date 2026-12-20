@@ -711,3 +711,45 @@ namespace legacy {int unrelated(){return 3;}}
         "{patch}"
     );
 }
+
+// The macro stringizes an uneditable use of the primary. The split
+// openings give the explicit and partial specializations separate writes.
+// The dependent call keeps a closed definition set live across the repair.
+const PRIMARY: &str = r"namespace legacy { template<class T> struct A {}; }
+namespace legacy { template<class T> struct A<T*> {}; }
+namespace legacy { template<> struct A<int*> {}; }
+#define XX(x) (#x, x)
+int main() { return XX(sizeof(legacy::A<char>)); }
+namespace legacy { int spare() { return 42; } }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+
+#[test]
+fn wp465_primary_pin_holds_specializations_before_definition_recheck() {
+    let root = test_root("wp465-primary");
+    let summary = run_with_options(
+        &root, "10", PRIMARY, "stay legacy::pick\n", &[], &["--site-ladders"],
+    );
+    let result = report(&summary);
+    let pins = rows(result, "pins");
+    let primary = PRIMARY.find("legacy::A").unwrap() as u64;
+    let cause = pins.iter().find(|p| get_u64(p, "lo") == Some(primary)).unwrap();
+    assert_eq!(get_u64(cause, "rung"), Some(0));
+    assert_eq!(get_str(cause, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(3));
+    assert_eq!(pins.len(), 3);
+    let [first, second] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(second, "sites_refuted"), Some(0));
+    assert!(rows(result.get("withdrawal").unwrap(), "events").is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert_eq!(patch.lines().filter(|s| s.starts_with("+namespace")).count(),1,"{patch}");
+    wp343_compile_image("wp465-primary", &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+}
