@@ -1262,16 +1262,23 @@ impl SeededKeyMatrix {
     }
 }
 
-/// Single process-wide seeded fixture shared by all 16 key-matrix tests
-/// (WP-488). Store-only tests take a shared read lock per cell so they run
-/// concurrently; tree-mutating tests (`InputContent`, `NegativeNowExists`) take
-/// the write lock and verify byte-for-byte restoration of `tree.src` before
-/// releasing it. Sharing one seed keeps whole-binary CPU identical to the
-/// single-test matrix (same 45 `slip` runs, zero repeated seed setups).
-fn shared_key_matrix() -> &'static std::sync::RwLock<SeededKeyMatrix> {
-    static SHARED: std::sync::OnceLock<std::sync::RwLock<SeededKeyMatrix>> =
+/// Lock-free process-wide fixture shared by all 10 store-only `KeyPart` tests
+/// (WP-488). None of these tests mutates `tree.src`, so they run concurrently
+/// without blocking on tree-mutating tests.
+fn shared_store_key_matrix() -> &'static SeededKeyMatrix {
+    static SHARED: std::sync::OnceLock<SeededKeyMatrix> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| SeededKeyMatrix::new("key-matrix-store"))
+}
+
+/// Separate process-wide fixture serialized by a mutex for the 6 source-tree-
+/// mutating cells (`InputContent` and `NegativeNowExists`, WP-488). Keeping it
+/// separate from [`shared_store_key_matrix`] adds only one seed setup while
+/// ensuring store-only tests never block behind tree mutations; each cell
+/// verifies byte-for-byte restoration of `tree.src` before releasing the lock.
+fn shared_tree_key_matrix() -> &'static std::sync::Mutex<SeededKeyMatrix> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<SeededKeyMatrix>> =
         std::sync::OnceLock::new();
-    SHARED.get_or_init(|| std::sync::RwLock::new(SeededKeyMatrix::new("key-matrix-shared")))
+    SHARED.get_or_init(|| std::sync::Mutex::new(SeededKeyMatrix::new("key-matrix-tree")))
 }
 
 /// Store-only matrix parts (each has its own test sharing [`shared_key_matrix`];
@@ -1421,19 +1428,14 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
 }
 
 fn run_key_matrix_part(part: KeyPart) {
-    let n = shared_key_matrix().read().unwrap().observers.len();
-    for pos in 0..n {
-        let guard = shared_key_matrix().read().unwrap();
-        run_key_matrix_cell(&guard, part, pos);
+    let m = shared_store_key_matrix();
+    for pos in 0..m.observers.len() {
+        run_key_matrix_cell(m, part, pos);
     }
 }
 
-#[allow(
-    clippy::readonly_write_lock,
-    reason = "exclusive lock guards on-disk mutations to tree.src against concurrent read-only tests"
-)]
 fn run_key_matrix_tree_cell(part: KeyPart, pos: usize) {
-    let guard = shared_key_matrix().write().unwrap();
+    let guard = shared_tree_key_matrix().lock().unwrap();
     run_key_matrix_cell(&guard, part, pos);
 }
 
