@@ -325,7 +325,29 @@ pub(super) fn kept_spellings(
     }
 }
 
+// Prefix maxima of copy ends, separately for each file. The ordinary
+// judge looked through every edit for each of a few declined names. A
+// sweep visits every offer, including names with no change.
+fn copy_ends(set: &EditSet) -> BTreeMap<u64, Vec<(u64, u64)>> {
+    let mut ranges = BTreeMap::<u64, Vec<(u64, u64)>>::new();
+    for p in set.edits.iter().flat_map(|e| &e.pieces) {
+        if let Piece::Copy(copy) = p {
+            ranges.entry(copy.file).or_default().push((copy.lo, copy.hi));
+        }
+    }
+    for spans in ranges.values_mut() {
+        spans.sort_unstable();
+        let mut end = 0;
+        for (_, hi) in spans {
+            end = end.max(*hi);
+            *hi = end;
+        }
+    }
+    ranges
+}
+
 fn post_range(
+    copies: &BTreeMap<u64, Vec<(u64, u64)>>,
     set: &EditSet,
     overlay: &Overlay,
     site: &Site,
@@ -336,32 +358,35 @@ fn post_range(
     let record = &overlay.files[file];
     // One physical candidate must still have one landing after ordinary
     // reduction and composition.
-    if set.edits.iter().flat_map(|e| &e.pieces).any(|p| {
-        matches!(p, Piece::Copy(copy)
-            if copy.file == place.file && copy.lo < place.hi && place.lo < copy.hi)
+    if copies.get(&place.file).is_some_and(|spans| {
+        let stop = spans.partition_point(|&(lo, _)| lo < place.hi);
+        stop > 0 && spans[stop - 1].1 > place.lo
     }) {
         return None;
     }
-    let (lo, hi) =
-        match action {
-            JudgeAction::Keep => {
-                set.kept.binary_search(&place).ok()?;
-                record.kept_post_range(place.lo, place.hi)?
+    let (lo, hi) = match action {
+        JudgeAction::Keep => {
+            set.kept.binary_search(&place).ok()?;
+            record.kept_post_range(place.lo, place.hi)?
+        }
+        JudgeAction::Replace(text) => {
+            let start = record.spans.partition_point(|s| s.pre_lo < place.lo);
+            let span = record.spans[start..]
+                .iter()
+                .take_while(|s| s.pre_lo == place.lo)
+                .find(|s| s.pre_hi == place.hi)?;
+            let edit = set
+                .edits
+                .binary_search_by_key(&(place.file, place.lo, place.hi), |e| (e.file, e.lo, e.hi))
+                .ok()?;
+            if span.post_hi - span.post_lo != text.len() as u64
+                || !matches!(set.edits[edit].pieces.as_slice(), [Piece::Literal(bytes)] if bytes == text)
+            {
+                return None;
             }
-            JudgeAction::Replace(text) => {
-                let span =
-                    record.spans.iter().find(|s| s.pre_lo == place.lo && s.pre_hi == place.hi)?;
-                if span.post_hi - span.post_lo != text.len() as u64 || !set.edits.iter().any(|e| {
-                    e.file == place.file
-                        && e.lo == place.lo
-                        && e.hi == place.hi
-                        && matches!(e.pieces.as_slice(), [Piece::Literal(bytes)] if bytes == text)
-                }) {
-                    return None;
-                }
-                (span.post_lo, span.post_hi)
-            }
-        };
+            (span.post_lo, span.post_hi)
+        }
+    };
     Some((file as u64, lo, hi))
 }
 
@@ -373,10 +398,14 @@ pub(super) fn bind(
     choices: &BTreeMap<Site, Choice<'_>>,
     ordinary_kept: &[(Place, Digest)],
 ) -> Vec<CandidateSite> {
+    let copies = copy_ends(set);
+    let ordinary_kept: BTreeSet<_> = ordinary_kept.iter().copied().collect();
     let unqualified: BTreeSet<_> = overlay.spellings.iter().copied().collect();
     let work: Vec<_> = choices
         .iter()
-        .map(|(site, choice)| (site, choice, post_range(set, overlay, site, choice.joined.action)))
+        .map(|(site, choice)| {
+            (site, choice, post_range(&copies, set, overlay, site, choice.joined.action))
+        })
         .collect();
     for (_, choice, range) in &work {
         if let Some((file, lo, hi)) = *range {
@@ -623,6 +652,18 @@ mod tests {
             (b, offer(b, Relative, &[(Relative, b"m::x"), (Full, b"to::x"), (Rooted, b"::to::x")])),
         ]);
         let readers = BTreeSet::from([a, b]);
+        // WP-463 has no common-action requirement. The old driver below
+        // must still pick the common text when the switch is absent.
+        let mut union = Offers::default();
+        union.by_site.insert(site.clone(), offers.clone());
+        union.readers.insert(site.file.path.clone(), readers.clone());
+        let pass = super::super::sweep::Sweep::default().finish(&union, &Default::default());
+        let actions = union.sweep_actions(&pass.ladders);
+        let choices = union.sweep_choices(&actions);
+        let first = &choices[&site].joined;
+        assert_eq!(first.action, &JudgeAction::Replace(b"n::x".to_vec()));
+        assert_eq!(first.readings[&a].expected.key, a);
+        assert_eq!(first.readings[&b].expected.key, b);
         let joined = choose(&readers, &offers, None, &[]).unwrap();
         assert_eq!(joined.rung, Full);
         assert_eq!(joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
@@ -921,5 +962,114 @@ mod tests {
         assert!(!pass.accepted(true));
         let mut choice = choice;
         assert!(!choice.review(SiteAnswer::Unobserved));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercise both planted slot failures on one exact image"
+    )]
+    fn wp463_i5_a_silent_keep_and_a_declined_write_are_both_compared() {
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile};
+        use slip_model::spellings::{Failed, Span};
+        use slip_reduce::ladder::{Base, Proposals};
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+
+        let [reader, old, key, image, plan, declared_id] =
+            [1, 3, 5, 6, 8, 9].map(|id| Digest([id; 32]));
+        let file = FileRef { path: b"/src/shared.h".to_vec(), size: 9, content: old };
+        let mut offers = Offers::default();
+        offers.readers.insert(file.path.clone(), BTreeSet::from([reader]));
+        let mut set = EditSet::from_json(
+            &slip_model::json::parse(include_bytes!(
+                "../../../slip_model/tests/golden/editset.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        set.files = vec![file.clone()];
+        set.edits.clear();
+        set.kept.clear();
+        for (lo, original) in [(1, Stance::Keep), (5, Stance::Refuse)] {
+            let site = Site { file: file.clone(), lo, hi: lo + 1 };
+            set.kept.push(place(&set, &site).unwrap());
+            let offer = Offer {
+                site: site.clone(),
+                original,
+                start: JudgeRung::Rooted,
+                candidates: vec![Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: JudgeAction::Replace(b"::acme::f".to_vec()),
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                    },
+                    certified: true,
+                }],
+            };
+            offers.by_site.insert(site, BTreeMap::from([(reader, offer)]));
+        }
+        let mut proposals = Proposals::default();
+        offers.propose(&mut proposals);
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: true });
+        let actions = offers.sweep_actions(&ladders);
+        let choices = offers.sweep_choices(&actions);
+        let content = Content { size: file.size, content: old };
+        let mut overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: file.path.clone(),
+                pre: content,
+                post: content,
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let sites = bind(&set, &mut overlay, &choices, &[]);
+        assert_eq!(sites.len(), 2);
+        overlay.validate().unwrap();
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        for bad in 0..2 {
+            let mut report = Report::new(header.clone(), &declared);
+            report.enable_migration_verdicts();
+            report.overlay(image, &overlay);
+            let mut shard = verified_reader(reader, &header, image, &file, true);
+            let s = shard.spellings.as_mut().unwrap();
+            s.seen = 2;
+            s.held = vec![Span { first: 1 - bad, count: 1 }];
+            s.failed = vec![Failed { index: bad, found: Some(Digest([42; 32])), name: "f".into() }];
+            shard.validate().unwrap();
+            let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+            report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+            let checked = report
+                .migration_verdicts(JudgeInput {
+                    plan,
+                    declared: declared_id,
+                    round: 1,
+                    overlay: image,
+                    sites: &sites,
+                })
+                .unwrap();
+            assert_eq!(checked.sites[bad as usize], SiteAnswer::Refuted);
+            assert_eq!(checked.sites[1 - bad as usize], SiteAnswer::Confirmed);
+            assert!(checked.run_wide_failure);
+        }
     }
 }

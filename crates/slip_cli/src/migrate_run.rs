@@ -922,7 +922,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let projection = pass.finish(&offers);
+            let projection = pass.finish(&offers, &tally);
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
@@ -973,7 +973,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
             let pin_count = sweep_pins.len() as u64;
-            let published = result.winner.is_some();
+            let identity = final_stop_reason == "base_verified";
+            let moved = result.winner.is_some() && !identity;
             let mut rs = RoundSummary {
                 round,
                 stop_reason: final_stop_reason.clone(),
@@ -981,13 +982,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 unparsed,
                 basis_id: Some(basis_id.to_string()),
                 basis_verified: true,
-                movers: if published {
-                    count("m4.fold.movers").saturating_sub(pin_count)
-                } else {
-                    0
-                },
+                movers: if moved { count("m4.fold.movers").saturating_sub(pin_count) } else { 0 },
                 stayers: count("m4.fold.stayers")
-                    + if published { pin_count } else { count("m4.fold.movers") },
+                    + if moved { pin_count } else { count("m4.fold.movers") },
                 pins_added: pin_count,
                 pins_total: pin_count,
                 stay_set_size: fold_out.stay_set.entries.len() as u64 + pin_count,
@@ -1015,7 +1012,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
-            final_fold = Some(fold_out);
+            let mut reported = fold_out;
+            let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
+            sweep::record_sides(&mut reported, &sweep_pins, moved, identity, &mut pinned_by);
+            if let Some(keys) = all_movers {
+                sweep_pins = keys;
+            }
+            final_fold = Some(reported);
             break;
         }
         let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
@@ -1463,7 +1466,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut line_counts = slip_apply::LineCounts::default();
 
     if let Some((set_id, edit_set)) = &final_edit_set {
-        if edit_set.state == SetState::Accepted {
+        if edit_set.state == SetState::Accepted
+            || (a.site_ladders && final_stop_reason == "base_verified" && final_judged.is_some())
+        {
             if let Some(fold) = &final_fold
                 && let Some(file) = unvouched_edit(edit_set, &fold.frozen_explain, &tracks)
             {
@@ -1633,6 +1638,9 @@ fn plan_state(
     unfrozen_failed: usize,
     has_frozen: bool,
 ) -> &'static str {
+    if stop == "base_verified" && unfrozen_failed == 0 {
+        return "complete";
+    }
     let reducer_refused = final_set.is_some_and(|set| {
         if set.state != SetState::Refused {
             return false;

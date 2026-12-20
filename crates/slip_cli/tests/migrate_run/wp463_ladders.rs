@@ -1,0 +1,165 @@
+//! WP-463. Real map, application and exact-overlay judge in a single plan.
+use super::wp438_judge::run_with_options;
+use super::*;
+
+fn report(summary: &Value) -> &Value {
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
+    assert_eq!(rounds.len(), 1);
+    get_field(&rounds[0], "site_ladders").unwrap()
+}
+
+fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
+    get_field(object, name).and_then(Value::as_array).unwrap()
+}
+
+#[test]
+fn wp463_zero_is_judged_then_pinned_without_replanning() {
+    let root = test_root("wp463-zero");
+    let source = r"namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+namespace legacy { struct S {}; int other(S) { return 1; } }
+";
+    let summary = run_with_options(&root, "3", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+    let at = |name: &str| {
+        rows(result, "sites")
+            .iter()
+            .find(|r| get_u64(r, "lo") == Some(source.find(name).unwrap() as u64))
+            .unwrap()
+    };
+    let zero = at("legacy::f");
+    assert_eq!(get_u64(zero, "rung"), Some(0));
+    let pins = rows(result, "pins");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(get_u64(&pins[0], "lo"), get_u64(zero, "lo"));
+    let evidence = rows(zero, "refutations");
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(get_u64(&evidence[0], "rung"), Some(0));
+    assert_eq!(get_str(&evidence[0], "reason"), Some("diagnostic"));
+    assert_eq!(get_str(at("S)"), "comparison"), Some("confirmed"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { struct S") && !patch.contains("+namespace acme { int f"),
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp463-zero",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp463_former_refusals_are_sites() {
+    let cases = [
+        ("shadow_declined", "namespace a { inline int f(int) { return 2; } }
+namespace legacy { namespace a { inline int f(int) { return 1; } } }
+namespace legacy { using a::f; inline int g() { return f(1); } }
+namespace z { using legacy::f; }
+int main() { return z::f(1); }", "stay legacy::g\n"),
+        ("linkage_identity", "namespace legacy { enum class Mode { A }; using ModeAlias = Mode; int handle(ModeAlias); inline int moves() {return 7;} }
+int main() { return legacy::handle(legacy::Mode::A) - legacy::moves(); }", ""),
+        ("spell_rejected", "namespace legacy { int v = 1; }
+namespace n { int f() { int acme = 2; return legacy::v + acme;} }
+int main() {return n::f();}", ""),
+        ("tag_declares", "namespace legacy { struct S; int f(struct S *p) { return p ? 1 : 0; } }
+struct S {}; int main() { return legacy::f(nullptr); }", ""),
+        ("stay_not_honoured", "namespace legacy { inline int fixed() {return 1;} inline int other() {return 2;} }
+int main() {return legacy::fixed();}", "stay legacy::fixed\n"),
+        ("uses_disagree", "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
+namespace other { namespace legacy = ::legacy::inner; }
+#define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }
+BOTH(legacy::v)
+int main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }", ""),
+        ("pasted", "#define PV(e) ((e) + e##v)
+namespace legacy { inline int k = 1; inline int kv = 2; }
+int main() { return PV(legacy::k) - 3; }", ""),
+        ("found_split", "namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+template<class T> int k(T t) { return legacy::f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::k(1) == 1 ? legacy::unrelated() : 1; }", "stay legacy::f(long)\n"),
+        ("unnamed_view", "namespace legacy { namespace { inline int h() { return 3; } } }
+namespace legacy { inline int g() { return h() - 3; } }
+int main() { return legacy::g(); }", "stay legacy::g\n"),
+    ];
+    for (class, source, policy) in cases {
+        let root = test_root(&format!("wp463-{class}"));
+        let summary =
+            run_with_options(&root, "3", &format!("{source}\n"), policy, &[], &["--site-ladders"]);
+        let result = report(&summary);
+        let sites = rows(result, "sites");
+        assert!(!sites.is_empty(), "{class} {summary:?}");
+        assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{class} {result:?}");
+        assert!(matches!(get_str(&summary, "stop_reason"), Some("base_verified" | "refusal_free")));
+        assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
+        let pins = rows(result, "pins");
+        assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
+        for pin in pins {
+            assert!(sites.iter().any(|s| {
+                get_str(pin, "path") == get_str(s, "path")
+                    && get_u64(pin, "lo") == get_u64(s, "lo")
+                    && rows(s, "refutations").iter().any(|r| {
+                        get_u64(pin, "verify_round") == get_u64(r, "verify_round")
+                            && get_u64(pin, "rung") == get_u64(r, "rung")
+                            && get_str(pin, "reason") == get_str(r, "reason")
+                    })
+            }));
+        }
+        if matches!(
+            class,
+            "linkage_identity" | "uses_disagree" | "pasted" | "found_split" | "unnamed_view"
+        ) {
+            assert!(
+                get_field(result, "counts").and_then(|c| get_u64(c, class)).is_some_and(|n| n > 0)
+            );
+        }
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        wp343_compile_image(class, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    }
+}
+
+#[test]
+fn wp463_contested_shared_header_has_no_pre_judge_pin() {
+    let root = test_root("wp463-contested");
+    let summary = run_with_options(
+        &root,
+        "3",
+        "namespace legacy { inline int f(){return 1;} }\n#include \"shared.h\"\nint main(){return use();}\n",
+        "",
+        &[
+            ("shared.h", "inline int use(){return legacy::f();}\n"),
+            (
+                "other.cpp",
+                "namespace other { namespace legacy { inline int f(){return 2;} }\n#include \"shared.h\"\n}\n",
+            ),
+        ],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    assert_eq!(get_field(result, "counts").and_then(|c| get_u64(c, "contested")), Some(1));
+    let shared = rows(result, "sites")
+        .iter()
+        .find(|s| get_str(s, "path").unwrap().ends_with("shared.h"))
+        .unwrap();
+    assert_eq!(get_u64(shared, "rung"), Some(0));
+    let rejected = rows(shared, "refutations");
+    assert_eq!(get_u64(&rejected[0], "rung"), Some(1));
+    assert!(get_u64(result, "judge_rounds").unwrap() <= 3);
+    for pin in rows(result, "pins") {
+        assert_eq!(get_u64(pin, "rung"), Some(0));
+        assert!(
+            rejected.iter().any(|r| get_u64(r, "verify_round") == get_u64(pin, "verify_round"))
+        );
+    }
+    assert_ne!(get_str(&summary, "stop_reason"), Some("refused"));
+    assert!(!rows(result, "sites").is_empty());
+    assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
+}

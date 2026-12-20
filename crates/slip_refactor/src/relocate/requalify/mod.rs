@@ -969,6 +969,14 @@ impl ContestTally {
         self.sites.values().filter(|e| e.is_contested()).count() as u64
     }
 
+    /// WP-463. Report contests without giving a disagreement a veto.
+    pub fn is_contested_at(&self, path: &[u8], lo: u32, hi: u32) -> bool {
+        self.paths
+            .get(path)
+            .and_then(|&id| self.sites.get(&(id, lo, hi)))
+            .is_some_and(TallySite::is_contested)
+    }
+
     fn kind_count(&self, kind: Kind) -> u64 {
         self.sites.values().filter(|e| e.kind() == Some(kind)).count() as u64
     }

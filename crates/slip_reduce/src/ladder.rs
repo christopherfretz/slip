@@ -320,6 +320,13 @@ impl Ladders {
         }
     }
 
+    /// Discard the whole tentative pass without manufacturing any pins.
+    pub fn reset_all(&mut self) {
+        for ladder in self.sites.values_mut() {
+            ladder.reset();
+        }
+    }
+
     fn resolve_crossings(&mut self) {
         // Reserve the ranges with reachable writes, including writes
         // after a mid-ladder base. Adjacent, equal-ended or contained

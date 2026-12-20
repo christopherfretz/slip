@@ -1247,3 +1247,89 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// WP-463, spec/landed/migrate/WP-463.md. Hold the map records fixed
+/// independently of which diagnoses a new planner can avoid. Feed real
+/// validated shards through the full external reducer and EDTS reader.
+#[test]
+fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
+    use slip_reduce::ladder::{Base, Ladders, Proposals};
+    struct Input(VecShards, Ladders);
+    impl Shards for Input {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+            self.0.open(index)
+        }
+        fn observer(&self, index: usize) -> Digest {
+            self.0.observer(index)
+        }
+        fn site_ladders(&self) -> Option<&Ladders> {
+            Some(&self.1)
+        }
+    }
+    let (mut req, _) = request(true, &[b"/src"], &[]);
+    req.script.as_mut().unwrap().file = b"<migrate>".to_vec();
+    let id = formats::content_id(&req.to_bytes()).unwrap();
+    let reasons = [
+        Reason::ShadowDeclined,
+        Reason::LinkageIdentity,
+        Reason::SpellRejected,
+        Reason::TagDeclares,
+        Reason::StayNotHonoured,
+        Reason::UsesDisagree,
+        Reason::Pasted,
+        Reason::FoundSplit,
+        Reason::UnnamedView,
+    ];
+    let mut claims = Vec::new();
+    for (i, reason) in reasons.into_iter().enumerate() {
+        let lo = i as u64 * 3;
+        let mut c = replace_claim(lo, lo + 1, vec![]);
+        c.stance = Stance::Refuse;
+        c.reason = reason;
+        claims.push(c);
+    }
+    let run = |reverse| {
+        let mut rows = vec![];
+        for (obs, text) in [(1, b"b"), (2, b"a")] {
+            let mut input = claims.clone();
+            input.push(replace_claim(80, 81, vec![Piece::Literal(text.to_vec())]));
+            rows.push(make_shard(
+                d(obs),
+                id,
+                vec![file_ref(b"/src/a.h", 100)],
+                input,
+                vec![],
+                vec![],
+            ));
+        }
+        if reverse {
+            rows.reverse();
+        }
+        let mut p = Proposals::default();
+        for (_, raw) in &rows {
+            p.add_shard(&Shard::from_bytes(raw).unwrap(), 0).unwrap();
+        }
+        let ladders = p.reduce(|_, reasons| Base { rank: u32::MAX, start: !reasons.is_empty() });
+        let scratch_case = scratch("wp463");
+        let result = reduce(
+            &req,
+            id,
+            d(9),
+            1,
+            &Input(VecShards(rows), ladders),
+            &Options::new(scratch_case.to_path_buf()),
+        )
+        .unwrap();
+        let set = result.edits;
+        assert_eq!(set.state, SetState::Accepted);
+        assert!(set.refusals.is_empty());
+        assert_eq!(set.kept.len(), reasons.len());
+        assert_eq!(set.edits.len(), 1);
+        assert_eq!(set.edits[0].pieces, [Piece::Literal(b"a".to_vec())]);
+        (set.kept, set.edits[0].pieces.clone())
+    };
+    assert_eq!(run(false), run(true));
+}
