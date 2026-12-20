@@ -956,10 +956,11 @@ fn wp475_content_pairs_preserve_written_names() {
     use std::collections::BTreeSet;
 
     let pairs = |args: &[&str], level: &str, scope: &str| {
-        let assertions = args
-            .iter()
-            .map(|arg| format!("static_assert({level}<{arg}>::value, \"\");"))
-            .collect::<String>();
+        use std::fmt::Write as _;
+        let mut assertions = String::new();
+        for arg in args {
+            write!(assertions, "static_assert({level}<{arg}>::value, \"\");").unwrap();
+        }
         let src = format!(
             "struct It {{ using cat = int; }}; struct Jt {{ using cat = int; }};
             struct Kt {{ using cat = int; }};
