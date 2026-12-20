@@ -351,6 +351,10 @@ fn anchor_of_decl(
 }
 
 #[cfg(test)]
+#[path = "zz_wp484_linkage.rs"]
+mod zz_wp484_linkage;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::case_scratch::Scratch;

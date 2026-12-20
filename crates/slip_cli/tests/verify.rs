@@ -65,6 +65,8 @@ mod wp475_content;
 mod wp475_determinate;
 #[path = "verify/wp484_prototypes.rs"]
 mod wp484_prototypes;
+#[path = "verify/zz_wp484_review.rs"]
+mod zz_wp484_review;
 
 use std::collections::BTreeMap;
 use std::io::Read;
