@@ -90,6 +90,34 @@ fn wp277_e1_a_lookup_hold_does_not_make_its_entity_stay() {
     assert_eq!(get_str(moved, "written_decls"), Some("66.67"), "{moved:?}");
 }
 
+/// (a) No `S4`: `use` finds `touch` only by argument-dependent lookup on
+/// the staying `T` (a kind 7 hold). Without the switch the hold keeps
+/// `touch` on the old side (`S4`); under E1 nothing seeds it, so it moves
+/// in the plan and the stay set has no `S4` entry.
+#[test]
+fn wp277_e1_an_adl_hold_does_not_make_its_function_stay() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy {\nstruct T {};\n\
+             inline int touch(T) { return 1; }\n}\n",
+        ),
+        ("a.cpp", "#include \"h.h\"\nint use() { legacy::T t; return touch(t); }\n"),
+    ];
+    let policy = "stay legacy::T\n";
+    let (off, _) = run_tu("wp277-e1-adl-off", &files, policy, &[]);
+    assert!(by_rule(&off).iter().any(|(r, _)| r == "S4"), "{:?}", by_rule(&off));
+    let (summary, patch) = run_tu("wp277-e1-adl", &files, policy, E1);
+    eprintln!("wp277-e1-adl: {:?}\n{patch}", get_field(forced(&summary), "e1"));
+    let rules = by_rule(&summary);
+    assert!(rules.iter().all(|(r, _)| r != "S4"), "{rules:?}");
+    let moved = get_field(&rounds_of(&summary)[0], "forced")
+        .and_then(|f| get_field(f, "e1"))
+        .and_then(|e| get_field(e, "moved_pct"))
+        .unwrap();
+    assert_eq!(get_u64(moved, "entities_moved"), Some(1), "{moved:?}");
+}
+
 /// The directive pair of `wp277_forced` (`wp277_forces_a_dvu_pair_...`):
 /// `t.h` and `a.cpp` name `APInt` through `using namespace legacy;`, and
 /// the planner declines both directives (`directive_visibility_unknown`).
@@ -329,8 +357,9 @@ fn wp277_e1_a_macro_opened_namespace_moves_whole_with_its_forward_declaration() 
 /// The linkage split of `ABIBreak.cpp`: a generated header declares the
 /// variable and takes its address under the old name; the owned source
 /// defines it. The variable is held on the old side by a rule, not by
-/// chance: the seed of the generated opening (`S1g`) and the linkage rule
-/// (`S2`, a declared-only target) name it; the definition stays with it.
+/// chance: the seed of the generated opening (`S1g`, `rebuilt_opening`)
+/// holds both of the header's entities, and the definition, the same
+/// unit, stays with them. The source's other function moves.
 #[test]
 fn wp277_e1_a_generated_extern_declaration_holds_its_definition() {
     let tag = "wp277-e1-linkage";
@@ -340,14 +369,18 @@ fn wp277_e1_a_generated_extern_declaration_holds_its_definition() {
             "#pragma once\nnamespace legacy {\nextern int DisableChecks;\n\
              __attribute__((weak)) int *VerifyDisable = &DisableChecks;\n}\n",
         ),
-        ("abi.cpp", "#include \"abi.h\"\nnamespace legacy {\nint DisableChecks = 1;\n}\n"),
+        (
+            "abi.cpp",
+            "#include \"abi.h\"\nnamespace legacy {\nint DisableChecks = 1;\n}\n\
+             namespace legacy {\nint moves() { return DisableChecks; }\n}\n",
+        ),
     ];
     let run = harness_run_rebuilt(tag, &files, &["abi.h"], &["abi.cpp"], E1);
     show(tag, &run);
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(!touches(&run.patch, "abi.cpp"), "{}", run.patch);
-    let rules = by_rule(summary);
-    assert!(rules.iter().any(|(r, _)| r == "S2" || r == "S1g"), "{rules:?}");
+    assert!(!run.patch.contains("-int DisableChecks"), "{}", run.patch);
+    assert!(run.patch.contains("+namespace acme {"), "{}", run.patch);
+    assert_eq!(by_rule(summary), vec![("S1g".to_owned(), 2)]);
     run.assert_final_verified(tag);
 }

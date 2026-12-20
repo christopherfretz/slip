@@ -369,6 +369,29 @@ impl MigrateClaimBuilder {
         Ok(())
     }
 
+    /// [`Self::push_refuse`] for the block planner: a refusal of a unit's
+    /// placement (an opening, a wrap, a cut). Under WP-277 E1 its claim
+    /// carries [`slip_model::force::UNIT_NOTE`]: it keeps its pins.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_unit_refuse(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        reason: Reason,
+        subjects: Vec<Digest>,
+        pin_set: Vec<Digest>,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.push_refuse(file, lo, hi, reason, subjects, pin_set, tiers, macro_site, files)?;
+        if slip_model::force::e1() {
+            self.note_last_claim(slip_model::force::UNIT_NOTE.to_vec());
+        }
+        Ok(())
+    }
+
     /// Records a `refuse` claim at `(file, lo, hi)` together with its pin set
     /// (`pin_set` empty means `pin none`, `09` §11.3).
     #[allow(clippy::too_many_arguments)]
@@ -395,12 +418,7 @@ impl MigrateClaimBuilder {
             reason,
             tiers,
             macro_site,
-            // WP-277 E1: a unit's refusal, which keeps its pins.
-            notes: if slip_model::force::e1() {
-                vec![slip_model::force::UNIT_NOTE.to_vec()]
-            } else {
-                Vec::new()
-            },
+            notes: Vec::new(),
             votes: 1,
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
@@ -831,7 +849,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             } else {
                 let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
-                builder.push_refuse(
+                builder.push_unit_refuse(
                     anc_file,
                     anc_lo,
                     anc_hi,
@@ -998,7 +1016,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     );
                 }
                 for (reason, pins) in anchor_refusals {
-                    builder.push_refuse(
+                    builder.push_unit_refuse(
                         anc_file,
                         anc_lo,
                         anc_hi,
@@ -1122,7 +1140,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         files,
                     );
                 }
-                builder.push_refuse(
+                builder.push_unit_refuse(
                     file,
                     lo,
                     hi,
@@ -1184,7 +1202,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             macro_site,
                             main,
                         );
-                        builder.push_refuse(
+                        builder.push_unit_refuse(
                             ref_file,
                             ref_lo,
                             ref_hi,
@@ -1232,7 +1250,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         builder.push_keep(ref_file, ref_lo, ref_hi, tiers::T0, None, files)?;
                         kept += 1;
                     } else {
-                        builder.push_refuse(
+                        builder.push_unit_refuse(
                             ref_file,
                             ref_lo,
                             ref_hi,
@@ -1277,7 +1295,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         builder.push_keep(ref_file, ref_lo, ref_hi, tiers::T0, None, files)?;
                         kept += 1;
                     } else {
-                        builder.push_refuse(
+                        builder.push_unit_refuse(
                             ref_file,
                             ref_lo,
                             ref_hi,
@@ -1358,7 +1376,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 let disp = all_movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
                 builder.ensure_subject(k, disp);
             }
-            builder.push_refuse(
+            builder.push_unit_refuse(
                 anc_file,
                 anc_lo,
                 anc_hi,
