@@ -1578,3 +1578,24 @@ fn prune_unused_files(set: &mut EditSet) {
     }
     *set = remap_editset_files(set, &new_files, &remap);
 }
+
+/// Settlement facts for the independent record oracle. Only the line-mode
+/// destination span and inline decisions require the byte-stage implementation.
+#[doc(hidden)]
+pub type RootFacts = (slip_model::overlay::OverlaySpan, Vec<usize>, BTreeMap<usize, bool>);
+
+#[doc(hidden)]
+pub fn settled_roots(set: &EditSet, files: &dyn Files) -> Result<Vec<Vec<RootFacts>>, ApplyError> {
+    let lay = layout_for_settle(set).map_err(map_layout_err)?;
+    let mut work = Work::new(&lay);
+    let mut facts = vec![Vec::new(); set.files.len()];
+    for (file, dst) in facts.iter_mut().enumerate() {
+        if lay.post_sizes[file].is_some() {
+            let settled = work.post_image_settled(file, files)?;
+            for root in settled.spans {
+                dst.push((root.span, root.nodes, settled.inline_inserts.clone()));
+            }
+        }
+    }
+    Ok(facts)
+}
