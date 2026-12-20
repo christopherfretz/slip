@@ -4108,30 +4108,34 @@ fn wp294_names_no_observer_instantiates_are_residue() {
 }
 
 // A row that binds an entity whose key a rule gives but which is not
-// mapped (WP-294 F1): `n::f` is declared and defined only in `dep.h`,
+// mapped (WP-294 F1): `::f` is declared and defined only in `dep.h`,
 // which the post-image's walk reads as read-only, so no rule applies to
-// it there (`spec/verify.md` §2.1 rule 1) and the token is not compared
-// mapped: the pattern `call` is `changed`. Mutant: `renamed_by_rule`
-// without its `rule_applies` check (the key alone matches the rule, the
-// name is respelled, and the pattern compares equal).
+// it there (`spec/verify.md` §2.1 rule 1), although its key (`Root`
+// parent, no namespace view) is the one the rule matches. The token is
+// not compared mapped: the pattern `call` is `changed`. `dep.h` comes
+// after the template, so the definition's lookup finds no `f` and the
+// token is the pattern's one difference. Mutant: `renamed_by_rule`
+// without its `rule_applies` check (the name is respelled, and the
+// pattern compares equal; the specialisation still differs).
 #[test]
 fn wp294_a_row_binding_a_read_only_entity_leaves_the_pattern_changed() {
-    let dep: &[u8] = b"namespace n {\nstruct A {};\ninline int f(A) { return 1; }\n}\n";
-    let main: &[u8] = b"#include \"dep.h\"\n\
-template <class T> int call(T t) { return f(t); }\nint w() { return call(n::A()); }\n";
+    let dep: &[u8] = b"inline int f(A) { return 1; }\n";
+    let main: &[u8] = b"struct A {};\ntemplate <class T> int call(T t) { return f(t); }\n\
+#include \"dep.h\"\nint w() { return call(A()); }\n";
     let files: [(&str, &[u8]); 2] = [("dep.h", dep), ("main.cpp", main)];
     let r = with_post_read_only(&["dep.h"], || {
-        end_to_end("wp294-read-only-row", &files, &["main.cpp"], &["n", "f"], "k", &right)
+        end_to_end("wp294-read-only-row", &files, &["main.cpp"], &["f"], "k", &right)
     });
     assert!(r.refusals.is_empty() && r.exempt == 0, "{r:?}");
     assert!(r.edits.iter().any(|e| e.starts_with("main.cpp:")), "{r:?}");
     assert!(
-        r.differences.iter().any(|d| d.starts_with("main.cpp: changed ") && d.contains("call")),
+        r.differences
+            .iter()
+            .any(|d| d == "main.cpp: changed template <class> int call(type-parameter-0-0)"),
         "{r:?}"
     );
     // The control: every file owned, the token compared mapped.
-    let owned =
-        end_to_end("wp294-read-only-row-owned", &files, &["main.cpp"], &["n", "f"], "k", &right);
+    let owned = end_to_end("wp294-read-only-row-owned", &files, &["main.cpp"], &["f"], "k", &right);
     assert!(verified(&owned), "{owned:?}");
 }
 
