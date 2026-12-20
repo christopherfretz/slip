@@ -177,6 +177,7 @@ pub fn run(
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         f(&input, &opts, p.ast);
