@@ -393,12 +393,18 @@ not_forced class.
 - Done: (5) code (step back) and (6) code (contested and the
   judge-decidable kept classes forced), pushed as WIP. Fixtures: see "(5)"
   and "(6)" below.
-- In progress: the (5)/(6) permanent tests (wp277_forced.rs:
-  `wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes`,
-  `wp277_a_contested_site_is_forced_and_judged`; slip_reduce outcome.rs
-  unit test `wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones`),
-  the call-site mutants, and the (6) round-2 analysis (hub queries 1 to 4).
-- Left: full suites; push; freeze; report.
+- Done: the (5)/(6) permanent tests and call-site mutants (below), and
+  the (6) analysis.
+- FROZEN at the commit that adds this line (the branch head; besides this
+  section it only refines the (6) root statement below). Code head
+  d301cb8cf4. Checked: fmt, lint, clippy `-D warnings` clean; suites
+  slip_verify (330 passed), slip_kiln (550), slip_model (508), slip_reduce
+  (298), slip_refactor (1614), slip_digest (1730), 0 failed. slip_cli (all
+  binaries) was still running at the freeze: its first 12 binaries 363
+  passed, 0 failed; migrate_run and the rest unfinished. The `wp277_a_`
+  group passed on the test file before its last two test-only edits (an
+  extra assertion in the step-back test, a clippy rewrite of the refuted
+  list).
 
 ### (5) a refusal with no pin candidate steps back
 
@@ -435,7 +441,7 @@ found, or a reader fails to parse or verifies `changed`. A class is not
 forced when the evidence that would refute it lies outside every image the
 run builds, or when forcing would break a rule no image can show
 (slip_reduce outcome.rs `kept_by_force`, set.rs `forces_past_contest`).
-Origin columns come from the closure store (hub queries 1 to 4, round 1 vs
+Origin columns come from the closure store (hub queries 1 to 5, round 1 vs
 round 2). "Pins" means r1's pins: between r1 and r2 only pins changed
 (fallback_added 0, frozen_added 0, pins 94; stayers 32 -> 1724).
 
@@ -453,19 +459,38 @@ round 2). "Pins" means r1's pins: between r1 and r2 only pins changed
   pins. Mechanism: in r2 both forward declarations `struct fltSemantics;`
   (APFloat.h:36, obs 20; IR/Type.h:30, obs 27) get a p0 tag_declares
   chain, and the plain uses in `struct APFloatBase` are kept by 32
-  observers and replaced by the rest. The link from r1's pins to that is
-  open (QUERY 5 asks whether the headers' openings are still renamed in
-  r2). A local fixture with two forward-declaring headers and the subject
-  staying does NOT reproduce it (each forward declaration is wrapped into
-  a `namespace legacy { struct Sem; }` island).
+  observers and replaced by the rest.
+  Root (hub query 5, confirmed by a local fixture): r1's pins make
+  `llvm::unwrap` (the C-API conversion functions) an S6:pin stayer. Its
+  macro `DEFINE_ISA_CONVERSION_FUNCTIONS` defines the staying `unwrap` and
+  the moving `wrap` in one invocation, so no stayer run can split them,
+  and IR/Type.h's `namespace llvm {` is refused stay_not_honoured (as are
+  10 IR headers). The block's forward declaration `struct fltSemantics;`
+  can then only be respelled in place (tag_declares), and the uses of
+  fltSemantics split by observer, by which declarations of it each one
+  reads: claim-form contested. APFloat.h has no refusal of its own; its
+  sites follow through the observers that also read Type.h.
+  The local fixture (inv9) has two headers each forward-declaring a mover
+  `Sem`. One of them holds `DEFINE_CONV(Ty, TyRef)`, which expands to
+  `unwrap` and `wrap`, with `stay legacy::unwrap` in the policy. It gives,
+  in its first round:
+  - stay_not_honoured at that header's `namespace` (subject `wrap`);
+  - tag_declares at its `struct Sem;`;
+  - claim-form contested at `const Sem &sem()` (1 keeper of 2 readers).
+  The next round pins and is refusal_free.
+  General statement: a block holding a stayer it cannot split from its
+  movers (stay_not_honoured; here one macro invocation defines both) is
+  the root of r2's tag_declares and claim-form contested. A stayer that a
+  stayer run can wrap (a plain declaration, or a macro holding only
+  stayers) splits cleanly and does not trigger it.
 - pasted: FORCED by keeping (a name no text spells; the judge reads the
   kept bytes). r2 54/54 name a new r2 stayer: a consequence of pins.
 - tag_declares: FORCED by keeping (a qualified `class T` declares
   nothing, so the only candidate is the bytes as written; the judge
   decides). r1: 2, both naming a new stayer. r2: 31, no subject a stayer
   in either round (the fltSemantics forward declarations above, and
-  DbgVariableRecord's). These appear only after pins; the mechanism is
-  shared with contested and still open.
+  DbgVariableRecord's). These appear only after pins, as forward
+  declarations in a block refused stay_not_honoured (see contested).
 - unnamed_view: FORCED by keeping (no spelling can write an unnamed
   namespace; the kept name is judged). r2: 2, PassTimingInfo.cpp
   `legacy::PassTimingInfo` in an anonymous namespace (obs 1), subject not
@@ -499,11 +524,62 @@ round-1 pins":
   stayer).
 - Holds in timing for contested, tag_declares, unnamed_view and
   stay_not_honoured: none exists in r1 at those sites, and only pins
-  changed. But their sites name no stayer, so the link is indirect (the
-  block or opening), and for contested/tag_declares it is still open.
+  changed. Their sites name no stayer, so the link runs through the
+  block: stay_not_honoured at an opening that cannot split, then
+  tag_declares, then contested.
 - Classes that exist with zero pins: linkage_identity (29),
   shadow_declined (113), spell_rejected (8), stay_not_honoured (1),
   tag_declares (2).
+
+### (5)(6) tests and mutants
+
+Tests (slip_cli tests/migrate_run/wp277_forced.rs, harness-style runs with
+the final verify; helper `harness_run_refuting` takes refuted sites and a
+policy):
+- `wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes`: inv5,
+  the nested site listed refuted. Checks:
+  - `forced.stepped_back` in the round and the summary;
+  - not forced after the step back;
+  - `refutation_pins.stepped_back` 1 and `blamed_from: stepped_back`;
+  - `Other` moved, TinyPtrVector not, final verify;
+  - unforced: `pin_none`, nothing.
+- `wp277_a_contested_site_is_forced_and_judged`: inv5 with no list. The
+  geometry-form contested site is forced in round 1. If refuted (today,
+  by the digest finding), it steps back and pins `stepped_back`. Final
+  verify.
+- `wp277_a_block_that_cannot_split_respells_its_forward_declaration`: the
+  mixed macro invocation shape, forced and unforced. Checks:
+  - stay_not_honoured 1 at the opening;
+  - unforced: tag_declares 1 and `rq_contested` 1;
+  - forced: both are forced sites (no longer block refusals), and
+    `not_forced:stay_not_honoured` 1;
+  - pins, then final verify.
+- slip_reduce outcome.rs unit
+  `wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones`; slip_model
+  force.rs `wp277_ladder_round_trips` (Back = 3).
+
+Mutants (hand, one at a time, at the call site; tests above):
+- M1 KILLED: `step_back` called with no sites (migrate_run.rs) -> both inv5
+  tests.
+- M2 KILLED: the Back block in `outcome::site` off -> both inv5 tests.
+- M3 SURVIVED: `forcing = step != Refuse` in `site`. Equivalent here: at
+  Back the Back block clears whatever forcing wrote. It would only show in
+  the report, for a pin-none rejected site of a forced class at Back,
+  which no fixture has.
+- M4 SURVIVED: claims.rs `step != Refuse`. Equivalent for the same reason:
+  reduce's Back block keeps the site either way.
+- M5 KILLED: harness.rs range `pin_none_sites` not pushed -> both inv5 tests.
+- M6 KILLED: set.rs geometry (range) `forces_past_contest` not called ->
+  `wp277_a_contested_site_is_forced_and_judged`.
+- M7 KILLED: `Cause::Contested` not a forced class in `site` -> the block
+  split test.
+- M8 KILLED: `kept_by_force` without TagDeclares -> the unit test and the
+  block split test. Each other entry is covered by the unit test only.
+- M9 KILLED: `repairs` never pins `back_subjects` -> both inv5 tests.
+- M10 KILLED: `rung()` returns Refuse for a refuted site (no `max`) ->
+  the step-back test.
+- Not run, expected SURVIVED (no insertion fixture): the Back block in
+  `insert_site`, and the insert call of `forces_past_contest`.
 
 ### The digest finding (trusted base; recorded, not fixed here)
 
