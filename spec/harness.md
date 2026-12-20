@@ -2250,8 +2250,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the fold failed. A `refusal_free` run with frozen observers and only the
   reducer's `no_edit` sentinel still reports `partial`. The raw
   `edit_set_state` preserves the reducer's verdict for that empty set.
-  A `base_verified` stop also preserves the raw reduction verdict and
-  reports `partial` with frozen readers or `complete` with none.
+  A `base_verified` stop also preserves the raw reduction verdict. The
+  ordinary rollback reports `partial` with frozen readers or `complete`
+  with none. The ladder sweep reports its checked base as `complete`.
   The plan is `incomplete` for a stop other than `refusal_free`,
   `base_verified` or `residue`, a failed round-zero survey, or a failed final map of an
   unfrozen observer. An incomplete plan's overlay and patch are diagnostic.

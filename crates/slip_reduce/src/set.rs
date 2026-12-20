@@ -262,6 +262,7 @@ fn corrupt(what: &str) -> String {
 /// What the stream needs to know: the selection and the ties.
 pub(crate) struct Context<'a> {
     pub selected: &'a BTreeSet<Digest>,
+    pub ladders: Option<&'a crate::ladder::Ladders>,
     pub ties: &'a mut Ties,
 }
 
@@ -363,7 +364,12 @@ impl Builder {
     fn flush(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = site(&s, claims, &observed, cx.selected);
+        let choice = cx.ladders.and_then(|ls| ls.sites.get(&crate::ladder::Site::Range(s.clone())));
+        let out = if cx.ladders.is_some() {
+            crate::outcome::chosen_range(choice, claims)?
+        } else {
+            site(&s, claims, &observed, cx.selected)
+        };
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
         let span = (at(pid, s.lo), at(pid, s.hi));
@@ -377,7 +383,7 @@ impl Builder {
                     copies.push((at(cp, c.lo), at(cp, c.hi)));
                 }
             }
-            let root = cx.ties.find(&identity(&s, pieces));
+            let root = choice.map_or_else(|| cx.ties.find(&identity(&s, pieces)), |l| l.unit);
             if let Some(r) = root {
                 self.roots.insert(r);
                 if rejected_site {
@@ -459,7 +465,13 @@ impl Builder {
     fn flush_insert(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = insert_site(&s, claims, &observed, cx.selected);
+        let choice =
+            cx.ladders.and_then(|ls| ls.sites.get(&crate::ladder::Site::Insert(s.clone())));
+        let out = if cx.ladders.is_some() {
+            crate::outcome::chosen_insert(choice, claims)?
+        } else {
+            insert_site(&s, claims, &observed, cx.selected)
+        };
         self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
         let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });
@@ -475,7 +487,8 @@ impl Builder {
                     copies.push((at(cp, c.lo), at(cp, c.hi)));
                 }
             }
-            let root = cx.ties.find(&insert_identity(&s, *tok, pieces));
+            let root =
+                choice.map_or_else(|| cx.ties.find(&insert_identity(&s, *tok, pieces)), |l| l.unit);
             if let Some(r) = root {
                 self.roots.insert(r);
                 if rejected_site {

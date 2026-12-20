@@ -485,6 +485,7 @@ pub struct MigrateSurveyArgs {
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent harness switches")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
@@ -505,6 +506,7 @@ pub struct MigrateRunArgs {
     pub residue_budget: Option<u64>,
     /// Total post-image judge pass limit. Zero uses C-plan only.
     pub judge_rounds: u64,
+    pub site_ladders: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -633,6 +635,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--site-ladders",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1521,6 +1524,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-pins",
         "--residue-budget",
         "--judge-rounds",
+        "--site-ladders",
         "--patch",
         "--vfs",
         "--declared",
@@ -1559,7 +1563,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?;
-    let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
+    let site_ladders = values.flag("--site-ladders");
+    let judge_rounds = values
+        .number("--judge-rounds", u64::from(site_ladders))?
+        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1582,6 +1589,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_pins,
         residue_budget,
         judge_rounds,
+        site_ladders,
         patch,
         vfs,
         declared,
