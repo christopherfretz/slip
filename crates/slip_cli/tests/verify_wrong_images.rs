@@ -1306,6 +1306,7 @@ wrong_images! {
     zz_review307_type_and_function_function_lost => "zz_review307/type-and-function-function-lost";
     zz_review307_set_gains_template => "zz_review307/set-gains-template";
     zz_review307_moved_namespace_set_lost => "zz_review307/moved-namespace-set-lost";
+    zz_review307_hidden_friend_control => "zz_review307/hidden-friend-control";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

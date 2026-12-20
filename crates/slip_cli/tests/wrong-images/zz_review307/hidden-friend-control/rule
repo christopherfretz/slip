@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+kept legacy::X
+kept legacy::f(legacy::X, long)

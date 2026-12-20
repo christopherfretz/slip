@@ -320,3 +320,44 @@ fn zz_review307_block_scope_set_in_template_moves() {
     assert_eq!(run.obligations_in("t.h", "using acme::h;"), 0, "{tag}");
     run.assert_final_verified(tag);
 }
+
+/// A hidden friend beside the set: `legacy::X`'s friend `f(X, long)` is
+/// found only by ADL (a using-declaration can never name it), and
+/// `using legacy::f;` names the free `f(X, int)`. Every file owned: the
+/// using-declaration is respelled with no key and the call still selects the
+/// friend; the final verify verifies.
+#[test]
+fn zz_review307_hidden_friend_beside_the_set_all_owned() {
+    let t = "#pragma once\nnamespace legacy {\nstruct X {\n  friend int f(X, long) { return 2; }\n};\n\
+             inline int f(X, int) { return 1; }\n}\n\
+             namespace client {\nusing legacy::f;\ninline int g() { return f(legacy::X{}, 1L); }\n}\n";
+    let a = "#include \"t.h\"\nint use_a() { return client::g(); }\n";
+    let files = [("t.h", t), ("a.cpp", a)];
+    let tag = "zz307-friend-owned";
+    let run = harness_run(tag, &files, &[], &["a.cpp"]);
+    eprintln!("{tag}: pins {} split {} {}", run.pins_added(), found_split(&run), verdict(&run));
+    eprintln!("{tag}: stop {:?}", get_field(&run.summary, "stop_reason"));
+    eprintln!("{tag}: patch:\n{}", run.patch);
+    assert!(run.report != Value::Null, "{tag}: nothing published: {:?}", run.summary);
+    run.assert_final_verified(tag);
+}
+
+/// The friend's class is declared in a read-only header and stays (with its
+/// hidden friend); the free `f(X, int)` moves. Whatever is published must
+/// verify.
+#[test]
+fn zz_review307_hidden_friend_class_stays() {
+    let x = "#pragma once\nnamespace legacy {\nstruct X {\n  friend int f(X, long) { return 2; }\n};\n}\n";
+    let t = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ninline int f(X, int) { return 1; }\n}\n\
+             namespace client {\nusing legacy::f;\ninline int g() { return f(legacy::X{}, 1L); }\n}\n";
+    let a = "#include \"t.h\"\nint use_a() { return client::g(); }\n";
+    let files = [("x.h", x), ("t.h", t), ("a.cpp", a)];
+    let tag = "zz307-friend-stays";
+    let run = harness_run(tag, &files, &["x.h"], &["a.cpp"]);
+    eprintln!("{tag}: pins {} split {} {}", run.pins_added(), found_split(&run), verdict(&run));
+    eprintln!("{tag}: stop {:?}", get_field(&run.summary, "stop_reason"));
+    eprintln!("{tag}: patch:\n{}", run.patch);
+    if run.report != Value::Null {
+        run.assert_final_verified(tag);
+    }
+}
