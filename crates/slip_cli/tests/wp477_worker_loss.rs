@@ -196,9 +196,9 @@ fn check_ladder(ladder: &Value, mode: &str, gate: &Value) {
         let [bad] = gate.get("rejected").unwrap().as_array().unwrap() else { panic!() };
         assert!(bad.get("main").unwrap().as_str().unwrap().ends_with("m.cpp"));
     }
-    let [lost] = gate.get("missing").unwrap().as_array().unwrap() else { panic!() };
+    let [missing_reader] = gate.get("missing").unwrap().as_array().unwrap() else { panic!() };
     let [id] = last.get("no_verdict").unwrap().as_array().unwrap() else { panic!() };
-    assert_eq!(Some(id), lost.get("observer"));
+    assert_eq!(Some(id), missing_reader.get("observer"));
     // Even a real diagnostic from m.cpp cannot drive a repair in a
     // partial comparison. Do not retain votes from the preceding image.
     for key in ["refutations", "attempts", "pins"] {
