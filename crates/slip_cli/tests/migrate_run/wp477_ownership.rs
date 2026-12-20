@@ -11,9 +11,20 @@ fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
     object.get(name).and_then(Value::as_array).unwrap()
 }
 
-/// Use the default publication path and exactly two commands. Only B
-/// includes the dependency. A always has an unrelated movable definition.
+/// A always has an unrelated movable definition. B includes the dependency.
 fn run(tag: &str, a: &str, b: &str, dependency: &str, header: Option<&str>) -> (String, Value) {
+    run_with_reader(tag, a, b, dependency, header, None)
+}
+
+/// The extra command can enter a dependency arm that B skips.
+fn run_with_reader(
+    tag: &str,
+    a: &str,
+    b: &str,
+    dependency: &str,
+    header: Option<&str>,
+    reader: Option<&str>,
+) -> (String, Value) {
     let root = test_root(&format!("wp477-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -24,7 +35,12 @@ fn run(tag: &str, a: &str, b: &str, dependency: &str, header: Option<&str>) -> (
     if let Some(text) = header {
         fs::write(src.join("hook.h"), text).unwrap();
     }
-    let commands = ["m.cpp", "b.cpp"];
+    fs::write(dep.join("nested.h"), "// dependency\n").unwrap();
+    let mut commands = vec!["m.cpp", "b.cpp"];
+    if let Some(text) = reader {
+        fs::write(src.join("c.cpp"), text).unwrap();
+        commands.push("c.cpp");
+    }
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &commands);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     let patch = root.join("patch");
@@ -46,7 +62,7 @@ fn run(tag: &str, a: &str, b: &str, dependency: &str, header: Option<&str>) -> (
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
     let patch = fs::read_to_string(patch).unwrap();
-    assert_eq!(rows(&summary, "units").len(), 2);
+    assert_eq!(rows(&summary, "units").len(), commands.len());
     if get_str(&summary, "overlay").is_some() {
         wp343_compile_image(tag, &src, &vfs, &commands, &patch);
     }
@@ -54,6 +70,16 @@ fn run(tag: &str, a: &str, b: &str, dependency: &str, header: Option<&str>) -> (
 }
 
 fn published(patch: &str, summary: &Value, movers: usize, stayers: usize) {
+    published_with_unverified(patch, summary, movers, stayers, 0);
+}
+
+fn published_with_unverified(
+    patch: &str,
+    summary: &Value,
+    movers: usize,
+    stayers: usize,
+    unverified: u64,
+) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(get_str(summary, "overlay").is_some());
     assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
@@ -64,10 +90,14 @@ fn published(patch: &str, summary: &Value, movers: usize, stayers: usize) {
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert!(rows(gate, "rejected").is_empty());
     assert!(rows(gate, "no_pre_image").is_empty());
-    assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
+    assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{gate:?}");
 }
 
 fn merge(summary: &Value) {
+    merge_at(summary, 1);
+}
+
+fn merge_at(summary: &Value, fixed_line: u64) {
     let rounds = rounds_of(summary);
     assert!(rounds.len() >= 2, "the proposed merge must be rejudged");
     let first = rounds[0].get("publication").unwrap();
@@ -78,16 +108,17 @@ fn merge(summary: &Value) {
     assert_eq!(get_u64(classes, "ownership_merge"), Some(1));
     let [issue] = rows(summary, "refutations") else { panic!("{summary:?}") };
     assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
+    assert_eq!(get_str(issue, "kind"), Some("merge"));
     assert_eq!(get_u64(issue, "round"), Some(1));
     let made_key = issue.get("made_key").unwrap();
     assert_ne!(issue.get("key"), Some(made_key));
     assert_eq!(issue.get("entity"), Some(made_key));
     assert_eq!(issue.get("pin"), Some(made_key));
     assert!(rows(summary.get("sides").unwrap(), "stayers").contains(made_key));
-    for (side, suffix) in [("made", "/m.cpp"), ("fixed", "/dep/d.h")] {
+    for (side, suffix, line) in [("made", "/m.cpp", 1), ("fixed", "/dep/d.h", fixed_line)] {
         let place = issue.get(side).unwrap();
         assert!(get_str(place, "file").unwrap().ends_with(suffix));
-        assert_eq!(get_u64(place, "line"), Some(1));
+        assert_eq!(get_u64(place, "line"), Some(line));
         assert!(get_u64(place, "column").unwrap() > 0);
     }
 }
@@ -172,27 +203,79 @@ fn wp477_pinning_a_definition_does_not_hold_the_whole_opening() {
     assert!(words.contains("namespace acme { int beside()"));
 }
 
+const SKIP: &str = "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n";
+
+fn carried_by_b(summary: &Value, suffix: &str, lines: &[u64]) {
+    let carried = rows(summary, "carried_pending");
+    assert_eq!(get_u64(summary, "carried_pending_count"), Some(lines.len() as u64));
+    assert_eq!(carried.len(), lines.len());
+    let mut found = Vec::new();
+    for row in carried {
+        assert_eq!(row.get("observer"), unit(summary, "/b.cpp").get("observer"));
+        assert_eq!(
+            rows(row, "causes"),
+            [Value::Str("unsupported ownership/skipped-group-reads-owned-macro".into())]
+        );
+        let place = row.get("place").unwrap();
+        assert!(get_str(place, "file").unwrap().ends_with(suffix));
+        assert_eq!(get_u64(place, "column"), Some(1));
+        found.push(get_u64(place, "line").unwrap());
+    }
+    found.sort_unstable();
+    assert_eq!(found, lines);
+}
+
 #[test]
-fn wp477_unattributed_ownership_publishes_nothing() {
-    // The skipped dependency opener leaves pending evidence with no made
-    // declaration to charge. Both commands still parse.
+fn wp477_skipped_dependency_keeps_every_opener_for_one_unverified_observer() {
+    let dep = "#ifndef Y_H\n#include \"missing.h\"\n#endif\n".repeat(2);
+    let (patch, summary) = run("pending", "", SKIP, &dep, None);
+    published_with_unverified(&patch, &summary, 1, 0, 1);
+    assert!(rows(&summary, "refutations").is_empty());
+    carried_by_b(&summary, "/dep/d.h", &[1, 4]);
+}
+
+#[test]
+fn wp477_only_an_observer_entering_the_skipped_arm_can_establish_a_merge() {
     let dep = "#ifdef Y_H
 #define DEP_SKIP_Y 1
 #endif
 #ifndef DEP_SKIP_Y
-#include \"missing.h\"
-namespace depns { int off(); }
+#include \"nested.h\"
+namespace acme { int hook(int); }
 #endif
-namespace depns { void consume(int); }
 ";
-    let b = "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n";
-    let (patch, summary) = run("pending", "", b, dep, None);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(patch.is_empty());
-    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
-    assert_eq!(issue.get("entity"), Some(&Value::Null));
-    assert_eq!(issue.get("pin"), Some(&Value::Null));
-    assert_eq!(issue.get("observer"), unit(&summary, "/b.cpp").get("observer"));
+    // A defines hook. B skips the only declaration it could merge with.
+    let (patch, summary) = run("hidden", HOOK, SKIP, dep, None);
+    published_with_unverified(&patch, &summary, 2, 0, 1);
+    assert!(patch.contains("+namespace acme { int hook"));
+    assert!(rows(&summary, "refutations").is_empty());
+    carried_by_b(&summary, "/dep/d.h", &[4]);
+
+    // C sees the declaration. B's pending row must survive the repair
+    // exactly once, without hiding the merge or holding spare.
+    let (patch, summary) = run_with_reader("observed", HOOK, SKIP, dep, None, Some(INCLUDE));
+    published_with_unverified(&patch, &summary, 1, 1, 1);
+    assert!(!patch.contains("+namespace acme { int hook"));
+    merge_at(&summary, 6);
+    carried_by_b(&summary, "/dep/d.h", &[4]);
+}
+
+#[test]
+fn wp477_carried_opener_follows_an_edit_earlier_in_the_owned_header() {
+    // A shortens the namespace name by two bytes. B reaches the same
+    // header via a read-only include chain and skips the nested include.
+    let a = "#define A_H 1\n#include \"hook.h\"\n";
+    let dep = "#include \"../hook.h\"\n";
+    let header = "#ifdef A_H
+namespace legacy { inline int f(){return 2;} }
+#endif
+#ifndef Y_H
+#include \"dep/nested.h\"
+#endif
+";
+    let (patch, summary) = run("shift", a, SKIP, dep, Some(header));
+    published_with_unverified(&patch, &summary, 2, 0, 1);
+    assert!(patch.contains("+namespace acme { inline int f()"));
+    assert!(rows(&summary, "refutations").is_empty());
+    carried_by_b(&summary, "/hook.h", &[4]);
 }

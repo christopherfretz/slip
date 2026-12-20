@@ -14,6 +14,12 @@ impl Index<'_> {
                 }
                 moving(*key).map_or(Target::Unattributed, Target::Unit)
             }
+            Source::Pending { file, lo, hi } => {
+                let mut found = Matches::default();
+                let path = &self.image.files[*file].path;
+                self.add(&mut found, Address { path, lo: *lo, hi: *hi, post: true }, 0);
+                found.resolve()
+            }
             Source::Spelling { file, lo, hi, key } => {
                 let mut found = Matches::default();
                 let path = &self.image.files[*file].path;
