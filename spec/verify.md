@@ -3488,6 +3488,14 @@ encodings in order, using `spec/model.md` §2 and §7.
    digest, the list of negative paths and the found record (places with
    input indices, then the file-identity classes). All three must exist.
 
+For this key the only source of the executable digest is the optional
+`Image` message of `spec/exec.md` §5.2. The worker must have accepted
+the identity against its running executable. A missing message, an
+unsupported host or a failed identity check bypasses both cache reads
+and writes. An independently computed local digest is insufficient.
+A migration run can reuse its already pinned identity for the judge and
+final checks. Standalone verification requests no binary hash.
+
 A writer requires a successful, error-free parse. Its own input list and
 lookup records must match the map evidence used for the key. The reader
 checks the whole entry against that key, then rechecks every original

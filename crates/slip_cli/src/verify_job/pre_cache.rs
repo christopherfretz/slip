@@ -380,9 +380,11 @@ mod tests {
         assert!(checked.is_some());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_snapshot_under_another_binary_or_recording_key_is_a_miss() {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
         let hint = crate::survey_key::coordinator_image_identity().unwrap();
         assert!(crate::survey_key::accept_coordinator_image(hint));
         let f = Fixture::new("pre-binary");

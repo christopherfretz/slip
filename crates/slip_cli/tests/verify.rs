@@ -5556,11 +5556,11 @@ mod case_scratch;
 // Neither the compare nor the finding trace can be taken from the cache.
 #[test]
 fn wp483_new_detail_and_interrupted_snapshot() {
-    let f = two_units("wp483-replay");
-    let plan = f.parse();
     use slip_exec::pool::{self, JobExtra, Options, WorkerCommand};
     use slip_exec::worker::{ImageIdentity, Post};
     use slip_exec::{admission::Config, jobserver::Pool, process::ProcSampler};
+    let f = two_units("wp483-replay");
+    let plan = f.parse();
     let store = Store::open(&f.path("store"), Access::Shared).unwrap();
     let declared = store.publish_declared(&Declared::none().to_bytes()).unwrap();
     let roots = PostImage::Tree(vec![(
