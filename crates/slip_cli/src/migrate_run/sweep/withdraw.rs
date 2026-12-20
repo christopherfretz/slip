@@ -61,6 +61,25 @@ impl Withdrawal {
     }
 }
 
+/// A reader of base bytes in the post-image must also be at base for
+/// every original input, including one it no longer reads.
+pub(super) fn retain_original_base_readers(
+    base_readers: &mut BTreeSet<Digest>,
+    tracks: &[UnitTrack],
+    overlay: &Overlay,
+) {
+    for track in tracks {
+        if track.inputs.iter().any(|path| {
+            overlay.find(path).is_some_and(|i| {
+                let file = &overlay.files[i];
+                file.pre != file.post
+            })
+        }) {
+            base_readers.remove(&track.observer);
+        }
+    }
+}
+
 /// Refuted slots are attributed even when their candidate-only obligation
 /// does not make any one observer a publication rejection.
 #[derive(Default)]
@@ -79,9 +98,10 @@ impl Refuted {
         candidate: &slip_verify::run::migration::CandidateSite,
         bindings: &BTreeMap<u64, BTreeMap<Digest, Digest>>,
         base_readers: &BTreeSet<Digest>,
-        at_zero: bool,
+        ladders: &Ladders,
     ) {
         use slip_verify::run::migration::{CandidateReading, SlotUse};
+        let at_zero = ladders.sites[at].number() == 0;
         let (Some(slots), Some(readings)) = (&candidate.ordinary, &candidate.readers) else {
             return;
         };
@@ -125,6 +145,7 @@ impl Projection {
             movers.contains(key)
                 && !self.pins.contains(key)
                 && !self.withdrawal.entities.contains(key)
+                && !self.shared_writes.contains(key)
         });
         if !slots.keys.is_empty()
             && self.remove_writes(&BTreeMap::new(), table, movers, verdict, slots.keys)
@@ -199,14 +220,16 @@ impl Projection {
         true
     }
 
-    fn remove_writes(
+    // Close resets on the current map. A withdrawal also starts from all
+    // declarations and writes in the affected files. Sharing a write is
+    // not itself a declaration-identity constraint for the next map.
+    pub(super) fn close_writes<'a>(
         &mut self,
-        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        files: &BTreeMap<&'a [u8], BTreeSet<Digest>>,
         table: &Physical,
         movers: &BTreeSet<Digest>,
-        verdict: &publication::Verdict,
         mut roots: BTreeSet<Digest>,
-    ) -> bool {
+    ) -> (BTreeSet<Digest>, usize, BTreeSet<&'a [u8]>) {
         let mut removed = BTreeSet::new();
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
@@ -247,6 +270,10 @@ impl Projection {
                         removed.insert(member.clone());
                         roots.extend(&self.ladders.sites[member].subjects);
                     }
+                } else if self.survey.openings.contains(at) {
+                    // One namespace-name replacement moves all the units
+                    // of that opening even without an explicit edit group.
+                    roots.extend(&l.subjects);
                 }
             }
             if before == roots.len() {
@@ -256,14 +283,33 @@ impl Projection {
         let keys: BTreeSet<_> = roots
             .intersection(movers)
             .copied()
-            .filter(|k| !self.pins.contains(k) && !self.withdrawal.entities.contains(k))
+            .filter(|k| {
+                !self.pins.contains(k)
+                    && !self.withdrawal.entities.contains(k)
+                    && !self.shared_writes.contains(k)
+            })
             .collect();
-        if removed.is_empty() && keys.is_empty() {
-            return false;
-        }
         for at in &removed {
             self.ladders.undo(at);
         }
+        (keys, removed.len(), affected)
+    }
+
+    fn remove_writes(
+        &mut self,
+        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
+        verdict: &publication::Verdict,
+        roots: BTreeSet<Digest>,
+    ) -> bool {
+        let (keys, removed, affected) = self.close_writes(files, table, movers, roots);
+        if removed == 0 && keys.is_empty() {
+            return false;
+        }
+        // Withdrawing a different key can return a shared opening to base.
+        // Settle its trial before the next projection and count both halves.
+        let settled = self.settle_reset(verdict.verify_round, "withdrawal", "opening");
         for f in &affected {
             for id in &files[f] {
                 let reader = self.withdrawal.readers.get_mut(id).unwrap();
@@ -290,7 +336,7 @@ impl Projection {
                 ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
             ),
             ("entities", ids(keys.iter().copied())),
-            ("writes", json_u64(removed.len() as u64)),
+            ("writes", json_u64((removed + settled) as u64)),
             (
                 "files",
                 Value::Array(
@@ -310,6 +356,55 @@ impl Projection {
 mod tests {
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
+
+    fn track(reader: Digest, file: Vec<u8>) -> UnitTrack {
+        UnitTrack {
+            observer: reader,
+            pending_sites: None,
+            main_path: file.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([file]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }
+    }
+
+    // The post-image may have stopped including an original input. In a
+    // normal run withdrawal undoes all writes to the reader's files before
+    // retirement, so test the inconsistent evidence at the filter itself.
+    #[test]
+    fn wp463_original_input_missing_from_post_still_counts() {
+        let [reader, other, absent] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let mut original = track(reader, b"/m.cpp".to_vec());
+        original.inputs.insert(b"/a.h".to_vec());
+        let tracks =
+            [original, track(other, b"/b.cpp".to_vec()), track(absent, b"/c.cpp".to_vec())];
+        let mut overlay = Overlay {
+            edits: reader,
+            files: vec![OverlayFile {
+                path: b"/a.h".to_vec(),
+                pre: Content { size: 4, content: reader },
+                post: Content { size: 4, content: other },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let post = BTreeSet::from([reader, other]);
+        let mut eligible = post.clone();
+        retain_original_base_readers(&mut eligible, &tracks, &overlay);
+        assert_eq!(eligible, BTreeSet::from([other]));
+        overlay.files[0].post = overlay.files[0].pre;
+        let mut eligible = post.clone();
+        retain_original_base_readers(&mut eligible, &tracks, &overlay);
+        assert_eq!(eligible, post);
+    }
 
     #[test]
     fn wp463_retirement_requires_the_exact_failed_candidate_only_reading_at_base() {
@@ -339,7 +434,22 @@ mod tests {
                 ])),
             };
             let unchanged = if base { BTreeSet::from([reader, other]) } else { BTreeSet::new() };
-            refuted.observe(&at, &trial, &bindings, &unchanged, zero);
+            // A nonzero write on an original input normally disqualifies
+            // the reader and is withdrawn before retirement. Supply the
+            // contradictory base answer here to isolate the cursor guard.
+            let mut sweep = Sweep::default();
+            sweep.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![target],
+                unit: vec![],
+            });
+            let mut ladders = sweep.finish(&Offers::default(), &ContestTally::default()).ladders;
+            if zero {
+                ladders.undo(&at);
+            }
+            assert_eq!(ladders.sites[&at].number(), usize::from(!zero));
+            refuted.observe(&at, &trial, &bindings, &unchanged, &ladders);
             assert_eq!(refuted.keys, BTreeSet::from([target]));
             assert_eq!(refuted.readers, BTreeSet::from([reader]));
             assert_eq!(refuted.base.contains_key(&at), retired);
@@ -347,6 +457,74 @@ mod tests {
                 assert_eq!(refuted.base[&at], BTreeSet::from([reader]));
             }
         }
+    }
+
+    #[test]
+    fn wp463_reader_rejection_precedes_live_slot_target() {
+        let [reader, rejected_key, slot_key] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let file = b"/rejected.cpp".to_vec();
+        let private = site(&file, 1, 2);
+        let independent = site(b"/other.cpp", 3, 4);
+        let mut pass = Sweep::default();
+        for (site, key) in [(&private, rejected_key), (&independent, slot_key)] {
+            pass.proposals.add(Proposal {
+                site: site.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut table = Physical::default();
+        table.declarations.insert(
+            file.clone(),
+            vec![slip_reduce::fold::Written {
+                lo: 1,
+                hi: 2,
+                keys: BTreeSet::from([rejected_key]),
+                root_name: None,
+                root_close: None,
+            }],
+        );
+        let tracks = [track(reader, file)];
+        let verdict = publication::Verdict {
+            rejected: BTreeMap::from([(reader, publication::Rejection::default())]),
+            ..Default::default()
+        };
+        let slots = Refuted {
+            keys: BTreeSet::from([slot_key]),
+            readers: BTreeSet::from([reader]),
+            ..Default::default()
+        };
+        let movers = BTreeSet::from([slot_key, rejected_key]);
+        assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, slots));
+        assert!(p.withdrawal.readers.contains_key(&reader));
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([rejected_key]));
+        assert_eq!(p.ladders.sites[&private].number(), 0);
+        assert_eq!(p.ladders.sites[&independent].number(), 1);
+    }
+
+    // A well-formed run has a track for every reader. Drop the track at
+    // this boundary, leaving a real refutation but no possible freeze.
+    #[test]
+    fn wp463_untracked_reader_cannot_retire_even_with_base_evidence() {
+        let reader = Digest([7; 32]);
+        let slots = Refuted {
+            readers: BTreeSet::from([reader]),
+            base: BTreeMap::from([(site(b"/x", 1, 2), BTreeSet::from([reader]))]),
+            ..Default::default()
+        };
+        let mut p = Projection::default();
+        assert!(!p.withdraw(
+            &[],
+            &publication::Verdict::default(),
+            &Physical::default(),
+            &BTreeSet::new(),
+            1,
+            slots
+        ));
+        assert!(p.withdrawal.retired.is_empty());
+        assert!(!p.withdrawal.active());
     }
 
     #[test]
@@ -380,19 +558,7 @@ mod tests {
                 root_close: None,
             }],
         );
-        let tracks = [UnitTrack {
-            observer: reader,
-            main_path: path.clone(),
-            pending_sites: None,
-            round0_status: Status::Ok,
-            inputs: BTreeSet::from([path]),
-            refusal_reasons: BTreeSet::new(),
-            proposed_edits_last_round: false,
-            survey_indeterminate: BTreeMap::new(),
-            paired_routes: 0,
-            udir_witness: BTreeMap::new(),
-            rounds: vec![],
-        }];
+        let tracks = [track(reader, path)];
         let movers = BTreeSet::from([target, other, survivor]);
         let verdict = publication::Verdict::default();
         let refuted = || Refuted {
@@ -493,5 +659,97 @@ mod tests {
         assert_eq!(p.ladders.sites[&survivor].number(), 1);
         assert!(!p.remove_writes(&files, &table, &movers, &verdict, BTreeSet::new()));
         assert_eq!(p.withdrawal.events.len(), 1);
+    }
+
+    #[test]
+    fn wp466_withdrawing_the_origin_removes_a_forwarder_in_another_file() {
+        use slip_model::designator::{Designator, DesignatorHow};
+        use slip_model::edits::{Piece, TokenRange, tiers};
+        use slip_model::editset::InsertEdit;
+        use slip_model::keys::Name;
+        use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
+        use slip_reduce::fold::Written;
+
+        let holder = Digest([1; 32]);
+        let found = Digest([2; 32]);
+        let mut table = Physical::default();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        for (key, name) in [(holder, b"h"), (found, b"f")] {
+            let d = Designator {
+                scope: vec![],
+                name: Name::Identifier(name.to_vec()),
+                spelling: name.to_vec(),
+                how: DesignatorHow::Declared,
+            };
+            table.names.insert(key, (rule.from.clone(), d));
+        }
+        let row = HoldRow {
+            class: HoldClass::HDep,
+            site: 42,
+            holder: Some(UnitRef::Keyed(holder)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(found), kind: RouteKind::OrdNs }],
+        };
+        table.lookups.insert(b"/x".to_vec(), BTreeMap::from([(42, vec![row])]));
+        table.declarations.insert(
+            b"/y".to_vec(),
+            vec![Written {
+                lo: 25,
+                hi: 51,
+                keys: BTreeSet::from([found]),
+                root_name: Some((10, 16)),
+                root_close: Some((90, 91)),
+            }],
+        );
+        let mut pass = Sweep::default();
+        let source = site(b"/x", 42, 43);
+        pass.proposals.observe(source.clone(), &[holder], Reason::None);
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let movers = BTreeSet::from([holder]);
+        assert!(p.step(
+            &BTreeMap::from([(source, "diagnostic")]),
+            1,
+            false,
+            &movers,
+            Some(Context { table: &table, rule: &rule })
+        ));
+        let at = p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
+        let Site::Insert(slot) = &at else { unreachable!() };
+        assert_eq!(slot.path, b"/y");
+        assert_eq!(p.ladders.sites[&at].number(), 1);
+
+        // Only an applied insertion contributes created declaration and shadow keys.
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../../slip_model/tests/golden/editset.json"
+        ))
+        .unwrap();
+        let mut set = EditSet::from_json(&json).unwrap();
+        set.files[0].path = slot.path.clone();
+        set.insertions.edits.push(InsertEdit {
+            file: 0,
+            at: slot.at,
+            side: slot.side,
+            rank: slot.rank,
+            token: TokenRange { lo: 90, hi: 91 },
+            pieces: vec![Piece::Literal(b" namespace acme { using ::legacy::f; } ".to_vec())],
+            subjects: vec![holder],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![found],
+        });
+        assert_eq!(p.trials.created(&set).len(), 2);
+        let files = BTreeMap::from([(b"/x".as_slice(), BTreeSet::new())]);
+        assert!(p.remove_writes(
+            &files,
+            &table,
+            &movers,
+            &publication::Verdict::default(),
+            BTreeSet::new()
+        ));
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        set.insertions.edits.clear();
+        assert!(p.trials.created(&set).is_empty());
     }
 }

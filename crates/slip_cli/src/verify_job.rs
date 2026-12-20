@@ -3142,6 +3142,126 @@ mod tests {
         assert!(unit.cut_short && unit.diagnostics.is_empty());
     }
 
+    fn stopped_overlay(
+        dir: &Path,
+        store: &Store,
+    ) -> (Job, Image, slip_model::overlay::OverlayFile) {
+        use crate::worker::MapTask;
+        use slip_exec::worker::Task;
+        use slip_model::overlay::{Content, OverlayFile};
+
+        let content =
+            |bytes: &[u8]| Content { size: bytes.len() as u64, content: content_digest(bytes) };
+        let file = |name: &str, pre: &[u8], post: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, pre).unwrap();
+            store.publish_blob(post).unwrap();
+            OverlayFile {
+                path: path.into_os_string().into_vec(),
+                pre: content(pre),
+                post: content(post),
+                spans: vec![],
+            }
+        };
+        let main = file("a.cpp", b"int a;\n", b"#include \"new.h\"\nint a;\n");
+        let header = file(
+            "new.h",
+            b"int x = disk_error;\n#include \"wp465_missing.h\"\n",
+            b"int x = overlay_error;\n#include \"wp465_missing.h\"\n",
+        );
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), main.path.clone()],
+            env: vec![],
+        };
+        let mut job = Job {
+            base_image: None,
+            store: store.root().as_os_str().as_bytes().to_vec(),
+            plan: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 1,
+            observer: Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: FileRef {
+                    path: main.path.clone(),
+                    size: main.pre.size,
+                    content: main.pre.content,
+                },
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            },
+            transform: None,
+            post: None,
+            files: None,
+        };
+        let pre = MapTask::new().run(&job).unwrap();
+        assert_eq!(pre.outcome.status, Status::Ok);
+        assert!(pre.inputs.as_ref().unwrap().iter().all(|f| f.path != header.path));
+        store.publish_shard(&job.plan, Phase::Map, 1, &job.observer.id, &pre.to_bytes()).unwrap();
+        job.phase = Phase::Verify;
+        let overlay = Overlay {
+            edits: Digest([2; 32]),
+            files: vec![main, header.clone()],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        overlay.validate().unwrap();
+        let id = content_id(&overlay.to_bytes()).unwrap();
+        let image = Image::overlay(id, std::sync::Arc::new(overlay));
+        (job, image, header)
+    }
+
+    // WP-465, spec/verify.md §5.1. The edit introduces an include, so the
+    // first parse sees the header on disk. Both versions stop the parser
+    // after a diagnostic with a written site, but only the overlay's sites
+    // can be used for blame.
+    #[test]
+    fn wp465_stopped_overlay_at_loading_limit_discards_only_provisional_sites() {
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+
+        let (dir, store) = test_store("wp465-loading-limit");
+        let dir = dir.canonicalized().unwrap();
+        let (job, image, header) = stopped_overlay(&dir, &store);
+        let declared_id = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+        for (limit, expected) in [(1, header.pre), (2, header.post)] {
+            let params = Params {
+                closed_world: false,
+                pre: 1,
+                declared: Declared::none(),
+                declared_id,
+                image: image.clone().with_loading_limit(limit),
+                limit: 64,
+                locate: 16,
+            };
+            let mut capture = Capture::Ladder(UnitEvidence::default());
+            let shard = verify_caching_diagnostics(
+                &store,
+                &job,
+                &params,
+                &mut HashSet::new(),
+                Some(&mut capture),
+                None,
+            )
+            .unwrap();
+            assert_eq!(shard.outcome.status, Status::Diagnosed);
+            assert_eq!(shard.outcome.errors, 2);
+            let input = shard.inputs.unwrap().into_iter().find(|f| f.path == header.path).unwrap();
+            assert_eq!(input.content, expected.content);
+            let Capture::Ladder(unit) = capture else { unreachable!() };
+            assert!(unit.cut_short);
+            if limit == 1 {
+                assert!(unit.diagnostics.is_empty(), "provisional sites escaped: {unit:?}");
+            } else {
+                assert_eq!(unit.diagnostics.len(), 2);
+                assert!(unit.diagnostics[0].sites.iter().any(|s| s.file == input && s.lo == 8));
+            }
+        }
+    }
+
     fn test_target_tmp() -> PathBuf {
         let exe = std::env::current_exe().unwrap();
         exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")

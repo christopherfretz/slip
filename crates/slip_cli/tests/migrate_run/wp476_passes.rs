@@ -119,8 +119,11 @@ fn wp476_only_the_winning_survey_reaches_the_next_pass() {
     assert_eq!(first.get("judge_round"), banked.get("verify_round"));
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan = Digest::from_hex(get_str(&result, "plan").unwrap()).unwrap();
+    // One replan within pass 1. Map 2 still sees the source tree.
+    // Map 3 is the first read of the banked image for pass 2.
+    assert_eq!(get_u64(round, "round"), Some(2));
     let run =
-        RunRecord::from_bytes(&store.latest_run_of_round(&plan, Phase::Map, 2).unwrap().unwrap())
+        RunRecord::from_bytes(&store.latest_run_of_round(&plan, Phase::Map, 3).unwrap().unwrap())
             .unwrap();
     let observer = run.jobs[0].observer;
     let inputs = |phase, round| {
@@ -131,11 +134,11 @@ fn wp476_only_the_winning_survey_reaches_the_next_pass() {
         .inputs
     };
     assert_eq!(
-        inputs(Phase::Map, 2),
+        inputs(Phase::Map, 3),
         inputs(Phase::Verify, get_u64(banked, "verify_round").unwrap())
     );
     assert_ne!(
-        inputs(Phase::Map, 2),
+        inputs(Phase::Map, 3),
         inputs(Phase::Verify, get_u64(rejected, "verify_round").unwrap())
     );
     assert_eq!(get_u64(result.get("stayer_census").unwrap(), "stayers"), Some(1));

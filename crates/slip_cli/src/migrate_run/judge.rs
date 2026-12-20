@@ -518,7 +518,7 @@ impl Basis<'_> {
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             true,
             evidence,
-            self.pass.filter(|_| self.round < self.args.passes).map(|p| p.rule),
+            self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
         let checked = report
