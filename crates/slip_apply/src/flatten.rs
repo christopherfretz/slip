@@ -82,6 +82,17 @@ pub fn settle_to_flat_with_rungs(
     insert_rungs: &[u64],
     files: &dyn Files,
 ) -> Result<EditSet, ApplyError> {
+    settle(set, pass, edit_rungs, insert_rungs, files, false)
+}
+
+fn settle(
+    set: &EditSet,
+    pass: u64,
+    edit_rungs: &[u64],
+    insert_rungs: &[u64],
+    files: &dyn Files,
+    force_materialized: bool,
+) -> Result<EditSet, ApplyError> {
     if pass == 0 {
         return Err(ApplyError::Invalid("flatten pass must be at least 1".to_owned()));
     }
@@ -109,7 +120,7 @@ pub fn settle_to_flat_with_rungs(
             set.insertions.edits.len()
         )));
     }
-    if set.insertions.edits.is_empty() {
+    if set.insertions.edits.is_empty() && !force_materialized {
         // Validate layout (acyclic, effective, size bounds) without reading bytes.
         let _ = layout(set).map_err(map_layout_err)?;
         let provenance: Vec<EditProvenance> = set
@@ -225,6 +236,27 @@ pub fn flatten_with_rungs(
 
     let materialized = (!next.insertions.edits.is_empty()).then_some(next);
     compose_flat(&base_flat, &next_flat, materialized, t0_files)
+}
+
+/// R2b test hook. Exercise the materialized route even on passes
+/// without insertions, with the same default rungs as `flatten`.
+#[doc(hidden)]
+pub fn flatten_materialized(
+    base: &EditSet,
+    next: &EditSet,
+    pass: u64,
+    t0_files: &dyn Files,
+) -> Result<EditSet, ApplyError> {
+    let prev = overlay_files_of(base, t0_files)?;
+    let settled = settle(
+        next,
+        pass,
+        &vec![0; next.edits.len()],
+        &vec![0; next.insertions.edits.len()],
+        &prev,
+        true,
+    )?;
+    compose_flat(base, &settled, Some(next), t0_files)
 }
 
 /// Builds an [`OverlayFiles`] view representing `apply(flat, t0_files)`.
