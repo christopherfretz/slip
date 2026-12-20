@@ -2471,3 +2471,114 @@ fn zz_r308_a_place_declared_for_another_key_opens_no_hole() {
     show("re-keyed", &t, &check);
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
 }
+
+// Coordinator follow-up: the PR's wp470_undeclared_neighbours subcases one
+// by one (its loop stops at the first failure), so a mutant run shows which
+// subcases depend on the site-scoped rule.
+fn neighbour(name: &str, lib: &str, user: &str) {
+    refused(
+        &format!("nb-{name}"),
+        &format!("int h(int); int h(long);\n{lib}\n"),
+        &format!("int ua() {{ return {user}; }}\n"),
+        Some("h"),
+    );
+}
+#[test]
+fn zz_r308_nb_body() { neighbour("body", "int k() { int x = foo(1, 2); return x + h(1); }", "lib::k()"); }
+#[test]
+fn zz_r308_nb_between() { neighbour("between", "int k() { return foo(1, 2) + h(1) + foo(3, 4); }", "lib::k()"); }
+#[test]
+fn zz_r308_nb_member() {
+    neighbour("member", "struct C { int k() { return foo(1, 2); } int n() { return h(1); } };", "lib::C().k() + lib::C().n()");
+}
+#[test]
+fn zz_r308_nb_default() { neighbour("default", "int k(int x = foo(1, 2)) { return h(1) + x; }", "lib::k()"); }
+#[test]
+fn zz_r308_nb_init() { neighbour("init", "struct C { int x = foo(1, 2); int y = h(1); };", "lib::C().x"); }
+#[test]
+fn zz_r308_nb_lambda() { neighbour("lambda", "int k() { return [] { return foo(1, 2) + h(1); }(); }", "lib::k()"); }
+
+/// Attack 3: the place moved off the declared node, on a plain function.
+/// (a) narrowed to the first written argument (a node, own edit only);
+/// (b) widened by one node to the enclosing call h(...) whose callee
+/// changes h(int) -> h(long) only because the hole's type changed (no
+/// applied span on h). Outcomes printed; (a) must refuse.
+#[test]
+fn zz_r308_attack3_place_moved() {
+    let lib = "int foo(int, int); long bar(int, int); int h(int); int h(long);\nint k() { return h(foo(1, 2)); }\n";
+    let t = site_tree("zz308-a3", "c++17", lib, "int ua() { return lib::k(); }\n");
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    show("a3 exact place", &t, &s.check);
+    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
+    let call = pre.find("h(foo(1, 2))").unwrap() as u64;
+    let arg = pre.find("foo(1, 2)").unwrap() as u64 + 4;
+    let narrowed = check_with_places(&t, &s, |p| {
+        p.lo = arg;
+        p.hi = arg + 1;
+    });
+    show("a3 narrowed to the first argument", &t, &narrowed);
+    let widened = check_with_places(&t, &s, |p| {
+        p.lo = call;
+        p.hi = call + "h(foo(1, 2))".len() as u64;
+    });
+    show("a3 widened to the enclosing call", &t, &widened);
+    eprintln!("A3 RESULT narrowed={:?} widened={:?}",
+        narrowed.stdout.lines().find(|l| l.starts_with("state ")),
+        widened.stdout.lines().find(|l| l.starts_with("state ")));
+    assert!(narrowed.has_line("state not_verified"), "{}", narrowed.stdout);
+}
+
+/// Attack 4: exits and tier lines of check and apply, accepted and refused.
+#[test]
+fn zz_r308_attack4_exits_and_tier() {
+    let t = site_tree("zz308-a4", "c++17", "inline int k(int a, int b) { return foo(a, b); }\n", "int ua() { return lib::k(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    show("a4 accepted", &t, &s.check);
+    assert_eq!(s.check.code(), Some(0));
+    assert!(s.check.has_line("state verified_by_outcome"));
+    assert!(s.check.has_line("tier by_outcome: strict 0, by_outcome 1, not_accepted 0"), "{}", s.check.stdout);
+    let b = by_outcome(&t);
+    eprintln!("A4 section49 {b:?}");
+    assert!(b.waived.iter().any(|w| w.cause == "declared_site" && w.kind.ends_with("/src/lib.h:5:37")), "{b:?}");
+    let apply = s.apply.as_ref().expect("applied");
+    show("a4 apply", &t, apply);
+    assert_eq!(apply.code(), Some(0));
+    let t2 = site_tree("zz308-a4r", "c++17", "int h(int); int h(long);\ninline int k(int a, int b) { return foo(a, b) + h(1); }\n", "int ua() { return lib::k(1, 2); }\n");
+    let s2 = site_run(&t2, &change_h(&t2));
+    show("a4 refused", &t2, &s2.check);
+    assert_eq!(s2.check.code(), Some(1));
+    eprintln!("A4 refused apply: {:?}", s2.apply.as_ref().map(|a| (a.code(), a.stdout.clone())));
+}
+
+/// Edge rule: the hole's own type is the only difference outside it
+/// (int -> long under sizeof, value 4 -> 8). Kills the hand mutant that
+/// drops type and value category from the expression hole marker.
+#[test]
+fn zz_r308_sizeof_reads_the_hole_type() {
+    refused(
+        "sizeof",
+        "int foo(int a, int b);\nlong bar(int a, int b);\ninline unsigned long k() { return sizeof(foo(1, 2)); }\n",
+        "unsigned long ua() { return lib::k(); }\n",
+        None,
+    );
+}
+
+/// Edge rule, evaluated: the hole's result discarded through a cast to
+/// void; only the hole's type changes.
+#[test]
+fn zz_r308_void_cast_of_the_hole() {
+    refused(
+        "voidcast",
+        "int foo(int a, int b);\nlong bar(int a, int b);\ninline int k() { (void)foo(1, 2); return 0; }\n",
+        "int ua() { return lib::k(); }\n",
+        None,
+    );
+}
+
+/// Brief twin (h): a declared site in a member initialiser with the
+/// undeclared edit in the SAME initialiser.
+#[test]
+fn zz_r308_nb_init_same_initialiser() {
+    neighbour("init-same", "struct C { int x = foo(1, 2) + h(1); };", "lib::C().x");
+}
