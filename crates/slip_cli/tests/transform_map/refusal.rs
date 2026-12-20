@@ -1,10 +1,27 @@
 //! Share one transform compile across the refused cases. Each command
 //! reads only its own source, so the observer's verdict, counters and
 //! consequence labels cannot be supplied by another case.
-use super::{Tree, counter, site_run, site_transform, verify_shards};
+use super::{PARALLEL, PARALLEL_USE, Tree, counter, site_run, verify_shards};
 use std::fmt::Write as _;
 
 const SCRIPT: &str = r#"
+#include <slip/meta.h>
+#define transform swap_inner
+#include <../examples/swap_arguments.cpp>
+#undef transform
+
+consteval void transform() {
+  // w4 has its own declared replacement. Do not also swap its arguments.
+  if (!slip::lookup("lib::twice").empty()) {
+    for (slip::info e : slip::lookup("lib::foo"))
+      if (slip::is_function(e))
+        for (slip::info call : slip::calls_to(e)) {
+          slip::replace(slip::extent_of(call), slip::text("twice<long>(b, a)"));
+          slip::expect_changed(call, "w4");
+        }
+    return;
+  }
+  swap_inner();
   for (slip::info e : slip::lookup("lib::kZero"))
     for (slip::info r : slip::references_to(e)) {
       slip::replace(slip::extent_of(r), slip::text("0"));
@@ -24,6 +41,7 @@ const SCRIPT: &str = r#"
     if (slip::is_function(e))
       for (slip::info d : slip::declarations_of(e))
         slip::replace(slip::name_range_of(d), slip::text("make"));
+}
 "#;
 
 fn refusal_tree() -> (Tree, usize) {
@@ -104,19 +122,40 @@ fn refusal_tree() -> (Tree, usize) {
             &format!("namespace lib {{ int foo(int,int); int bar(int,int);\n{lib}\n}}\n{user}\n"),
         );
     }
-    t.db(&cases.map(|(path, _, _)| (path, "")));
-    (t, cases.len())
+    t.write(
+        "src/w4.cpp",
+        &format!(
+            "namespace lib {{ int foo(int,int); int bar(int,int);
+            template <class T> int twice(T a, int b) {{ return int(a) + b; }}
+            {PARALLEL}}}
+            {PARALLEL_USE}"
+        ),
+    );
+    t.write(
+        "src/requires.cpp",
+        "namespace lib {
+            constexpr int foo(int a, int b) { return a - b; }
+            constexpr int bar(int a, int b) { return a - b; }
+            template <class T> requires(foo(2, 1) > 0) int each(T x) { return int(x); }
+        }
+        int ua_requires() { return lib::each(2); }",
+    );
+    let mut units = cases.map(|(path, _, _)| (path, "")).to_vec();
+    units.extend([("src/w4.cpp", ""), ("src/requires.cpp", "-std=c++20")]);
+    t.db(&units);
+    (t, units.len())
 }
 
 #[test]
 fn wp291_refused_sites_by_observer() {
     let (t, observers) = refusal_tree();
-    let s = site_run(&t, &site_transform(&t, "refusals", SCRIPT));
+    t.write("refusals.cpp", SCRIPT);
+    let s = site_run(&t, &t.path("refusals.cpp"));
     assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
     assert_eq!(s.check.code(), Some(1));
     let shards = verify_shards(&t);
     assert_eq!(shards.len(), observers);
-    let observer = |file: &str| {
+    let shard_of = |file: &str| {
         let path = t.path(file);
         let shard = shards
             .iter()
@@ -127,6 +166,10 @@ fn wp291_refused_sites_by_observer() {
             })
             .unwrap_or_else(|| panic!("missing observer of {file}: {}", s.check.stdout));
         assert!(shard.by_outcome.is_none(), "{file}");
+        shard
+    };
+    let observer = |file: &str| {
+        let shard = shard_of(file);
         assert_eq!(
             shard.verdict.as_ref().unwrap().kind,
             slip_model::verdict::VerdictKind::Mismatch,
@@ -168,4 +211,21 @@ fn wp291_refused_sites_by_observer() {
         assert_eq!(counter(shard, "verify.findings.consequence"), consequences, "{file}");
     }
     assert_eq!(counter(observer("src/partial.cpp"), "verify.outcome.waived"), 0);
+    wp291_w4_a_specialisation_on_one_side_only_is_refused(observer("src/w4.cpp"));
+    wp291_variant_requires_clause(shard_of("src/requires.cpp"));
+}
+
+/// w4. The site's new content instantiates `twice<long>` only in the post-image.
+/// Condition 5 refuses the observer's site when that derived key appears.
+fn wp291_w4_a_specialisation_on_one_side_only_is_refused(shard: &slip_model::Shard) {
+    assert!(counter(shard, "verify.derived.only_post") > 0);
+    assert_eq!(counter(shard, "verify.sites.refused.one_sided_specialisation"), 1);
+    assert_eq!(counter(shard, "verify.sites.accepted"), 0);
+}
+
+/// The site is in the declaration's requires-clause. Swapping 2 and 1
+/// makes the constraint false, leaving the call with no viable function.
+fn wp291_variant_requires_clause(shard: &slip_model::Shard) {
+    assert_eq!(shard.outcome.status, slip_model::Status::Diagnosed);
+    assert_eq!(counter(shard, "verify.sites.accepted"), 0);
 }
