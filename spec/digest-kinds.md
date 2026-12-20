@@ -5679,11 +5679,16 @@ the form of the stream (WP-475).
 - With a pattern record, write an empty resolved list, presence byte 1
   and the record. A simultaneous resolved initializer is a contradiction
   and makes the unit indeterminate.
-- Without a record, a valid constructor **with a body** writes the
-  complete list from `Ast::ctor_inits`, including implicit initializers,
-  then presence byte 0. This holds for an empty list, a delegation and an
-  inherited constructor instantiated inside a template. Neither the
+- In an error-free translation unit, a valid constructor **with a body**
+  and no pattern record writes the complete list from `Ast::ctor_inits`,
+  including implicit initializers, then presence byte 0. This holds for
+  an empty list, a delegation and an inherited constructor instantiated
+  inside a template. Neither the
   declaration's context flags nor the number of entries decides the form.
+- After a failed mem-initializer, Kiln can retain a body without setting
+  `INVALID` and return an empty list. That list is unknown. Map and verify
+  exclude diagnosed translation units before the walk, even if both
+  images have the same error.
 - A declaration without a body supplies no resolved initializers. Its
   empty list and presence byte 0 describe the declaration only. The
   definition, when present, has its own body and list.
