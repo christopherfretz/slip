@@ -380,6 +380,13 @@ pub struct Comparison {
     /// 3 "Why an attempt is unproven"; WP-287), ascending by key.
     /// Informational: [`verdict`] does not read it.
     pub unproven: Vec<(Digest, &'static str)>,
+    /// The keys whose units are in one image only, each a failed attempt
+    /// and one at least indeterminate, and whose attempt decision holds
+    /// (§4 step 3, WP-299), ascending: the places prove, the holders are
+    /// the same or accepted, the outers are proven. Each keeps its `derived_indeterminate`
+    /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
+    /// [`verdict`] does not read it.
+    pub indeterminate_attempts: Vec<Digest>,
 }
 
 /// Why a differing failed attempt is kept as a finding: the comparison has
@@ -1339,6 +1346,9 @@ pub fn compare_groups_full(
     let parents = operand_parents(&before, &after, &derived);
     let mut attempts = Vec::new();
     let mut unproven = Vec::new();
+    // WP-299: one-sided keys of indeterminate failed attempts.
+    let mut lost = Vec::new();
+    let mut indeterminate_attempts = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1351,9 +1361,10 @@ pub fn compare_groups_full(
         &parents,
         &mut attempts,
         &mut unproven,
+        &mut lost,
     )?;
     if let Some(cx) = relaxed
-        && !attempts.is_empty()
+        && !(attempts.is_empty() && lost.is_empty())
     {
         let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
         runs(
@@ -1388,8 +1399,13 @@ pub fn compare_groups_full(
         // own) whose places prove. The least fixed point: a chain that ends
         // nowhere, or a cycle, proves nothing.
         debug_assert!(attempts.is_sorted(), "attempt keys ascending");
+        debug_assert!(lost.is_sorted(), "lost attempt keys ascending");
         let mut own: BTreeMap<Digest, Option<Vec<Digest>>> = BTreeMap::new();
-        let mut todo: Vec<(Digest, bool)> = attempts.iter().map(|&k| (k, true)).collect();
+        // WP-299: a one-sided key whose units are all indeterminate failed
+        // attempts (checked when it was taken) is decided by its places, as
+        // an outer key is: a key that is also an outer is decided once.
+        let mut todo: Vec<(Digest, bool)> =
+            lost.iter().map(|&k| (k, false)).chain(attempts.iter().map(|&k| (k, true))).collect();
         while let Some((key, attempt)) = todo.pop() {
             if own.contains_key(&key) {
                 continue;
@@ -1408,6 +1424,7 @@ pub fn compare_groups_full(
             own.insert(key, proof);
         }
         let proven = outers_proven(&own, &equal);
+        indeterminate_attempts = lost.into_iter().filter(|k| proven.contains(k)).collect();
         // Why each unproven key is (WP-287): read after the decision, from
         // the same evidence, so that no verdict depends on it.
         let holder = |h: Digest| -> &'static str {
@@ -1452,6 +1469,7 @@ pub fn compare_groups_full(
         accepted,
         relaxed_stats,
         unproven,
+        indeterminate_attempts,
     })
 }
 
@@ -1520,6 +1538,7 @@ fn compare_derived(
     parents: &HashMap<Digest, (bool, bool)>,
     attempts: &mut Vec<Digest>,
     unproven: &mut Vec<(Digest, &'static str)>,
+    lost: &mut Vec<Digest>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1532,6 +1551,15 @@ fn compare_derived(
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+            // WP-299: units on one side only, every one a failed attempt,
+            // are decided through the selection they fed, as a determinate
+            // attempt is, for step 5's R4 alone: the finding stays.
+            if discharge
+                && pk.is_empty() != qk.is_empty()
+                && pk.iter().chain(qk).all(|o| o.substitution_attempt)
+            {
+                lost.push(key);
+            }
             continue;
         }
         let (r, a) = differences(pk, qk);
@@ -1801,6 +1829,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         accepted: _,
         relaxed_stats: _,
         unproven: _,
+        indeterminate_attempts: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

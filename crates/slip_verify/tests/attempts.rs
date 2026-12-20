@@ -1004,3 +1004,111 @@ fn wp285_without_a_namespace_rule_a_two_sided_attempt_is_not_discharged() {
     assert_eq!(with.relaxed_stats.attempts_accepted, 1);
     assert_wp285_attempt_kept(&wp285_string_and_attempt(Some(3), false));
 }
+
+/// WP-299: a failed attempt's unit that Kiln's account leaves
+/// indeterminate (flag bits 0 and 3), as the walk gives it.
+fn indeterminate_attempt(key: u8, dig: u8) -> Unit {
+    Unit { key: d(key), digest: d(dig), flags: Unit::INDETERMINATE | Unit::SUBSTITUTION_ATTEMPT }
+}
+
+/// WP-299: the key's one finding, `derived_indeterminate`: the decision
+/// never removes it.
+fn assert_indeterminate_kept(c: &Comparison) {
+    assert_eq!(c.findings.len(), 1, "{:?}", c.findings);
+    assert_eq!(c.findings[0].kind, FindingKind::DerivedIndeterminate, "{:?}", c.findings);
+    assert_eq!(c.findings[0].key, Some(d(ATTEMPT)));
+}
+
+/// WP-299, the right image: an indeterminate failed attempt in one image
+/// only (each side in turn), whose place's holder is the same in both
+/// images, is decided as a determinate one is and listed for step 5's R4.
+/// It stays a `derived_indeterminate` finding and is no accepted attempt:
+/// the strict count does not move.
+#[test]
+fn wp299_a_one_sided_indeterminate_attempt_whose_places_prove_is_listed() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let declared = (vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]);
+    for pre_side in [true, false] {
+        let lost = vec![indeterminate_attempt(ATTEMPT, 2)];
+        let c = if pre_side {
+            run_units(declared.clone(), (lost, vec![]), &feeds, &[])
+        } else {
+            run_units(declared.clone(), (vec![], lost), &[], &feeds)
+        };
+        assert_indeterminate_kept(&c);
+        assert_eq!(c.indeterminate_attempts, [d(ATTEMPT)], "pre side {pre_side}");
+        assert_eq!(c.relaxed_stats.attempts_accepted, 0, "pre side {pre_side}");
+        assert_eq!(c.relaxed_stats.attempts_unproven, 0, "pre side {pre_side}");
+        assert!(c.unproven.is_empty(), "{:?}", c.unproven);
+        let v = slip_verify::compare::verdict(c, d(0), d(0), 64);
+        assert_eq!(v.kind, slip_model::verdict::VerdictKind::Mismatch);
+    }
+}
+
+/// WP-299, the wrong image: the holder's callee changed, so the holder
+/// differs (5 to 6), and a feed whose places prove nothing: neither is
+/// listed.
+#[test]
+fn wp299_an_indeterminate_attempt_whose_holder_differs_is_not_listed() {
+    let lost = || (vec![indeterminate_attempt(ATTEMPT, 2)], vec![]);
+    let c = run_units(
+        (vec![unit(CALLER, 5)], vec![unit(CALLER, 6)]),
+        lost(),
+        &[feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+        &[],
+    );
+    assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+    assert!(c.findings.iter().any(|f| f.kind == FindingKind::DerivedIndeterminate));
+    let c = run_units(
+        (vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]),
+        lost(),
+        &[feed(ATTEMPT, 2, Err("place/none"))],
+        &[],
+    );
+    assert_indeterminate_kept(&c);
+    assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+}
+
+/// WP-299: a one-sided indeterminate unit that is no failed attempt (no
+/// flag bit 3), alone or beside one that is, is not listed, even with a
+/// feed whose holder is the same (the walk gives none for it).
+#[test]
+fn wp299_a_one_sided_indeterminate_unit_that_is_no_attempt_is_not_listed() {
+    let plain = Unit { key: d(ATTEMPT), digest: d(3), flags: Unit::INDETERMINATE };
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER])), feed(ATTEMPT, 3, Ok(vec![CALLER]))];
+    for units in [vec![plain], vec![indeterminate_attempt(ATTEMPT, 2), plain]] {
+        let c =
+            run_units((vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]), (units, vec![]), &feeds, &[]);
+        assert_indeterminate_kept(&c);
+        assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+    }
+}
+
+/// WP-299: an indeterminate failed attempt in both images, with differing
+/// digests, is not on one side only: not listed, though each image's feed
+/// proves.
+#[test]
+fn wp299_an_indeterminate_attempt_in_both_images_is_not_listed() {
+    let c = run_units(
+        (vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]),
+        (vec![indeterminate_attempt(ATTEMPT, 2)], vec![indeterminate_attempt(ATTEMPT, 3)]),
+        &[feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+        &[feed(ATTEMPT, 3, Ok(vec![CALLER]))],
+    );
+    assert_indeterminate_kept(&c);
+    assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+}
+
+/// WP-299: with no step 2r context no attempt is decided, so none is
+/// listed.
+#[test]
+fn wp299_without_the_relaxed_context_nothing_is_listed() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![indeterminate_attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let c =
+        compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
+            .expect("comparison");
+    assert_indeterminate_kept(&c);
+    assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+}
