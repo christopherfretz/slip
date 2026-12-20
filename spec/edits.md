@@ -2982,7 +2982,8 @@ the same operation. An already-flat next argument is an internal consistency
 error (`Invalid`), since the history cannot serve as a new pass
 (`m4_flat_cannot_be_a_next_pass`). R6 alone also admits a mathematical
 empty step, an accepted argument with no files, edits or other rows.
-This gives composition a unit without admitting an empty one-pass EDTS.
+This gives composition a unit without admitting an empty one-pass EDTS
+(`m4_an_empty_step_does_not_legalize_a_malformed_pass`).
 
 **One representation decision per destination (R2b, R3).** Settle each
 destination with its token bindings. Write out a root from settled bytes
@@ -3030,7 +3031,8 @@ The validator requires each such replacement to be accounted for by
 another live or cancelled row or to lie properly inside a recorded
 replacement of the same file and pass that hides it. Only the raw pass
 layout still has the copied ranges. R1 checks the exact contributors
-against those ranges (`m4_empty_copy_whose_source_is_also_cancelled`,
+against those ranges (`empty_copy_uses_exactly_the_replacements_that_removed_its_bytes`,
+`m4_empty_copy_whose_source_is_also_cancelled`,
 `cancelled_insert_is_the_only_destination_of_nested_deletions`,
 `m4_copy_equal_to_an_edit_is_not_emptied_by_it`,
 `empty_insert_expansion_does_not_lose_an_origin`). These
@@ -3135,11 +3137,12 @@ the incoming pass's places through the range and point rule above
 `with_group`, which cannot be admitted. A place inside wholly inserted
 text can collapse to its original anchor (L4). Only flat sets allow a
 point `changed` claim. It preserves the record with `in_force = false`
-and grants no permission to the judge or Declared. Existing records stay
-in original coordinates. Copies
-do not duplicate placed records at destinations. The R5 oracle maps
-the pass positions independently by applying the base, compares each
-kind below and validates the complete result.
+and grants no permission to the judge or Declared
+(`m4_changed_point_inside_a_live_edit_has_no_force`,
+`m4_claim_wholly_inside_inserted_text`). Existing records stay in original
+coordinates. Copies do not duplicate placed records at destinations.
+The R5 oracle maps the pass positions independently by applying the base,
+compares each kind below and validates the complete result.
 
 | Class (R5) | Fields and rule |
 |---|---|
@@ -3162,7 +3165,7 @@ and print a failing pass on its original input. Besides sequential bytes
 |---|---|
 | R2a | Compare every field after settling pass 1 and after composing it with the empty flat set |
 | R2b | Force writing out every destination and compare ranges, bytes, spelled and dependent landings, live and cancelled records, edit fields and set records. Only the literal or copy representation can differ |
-| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Compare by path. Compare the affected footprints as below. Exclude only records of the addition itself |
+| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Match rows by path and compare footprints as below. Exclude only records of the addition itself |
 | R4 | Find every previous live or cancelled origin and every new edit or insertion in the resulting live or cancelled rows |
 | R6 | Composing an empty pass preserves the whole base except for the last-pass fields |
 
@@ -3171,9 +3174,8 @@ In `B`, mark every row naming `x`, at home or in a destination
 carrying it. In the two images together, repeatedly mark any row
 whose footprint touches or overlaps that of a marked row in the
 same file, until no row can be added. Use the least such closure.
-The R3 oracle derives these
-sets from footprints alone and reports the untouched rows compared
-and the marked counts on each side.
+The R3 oracle derives these sets from footprints alone and reports
+the untouched rows compared and the marked counts on each side.
 
 Every untouched row must appear unchanged in the other image, in
 every field. The union of the marked footprints in `A` together with
@@ -3183,7 +3185,8 @@ fixes their contents. This permits two former deletions that shared
 a span to split when one starts writing bytes. R4 also applies across
 the comparison. Every former origin must appear on a live or cancelled
 row of `B`. Set records remain equal except for the added site's own
-records (`extra_insertion_splits_the_edd_deletion_without_losing_a_member`).
+records (`extra_insertion_splits_the_edd_deletion_without_losing_a_member`,
+`affected_component_follows_consecutive_sites_and_stops_at_a_gap`).
 
 `cargo xtask corpus target run <target> --assert-flatten-i4` forwards
 the flag through corpus migration to `slip migrate run`. The first
