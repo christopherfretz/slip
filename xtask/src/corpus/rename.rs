@@ -5,7 +5,7 @@
 //! cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
 //!         [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
-//!         [--skip-census] [-j <n>] [--slip <path>]
+//!         [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]
 //! ```
 //!
 //! The command never edits C++ itself: it hands names to `slip rename`,
@@ -29,7 +29,10 @@
 
 use super::build_env::{BuildEnv, Jobserver};
 use crate::census;
+use crate::corpus::candidate::{self, Judged};
+use crate::corpus::closure;
 use crate::corpus::rows::{ExpectedExcluded, ExpectedUnparsed};
+use crate::corpus::support_tests::{DEFAULT_TEST_TIMEOUT, TestOutcome, parse_gtest_json};
 use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, judge, rows};
 use crate::invariants::{self, Failure, Side};
 use crate::perf::{self, Measured};
@@ -57,7 +60,7 @@ const USAGE: &str = "\
 usage: cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
-               [--skip-census] [-j <n>] [--slip <path>]";
+               [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]";
 
 /// The clang runs of `--accept` that take longer than this are a failure
 /// of the check, not a wait without end.
@@ -106,6 +109,10 @@ pub struct Options {
     pub expect: Option<State>,
     pub accept: bool,
     pub build: bool,
+    /// `--test <binary>`: the `CMake` targets of gtest binaries that
+    /// `--build` builds in the copy and runs (`spec/harness.md` §6.5 check
+    /// 5); none: the candidate's tests are `not_run`.
+    pub tests: Vec<String>,
     pub skip_census: bool,
     pub jobs: Option<usize>,
     /// The `slip` executable (as `invariants` and `demo` take it).
@@ -163,6 +170,13 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--accept" if !o.accept => o.accept = true,
             "--build" if !o.build => o.build = true,
+            "--test" => {
+                let v = value()?;
+                if o.tests.contains(&v) {
+                    return Err(twice());
+                }
+                o.tests.push(v);
+            }
             "--skip-census" if !o.skip_census => o.skip_census = true,
             "-j" if o.jobs.is_none() => {
                 let v = value()?;
@@ -181,6 +195,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     }
     o.from = from.ok_or("missing `--from <name>`")?;
     o.to = to.ok_or("missing `--to <identifier>`")?;
+    if !o.tests.is_empty() && !o.build {
+        return Err("`--test` runs a test binary of `--build`'s tree: give `--build`".to_owned());
+    }
     Ok((corpus, o))
 }
 
@@ -621,6 +638,67 @@ pub fn check_coverage(
 /// A state that permits a patch: verified, with residue, or by outcome.
 fn accepted(state: State) -> bool {
     matches!(state, State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome)
+}
+
+/// The `build` check's outcome, and what it did for the candidate's
+/// judgement (`spec/edits.md` §8.6): whether the copy built, and whether
+/// the `--test` binaries passed (`not_run` without `--test`, or when the
+/// build failed). The outcome fails when the build or a test fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildCheck {
+    pub outcome: Outcome,
+    pub build: candidate::Ran,
+    pub tests: candidate::Ran,
+}
+
+impl BuildCheck {
+    /// A check that did not build (skipped, not run, or failed before a
+    /// build ran): nothing is judged by it.
+    fn none(outcome: Outcome) -> BuildCheck {
+        BuildCheck { outcome, build: candidate::Ran::NotRun, tests: candidate::Ran::NotRun }
+    }
+
+    /// A build that ran and failed.
+    fn failed(why: String) -> BuildCheck {
+        BuildCheck {
+            outcome: Outcome::Fail(why),
+            build: candidate::Ran::Failed,
+            tests: candidate::Ran::NotRun,
+        }
+    }
+}
+
+/// The judgement of the candidate of a result in `state` by the `build`
+/// check (`spec/edits.md` §8.6): `None` when the build did not run. A
+/// candidate that builds and ran no test is counted apart
+/// ([`Judged::AcceptedBuildsUntested`], [`Judged::RefusedBuildsUntested`]).
+pub fn judge_build(state: State, b: &BuildCheck) -> Option<Judged> {
+    Judged::of(accepted(state), b.build, b.tests)
+}
+
+/// Whether one run of a gtest binary passed: it exited 0 in time, wrote
+/// its report, and no test in it failed. A test binary is not compared
+/// with a run before the rename: a test that fails on the corpus as
+/// fetched fails every candidate.
+pub fn tests_passed(
+    exit: Option<i32>,
+    timed_out: bool,
+    report: Option<&BTreeMap<String, TestOutcome>>,
+) -> bool {
+    exit == Some(0)
+        && !timed_out
+        && report.is_some_and(|r| !r.is_empty() && r.values().all(|o| *o != TestOutcome::Failed))
+}
+
+/// Whether a check before `build` that failed stops it: any but `state`
+/// (`spec/edits.md` §8.6: the candidate is built whatever the state).
+pub fn build_blocked(checks: &[Check]) -> bool {
+    checks.iter().any(|c| c.name != "state" && matches!(c.outcome, Outcome::Fail(_)))
+}
+
+/// Whether the state named `name` is accepted ([`accepted`]).
+pub fn accepted_name(name: &str) -> bool {
+    state_named(name).is_some_and(accepted)
 }
 
 /// Check 2 (`state`): the state is `expect`, or `verified`,
@@ -1706,7 +1784,7 @@ impl Rename<'_> {
         let patched = self.paths.patch.is_file();
         gate(&mut checks, out, "coverage", &mut |out| self.coverage(&records, out));
         gate(&mut checks, out, "state", &mut |_| match check_state(state, self.opts.expect) {
-            // `--patch` refused at apply (`not_owned`, `not_canonical`,
+            // `--candidate-patch` refused (`not_owned`, `not_canonical`,
             // `stale_file`): the state permits a patch and none was written.
             Outcome::Ok(_) if accepted(state) && !patched => Outcome::Fail(format!(
                 "state {}, but slip wrote no patch: its lines say why",
@@ -1725,16 +1803,24 @@ impl Rename<'_> {
             }
         });
         let mut made = false;
-        gate(&mut checks, out, "build", &mut |out| {
-            if let Some(why) = &no_image {
-                Outcome::Skipped(why.clone())
-            } else if let Some((build_env, build_tmp, jobs)) = build {
-                made = true;
-                self.build_in(build_tmp, build_env, jobs, out).unwrap_or_else(Outcome::Fail)
-            } else {
-                Outcome::Skipped("not asked: --build".to_owned())
-            }
-        });
+        // `spec/edits.md` §8.6: the candidate is built whatever the state,
+        // so a failed `state` check alone does not stop the build.
+        let t = Instant::now();
+        let b = if build_blocked(&checks) {
+            BuildCheck::none(Outcome::NotRun)
+        } else if let Some(why) = &no_image {
+            BuildCheck::none(Outcome::Skipped(why.clone()))
+        } else if let Some((build_env, build_tmp, jobs)) = build {
+            made = true;
+            self.build_in(build_tmp, build_env, jobs, out)
+                .unwrap_or_else(|e| BuildCheck::none(Outcome::Fail(e)))
+        } else {
+            BuildCheck::none(Outcome::Skipped("not asked: --build".to_owned()))
+        };
+        let c = Check { name: "build", outcome: b.outcome.clone(), wall_ns: ns(t) };
+        say(out, &c.line());
+        checks.push(c);
+        say(out, &candidate::line(accepted(state), state.name(), b.build, b.tests));
         gate(&mut checks, out, "back", &mut |out| {
             if let Some(why) = &no_image {
                 Outcome::Skipped(why.clone())
@@ -1755,7 +1841,7 @@ impl Rename<'_> {
                 }
             }
         }
-        let same = self.write_result(&records, &checks, passed, out)?;
+        let same = self.write_result(&records, &checks, (b.build, b.tests), passed, out)?;
         let failed: Vec<&str> = checks
             .iter()
             .filter(|c| matches!(c.outcome, Outcome::Fail(_)))
@@ -1771,7 +1857,8 @@ impl Rename<'_> {
         Ok(failed.is_empty())
     }
 
-    /// `slip rename` over the corpus's database, writing the patch.
+    /// `slip rename` over the corpus's database, writing the candidate
+    /// patch (`spec/edits.md` §8.6) whatever the state.
     fn rename(
         &self,
         ownership: &corpus::ResolvedOwnership,
@@ -1811,7 +1898,7 @@ impl Rename<'_> {
             p.store.clone().into(),
             "--allow-unparsed".into(),
             "--allow-residue".into(),
-            "--patch".into(),
+            "--candidate-patch".into(),
             p.patch.clone().into(),
             "--relative-to".into(),
             self.layout.src.clone().into(),
@@ -2057,7 +2144,102 @@ impl Rename<'_> {
         Ok((cc.clone(), cxx.clone()))
     }
 
+    /// Check 5 (`build`): the copy patched and built ([`Self::build_copy`]),
+    /// then each `--test` binary built in it and run, for the candidate's
+    /// judgement ([`BuildCheck`]).
     fn build_in(
+        &self,
+        build_tmp: &Path,
+        build_env: &BuildEnv,
+        jobs: &Jobserver,
+        out: &mut dyn Write,
+    ) -> Result<BuildCheck, String> {
+        let built = match self.build_copy(build_tmp, build_env, jobs, out)? {
+            Outcome::Ok(m) => m,
+            Outcome::Fail(why) => return Ok(BuildCheck::failed(why)),
+            other => return Ok(BuildCheck::none(other)),
+        };
+        if self.opts.tests.is_empty() {
+            return Ok(BuildCheck {
+                outcome: Outcome::Ok(format!("{built}; no `--test`: tests not_run")),
+                build: candidate::Ran::Passed,
+                tests: candidate::Ran::NotRun,
+            });
+        }
+        let p = &self.paths;
+        let targets = closure::read_codemodel(&p.build)?;
+        let make = self.tool("make")?;
+        let mut ran = Vec::new();
+        let mut passed = true;
+        for name in &self.opts.tests {
+            let log = p.build.join("tests.log");
+            let mut ctx = Ctx { layout: self.layout.clone(), path: self.env.path.clone(), out };
+            let t = Instant::now();
+            ctx.say(&format!(
+                "step test {name}: build started (make {name}; log {})",
+                log.display()
+            ));
+            let mut cmd = build_env.command(&make);
+            cmd.arg(name).current_dir(&p.build);
+            if let Err(e) = corpus::run_logged(&mut cmd, "make", &log, &mut ctx) {
+                return Ok(BuildCheck::failed(format!("build: make {name}: {e}")));
+            }
+            let binary = targets
+                .values()
+                .find(|t| t.name == *name && t.target_type == "EXECUTABLE")
+                .and_then(|t| t.artifacts.first())
+                .map(|a| p.build.join(a))
+                .ok_or_else(|| format!("--test {name}: no executable target of that name"))?;
+            let report = build_tmp.join(format!("{name}.gtest.json"));
+            let _ = std::fs::remove_file(&report);
+            let mut cmd = build_env.command(&binary);
+            cmd.arg(format!("--gtest_output=json:{}", report.display()))
+                .arg("--gtest_color=no")
+                .current_dir(binary.parent().unwrap_or(&p.build));
+            let (exit, timed_out) = match run_bounded(cmd, DEFAULT_TEST_TIMEOUT) {
+                Ok(f) => {
+                    let mut text = f.stdout;
+                    text.extend_from_slice(&f.stderr);
+                    let log = p.build.join(format!("{name}.test.log"));
+                    std::fs::write(&log, &text)
+                        .map_err(|e| format!("cannot write {}: {e}", log.display()))?;
+                    (f.status.code(), false)
+                }
+                Err(Bounded::TimedOut { .. }) => (None, true),
+                Err(Bounded::Spawn(e)) => {
+                    return Err(format!("cannot run {}: {e}", binary.display()));
+                }
+            };
+            let tests = match std::fs::read(&report) {
+                Ok(bytes) => Some(parse_gtest_json(&bytes)?),
+                Err(_) => None,
+            };
+            let ok = tests_passed(exit, timed_out, tests.as_ref());
+            passed &= ok;
+            let count = |o: TestOutcome| tests.iter().flatten().filter(|(_, v)| **v == o).count();
+            let line = format!(
+                "{name} {}: exit {}, {} tests, {} failed",
+                if ok { "passed" } else { "FAILED" },
+                exit.map_or_else(
+                    || if timed_out { "timed out".to_owned() } else { "none".to_owned() },
+                    |c| c.to_string()
+                ),
+                tests.as_ref().map_or(0, BTreeMap::len),
+                count(TestOutcome::Failed)
+            );
+            ctx.say(&format!("step test {name}: done in {} ({line})", secs(t)));
+            ran.push(line);
+        }
+        let what = format!("{built}; tests {}", ran.join("; "));
+        Ok(BuildCheck {
+            outcome: if passed { Outcome::Ok(what) } else { Outcome::Fail(what) },
+            build: candidate::Ran::Passed,
+            tests: candidate::Ran::of(passed),
+        })
+    }
+
+    /// The copy patched, configured, generated and built (`make all`).
+    fn build_copy(
         &self,
         build_tmp: &Path,
         build_env: &BuildEnv,
@@ -2076,6 +2258,8 @@ impl Rename<'_> {
         say(out, &format!("step copy: done in {} ({files} files, {bytes} bytes)", secs(t)));
         std::fs::create_dir_all(&p.build)
             .map_err(|e| format!("cannot create {}: {e}", p.build.display()))?;
+        // The codemodel names each `--test` binary's file (check 5).
+        closure::write_query(&p.build)?;
         let mut ctx = Ctx {
             layout: Layout {
                 dir: self.layout.dir.clone(),
@@ -2251,6 +2435,7 @@ impl Rename<'_> {
         &self,
         r: &Records,
         checks: &[Check],
+        judged: (candidate::Ran, candidate::Ran),
         passed: bool,
         out: &mut dyn Write,
     ) -> Result<bool, String> {
@@ -2265,7 +2450,12 @@ impl Rename<'_> {
             })
             .collect();
         let h = Header { corpus: self.c, opts: self.opts, owned };
-        let doc = result_json(&h, r, checks);
+        let mut doc = result_json(&h, r, checks);
+        if let Value::Object(members) = &mut doc {
+            members.push(("candidate".to_owned(), {
+                candidate::json(accepted(r.result.state), judged.0, judged.1)
+            }));
+        }
         let text = json::write_pretty(&doc).map_err(|e| format!("the result file: {e}"))?;
         let path = result_path(self.repo, &self.c.name, &self.target);
         let shown = path.strip_prefix(self.repo).unwrap_or(&path).display().to_string();
@@ -2395,6 +2585,66 @@ mod tests {
         assert_eq!(parse_df(text), Some(60_000_000 * 1024));
         assert_eq!(parse_df("Filesystem\n"), None);
         assert_eq!(parse_df(""), None);
+    }
+
+    /// `spec/edits.md` §8.6: the build check judges the candidate of a
+    /// result in any state: `wrong` for an accepted one whose build or
+    /// tests fail, a false refusal only for one not accepted whose tests
+    /// ran and passed, a candidate that builds untested counted apart,
+    /// nothing when the build did not run.
+    #[test]
+    fn the_build_judges_the_candidate() {
+        use candidate::Ran::{Failed, NotRun, Passed};
+        let b = |build, tests| BuildCheck { outcome: Outcome::NotRun, build, tests };
+        assert_eq!(judge_build(State::Verified, &b(Passed, Passed)), Some(Judged::Right));
+        assert_eq!(judge_build(State::VerifiedByOutcome, &b(Failed, NotRun)), Some(Judged::Wrong));
+        assert_eq!(judge_build(State::Verified, &b(Passed, Failed)), Some(Judged::Wrong));
+        assert_eq!(
+            judge_build(State::Verified, &b(Passed, NotRun)),
+            Some(Judged::AcceptedBuildsUntested)
+        );
+        assert_eq!(judge_build(State::NotVerified, &b(Passed, Passed)), Some(Judged::FalseRefusal));
+        assert_eq!(
+            judge_build(State::NotVerified, &b(Passed, NotRun)),
+            Some(Judged::RefusedBuildsUntested)
+        );
+        assert_eq!(judge_build(State::NotVerified, &b(Failed, NotRun)), Some(Judged::Refused));
+        assert_eq!(judge_build(State::NotVerified, &BuildCheck::none(Outcome::NotRun)), None);
+        let failed = BuildCheck::failed("build: make".to_owned());
+        assert_eq!((failed.build, failed.tests), (Failed, NotRun));
+        assert!(accepted_name("verified_by_outcome") && !accepted_name("not_verified"));
+        let check = |name, outcome| Check { name, outcome, wall_ns: 0 };
+        let state_failed = [
+            check("coverage", Outcome::Ok(String::new())),
+            check("state", Outcome::Fail("state not_verified".to_owned())),
+            check("determinism", Outcome::Ok(String::new())),
+        ];
+        assert!(!build_blocked(&state_failed), "a candidate not accepted is built");
+        let coverage_failed = [check("coverage", Outcome::Fail(String::new()))];
+        assert!(build_blocked(&coverage_failed));
+    }
+
+    /// Check 5's tests pass only when the binary exited 0 in time and its
+    /// report lists tests, none failed.
+    #[test]
+    fn a_test_binary_passes_only_with_a_report_and_no_failure() {
+        let report = |o: &[TestOutcome]| -> BTreeMap<String, TestOutcome> {
+            o.iter().enumerate().map(|(i, o)| (format!("S.t{i}"), *o)).collect()
+        };
+        let ok = report(&[TestOutcome::Passed, TestOutcome::Skipped]);
+        assert!(tests_passed(Some(0), false, Some(&ok)));
+        assert!(!tests_passed(Some(1), false, Some(&ok)));
+        assert!(!tests_passed(None, true, Some(&ok)));
+        assert!(!tests_passed(Some(0), false, None), "no report");
+        assert!(!tests_passed(Some(0), false, Some(&report(&[]))), "no test");
+        let failed = report(&[TestOutcome::Passed, TestOutcome::Failed]);
+        assert!(!tests_passed(Some(0), false, Some(&failed)));
+        let args = |a: &[&str]| -> Vec<String> { a.iter().map(|s| (*s).to_owned()).collect() };
+        let (_, o) =
+            parse_args(&args(&["llvm", "--from", "a", "--to", "b", "--build", "--test", "T"]))
+                .unwrap();
+        assert_eq!(o.tests, ["T"]);
+        assert!(parse_args(&args(&["llvm", "--from", "a", "--to", "b", "--test", "T"])).is_err());
     }
 
     #[test]
