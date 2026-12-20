@@ -21,6 +21,8 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod withdraw;
+#[cfg(test)]
+mod zz_review;
 
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
