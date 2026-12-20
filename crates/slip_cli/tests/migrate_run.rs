@@ -2466,6 +2466,8 @@ mod wp438_judge;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
+#[path = "migrate_run/wp477_ownership.rs"]
+mod wp477_ownership;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
