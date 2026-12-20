@@ -100,7 +100,9 @@ fn harness_run(tag: &str, files: &[(&str, &str)], readonly: &[&str], units: &[&s
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
     let overlay = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
     wp343_publish_overlay(&root.join("store"), &verify_store, &overlay);
-    let Some(Value::Array(observers)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let Some(Value::Array(observers)) = get_field(&summary, "units") else {
+        panic!("{tag}: units")
+    };
     let ids: Vec<_> = observers.iter().map(|u| get_str(u, "observer").unwrap()).collect();
     let selection = root.join("verify-observers");
     fs::write(&selection, ids.join("\n")).unwrap();
