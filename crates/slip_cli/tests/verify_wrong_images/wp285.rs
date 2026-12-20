@@ -545,5 +545,5 @@ fn wp285_attempt_beside_a_string_is_discharged_without_a_namespace_rule() {
     let bytes = std::fs::read(r.work.join("report.json")).expect("report.json");
     let report = slip_model::json::parse(&bytes).expect("the report");
     let classes = report.get("classes").and_then(slip_model::json::Value::as_array);
-    assert!(classes.is_none_or(|c| c.is_empty()), "{shown}");
+    assert!(classes.is_none_or(<[_]>::is_empty), "{shown}");
 }
