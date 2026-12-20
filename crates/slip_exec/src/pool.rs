@@ -40,6 +40,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use slip_model::formats::{MESSAGE_MAX, clip_message, content_id};
 use slip_model::{
     Digest, End, Job as JobRecord, Observer, Outcome, Phase, Run, RunRecord, Shard, Status,
+    VerifyWork,
 };
 
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
@@ -372,6 +373,7 @@ enum Finish {
         message: String,
         cpu_ns: u64,
         peak_rss: u64,
+        verify: Option<VerifyWork>,
     },
     /// The worker answered `Failed`.
     Failed(String),
@@ -855,7 +857,7 @@ impl Coordinator<'_> {
                 }
             }
             _ if !ready => self.violation(i, "a message before Ready"),
-            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss } => {
+            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss, verify } => {
                 let Some((key, ending)) = job else {
                     self.violation(i, "Done while it had no job");
                     return Ok(());
@@ -868,10 +870,17 @@ impl Coordinator<'_> {
                     self.violation(i, &format!("Done for observer {observer}, not its job's"));
                     return Ok(());
                 }
+                if verify.is_some() && self.phase != Phase::Verify {
+                    self.violation(i, "verify work for a non-verify job");
+                    return Ok(());
+                }
                 match self.check_shard(key, &shard) {
                     Ok((status, message)) => {
                         let a = self.take_job(i);
-                        self.finish(a, Finish::Done { shard, status, message, cpu_ns, peak_rss })?;
+                        self.finish(
+                            a,
+                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify },
+                        )?;
                     }
                     Err(why) => self.violation(i, &why),
                 }
@@ -1076,12 +1085,14 @@ impl Coordinator<'_> {
             cpu_ns: 0,
             peak_rss: a.peak,
             estimate: a.estimate,
+            verify: None,
         };
         // (requeue for a crash retry, message of a final failed shard)
         let (retry, failure) = match how {
-            Finish::Done { shard, status, message, cpu_ns, peak_rss } => {
+            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
                 record.end = End::Completed;
                 record.shard = Some(shard);
+                record.verify = verify;
                 record.cpu_ns = cpu_ns;
                 record.peak_rss = a.peak.max(peak_rss);
                 self.state[key].status = Some((status, message));
@@ -1300,6 +1311,7 @@ impl Coordinator<'_> {
                 cpu_ns: 0,
                 peak_rss,
                 estimate,
+                verify: None,
             });
         }
         let run = self.run_record();

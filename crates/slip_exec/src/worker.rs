@@ -7,6 +7,7 @@
 //! worker's main loop around a [`Task`]. The worker's rules in detail are
 //! `spec/exec.md` §5.5, the interface §5.7.
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -15,13 +16,23 @@ use slip_model::formats::{
     clip_message, decode_observer, decode_phase, encode_observer, encode_phase,
 };
 use slip_model::wire::{self, Decoder, Encoder, ErrorKind};
-use slip_model::{Digest, Observer, Phase, Shard};
+use slip_model::{Digest, Observer, Phase, Shard, VerifyWork};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 3 since WP-172, which added
-/// [`Job::files`] after [`Job::post`] (§5.2 "Protocol 3").
-pub const PROTOCOL: u64 = 3;
+/// Protocol 4 adds measured verify completions (§5.2).
+pub const PROTOCOL: u64 = 4;
+
+thread_local! {
+    // Each task runs on a fresh thread, even when its worker is reused.
+    static VERIFY_WORK: Cell<Option<VerifyWork>> = const { Cell::new(None) };
+}
+
+/// Report the current job's measured work from its task thread. Only a
+/// completed verify job can return it, independently of the shard bytes.
+pub fn set_verify_work(work: VerifyWork) {
+    VERIFY_WORK.set(Some(work));
+}
 
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
@@ -96,8 +107,8 @@ pub enum ToWorker {
 pub enum ToCoordinator {
     /// Tag 1: sent once, first.
     Ready { protocol: u64, tool: String },
-    /// Tag 2: the shard, by content id, is in the store.
-    Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64 },
+    /// Tag 2 or 4 (with verify work): the shard is in the store.
+    Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64, verify: Option<VerifyWork> },
     /// Tag 3.
     Failed { observer: Digest, message: String },
 }
@@ -251,8 +262,15 @@ impl ToCoordinator {
             ToCoordinator::Ready { protocol, tool } => {
                 e.uv(1).uv(*protocol).str(tool);
             }
-            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss } => {
-                e.uv(2).digest(observer).digest(shard).uv(*cpu_ns).uv(*peak_rss);
+            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss, verify } => {
+                e.uv(if verify.is_some() { 4 } else { 2 })
+                    .digest(observer)
+                    .digest(shard)
+                    .uv(*cpu_ns)
+                    .uv(*peak_rss);
+                if let Some(work) = verify {
+                    e.uv(work.frontend_runs).bool(work.pre_cached);
+                }
             }
             ToCoordinator::Failed { observer, message } => {
                 e.uv(3).digest(observer).str(message);
@@ -267,11 +285,16 @@ impl ToCoordinator {
         let at = d.offset();
         let msg = match d.uv()? {
             1 => ToCoordinator::Ready { protocol: d.uv()?, tool: d.str()?.to_owned() },
-            2 => ToCoordinator::Done {
+            tag @ (2 | 4) => ToCoordinator::Done {
                 observer: d.digest()?,
                 shard: d.digest()?,
                 cpu_ns: d.uv()?,
                 peak_rss: d.uv()?,
+                verify: if tag == 4 {
+                    Some(VerifyWork { frontend_runs: d.uv()?, pre_cached: d.bool()? })
+                } else {
+                    None
+                },
             },
             3 => ToCoordinator::Failed { observer: d.digest()?, message: d.str()?.to_owned() },
             _ => return Err(unknown_tag(at)),
@@ -371,7 +394,7 @@ pub fn serve(
         let peak_known = done == 0 || reset_peak();
         let (answer, panicked) = run_one(&mut task, &job, options.stack_bytes);
         let answer = match answer {
-            Ok(shard) => {
+            Ok(Completed { shard, verify }) => {
                 let cpu_now = proc_cpu_ns();
                 let cpu_ns = match (cpu_before, cpu_now) {
                     (Some(b), Some(n)) => n.saturating_sub(b),
@@ -379,7 +402,7 @@ pub fn serve(
                 };
                 cpu_before = cpu_now;
                 let peak_rss = if peak_known { proc_peak_rss() } else { 0 };
-                ToCoordinator::Done { observer: job.observer.id, shard, cpu_ns, peak_rss }
+                ToCoordinator::Done { observer: job.observer.id, shard, cpu_ns, peak_rss, verify }
             }
             Err(message) => {
                 cpu_before = proc_cpu_ns();
@@ -400,29 +423,38 @@ pub fn serve(
     Ok(())
 }
 
-/// Runs one job on its own thread and publishes its shard. `Ok` is the
-/// shard's content id; the flag says the task panicked.
+struct Completed {
+    shard: Digest,
+    verify: Option<VerifyWork>,
+}
+
+/// Runs one job on its own thread and publishes its shard.
+/// The flag says the task panicked.
 fn run_one(
     task: &mut (impl Task + Send),
     job: &Job,
     stack: usize,
-) -> (Result<Digest, String>, bool) {
+) -> (Result<Completed, String>, bool) {
     let joined = std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .name("slip-job".into())
             .stack_size(stack)
-            .spawn_scoped(s, || task.run(job));
+            .spawn_scoped(s, || {
+                let shard = task.run(job)?;
+                let verify = if job.phase == Phase::Verify { VERIFY_WORK.take() } else { None };
+                Ok((shard, verify))
+            });
         match spawned {
             Ok(handle) => Ok(handle.join()),
             Err(e) => Err(format!("cannot start the job thread ({stack} bytes of stack): {e}")),
         }
     });
-    let shard = match joined {
+    let (shard, verify) = match joined {
         Ok(Err(payload)) => return (Err(format!("panicked: {}", panic_message(&*payload))), true),
         Err(message) | Ok(Ok(Err(message))) => return (Err(message), false),
         Ok(Ok(Ok(shard))) => shard,
     };
-    (publish(job, &shard), false)
+    (publish(job, &shard).map(|shard| Completed { shard, verify }), false)
 }
 
 /// Checks the task's shard against the job and publishes it.

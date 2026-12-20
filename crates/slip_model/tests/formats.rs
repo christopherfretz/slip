@@ -235,6 +235,7 @@ fn sample_run() -> RunRecord {
                 cpu_ns: 900_000,
                 peak_rss: 1 << 30,
                 estimate: 1 << 29,
+                verify: None,
             },
             Job {
                 observer: d(0x66),
@@ -246,6 +247,7 @@ fn sample_run() -> RunRecord {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: u64::MAX,
+                verify: None,
             },
         ],
     }
@@ -577,6 +579,7 @@ fn small_run() -> RunRecord {
                 cpu_ns: 4,
                 peak_rss: 0,
                 estimate: 6,
+                verify: None,
             },
             Job {
                 observer: d(0x66),
@@ -588,6 +591,7 @@ fn small_run() -> RunRecord {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             },
         ],
     }
