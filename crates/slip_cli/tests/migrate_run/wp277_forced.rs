@@ -846,10 +846,13 @@ fn harness_run_refuting(
         let flag = if readonly.contains(name) { "--readonly" } else { "--owned" };
         scope.extend([OsString::from(flag), root.join(name).into()]);
     }
-    let rows: String = refuted
-        .iter()
-        .map(|(name, lo, hi)| format!("{}\t{lo}\t{hi}\n", root.join(name).display()))
-        .collect();
+    let mut rows = String::new();
+    for (name, lo, hi) in refuted {
+        rows.push_str(
+            &[root.join(name).display().to_string(), lo.to_string(), hi.to_string()].join("\t"),
+        );
+        rows.push('\n');
+    }
     let tsv = root.join("refuted.tsv");
     fs::write(&tsv, rows).unwrap();
     let tsv = tsv.to_string_lossy().into_owned();
@@ -1170,7 +1173,10 @@ fn wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes() {
     assert_eq!(stepped_back_by_class(&run.summary), Some(1), "{:?}", forced(&run.summary));
     // Stepped back, the site is no longer forced in any later round.
     let forced_list = |r: &Value, key: &str| {
-        get_field(r, "forced").and_then(|f| get_field(f, key)).and_then(Value::as_array).cloned()
+        get_field(r, "forced")
+            .and_then(|f| get_field(f, key))
+            .and_then(Value::as_array)
+            .map(<[Value]>::to_vec)
     };
     let after = run
         .rounds()
