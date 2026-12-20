@@ -185,6 +185,9 @@ fn wp478_duplicate_and_absent_inner_declarations() {
     copy.extend([Piece::Literal(b" + ".to_vec()), inner]);
     accepted(&t, &set, 1);
     overload_twin(&t, &set, &pre);
+    let mut inner_only = set.clone();
+    inner_only.changed.remove(0);
+    refused(&t, &inner_only, "carried_place");
     let mut inactive = set.clone();
     let mut extra = set.changed[1].clone();
     extra.place = at(&pre, "h(1)");
@@ -556,6 +559,8 @@ fn wp478_nested_error_calls_and_an_independent_header_site() {
     );
     t.db(&[("src/ErrorTest.cpp", "")]);
     let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_eq!(s.set.changed.len(), 6);
+    assert_eq!(s.check.stdout.lines().filter(|l| l.starts_with("exempt ")).count(), 6);
     assert_site_accepted(
         &t,
         &s,
