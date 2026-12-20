@@ -61,6 +61,25 @@ impl Withdrawal {
     }
 }
 
+/// A reader of base bytes in the post-image must also be at base for
+/// every original input, including one it no longer reads.
+pub(super) fn retain_original_base_readers(
+    base_readers: &mut BTreeSet<Digest>,
+    tracks: &[UnitTrack],
+    overlay: &Overlay,
+) {
+    for track in tracks {
+        if track.inputs.iter().any(|path| {
+            overlay.find(path).is_some_and(|i| {
+                let file = &overlay.files[i];
+                file.pre != file.post
+            })
+        }) {
+            base_readers.remove(&track.observer);
+        }
+    }
+}
+
 /// Refuted slots are attributed even when their candidate-only obligation
 /// does not make any one observer a publication rejection.
 #[derive(Default)]
@@ -79,9 +98,10 @@ impl Refuted {
         candidate: &slip_verify::run::migration::CandidateSite,
         bindings: &BTreeMap<u64, BTreeMap<Digest, Digest>>,
         base_readers: &BTreeSet<Digest>,
-        at_zero: bool,
+        ladders: &Ladders,
     ) {
         use slip_verify::run::migration::{CandidateReading, SlotUse};
+        let at_zero = ladders.sites[at].number() == 0;
         let (Some(slots), Some(readings)) = (&candidate.ordinary, &candidate.readers) else {
             return;
         };
@@ -320,6 +340,54 @@ mod tests {
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 
+    fn track(reader: Digest, file: Vec<u8>) -> UnitTrack {
+        UnitTrack {
+            observer: reader,
+            main_path: file.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([file]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }
+    }
+
+    // The post-image may have stopped including an original input. In a
+    // normal run withdrawal undoes all writes to the reader's files before
+    // retirement, so test the inconsistent evidence at the filter itself.
+    #[test]
+    fn wp463_original_input_missing_from_post_still_counts() {
+        let [reader, other, absent] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let mut original = track(reader, b"/m.cpp".to_vec());
+        original.inputs.insert(b"/a.h".to_vec());
+        let tracks =
+            [original, track(other, b"/b.cpp".to_vec()), track(absent, b"/c.cpp".to_vec())];
+        let mut overlay = Overlay {
+            edits: reader,
+            files: vec![OverlayFile {
+                path: b"/a.h".to_vec(),
+                pre: Content { size: 4, content: reader },
+                post: Content { size: 4, content: other },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let post = BTreeSet::from([reader, other]);
+        let mut eligible = post.clone();
+        retain_original_base_readers(&mut eligible, &tracks, &overlay);
+        assert_eq!(eligible, BTreeSet::from([other]));
+        overlay.files[0].post = overlay.files[0].pre;
+        let mut eligible = post.clone();
+        retain_original_base_readers(&mut eligible, &tracks, &overlay);
+        assert_eq!(eligible, post);
+    }
+
     #[test]
     fn wp463_retirement_requires_the_exact_failed_candidate_only_reading_at_base() {
         use slip_verify::run::migration::{
@@ -348,7 +416,22 @@ mod tests {
                 ])),
             };
             let unchanged = if base { BTreeSet::from([reader, other]) } else { BTreeSet::new() };
-            refuted.observe(&at, &trial, &bindings, &unchanged, zero);
+            // A nonzero write on an original input normally disqualifies
+            // the reader and is withdrawn before retirement. Supply the
+            // contradictory base answer here to isolate the cursor guard.
+            let mut sweep = Sweep::default();
+            sweep.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![target],
+                unit: vec![],
+            });
+            let mut ladders = sweep.finish(&Offers::default(), &ContestTally::default()).ladders;
+            if zero {
+                ladders.undo(&at);
+            }
+            assert_eq!(ladders.sites[&at].number(), usize::from(!zero));
+            refuted.observe(&at, &trial, &bindings, &unchanged, &ladders);
             assert_eq!(refuted.keys, BTreeSet::from([target]));
             assert_eq!(refuted.readers, BTreeSet::from([reader]));
             assert_eq!(refuted.base.contains_key(&at), retired);
@@ -356,6 +439,65 @@ mod tests {
                 assert_eq!(refuted.base[&at], BTreeSet::from([reader]));
             }
         }
+    }
+
+    #[test]
+    fn wp463_reader_rejection_precedes_live_slot_target() {
+        let [reader, rejected_key, slot_key] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let file = b"/rejected.cpp".to_vec();
+        let private = site(&file, 1, 2);
+        let independent = site(b"/other.cpp", 3, 4);
+        let mut pass = Sweep::default();
+        for (site, key) in [(&private, rejected_key), (&independent, slot_key)] {
+            pass.proposals.add(Proposal {
+                site: site.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut table = Physical::default();
+        table.declarations.insert(file.clone(), BTreeSet::from([rejected_key]));
+        let tracks = [track(reader, file)];
+        let verdict = publication::Verdict {
+            rejected: BTreeMap::from([(reader, publication::Rejection::default())]),
+            ..Default::default()
+        };
+        let slots = Refuted {
+            keys: BTreeSet::from([slot_key]),
+            readers: BTreeSet::from([reader]),
+            ..Default::default()
+        };
+        let movers = BTreeSet::from([slot_key, rejected_key]);
+        assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, slots));
+        assert!(p.withdrawal.readers.contains_key(&reader));
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([rejected_key]));
+        assert_eq!(p.ladders.sites[&private].number(), 0);
+        assert_eq!(p.ladders.sites[&independent].number(), 1);
+    }
+
+    // A well-formed run has a track for every reader. Drop the track at
+    // this boundary, leaving a real refutation but no possible freeze.
+    #[test]
+    fn wp463_untracked_reader_cannot_retire_even_with_base_evidence() {
+        let reader = Digest([7; 32]);
+        let slots = Refuted {
+            readers: BTreeSet::from([reader]),
+            base: BTreeMap::from([(site(b"/x", 1, 2), BTreeSet::from([reader]))]),
+            ..Default::default()
+        };
+        let mut p = Projection::default();
+        assert!(!p.withdraw(
+            &[],
+            &publication::Verdict::default(),
+            &Physical::default(),
+            &BTreeSet::new(),
+            1,
+            slots
+        ));
+        assert!(p.withdrawal.retired.is_empty());
+        assert!(!p.withdrawal.active());
     }
 
     #[test]
@@ -380,18 +522,7 @@ mod tests {
         let mut table = Physical::default();
         let path = b"/a".to_vec();
         table.declarations.insert(path.clone(), BTreeSet::from([target, other]));
-        let tracks = [UnitTrack {
-            observer: reader,
-            main_path: path.clone(),
-            round0_status: Status::Ok,
-            inputs: BTreeSet::from([path]),
-            refusal_reasons: BTreeSet::new(),
-            proposed_edits_last_round: false,
-            survey_indeterminate: BTreeMap::new(),
-            paired_routes: 0,
-            udir_witness: BTreeMap::new(),
-            rounds: vec![],
-        }];
+        let tracks = [track(reader, path)];
         let movers = BTreeSet::from([target, other, survivor]);
         let verdict = publication::Verdict::default();
         let refuted = || Refuted {

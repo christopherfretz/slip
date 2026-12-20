@@ -700,16 +700,7 @@ impl Projection {
             )?;
             let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
             let mut base_readers = report.migration_base_readers();
-            for track in basis.tracks {
-                if track.inputs.iter().any(|path| {
-                    overlay.find(path).is_some_and(|i| {
-                        let file = &overlay.files[i];
-                        file.pre != file.post
-                    })
-                }) {
-                    base_readers.remove(&track.observer);
-                }
-            }
+            withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
                 stop = "pass_abandoned";
                 break;
@@ -727,7 +718,7 @@ impl Projection {
                         candidate,
                         &bindings,
                         &base_readers,
-                        self.ladders.sites[&at.physical()].number() == 0,
+                        &self.ladders,
                     );
                 }
             }
