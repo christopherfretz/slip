@@ -121,38 +121,34 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
 fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     let result = report(summary);
     let pins = rows(result, "pins");
-    // Only these two openings have a held member and other movers
-    // sharing its namespace-name write. The consequences are stayers,
-    // while blame still counts just the direct site or unit.
-    let tied = match class {
-        "pasted" => 1,      // k holds kv
-        "found_split" => 2, // k holds the moving overload and unrelated
-        _ => 0,
-    };
-    let same_side = |pin: &Value| get_str(pin, "reason") == Some("same_side");
-    let reset = rows(result, "shared_writes");
-    assert_eq!(reset.len(), tied, "{class} {pins:?}");
-    assert!(!pins.iter().any(same_side));
-    if tied > 0 {
-        assert_eq!(pins.len(), 1);
-        assert!(reset.iter().all(|k| rows(summary.get("sides").unwrap(), "stayers").contains(k)));
-        let sides = summary.get("sides").unwrap();
-        assert!(rows(sides, "movers").is_empty());
-        assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
-        let first = &rows(result, "blame")[0];
-        for pin in pins {
-            assert_eq!(pin.get("verify_round"), first.get("verify_round"));
-            if class == "found_split" {
-                assert_eq!(pin.get("unit"), Some(&Value::Bool(true)));
-            } else {
-                assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
-                assert_eq!(get_u64(pin, "rung"), Some(0));
-                assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
-                assert_eq!(get_u64(first, "sites_refuted"), Some(1));
-                assert_eq!(get_u64(first, "units_refuted"), Some(0));
-            }
-        }
+    assert!(rows(result, "shared_writes").is_empty(), "{class} {pins:?}");
+    assert!(!pins.iter().any(|p| get_str(p, "reason") == Some("same_side")));
+    if !matches!(class, "found_split" | "pasted") {
+        return;
     }
+    let sides = summary.get("sides").unwrap();
+    assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
+    let blame = rows(result, "blame");
+    assert_eq!(rows(result, "replans").len(), pins.len());
+    // The new plan can wrap the neighbours of k independently. Only
+    // the fresh judgment can pin a second target in that opening.
+    if class == "found_split" {
+        let [first, second] = pins else { panic!("{pins:?}") };
+        assert_eq!(first.get("unit"), Some(&Value::Bool(true)));
+        assert_eq!(get_str(second, "reason"), Some("finding"));
+        assert_eq!(get_u64(second, "lo"), Some(source.find("legacy::f(t)").unwrap() as u64));
+        assert_eq!(second.get("verify_round"), blame[1].get("verify_round"));
+        assert_eq!(rows(sides, "movers").len(), 1);
+    } else {
+        let [pin] = pins else { panic!("{pins:?}") };
+        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+        assert_eq!(get_u64(pin, "rung"), Some(0));
+        assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
+        assert_eq!(get_u64(&blame[0], "sites_refuted"), Some(1));
+        assert_eq!(get_u64(&blame[0], "units_refuted"), Some(0));
+        assert!(rows(sides, "movers").is_empty());
+    }
+    assert_eq!(pins[0].get("verify_round"), blame[0].get("verify_round"));
 }
 
 #[test]
@@ -215,8 +211,8 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         check_opening_pins(class, source, &summary);
         for pin in pins.iter().filter(|pin| get_str(pin, "reason") != Some("same_side")) {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
-                // WP-465: the finding names the declaration of k. Its
-                // unedited split overload use must not cause a second pin.
+                // WP-465: the finding names the declaration of k. The
+                // split overload is considered only on the fresh image.
                 assert_eq!(class, "found_split");
                 let first = &rows(result, "blame")[0];
                 assert_eq!(get_u64(first, "sites_refuted"), Some(0));
@@ -810,7 +806,7 @@ fn wp465_primary_pin_holds_specializations_before_definition_recheck() {
 }
 
 #[test]
-fn wp465_opening_write_holds_its_neighbour_and_its_neighbours_template() {
+fn wp489_replanning_releases_the_neighbour_and_its_template() {
     // The first pin may reach the shared opening either directly, or
     // through A's specializations. Its neighbour can itself own an S7
     // edge in either direction. A use of spare in this file is independent.
@@ -848,14 +844,11 @@ fn wp465_opening_write_holds_its_neighbour_and_its_neighbours_template() {
         let identities = if primary_only { 1 } else { 3 };
         let reset = rows(ladder, "shared_writes");
         assert_eq!(get_u64(&summary, "pins_added"), Some(identities), "{name} {pins:?}");
-        assert_eq!(reset.len() as u64, count - identities, "{name}");
-        assert!(
-            reset.iter().all(|key| rows(summary.get("sides").unwrap(), "stayers").contains(key)
-                && !pins.iter().any(|p| p.get("key") == Some(key)))
-        );
+        assert!(reset.is_empty(), "{name}");
+        assert_eq!(rows(ladder, "replans").len(), 1);
         assert_eq!(get_u64(&summary, "judge_rounds"), Some(2), "{name} {pins:?}");
         let sides = summary.get("sides").unwrap();
-        assert_eq!(rows(sides, "movers").len(), 1, "{name} {sides:?}");
+        assert_eq!(rows(sides, "movers").len() as u64, count - identities + 1, "{name} {sides:?}");
         assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
         let [before, after] = rows(ladder, "blame") else { panic!("{name} {ladder:?}") };
         let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
@@ -866,8 +859,8 @@ fn wp465_opening_write_holds_its_neighbour_and_its_neighbours_template() {
         assert!(patch.contains("+namespace acme { int spare()"), "{name} {patch}");
         assert!(patch.contains("+int read_spare() { return acme::spare(); }"), "{name} {patch}");
         assert_eq!(
-            patch.lines().filter(|s| s.starts_with("+namespace")).count(),
-            1,
+            patch.lines().filter(|s| s.starts_with("+namespace")).count() as u64,
+            count - identities + 1,
             "{name} {patch}"
         );
     }
@@ -915,9 +908,8 @@ int use() { return legacy::next(); }
     assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
     assert_eq!(pins.len(), 3);
     assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 2);
-    let [reset] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
-    assert!(rows(summary.get("sides").unwrap(), "stayers").contains(reset));
-    assert!(pins.iter().all(|p| p.get("key") != Some(reset)));
+    assert!(rows(ladder, "shared_writes").is_empty());
+    assert_eq!(rows(ladder, "replans").len(), 1);
     assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1);
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(get_u64(gate, "unverified"), Some(0));

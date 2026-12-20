@@ -232,6 +232,21 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 }
 
 #[test]
+fn wp489_template_pin_does_not_keep_an_independent_neighbour() {
+    let root = test_root("wp489-neighbour");
+    let source = PRIMARY
+        .replace("struct A<int*> {}; }", "struct A<int*> {}; int next() { return 3; } }")
+        + "int use() { return legacy::next(); }\n";
+    let after = pair(&root, "10", &source, &[], PICK, "stay legacy::A\n");
+    let ladder = report(&after.summary);
+    assert_eq!(rows(ladder, "pins").len(), 3);
+    assert!(rows(ladder, "shared_writes").is_empty());
+    assert_eq!(rows(after.summary.get("sides").unwrap(), "movers").len(), 2);
+    assert!(after.patch.contains("namespace acme { int next()"));
+    assert!(after.patch.contains("+int use() { return acme::next(); }"));
+}
+
+#[test]
 fn wp489_second_step_back_replans_at_the_judge_ceiling() {
     let root = test_root("wp489-second");
     let source = r"#define XX(x) (#x, x)
