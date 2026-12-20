@@ -90,6 +90,9 @@ struct Case {
     post_counters: Vec<Counter>,
     /// Pairs step 2r accepted.
     relaxed: usize,
+    /// Step 3's one-sided indeterminate failed attempts whose decision
+    /// holds (WP-299), ascending.
+    attempts: Vec<Digest>,
 }
 
 impl Case {
@@ -107,6 +110,7 @@ impl Case {
             pre_counters: counters(0),
             post_counters: counters(0),
             relaxed: 0,
+            attempts: Vec::new(),
         }
     }
 
@@ -125,7 +129,7 @@ impl Case {
         let post_groups = [&self.post_group];
         let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
-        by_outcome(&self.findings, &pre, &post, self.relaxed)
+        by_outcome(&self.findings, &pre, &post, self.relaxed, &self.attempts)
     }
 
     /// What each rule did not waive (§4 step 5 "What was not waived").
@@ -134,7 +138,7 @@ impl Case {
         let post_groups = [&self.post_group];
         let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
-        not_waived(&self.findings, &pre, &post, self.relaxed)
+        not_waived(&self.findings, &pre, &post, self.relaxed, &self.attempts)
     }
 }
 
@@ -769,4 +773,78 @@ fn wp279_r2_names_the_refused_images_first_cause() {
     c.post[0].causes = vec![UNACC.to_owned()];
     assert_eq!(c.run().unwrap_err().rule(), "r2");
     assert_eq!(c.not_waived(), vec![nw("r2", DIVERGED, KeyKind::Class.name(), 1)]);
+}
+
+/// WP-299: key 1 is a failed deduction attempt that Kiln's account
+/// leaves indeterminate, in the pre-image only (flag bits 0 and 3); key 2
+/// is as in [`Case::good`]. The comparison's attempt decision holds of
+/// key 1 (`attempts`).
+fn lost_attempt_case() -> Case {
+    let mut c = Case::good();
+    c.pre[0] = KeyFacts { subst_kind: "deduction".to_owned(), ..facts(1, &[UNACC], "operator<<") };
+    c.post.remove(0);
+    c.pre_group.units.as_mut().unwrap()[0].flags |= Unit::SUBSTITUTION_ATTEMPT;
+    c.post_group = group(&[(2, 20), (3, 30)]);
+    c.attempts = vec![d(1)];
+    c
+}
+
+/// WP-299: R4 waives a key whose units are in one image only, each a
+/// failed attempt, when the comparison's attempt decision holds of it.
+#[test]
+fn wp299_r4_waives_a_one_sided_attempt_the_decision_holds_of() {
+    let b = lost_attempt_case().run().unwrap();
+    assert_eq!(b.keys, 2);
+    assert!(
+        b.waived.contains(&Waived {
+            cause: "substitution/unaccounted".into(),
+            kind: "deduction".into(),
+            keys: 1
+        }),
+        "{:?}",
+        b.waived
+    );
+    assert_eq!(lost_attempt_case().not_waived(), Vec::new());
+    // The mirror: in the post-image only.
+    let mut c = lost_attempt_case();
+    std::mem::swap(&mut c.pre_group, &mut c.post_group);
+    std::mem::swap(&mut c.pre, &mut c.post);
+    assert_eq!(c.run().map(|b| b.keys), Ok(2));
+}
+
+/// WP-299: without the decision (an empty list, or one without the key)
+/// the one-sided attempt is refused at R4 as before.
+#[test]
+fn wp299_r4_refuses_a_one_sided_attempt_without_the_decision() {
+    for attempts in [vec![], vec![d(2)]] {
+        let mut c = lost_attempt_case();
+        c.attempts = attempts;
+        assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+        assert_eq!(c.not_waived(), vec![nw("r4", UNACC, "deduction", 1)]);
+    }
+}
+
+/// WP-299: a listed key is still refused at R4 when one of its units is
+/// no failed attempt, or when it has units in both images.
+#[test]
+fn wp299_r4_refuses_a_listed_key_that_is_no_one_sided_attempt() {
+    // A unit without flag bit 3.
+    let mut c = lost_attempt_case();
+    c.pre_group.units.as_mut().unwrap()[0].flags = Unit::INDETERMINATE;
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+    // A second unit of the key, no attempt, beside the attempt.
+    let mut c = lost_attempt_case();
+    c.pre_group = group(&[(1, 10), (1, 11), (2, 20), (3, 30)]);
+    c.pre_group.units.as_mut().unwrap()[0].flags |= Unit::SUBSTITUTION_ATTEMPT;
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+    // In both images, with differing digests.
+    let mut c = lost_attempt_case();
+    c.post_group = group(&[(1, 11), (2, 20), (3, 30)]);
+    c.post_group.units.as_mut().unwrap()[0].flags |= Unit::SUBSTITUTION_ATTEMPT;
+    c.post.insert(0, c.pre[0].clone());
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+    // A group without its unit list cannot be read.
+    let mut c = lost_attempt_case();
+    c.post_group.units = None;
+    assert_eq!(c.run().map_err(|r| r.rule()), Err("r4"));
 }
