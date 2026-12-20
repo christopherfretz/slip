@@ -82,6 +82,7 @@ pub(crate) fn reduce_round_with_residue(
 pub(crate) struct JudgeClaims<'a> {
     pub alternatives: &'a BTreeMap<Digest, Vec<ClaimAlternative>>,
     pub preview: bool,
+    pub ladders: Option<&'a slip_reduce::ladder::Ladders>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,6 +102,7 @@ pub(crate) fn reduce_round_with_claims(
         .with_alternatives(
             claims.map(|claims| claims.alternatives),
             claims.is_some_and(|claims| claims.preview),
+            claims.and_then(|claims| claims.ladders),
         )
         .withholding(withheld);
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;

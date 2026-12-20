@@ -13,6 +13,14 @@ and a repair can each be wrong, and verification is what catches the
 result. So verification takes nothing from them except the **declared
 changes** of §2, which are small, are data, and are printed in the report.
 
+The digest reads local ownership, deferred exception specifications and
+constructor initializer records under [digest.md §4.3](digest.md) and
+[digest-kinds.md §§9.5 and 11.2](digest-kinds.md). A previously
+indeterminate unit for which those records now suffice is compared as
+an ordinary determinate unit. The same comparison applies to each
+content-keyed declaration and its operand unit (§2.4 of `digest.md`).
+No agreement of indeterminacy causes is evidence of equality (WP-475).
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image
