@@ -2,4 +2,8 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FP::<friend void (int (*)[4], type-parameter-0-0...)>::<operands>
+changed n::FP
+added n::FP::<friend void (int (*)[4], type-parameter-0-0...)>
+removed n::FP::<friend void (int (*)[4], type-parameter-0-0...)>
+derived-added n::FP::<friend void (int (*)[4], type-parameter-0-0...)>::<operands>
+derived-removed n::FP::<friend void (int (*)[4], type-parameter-0-0...)>::<operands>

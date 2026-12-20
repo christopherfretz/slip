@@ -21,6 +21,14 @@ const MISC_FRIEND_SHIFT: u32 = 2;
 /// WP-4738) holding 3, which Kiln does not define.
 const MISC_EXPL_INST_DUMP_KIND_SHIFT: u32 = 6;
 
+/// The two streams of a content-keyed declaration, from the same
+/// computation, including when that computation stopped at the depth limit.
+#[derive(Clone, Copy)]
+pub(crate) struct Content {
+    pub unit: Hashed,
+    pub operands: Option<Hashed>,
+}
+
 impl Walk<'_> {
     /// A declaration's stream (§5.1): read from `d`, for the entity `e`
     /// (§2.3).
@@ -42,9 +50,13 @@ impl Walk<'_> {
     }
 
     /// The unit digest of a content-keyed entity (`spec/digest.md` §3.3),
-    /// which is also its discriminator: written once, with the state of
-    /// the unit being written put aside.
+    /// before incorporating any operand unit into its key.
     pub(crate) fn content_hash(&mut self, e: DeclId) -> Hashed {
+        self.content_parts(e).unit
+    }
+
+    /// Write both streams once with the enclosing unit's state put aside.
+    pub(crate) fn content_parts(&mut self, e: DeclId) -> Content {
         if let Some(&(h, height)) = self.content.get(&e)
             && self.fits_depth(height)
         {
@@ -55,10 +67,13 @@ impl Walk<'_> {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
             self.cycle_aborts += 1;
-            return Hashed {
-                digest: slip_model::Digest([0; 32]),
-                cause: Some(CONTENT_CYCLE),
-                bytes: 0,
+            return Content {
+                unit: Hashed {
+                    digest: slip_model::Digest([0; 32]),
+                    cause: Some(CONTENT_CYCLE),
+                    bytes: 0,
+                },
+                operands: None,
             };
         }
         if let Some((h, f)) = self.content_abort_memo.get(&(e, self.depth))
@@ -114,6 +129,7 @@ impl Walk<'_> {
         self.respell_unit(h.digest);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
+        let operand_hash = operands.as_ref().map(|(op, _)| *op);
         // The operand unit, the emits and the templated mark are kept only
         // from a computation that does not depend on its depth: one that met
         // no abort (every such computation writes the same), or one entered
@@ -130,11 +146,12 @@ impl Walk<'_> {
         self.restore_types(types);
         self.restore_unit(saved);
         let h = self.hashed(h);
+        let content = Content { unit: h, operands: operand_hash };
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
         self.content_in_progress.remove(e);
         if !already_memoised && self.aborts == aborts {
-            self.content.insert(e, (h, height));
+            self.content.insert(e, (content, height));
             if let Some(r) = relaxed {
                 self.content_relaxed.insert(e, r);
             }
@@ -143,7 +160,7 @@ impl Walk<'_> {
             && self.node_aborts == node_aborts
             && self.local.self_rooted == rooted
         {
-            self.content_abort_memo.insert((e, h_mark.1), (h, filter));
+            self.content_abort_memo.insert((e, h_mark.1), (content, filter));
         }
         if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);
@@ -154,7 +171,7 @@ impl Walk<'_> {
         if kept && stream_templated {
             self.content_templated.insert(e);
         }
-        h
+        content
     }
 
     /// The rows of `DeclNode` (§5.3) of `d`, a declaration of entity `e`.
@@ -281,10 +298,10 @@ impl Walk<'_> {
     /// absent for a function of the deferrable class, whose specification
     /// is the resolved unit `exception_spec` (`demand.rs`). A member of a
     /// local class has no key, so no resolved unit can hold it: its stream
-    /// holds the specification as Kiln holds it, indeterminate
-    /// (`local::DEFERRED_EXCEPTION_SPEC`) only while that is still
-    /// `Deferred`.
-    fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
+    /// holds the specification as Kiln holds it. Only a valid,
+    /// non-dependent local class's non-destructor members can rely on
+    /// Deferred meaning that no use needed the specification (§11.2).
+    pub(crate) fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
         let ast = self.ast;
         let local = self.is_local(d);
         if !local && crate::demand::deferrable(self, d) {
@@ -297,7 +314,7 @@ impl Walk<'_> {
                 let e = ast.types.exc_spec(&p);
                 let deferred = matches!(e, ExcSpec::Deferred(_));
                 self.write_exc_spec(s, e, !local);
-                if local && deferred {
+                if local && deferred && !self.deferred_local_complete(d) {
                     s.indeterminate(crate::local::DEFERRED_EXCEPTION_SPEC);
                 }
             }
@@ -305,6 +322,19 @@ impl Walk<'_> {
                 s.opt(false);
             }
         }
+    }
+
+    fn deferred_local_complete(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        let member = decls.get(d);
+        member.kind() != DeclKind::CXXDestructor
+            && !member.has(DeclFlags::INVALID)
+            && member.ctx().is_some_and(|class| {
+                decls.record(class).is_some()
+                    && self.is_local(class)
+                    && !decls.get(class).has(DeclFlags::INVALID)
+                    && !decls.get(class).has(DeclFlags::DEPENDENT_CTX)
+            })
     }
 
     /// The prototype of function declaration `d` that holds its own
@@ -437,8 +467,8 @@ impl Walk<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use slip_kiln::kiln::ast::DeclId;
     use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+    use slip_kiln::kiln::ast::{Ast, DeclId};
 
     use crate::Cause;
     use crate::decl_func::tests::{named, of_kind, with_walk};
@@ -460,8 +490,8 @@ mod tests {
 
     // digest-kinds §11.2 (WP-046 review S2): a member of a local class has
     // no resolved unit; its own stream holds the specification Kiln
-    // resolved or was given, and is indeterminate only while Kiln still
-    // holds it deferred.
+    // resolved or was given. An unused constructor of a non-dependent
+    // local class has a distinct determinate deferred state (WP-475).
     #[test]
     fn a_local_class_member_holds_its_specification() {
         let dtor = |spec: &str| {
@@ -488,11 +518,124 @@ mod tests {
         assert_eq!((c1, c2), (None, None));
         assert_ne!(written, computed);
         // Never used: Kiln still holds it deferred.
-        let (_, cause) = local_spec(
+        let (deferred, cause) = local_spec(
             "struct M { M() noexcept(false); };\nvoid k() { struct L { M m; L() = default; }; }\n",
             DeclKind::CXXConstructor,
         );
+        assert_eq!(cause, None);
+        assert_ne!(deferred, computed);
+        let (_, cause) =
+            local_spec("void k() { struct L { ~L() = default; }; }\n", DeclKind::CXXDestructor);
         assert_eq!(cause, Some(crate::local::DEFERRED_EXCEPTION_SPEC));
+    }
+
+    fn local_ctor(w: &Walk<'_>) -> DeclId {
+        let ctors: Vec<_> = of_kind(w, DeclKind::CXXConstructor)
+            .into_iter()
+            .filter(|&d| w.is_local(d) && !w.ast.decls.get(d).has(DeclFlags::IMPLICIT))
+            .collect();
+        let [d] = ctors[..] else { panic!("one local constructor: {ctors:?}") };
+        d
+    }
+
+    fn assert_deferred_unknown(w: &mut Walk<'_>, d: DeclId) {
+        let proto = w.own_proto(d).unwrap();
+        assert!(matches!(w.ast.types.exc_spec(&proto), super::ExcSpec::Deferred(_)));
+        let mut s = Stream::new();
+        w.own_exception_spec(&mut s, d);
+        // A reference to a failed substitution can already have contributed
+        // a cause. Require the local-specification cause independently.
+        let (_, causes) = s.finish_unit(crate::stream::UNIT_TAG);
+        assert!(causes.as_slice().contains(&crate::local::DEFERRED_EXCEPTION_SPEC), "{causes:?}");
+    }
+
+    // Isolate each guard in a snapshot of an error-free program. Read the
+    // field directly, bypassing the enclosing declaration's invalidity check.
+    fn with_local_ctor(
+        src: &str,
+        change: impl FnOnce(&mut Ast, DeclId, DeclId),
+        check: impl FnOnce(&mut Walk<'_>, DeclId),
+    ) {
+        use slip_kiln::kiln::snap;
+
+        with_walk(src, |w| {
+            let d = local_ctor(w);
+            let class = w.ast.decls.get(d).ctx().unwrap();
+            assert!(!w.ast.decls.get(class).has(DeclFlags::INVALID));
+            assert!(!w.ast.decls.get(d).has(DeclFlags::INVALID));
+            let mut ast: Ast = snap::from_bytes(&snap::to_bytes(w.ast)).expect("decode AST");
+            ast.written_refs = w.ast.written_refs.clone();
+            change(&mut ast, d, class);
+            let input = crate::Input {
+                ast: &ast,
+                sm: w.sm,
+                subject_path: w.subject_path,
+                inclusions: w.inclusions,
+            };
+            check(&mut Walk::new(&input, w.rules), d);
+        });
+    }
+
+    #[test]
+    fn wp475_deferred_constructor_of_dependent_local_is_unknown() {
+        with_local_ctor(
+            "template<class T> void f() { struct L { T t; L() = default; }; }",
+            |ast, d, class| {
+                assert!(ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX));
+                // Kiln stores None on the written pattern. Supply the
+                // Deferred specification an implicit member can carry.
+                let p = *ast.types.proto(ast.decls.get(d).ty().unwrap()).unwrap();
+                assert!(ast.types.params(&p).is_empty());
+                let ty = ast.types.function(p.ret(), &[], p.info(), super::ExcSpec::Deferred(d));
+                ast.decls.set_ty(d, ty);
+            },
+            assert_deferred_unknown,
+        );
+    }
+
+    // Kiln can retain an INVALID local in a clean unit following a failed
+    // substitution. Mark only one of the class and its constructor.
+    fn fail_local(ast: &mut Ast, d: DeclId) {
+        use slip_kiln::kiln::ast::decl::SubstFailedKind;
+        ast.decls.set_flags(d, DeclFlags::INVALID);
+        ast.decls.set_subst_failed(d, SubstFailedKind::LocalOfFailedSignature);
+    }
+
+    #[test]
+    fn wp475_deferred_constructor_of_invalid_local_is_unknown() {
+        with_local_ctor(
+            "void f() { struct L { L() = default; }; }",
+            |ast, _, class| fail_local(ast, class),
+            assert_deferred_unknown,
+        );
+    }
+
+    #[test]
+    fn wp475_invalid_deferred_member_of_valid_local_is_unknown() {
+        with_local_ctor(
+            "void f() { struct L { L() = default; }; }",
+            |ast, d, _| fail_local(ast, d),
+            assert_deferred_unknown,
+        );
+    }
+
+    #[test]
+    fn wp475_invalid_constructor_body_cannot_prove_its_list() {
+        use crate::decl_class::{CtorLists, ctor_inits, ctor_lists};
+
+        with_local_ctor(
+            "void f() { struct L { int n; L() : n(1) {} }; }",
+            |ast, d, _| fail_local(ast, d),
+            |w, d| {
+                assert!(w.ast.decls.function(d).unwrap().body.is_some());
+                assert!(w.ast.pattern_mem_inits(d).is_none());
+                assert_eq!(w.ast.ctor_inits(d).count(), 1);
+                let mut s = Stream::new();
+                ctor_inits(w, &mut s, d);
+                assert_eq!(s.cause(), Some(Cause::Unaccounted("ref/failed-substitution")));
+                assert!(matches!(ctor_lists(w, &mut Stream::new(), d), CtorLists::Absent));
+            },
+        );
     }
 
     /// The tag `spec/digest-kinds.md` §5.3 gives a declaration of kind

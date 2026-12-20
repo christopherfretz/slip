@@ -20,7 +20,11 @@ removed lib::make(lib::X)
 removed o_req
 derived-changed D::<operands>
 derived-changed F2::fld::<operands>
-derived-changed Fr::<friend fr_f()>::<operands>
+changed Fr
+added Fr::<friend fr_f()>
+removed Fr::<friend fr_f()>
+derived-added Fr::<friend fr_f()>::<operands>
+derived-removed Fr::<friend fr_f()>::<operands>
 derived-changed arr<int, 4>::<operands>
 derived-changed fr_f()::<operands>
 derived-changed o_alias::<operands>
