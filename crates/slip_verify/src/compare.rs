@@ -386,7 +386,7 @@ pub struct Comparison {
     /// `derived_changed` finding, with why ([`UNPROVEN_REASONS`], §4 step
     /// 3 "Why an attempt is unproven"; WP-287), ascending by key.
     /// Informational: [`verdict`] does not read it.
-    pub unproven: Vec<(Digest, &'static str)>,
+    pub unproven: Vec<(Digest, Unproven)>,
     /// The keys whose units are in one image only, each a failed attempt
     /// and one at least indeterminate, and whose attempt decision holds
     /// (§4 step 3, WP-299), ascending: the places prove, the holders are
@@ -394,6 +394,21 @@ pub struct Comparison {
     /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
     /// [`verdict`] does not read it.
     pub indeterminate_attempts: Vec<Digest>,
+}
+
+/// First failed check of an attempt, read only after the decision.
+/// Place errors and absent feeds do not identify a blocking key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unproven {
+    pub reason: &'static str,
+    pub holder: Option<Digest>,
+    pub outer: Option<Digest>,
+}
+
+impl Unproven {
+    fn new(reason: &'static str) -> Self {
+        Self { reason, holder: None, outer: None }
+    }
 }
 
 /// Why a differing failed attempt is kept as a finding: the comparison has
@@ -1447,11 +1462,21 @@ pub fn compare_groups_full(
                 let (pk, qk) = derived_runs(key);
                 relaxed_stats.attempts_unproven += 1;
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
-                unproven.push((key, unproven_reason(key, pk, qk, cx, &equal, &holder)));
+                let mut why = unproven_reason(key, pk, qk, cx, &equal, &holder);
+                if why.reason == OUTER_UNPROVEN {
+                    // Use exactly the same membership test as outers_proven.
+                    // The proof already sorted and deduplicated these keys.
+                    why.outer = own.get(&key).and_then(Option::as_ref).and_then(|outers| {
+                        outers.iter().copied().find(|o| {
+                            if own.contains_key(o) { !proven.contains(o) } else { !equal(*o) }
+                        })
+                    });
+                }
+                unproven.push((key, why));
             }
         }
     }
-    unproven.sort_unstable();
+    unproven.sort_unstable_by_key(|&(key, _)| key);
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
@@ -1489,18 +1514,18 @@ fn unproven_reason(
     cx: &RelaxedContext<'_>,
     equal: &dyn Fn(Digest) -> bool,
     holder: &dyn Fn(Digest) -> &'static str,
-) -> &'static str {
+) -> Unproven {
     let (r, a) = differences(pk, qk);
     for (occs, unmatched, feeds) in [(pk, &r, cx.pre_attempts), (qk, &a, cx.post_attempts)] {
         for &d in unmatched {
             if !occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt) {
-                return ATTEMPT_NOT_ATTEMPT;
+                return Unproven::new(ATTEMPT_NOT_ATTEMPT);
             }
             let start = feeds.partition_point(|f| (f.key, f.digest) < (key, d));
             let mut mine =
                 feeds[start..].iter().take_while(|f| f.key == key && f.digest == d).peekable();
             if mine.peek().is_none() {
-                return ATTEMPT_NO_FEED;
+                return Unproven::new(ATTEMPT_NO_FEED);
             }
             for f in mine {
                 match &f.holders {
@@ -1509,21 +1534,21 @@ fn unproven_reason(
                             UNPROVEN_REASONS.contains(why),
                             "a walk word not listed: {why}"
                         );
-                        return why;
+                        return Unproven::new(why);
                     }
                     Ok(holders) if holders.is_empty() && f.outers.is_empty() => {
-                        return ATTEMPT_NO_HOLDER;
+                        return Unproven::new(ATTEMPT_NO_HOLDER);
                     }
                     Ok(holders) => {
                         if let Some(&h) = holders.iter().find(|&&h| !equal(h)) {
-                            return holder(h);
+                            return Unproven { holder: Some(h), ..Unproven::new(holder(h)) };
                         }
                     }
                 }
             }
         }
     }
-    OUTER_UNPROVEN
+    Unproven::new(OUTER_UNPROVEN)
 }
 
 /// §4 step 3 and step 2r over the derived multiset `V`.
@@ -1540,7 +1565,7 @@ fn compare_derived(
     parents: &HashMap<Digest, (bool, bool)>,
     attempts: &mut Vec<Digest>,
     one_sided_derived: &mut Vec<OneSidedDerived>,
-    unproven: &mut Vec<(Digest, &'static str)>,
+    unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
@@ -1583,7 +1608,7 @@ fn compare_derived(
                     continue;
                 }
                 if attempt {
-                    unproven.push((key, ATTEMPT_NO_CONTEXT));
+                    unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
                 }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
@@ -1597,7 +1622,7 @@ fn compare_derived(
                 if discharge {
                     attempts.push(key);
                 } else {
-                    unproven.push((key, ATTEMPT_NO_CONTEXT));
+                    unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
                     findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
                 }
             }

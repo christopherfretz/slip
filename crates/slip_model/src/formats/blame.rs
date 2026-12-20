@@ -18,12 +18,15 @@
 //! older reader skips it.
 
 use crate::json::Value;
-use crate::verdict::{Blame, BlameClass, FindingKind, FindingName, Verdict, VerdictKind};
+use crate::verdict::{
+    AttemptBlame, Blame, BlameClass, FindingKind, FindingName, Verdict, VerdictKind,
+};
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Shard, Status};
 
 use super::common::{
-    JResult, Result, dec_list, json_uv, object, read_list, read_record, read_str, read_uv,
+    JResult, Result, dec_list, dec_opt, json_digest, json_opt, json_uv, object, read_digest,
+    read_list, read_opt, read_record, read_str, read_uv,
 };
 use super::{At, MESSAGE_MAX};
 
@@ -38,6 +41,7 @@ pub(super) enum Loc {
     Field(usize),
     Reason(usize),
     Class(usize),
+    Attempt(usize),
 }
 
 impl Loc {
@@ -48,6 +52,7 @@ impl Loc {
             Loc::Name(i) => format!("{S}.names[{i}]"),
             Loc::Field(i) => format!("{S}.fields[{i}]"),
             Loc::Reason(i) => format!("{S}.reasons[{i}]"),
+            Loc::Attempt(i) => format!("sections.attempt_blame[{i}]"),
             Loc::Class(i) => format!("{S}.classes[{i}]"),
         }
     }
@@ -111,6 +116,17 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::Class(i), "classes are not strictly ascending"));
         }
     }
+    for (i, a) in b.attempts.iter().enumerate() {
+        if i > 0 && b.attempts[i - 1].finding >= a.finding {
+            return Some((Loc::Attempt(i), "not strictly ascending by finding"));
+        }
+        if b.reasons.binary_search_by_key(&a.finding, |r| r.finding).is_err() {
+            return Some((Loc::Attempt(i), "no blame reason for this finding"));
+        }
+        if a.holder.is_some() == a.outer.is_some() {
+            return Some((Loc::Attempt(i), "expected exactly one holder or outer key"));
+        }
+    }
     None
 }
 
@@ -168,6 +184,7 @@ pub(super) struct Offsets {
     fields: Vec<usize>,
     reasons: Vec<usize>,
     classes: Vec<usize>,
+    attempts: Vec<usize>,
 }
 
 impl Offsets {
@@ -178,6 +195,7 @@ impl Offsets {
             Loc::Field(i) => self.fields[i],
             Loc::Reason(i) => self.reasons[i],
             Loc::Class(i) => self.classes[i],
+            Loc::Attempt(i) => self.attempts[i],
         }
     }
 }
@@ -191,7 +209,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Blame, Offsets)> {
     let classes = dec_list(d, Some(&mut o.classes), |d| {
         Ok(BlameClass { class: d.str()?.to_owned(), keys: d.uv()? })
     })?;
-    Ok((Blame { names, fields, reasons, classes }, o))
+    Ok((Blame { names, fields, reasons, classes, attempts: Vec::new() }, o))
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +248,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Blame> {
         })
     };
     Ok(Blame {
+        attempts: Vec::new(),
         names: read_list(names, &at.key("names"), |v, at| Ok(read_str(v, at)?.to_owned()))?,
         fields: read_list(fields, &at.key("fields"), entry)?,
         reasons: read_list(reasons, &at.key("reasons"), entry)?,
@@ -240,5 +259,58 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Blame> {
                 keys: read_uv(keys, &at.key("keys"))?,
             })
         })?,
+    })
+}
+
+// Section 69 is the optional key detail of section 67. Keeping it separate
+// preserves the original blame payload for both old shards and old readers.
+pub(super) fn encode_attempts(e: &mut Encoder, b: &Blame) {
+    e.count(b.attempts.len());
+    for a in &b.attempts {
+        e.uv(a.finding);
+        for key in [a.holder, a.outer] {
+            if let Some(k) = key {
+                e.u8(1).digest(&k);
+            } else {
+                e.u8(0);
+            }
+        }
+    }
+}
+
+pub(super) fn decode_attempts(d: &mut Decoder<'_>, b: &mut Blame, o: &mut Offsets) -> Result<()> {
+    b.attempts = dec_list(d, Some(&mut o.attempts), |d| {
+        Ok(AttemptBlame {
+            finding: d.uv()?,
+            holder: dec_opt(d, |d| d.digest())?,
+            outer: dec_opt(d, |d| d.digest())?,
+        })
+    })?;
+    Ok(())
+}
+
+pub(super) fn render_attempts(b: &Blame) -> Value {
+    Value::Array(
+        b.attempts
+            .iter()
+            .map(|a| {
+                object(vec![
+                    ("finding", json_uv(a.finding)),
+                    ("holder", json_opt(a.holder.as_ref(), json_digest)),
+                    ("outer", json_opt(a.outer.as_ref(), json_digest)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn read_attempts(v: &Value, at: &At<'_>) -> JResult<Vec<AttemptBlame>> {
+    read_list(v, at, |v, at| {
+        let [finding, holder, outer] = read_record(v, at, ["finding", "holder", "outer"])?;
+        Ok(AttemptBlame {
+            finding: read_uv(finding, &at.key("finding"))?,
+            holder: read_opt(holder, &at.key("holder"), read_digest)?,
+            outer: read_opt(outer, &at.key("outer"), read_digest)?,
+        })
     })
 }
