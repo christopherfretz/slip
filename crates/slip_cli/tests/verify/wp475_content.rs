@@ -10,11 +10,12 @@ fn wp475_changed_and_added_assertion_operands_are_determinate_findings() {
         struct Kt { using cat = int; };
         template<class A, class B> struct same { static constexpr bool value = true; };
         template<class I> using Same = same<typename I::cat, int>;
+        using q1 = Same<It>; using q2 = Same<Jt>; using q3 = Same<Kt>;
         static_assert(Same<It>::value, "");
         static_assert(Same<Jt>::value, "");
     "#;
     for (name, post, removed) in [
-        ("change", pre.replace("Same<Jt>", "Same<Kt>"), true),
+        ("change", pre.replace("Same<Jt>::value", "Same<Kt>::value"), true),
         ("add", format!("{pre} static_assert(Same<Kt>::value, \"\");"), false),
     ] {
         let f = Fixture::new(&format!("wp475-assert-{name}"));

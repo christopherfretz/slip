@@ -4,8 +4,8 @@
 // (`n::X` on side A, `::X` on side B; clang 19 accepts both). The parameter is
 // linked to no function, so the closure has no stream that numbers it: the
 // friend's operand unit is indeterminate (`Unsupported("local/closure-owner")`)
-// and fails closed, while the befriending class's operand unit reports the
-// change (`derived-changed n::FL::<operands>`, T5).
+// and fails closed. Since WP-475 its cause reaches the friend key and
+// the befriending class, including that class's operand unit (T5).
 struct X { int b; };
 namespace n {
 #ifndef B

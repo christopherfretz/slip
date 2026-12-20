@@ -2062,9 +2062,16 @@ of the owner's units that hold what its own stream leaves out, each
 recording only what was not met before: the resolved unit `definition`
 of an owner of the definition class (`digest-kinds.md` §11.9: the body
 of an instantiated function, the initialiser of an instantiated
-variable), whose parameters the own stream met first; then the
-`default_argument` unit of a field an instantiation made (§11.4). The
-owner of the variable of each expanded expansion statement is numbered
+variable), whose parameters the own stream met first. Finally it walks
+the instantiated `default_argument` units in parameter order, or the
+one unit for an instantiated field (§11.4). Each part has a fresh
+stream, including its operands. Each default starts checking its local
+type numbers at the number of types already recorded for that owner.
+The owner's key and that ordinal together identify the type. Two
+specialisations can each have a first closure `local(0)` without
+sharing a key. An unused default contributes no instantiated expression.
+
+The owner of the variable of each expanded expansion statement is numbered
 too: Kiln keeps the statement's pattern parts in an instantiated body,
 so a specialisation's `definition` names its pattern's variable, by
 `Ref::outer`. So is the owner of the variable a lifetime-extended
@@ -2073,8 +2080,15 @@ of one: Kiln shares a non-dependent temporary of a pattern's body with
 its instantiations (a range-`for` over a prvalue: the temporary's
 `LetData` `extending` is the pattern's `__range` variable), so the
 specialisation's `definition` names that variable by `Ref::outer` too
-(WP-123). So the numbers cannot depend on
-the order units are written in, and each owner is numbered once. A
+(WP-123). A non-dependent operand such as `decltype(V)` can likewise
+keep a reference to the pattern's variable or structured binding. Before
+sealing the numbering table, the walk reads Kiln's unevaluated
+`DeclRefExpr` targets and numbers the template owners of those local
+objects. A parameter of the function's own prototype already has its
+index. A reference in a specialisation keeps the key of the declaration's
+actual owner, including when the specialisation also declares a local
+named `V`. The order units are written in cannot affect the numbers,
+and each owner is numbered once. A
 local type that the numbering of its owner does not find (a
 lambda-expression that only a type holds, an owner that is a namespace
 or a class) has no key: whatever needs it is indeterminate (§10).
@@ -2151,7 +2165,9 @@ another unit.
   initialiser, a lambda returned from a generic lambda's body:
   `tests/differ/_/inst-*`). A lambda in the default argument of an
   instantiated function is in that function's `default_argument` unit,
-  which numbering does not walk: such a closure has no number.
+  which the numbering of that specialisation now walks (WP-475).
+  A lambda in a default *template* argument for which no unit walks
+  the instantiated expression still has no number.
 - Kiln's owner of a lambda in the default argument of a lambda's
   parameter is the function whose body holds the outer lambda, not the
   call operator whose stream walks the default: the numbering of that

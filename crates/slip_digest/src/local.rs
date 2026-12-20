@@ -31,6 +31,7 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, LetData};
+use slip_kiln::kiln::ast::expr::{ExprKind, NonOdrUse};
 use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{ArgView, TypeView};
@@ -78,10 +79,9 @@ pub(crate) const IN_NUMBERING: Cause = Cause::Unaccounted("local/in-numbering");
 /// owner's own content digest (digest §4.3): that owner, whose key is
 /// the digest being computed.
 const SELF_KEY: Digest = Digest(*b"slip/digest/local/content-self!!");
-/// The exception specification of a local class's member that Kiln
-/// still holds `Deferred` (an implicit or defaulted member never used):
-/// no resolved unit can hold it, since the member's key is under a local
-/// type, and Kiln has not computed it (`decl.rs` `own_exception_spec`).
+/// A local member whose deferred specification does not establish
+/// that it was unneeded (a destructor or a member of a dependent or
+/// invalid class, `decl.rs` `own_exception_spec`).
 pub(crate) const DEFERRED_EXCEPTION_SPEC: Cause =
     Cause::Unsupported("local/deferred-exception-spec");
 /// How far a chain of contexts or owners is followed.
@@ -141,6 +141,9 @@ struct Record {
 pub(crate) struct LocalState {
     record: Record,
     numberings: crate::walk::FastMap<DeclId, Numbering>,
+    /// First local type position of each instantiated default argument
+    /// that follows types in the body or earlier arguments (zero if absent).
+    default_starts: crate::walk::FastMap<(DeclId, u64), u64>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
     in_progress: crate::walk::FastSet<DeclId>,
@@ -551,10 +554,10 @@ pub(crate) fn numbering<'a>(w: &'a mut Walk<'_>, owner: DeclId) -> &'a Numbering
 /// specialisation's body names by `Ref::outer`); and the owners whose
 /// variables a specialisation names because Kiln shares a node of its
 /// pattern with it (an expanded expansion statement's variable, a
-/// lifetime-extended temporary's `extending`). Then seals the memo: a
+/// lifetime-extended temporary's `extending`, an unevaluated local use). Then seals the memo: a
 /// numbering is never started inside a unit's walk, so the stack holds
 /// one walk's budget at most (`lib.rs` "What bounds the stack"). A
-/// translation unit without local types numbers nothing.
+/// translation unit without such references or local types numbers nothing.
 pub(crate) fn number_all(w: &mut Walk<'_>) {
     let ast = w.ast;
     for d in ast.decls.ids() {
@@ -609,6 +612,24 @@ pub(crate) fn number_all(w: &mut Walk<'_>) {
             let _ = numbering(w, o);
         }
     }
+    // An instantiated type operand can still name a pattern local:
+    // Kiln shares the non-dependent expression of e.g. decltype(V).
+    // Reserve the actual target's owner before the seal. A direct
+    // parameter already has an index without a numbering (direct_param).
+    for x in crate::walk::all_exprs(ast) {
+        let n = ast.exprs.get(x);
+        if n.kind() == ExprKind::DeclRefExpr
+            && ast.exprs.non_odr_use(x) == NonOdrUse::Unevaluated
+            && let Some(d) = DeclId::try_new(n.a())
+            && matches!(ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Binding)
+            && w.is_local(d)
+            && !crate::units::in_failed_substitution(ast, d)
+            && let Ok(o) = owner_of(w, ast.first(d))
+            && in_template(w, o)
+        {
+            let _ = numbering(w, o);
+        }
+    }
     w.local.sealed = true;
 }
 
@@ -638,6 +659,20 @@ fn in_template(w: &Walk<'_>, o: DeclId) -> bool {
         c = ast.decls.get(x).ctx();
     }
     true
+}
+
+/// Each instantiated default argument has fresh unit state but continues
+/// its owner's local type sequence. Save the prefix in numbering mode and
+/// start the ordinary declaration-order check at that position on replay.
+pub(crate) fn start_default(w: &mut Walk<'_>, owner: DeclId, index: u64) {
+    if numbering_mode(w) {
+        let next = w.local.record.types.len() as u64;
+        if next != 0 {
+            w.local.default_starts.insert((owner, index), next);
+        }
+    } else if let Some(&next) = w.local.default_starts.get(&(owner, index)) {
+        w.unit.local.next.insert(owner, next);
+    }
 }
 
 /// Numbers `owner`: walks its stream in numbering mode.
@@ -2769,9 +2804,9 @@ mod tests {
             (6, closure_owner, format!("Err({closure_owner:?})")),
             // A default argument of a template: the pattern's closure is
             // the template's; the one Kiln instantiates for `fdi<int>` is
-            // the specialisation's, whose stream does not walk it.
+            // the specialisation's, walked in its default_argument unit.
             (7, "FunctionTemplate fdi", "Ok(0)".into()),
-            (7, "Function fdi spec", unnumbered.clone()),
+            (7, "Function fdi spec", "Ok(0)".into()),
             // A default template argument: one closure for the pattern,
             // which the template's stream walks (its head's default, in
             // full, WP-036), and one per use, which no stream walks.
@@ -2830,6 +2865,54 @@ mod tests {
         assert!(causes.iter().all(|c| matches!(c, Cause::Pending(_))), "{causes:?}");
         assert_eq!(direct, Some(1));
         assert_eq!(numbered, Some(1));
+    }
+
+    // A shared decltype(V) reaches the pattern's V from two bodies.
+    // Both Ref::outer payloads must keep its actual owner, even when
+    // each specialisation has an identically named and numbered V.
+    #[test]
+    fn wp475_shared_operand_uses_the_pattern_key() {
+        let src = "template<class T> void body() { int V = 0; decltype(V) x = V; (void)x; }
+            void use() { body<int>(); body<long>(); }";
+        run(src, |w, _, _| {
+            assert_eq!(w.local.late, 0);
+            let pattern = named(w, "body", DeclKind::FunctionTemplate)[0];
+            let vars = named(w, "V", DeclKind::Var);
+            assert_eq!(vars.len(), 3);
+            let v = *vars.iter().find(|&&d| super::owner(w, d) == Some(pattern)).unwrap();
+            let KeyRes::Key { id, cause: None, .. } = w.key(pattern) else { panic!("pattern key") };
+            for &other in vars.iter().filter(|&&d| d != v) {
+                let spec = super::owner(w, other).expect("specialisation");
+                w.unit.local.holder = Some(spec);
+                assert_eq!(super::outer(w, v), Some(Ok((id, 0, None))));
+                assert_eq!(super::outer(w, other), None);
+            }
+        });
+    }
+
+    // A local ordinal is meaningful only together with the owner key.
+    // Reversing use order must not exchange the two closures' ordinals.
+    #[test]
+    fn wp475_each_specialisation_starts_its_own_default_sequence() {
+        for calls in ["f<int>(); f<long>();", "f<long>(); f<int>();"] {
+            let src = format!(
+                "template<class T> void f(int i = []{{ return 1; }}()) {{}}
+                void use() {{ {calls} }}"
+            );
+            run(&src, |w, _, _| {
+                let mut keys = Vec::new();
+                for i in 1..=w.ast.exprs.lambdas.len() {
+                    let t =
+                        w.ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i).unwrap())).closure;
+                    let (owner, index) = super::known_number(w, t).expect("numbered closure");
+                    assert_eq!(index, 0, "first closure of {}", describe(w, owner));
+                    let KeyRes::Key { id, cause: None, .. } = w.key(t) else { panic!("local key") };
+                    assert!(!keys.contains(&id), "the full key must distinguish each owner");
+                    keys.push(id);
+                }
+                assert_eq!(keys.len(), 3, "pattern and two specialisations");
+            });
+        }
     }
 
     // `direct_param` answers for the owner's own prototype only: not for a

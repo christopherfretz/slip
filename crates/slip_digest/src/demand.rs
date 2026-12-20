@@ -372,11 +372,9 @@ fn definition(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Writte
 /// resolved unit `definition` (§11.9), which holds the body or
 /// initialiser of an entity of the definition class: what the own stream
 /// declared is met again there first, in the same order (the
-/// parameters), and recorded once. Then, for a field an instantiation
-/// made, its `default_argument` unit (§11.4), whose initialiser the own
-/// stream writes empty.
+/// parameters), and recorded once. Then each instantiated default
+/// argument in parameter order, or a field's initialiser (§11.4).
 pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
-    let ast = w.ast;
     if let Some(def) = defining_declaration(w, e) {
         drop(w.take_unit());
         crate::operands::begin(w, e, None);
@@ -384,11 +382,9 @@ pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
         crate::operands::number(w);
     }
     let d = crate::units::read_decl(w, e);
-    if let Some(f) = ast.decls.field(d)
-        && let Some(x) = f.init
-        && crate::decl_class::instantiated_field(w, d)
-    {
+    for (index, x) in default_argument_exprs(w, e, d) {
         drop(w.take_unit());
+        crate::local::start_default(w, e, index);
         w.unit.local.holder = Some(e);
         crate::operands::begin(w, e, None);
         crate::expr::child(w, s, x);
@@ -1256,6 +1252,7 @@ fn default_argument(
 ) {
     let mut values = Vec::new();
     let u = write_default_argument(w, e, owner, index, |w, s| {
+        crate::local::start_default(w, e, index);
         number_params(w, params);
         w.unit.expr.imms = Some(Vec::new());
         w.hold_expr(x);

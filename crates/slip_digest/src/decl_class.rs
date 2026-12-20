@@ -329,80 +329,65 @@ pub(crate) const PATTERN_FAILED: Cause = Cause::Unsupported("PatternMemInits/fai
 /// (`PatternMemInitId` `Ident`; Kiln makes one only in a `failed` record).
 pub(crate) const PATTERN_IDENT: Cause = Cause::Unsupported("PatternMemInitId/Ident");
 
-/// The cause of a constructor definition Kiln did not resolve, that is
-/// not `INVALID` and that has no `PatternMemInits` record: since Kiln
-/// WP-3200 every such definition has one, so this is a disagreement
-/// between [`mem_inits_outside_ast`] and Kiln's `check_mem_inits_of`.
-pub(crate) const PATTERN_MISSING: Cause = Cause::Unaccounted("PatternMemInits/missing");
+/// Kiln §8.6 distinguishes a pattern (including an empty one) by the
+/// record itself. A declaration with no body promises no resolved list.
+/// Use this same decision in the stream and the tree.
+pub(crate) enum CtorLists<'a> {
+    Absent,
+    Pattern(&'a PatternMemInits),
+    Resolved(Vec<CtorInit>),
+}
 
-/// The cause of a constructor Kiln resolved ([`mem_inits_outside_ast`]
-/// false) that has a `PatternMemInits` record anyway: the other
-/// disagreement with `check_mem_inits_of`, whose stream would otherwise
-/// say "no pattern" for a constructor Kiln instantiates from a pattern
-/// (WP-214 fix round 1, N2).
-pub(crate) const PATTERN_UNEXPECTED: Cause = Cause::Unaccounted("PatternMemInits/unexpected");
+pub(crate) fn ctor_lists<'a>(w: &Walk<'a>, s: &mut Stream, d: DeclId) -> CtorLists<'a> {
+    ctor_lists_with(w, s, d, w.ast.pattern_mem_inits(d))
+}
 
-/// Whether `d` is a constructor definition whose mem-initializers Kiln
-/// does not resolve, and keeps as written in `TemplateTables`
-/// `pattern_mem_inits` (Kiln WP-3026; `spec/digest-kinds.md` §9.5).
-/// `Sema::act_on_mem_initializers` stores a definition's resolved list in
-/// `ctor_inits` only when `check_mem_inits_of` holds: the constructor is
-/// not `INVALID`, its class is not `DEPENDENT_CTX`, and no template head
-/// is open (`Sema::in_template`). The last is read from the definition's
-/// own `DEPENDENT_CTX`, which Kiln's builder sets on a declaration made
-/// while a head is open (`TemplateTables::dependent_head`); the
-/// definition is made by its declarator, inside the heads its body is in.
-pub(crate) fn mem_inits_outside_ast(w: &Walk<'_>, d: DeclId) -> bool {
-    let decls = &w.ast.decls;
-    let n = decls.get(d);
-    if n.kind() != DeclKind::CXXConstructor || decls.function(d).is_none_or(|f| f.body.is_none()) {
-        return false;
+/// The record is a parameter so the contradiction guard can be tested.
+fn ctor_lists_with<'a>(
+    w: &Walk<'_>,
+    s: &mut Stream,
+    d: DeclId,
+    pattern: Option<&'a PatternMemInits>,
+) -> CtorLists<'a> {
+    let ast = w.ast;
+    let n = ast.decls.get(d);
+    if n.kind() != DeclKind::CXXConstructor {
+        return CtorLists::Absent;
     }
-    let dependent = |x: DeclId| decls.get(x).has(DeclFlags::DEPENDENT_CTX);
-    n.has(DeclFlags::INVALID) || dependent(d) || n.ctx().is_some_and(dependent)
+    let valid = !n.has(DeclFlags::INVALID);
+    if !valid {
+        s.indeterminate(crate::units::invalid_cause(ast, d).unwrap_or(Cause::Error));
+    }
+    if let Some(rec) = pattern {
+        // Check the two stores cannot both claim the same definition.
+        if ast.ctor_inits(d).next().is_some() {
+            s.indeterminate(Cause::Unaccounted("CtorInit/pattern-with-resolved-list"));
+        }
+        return CtorLists::Pattern(rec);
+    }
+    if valid && ast.decls.function(d).is_some_and(|f| f.body.is_some()) {
+        return CtorLists::Resolved(ast.ctor_inits(d).copied().collect());
+    }
+    CtorLists::Absent
 }
 
 /// `ColdDeclData` `ctor_inits` of the function `d` (the count, then each
-/// `record CtorInit`) and, for a constructor, `TemplateTables`
-/// `pattern_mem_inits` (`record PatternMemInits?`, §9.5): present for a
-/// constructor definition Kiln did not resolve ([`mem_inits_outside_ast`]),
-/// whose resolved list is then empty. The presence byte after the
-/// self-delimiting list keeps a pattern's bytes apart from those of a
-/// constructor that is no pattern.
+/// `record CtorInit`) and, for a constructor, the optional pattern record
+/// (§9.5). Its presence byte follows the self-delimiting list.
 pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    ctor_inits_with(w, s, d, w.ast.pattern_mem_inits(d));
-}
-
-/// [`ctor_inits`] with `d`'s `pattern_mem_inits` record given, so a unit
-/// test can pair a constructor with a record Kiln never gives it (the
-/// guards below are unreachable from source).
-fn ctor_inits_with(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, rec: Option<&PatternMemInits>) {
-    let inits: Vec<_> = w.ast.ctor_inits(d).copied().collect();
+    let (inits, pattern) = match ctor_lists(w, s, d) {
+        CtorLists::Absent => (Vec::new(), None),
+        CtorLists::Pattern(record) => (Vec::new(), Some(record)),
+        CtorLists::Resolved(list) => (list, None),
+    };
     s.count(inits.len());
     for init in &inits {
         ctor_init(w, s, init);
     }
-    if w.ast.decls.get(d).kind() != DeclKind::CXXConstructor {
-        return;
-    }
-    let pattern = mem_inits_outside_ast(w, d);
-    s.opt(pattern);
-    if !pattern {
-        if rec.is_some() {
-            s.indeterminate(PATTERN_UNEXPECTED);
-        }
-        return;
-    }
-    if !inits.is_empty() {
-        s.indeterminate(Cause::Unaccounted("CtorInit/pattern-with-resolved-list"));
-    }
-    if w.ast.decls.get(d).has(DeclFlags::INVALID) {
-        s.indeterminate(crate::units::invalid_cause(w.ast, d).unwrap_or(Cause::Error));
-    }
-    match rec {
-        Some(rec) => pattern_mem_inits(w, s, rec),
-        None => {
-            s.count(0).indeterminate(PATTERN_MISSING);
+    if w.ast.decls.get(d).kind() == DeclKind::CXXConstructor {
+        s.opt(pattern.is_some());
+        if let Some(rec) = pattern {
+            pattern_mem_inits(w, s, rec);
         }
     }
 }
@@ -1908,7 +1893,7 @@ mod tests {
                 .map(|&d| {
                     let mut s = Stream::new();
                     ctor_inits(w, &mut s, d);
-                    (mem_inits_outside_ast(w, d), s.as_bytes().to_vec(), s.cause())
+                    (w.ast.pattern_mem_inits(d).is_some(), s.as_bytes().to_vec(), s.cause())
                 })
                 .collect();
             forms.sort();
@@ -1925,11 +1910,30 @@ mod tests {
         });
     }
 
-    // WP-214 fix round 1 (N2): a constructor Kiln resolved whose
-    // `pattern_mem_inits` record exists anyway is `PATTERN_UNEXPECTED`,
-    // not "no pattern". Kiln never makes one (its `check_mem_inits_of` and
-    // `mem_inits_outside_ast` agree), so the pair is built here: the plain
-    // `P::P()` given the record of the pattern `S::S()`.
+    // The implicit constructor has been declared in an unevaluated
+    // operand. Its absent list differs from an empty resolved list.
+    #[test]
+    fn wp475_an_inherited_declaration_has_no_resolved_list() {
+        with_walk(
+            "struct B { B(int); }; template<class> struct D : B { using B::B; };
+            using U = decltype(D<int>(1));",
+            |w| {
+                let d = w
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| w.ast.decls.cold.inherited_ctor.get(d).is_some())
+                    .expect("inherited constructor");
+                assert!(w.ast.decls.function(d).unwrap().body.is_none());
+                let mut s = Stream::new();
+                assert!(matches!(ctor_lists(w, &mut s, d), CtorLists::Absent));
+                assert_eq!(s.cause(), None);
+            },
+        );
+    }
+
+    // WP-214 N2: a pattern alongside a resolved row still fails closed.
+    // Pair the resolved P::P() with the record of the pattern S::S().
     #[test]
     fn pattern_record_on_a_resolved_constructor_is_unaccounted() {
         let src = "
@@ -1946,7 +1950,7 @@ mod tests {
                         n.kind() == DeclKind::CXXConstructor
                             && w.ast.definition(d) == Some(d)
                             && !n.has(DeclFlags::IMPLICIT)
-                            && mem_inits_outside_ast(w, d) == pattern
+                            && w.ast.pattern_mem_inits(d).is_some() == pattern
                     })
                     .expect("the constructor")
             };
@@ -1957,8 +1961,12 @@ mod tests {
             ctor_inits(w, &mut s, plain);
             assert_eq!(s.cause(), None, "P::P() as Kiln gives it is determinate");
             let mut s = Stream::new();
-            ctor_inits_with(w, &mut s, plain, Some(rec));
-            assert_eq!(s.cause(), Some(PATTERN_UNEXPECTED), "P::P() with a record");
+            let _ = ctor_lists_with(w, &mut s, plain, Some(rec));
+            assert_eq!(
+                s.cause(),
+                Some(Cause::Unaccounted("CtorInit/pattern-with-resolved-list")),
+                "P::P() with a record"
+            );
         });
     }
 }

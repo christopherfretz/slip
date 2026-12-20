@@ -297,10 +297,10 @@ impl Walk<'_> {
     /// absent for a function of the deferrable class, whose specification
     /// is the resolved unit `exception_spec` (`demand.rs`). A member of a
     /// local class has no key, so no resolved unit can hold it: its stream
-    /// holds the specification as Kiln holds it, indeterminate
-    /// (`local::DEFERRED_EXCEPTION_SPEC`) only while that is still
-    /// `Deferred`.
-    fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
+    /// holds the specification as Kiln holds it. Only a valid,
+    /// non-dependent local class's non-destructor members can rely on
+    /// Deferred meaning that no use needed the specification (§11.2).
+    pub(crate) fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
         let ast = self.ast;
         let local = self.is_local(d);
         if !local && crate::demand::deferrable(self, d) {
@@ -313,7 +313,7 @@ impl Walk<'_> {
                 let e = ast.types.exc_spec(&p);
                 let deferred = matches!(e, ExcSpec::Deferred(_));
                 self.write_exc_spec(s, e, !local);
-                if local && deferred {
+                if local && deferred && !self.deferred_local_complete(d) {
                     s.indeterminate(crate::local::DEFERRED_EXCEPTION_SPEC);
                 }
             }
@@ -321,6 +321,19 @@ impl Walk<'_> {
                 s.opt(false);
             }
         }
+    }
+
+    fn deferred_local_complete(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        let member = decls.get(d);
+        member.kind() != DeclKind::CXXDestructor
+            && !member.has(DeclFlags::INVALID)
+            && member.ctx().is_some_and(|class| {
+                decls.record(class).is_some()
+                    && self.is_local(class)
+                    && !decls.get(class).has(DeclFlags::INVALID)
+                    && !decls.get(class).has(DeclFlags::DEPENDENT_CTX)
+            })
     }
 
     /// The prototype of function declaration `d` that holds its own
@@ -476,8 +489,8 @@ mod tests {
 
     // digest-kinds §11.2 (WP-046 review S2): a member of a local class has
     // no resolved unit; its own stream holds the specification Kiln
-    // resolved or was given, and is indeterminate only while Kiln still
-    // holds it deferred.
+    // resolved or was given. An unused constructor of a non-dependent
+    // local class has a distinct determinate deferred state (WP-475).
     #[test]
     fn a_local_class_member_holds_its_specification() {
         let dtor = |spec: &str| {
@@ -504,10 +517,14 @@ mod tests {
         assert_eq!((c1, c2), (None, None));
         assert_ne!(written, computed);
         // Never used: Kiln still holds it deferred.
-        let (_, cause) = local_spec(
+        let (deferred, cause) = local_spec(
             "struct M { M() noexcept(false); };\nvoid k() { struct L { M m; L() = default; }; }\n",
             DeclKind::CXXConstructor,
         );
+        assert_eq!(cause, None);
+        assert_ne!(deferred, computed);
+        let (_, cause) =
+            local_spec("void k() { struct L { ~L() = default; }; }\n", DeclKind::CXXDestructor);
         assert_eq!(cause, Some(crate::local::DEFERRED_EXCEPTION_SPEC));
     }
 

@@ -1866,7 +1866,7 @@ fn undeduced_ctad(ast: &Ast, mut t: slip_kiln::kiln::ast::QualType) -> bool {
 }
 
 /// Every expression of the translation unit, in Kiln's order.
-fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
+pub(crate) fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
     use slip_kiln::kiln::ast::ExprId;
     (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
 }

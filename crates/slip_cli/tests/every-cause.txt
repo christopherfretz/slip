@@ -8,7 +8,6 @@
 # Kiln WP-5026 (extent accounting) charges a constant evaluation outside its
 # closed list, such as a lambda called in a requires-clause: those keys list
 # `unaccounted substitution/unaccounted` after their first cause.
-pitfalls	r24-emitted-instantiation-lost/pre-28/bad-28	pre	derived_indeterminate f<int>(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
 relocate	adl_hold_r2/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	adl_hold_r2/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	fr10_kl_alone/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
@@ -1656,10 +1655,6 @@ verify	wp053-wp280-g-twin#1	post	indeterminate S<int>::<static_assert>	unsupport
 verify	wp053-wp280-g-twin#1	pre	derived_indeterminate S<int>::<operands>	unsupported local/closure-owner; undeclared_local
 verify	wp053-wp280-g-twin#1	pre	indeterminate S<int>	unsupported local/closure-owner; undeclared_local
 verify	wp053-wp280-g-twin#1	pre	indeterminate S<int>::<static_assert>	unsupported local/closure-owner; undeclared_local; unaccounted local/numbering
-verify	wp053-wp280-k3-swap#1	post	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
-verify	wp053-wp280-k3-swap#1	pre	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
-verify	wp053-wp280-k3-twin#1	post	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
-verify	wp053-wp280-k3-twin#1	pre	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
 verify	wp053-wp285-first-decl#1	post	indeterminate template <class> int legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp285-first-decl#1	pre	indeterminate template <class> int legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp285-review-v5-ct-static-data-ool#1	post	derived_indeterminate legacy::X::v::<operands>	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
