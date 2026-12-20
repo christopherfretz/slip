@@ -851,6 +851,102 @@ fn g2_not_reached_at_the_sums() {
     assert_eq!(kind(&v), VerdictKind::Verified);
 }
 
+// WP-483. Require a real populated entry before changing a single input.
+// A guard that always misses cannot establish the positive control alone,
+// so the unit tests also observe the cached walk and the front-end count.
+fn pre_entries(tree: &Tree) -> usize {
+    std::fs::read_dir(tree.store.root().join("verify-pre")).unwrap().count()
+}
+
+fn warm_pre(tree: &Tree, o: &Observer, params: &Params) -> Shard {
+    tree.map(o);
+    let cold = tree.verify_with(o, params).unwrap();
+    assert_eq!(kind(&cold), VerdictKind::Mismatch, "{}", reason(&cold));
+    assert_eq!(counter(&cold, "verify.reparsed"), Some(1));
+    assert_eq!(pre_entries(tree), 1);
+    assert_eq!(tree.verify_with(o, params).unwrap().to_bytes(), cold.to_bytes());
+    cold
+}
+
+#[test]
+fn wp483_same_size_pre_edit_invalidates_the_warm_unit() {
+    let tree = Tree::new("warm-edit", &[("a.cpp", "#include \"h.h\"\n"), ("h.h", "int a = 1;\n")]);
+    write(&tree.post.join("h.h"), "int a = 2;\n");
+    let o = tree.observer();
+    warm_pre(&tree, &o, &tree.params(Declared::none()));
+    write(&tree.subject.join("h.h"), "int a = 2;\n");
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("h.h")));
+}
+
+// An identity image skips the ordinary post guards N1 and N2. The
+// namespace rule forces comparison even before any lookup changes.
+fn wp483_identity(tree: &Tree) -> Params {
+    Params {
+        image: Image::identity(),
+        ..tree.params(declared_of(tree, rename_ns("fresh", "old"), &[]))
+    }
+}
+
+#[test]
+fn wp483_missed_include_now_present_invalidates_the_warm_unit() {
+    let source = "#if __has_include(\"late.h\")\n#include \"late.h\"\n#endif\nnamespace fresh { int a = 1; }\n";
+    let tree = Tree::new("warm-miss", &[("a.cpp", source)]);
+    let o = tree.observer();
+    let params = wp483_identity(&tree);
+    warm_pre(&tree, &o, &params);
+    write(&tree.subject.join("late.h"), "int newly_here;\n");
+    let v = tree.verify_with(&o, &params).unwrap();
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("late.h")));
+}
+
+#[test]
+fn wp483_redirected_lookup_to_identical_bytes_invalidates_the_warm_unit() {
+    let source = "#include \"which.h\"\nnamespace fresh { int a = 1; }\n";
+    let tree =
+        Tree::new("warm-hit", &[("a.cpp", source), ("b.h", "int b;\n"), ("c.h", "int b;\n")]);
+    let alias = tree.subject.join("which.h");
+    std::os::unix::fs::symlink("b.h", &alias).unwrap();
+    let o = tree.observer();
+    let params = wp483_identity(&tree);
+    warm_pre(&tree, &o, &params);
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink("c.h", &alias).unwrap();
+    let v = tree.verify_with(&o, &params).unwrap();
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("b.h")));
+}
+
+#[test]
+fn wp483_changed_command_uses_its_own_pre_unit() {
+    let tree = Tree::new("warm-command", &[("a.cpp", "int a = VALUE;\n")]);
+    write(&tree.post.join("a.cpp"), "int a = 2;\n");
+    let first = tree.observer_of("a.cpp", &["-DVALUE=1"]);
+    let second = tree.observer_of("a.cpp", &["-DVALUE=3"]);
+    let a = warm_pre(&tree, &first, &tree.params(Declared::none()));
+    tree.map(&second);
+    let b = tree.verify(&second);
+    assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
+    assert_eq!(pre_entries(&tree), 2);
+    let pre = |v: &Shard| v.verdict.as_ref().unwrap().findings[0].pre.unwrap();
+    assert_ne!(pre(&a), pre(&b));
+}
+
+#[test]
+fn wp483_changed_rules_use_their_own_pre_unit() {
+    let tree = Tree::new("warm-rule", &[("a.cpp", RELOCATE_PRE)]);
+    write(&tree.post.join("a.cpp"), &RELOCATE_POST.replace("return 1", "return 2"));
+    let o = tree.observer();
+    let params = |to| tree.params(declared_of(&tree, rename_ns("fresh", to), &[]));
+    let a = warm_pre(&tree, &o, &params("old"));
+    let b = tree.verify_with(&o, &params("other")).unwrap();
+    assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
+    assert_eq!(pre_entries(&tree), 2);
+    assert_ne!(a.verdict.unwrap().findings, b.verdict.unwrap().findings);
+}
+
 // §5.3 R2, by editing the store: a stored group sum (and so `tu`) that a
 // parse of the same inputs does not give. A front end that is a function
 // of its inputs never gives this from real parses alone.
