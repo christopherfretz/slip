@@ -76,16 +76,7 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
-            let subjects: Vec<_> = s
-                .found
-                .iter()
-                .filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k)))
-                .collect();
-            self.proposals.observe(
-                site(&s.path, s.lo.into(), s.hi.into()),
-                &subjects,
-                Reason::None,
-            );
+            self.observe_name(s);
         }
         Ok(())
     }
@@ -166,6 +157,17 @@ impl Sweep {
             ]));
         }
         Ok(())
+    }
+
+    fn observe_name(&mut self, s: &SiteProposal) {
+        // Kiln's exact retained binding takes precedence over a broader
+        // lookup set. Other overloads are not subjects of this keep.
+        let subjects = if let Some(key) = s.retained_spelling {
+            self.survey.unit(key).into_iter().collect::<Vec<_>>()
+        } else {
+            s.found.iter().filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k))).collect()
+        };
+        self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
@@ -887,6 +889,76 @@ mod tests {
         assert_eq!(projection.ladders.sites[&independent].number(), 0);
         assert_eq!(projection.ladders.sites[&declined].number(), 0);
         assert!(projection.pins.is_empty());
+    }
+
+    fn retained_name(selected: Digest, other: Digest) -> SiteProposal {
+        use slip_refactor::relocate::requalify::Side;
+        SiteProposal {
+            path: b"/x.h".to_vec(),
+            lo: 1,
+            hi: 2,
+            proposal: "keep".into(),
+            retained_spelling: Some(selected),
+            found: vec![(Some(selected), Side::S), (Some(other), Side::M)],
+            found_breaks_h: false,
+            found_refused: false,
+            demanded: vec![Side::S],
+            head: None,
+        }
+    }
+
+    #[test]
+    fn wp465_refuted_retained_binding_does_not_pin_other_overloads() {
+        let selected = Digest([1; 32]);
+        let other = Digest([2; 32]);
+        let unit = Digest([3; 32]);
+        let at = site(b"/x.h", 1, 2);
+        let failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+        let row = retained_name(selected, other);
+        // A retained stayer cannot repair a refutation by pinning a moving
+        // overload. Also exercise a moving unit and conflicting unit facts.
+        for (units, movers, expected) in [
+            (vec![(selected, unit)], vec![other], vec![]),
+            (vec![(selected, unit)], vec![selected, unit, other], vec![unit]),
+            (vec![(selected, unit), (selected, other)], vec![selected, unit, other], vec![]),
+        ] {
+            let mut pass = Sweep::new(blame::Survey::with_units(&units));
+            pass.observe_name(&row);
+            let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
+            assert_eq!(projection.ladders.sites[&at].number(), 0);
+            let changed = projection.step(&failures, 1, false, &movers.into_iter().collect(), None);
+            assert_eq!(changed, !expected.is_empty());
+            assert_eq!(projection.evidence.len(), expected.len());
+            assert_eq!(projection.pins, expected.into_iter().collect());
+        }
+    }
+
+    #[test]
+    fn wp465_retained_binding_narrows_only_its_own_observer() {
+        use crate::worker::{decode_site_proposals, encode_site_proposals};
+        use slip_refactor::relocate::requalify::Side;
+        let [first, second, sibling, a, b, claim] = [1, 2, 3, 4, 5, 6].map(|n| Digest([n; 32]));
+        let at = site(b"/x.h", 1, 2);
+        let mut lookup = retained_name(a, b);
+        lookup.retained_spelling = None;
+        lookup.found = vec![(Some(a), Side::M), (Some(b), Side::M)];
+        lookup.demanded = vec![Side::M];
+        let mut rows = [retained_name(first, sibling), retained_name(second, sibling), lookup];
+        for _ in 0..2 {
+            let mut pass = Sweep::default();
+            pass.proposals.observe(at.clone(), &[claim], Reason::SpellRejected);
+            for row in &rows {
+                let bytes = encode_site_proposals(std::slice::from_ref(row), &[]);
+                let (decoded, _) = decode_site_proposals(&bytes).unwrap();
+                pass.observe_name(&decoded[0]);
+            }
+            let projection = pass.finish(&Offers::default(), &ContestTally::default());
+            assert_eq!(
+                projection.ladders.sites[&at].subjects,
+                BTreeSet::from([first, second, a, b, claim])
+            );
+            rows.reverse();
+        }
     }
 
     #[test]
