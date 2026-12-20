@@ -38,7 +38,9 @@ fn wp468_yaml() {
     assert_eq!(defs.len(), 1);
     assert_eq!(get_u64(&defs[0], "owned_entities"), Some(2));
     let census = get_field(&s, "stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(4), "{census:?}");
     assert_eq!(get_u64(census, "stayers"), Some(0), "{census:?}");
+    assert!(rows(report(&s), "moved_without_span").is_empty());
     assert!(
         get_u64(get_field(census, "written_declarations").unwrap(), "movers").unwrap() >= 4,
         "{census:?}"

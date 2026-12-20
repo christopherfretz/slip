@@ -405,4 +405,74 @@ mod tests {
         assert!(held.held.is_empty(), "no judge refutation");
         assert!(held.applied.is_empty());
     }
+
+    #[test]
+    fn wp501_no_selected_span_cannot_override_the_judged_namespace() {
+        use crate::verify_diagnostics::Evidence;
+        use slip_reduce::fold::DeclarationRoot;
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let file = b"/f.cpp".to_vec();
+        let key = Digest([9; 32]);
+        let units = BTreeSet::from([key]);
+        let mut table = Physical::default();
+        table.roots.insert(
+            file.clone(),
+            vec![DeclarationRoot {
+                open: 0,
+                end: 30,
+                units: units.clone(),
+                sites: Spans::from([(10, 16)]),
+            }],
+        );
+        let site = Site::Range(Range { path: file, lo: 10, hi: 16 });
+        let mut proposals = Proposals::default();
+        proposals.add(Proposal {
+            site: site.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![key],
+            unit: vec![],
+        });
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        ladders.undo(&site);
+        let census =
+            |evidence: &Evidence, history: &BTreeMap<Site, Vec<(u64, usize, &'static str)>>| {
+                let mut result = Census::measure(&table, &Declarators::default(), &ladders, None);
+                assert!(!result.unselected.is_empty());
+                result.reconcile(evidence, &units, &ladders, history);
+                result
+            };
+        let mut evidence = Evidence::new();
+        evidence.observe(Some(vec![(key, true)]));
+        let moved = census(&evidence, &BTreeMap::new());
+        assert_eq!(moved.applied, units);
+        assert_eq!(moved.without_span, units);
+        assert!(moved.held.is_empty());
+
+        // A second reader sees a declaration still in the original root.
+        // Neither vote, nor the absence of a write, explains why it stayed.
+        evidence.observe(Some(vec![(key, false)]));
+        let held = census(&evidence, &BTreeMap::new());
+        assert!(held.applied.is_empty());
+        assert_eq!(held.held[&key], "unexplained");
+        assert!(held.findings.is_empty());
+
+        // A non-zero rung refuted by the judge supplies the actual reason.
+        let held = census(
+            &evidence,
+            &BTreeMap::from([(
+                site.clone(),
+                vec![(2, 2, "binding"), (3, 1, "diagnostic"), (4, 0, "diagnostic")],
+            )]),
+        );
+        assert_eq!(held.held[&key], "rung_zero");
+        assert_eq!(held.findings[&key], (0, 1));
+
+        let mut partial = Evidence::new();
+        partial.observe(Some(vec![(key, true)]));
+        partial.observe(None);
+        let missing = census(&partial, &BTreeMap::new());
+        assert!(missing.missing && missing.applied.is_empty());
+        assert_eq!(missing.held[&key], "unexplained");
+    }
 }

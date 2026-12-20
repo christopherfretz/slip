@@ -41,3 +41,34 @@ pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Vec
     d.finish().ok()?;
     Some(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp501_placement_requires_the_plan_and_the_exact_complete_shard() {
+        let dir = crate::case_scratch::Scratch::in_temp("wp501-placement").unwrap();
+        let (plan, id, key) = (Digest([1; 32]), Digest([2; 32]), Digest([3; 32]));
+        let file = dir.join(format!("{id}.placement"));
+        let read = || read_placement(&dir, plan, id);
+        assert!(read().is_none());
+        for (p, s, n) in [(plan, key, 1), (key, id, 1), (plan, id, 2), (plan, id, 1)] {
+            let mut data = Encoder::new();
+            data.digest(&p).digest(&s).count(n);
+            for _ in 0..n {
+                data.digest(&key).bool(true);
+            }
+            let mut bytes = data.into_bytes();
+            std::fs::write(&file, &bytes).unwrap();
+            if p != plan || s != id || n != 1 {
+                assert!(read().is_none());
+                continue;
+            }
+            assert_eq!(read(), Some(vec![(key, true)]));
+            bytes.pop();
+            std::fs::write(&file, &bytes).unwrap();
+            assert!(read().is_none());
+        }
+    }
+}

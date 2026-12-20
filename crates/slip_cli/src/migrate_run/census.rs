@@ -283,6 +283,41 @@ mod tests {
     use slip_model::editset::InsertEdit;
 
     #[test]
+    fn wp501_finding_id_preserves_the_map_round_and_both_indices() {
+        let key = Digest([7; 32]);
+        let rounds = [
+            RoundSummary {
+                round: 14,
+                rung_zero_findings: BTreeMap::from([(key, (6, 2))]),
+                ..RoundSummary::default()
+            },
+            RoundSummary::default(),
+        ];
+        let id = finding_id(&rounds, &key);
+        assert_eq!(id.get("round"), Some(&json_u64(14)));
+        assert_eq!(id.get("site"), Some(&json_u64(6)));
+        assert_eq!(id.get("refutation"), Some(&json_u64(2)));
+        assert_eq!(finding_id(&rounds, &Digest([9; 32])), Value::Null);
+    }
+
+    #[test]
+    fn wp501_unexplained_is_a_visible_defect() {
+        let mut report = Vec::new();
+        let mut census = StayerCensus {
+            movers: 2,
+            stayers: 1,
+            by_rule: BTreeMap::new(),
+            pinned: BTreeMap::new(),
+        };
+        report_defect(&mut report, &census);
+        assert!(report.is_empty());
+        census.by_rule.insert(label(None, true), 1);
+        assert_eq!(census.json().get("by_rule").unwrap().get("-:unexplained"), Some(&json_u64(1)));
+        report_defect(&mut report, &census);
+        assert_eq!(report, b"migrate run: census defect: 1 unexplained stayers\n");
+    }
+
+    #[test]
     fn wp496_mover_must_be_on_a_write_even_when_the_counts_agree() {
         let json = slip_model::json::parse(include_bytes!(
             "../../../slip_model/tests/golden/editset.json"
