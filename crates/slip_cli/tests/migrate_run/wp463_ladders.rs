@@ -43,6 +43,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     assert_eq!(get_u64(&evidence[0], "rung"), Some(0));
     assert_eq!(get_str(&evidence[0], "reason"), Some("diagnostic"));
     assert_eq!(get_str(at("S)"), "comparison"), Some("confirmed"));
+    assert!(rows(at("S)"), "refutations").is_empty(), "{result:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
         patch.contains("+namespace acme { struct S") && !patch.contains("+namespace acme { int f"),
@@ -349,6 +350,37 @@ int main() { return legacy::call(3) - legacy::unrelated(); }
     assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(1));
     wp343_compile_image(
         "wp466-overload",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp463_one_choice_requires_a_terminal_comparison_before_publication() {
+    let root = test_root("wp463-terminal");
+    let source = r"namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+namespace legacy { int other() { return 1; } }
+";
+    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let terminal = get_u64(result, "terminal_verify_round").unwrap();
+    let pins = rows(result, "pins");
+    assert_eq!(pins.len(), 1);
+    assert_ne!(get_u64(&pins[0], "verify_round"), Some(terminal));
+    assert_eq!(get_u64(&pins[0], "rung"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int other") && !patch.contains("+namespace acme { int f"),
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp463-terminal",
         &root.join("src"),
         &root.join("vfs.json"),
         &["m.cpp"],
