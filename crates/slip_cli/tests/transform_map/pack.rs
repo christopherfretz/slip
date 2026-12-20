@@ -368,3 +368,23 @@ fn wp291_control_pack_free_generic_site() {
     assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
     assert_eq!(site_refused(&t, "pack"), 0);
 }
+
+/// A leading result type belongs to the declaration. Its trailing twin
+/// lies between the parameter list and body, inside the definition.
+#[test]
+fn wp291_control_leading_return_type_only() {
+    let lib = "template <class...> struct result { using type = int; };\n\
+               template <class... T> typename result<T...>::type each(int a) {\n  \
+               return foo(a, 2);\n}\n";
+    let t = site_tree("wp291-leading-result", "c++17", lib, CALL_EACH);
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:7:10", 1)], "lib::each");
+}
+
+/// The instance has zero parameters. Its definition must still cover
+/// the pack declaration in the written parameter list.
+#[test]
+fn wp291_empty_function_parameter_pack() {
+    let lib = "template <class... T> int each(T... ts) { return foo(1, 2); }\n";
+    assert_pack("wp291-empty-param", "c++17", lib, "int ua() { return lib::each(); }\n");
+}
