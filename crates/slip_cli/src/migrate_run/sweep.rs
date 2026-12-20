@@ -970,6 +970,10 @@ mod tests {
         pass.readers.insert(range.path.clone(), first);
         pass.bodies(&table, b"acme", |_| false).unwrap();
         let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
+        // Without observations the only known extent is the token itself.
+        let row = &projection.definitions[0];
+        assert_eq!(row.get("replacement_lo"), Some(&json_u64(range.lo)));
+        assert_eq!(row.get("replacement_hi"), Some(&json_u64(range.hi)));
         let claims: Vec<_> =
             [first, second].into_iter().flat_map(|id| projection.ladders.body_claims(id)).collect();
         assert_eq!(claims, vec![&range]);
@@ -997,7 +1001,62 @@ mod tests {
     }
 
     #[test]
+    fn wp468_shared_definitions_keep_one_failure_per_live_round() {
+        let mut pass = Sweep::default();
+        let path = b"/defs.h";
+        let opening = site(path, 2, 8);
+        let first = site(path, 22, 28);
+        let second = site(path, 45, 51);
+        for at in [&opening, &first, &second] {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![],
+                unit: vec![],
+            });
+        }
+        pass.proposals.tie([&opening, &first, &second]);
+        for at in [&first, &second] {
+            let Site::Range(range) = at else { unreachable!() };
+            pass.bodies.insert(range.clone(), Digest([4; 32]));
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut failures =
+            BTreeMap::from([(opening.clone(), "diagnostic"), (second.clone(), "lookup")]);
+        // The direct failure on the second definition gets its own reason in step.
+        for at in [&opening, &second] {
+            assert_eq!(p.body_repair(at, 7, &failures), first);
+        }
+        assert_eq!(p.history[&first], [(7, 1, "diagnostic")]);
+        assert!(!p.history.contains_key(&second));
+        failures.remove(&second);
+        assert_eq!(p.body_repair(&opening, 8, &failures), first);
+        assert_eq!(p.history[&first], [(7, 1, "diagnostic"), (8, 1, "diagnostic")]);
+        assert_eq!(p.history[&second], [(8, 1, "diagnostic")]);
+        p.ladders.undo(&opening);
+        let before = p.history.clone();
+        p.body_repair(&opening, 9, &failures);
+        assert_eq!(p.history, before);
+
+        // An ordinary unit has no definition to select.
+        p.ladders.bodies.clear();
+        assert_eq!(p.body_repair(&second, 10, &failures), second);
+        assert_eq!(p.history, before);
+    }
+
+    #[test]
     fn wp468_primary_and_body_writes_rollback_together() {
+        check_body_rollback(None);
+    }
+
+    #[test]
+    fn wp468_member_refutation_repairs_at_the_definition_with_context() {
+        let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+        check_body_rollback(Some(&rule));
+    }
+
+    fn check_body_rollback(rule: Option<&slip_model::migrate::MigrateRule>) {
+        use slip_model::migrate::body::{BodyUse, Delivery};
         let primary = Digest([3; 32]);
         let member = Digest([4; 32]);
         let path = b"/defs.h";
@@ -1008,6 +1067,7 @@ mod tests {
         let name = site(path, 34, 40);
         let qualifier = site(path, 45, 51);
         let outside = site(path, 60, 66);
+        let owned_root = Range { path: path.to_vec(), lo: 70, hi: 76 };
         for refuted in [&opening, &qualifier, &at] {
             let mut pass = Sweep::default();
             for target in [&opening, &qualifier, &outside] {
@@ -1020,28 +1080,71 @@ mod tests {
             }
             pass.proposals.observe(name.clone(), &[primary], Reason::MacroBody);
             let mut table = slip_reduce::fold::Physical::default();
-            table.root_names.insert(root.clone());
+            // A separate root mentioning the owned specialization is not its primary.
+            table.root_names.extend([
+                root.clone(),
+                owned_root.clone(),
+                Range { path: path.to_vec(), lo: 80, hi: 86 }, // no proposal
+            ]);
+            pass.proposals.observe(Site::Range(owned_root.clone()), &[member], Reason::None);
             let mut body = slip_reduce::fold::Body::default();
             body.subjects.extend([primary, member]);
             body.owned_entities.insert(member);
+            body.observations.insert(BodyUse {
+                lo: definition.lo,
+                hi: definition.hi,
+                replacement: (15, 60),
+                name: "DECL".into(),
+                invocation: b"/use.cpp".to_vec(),
+                offset: 80,
+                line: 3,
+                column: 1,
+                names: BTreeSet::new(),
+                delivery: if refuted == &qualifier {
+                    Delivery::Declarator(BTreeSet::from([member]))
+                } else {
+                    Delivery::Opening(BTreeSet::from([member]))
+                },
+            });
             table.bodies.sites.insert(definition.clone(), body);
             pass.readers.insert(path.to_vec(), member);
-            pass.replacements.insert((at.clone(), Range { path: path.to_vec(), lo: 15, hi: 60 }));
             pass.bodies(&table, b"acme", |_| false).unwrap();
             let mut p = pass.finish(&Offers::default(), &ContestTally::default());
             let id = p.ladders.sites[&at].unit.unwrap();
             assert_eq!(p.ladders.units[&id], [opening.clone(), at.clone(), qualifier.clone()]);
             assert!(p.ladders.sites[&outside].unit.is_none());
+            assert_eq!(p.body_repair(&outside, 7, &BTreeMap::new()), outside);
+            assert!(p.ladders.sites[&Site::Range(owned_root.clone())].unit.is_none());
             assert!(p.ladders.sites[&name].reasons.is_empty());
-            assert_eq!(p.survey.body_locations[&at], BTreeSet::from([(path.to_vec(), 34, 40)]));
+            assert_eq!(
+                p.survey.body_locations[&at],
+                BTreeSet::from([(path.to_vec(), 34, 40), (b"/use.cpp".to_vec(), 80, 81),])
+            );
+            let [row] = p.definitions.as_slice() else { panic!("expected one definition") };
+            assert_eq!(row.get("replacement_lo"), Some(&json_u64(15)));
+            assert_eq!(row.get("replacement_hi"), Some(&json_u64(60)));
             let movers = BTreeSet::from([primary, member]);
             assert!(p.step(
                 &BTreeMap::from([(refuted.clone(), "diagnostic")]),
                 8,
                 false,
                 &movers,
-                None
+                rule.map(|rule| Context { table: &table, rule })
             ));
+            if rule.is_some() {
+                // Repair the definition even when the opening or qualifier
+                // failed. The evidence still points at the actual failure.
+                let [record] = p.trials.records.as_slice() else { panic!("expected one repair") };
+                assert_eq!(record.get("kind").and_then(Value::as_str), Some("macro_body"));
+                assert_eq!(record.get("lo"), Some(&json_u64(definition.lo)));
+                assert_eq!(record.get("hi"), Some(&json_u64(definition.hi)));
+                assert_eq!(record.get("path").and_then(Value::as_str), Some("/defs.h"));
+                assert_eq!(p.evidence.len(), movers.len());
+                for evidence in &p.evidence {
+                    assert_eq!(evidence.get("repair").and_then(Value::as_str), Some("macro_body"));
+                    assert_eq!(evidence.get("lo"), Some(&json_u64(coordinates(refuted).1)));
+                }
+            }
             assert_eq!(p.history[&at], [(8, 1, "diagnostic")]);
             assert_eq!(p.pins, movers);
             assert!(p.ladders.units[&id].iter().all(|m| p.ladders.sites[m].number() == 0));

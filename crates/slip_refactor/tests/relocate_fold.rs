@@ -8585,6 +8585,7 @@ fn wp468_kiln_reports_each_replacement_list_fate() {
 #define DROP(x) DROP_I(x)
 #define LOSE(T) namespace legacy { struct T {}; }
 #define INDIRECT(T) namespace legacy { struct T {}; }
+#define ROOT legacy
 ";
     let a = "#include \"defs.h\"\nDECL(A)\nPARAM(B)\nint PASTE;\nMIX(C)\nLOSE(D)\nINDIRECT(E)\n";
     let b = "#include \"defs.h\"\nnamespace shadow { DECL(F) }\nconst char *s=STRING(MIX(G));\nDROP(LOSE(H))\n#define legacy elsewhere\nINDIRECT(I)\n";
@@ -8601,6 +8602,7 @@ fn wp468_kiln_reports_each_replacement_list_fate() {
     for (name, why) in [
         ("DECL", "other_namespace shadow::legacy"),
         ("PARAM", "parameter"),
+        ("ROOT", "unused"),
         ("UNUSED", "unused"),
         ("PASTE", "pasted"),
         ("MIX", "stringized"),
@@ -8641,6 +8643,17 @@ fn wp468_rescan_keeps_invocation_and_specialisation_identity() {
     let table = folded.physical.as_ref().unwrap();
     let body = table.bodies.sites.values().next().unwrap();
     assert_eq!(body.name, "IMPL");
+    let root = "namespace ".len() as u64;
+    assert_eq!(table.root_names.len(), 1);
+    let opening = table.root_names.first().unwrap();
+    assert!(opening.path.ends_with(b"defs.h"));
+    assert_eq!((opening.lo, opening.hi), (root, root + 6));
+    let start = header.rfind("namespace legacy").unwrap() as u64;
+    let end = header.find("\n#define OUT").unwrap() as u64;
+    assert!(!body.observations.is_empty());
+    for row in &body.observations {
+        assert_eq!(row.replacement, (start, end));
+    }
     assert_eq!(body.reason, None);
     assert_eq!(body.owned_invocations.len(), 2);
     assert_eq!(body.owned_entities.len(), 2);
