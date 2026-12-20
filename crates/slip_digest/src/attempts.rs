@@ -24,11 +24,18 @@
 //!   links are not evidence;
 //! - the key has no place;
 //! - a place is a specialisation's own entry (no construct of its own);
-//! - a place's row records no selected function: a type row, a template
-//!   or name-specifier row, an on-demand token-less row, a row that
-//!   names nothing or names what is not a function. Such a row's entity
-//!   is an equal tag in G-pat's `sel` and at operand site 9 whatever
-//!   was selected, so its equality is no proof;
+//! - a place's row records no selection: a type row, a template or
+//!   name-specifier row, an on-demand token-less row, a row that names
+//!   nothing or names what is not a function. Such a row's entity is an
+//!   equal tag in G-pat's `sel` and at operand site 9 whatever was
+//!   selected, so its equality is no proof. A row that names nothing
+//!   because overload resolution chose a built-in operator is Kiln's
+//!   positive record of that selection and proves as a function's row
+//!   does (WP-298): a well-formed built-in operator entry (`REF_BUILTIN`,
+//!   Kiln §18.13.1) or a specialisation's `SPEC_BUILTIN` row of an
+//!   operator (§18.13.6). The holder writes a built-in operator and a
+//!   selected function differently (another expression, no callee), so
+//!   its equality is the selection's;
 //! - a place's holder has no unit the walk wrote.
 //!
 //! An attempt made inside another substitution (an alias's bindings, a
@@ -51,9 +58,11 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
-    RefRole, SelectionPlace, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
+    RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
+    WrittenRef, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::written::{is_builtin_operator_entry, is_builtin_operator_spec_row};
 use slip_model::Digest;
 use slip_model::relaxed::AttemptFeed;
 
@@ -68,7 +77,7 @@ pub(crate) const UNSWEPT: &str = "place/unswept";
 pub(crate) const NO_PLACE: &str = "place/none";
 /// Why: a place is a specialisation's own entry.
 pub(crate) const NO_CONSTRUCT: &str = "place/no-construct";
-/// Why: a place's row records no selected function.
+/// Why: a place's row records no selection.
 pub(crate) const NO_SELECTION: &str = "place/no-selection";
 /// Why: a place's holder has no unit the walk wrote.
 pub(crate) const NO_HOLDER: &str = "place/no-holder-unit";
@@ -95,6 +104,20 @@ type Place = Result<DeclId, &'static str>;
 /// member access's name, or an operator, naming a function.
 pub(crate) fn written_row_proves(ast: &Ast, role: RefRole, entity: Option<DeclId>) -> bool {
     matches!(role, RefRole::Expr | RefRole::Member | RefRole::Operator) && is_function(ast, entity)
+}
+
+/// Whether the written row `r` records what its construct selected: a
+/// function (`written_row_proves`), or a built-in operator, Kiln's
+/// well-formed `REF_BUILTIN` entry (WP-298).
+pub(crate) fn written_place_proves(ast: &Ast, r: &WrittenRef) -> bool {
+    written_row_proves(ast, r.role, r.entity) || is_builtin_operator_entry(r)
+}
+
+/// Whether the specialisation's row `s` of the pattern entry `entry`
+/// records what its construct selected in that specialisation: a function,
+/// or a built-in operator (`SPEC_BUILTIN` on an operator's row, WP-298).
+pub(crate) fn spec_place_proves(ast: &Ast, entry: &WrittenRef, s: &SpecRef) -> bool {
+    written_row_proves(ast, entry.role, s.entity) || is_builtin_operator_spec_row(entry, s)
 }
 
 /// Whether a token-less row of role `role` that selected `entity` records
@@ -125,23 +148,33 @@ fn is_function(ast: &Ast, entity: Option<DeclId>) -> bool {
     entity.is_some_and(|d| ast.decls.get(d).kind().is_function())
 }
 
-/// The holder of `p`, or why it proves nothing.
-fn place(ast: &Ast, p: SelectionPlace) -> Place {
-    let refs = &ast.written_refs;
+/// The holder of the `Written` place whose row is `r` (its `enclosing`),
+/// or why it proves nothing.
+fn written_place(ast: &Ast, r: &WrittenRef) -> Place {
+    if !written_place_proves(ast, r) {
+        return Err(NO_SELECTION);
+    }
+    r.enclosing.ok_or(NO_HOLDER)
+}
+
+/// The holder of the `Spec` place whose row is `s`, a specialisation's row
+/// of the pattern entry `entry` (the specialisation), or why it proves
+/// nothing.
+fn spec_place(ast: &Ast, entry: &WrittenRef, s: &SpecRef) -> Place {
+    if !spec_place_proves(ast, entry, s) {
+        return Err(NO_SELECTION);
+    }
+    Ok(s.spec)
+}
+
+/// The holder of `p`, a place in `refs` (the AST's table), or why it
+/// proves nothing.
+fn place(ast: &Ast, refs: &WrittenRefs, p: SelectionPlace) -> Place {
     match p {
-        SelectionPlace::Written(id) => {
-            let r = refs.get(id);
-            if !written_row_proves(ast, r.role, r.entity) {
-                return Err(NO_SELECTION);
-            }
-            r.enclosing.ok_or(NO_HOLDER)
-        }
+        SelectionPlace::Written(id) => written_place(ast, refs.get(id)),
         SelectionPlace::Spec(id) => {
             let s = refs.spec(id);
-            if !written_row_proves(ast, refs.get(s.entry).role, s.entity) {
-                return Err(NO_SELECTION);
-            }
-            Ok(s.spec)
+            spec_place(ast, refs.get(s.entry), s)
         }
         SelectionPlace::TokenLess(id) => {
             let t = refs.token_less(id);
@@ -255,8 +288,9 @@ fn proof<'u>(
             SelectionPlace::Subst(_) => return Err(NO_OUTER),
             _ if !selection => return Err(NOT_SELECTION),
             _ => {
-                holders
-                    .extend_from_slice(place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?);
+                holders.extend_from_slice(
+                    place(ast, refs, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?,
+                );
             }
         }
     }
@@ -265,7 +299,240 @@ fn proof<'u>(
 
 #[cfg(test)]
 mod tests {
-    use super::PLACE_REASONS;
+    use slip_kiln::kiln::ast::written_refs::{
+        REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, RefLookup, RefRole, SPEC_BUILTIN,
+        SelectionPlace, SpecRef, SubstKind, WrittenRef,
+    };
+    use slip_kiln::kiln::ast::{Ast, DeclId};
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    use super::{
+        NO_SELECTION, PLACE_REASONS, place, spec_place, spec_place_proves, written_place,
+        written_place_proves,
+    };
+
+    /// The failing templates WP-298's rows come from: `~A` on an unscoped
+    /// enumeration (a `Written` place) and `~t` in `g<F>` (a `Spec` place).
+    const SRC: &str = "
+namespace kit {
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class E> struct is_mask { static constexpr bool value = false; };
+}
+namespace outer {
+template <class E, class = typename kit::enable_if<kit::is_mask<E>::value>::type> E operator~(E);
+enum F { A = 1 };
+int f() { return ~A; }
+template <class T> int g(T t) { return ~t; }
+int use() { return g(A); }
+}";
+
+    /// Calls `f` with the AST of [`SRC`] and its deductions' places.
+    fn with_places(f: impl FnOnce(&Ast, Vec<SelectionPlace>)) {
+        let files = [("main.cpp", SRC)];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let refs = &p.ast.written_refs;
+            let places = refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::Deduction)
+                .flat_map(|(id, _)| refs.subst_attempt_places(id).iter().copied())
+                .collect();
+            f(p.ast, places);
+        })
+        .expect("the snippet parses");
+    }
+
+    /// A declaration of [`SRC`] that is not a function.
+    fn not_a_function(ast: &Ast) -> DeclId {
+        ast.decls
+            .ids()
+            .find(|&d| !ast.decls.get(d).kind().is_function())
+            .expect("a declaration that is not a function")
+    }
+
+    /// The one `Written` place of [`SRC`]'s deductions (`~A`), and that row
+    /// with one field changed in each way that must stay
+    /// `place/no-selection`: an entity-less row without `REF_BUILTIN`, or
+    /// with `REF_UNRESOLVED` or `REF_DEPENDENT`, the mark on a role other
+    /// than `Operator`, another `how`, a `found`, or an entity that is not
+    /// a function.
+    fn written_rows(
+        ast: &Ast,
+        places: &[SelectionPlace],
+    ) -> (WrittenRef, Vec<(&'static str, WrittenRef)>) {
+        let refs = &ast.written_refs;
+        let rows: Vec<WrittenRef> = places
+            .iter()
+            .filter_map(|&p| match p {
+                SelectionPlace::Written(w) => Some(*refs.get(w)),
+                _ => None,
+            })
+            .collect();
+        let [r] = rows.as_slice() else { panic!("one written place: {places:?}") };
+        let changed = |f: &dyn Fn(&mut WrittenRef)| {
+            let mut c = *r;
+            f(&mut c);
+            c
+        };
+        let no_selection = vec![
+            ("no mark", changed(&|c| c.flags = 0)),
+            ("unresolved", changed(&|c| c.flags |= REF_UNRESOLVED)),
+            ("dependent", changed(&|c| c.flags |= REF_DEPENDENT)),
+            ("unresolved, no mark", changed(&|c| c.flags = REF_UNRESOLVED)),
+            ("an expression's role", changed(&|c| c.role = RefRole::Expr)),
+            ("a member's role", changed(&|c| c.role = RefRole::Member)),
+            ("a type's role", changed(&|c| c.role = RefRole::Type)),
+            ("another how", changed(&|c| c.how = RefLookup::Adl)),
+            ("a found", changed(&|c| c.found = c.enclosing)),
+            ("an entity, not a function", changed(&|c| c.entity = Some(not_a_function(ast)))),
+        ];
+        (*r, no_selection)
+    }
+
+    /// A changed `Spec` place: what changed, the pattern entry, the row.
+    type ChangedSpec = (&'static str, WrittenRef, SpecRef);
+
+    /// The one `Spec` place of [`SRC`]'s deductions (`~t` in `g<F>`) with
+    /// its pattern entry, and the pair with one field changed in each way
+    /// that must stay `place/no-selection`: a row with no entity and no
+    /// mark, an unresolved row, another `how`, a `found`, an entity that is
+    /// not a function, or the mark under an entry of another role.
+    fn spec_rows(
+        ast: &Ast,
+        places: &[SelectionPlace],
+    ) -> ((WrittenRef, SpecRef), Vec<ChangedSpec>) {
+        let refs = &ast.written_refs;
+        let rows: Vec<SpecRef> = places
+            .iter()
+            .filter_map(|&p| match p {
+                SelectionPlace::Spec(s) => Some(*refs.spec(s)),
+                _ => None,
+            })
+            .collect();
+        let [r] = rows.as_slice() else { panic!("one specialisation's place: {places:?}") };
+        let entry = *refs.get(r.entry);
+        let changed = |f: &dyn Fn(&mut SpecRef)| {
+            let mut c = *r;
+            f(&mut c);
+            c
+        };
+        let mut no_selection = vec![
+            ("no mark", entry, changed(&|c| c.flags = 0)),
+            ("unresolved", entry, changed(&|c| c.flags |= REF_UNRESOLVED)),
+            ("unresolved, no mark", entry, changed(&|c| c.flags = REF_UNRESOLVED)),
+            ("another how", entry, changed(&|c| c.how = RefLookup::Adl)),
+            ("a found", entry, changed(&|c| c.found = Some(c.spec))),
+            (
+                "an entity, not a function",
+                entry,
+                changed(&|c| c.entity = Some(not_a_function(ast))),
+            ),
+        ];
+        for (what, role) in [
+            ("an expression entry", RefRole::Expr),
+            ("a member entry", RefRole::Member),
+            ("a type entry", RefRole::Type),
+        ] {
+            let mut e = entry;
+            e.role = role;
+            no_selection.push((what, e, *r));
+        }
+        ((entry, *r), no_selection)
+    }
+
+    /// WP-298, `spec/verify.md` §4 step 3: a `Written` place proves when
+    /// its row is Kiln's well-formed built-in operator entry, and only
+    /// then: each row [`written_rows`] changes stays `place/no-selection`.
+    #[test]
+    fn wp298_a_written_place_proves_only_as_a_well_formed_builtin_row() {
+        with_places(|ast, places| {
+            let (r, no_selection) = written_rows(ast, &places);
+            assert!(written_place_proves(ast, &r), "{r:?}");
+            for (what, row) in no_selection {
+                assert!(!written_place_proves(ast, &row), "{what}: {row:?}");
+            }
+        });
+    }
+
+    /// WP-298: a `Spec` place proves when its row is a `SPEC_BUILTIN`
+    /// resolution of an operator entry, and only then: each pair
+    /// [`spec_rows`] changes stays `place/no-selection`.
+    #[test]
+    fn wp298_a_spec_place_proves_only_as_a_builtin_operator_row() {
+        with_places(|ast, places| {
+            let ((entry, r), no_selection) = spec_rows(ast, &places);
+            assert!(spec_place_proves(ast, &entry, &r), "{r:?}");
+            for (what, e, row) in no_selection {
+                assert!(!spec_place_proves(ast, &e, &row), "{what}: {e:?} {row:?}");
+            }
+            assert_ne!(r.flags & SPEC_BUILTIN, 0);
+            assert_eq!(entry.flags & REF_BUILTIN, 0, "the pattern's entry is dependent");
+        });
+    }
+
+    /// WP-298 review round 1: what `place` decides for a `Written` and a
+    /// `Spec` place, not only the predicates: the real rows give their
+    /// holders (the row's `enclosing`, the specialisation), and every
+    /// changed row of [`written_rows`] and [`spec_rows`] gives
+    /// `place/no-selection`.
+    #[test]
+    fn wp298_r1_a_place_gives_its_holder_or_no_selection() {
+        with_places(|ast, places| {
+            let (r, no_selection) = written_rows(ast, &places);
+            let holder = r.enclosing.expect("the written row has an enclosing declaration");
+            assert_eq!(written_place(ast, &r), Ok(holder), "{r:?}");
+            for (what, row) in no_selection {
+                assert_eq!(written_place(ast, &row), Err(NO_SELECTION), "{what}: {row:?}");
+            }
+            let ((entry, s), no_selection) = spec_rows(ast, &places);
+            assert_eq!(spec_place(ast, &entry, &s), Ok(s.spec), "{s:?}");
+            for (what, e, row) in no_selection {
+                assert_eq!(spec_place(ast, &e, &row), Err(NO_SELECTION), "{what}: {e:?} {row:?}");
+            }
+        });
+    }
+
+    /// WP-298 review round 1, through `place` itself: each changed row of
+    /// [`written_rows`] and [`spec_rows`], pushed into a copy of the table
+    /// (a changed entry with its specialisation's row under it), is a
+    /// place that gives `place/no-selection`; the real places give their
+    /// holders.
+    #[test]
+    fn wp298_r1_place_gives_no_selection_for_each_changed_row_of_the_table() {
+        with_places(|ast, places| {
+            let refs = &ast.written_refs;
+            let (r, no_selection) = written_rows(ast, &places);
+            let ((entry, s), spec_no_selection) = spec_rows(ast, &places);
+            for &p in &places {
+                let want = match p {
+                    SelectionPlace::Written(_) => r.enclosing,
+                    SelectionPlace::Spec(_) => Some(s.spec),
+                    _ => continue,
+                };
+                assert_eq!(place(ast, refs, p).ok(), want, "{p:?}");
+            }
+            let mut table = refs.clone();
+            for (what, row) in no_selection {
+                let id = table.push(row).expect("the table records rows");
+                assert_ne!(table.get(id), &r, "{what}: a row of its own");
+                let p = SelectionPlace::Written(id);
+                assert_eq!(place(ast, &table, p), Err(NO_SELECTION), "{what}: {row:?}");
+            }
+            for (what, e, row) in spec_no_selection {
+                let entry_id = if e == entry {
+                    row.entry
+                } else {
+                    table.push(e).expect("the table records rows")
+                };
+                let id = table.push_spec(SpecRef { entry: entry_id, ..row });
+                assert_ne!(table.spec(id), &s, "{what}: a row of its own");
+                let p = SelectionPlace::Spec(id);
+                assert_eq!(place(ast, &table, p), Err(NO_SELECTION), "{what}: {e:?} {row:?}");
+            }
+        });
+    }
 
     /// `spec/verify.md` §4 step 3 "Why an attempt is unproven" (WP-287
     /// review round 1): the walk's place words are the first eight of the
