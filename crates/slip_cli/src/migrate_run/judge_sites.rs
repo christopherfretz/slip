@@ -622,6 +622,7 @@ mod tests {
     #[test]
     fn header_ladder_requires_one_action_for_every_reader() {
         use JudgeRung::{Full, Relative, Reroot, Rooted};
+        use slip_refactor::relocate::requalify::ContestTally;
 
         let a = Digest([1; 32]);
         let b = Digest([2; 32]);
@@ -657,7 +658,7 @@ mod tests {
         let mut union = Offers::default();
         union.by_site.insert(site.clone(), offers.clone());
         union.readers.insert(site.file.path.clone(), readers.clone());
-        let pass = super::super::sweep::Sweep::default().finish(&union, &Default::default());
+        let pass = super::super::sweep::Sweep::default().finish(&union, &ContestTally::default());
         let actions = union.sweep_actions(&pass.ladders);
         let choices = union.sweep_choices(&actions);
         let first = &choices[&site].joined;

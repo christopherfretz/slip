@@ -72,7 +72,8 @@ impl Sweep {
         let ladders = self.proposals.reduce(|at, reasons| Base {
             rank: u32::MAX,
             // The bridge-free migration pass ranks the original last.
-            // A declined name, for *any* reason, starts there.
+            // A declined independent name starts there. Writable
+            // atomic units always start on their first writes.
             start: self.stringized.contains(at) || !reasons.is_empty(),
         });
         let contested = ladders
@@ -295,6 +296,9 @@ impl Projection {
                 }
                 if self.ladders.dropped.contains_key(at) {
                     classes.push("crossing");
+                }
+                if self.ladders.unwritable.contains_key(at) {
+                    classes.push("unwritable");
                 }
                 if classes.is_empty() {
                     classes.push(if l.rungs().len() == 1 { "unedited" } else { "proposed" });
@@ -681,13 +685,37 @@ mod tests {
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 
     #[test]
+    fn wp463_declined_and_stringized_starts_apply_only_to_independent_sites() {
+        let mut pass = Sweep::default();
+        let member = site(b"/x.h", 1, 2);
+        let other = site(b"/x.h", 3, 4);
+        let independent = site(b"/x.h", 5, 6);
+        pass.proposals.tie([&member, &other]);
+        for at in [&member, &other, &independent] {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![Digest([1; 32])],
+                unit: vec![],
+            });
+        }
+        pass.proposals.observe(member.clone(), &[], Reason::SpellRejected);
+        pass.stringized.extend([other.clone(), independent.clone()]);
+        let projection = pass.finish(&Offers::default(), &ContestTally::default());
+        assert_eq!(projection.ladders.sites[&member].number(), 1);
+        assert_eq!(projection.ladders.sites[&other].number(), 1);
+        assert_eq!(projection.ladders.sites[&independent].number(), 0);
+        assert!(projection.pins.is_empty());
+    }
+
+    #[test]
     fn wp463_i3_only_a_refuted_base_repairs_an_independent_subject() {
-        let a = site(b"/x.h", 1, 2);
-        let b = site(b"/x.h", 4, 5);
-        let c = site(b"/y.h", 1, 2);
-        let x = Digest([1; 32]);
-        let y = Digest([2; 32]);
-        let movers = BTreeSet::from([x, y]);
+        let a = site(b"/first.h", 1, 2);
+        let b = site(b"/first.h", 4, 5);
+        let c = site(b"/second.h", 1, 2);
+        let first_key = Digest([1; 32]);
+        let second_key = Digest([2; 32]);
+        let movers = BTreeSet::from([first_key, second_key]);
         let run = |order: [(&Site, Digest); 3]| {
             let mut pass = Sweep::default();
             for (at, key) in order {
@@ -701,29 +729,32 @@ mod tests {
                     unit: vec![],
                 });
             }
-            let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+            let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
             let failed = BTreeMap::from([(a.clone(), "binding"), (b.clone(), "diagnostic")]);
-            assert!(p.step(&failed, 1, false, &movers, None));
+            assert!(projection.step(&failed, 1, false, &movers, None));
             for at in [&a, &b] {
-                assert_eq!(p.ladders.sites[at].number(), 2);
+                assert_eq!(projection.ladders.sites[at].number(), 2);
             }
-            assert!(p.pins.is_empty());
+            assert!(projection.pins.is_empty());
             let failed = BTreeMap::from([(a.clone(), "binding")]);
-            assert!(p.step(&failed, 2, false, &movers, None));
-            assert_eq!(p.ladders.sites[&a].number(), 0);
-            assert_eq!(p.ladders.sites[&c].number(), 1);
-            assert!(p.pins.is_empty());
+            assert!(projection.step(&failed, 2, false, &movers, None));
+            assert_eq!(projection.ladders.sites[&a].number(), 0);
+            assert_eq!(projection.ladders.sites[&c].number(), 1);
+            assert!(projection.pins.is_empty());
             // A new judge sweep refutes the original bytes. Only now is
-            // the other write on x withdrawn. The change on y survives.
-            assert!(p.step(&failed, 3, true, &movers, None));
-            assert_eq!(p.pins, BTreeSet::from([x]));
-            assert_eq!(p.ladders.sites[&c].number(), 0);
-            assert_eq!(p.ladders.sites[&b].number(), 2);
-            assert!(!p.step(&failed, 4, true, &movers, None));
-            assert_eq!(p.evidence.len(), 1);
-            p.report(3, Some(4))
+            // the other write on first_key withdrawn. The change on second_key survives.
+            assert!(projection.step(&failed, 3, true, &movers, None));
+            assert_eq!(projection.pins, BTreeSet::from([first_key]));
+            assert_eq!(projection.ladders.sites[&c].number(), 0);
+            assert_eq!(projection.ladders.sites[&b].number(), 2);
+            assert!(!projection.step(&failed, 4, true, &movers, None));
+            assert_eq!(projection.evidence.len(), 1);
+            projection.report(3, Some(4))
         };
-        assert_eq!(run([(&a, x), (&b, y), (&c, x)]), run([(&c, x), (&b, y), (&a, x)]));
+        assert_eq!(
+            run([(&a, first_key), (&b, second_key), (&c, first_key)]),
+            run([(&c, first_key), (&b, second_key), (&a, first_key)])
+        );
     }
 }
 

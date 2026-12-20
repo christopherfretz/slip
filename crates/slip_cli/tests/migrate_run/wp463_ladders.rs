@@ -273,10 +273,10 @@ int main() { return legacy::call(3) - legacy::unrelated(); }
         run_with_options(&root, "5", src, "stay legacy::call\n", &[], &["--site-ladders"]);
     let result = report(&summary);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    let repairs = rows(result,"repairs");
+    let repairs = rows(result, "repairs");
     assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
     assert_eq!(get_u64(result, "judge_rounds"), Some(2));
-    assert_eq!(get_str(&summary,"stop_reason"), Some("verify_rejected"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{summary:?}");
     assert!(patch.is_empty(), "{patch}");
-    assert_eq!(get_u64(get_field(&summary,"stayer_census").unwrap(), "movers"), Some(0));
+    assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(0));
 }
