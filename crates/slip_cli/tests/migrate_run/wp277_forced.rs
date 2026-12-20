@@ -811,8 +811,8 @@ impl HarnessRun {
         wp343_verified(tag, &self.report, &self.patch);
         assert_eq!(get_field(&self.report, "run_wide_failure"), Some(&Value::Bool(false)));
         let spellings = get_field(&self.report, "spellings").unwrap();
-        let failed = get_field(spellings, "failed").and_then(Value::as_array);
-        assert!(failed.is_none_or(|f| f.is_empty()), "{tag}: {spellings:?}");
+        let failed = get_field(spellings, "failed").and_then(Value::as_array).map(Vec::as_slice);
+        assert!(failed.is_none_or(<[Value]>::is_empty), "{tag}: {spellings:?}");
     }
 }
 

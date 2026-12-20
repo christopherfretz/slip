@@ -317,10 +317,11 @@ pub(super) fn verdict_of(
         .map(|&observer| {
             let failed = spellings.remove(&observer).unwrap_or_default();
             let mut message = messages.remove(&observer).unwrap_or_default();
-            if forcing && message.is_empty() {
-                if let Some((_, key)) = failed.first() {
-                    message = format!("spelling {key} denotes_other");
-                }
+            if forcing
+                && message.is_empty()
+                && let Some((_, key)) = failed.first()
+            {
+                message = format!("spelling {key} denotes_other");
             }
             let rejection = Rejection {
                 points: points.remove(&observer).unwrap_or_default(),

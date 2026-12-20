@@ -42,6 +42,19 @@ pub(super) enum Blame {
     File { observer: Digest },
 }
 
+impl Blame {
+    /// The blame of a reader's point: the spelling obligation it failed
+    /// when it was rejected for one ([`Rejection::by_spelling`]), else its
+    /// error 0.
+    fn point(by_spelling: bool, observer: Digest, path: Vec<u8>, offset: u64) -> Self {
+        if by_spelling {
+            Self::Spelling { observer, path, offset }
+        } else {
+            Self::Error { observer, path, offset }
+        }
+    }
+}
+
 /// A forced site's outcome at a gate that rejected a reader of its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SiteOutcome {
@@ -260,14 +273,9 @@ pub(super) fn reader(
     let point = points.iter().find(|p| holds(p)).or(points.last());
     let by_spelling = rejection.by_spelling();
     let at_point = |path: &[u8], range: (u64, u64)| {
-        point.filter(|(p, r, _)| p.as_slice() == path && meets(range, *r)).map(|(p, _, offset)| {
-            let (path, offset) = (p.clone(), *offset);
-            if by_spelling {
-                Blame::Spelling { observer, path, offset }
-            } else {
-                Blame::Error { observer, path, offset }
-            }
-        })
+        point
+            .filter(|(p, r, _)| p.as_slice() == path && meets(range, *r))
+            .map(|(p, _, offset)| Blame::point(by_spelling, observer, p.clone(), *offset))
     };
     let named = |keys: &mut dyn Iterator<Item = &Digest>| {
         for key in keys {
