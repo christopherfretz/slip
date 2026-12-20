@@ -324,6 +324,16 @@ mod tests {
     }
 
     #[test]
+    fn wp471_a_known_post_definition_cannot_repair_an_unknown_survey() {
+        let overlay = image(16, 16, 0);
+        let after = group();
+        let mut before = after.clone();
+        assert!(before.matches(&after, &overlay));
+        before.unknown = true;
+        assert!(!before.matches(&after, &overlay));
+    }
+
+    #[test]
     fn wp477_no_opener_cannot_carry_or_blame_an_owned_definition() {
         let overlay = image(8, 10, 2);
         let mut row = group();

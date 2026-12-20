@@ -214,7 +214,17 @@ fn check(mode: &str, flags: &[&str]) {
         assert_eq!(rounds.len(), 1);
         assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
         assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
-        assert_eq!(result.get("m4.rq.judge.unobserved").unwrap().as_u64(), Some(0));
+        for counter in [
+            "pins_added",
+            "m4.rq.judge.unobserved",
+            "m4.rq.judge.pair_fallback",
+            "m4.rq.judge.pair_pins",
+        ] {
+            assert_eq!(result.get(counter).unwrap().as_u64(), Some(0), "{counter}");
+        }
+        assert_eq!(rounds[0].get("pins_added").unwrap().as_u64(), Some(0));
+        assert_eq!(rounds[0].get("fallback_added").unwrap().as_u64(), Some(0));
+        assert_eq!(gate.get("pins_added").unwrap().as_u64(), Some(0));
     }
 }
 
