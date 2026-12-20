@@ -1783,3 +1783,6 @@ fn wp467_a_level_the_walk_does_not_enter_is_a_cause() {
     let unit = &units["template <class> void observe(type-parameter-0-0)"];
     assert!(unit.causes.contains(&Cause::Unaccounted("spelling/conversion-name")), "{unit:?}");
 }
+
+#[path = "zz_review305_tests.rs"]
+mod zz_review305_tests;
