@@ -2922,12 +2922,15 @@ mod case_scratch;
 ///
 /// The plain arm (no configuration input reads the macro: none defines,
 /// undefines or ends it) is the limit of §2.1 (iii), not this package's
-/// limit: the walk holds no cause, so there is no section 44, no limit
-/// line and no bar under either rule, as before WP-290. The arm pins that
-/// silence. Once Kiln records every skipped group of a read-only file that
-/// holds an inclusion, whatever decided its condition, the plain arm under
-/// the rename rule prints one `limit open_configuration at .../dep/dep.h:1:1`
-/// line, and this arm changes with it.
+/// limit, and the arm pins its silence: no section 44, no limit line and
+/// no bar under either rule, as before WP-290. Kiln records the plain
+/// group as it records the command-line one (the skipped conditional,
+/// with its skipped inclusion, unresolved in verify); the walk holds a
+/// cause only for a condition that read a command-line `-D`/`-U`
+/// (`kiln/skipped-include-rows`), so the plain group gets none. When the
+/// walk holds a cause for every such group, the plain arm under the rename
+/// rule prints one `limit open_configuration at .../dep/dep.h:1:1` line,
+/// and this arm changes with it.
 #[test]
 fn wp290_dep_with_our_api_on_the_command_line_is_a_limit() {
     const API_PRE: &str = "namespace owned { void f(); }\n";
