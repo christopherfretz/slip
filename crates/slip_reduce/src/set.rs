@@ -268,6 +268,28 @@ pub(crate) struct Context<'a> {
 }
 
 impl Builder {
+    /// WP-277: a forced site's report (its class), and under E1 a report per
+    /// subject of a site at rung 0 (what a refutation of its kept bytes
+    /// pins), with the observers of the site.
+    fn push_forced(
+        &mut self,
+        place: (u32, u64, u64),
+        class: &str,
+        subjects: &[Digest],
+        observed: &[(Vec<Digest>, Sample)],
+    ) {
+        let sample = observed.iter().fold(Sample::default(), |mut all, (_, one)| {
+            all.join(one);
+            all
+        });
+        for key in subjects {
+            let subject = slip_model::force::subject_note(key);
+            self.forced.push((Some(place), Severity::Note, subject, false, sample.clone()));
+        }
+        let note = slip_model::force::note(class);
+        self.forced.push((Some(place), Severity::Note, note, false, sample));
+    }
+
     fn pid(&self, path: &[u8]) -> Result<u32, String> {
         self.paths
             .binary_search_by(|p| p.as_slice().cmp(path))
@@ -367,24 +389,7 @@ impl Builder {
         let pid = self.pid(&s.path)?;
         let out = site(&s, claims, &observed, cx.selected);
         if let Some(class) = &out.forced {
-            let sample = observed.iter().fold(Sample::default(), |mut all, (_, one)| {
-                all.join(one);
-                all
-            });
-            let note = slip_model::force::note(class);
-            // WP-277 E1: a rung-0 site names its subjects, what a refutation
-            // of its kept bytes pins.
-            for key in &out.rung0_subjects {
-                let subject = slip_model::force::subject_note(key);
-                self.forced.push((
-                    Some((pid, s.lo, s.hi)),
-                    Severity::Note,
-                    subject,
-                    false,
-                    sample.clone(),
-                ));
-            }
-            self.forced.push((Some((pid, s.lo, s.hi)), Severity::Note, note, false, sample));
+            self.push_forced((pid, s.lo, s.hi), class, &out.rung0_subjects, &observed);
         }
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
@@ -483,24 +488,7 @@ impl Builder {
         let pid = self.pid(&s.path)?;
         let out = insert_site(&s, claims, &observed, cx.selected);
         if let Some(class) = &out.forced {
-            let sample = observed.iter().fold(Sample::default(), |mut all, (_, one)| {
-                all.join(one);
-                all
-            });
-            let note = slip_model::force::note(class);
-            // WP-277 E1: a rung-0 site names its subjects, what a refutation
-            // of its kept bytes pins.
-            for key in &out.rung0_subjects {
-                let subject = slip_model::force::subject_note(key);
-                self.forced.push((
-                    Some((pid, s.at, s.at)),
-                    Severity::Note,
-                    subject,
-                    false,
-                    sample.clone(),
-                ));
-            }
-            self.forced.push((Some((pid, s.at, s.at)), Severity::Note, note, false, sample));
+            self.push_forced((pid, s.at, s.at), class, &out.rung0_subjects, &observed);
         }
         self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };

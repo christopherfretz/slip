@@ -583,6 +583,26 @@ pub(crate) fn insert_site(
 mod tests {
     use super::*;
 
+    /// WP-277 E1 (c): a reference site's refusal (any reason but a unit's)
+    /// and a `mixed_set` rejection take rung 0, by their class; a unit's
+    /// refusal (the block planner's claim, or a unit reason) and the other
+    /// causes do not.
+    #[test]
+    fn wp277_e1_rung_0_takes_reference_refusals_not_a_units() {
+        let refused = |reason, unit| e1_rung0(Cause::SiteRefused, reason, unit);
+        assert_eq!(refused(Reason::Crossing, false).as_deref(), Some("crossing"));
+        assert_eq!(
+            refused(Reason::DirectiveVisibilityUnknown, false).as_deref(),
+            Some("directive_visibility_unknown")
+        );
+        assert_eq!(refused(Reason::MacroBody, true), None);
+        assert_eq!(refused(Reason::StayNotHonoured, false), None);
+        assert_eq!(refused(Reason::LinkageIdentity, false), None);
+        assert_eq!(e1_rung0(Cause::MixedSet, Reason::None, false).as_deref(), Some("mixed_set"));
+        assert_eq!(e1_rung0(Cause::Contested, Reason::None, false), None);
+        assert_eq!(e1_rung0(Cause::Divergent, Reason::None, false), None);
+    }
+
     /// WP-277 (6): the classes forcing keeps as written are the ones whose
     /// kept bytes the judge decides; `linkage_identity` and
     /// `stay_not_honoured` are not among them.

@@ -966,13 +966,13 @@ fn written_decl_census(
     for (file, blocks) in blocks_by_file {
         for acc in blocks.values() {
             for m in &acc.members {
-                let (moves, stays) = (movers.contains(&m.key), stayers.contains(&m.key));
-                if !moves && !stays {
+                let (is_mover, is_stayer) = (movers.contains(&m.key), stayers.contains(&m.key));
+                if !is_mover && !is_stayer {
                     continue;
                 }
                 let slot = spans.entry((file.as_slice(), m.lo, m.hi)).or_default();
-                slot.0 |= moves;
-                slot.1 |= stays;
+                slot.0 |= is_mover;
+                slot.1 |= is_stayer;
             }
         }
     }
