@@ -94,6 +94,7 @@ fn verify_shard(
         causes: None,
         blame: None,
         one_sided_derived,
+        base_image: None,
     }
 }
 

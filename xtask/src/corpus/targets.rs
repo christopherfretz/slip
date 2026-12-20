@@ -1066,6 +1066,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         unobserved: paths(&t.unobserved),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
+        assert_flatten_i4: false,
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),

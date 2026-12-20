@@ -126,12 +126,16 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: (job.phase == slip_model::Phase::Map).then_some(job.base_image).flatten(),
     }
 }
 
-/// `fake.jobs = 1` and the job's protocol 3 fields, ascending by name.
+/// `fake.jobs = 1` and the job's protocol 4 fields, ascending by name.
 fn echo(job: &Job) -> Vec<Counter> {
     let mut out = vec![("fake.jobs", 1)];
+    if let Some(img) = &job.base_image {
+        out.push(("fake.base_image", u64::from(img.0[0])));
+    }
     if let Some(f) = &job.files {
         out.push(("fake.files", u64::from(f.0[0])));
     }

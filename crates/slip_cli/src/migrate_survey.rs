@@ -256,7 +256,7 @@ fn run_survey_pool(
         worker.args.push("--migrate-sites-dir".into());
         worker.args.push(sites.as_os_str().to_owned());
     }
-    let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
+    let extra = JobExtra { transform: None, post: None, files: Some(key.files), base_image: None };
     let run = pool::run_with(
         store,
         &key.plan,

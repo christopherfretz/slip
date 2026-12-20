@@ -46,7 +46,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--keep]";
+               [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -104,6 +104,8 @@ pub struct Options {
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
+    /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
+    pub assert_flatten_i4: bool,
     pub max_rounds: u64,
     pub residue_budget: u64,
     pub jobs: Option<usize>,
@@ -503,6 +505,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
     let mut keep = false;
+    let mut assert_flatten_i4 = false;
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -542,8 +545,16 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--max-rounds" | "--residue-budget" | "-j" | "--slip"
-            | "--verify-timeout" | "--keep" => {
+            "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
+            "--from"
+            | "--to"
+            | "--max-rounds"
+            | "--residue-budget"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--keep"
+            | "--assert-flatten-i4" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -584,6 +595,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             policy: None,
             database: Database::Corpus,
             closed_world: false,
+            assert_flatten_i4,
             plan_only: false,
         },
     ))
@@ -1065,6 +1077,9 @@ fn execute_run(
     ];
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
+    }
+    if opts.assert_flatten_i4 {
+        m_args.push("--assert-flatten-i4".into());
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);

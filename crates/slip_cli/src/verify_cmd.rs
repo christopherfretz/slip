@@ -248,6 +248,7 @@ pub(crate) fn verify_pass(
         transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         files: None,
+        base_image: None,
     };
 
     let summary = match pool::run_with(
@@ -670,6 +671,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
         .to_bytes()
     }

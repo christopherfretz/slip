@@ -1607,6 +1607,7 @@ impl Builder {
             },
             pins,
             residue,
+            flat: None,
         }
     }
 }

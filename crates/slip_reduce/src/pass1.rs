@@ -52,6 +52,12 @@ pub(crate) struct Joined {
     pub ties: Ties,
     pub counters: BTreeMap<String, u64>,
     pub stats: Stats,
+    /// First decoded shard's `(index, base_image)` for mixed-image basis check
+    /// (`spec/edits.md` §8, M4; WP-464).
+    pub base_image: Option<(usize, Option<Digest>)>,
+    /// Least `(index, message)` where a shard's `base_image` disagreed with an
+    /// earlier shard's (internal consistency error, never a site outcome).
+    pub base_image_conflict: Option<(usize, String)>,
 }
 
 /// §6.3: a shard counter named `api.*` or `edits.*` is summed; for
@@ -86,6 +92,39 @@ impl Joined {
         a.claims += b.claims;
         for (x, y) in a.by_stance.iter_mut().zip(b.by_stance) {
             *x += y;
+        }
+        if let Some((idx, img)) = other.base_image {
+            self.record_base_image(idx, img);
+        }
+        if let Some((idx, msg)) = other.base_image_conflict
+            && self.base_image_conflict.as_ref().is_none_or(|(cur, _)| idx < *cur)
+        {
+            self.base_image_conflict = Some((idx, msg));
+        }
+    }
+
+    /// Records the base image observed by shard `index` and flags an internal
+    /// consistency error if the basis mixes images (`spec/edits.md` §8, M4).
+    pub fn record_base_image(&mut self, index: usize, image: Option<Digest>) {
+        match self.base_image {
+            None => self.base_image = Some((index, image)),
+            Some((_, expected)) if expected == image => {}
+            Some((_, expected)) => {
+                if self.base_image_conflict.as_ref().is_none_or(|(cur, _)| index < *cur) {
+                    let show = |x: Option<Digest>| match x {
+                        None => "base T(0)".to_owned(),
+                        Some(id) => format!("image {id}"),
+                    };
+                    self.base_image_conflict = Some((
+                        index,
+                        format!(
+                            "mixed-image basis: shard observes {}, earlier shard observed {}",
+                            show(image),
+                            show(expected),
+                        ),
+                    ));
+                }
+            }
         }
     }
 
@@ -122,6 +161,8 @@ fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
 pub(crate) struct Read<'a> {
     pub entry: BasisEntry,
     pub shard: Option<Shard>,
+    /// `Some(shard.base_image)` whenever a shard was decoded; `None` if absent.
+    pub base_image: Option<Option<Digest>>,
     pub _held: Option<Held<'a>>,
 }
 
@@ -141,7 +182,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(Shard, Digest), String> {
 /// an `Input` error naming the shard's observer.
 pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> {
     let observer = ctx.shards.observer(index);
-    let unparsed = Read { entry: BasisEntry { observer, shard: None }, shard: None, _held: None };
+    let unparsed = Read {
+        entry: BasisEntry { observer, shard: None },
+        shard: None,
+        base_image: None,
+        _held: None,
+    };
     let Some(bytes) =
         ctx.shards.open(index).map_err(|e| format!("the shard cannot be read: {e}"))?
     else {
@@ -159,8 +205,14 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     if shard.round != ctx.round {
         return Err(format!("the shard is of round {}, not {}", shard.round, ctx.round));
     }
+    let observed_base_image = shard.base_image;
     if shard.outcome.status != Status::Ok {
-        return Ok(unparsed);
+        return Ok(Read {
+            entry: BasisEntry { observer, shard: None },
+            shard: None,
+            base_image: Some(observed_base_image),
+            _held: None,
+        });
     }
     let Some(edits) = &shard.edits else {
         return Err("an ok shard has no edits section".into());
@@ -235,6 +287,7 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     Ok(Read {
         entry: BasisEntry { observer, shard: Some(id) },
         shard: Some(shard),
+        base_image: Some(observed_base_image),
         _held: Some(held),
     })
 }

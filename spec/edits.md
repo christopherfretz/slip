@@ -2455,8 +2455,8 @@ record (§10.6; `exec.md` §2 says which names count). Round 0 is never a
 transform's: it is `slip parse`'s, and that of the pre shards of `slip
 verify`. A round number is not reused while anything of a later round
 remains, and `slip verify` does not take a round of a transform's run
-(`exec.md` §8.7). (A round is one application of edits, `verify.md` §3; a
-run that applies edits more than once is M4.)
+(`exec.md` §8.7). A round is one application of edits (`verify.md` §3);
+multi-pass composition of edit sets and images is §8.7 (M4).
 
 ### 8.1 Steps
 
@@ -2859,6 +2859,141 @@ nor a false refusal; and the two right ones (`cargo xtask corpus script
 --build`, `corpus rename --build`, `harness.md` §6.5). A build alone
 judges only a failure. The count judges acceptance; it never changes
 it.
+
+### 8.7 Multi-pass composition (M4)
+
+A multi-pass run (WP-464) produces a sequence of images `T(0), T(1), …, T(k)`
+where `T(0)` is the working tree on disk and each `T(i)` (`i >= 1`) is
+represented against `T(0)` by one **flat edit set** `F(i)` and one **overlay**
+`OVLY(i)`. Overlays never chain: every pass `i` is built directly over `T(0)`,
+and every downstream consumer (`apply`, `patch`, `Declared`, `verify` / G-str)
+reads `F(i)` and `OVLY(i)` unchanged.
+
+#### 8.7.1 Flat edit sets and provenance (`EDTS` section 5)
+
+An accepted `EditSet` is a **flat edit set** iff it carries critical section 5
+(`flat`, `FlatSet`), omitted when absent so one-pass non-flat `EDTS` files keep
+byte-identical encodings (`m4_cond1_non_flat_rejects_zero_width_and_omits_section_5`,
+`m4_cond1_one_pass_edts_ovly_patch_byte_identical`,
+`m4_cond1_one_pass_run_omits_m4_sections_and_matches_flat_build`).
+
+In a flat edit set, `state` MUST be `Accepted`, `insertions.edits` and
+`insertions.groups` MUST be empty, and `flat.provenance` MUST be parallel to
+`edits` (`provenance.len() == edits.len()`). A zero-width `Edit` (`lo == hi`,
+non-empty `pieces`) is allowed ONLY in a flat edit set; a non-flat edit set
+holding `lo == hi` is rejected on validation and on read, and `slip_reduce`
+never emits a flat edit set or a zero-width `Edit`
+(`m4_cond1_non_flat_rejects_zero_width_and_omits_section_5`,
+`m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat`). Empty files
+(`size == 0`) are edited by a zero-width flat `Edit` at `0..0`
+(`m4_flat_geometry_and_provenance_invariants_enforced`,
+`m4_cond6_empty_file_and_delete_then_repopulate`).
+
+Each `EditProvenance` entry records:
+- `origins`: non-empty, strictly ascending `ProvenanceSite { pass (>= 1), file,
+  lo, hi, rung, insertion: Option<InsertionOrigin> }`, where `InsertionOrigin {
+  at, side, rank, token, inline }` preserves the settled insertion's original
+  site metadata and whether `compose::settle` wrote it inline;
+- `subjects`: sorted unique union of all contributing edits' subjects;
+- `tiers`: bitwise OR of all contributing edits' tiers (non-zero);
+- `macro_sites`: sorted unique union of all contributing edits' `macro_site`s;
+- `notes`: sorted unique union of all contributing edits' `notes`, uncapped
+  (while `Edit.notes` remains bounded by `FIRST_MAX`).
+
+Merging edits unions every provenance field without loss or duplication
+(`m4_edts_flat_section_5_round_trip_and_uncapped_provenance`,
+`m4_cond4_provenance_unions_origins_insertions_macros_and_uncapped_notes`).
+Every reader that inspects `insertions.edits` on a one-pass set reads the same
+facts from a flat set's provenance (guard G1, guarded-pair fallback attribution,
+wrap-directive accounting, and edit-count reporting:
+`m4_cond4_flat_insertions_readers_guard_and_counts`,
+`m4_cond4_flat_set_pair_attribution_reads_provenance`).
+
+#### 8.7.2 Settling, zero-width ordering, and `flatten(F, ES)`
+
+Settling of `InsertEdit`s runs **exactly once**, through `slip_apply::compose`'s
+existing settling pipeline, when an `InsertEdit` enters a flat set
+(`settle_to_flat` / `flatten`). No second settler exists and `flatten` never
+interprets program text or decides spacing, `#line` directives, or token gaps
+(`m4_cond2_single_settling_no_re_settling`). An `InsertEdit` of `ES` bound to a
+token written by `F` is validated against `T(k - 1)`'s bytes (from Kiln's parse
+of the base image), never by inventing a `T(0)` token
+(`m4_cond5_insert_bound_to_token_written_by_base`).
+
+Ordering at one byte offset is deterministic:
+- Several zero-width edits at the same offset `p` merge into one flat edit at
+  `(p, p)` whose pieces are in the order the later pass observed the bytes
+  (`m4_cond3_mixed_same_offset_insertions_deterministic_order`).
+- A zero-width edit at `p` meeting a replace edit `[a, p)` or `[p, b)` merges
+  into one flat edit over the union `[a, p)` or `[p, b)`, and a flat edit set
+  containing an unmerged zero-width edit meeting a replace endpoint is rejected
+  (`m4_cond3_zero_width_meeting_replace_merges_over_union`,
+  `m4_flat_geometry_and_provenance_invariants_enforced`).
+- A zero-width edit whose pieces become empty (e.g. a later pass deletes a
+  pass-1 insertion) is pruned (`m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
+
+Given a base flat edit set `F` (in `T(0)` coordinates) and an accepted pass
+edit set `ES` (in `T(k - 1) = apply(F, T(0))` coordinates), `flatten(F, ES)`
+produces `F(k)` in `T(0)` coordinates covering all four cases of piece-level
+composition:
+1. `ES` range inside original untouched bytes of `F`: mapped to exact `T(0)`
+   range (`m4_case1_edit_in_original_gap`).
+2. `ES` range inside written text or a settled insertion of `F`: replaces the
+   exact slice of `F`'s pieces without re-settling
+   (`m4_case2_edit_inside_written_text_and_settled_insertion`).
+3. `ES` range inside a `Piece::Copy` of `F`: splits ONLY that destination's
+   copy piece; any second destination copying the same source range stays
+   untouched (`m4_case3_edit_inside_copy_used_in_two_destinations`). When `ES`
+   modifies the source file of a surviving `Piece::Copy` of `F`, that copy is
+   materialized from `T(0)` + `F`'s carried edits (carrying only edits with
+   `c.lo <= e.lo && e.lo < c.hi && e.hi <= c.hi`, never a zero-width edit at
+   `c.hi`) so pass-`k` source edits never leak into pass-`(k-1)` copies
+   (`m4_copy_does_not_carry_zero_width_edit_at_hi_endpoint`).
+4. `ES` range straddling written text and original bytes (or multiple edits of
+   `F`): forms one flat edit over the connected component's `T(0)` union,
+   preserving exact pieces and unioning provenance of every absorbed edit
+   (`m4_case4_edit_straddling_written_and_original_bytes`).
+
+**Invariant I4.** For every file named by `F`, `ES`, or `F(k) = flatten(F, ES)`,
+`apply(flatten(F, ES), T(0)) == apply(ES, apply(F, T(0)))` byte for byte
+(`m4_property_invariant_i4_deterministic_with_shrinker`,
+`m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`;
+also checkable on corpus runs with `--assert-flatten-i4`). Downstream `patch`,
+`Declared.tokens`, and `verify` G-str stringized-argument acceptance operate on
+`F(k)` and its overlay unchanged
+(`m4_downstream_final_patch_two_pass_flat_set`,
+`m4_downstream_declared_tokens_two_pass_flat_set`,
+`m4_downstream_stringized_argument_acceptance_on_two_pass_flat_set`).
+
+#### 8.7.3 Image store object (`IMAG`), map on base image, and mixed-image basis
+
+An **image object** (kind `IMAG`, version 1, section 1 `image`, stored under
+`images/<id>.imag`) records one pass's image:
+`plan`, `pass (>= 1)`, `flat` (`EDTS` id), `overlay` (`OVLY` id), `base`
+(`opt<IMAG id>`, `None` iff `pass == 1`, history only), `declared` (`DECL` id),
+and canonical sorted `residue` (`m4_imag_round_trip_binary_json_and_content_id`,
+`m4_imag_validation_rejects_bad_pass_base_and_residue`,
+`crates/slip_exec/tests/objects.rs`).
+
+A map job on a base image carries `base_image: opt<digest>` in worker Protocol 4
+(`exec.md` §5.2; refused on `Phase::Verify`:
+`s5_2_job_extra_reaches_the_worker`,
+`s5_2_run_with_refuses_what_the_task_refuses`). The map worker reads `IMAG`,
+loads ONLY `IMAG.overlay` over `T(0)` (never reading or chaining `IMAG.base`),
+parses through that single overlay so emitted claims carry the overlay's post
+blob ids, and records `base_image` in `SHRD` critical section 51 (`base_image`,
+Map-only, omitted when `None`:
+`m4_shrd_section_51_base_image_round_trip_and_map_only`,
+`m4_map_job_on_base_image_sees_pass1_bytes_without_chaining`).
+
+Every shard given to a single `slip_reduce` invocation MUST share the same
+`base_image` (`None`, or the same `Some(id)`), including `Diagnosed` shards.
+Mixing shards from different base images is an **internal consistency error**
+(`ReduceError::Input`), never a site outcome or plan-time refusal
+(`m4_reduce_refuses_mixed_image_basis_none_and_some`,
+`m4_reduce_refuses_mixed_image_basis_two_distinct_images`,
+`m4_reduce_refuses_mixed_image_basis_even_when_one_shard_diagnosed`,
+`m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat`).
 
 ## 9. Native rename
 

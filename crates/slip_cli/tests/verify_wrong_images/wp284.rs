@@ -94,6 +94,7 @@ fn whole_files(plan: Digest, transform: Digest, pre: &Path, post: &Path) -> Edit
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     set.validate().unwrap_or_else(|e| panic!("the edit set is invalid: {e}"));
     set

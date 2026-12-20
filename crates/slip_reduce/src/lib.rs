@@ -499,6 +499,9 @@ fn first_pass_run(
                 entries.push(BasisEntry { observer: ctx.shards.observer(index), shard: None });
             }
             Ok(r) => {
+                if let Some(img) = r.base_image {
+                    joined.record_base_image(index, img);
+                }
                 if r.shard.is_none() && !ctx.shards.claim_alternatives(index).is_empty() {
                     least.offer(index, "a judge alternative has no checked map shard".into());
                 }
@@ -837,6 +840,11 @@ fn run(
                 format!("the subject {id} has a rule other than an earlier shard gives it"),
             ));
         }
+    }
+    if let Some((c, msg)) = joined.base_image_conflict.take()
+        && error.as_ref().is_none_or(|(i, _)| c < *i)
+    {
+        error = Some((c, msg));
     }
 
     // The merged stream opens with the observer records (they sort first):

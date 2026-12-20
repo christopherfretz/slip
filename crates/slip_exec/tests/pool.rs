@@ -598,12 +598,22 @@ fn s5_2_job_extra_reaches_the_worker() {
         (Phase::Map, JobExtra::default(), named(&[("fake.jobs", 1)])),
         (
             Phase::Map,
-            JobExtra { transform: Some(Digest([0x31; 32])), post: None, files: None },
+            JobExtra {
+                transform: Some(Digest([0x31; 32])),
+                post: None,
+                files: None,
+                base_image: None,
+            },
             named(&[("fake.jobs", 1), ("fake.transform", 0x31)]),
         ),
         (
             Phase::Map,
-            JobExtra { transform: None, post: None, files: Some(Digest([0x34; 32])) },
+            JobExtra {
+                transform: None,
+                post: None,
+                files: Some(Digest([0x34; 32])),
+                base_image: None,
+            },
             named(&[("fake.files", 0x34), ("fake.jobs", 1)]),
         ),
         (
@@ -619,6 +629,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                     ]),
                 }),
                 files: None,
+                base_image: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -638,6 +649,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                     image: PostImage::Overlay(Digest([0x33; 32])),
                 }),
                 files: None,
+                base_image: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -646,6 +658,16 @@ fn s5_2_job_extra_reaches_the_worker() {
                 ("fake.post.overlay", 0x33),
                 ("fake.post.pre", 1),
             ]),
+        ),
+        (
+            Phase::Map,
+            JobExtra {
+                transform: Some(Digest([0x41; 32])),
+                post: None,
+                files: None,
+                base_image: Some(Digest([0x44; 32])),
+            },
+            named(&[("fake.base_image", 0x44), ("fake.jobs", 1), ("fake.transform", 0x41)]),
         ),
     ];
     let mut store = open(&dir);
@@ -673,21 +695,50 @@ fn s5_2_run_with_refuses_what_the_task_refuses() {
     let sampler = FakeSampler::new(Mode::Real);
     let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
     let cases = [
-        (Phase::Map, JobExtra { transform: None, post: Some(post.clone()), files: None }, "a post"),
         (
             Phase::Map,
-            JobExtra { transform: Some(Digest([2; 32])), post: None, files: Some(Digest([3; 32])) },
+            JobExtra { transform: None, post: Some(post.clone()), files: None, base_image: None },
+            "a post",
+        ),
+        (
+            Phase::Map,
+            JobExtra {
+                transform: Some(Digest([2; 32])),
+                post: None,
+                files: Some(Digest([3; 32])),
+                base_image: None,
+            },
             "both files and a transform",
         ),
         (
             Phase::Verify,
-            JobExtra { transform: Some(Digest([2; 32])), post: Some(post.clone()), files: None },
+            JobExtra {
+                transform: Some(Digest([2; 32])),
+                post: Some(post.clone()),
+                files: None,
+                base_image: None,
+            },
             "a transform",
         ),
         (
             Phase::Verify,
-            JobExtra { transform: None, post: Some(post), files: Some(Digest([3; 32])) },
+            JobExtra {
+                transform: None,
+                post: Some(post.clone()),
+                files: Some(Digest([3; 32])),
+                base_image: None,
+            },
             "files",
+        ),
+        (
+            Phase::Verify,
+            JobExtra {
+                transform: None,
+                post: Some(post),
+                files: None,
+                base_image: Some(Digest([4; 32])),
+            },
+            "base image",
         ),
         (Phase::Verify, JobExtra::default(), "no post"),
     ];
@@ -760,7 +811,7 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 1, not 3",
+            "protocol violation: Ready for protocol 1, not 4",
         ),
         (
             WorkerCommand {

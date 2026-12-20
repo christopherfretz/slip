@@ -1397,6 +1397,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
+            if a.assert_flatten_i4 {
+                verify_corpus_flatten_i4(&store, edit_set, &built)?;
+            }
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
             for f in &built.files {
                 if f.post.content != f.pre.content {
@@ -1694,6 +1697,82 @@ fn residue_readers(set: &EditSet, tracks: &[UnitTrack]) -> BTreeMap<Vec<u8>, BTr
             (path.clone(), readers.collect())
         })
         .collect()
+}
+
+/// Verifies Invariant I4 (`spec/edits.md` §8, M4; WP-464) on a corpus run's
+/// accepted edit set and built overlay when `--assert-flatten-i4` is set:
+/// settles `edit_set` into a flat edit set, builds its post-image over `T(0)`,
+/// and checks every edited file byte for byte against the overlay's blobs.
+fn verify_corpus_flatten_i4(
+    store: &Store,
+    edit_set: &EditSet,
+    overlay: &slip_model::Overlay,
+) -> Result<()> {
+    let flat = slip_apply::flatten::settle_to_flat(edit_set, 1, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: settle_to_flat failed: {e:?}")))?;
+    let flat_built = slip_apply::flatten::build_flat(&flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: build_flat failed: {e:?}")))?;
+    let flat_blobs: BTreeMap<Digest, &[u8]> =
+        flat_built.blobs.iter().map(|(id, bytes)| (*id, bytes.as_slice())).collect();
+    let flat_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        flat_built.overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let ov_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let mut all_paths: BTreeSet<&[u8]> = BTreeSet::new();
+    all_paths.extend(ov_by_path.keys().copied());
+    all_paths.extend(flat_by_path.keys().copied());
+    for path in all_paths {
+        let ov_bytes: Vec<u8> = match ov_by_path.get(path) {
+            Some(ov_file) => store
+                .read_blob(&ov_file.post.content)
+                .map_err(|e| commands::store_failure(store.root(), &e))?
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: overlay blob {} for {} missing from store",
+                        ov_file.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?,
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        let flat_bytes: Vec<u8> = match flat_by_path.get(path) {
+            Some(ff) => flat_blobs
+                .get(&ff.post.content)
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: flat blob {} missing for {}",
+                        ff.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?
+                .to_vec(),
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        if ov_bytes != flat_bytes {
+            let diff = ov_bytes
+                .iter()
+                .zip(&flat_bytes)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| ov_bytes.len().min(flat_bytes.len()));
+            return Err(Failure::Input(format!(
+                "assert-flatten-i4: I4 violated on {}: overlay len {}, flat len {}, first diff at byte {diff}",
+                String::from_utf8_lossy(path),
+                ov_bytes.len(),
+                flat_bytes.len()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Every reader of each listed file is in the final fold's frozen set.
@@ -2380,7 +2459,7 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
     let run = pool::run_with(
         store,
         plan_id,
@@ -3412,6 +3491,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         assert_eq!(
             unvouched_edit(&set, &explanation, std::slice::from_ref(&failed)),
