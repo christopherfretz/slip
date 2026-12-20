@@ -90,19 +90,23 @@ const CALLS: &str = r"int ua() {
 }
 ";
 
-/// One transform, three independent observers. Keep the two reduction
+/// One transform, four independent observers. Keep the two reduction
 /// fixtures at C++17 and the pack controls at C++26.
 #[test]
-fn wp291_pack_free_sites_are_accepted_and_listed() {
+fn wp291_wp288_pack_free_sites_are_accepted_and_listed() {
     let t = Tree::new("wp291-accepted");
     let declarations = "int foo(int a, int b);\nint bar(int a, int b);\n";
     let header = |body: &str| format!("#pragma once\nnamespace lib {{\n{declarations}{body}}}\n");
     let controls = header(CONTROLS);
     let parallel = header(PARALLEL);
+    let lambda = header(
+        "template <class T> int each(T x) {\n  auto l = [](int y) { return foo(y, 2); };\n  return l(1) + int(x);\n}\n",
+    );
     let moves = format!("#pragma once\nnamespace moves {{\n{MOVE_ONLY}}}\n");
     let restore = || {
         t.write("src/lib.h", &controls);
         t.write("src/parallel.h", &parallel);
+        t.write("src/lambda.h", &lambda);
         t.write("src/moves.h", &moves);
     };
     restore();
@@ -114,7 +118,16 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
         "#include \"moves.h\"\nint use_moves() { int nums[6] = {};
         return moves::each(nums, [](int v) -> moves::Error { return moves::Error(v); }).value; }\n",
     );
-    t.db(&[("src/a.cpp", "-std=c++26"), ("src/b.cpp", "-std=c++17"), ("src/c.cpp", "-std=c++17")]);
+    t.write(
+        "src/lambda.cpp",
+        "#include \"lambda.h\"\nint lambda_user() { return lib::each(2); }\n",
+    );
+    t.db(&[
+        ("src/lambda.cpp", ""),
+        ("src/a.cpp", "-std=c++26"),
+        ("src/b.cpp", "-std=c++17"),
+        ("src/c.cpp", "-std=c++17"),
+    ]);
     let dir = t.path("times");
     std::fs::create_dir_all(&dir).unwrap();
     let s = t.run(
@@ -125,11 +138,12 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
     );
     assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
     assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
-    assert!(s.check.has_line("tier by_outcome: strict 0, by_outcome 3, not_accepted 0"), "{s:?}");
+    assert!(s.check.has_line("tier by_outcome: strict 0, by_outcome 4, not_accepted 0"), "{s:?}");
     assert_eq!(s.check.code(), Some(0));
     assert_eq!(s.apply.as_ref().unwrap().code(), Some(0));
     let shards = verify_shards(&t);
-    assert_eq!(shards.len(), 3);
+    assert_eq!(shards.len(), 4);
+    super::wp288_a_consequence_through_a_lambda_in_a_template(&t, &s);
     controls_listed(&t, site_observer(&shards, &t, "src/lib.h"));
     assert_observer_sites(
         site_observer(&shards, &t, "src/parallel.h"),
