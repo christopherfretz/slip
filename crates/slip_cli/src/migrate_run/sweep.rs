@@ -267,6 +267,7 @@ pub(super) fn project(
 }
 
 pub(super) struct ResultOfPass {
+    pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
     pub stop: String,
@@ -281,7 +282,7 @@ pub(super) struct ResultOfPass {
 
 /// A confirmed slot answers only the corresponding binding. A kept
 /// spelling or missing parse can still block the whole image (WP-250).
-fn publishable(
+pub(super) fn publishable(
     checked: &MigrationReport,
     verdict: &publication::Verdict,
     slots: usize,
@@ -746,6 +747,10 @@ impl Projection {
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
+            if basis.pass.is_some() && self.blame.len() as u64 >= budget {
+                stop = "judge_limit";
+                break;
+            }
             if !complete {
                 break;
             }
@@ -775,6 +780,10 @@ impl Projection {
                     || !set.insertions.refusals.is_empty())
             {
                 stop = "pass_abandoned";
+                break;
+            }
+            if unchanged && basis.pass.is_some_and(|p| p.bank.is_some()) {
+                stop = "no_advance";
                 break;
             }
             let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
@@ -823,13 +832,16 @@ impl Projection {
                 slip_apply::build_counted(
                     &set,
                     id,
-                    &DiskFiles,
+                    basis.pass.map_or(&DiskFiles as &dyn slip_apply::Files, |p| p),
                     &all_kept,
                     &heads,
                     &mut |_, bytes| blobs.put(bytes).map(|_| ()),
                 )
                 .map_err(|e| Failure::Input(format!("site ladder apply: {e:?}")))?
             };
+            if let Some(bank) = basis.pass.and_then(|p| p.bank) {
+                super::passes::include_base(&mut overlay, &bank.overlay);
+            }
             let mut sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
             // Keep a retired reader in scope when a shared slot still has
             // other trials. The judge must check its input identity afresh.
@@ -1012,6 +1024,7 @@ impl Projection {
             stop: stop.into(),
             counts,
             report,
+            ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
             frozen: self.withdrawal.frozen(),

@@ -69,8 +69,16 @@ mod blame;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod passes;
 pub(crate) mod placement;
 mod publication;
+
+pub(crate) fn pre_lane(pass: u64) -> u64 {
+    judge::FIRST_JUDGE_ROUND + pass - 1
+}
+pub(crate) fn observations(store:&Store, verify: u64) -> Result<PathBuf> {
+    Ok(store.scratch_dir().map_err(|e|commands::store_failure(store.root(),&e))?.join(format!("observations-{verify}")))
+}
 mod repairs;
 mod requal_chains;
 mod sweep;
@@ -476,7 +484,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = fs::remove_dir_all(&sites);
         result?;
     }
-    let survey_shards = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
+    let initial_surveys = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
     let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
 
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
@@ -530,13 +538,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_fold: Option<FoldOutput> = None;
     let mut final_retained = RetainedSpellings::new();
     let mut final_heads = HeadObligations::new();
-    let mut final_judged = None;
+    let mut final_judged: Option<(
+        Digest,
+        std::sync::Arc<slip_model::Overlay>,
+        slip_apply::LineCounts,
+    )> = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
-    let file_source = DiskFileSource;
+    let mut bank: Option<passes::Bank> = None;
+    let mut pass_log = passes::Log::default();
+    let mut saved_tracks = None;
+    let mut final_declared = None;
     let part_loader = StoreBasisParts(&store);
 
     // WP-361: a round that grows the fallback set takes no pins and does not
@@ -548,9 +563,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // reader (finitely many) and does not count toward `max_rounds`.
     let mut gate_rounds = 0u64;
     let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds + gate_rounds {
+    while if a.passes > 1 {
+        round < a.passes
+    } else {
+        round < a.max_rounds + growth_rounds + gate_rounds
+    } {
         round += 1;
         let round_start = Instant::now();
+        let file_source = passes::Base { rule: &rule, bank: bank.as_ref() };
+        let surveys = if let Some(b) = &bank {
+            survey_round = 0;
+            Some(b.observations(&store, &plan, &sel_indices, &mut ladder_survey)?)
+        } else {
+            None
+        };
+        let survey_shards = surveys.as_ref().unwrap_or(initial_surveys);
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
@@ -697,6 +724,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 transform_id,
                 dir,
                 (judge, census, a.site_ladders),
+                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
                 &a.run,
                 err,
             )
@@ -954,6 +982,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
+                pass: (a.passes > 1).then_some(&file_source),
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -981,7 +1010,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &ownership,
                         &fold_out,
                         &store,
-                        &strict_surveys,
+                        survey_shards,
                         extra,
                         created,
                     )
@@ -989,6 +1018,107 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut judge_driver,
                 err,
             )?;
+            let mut advance = false;
+            if a.passes > 1 {
+                let mut state = "abandoned";
+                let mut gained = 0;
+                let mut next_bank = None;
+                if let Some(winner) = &mut result.winner
+                    && winner.set.state == SetState::Accepted
+                    && let Some((judged, image, lines)) = &mut winner.final_image
+                {
+                    let flat = passes::compose(
+                        bank.as_ref(),
+                        &winner.set,
+                        round,
+                        &result.ladders,
+                        a.assert_flatten_i4,
+                    )?;
+                    let stays = result.pins.union(&result.withdrawn).copied().collect();
+                    let mut cumulative = fold_out.clone();
+                    if let Some(first) = &final_fold {
+                        cumulative.residents.clone_from(&first.residents);
+                    }
+                    let created = sweep_created.union(&result.created).copied().collect();
+                    let declared = build_declared_with_repairs(
+                        &rule,
+                        &ownership,
+                        &cumulative,
+                        &store,
+                        &strict_surveys,
+                        &stays,
+                        &created,
+                    )?;
+                    let verify = result.gate.as_ref().expect("judged winner").verify_round;
+                    let mut accepted = true;
+                    let local_id = *judged;
+                    let mut published = std::sync::Arc::clone(image);
+                    if let Some(prior) = &bank {
+                        if image.files.iter().all(|f| f.pre == f.post) {
+                            accepted = false;
+                            state = "no_advance";
+                        } else {
+                            let built = passes::combined(&store, &flat, &prior.overlay, image)?;
+                            let mut gate_basis = judge::Basis { pass: None, ..basis };
+                            let gate = passes::gate(
+                                &mut gate_basis,
+                                &built,
+                                &declared,
+                                &mut judge_driver,
+                                err,
+                            )?;
+                            pass_log.sweeps += 1;
+                            accepted = gate.0;
+                            if accepted {
+                                published = built;
+                                *judged = gate.1;
+                                *image = std::sync::Arc::clone(&published);
+                                winner.set_id = image.edits;
+                                winner.set = flat.clone();
+                                result.gate = Some(gate.2);
+                                if let Some((_, _, previous)) = &final_judged {
+                                    lines.directives += previous.directives;
+                                    lines.shifted_edits += previous.shifted_edits;
+                                }
+                            } else {
+                                result.stop = "final_gate_refuted".into();
+                            }
+                        }
+                    }
+                    if accepted {
+                        next_bank = Some(passes::Bank::publish(
+                            &store,
+                            round,
+                            bank.as_ref(),
+                            flat,
+                            published,
+                            &declared,
+                            verify,
+                            local_id,
+                        )?);
+                        final_declared = Some(declared);
+                        state = "banked";
+                        gained = fold_out.mover_units.iter().filter(|k| !stays.contains(*k)).count()
+                            as u64;
+                        result.created = created;
+                        advance = round < a.passes;
+                    }
+                } else if result.stop == "no_advance" || result.stop == "base_verified" {
+                    state = "no_advance";
+                }
+                pass_log.record(
+                    &result,
+                    gained,
+                    elapsed_ns(round_start),
+                    state,
+                    next_bank.as_ref().or(bank.as_ref()).map(|b| b.id),
+                );
+                if bank.is_some() && next_bank.is_none() {
+                    tracks = saved_tracks.take().expect("banked tracks");
+                    break;
+                }
+                bank = next_bank;
+            }
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
@@ -1075,7 +1205,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
             }
+            if let Some(prior) = &final_fold {
+                reported.mover_units.extend(&prior.mover_units);
+                reported.mover_units.sort_unstable();
+                reported.mover_units.dedup();
+                reported.residents.clone_from(&prior.residents);
+                if let Some(last) = rounds.last_mut() {
+                    last.movers = reported.mover_units.len() as u64;
+                    last.stayers = reported.stayer_units.len() as u64;
+                }
+            }
             final_fold = Some(reported);
+            if advance {
+                saved_tracks = Some(tracks.clone());
+                frozen.clear();
+                for t in &mut tracks {
+                    t.inputs.clear();
+                    t.refusal_reasons.clear();
+                }
+                fact_placement = placement::Prepared::default();
+                continue;
+            }
             break;
         }
         let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
@@ -1103,6 +1253,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             offers.withhold(&withheld);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
+                pass: None,
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -1330,6 +1481,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && final_judged.is_none()
         {
             let basis = judge::Basis {
+                pass: None,
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -1541,6 +1693,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .as_ref()
                 .zip(final_fold.as_ref())
                 .map(|(path, fold)| {
+                    if let Some(decl) = final_declared {
+                        return Ok((path, decl));
+                    }
                     build_declared_with_repairs(
                         &rule,
                         &ownership,
@@ -1651,7 +1806,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wall_ns: elapsed_ns(coordinator_start),
             peaks: WorkerPeaks { max: coordinator_peak, sum: coordinator_peak },
         };
-        let doc = render_summary_json(
+        let mut doc = render_summary_json(
             &plan_id,
             plan.closed_world,
             &placement_report,
@@ -1676,6 +1831,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if a.passes > 1 {
+            pass_log.append(&mut doc, a.passes, a.judge_rounds);
+        }
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
         write_file_atomic(summary_path, text.as_bytes())?;
@@ -2652,6 +2810,7 @@ fn run_plan_map(
     transform_id: Digest,
     sites_dir: &Path,
     (collect_judge, census, physical): (bool, bool, bool),
+    (pre, base_image): (bool, Option<Digest>),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -2678,7 +2837,10 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
+    if pre {
+        worker.args.push("--migrate-pre".into());
+    }
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image };
     let run = pool::run_with(
         store,
         plan_id,

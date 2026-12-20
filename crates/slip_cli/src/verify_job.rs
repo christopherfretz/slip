@@ -91,6 +91,8 @@ pub struct Params {
 
 /// The pre shard of step 0, as read from the store.
 struct Pre {
+    // The exact earlier image, for span guards and the detailed pre walk.
+    buffers: BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
     shard: Shard,
     /// Its content id.
     id: Digest,
@@ -168,7 +170,7 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None)
+    verify_caching_diagnostics(store, job, params, published, None, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -178,6 +180,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -216,8 +219,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // The overlay form (§5.1, WP-074) loads "the pre shard's inputs (every
     // file of the overlay if the pre shard is not usable)" first.
     let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
-    let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first, &active_openings, diagnostics)?;
+    let (mut shard, output, mut through) = step_1(
+        store,
+        params,
+        observer,
+        job.round,
+        detail,
+        first,
+        &active_openings,
+        diagnostics,
+        observation,
+    )?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -777,6 +789,7 @@ fn step_1<'o>(
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
@@ -795,6 +808,7 @@ fn step_1<'o>(
                 first,
                 existing_openings,
                 diagnostics,
+                observation,
             )
         }
     }
@@ -857,6 +871,7 @@ fn overlay_walk<'o>(
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
     mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    mut observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -886,6 +901,11 @@ fn overlay_walk<'o>(
         // obligation reads the record's body tokens and expansions (WP-385).
         let obligated = l.overlay().obligation_count() != 0;
         options.pp_record |= !rules.is_empty() || obligated;
+        if observation.is_some() {
+            options.written = true;
+            options.odr_uses = true;
+            options.pp_record = true;
+        }
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -898,6 +918,9 @@ fn overlay_walk<'o>(
                 let missing = l.missing(unit.inputs(), &read);
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
+                }
+                if let (Some(observe), Some(files)) = (&mut observation, files) {
+                    observe.observe(unit, files);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
@@ -957,6 +980,12 @@ fn overlay_walk<'o>(
                 (read, missing, Some((walked, unit.lookups().cloned())))
             },
         )?;
+        if let (Some(observe), Some(files)) = (&mut observation, files)
+            && observe.walked.is_some()
+            && shard.outcome.status == Status::Ok
+        {
+            observe.publish(store, files, shard.clone())?;
+        }
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
         }
@@ -1222,6 +1251,12 @@ fn pre_image(
     let mut base = ParseOptions::default();
     // L0: the digest's ledger of written names reads the table (`image::parse_with`).
     base.written = true;
+    let entries: Vec<_> = pre
+        .buffers
+        .iter()
+        .map(|(path, bytes)| (path.as_slice(), std::sync::Arc::clone(bytes)))
+        .collect();
+    base.overlay = &entries;
     let parse_opts = parse_options_with_edits(&params.declared, base, edits);
     let (pre_shard, parsed): (Shard, Option<PreParse>) = {
         let (shard, ran) = params.image.parse_unit(
@@ -2506,7 +2541,17 @@ fn read_pre(store: &Store, job: &Job, round: u64) -> Result<Option<Pre>, String>
             job.observer.id
         ));
     }
-    Ok(Some(Pre { shard, id }))
+    let mut buffers = BTreeMap::new();
+    if let Some(base) = shard.base_image {
+        let (_, oid, overlay) = crate::worker::read_base_image_overlay(store, base, &mut None)?;
+        let mut loaded = Loaded::new(&overlay, oid);
+        loaded.index()?;
+        loaded.load_all(store)?;
+        for (path, bytes) in loaded.entries() {
+            buffers.insert(path.to_vec(), std::sync::Arc::clone(bytes));
+        }
+    }
+    Ok(Some(Pre { shard, id, buffers }))
 }
 
 /// Guard G2: the first path, in path order, whose entry is not the same
@@ -2695,11 +2740,17 @@ fn overlay_guards(
         for &(path, ref post_bytes) in loaded.entries() {
             let Some(i) = overlay.find(path) else { continue };
             let file = &overlay.files[i];
-            let Ok(pre_bytes) = std::fs::read(OsStr::from_bytes(path)) else {
+            let disk;
+            let pre_bytes: &[u8] = if let Some(bytes) = pre.buffers.get(path) {
+                bytes
+            } else if let Ok(bytes) = std::fs::read(OsStr::from_bytes(path)) {
+                disk = bytes;
+                &disk
+            } else {
                 return Some(format!("pre-image: {} changed since the map phase", show_path(path)));
             };
             if pre_bytes.len() as u64 != file.pre.size
-                || content_digest(&pre_bytes) != file.pre.content
+                || content_digest(pre_bytes) != file.pre.content
             {
                 if pre_inputs.iter().any(|p| p.path == path) {
                     return Some(format!(
@@ -2709,7 +2760,7 @@ fn overlay_guards(
                 }
                 return Some(SPANS_MISMATCH_REASON.to_owned());
             }
-            if !check_overlay_spans(&pre_bytes, post_bytes, &file.spans) {
+            if !check_overlay_spans(pre_bytes, post_bytes, &file.spans) {
                 return Some(SPANS_MISMATCH_REASON.to_owned());
             }
         }

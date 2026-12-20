@@ -507,6 +507,7 @@ pub struct MigrateRunArgs {
     pub max_pins: Option<u64>,
     pub residue_budget: u64,
     /// Total post-image judge pass limit. Zero uses C-plan only.
+    pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub patch: Option<PathBuf>,
@@ -550,6 +551,7 @@ pub struct WorkerArgs {
     pub verify_diagnostics_dir: Option<PathBuf>,
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
+    pub migrate_pre: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1530,6 +1532,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-rounds",
         "--max-pins",
         "--residue-budget",
+        "--passes",
         "--judge-rounds",
         "--site-ladders",
         "--patch",
@@ -1571,6 +1574,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let site_ladders = values.flag("--site-ladders");
+    let passes = values.number("--passes", 1)?;
+    if passes.is_some() && !site_ladders {
+        return usage("`--passes` requires `--site-ladders`");
+    }
     let judge_rounds = values
         .number("--judge-rounds", u64::from(site_ladders))?
         .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
@@ -1596,6 +1603,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_rounds,
         max_pins,
         residue_budget,
+        passes: passes.unwrap_or(1),
         judge_rounds,
         site_ladders,
         patch,
@@ -1687,6 +1695,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
+            "--migrate-pre",
             "--closed-world",
         ],
         &[
@@ -1695,6 +1704,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
+            "--migrate-pre",
             "--migrate-physical",
         ],
         &[],
@@ -1760,6 +1770,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judge_sites,
         migrate_physical,
         migrate_census,
+        migrate_pre: values.flag("--migrate-pre"),
         verify_ladders: values.flag("--verify-ladders"),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

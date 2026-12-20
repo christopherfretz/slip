@@ -45,7 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -109,6 +109,7 @@ pub struct Options {
     pub max_rounds: u64,
     pub residue_budget: u64,
     pub site_ladders: bool,
+    pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -505,6 +506,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
+    let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
@@ -528,6 +530,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
+            "--passes" if passes.is_none() => {
+                passes = Some(parse_limit(arg, &value()?, 1)?);
+            }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
             }
@@ -556,6 +561,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--keep" if !keep => keep = true,
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
+            | "--passes"
             | "--judge-rounds"
             | "--from"
             | "--to"
@@ -572,6 +578,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         }
     }
 
+    if passes.is_some() && !site_ladders {
+        return Err("--passes requires --site-ladders".into());
+    }
     check_judge_limit(site_ladders, judge_rounds)?;
     let (from, to) = namespaces(from, to)?;
     if corpus == "llvm" && only.is_empty() {
@@ -590,6 +599,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
             site_ladders,
+            passes,
             judge_rounds,
             jobs,
             slip,
@@ -1167,6 +1177,9 @@ fn execute_run(
     }
     if opts.site_ladders {
         m_args.push("--site-ladders".into());
+    }
+    if let Some(n) = opts.passes {
+        m_args.extend(["--passes".into(), n.to_string().into()]);
     }
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
