@@ -2878,10 +2878,11 @@ in an unvouched file when all of its readers still fail to map.
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
 `removed` or `added` finding outside the outcome tier. Derived and
-indeterminate findings, ownership and residue are evidence: they are reported,
-not gated. Verify accepts a dropped pair by outcome only under
-`verify.md` §4 step 5 R1 (WP-492). Outside that tier the gate keeps
-its separate WP-255 test. Kiln's directive witnesses
+indeterminate findings and residue remain report evidence. The gate also
+repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
+even when every reader accepts independently. Verify accepts a dropped
+pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
+tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
 separate the planner's designed dropped nomination (WP-361's directive kept
 without its pair) from one that changes a lookup. A dropped nomination is
 one using-directive whose post-image reading names only a part of its
@@ -2923,8 +2924,8 @@ round map: that freeze keeps its unvouched files, but it is mapped every round
 and a recovered map contributes claims, so only a gate cause (`verify_rejected`,
 `pre_image_unavailable`) withholds it. Verify reads the image only when every
 reader without a pre-image is withheld, and the image publishes only when
-verify read it and rejected no reader; one decision is made before verify and
-again after it. Every other reader is checked as above. A reader that cannot be
+verify read it, rejected no reader and found no outstanding ownership
+or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
 

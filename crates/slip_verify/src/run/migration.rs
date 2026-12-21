@@ -190,6 +190,9 @@ pub struct MigrationReport {
     /// The original strict run verdict with any D-1 site/coverage failures.
     pub verdict: RunVerdict,
     pub run_wide_failure: bool,
+    /// Failed unconditional obligations, indexed in the judged overlay.
+    /// A candidate-only slot is judged solely through its scoped readers.
+    pub failed_spellings: BTreeSet<usize>,
     /// One row per selected observer, in plan order.
     pub observers: Vec<MigrationVerdict>,
     /// One result per candidate site, parallel to [`JudgeInput::sites`].
@@ -613,8 +616,12 @@ impl Report {
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
-        let spelling_files =
-            self.failed_spelling_files(overlay, &sites.candidate_only).unwrap_or_else(|| {
+        let failed_spellings = self.failed_spelling_indices(&sites.candidate_only);
+        let spelling_files = failed_spellings
+            .iter()
+            .map(|&i| Some(overlay?.overlay.obligation(i)?.file() as usize))
+            .collect::<Option<BTreeSet<_>>>()
+            .unwrap_or_else(|| {
                 global.insert(MigrationReason::Spelling);
                 BTreeSet::new()
             });
@@ -691,6 +698,7 @@ impl Report {
         Some(MigrationReport {
             verdict,
             run_wide_failure,
+            failed_spellings,
             observers,
             sites: sites.answers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
@@ -698,6 +706,48 @@ impl Report {
             parsed_readers,
             unparsed_files,
         })
+    }
+
+    fn failed_spelling_indices(&self, candidate_only: &BTreeSet<usize>) -> BTreeSet<usize> {
+        self.spellings()
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| !o.passed() && !candidate_only.contains(i))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Readers without a usable verdict, and whether both folds covered the
+    /// whole selection. A diagnosed post-image is a definite rejection. It
+    /// can be repaired, but the image itself has no complete comparison.
+    pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
+        // The two sections are required together on a ruled shard. Only
+        // verified and mismatching readers contribute to either fold. Check
+        // each total against that population, even when both totals are zero.
+        let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
+        let mut compared = 0;
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            match row.state {
+                State::Verified | State::Mismatch => compared += 1,
+                State::NotParsed => {}
+                _ => continue,
+            }
+            missing.remove(&row.id);
+        }
+        if self.has_rules()
+            && (self.rule_use_folded != compared
+                || self.ownership.as_ref().is_none_or(|o| o.folded_observers != compared))
+        {
+            // A discrepancy cannot safely be attributed to just one reader.
+            return (self.observers.iter().copied().collect(), false);
+        }
+        (missing, compared == self.selected)
+    }
+
+    /// A pending opener cannot account for absent ownership lists.
+    pub fn migration_ownership_incomplete(&self) -> bool {
+        self.has_rules()
+            && self.ownership.as_ref().is_none_or(|o| o.folded_observers != self.rule_use_folded)
     }
 
     fn migration_global_reasons(
@@ -715,28 +765,12 @@ impl Report {
         if self.kept_rejected().next().is_some() {
             global.insert(MigrationReason::Stale);
         }
-        if self.has_rules()
-            && self
-                .ownership
-                .as_ref()
-                .is_none_or(|o| o.issue_count() > 0 || o.folded_observers != self.rule_use_folded)
+        if self.migration_ownership_incomplete()
+            || (self.has_rules() && self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0))
         {
             global.insert(MigrationReason::Ownership);
         }
         global
-    }
-
-    fn failed_spelling_files(
-        &self,
-        overlay: Option<&OverlayRun>,
-        candidate_only: &BTreeSet<usize>,
-    ) -> Option<BTreeSet<usize>> {
-        self.spellings()
-            .iter()
-            .enumerate()
-            .filter(|(i, outcome)| !outcome.passed() && !candidate_only.contains(i))
-            .map(|(i, _)| Some(overlay?.overlay.spellings.get(i)?.file as usize))
-            .collect()
     }
 
     fn unattributed_rejections(

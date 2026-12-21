@@ -336,6 +336,7 @@ mod tests {
 
     fn track(reader: Digest, file: Vec<u8>) -> UnitTrack {
         UnitTrack {
+            pending_sites: None,
             observer: reader,
             main_path: file.clone(),
             round0_status: Status::Ok,
