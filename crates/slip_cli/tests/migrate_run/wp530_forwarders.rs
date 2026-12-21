@@ -211,3 +211,69 @@ fn wp530_forwarder_origin_is_the_banked_pass_after_a_failed_attempt() {
 fn wp530_replay_discards_the_second_pass_forwarder() {
     delayed_forwarder(true);
 }
+
+// Pass 1 needs ADL to keep the exact T overload visible. Moving its new
+// using-declaration in pass 2 still compiles, but t + t would call the
+// Base overload (4 instead of 3). The judge must see the reader change.
+#[test]
+fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
+    let root = test_root("wp530-wrong");
+    let declared = root.join("declared");
+    let source = "struct Base {};\n\
+                  namespace legacy { struct T : Base {}; }\n\
+                  int operator+(Base,Base){return 4;}\n\
+                  namespace legacy { inline int operator+(T,T) { return 3; } }\n\
+                  int sum() { legacy::T t; return t + t; }\n";
+    let summary = run_with_options(
+        &root,
+        "3",
+        WRAP,
+        "stay legacy::T\n",
+        &[("b.cpp", source)],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let keys = creation(&rounds_of(&summary)[0], IMPORT);
+    provenance(&summary, 1, &keys);
+    let file = root.join("src/b.cpp");
+    let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
+    for pass in [first, second] {
+        import_offset(&store, &bank(&store, pass, &keys), &file, IMPORT);
+    }
+
+    let reader = rows(&summary, "units")
+        .iter()
+        .find(|row| get_str(row, "main_path") == file.to_str())
+        .unwrap();
+    let ladder = rounds_of(&summary)[1].get("site_ladders").unwrap();
+    let trial = &rows(ladder, "blame")[0];
+    let finding = rows(trial, "refutations")
+        .iter()
+        .find(|r| {
+            id(r, "reader") == id(reader, "observer") && get_str(r, "reason") == Some("finding")
+        })
+        .unwrap();
+    let evidence = finding.get("evidence").unwrap();
+    assert_eq!(get_str(evidence, "kind"), Some("Changed"));
+    let expression = |side| {
+        let loc = evidence.get(side).unwrap();
+        assert_eq!(get_str(loc, "path"), file.to_str());
+        let bytes = store.read_blob(&id(loc, "content")).unwrap().unwrap();
+        let code = String::from_utf8(bytes).unwrap();
+        let start = code.find("t + t").unwrap() as u64;
+        assert!((start..start + 5).contains(&get_u64(loc, "offset").unwrap()));
+        code
+    };
+    let before = expression("pre");
+    assert!(before.contains(IMPORT));
+    assert_eq!(
+        expression("post"),
+        before.replace(IMPORT, "namespace acme { using ::acme::operator+; }")
+    );
+    assert!(rows(trial, "pins").iter().any(|pin| {
+        get_str(pin, "reason") == Some("finding")
+            && get_str(pin, "path") == file.to_str()
+            && rows(&summary, "created_units").iter().any(|u| id(u, "unit") == id(pin, "key"))
+    }));
+    publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
+}
