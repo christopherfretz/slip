@@ -151,3 +151,76 @@ fn zz_review320_hidden_friend_macro_fixture_placement_run() {
     assert_eq!(code_pa, 0, "placement run failed: {err_pa}");
     assert!(!err_pa.contains("failed:"), "a placement-run job failed: {err_pa}");
 }
+
+/// Round 2: the block-scope tie end to end. `legacy::bx` is declared only at
+/// block scope in the owned header (no namespace-scope declaration in any
+/// owned file), so only the block-scope tie records it. The placement run's
+/// survey discover pass must not fail where the full survey succeeds.
+#[test]
+fn zz_review320r2_block_scope_only_macro_placement_run() {
+    let root = test_root("zz320r2-block-only");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let header = src.join("tied.h");
+    let first = src.join("first.cpp");
+    let db = root.join("compile_commands.json");
+    fs::write(
+        &header,
+        "#define WRAP namespace hidden {\n\
+         WRAP\n\
+         #undef WRAP\n\
+         #define WRAP }\n\
+         WRAP\n\
+         #define LEGACY_FN(n, v) inline int n() { return v; }\n\
+         namespace legacy {\n\
+         inline int caller_fn() { extern int bx; return bx; }\n\
+         #if 1\n\
+         inline int together() { return 4; }\n\
+         LEGACY_FN(guarded, 5)\n\
+         #endif\n\
+         inline int move() { return 1; }\n\
+         namespace {\n\
+         int stay() { return 2; }\n\
+         }\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        &first,
+        "#include \"tied.h\"\n\
+         int main() { return legacy::caller_fn() + legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 19; }\n",
+    )
+    .unwrap();
+    zz_write_commands(&src, &db, &[first.as_path()]);
+    let store_dir = root.join("store");
+    let summary_path = root.join("summary.json");
+    let patch_path = root.join("out.patch");
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
+    args.push("--placement-assumptions".into());
+    for (flag, path) in [
+        ("--db", db.as_path()),
+        ("--owned", src.as_path()),
+        ("--store", store_dir.as_path()),
+        ("--summary", summary_path.as_path()),
+        ("--patch", patch_path.as_path()),
+    ] {
+        args.extend([flag.into(), path.as_os_str().to_owned()]);
+    }
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    let root_s = root.to_string_lossy().into_owned();
+    let stderr = stderr.replace(&root_s, "<root>");
+    let patch = fs::read_to_string(&patch_path).unwrap_or_default().replace(&root_s, "<root>");
+    if let Some(dump) = std::env::var_os("ZZ_DUMP") {
+        let dump = std::path::PathBuf::from(dump);
+        fs::create_dir_all(&dump).unwrap();
+        let summary_text =
+            fs::read_to_string(&summary_path).unwrap_or_default().replace(&root_s, "<root>");
+        fs::write(dump.join("block-only-summary.json"), summary_text).unwrap();
+        fs::write(dump.join("block-only-stderr.txt"), &stderr).unwrap();
+        fs::write(dump.join("block-only.patch"), &patch).unwrap();
+    }
+    eprintln!("ZZ block-only: code={code}\n{stdout}\n{stderr}\nPATCH\n{patch}");
+    assert_eq!(code, 0, "placement run failed: {stderr}");
+    assert!(!stderr.contains("failed:"), "a placement-run job failed: {stderr}");
+    assert!(!stderr.contains("unit_unknown"), "unit_unknown: {stderr}");
+}
