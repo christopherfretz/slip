@@ -85,19 +85,27 @@ int main(){ legacy::B<int> b{1}; return legacy::other() + legacy::third() + b.w 
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let result = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    // The primary's unit and the specialization's token are both
-    // refuted. The fresh map wraps their common identity closure once.
-    let [unit, site] = rows(result, "repairs") else { panic!("{result:?}") };
+    // The primary's first diagnostic pins the family. The specialization
+    // is a follow in this reader, not a second independent pin element.
+    let [unit] = rows(result, "repairs") else { panic!("{result:?}") };
     assert_eq!(get_str(unit, "kind"), Some("hard_pin"));
-    assert_eq!(get_str(site, "kind"), Some("hard_pin"));
-    assert_eq!(get_u64(site, "lo"), Some(src.find("B<int>").unwrap() as u64));
+    let lo = src.find("B<int>").unwrap() as u64;
+    let site = rows(result.get("ledger").unwrap(), "refuted")
+        .iter()
+        .find(|r| get_u64(r.get("site").unwrap(), "lo") == Some(lo))
+        .unwrap();
+    assert_eq!(get_str(site, "quality"), Some("follow"));
     assert_eq!(rows(unit, "keys").len(), 2);
-    assert_eq!(rows(unit, "keys"), rows(site, "keys"));
+    let pins = rows(result, "pins");
+    assert_eq!(pins.len(), 2);
+    assert_eq!(pins[0].get("element"), pins[1].get("element"));
+    assert!(pins.iter().any(|p| get_str(p, "edge") == Some("primary_specialization")));
+    assert!(pins.iter().all(|p| rows(unit, "keys").contains(p.get("key").unwrap())));
     assert!(rows(unit, "keys").contains(unit.get("target").unwrap()));
     let [step] = rows(result, "replans") else { panic!("{result:?}") };
     assert_eq!(rows(step, "pins"), rows(unit, "keys"));
     assert_eq!(step.get("verify_round"), unit.get("verify_round"));
-    assert_eq!(step.get("verify_round"), site.get("verify_round"));
+    assert_eq!(site.get("verify_round"), unit.get("verify_round"));
     assert_eq!(rows(result, "blame").len(), 2);
     assert!(rows(&rows(result, "blame")[1], "refutations").is_empty());
     let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");

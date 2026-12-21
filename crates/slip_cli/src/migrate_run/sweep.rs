@@ -1511,7 +1511,22 @@ impl Projection {
                     &mut blame.failures,
                     &mut self.pins,
                 );
-            let retry = choosing && self.prepare_retries(&mut blame, context.table, &live);
+            // Rejection just removed the wrap. Read the original site's
+            // evidence in the restored context, not under the failed cut.
+            let restored;
+            let context_live = if withdrew {
+                restored = movers
+                    .difference(&self.pins)
+                    .filter(|key| {
+                        !self.shared_writes.contains(key) && !self.withdrawal.entities.contains(key)
+                    })
+                    .copied()
+                    .collect();
+                &restored
+            } else {
+                &live
+            };
+            let retry = choosing && self.prepare_retries(&mut blame, context.table, context_live);
             if choosing && (fresh || withdrew || retry) {
                 let batch = Batch {
                     failures: blame.failures.clone(),

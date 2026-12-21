@@ -512,7 +512,11 @@ impl Round {
         };
         if let Some(signals) = signals {
             signals.readers.extend(reader);
-            if matches!(reason, "finding" | "binding" | "spelling") {
+            // A placed ownership issue is a direct judgment on the
+            // declaration, never a secondary parser diagnostic.
+            if matches!(reason, "finding" | "binding" | "spelling")
+                || reason.starts_with("ownership_")
+            {
                 signals.vote = true;
                 signals.helped.extend(reader);
             }

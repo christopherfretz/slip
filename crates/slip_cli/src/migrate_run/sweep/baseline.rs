@@ -102,7 +102,16 @@ impl Projection {
             trials: self.trials.clone(),
             local: self.pins.clone(),
             shared: self.shared_writes.clone(),
-            failures: blame.failures.keys().cloned().collect(),
+            failures: blame
+                .failures
+                .keys()
+                .chain(self.checked_slots.iter().filter_map(|(at, answer)| {
+                    let l = &self.ladders.sites[at];
+                    (*answer == SiteAnswer::Unobserved && l.number() != 0 && l.unit.is_none())
+                        .then_some(at)
+                }))
+                .cloned()
+                .collect(),
             guards: self.guards.clone(),
             skipped: self.trace.cursor.skipped.clone(),
         }));
