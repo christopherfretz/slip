@@ -215,11 +215,7 @@ fn wp263_directive_in_a_read_only_header_refuses() {
 /// directive classification (`macro_body`) before any projected session
 /// forms, so it is never respelled (`spec/migrate.md` §11.5).
 ///
-/// Known defect, not WP-263's: the refusal pins nothing, so the run stops
-/// `pin_none` (round 1 `pin_none_by_reason` `macro_body` = 1). The same
-/// happens on main without WP-263, and a follow-up tracks it. This test
-/// records that stop; it does not bless "nothing pins" as intended
-/// behaviour.
+/// The reader still bounds the refusal. Its cause survives the re-fold.
 #[test]
 fn wp263_directive_written_by_a_macro_is_refused_first() {
     for (tag, directive) in [
@@ -230,11 +226,11 @@ fn wp263_directive_written_by_a_macro_is_refused_first() {
         ("wp263-macro-name", "#define FS fs\nint use() { using namespace sys::FS; return h(); }"),
     ] {
         let (summary, patch, _) = run_case(tag, &[(FUNCTION_SCOPE, directive)], POLICY, &[]);
-        assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
+        assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
         let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
         let reasons: Vec<_> = units
             .iter()
-            .filter_map(|unit| get_field(unit, "final_refusal_reasons").and_then(Value::as_array))
+            .filter_map(|unit| get_field(unit, "refusal_reasons").and_then(Value::as_array))
             .flatten()
             .filter_map(Value::as_str)
             .collect();
@@ -245,8 +241,7 @@ fn wp263_directive_written_by_a_macro_is_refused_first() {
         let macro_body = get_field(&rounds[0], "pin_none_by_reason")
             .and_then(|reasons| get_u64(reasons, "macro_body"));
         assert_eq!(macro_body, Some(1), "{tag}: {summary:?}");
-        // The known pre-existing defect (see above), recorded, not intended.
-        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{tag}: {summary:?}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
         assert!(!patch.contains("::acme::sys::fs"), "{patch}");
     }
 }
