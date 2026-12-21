@@ -830,6 +830,7 @@ struct StaleAt {
 /// matched a key of it, and their opener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAt {
+    pub sites: Option<Digest>,
     pub observer: Digest,
     pub main: Vec<u8>,
     pub pending: slip_model::ownership::Pending,
@@ -2894,7 +2895,12 @@ impl Report {
         // whatever the verdict (`ours` refused it under no rule), after
         // the one check that can refuse the shard.
         if let Some(p) = &s.ownership_pending {
-            let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
+            let at = PendingAt {
+                sites: s.pending_sites,
+                observer: *observer,
+                main: main.to_vec(),
+                pending: p.clone(),
+            };
             self.ownership_pending.insert(index, at);
         }
         // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only

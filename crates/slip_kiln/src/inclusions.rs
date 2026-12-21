@@ -231,6 +231,9 @@ pub struct PpRead {
 /// One macro definition of a name some condition reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PpDef {
+    /// Kiln's directive range, from the `#` up to the final newline.
+    /// Invalid for builtin and restored definitions.
+    pub directive: (Loc, Loc),
     /// Its name (an index below [`PpStream::names`]).
     pub name: u32,
     /// The file holding its `#define` (`None`: command line, predefines,
@@ -264,8 +267,11 @@ pub struct PpStream {
     /// One per inclusion row ([`Inclusions::rows`], same index): what
     /// rule (2)'s (g) and (h) read of it (design 180r3 G3, G4).
     pub incs: Vec<PpInc>,
-    /// The number of distinct names tracked: those read by any condition
-    /// and the guard macros of the inclusions skipped by their guard.
+    /// Compact definitions read by a computed operand or a guard skip,
+    /// indexed by inclusion row. No entry for a literal, unguarded include.
+    pub inc_defs: HashMap<u32, Vec<u32>>,
+    /// The number of distinct names tracked across conditions, computed
+    /// include operands, and guard skips.
     pub names: u32,
     /// The spelling of each name in `0..names` (WP-180 limit (iii), for
     /// per-site notes naming the command-line macros read).
@@ -315,6 +321,9 @@ pub struct InclusionRow {
 /// The inclusion rows of a translation unit, extracted from [`PpRecord`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inclusions {
+    /// End of each skipped conditional directive and inclusion directive,
+    /// keyed by its hash location (Kiln's logical line, including splices).
+    pub directive_ends: HashMap<Loc, Loc>,
     /// The translation unit's main file, if entered.
     pub main_file: Option<FileId>,
     /// Every conditional directive in the main file whose group was skipped
@@ -588,13 +597,14 @@ impl Inclusions {
     ) -> (Inclusions, u64) {
         let steps = Cell::new(0u64);
         let mrec = MeteredRecord::new(record, &steps);
-        let mut rows = inclusion_rows(&mrec);
+        let mut directive_ends = HashMap::new();
+        let mut rows = inclusion_rows(&mrec, &mut directive_ends);
 
         let (names, name_strs) = read_names(&mrec, interner);
         let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(&mrec, sm, &mut rows, &def_origin);
+            skipped_conds(&mrec, sm, &mut rows, &def_origin, &mut directive_ends);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
         let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
@@ -606,6 +616,7 @@ impl Inclusions {
         let incomplete =
             record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
         let inc = Inclusions {
+            directive_ends,
             main_file,
             main_skipped_conds,
             imported_skipped_conds,
@@ -618,8 +629,8 @@ impl Inclusions {
     }
 }
 
-/// Every macro name some condition reads, then the guard macro of every
-/// inclusion skipped by its guard (design 180r3 G4), with a dense index and
+/// Every macro name a condition, computed operand or guard skip reads
+/// (design 180r3 G3, G4), with a dense index and
 /// its spelling.
 fn read_names(
     record: &MeteredRecord<'_>,
@@ -640,7 +651,10 @@ fn read_names(
             add(r.name);
         }
     }
-    for inc in record.incs() {
+    for (i, inc) in record.incs().iter().enumerate() {
+        for r in record.reads(IncIx::from_index(i)) {
+            add(r.name);
+        }
         if let IncOutcome::SkippedGuard { def: Some(d) } = inc.outcome {
             add(record.def(d).def.name());
         }
@@ -796,11 +810,15 @@ impl Slots {
 }
 
 /// One row per `#include` / `import` of `record`, in record order.
-fn inclusion_rows(record: &MeteredRecord<'_>) -> Vec<InclusionRow> {
+fn inclusion_rows(
+    record: &MeteredRecord<'_>,
+    directive_ends: &mut HashMap<Loc, Loc>,
+) -> Vec<InclusionRow> {
     record
         .incs()
         .iter()
         .map(|inc| {
+            directive_ends.insert(inc.hash, inc.directive().hi);
             let outcome = match inc.outcome {
                 IncOutcome::Entered { base } => InclusionOutcome::Entered { base },
                 IncOutcome::SkippedOnce => InclusionOutcome::SkippedOnce,
@@ -889,6 +907,7 @@ fn skipped_conds(
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
+    directive_ends: &mut HashMap<Loc, Loc>,
 ) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
@@ -931,6 +950,7 @@ fn skipped_conds(
         if !skipped {
             continue;
         }
+        directive_ends.insert(cond.hash, cond.directive().hi);
         let cond_ix = c_idx as u32;
         let has_skipped_inc = cond_has_skipped_inc[c_idx];
         match ctx {
@@ -993,6 +1013,7 @@ fn compact_defs(
         if let Some(&name) = names.get(&def.def.name()) {
             def_map[i] = defs.len() as u32;
             defs.push(PpDef {
+                directive: (def.hash, def.end),
                 name,
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
@@ -1259,13 +1280,14 @@ fn build_stream(
         }
     }
     let has_cmdline = has_cmdline(&defs, &events);
-    let incs = inc_facts(record, sm, names, slots, &file_of);
+    let (incs, inc_defs) = inc_facts(record, sm, names, slots, &file_of, &def_map);
     let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
         events,
         reads,
         defs,
         incs,
+        inc_defs,
         names: names.len() as u32,
         name_strs,
         conds: max_cond,
@@ -1284,8 +1306,10 @@ fn inc_facts(
     names: &HashMap<Symbol, u32>,
     slots: Slots,
     file_of: &dyn Fn(usize, u32) -> Option<FileId>,
-) -> Vec<PpInc> {
-    record
+    def_map: &[u32],
+) -> (Vec<PpInc>, HashMap<u32, Vec<u32>>) {
+    let mut inc_defs = HashMap::new();
+    let incs = record
         .incs()
         .iter()
         .enumerate()
@@ -1296,6 +1320,21 @@ fn inc_facts(
             } else {
                 (slots.unknown(), NO_DEF)
             };
+            let mut add_def = |d: DefIx| {
+                if let Some(&id) = def_map.get(d.index())
+                    && id != NO_DEF
+                {
+                    inc_defs.entry(i as u32).or_insert_with(Vec::new).push(id);
+                }
+            };
+            for r in record.reads(IncIx::from_index(i)) {
+                if let Some(d) = r.def() {
+                    add_def(d);
+                }
+            }
+            if let IncOutcome::SkippedGuard { def: Some(d) } = inc.outcome {
+                add_def(d);
+            }
             let computed = inc.kind != IncKind::Embed
                 && (inc.outcome == IncOutcome::Malformed
                     || !record.reads(IncIx::from_index(i)).is_empty());
@@ -1316,7 +1355,8 @@ fn inc_facts(
                 cmdline: inc.provenance.contains(Provenance::CMDLINE),
             }
         })
-        .collect()
+        .collect();
+    (incs, inc_defs)
 }
 
 /// Whether a command-line `-D` is among `defs`, or a `-U` ended a
