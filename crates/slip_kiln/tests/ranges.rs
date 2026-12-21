@@ -980,6 +980,8 @@ struct Tally {
     /// With `SLIP_RANGES_DETAIL` set: each span with no range or not
     /// checked, and why.
     notes: Vec<String>,
+    /// Expression ids whose pending ranges were checked by [`property_of_sharded`].
+    checked_pending: Vec<u32>,
 }
 
 impl Tally {
@@ -1001,6 +1003,7 @@ impl Tally {
         self.refs_split += o.refs_split;
         self.failures.extend(o.failures);
         self.notes.extend(o.notes);
+        self.checked_pending.extend(o.checked_pending);
     }
 
     fn report(&self) -> String {
@@ -1618,6 +1621,7 @@ fn property_of_sharded(
                 par_map(&edits, threads, |m| marked_by(src, m.as_ref().map_err(Clone::clone)?))
             };
             for (&(e, r, i, j), after) in batch.iter().zip(&afters) {
+                t.checked_pending.push(e.index());
                 if let Err(why) = check_range(u, &parsed_toks, &before, after, r, i, j) {
                     let toks: Vec<String> =
                         parsed_toks[i..=j].iter().map(|&(t, _)| spelling(sm, &t)).collect();
@@ -2170,12 +2174,17 @@ fn run_digest_pair_shard(shard: usize, test_name: &str) {
 
 /// Dedicated expression-partitioned test for all large pair-test directories
 /// (`>= LARGE_PAIR_DIR_BYTES`, WP-488).
-fn run_digest_pair_large_shard(shard: usize, test_name: &str) {
+fn run_digest_pair_large_shard(shard: usize, part: ExprShard, test_name: &str) {
+    assert_eq!(part.shard, shard, "{test_name}: ExprShard::shard must match shard index {shard}");
+    assert_eq!(
+        part.total, LARGE_PAIR_SHARDS,
+        "{test_name}: ExprShard::total must equal LARGE_PAIR_SHARDS"
+    );
+    assert_eq!(part.owner, shard == 0, "{test_name}: ExprShard::owner must match shard == 0");
     let started = std::time::Instant::now();
     let tests = digest_tests_dir();
     let support = load_pair_support(&tests);
     let dirs = large_pair_dirs(&tests);
-    let part = expr_shard_for(shard);
     let mut tally = Tally::default();
     for (label, dir) in &dirs {
         for (n, side) in pair_sides(dir, &support).iter().enumerate() {
@@ -2218,7 +2227,7 @@ macro_rules! digest_large_pair_shards {
         $(
             #[test]
             fn $name() {
-                run_digest_pair_large_shard($idx, stringify!($name));
+                run_digest_pair_large_shard($idx, expr_shard_for($idx), stringify!($name));
             }
         )+
     };
@@ -2343,6 +2352,90 @@ fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
         all.len(),
         large.len()
     );
+}
+
+/// WP-488 F8: call-site equivalence of [`property_of_sharded`] across
+/// `ACTIVE_LARGE_PAIR_SHARDS`. Summing `property_of_sharded(..., Some(expr_shard_for(s)))`
+/// over every `s` in `ACTIVE_LARGE_PAIR_SHARDS` must match the unsharded
+/// `property_of(..., None)` `Tally` across every counter (`exprs`, `errors`,
+/// `ranges` per tier, `refs`, `names`, `refs_unchecked`, `refs_split`, `none`,
+/// `skipped`) and check a pairwise-disjoint partition of the exact same pending
+/// expression ids. Kills owner-flag drops (`MD`) and call-site pending skips
+/// (`ME2`).
+#[test]
+fn s5_4_test4_property_over_digest_pair_tests_large_shards_sum_to_unsharded() {
+    let cases = [
+        ("macro_snippet_0", Source::new(PROPERTY_SNIPPETS[0], &[]), false),
+        (
+            "diagnosed_snippet",
+            Source::new("int ok(int a) { return a + 1; }\nint bad = missing_sym + ok(2);\n", &[]),
+            true,
+        ),
+    ];
+    for (label, src, expect_errors) in cases {
+        let unsharded = property_of(&src, label, None, 1);
+        assert!(
+            unsharded.failures.is_empty(),
+            "{label}: unsharded failed: {:?}",
+            unsharded.failures
+        );
+        assert!(unsharded.exprs > 0, "{label}: expected expressions");
+        assert!(unsharded.refs > 0 && unsharded.names > 0, "{label}: expected refs and names");
+        if expect_errors {
+            assert!(unsharded.errors > 0, "{label}: expected front-end errors");
+        } else {
+            assert!(
+                unsharded.ranges[0] > 0 && unsharded.ranges[1] > 0 && unsharded.ranges[2] > 0,
+                "{label}: expected all three range tiers: {:?}",
+                unsharded.ranges
+            );
+            assert!(!unsharded.none.is_empty(), "{label}: expected non-empty none tallies");
+            assert!(
+                unsharded.checked_pending.len() >= LARGE_PAIR_SHARDS * 2,
+                "{label}: expected enough pending expressions to exercise every shard"
+            );
+        }
+
+        let mut summed = Tally::default();
+        let mut seen_ids = std::collections::BTreeSet::new();
+        for &s in ACTIVE_LARGE_PAIR_SHARDS {
+            let part = expr_shard_for(s);
+            let t = property_of_sharded(&src, &format!("{label} shard {s}"), None, 1, Some(part));
+            assert!(t.failures.is_empty(), "{label} shard {s}: {:?}", t.failures);
+            for &id in &t.checked_pending {
+                assert!(
+                    seen_ids.insert(id),
+                    "{label}: pending expression id {id} checked in more than one shard (dup in shard {s})"
+                );
+            }
+            summed.add(t);
+        }
+
+        assert_eq!(summed.exprs, unsharded.exprs, "{label}: exprs mismatch");
+        assert_eq!(summed.errors, unsharded.errors, "{label}: errors mismatch");
+        assert_eq!(summed.ranges, unsharded.ranges, "{label}: ranges per tier mismatch");
+        assert_eq!(summed.refs, unsharded.refs, "{label}: refs mismatch");
+        assert_eq!(summed.names, unsharded.names, "{label}: names mismatch");
+        assert_eq!(
+            summed.refs_unchecked, unsharded.refs_unchecked,
+            "{label}: refs_unchecked mismatch"
+        );
+        assert_eq!(summed.refs_split, unsharded.refs_split, "{label}: refs_split mismatch");
+        assert_eq!(summed.none, unsharded.none, "{label}: none tallies mismatch");
+        assert_eq!(summed.skipped, unsharded.skipped, "{label}: skipped mismatch");
+
+        let want_ids: std::collections::BTreeSet<u32> =
+            unsharded.checked_pending.iter().copied().collect();
+        assert_eq!(
+            seen_ids, want_ids,
+            "{label}: union of sharded checked expression ids != unsharded"
+        );
+        assert_eq!(
+            summed.checked_pending.len(),
+            unsharded.checked_pending.len(),
+            "{label}: total checked pending count != unsharded"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------

@@ -923,17 +923,6 @@ impl KeyTree {
         assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
         out
     }
-
-    /// The report of a survey on a new, empty store.
-    fn cold(&self) -> String {
-        static NEXT_COLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let id = NEXT_COLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let cold = self.store(&format!("cold-store-{id}"));
-        let _ = fs::remove_dir_all(&cold);
-        let out = self.report(&cold, &[]);
-        fs::remove_dir_all(&cold).unwrap();
-        out
-    }
 }
 
 impl Drop for KeyTree {
@@ -1228,10 +1217,120 @@ fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+/// Snapshot of every directory and file under `dir` (sorted by relative path),
+/// used to materialize a once-seeded fixture back to its original path without
+/// re-running `slip migrate survey` (WP-488 F7).
+struct TreeSnapshot {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl TreeSnapshot {
+    fn capture(root: &Path) -> Self {
+        fn walk(
+            root: &Path,
+            cur: &Path,
+            dirs: &mut Vec<PathBuf>,
+            files: &mut Vec<(PathBuf, Vec<u8>)>,
+        ) {
+            for entry in fs::read_dir(cur).unwrap() {
+                let entry = entry.unwrap();
+                let p = entry.path();
+                let rel = p.strip_prefix(root).unwrap().to_path_buf();
+                if p.is_dir() {
+                    dirs.push(rel);
+                    walk(root, &p, dirs, files);
+                } else {
+                    files.push((rel, fs::read(&p).unwrap()));
+                }
+            }
+        }
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        walk(root, root, &mut dirs, &mut files);
+        dirs.sort();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        Self { dirs, files }
+    }
+
+    fn materialize(&self, root: &Path) {
+        let _ = fs::remove_dir_all(root);
+        fs::create_dir_all(root).unwrap();
+        for dir in &self.dirs {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for (rel, bytes) in &self.files {
+            fs::write(root.join(rel), bytes).unwrap();
+        }
+    }
+}
+
+/// Static paths of a [`SeededKeyMatrix`] materialized on demand at `root_dir`.
+struct KeyTreeLayout {
+    root_dir: PathBuf,
+    db: PathBuf,
+    src: PathBuf,
+    build: PathBuf,
+}
+
+impl KeyTreeLayout {
+    fn store(&self, name: &str) -> PathBuf {
+        self.root_dir.join(name)
+    }
+
+    fn args(&self, store: &Path, extra: &[&str]) -> Vec<OsString> {
+        let mut a: Vec<OsString> = vec![
+            "migrate".into(),
+            "survey".into(),
+            "--db".into(),
+            self.db.clone().into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            self.src.clone().into(),
+            "--rebuilt".into(),
+            self.build.clone().into(),
+            "--store".into(),
+            store.into(),
+            "--format".into(),
+            "json".into(),
+        ];
+        a.extend(extra.iter().map(OsString::from));
+        a
+    }
+
+    fn report(&self, store: &Path, extra: &[&str]) -> String {
+        let (code, out, err) = run_slip(&self.args(store, extra));
+        assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
+        out
+    }
+
+    fn cold(&self) -> String {
+        static NEXT_COLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT_COLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let cold = self.store(&format!("cold-store-{id}"));
+        let _ = fs::remove_dir_all(&cold);
+        let out = self.report(&cold, &[]);
+        fs::remove_dir_all(&cold).unwrap();
+        out
+    }
+}
+
 /// Seeded, poisoned three-observer fixture for the round-0 key matrix
 /// (design 254r2 §1.3, §6 R1; split across named tests in WP-488).
+///
+/// The expensive `slip migrate survey` seed runs at most once per process in a
+/// [`std::sync::OnceLock`], then its ~216 KiB tree is snapshotted in memory and
+/// its scratch directory is dropped immediately. Active tests rematerialize
+/// that snapshot on demand at the same canonical `root_dir` via an RAII mount
+/// guard and remove `root_dir` when the last active holder finishes, so zero
+/// re-seeding happens even at `--test-threads=1` and zero scratch directories
+/// survive process exit (WP-488 F6, F7).
 struct SeededKeyMatrix {
-    tree: KeyTree,
+    tree: KeyTreeLayout,
+    snapshot: TreeSnapshot,
     initial_src: Vec<(PathBuf, Vec<u8>)>,
     seeded: PathBuf,
     cold: String,
@@ -1239,8 +1338,20 @@ struct SeededKeyMatrix {
     observers: Vec<(slip_model::Digest, Vec<u8>)>,
 }
 
+static KEY_MATRIX_SEED_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn emit_key_matrix_seed_counts(test_name: &str) {
+    let seeds = KEY_MATRIX_SEED_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("wp488_seeds test={test_name} seeds={seeds}\n").as_bytes(),
+    );
+}
+
 impl SeededKeyMatrix {
-    fn new(tag: &str) -> Self {
+    fn new(tag: &str, seed_counter: &std::sync::atomic::AtomicUsize) -> Self {
+        seed_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tree = KeyTree::new(tag, &["a", "b", "c"]);
         let initial_src = snapshot_dir(&tree.src);
         let seeded = tree.store("seeded");
@@ -1250,51 +1361,88 @@ impl SeededKeyMatrix {
         for (o, _) in &observers {
             edit_shard(&seeded, &plan, o, poison_facts);
         }
-        Self { tree, initial_src, seeded, cold, plan, observers }
+        let snapshot = TreeSnapshot::capture(&tree.root);
+        let layout = KeyTreeLayout {
+            root_dir: tree.root.path().to_path_buf(),
+            db: tree.db.clone(),
+            src: tree.src.clone(),
+            build: tree.build.clone(),
+        };
+        // Drop `tree` immediately so the `OnceLock` owns no live directory on disk.
+        drop(tree);
+        Self { tree: layout, snapshot, initial_src, seeded, cold, plan, observers }
     }
 }
 
-/// Weakly-cached read-only fixture shared across concurrent store-only
-/// key-matrix tests (WP-488 F3, F4, F6): store-only tests never mutate the
-/// source tree, so they read without locking and never block tree-mutating
-/// tests; `KeyTree` drops when the last active store test finishes so no
-/// scratch directory survives process exit.
-fn acquire_store_key_matrix() -> std::sync::Arc<SeededKeyMatrix> {
-    static SHARED: std::sync::Mutex<std::sync::Weak<SeededKeyMatrix>> =
-        std::sync::Mutex::new(std::sync::Weak::new());
-    let mut slot = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(existing) = slot.upgrade() {
-        return existing;
-    }
-    let fresh = std::sync::Arc::new(SeededKeyMatrix::new("key-matrix"));
-    *slot = std::sync::Arc::downgrade(&fresh);
-    fresh
+static KEY_MATRIX_FIXTURE: std::sync::OnceLock<SeededKeyMatrix> = std::sync::OnceLock::new();
+static KEY_MATRIX_RW: std::sync::RwLock<()> = std::sync::RwLock::new(());
+static KEY_MATRIX_ACTIVE_READERS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+fn shared_key_matrix() -> &'static SeededKeyMatrix {
+    KEY_MATRIX_FIXTURE.get_or_init(|| SeededKeyMatrix::new("key-matrix", &KEY_MATRIX_SEED_COUNT))
 }
 
-/// Per-`KeyPart` weakly-cached fixture for the tree-mutating key-matrix tests
-/// (`InputContent` and `NegativeNowExists`, WP-488 F3, F6): isolated from the
-/// store-only fixture and from each other so no two tree-mutex cells contend
-/// across the 4 CI shards (3 observer cells per mutex across 4 shards), and
-/// dropped when the last active test finishes so no scratch directory survives
-/// process exit.
-fn acquire_tree_key_matrix(part: KeyPart) -> std::sync::Arc<std::sync::Mutex<SeededKeyMatrix>> {
-    static INPUT_CONTENT: std::sync::Mutex<std::sync::Weak<std::sync::Mutex<SeededKeyMatrix>>> =
-        std::sync::Mutex::new(std::sync::Weak::new());
-    static NEGATIVE_NOW_EXISTS: std::sync::Mutex<
-        std::sync::Weak<std::sync::Mutex<SeededKeyMatrix>>,
-    > = std::sync::Mutex::new(std::sync::Weak::new());
-    let (cell, tag) = match part {
-        KeyPart::InputContent => (&INPUT_CONTENT, "key-matrix-tree-input"),
-        KeyPart::NegativeNowExists => (&NEGATIVE_NOW_EXISTS, "key-matrix-tree-neg"),
-        other => panic!("{other:?} does not mutate the source tree"),
-    };
-    let mut slot = cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(existing) = slot.upgrade() {
-        return existing;
+/// Shared read mount guard for store-only matrix tests: holds `KEY_MATRIX_RW`
+/// in read mode so all 30 store-only tests run concurrently; materializes the
+/// in-memory snapshot when active readers go `0 -> 1` and removes `root_dir`
+/// while holding `KEY_MATRIX_ACTIVE_READERS` (before releasing the read lock)
+/// when active readers go `1 -> 0`.
+struct StoreMatrixMount {
+    fixture: &'static SeededKeyMatrix,
+    _read: std::sync::RwLockReadGuard<'static, ()>,
+}
+
+impl Drop for StoreMatrixMount {
+    fn drop(&mut self) {
+        let mut active =
+            KEY_MATRIX_ACTIVE_READERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *active -= 1;
+        if *active == 0 {
+            let _ = fs::remove_dir_all(&self.fixture.tree.root_dir);
+        }
     }
-    let fresh = std::sync::Arc::new(std::sync::Mutex::new(SeededKeyMatrix::new(tag)));
-    *slot = std::sync::Arc::downgrade(&fresh);
-    fresh
+}
+
+/// Exclusive write mount guard for tree-mutating matrix tests (`InputContent`,
+/// `NegativeNowExists`): holds `KEY_MATRIX_RW` in write mode (guaranteed zero
+/// active readers), materializes the in-memory snapshot on entry, and removes
+/// `root_dir` on drop before releasing the write lock.
+struct TreeMatrixMount {
+    fixture: &'static SeededKeyMatrix,
+    _write: std::sync::RwLockWriteGuard<'static, ()>,
+}
+
+impl Drop for TreeMatrixMount {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.fixture.tree.root_dir);
+    }
+}
+
+/// Once-per-process shared fixture acquired in read mode for concurrent
+/// store-only key-matrix tests (WP-488 F3, F6, F7).
+fn acquire_store_key_matrix() -> StoreMatrixMount {
+    let fixture = shared_key_matrix();
+    let read = KEY_MATRIX_RW.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut active =
+        KEY_MATRIX_ACTIVE_READERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *active == 0 {
+        fixture.snapshot.materialize(&fixture.tree.root_dir);
+    }
+    *active += 1;
+    drop(active);
+    StoreMatrixMount { fixture, _read: read }
+}
+
+/// Same once-per-process shared fixture acquired in exclusive write mode for
+/// tree-mutating key-matrix tests (`InputContent` and `NegativeNowExists`,
+/// WP-488 F3, F6, F7), so the process seeds only once total (matching `main`)
+/// and never leaves a scratch directory on disk after exit.
+fn acquire_tree_key_matrix(part: KeyPart) -> TreeMatrixMount {
+    assert!(part.mutates_source_tree(), "{part:?} does not mutate the source tree");
+    let fixture = shared_key_matrix();
+    let write = KEY_MATRIX_RW.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fixture.snapshot.materialize(&fixture.tree.root_dir);
+    TreeMatrixMount { fixture, _write: write }
 }
 
 /// Runs one `(part, pos)` cell against `m` (design 254r2 §1.3, §6 R1, class D).
@@ -1428,8 +1576,9 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
 
 fn run_key_matrix_store_case(part: KeyPart, pos: usize, test_name: &str) {
     let started = std::time::Instant::now();
-    let m = acquire_store_key_matrix();
-    run_key_matrix_cell(&m, part, pos);
+    let mount = acquire_store_key_matrix();
+    run_key_matrix_cell(mount.fixture, part, pos);
+    emit_key_matrix_seed_counts(test_name);
     let _ = std::io::Write::write_all(
         &mut std::io::stderr(),
         format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
@@ -1439,9 +1588,9 @@ fn run_key_matrix_store_case(part: KeyPart, pos: usize, test_name: &str) {
 
 fn run_key_matrix_tree_case(part: KeyPart, pos: usize, test_name: &str) {
     let started = std::time::Instant::now();
-    let shared = acquire_tree_key_matrix(part);
-    let m = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    run_key_matrix_cell(&m, part, pos);
+    let mount = acquire_tree_key_matrix(part);
+    run_key_matrix_cell(mount.fixture, part, pos);
+    emit_key_matrix_seed_counts(test_name);
     let _ = std::io::Write::write_all(
         &mut std::io::stderr(),
         format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
@@ -1523,25 +1672,42 @@ key_matrix_tree_tests! {
     survey_store_key_matrix_tree_negative_now_exists_obs_2 => (KeyPart::NegativeNowExists, 2),
 }
 
-/// Acquires both weakly-cached key-matrix fixtures (reusing any active `Arc`
-/// during a full binary run, or instantiating and dropping them when run
-/// standalone by `survey_store_key_matrix_leaves_no_scratch_dirs`, WP-488 F6).
-#[test]
-fn survey_store_key_matrix_store_fixture_probe() {
-    let store = acquire_store_key_matrix();
-    assert_eq!(store.observers.len(), 3);
-    assert!(store.tree.src.is_dir());
+fn probe_all_key_matrix_fixtures(test_name: &str) {
+    let mount = acquire_store_key_matrix();
+    assert_eq!(mount.fixture.observers.len(), 3);
+    assert!(mount.fixture.tree.src.is_dir());
+    assert!(mount.fixture.seeded.is_dir());
+    drop(mount);
     for part in [KeyPart::InputContent, KeyPart::NegativeNowExists] {
-        let tree = acquire_tree_key_matrix(part);
-        let tm = tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert_eq!(tm.observers.len(), 3);
-        assert!(tm.tree.src.is_dir());
+        let mount = acquire_tree_key_matrix(part);
+        assert_eq!(mount.fixture.observers.len(), 3);
+        assert!(mount.fixture.tree.src.is_dir());
+        assert!(mount.fixture.seeded.is_dir());
     }
+    emit_key_matrix_seed_counts(test_name);
 }
 
-/// WP-488 F6: acquiring the shared key-matrix fixtures in a child
-/// `migrate_survey` process leaves no `slip-cli-wp192-key-matrix-*` directory
-/// in `SLIP_TEST_ROOT` after process exit.
+/// First sequential fixture probe (used by
+/// `survey_store_key_matrix_leaves_no_scratch_dirs` at `--test-threads=1` to
+/// prove once-per-process seeding and zero scratch leak, WP-488 F6, F7).
+#[test]
+fn survey_store_key_matrix_store_fixture_probe_a() {
+    probe_all_key_matrix_fixtures("survey_store_key_matrix_store_fixture_probe_a");
+}
+
+/// Second sequential fixture probe: runs with zero overlap after `_probe_a`
+/// under `--test-threads=1`, proving the shared fixture never re-seeds and
+/// rematerializes cleanly on demand (WP-488 F7).
+#[test]
+fn survey_store_key_matrix_store_fixture_probe_b() {
+    probe_all_key_matrix_fixtures("survey_store_key_matrix_store_fixture_probe_b");
+}
+
+/// WP-488 F6 & F7: running both sequential fixture probes in a child
+/// `migrate_survey` process at `--test-threads=1` (zero overlap between tests)
+/// seeds the key-matrix fixture at most once per process (exact count 1) and
+/// leaves no `slip-cli-wp192-key-matrix-*` directory in `SLIP_TEST_ROOT` after
+/// process exit.
 #[test]
 fn survey_store_key_matrix_leaves_no_scratch_dirs() {
     let scratch = test_root("key-matrix-hygiene");
@@ -1550,14 +1716,42 @@ fn survey_store_key_matrix_leaves_no_scratch_dirs() {
     let exe = std::env::current_exe().unwrap();
     let out = proc::program(&exe)
         .env("SLIP_TEST_ROOT", &child_root)
-        .args(["--exact", "survey_store_key_matrix_store_fixture_probe", "--test-threads=1"])
+        .args(["survey_store_key_matrix_store_fixture_probe_", "--test-threads=1", "--nocapture"])
         .output()
         .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "child fixture probe failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        "child fixture probes failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let mut seen_probes = std::collections::BTreeSet::new();
+    for line in stderr.lines() {
+        let Some(rest) = line.strip_prefix("wp488_seeds ") else { continue };
+        let mut test_name = "";
+        let mut seeds = None;
+        for tok in rest.split_whitespace() {
+            if let Some(v) = tok.strip_prefix("test=") {
+                test_name = v;
+            } else if let Some(v) = tok.strip_prefix("seeds=") {
+                seeds = v.parse::<usize>().ok();
+            }
+        }
+        assert!(!test_name.is_empty(), "malformed wp488_seeds line `{line}` in stderr:\n{stderr}");
+        let seeds = seeds.expect("seed count");
+        assert_eq!(
+            seeds, 1,
+            "fixture re-seeded under --test-threads=1 at {test_name}: seeds={seeds} (expected 1)"
+        );
+        seen_probes.insert(test_name.to_owned());
+    }
+    assert_eq!(
+        seen_probes,
+        std::collections::BTreeSet::from([
+            "survey_store_key_matrix_store_fixture_probe_a".to_owned(),
+            "survey_store_key_matrix_store_fixture_probe_b".to_owned(),
+        ]),
+        "expected both sequential fixture probes to run:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     let survivors: Vec<String> = fs::read_dir(&child_root)
         .unwrap()
