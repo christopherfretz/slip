@@ -944,6 +944,24 @@ impl Projection {
         true
     }
 
+    fn incomplete_control(
+        &mut self,
+        ongoing: Option<&Isolation>,
+        blame: &mut blame::Round,
+    ) -> bool {
+        if !self.trace.ledger.complete
+            && let Some(q) = ongoing
+            && q.active.is_empty()
+            && !q.fresh
+        {
+            self.trace.ledger.audit.measured.clear();
+            self.cancel_incomplete_trials(&[]);
+            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+            return true;
+        }
+        false
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
@@ -955,14 +973,7 @@ impl Projection {
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
-        if !self.trace.ledger.complete
-            && let Some(q) = &ongoing
-            && q.active.is_empty()
-            && !q.fresh
-        {
-            self.trace.ledger.audit.measured.clear();
-            self.cancel_incomplete_trials(&[]);
-            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+        if self.incomplete_control(ongoing.as_deref(), blame) {
             return false;
         }
         if let Some(q) = ongoing.as_mut() {
