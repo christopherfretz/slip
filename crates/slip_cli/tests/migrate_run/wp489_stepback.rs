@@ -455,3 +455,6 @@ fn wp502_cross_file_repair_matches_both_pre_pinned_deliveries() {
         "stay legacy::Fine\nstay legacy::Conflict\n",
     );
 }
+
+#[path = "zz_review_502.rs"]
+mod zz_review_502;
