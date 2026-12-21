@@ -32,6 +32,15 @@ fn targets(header: &str) -> BTreeSet<String> {
 }
 
 pub(super) fn check_trial(header: &str, attempt: &Value, count: usize) {
+    check_requested(header, attempt, count, &BTreeSet::from([get_str(attempt, "entity").unwrap()]));
+}
+
+pub(super) fn check_requested(
+    header: &str,
+    attempt: &Value,
+    count: usize,
+    requested: &BTreeSet<&str>,
+) {
     let shadows = rows(attempt, "shadows");
     assert_eq!(shadows.len(), count, "{attempt:?}");
     let keys = rows(attempt, "created");
@@ -40,10 +49,7 @@ pub(super) fn check_trial(header: &str, attempt: &Value, count: usize) {
     for shadow in shadows {
         let target = get_str(shadow, "target").unwrap();
         assert!(actual.insert(target.to_owned()));
-        assert_eq!(
-            shadow.get("widening"),
-            Some(&Value::Bool(Some(target) != get_str(attempt, "entity")))
-        );
+        assert_eq!(shadow.get("widening"), Some(&Value::Bool(!requested.contains(target))));
         assert!(keys[1..].contains(shadow.get("key").unwrap()));
     }
     assert_eq!(actual, targets(header));

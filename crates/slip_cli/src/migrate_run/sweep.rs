@@ -36,7 +36,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{Context, Trials};
+use super::repairs::{AliasCuts, Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -696,6 +696,30 @@ impl Projection {
             .collect()
     }
 
+    fn alias_cuts(
+        &self,
+        repairs: &BTreeSet<Site>,
+        failures: &BTreeMap<Site, &'static str>,
+        movers: &BTreeSet<Digest>,
+        context: Option<Context<'_>>,
+    ) -> AliasCuts {
+        let mut cuts = AliasCuts::default();
+        if repairs.len() > 1
+            && let Some(cx) = context
+        {
+            let stays = |k: &Digest| !movers.contains(k) || self.pins.contains(k);
+            for at in repairs {
+                if self.ladders.sites[at].number() == 0
+                    && failures[at] != "repair"
+                    && !self.trials.exhausted.contains(at)
+                {
+                    cuts.offer(cx, &self.ladders, at, &self.repair_subjects(at, movers), &stays);
+                }
+            }
+        }
+        cuts
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -729,6 +753,7 @@ impl Projection {
         }
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
+        let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
             let target = self.body_repair(at, round, failures);
             if self.trials.exhausted.contains(&target) {
@@ -746,6 +771,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    &cuts,
                     at == &target && number == 0 && failures[at] != "repair",
                     subjects,
                     movers,

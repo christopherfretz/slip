@@ -57,7 +57,10 @@ impl Trials {
             if !matched.all(|r| {
                 row.shadows.extend(&r.shadows);
                 r.offset == row.offset && r.declaration == row.declaration
-            }) || !row.shadows.iter().any(|&(_, target)| target == self.created[&site].target)
+            }) || !self.created[&site]
+                .targets
+                .iter()
+                .all(|wanted| row.shadows.iter().any(|(_, target)| target == wanted))
             {
                 continue;
             }
@@ -92,7 +95,7 @@ impl Trials {
                 json_obj(vec![
                     ("key", Value::Str(key.to_string())),
                     ("target", Value::Str(target.to_string())),
-                    ("widening", Value::Bool(target != self.created[site].target)),
+                    ("widening", Value::Bool(!self.created[site].targets.contains(&target))),
                 ])
             });
         Value::Array(rows.collect())
@@ -103,7 +106,7 @@ impl Trials {
         for site in self.applied(set) {
             if let Some(r) = self.observed.get(&site) {
                 for &(key, target) in &r.shadows {
-                    if target != self.created[&site].target {
+                    if !self.created[&site].targets.contains(&target) {
                         rows.insert((r.declaration, key, target));
                     }
                 }
