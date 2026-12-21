@@ -581,6 +581,10 @@ pub(super) struct Round {
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub rejection_rows: Rows,
+    // Stable diagnostic identities include normalized spans and preserve repeats.
+    pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
+    pub unlocated: BTreeMap<(Digest, usize), Digest>,
+    pub new_unlocated: BTreeSet<Digest>,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
     pub reused_from: Option<u64>,
@@ -758,7 +762,8 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            self.rejection_rows.diagnostic(id, d, index.image);
+            let row = self.rejection_rows.diagnostic(id, d, index.image);
+            *self.diagnostic_rows.entry((id, row)).or_default() += 1;
             let mut target = index.diagnostic(d);
             let first = ordinal == 0;
             let mut detail = diagnostic_detail(d);
@@ -808,6 +813,9 @@ impl Round {
                 if first {
                     signals.helped.insert(id);
                 }
+            }
+            if target == Target::Unattributed && !unit.cut_short {
+                self.unlocated.insert((id, ordinal), row);
             }
             self.add(Some(id), "diagnostic", target, detail);
         }
@@ -1180,6 +1188,51 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp537_original_route_needs_the_readers_exact_first_subject() {
+        let (survey, image, _, _) = fixture();
+        let mut table = slip_reduce::fold::Physical::default();
+        let Site::Range(r) = range(2) else { unreachable!() };
+        let path = PATH.to_vec();
+        let slot =
+            Site::Insert(Insertion { path: path.clone(), at: 9, side: Side::After, rank: 2 });
+        table
+            .directives
+            .entry(path.clone())
+            .or_default()
+            .entry((1, 9))
+            .or_default()
+            .insert((2, 3, KEY, false));
+        table.directive_routes.entry(r).or_default().entry(READER).or_default().insert((path, 1));
+        let observe = |id, diagnostics| {
+            let unit = UnitEvidence { diagnostics, ..UnitEvidence::default() };
+            let mut round = Round::default();
+            round.unlocated.insert((id, 0), KEY);
+            round.original_routes(
+                &survey,
+                &image,
+                &table,
+                &BTreeSet::from([slot.clone()]),
+                &Evidence::from([(id, unit)]),
+            );
+            assert_eq!(round.unlocated.is_empty(), !round.routes.is_empty());
+            round.routes
+        };
+        let mut exact = diag(&[(Kind::Subject, 5)]);
+        exact.sites[0].hi = 6;
+        assert_eq!(
+            observe(READER, vec![exact.clone()])[&slot][&READER],
+            BTreeSet::from([range(2)])
+        );
+        assert!(observe(KEY, vec![exact.clone()]).is_empty());
+        assert!(observe(READER, vec![diag(&[(Kind::Caret, 10)]), exact.clone()]).is_empty());
+        let mut wider = exact.clone();
+        wider.sites[0].hi = 7;
+        assert!(observe(READER, vec![wider]).is_empty());
+        exact.sites[0].file.content = KEY;
+        assert!(observe(READER, vec![exact]).is_empty());
     }
 
     #[test]

@@ -232,6 +232,7 @@ pub(crate) struct Baseline {
 #[derive(Default)]
 pub(crate) struct Ledger {
     pub(super) audit: evidence::Audit,
+    diagnostics: BTreeMap<(Digest, Digest), usize>,
     withdrawal: Option<Box<WithdrawalTrial>>,
     pub(super) retry: Option<WiderWithdrawal>,
     pub(super) restored_withdrawal: bool,
@@ -537,6 +538,19 @@ impl Projection {
         };
         let comparison =
             self.trace.isolation.as_ref().and_then(|q| q.control()).or(ledger.previous.as_ref());
+        if self.trace.isolation.is_none()
+            && let Some(last) = comparison
+        {
+            for (&(reader, _), &row) in &blame.unlocated {
+                let key = (reader, row);
+                if last.rejected.contains(&reader)
+                    && blame.diagnostic_rows.get(&key) > ledger.diagnostics.get(&key)
+                {
+                    blame.new_unlocated.insert(reader);
+                }
+            }
+        }
+        ledger.diagnostics = std::mem::take(&mut blame.diagnostic_rows);
         ledger.audit.measure(comparison, &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
         for (at, kind) in self.trials.active_writes() {

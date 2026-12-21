@@ -136,23 +136,28 @@ impl Round {
             };
             for (id, routes) in readers {
                 let Some(unit) = diagnostics.get(id).filter(|u| !u.cut_short) else { continue };
+                // Only the first diagnostic can vote. A later unlinked
+                // diagnostic can still trigger an isolated comparison.
+                let Some(first) = unit.diagnostics.first() else { continue };
+                if !first.sites.iter().any(|p| {
+                    p.kind == Kind::Subject
+                        && p.file.path == range.path
+                        && p.file.content == post.content
+                        && p.file.size == post.size
+                        && u64::from(p.lo) == lo
+                        && u64::from(p.hi) == hi
+                }) {
+                    continue;
+                }
                 for route in routes {
                     let Some(&slot) = slots.get(route) else { continue };
-                    if unit.diagnostics.iter().flat_map(|d| &d.sites).any(|p| {
-                        p.kind == Kind::Subject
-                            && p.file.path == range.path
-                            && p.file.content == post.content
-                            && p.file.size == post.size
-                            && u64::from(p.lo) == lo
-                            && u64::from(p.hi) == hi
-                    }) {
-                        self.routes
-                            .entry(slot.clone())
-                            .or_default()
-                            .entry(*id)
-                            .or_default()
-                            .insert(Site::Range(range.clone()));
-                    }
+                    self.unlocated.remove(&(*id, 0));
+                    self.routes
+                        .entry(slot.clone())
+                        .or_default()
+                        .entry(*id)
+                        .or_default()
+                        .insert(Site::Range(range.clone()));
                 }
             }
         }
