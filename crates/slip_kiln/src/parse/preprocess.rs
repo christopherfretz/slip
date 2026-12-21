@@ -2,10 +2,9 @@
 //! preprocessing evidence comes from Kiln's finished record (WP-5469).
 use super::{
     BTreeSet, FrontEndError, Observer, Outcome, ParseOptions, Phase, Shard, Status, Tally, Unit,
-    Withheld, collect_record_inputs, driver, fe_options, new_shard, program, real_path, rejected,
+    Withheld, collect_record_inputs, fe_options, new_shard, program, real_path, rejected,
     resolve_work_dir, utf8_command,
 };
-use crate::lookups::Lookups;
 use kiln_driver::front_end::{PreprocessUnit, run_preprocess};
 use kiln_pp::{CondIx, DefIx, PpRecordScope, SkippedIncResolution};
 use slip_model::transform::Ownership;
@@ -52,8 +51,6 @@ fn record(
     u: &PreprocessUnit<'_, '_>,
     observer: &Observer,
     round: u64,
-    line: &[String],
-    program: &str,
 ) -> Result<(Shard, Reads), String> {
     let pp = u.pp.record().ok_or("missing record")?;
     if pp.scope() != PpRecordScope::Full {
@@ -68,14 +65,9 @@ fn record(
     }
     let mut reads = Reads::default();
     reads.files.extend(files.iter().map(|file| file.path.clone()));
-    let lookups = Lookups::from_log(
-        u.lookups.ok_or("missing lookup record")?,
-        u.sm.work_dir(),
-        &driver(program, line),
-    );
-    for (d, name) in lookups.found {
-        reads.files.insert(real_path(&directory.join(d), &name)?.0);
-    }
+    // Kiln includes every positive lookup in an entered buffer or in
+    // consulted (including probe-only hits). Both feed the shard above.
+    u.lookups.ok_or("missing lookup record")?;
     for row in pp.skipped_inclusions() {
         match row.resolution {
             SkippedIncResolution::Found(f) => {
@@ -132,7 +124,7 @@ pub fn survey(observer: &Observer, round: u64) -> Result<(Shard, Option<Reads>),
         ..ParseOptions::default()
     };
     let opts = fe_options(options, None, resolve_work_dir(&observer.command.directory)?);
-    let report = run_preprocess(&prog, &line, opts, |u| record(u, observer, round, &line, &prog));
+    let report = run_preprocess(&prog, &line, opts, |u| record(u, observer, round));
     let reason = match report {
         Err(e @ (FrontEndError::NotPreprocess | FrontEndError::NotOneInput)) => {
             format!("not_preprocessable: {e:?}")
@@ -146,4 +138,43 @@ pub fn survey(observer: &Observer, round: u64) -> Result<(Shard, Option<Reads>),
         },
     };
     Ok((new_shard(observer, Phase::Map, round, rejected(&reason), None), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use crate::tree::Tree;
+    use kiln_driver::front_end::ConsultedKind;
+
+    #[test]
+    fn preprocessing_lists_unentered_has_include_hits_as_consulted_probes() {
+        let scratch = Scratch::in_test_root_or_temp("wp499-probe").unwrap();
+        let tree = Tree::new(
+            &scratch,
+            "case",
+            &[
+                ("probe.S", b"#if __has_include(\"h.h\")\n#endif\n"),
+                ("h.h", b"#error not entered\n"),
+            ],
+        )
+        .unwrap();
+        let opts = fe_options(
+            ParseOptions { pp_record: true, lookups: true, ..ParseOptions::default() },
+            None,
+            tree.root().to_owned(),
+        );
+        run_preprocess("clang", &["-E".into(), "probe.S".into()], opts, |u| {
+            assert!(u.asm);
+            assert!(
+                u.consulted.iter().any(|hit| hit.kind == ConsultedKind::Probe
+                    && std::path::Path::new(&hit.path).ends_with("h.h")),
+                "{:?}",
+                u.consulted
+            );
+        })
+        .unwrap()
+        .into_value()
+        .unwrap();
+    }
 }

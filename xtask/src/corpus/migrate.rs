@@ -2646,7 +2646,7 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     premise
 }
 
-/// Formats `assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+/// Formats the distinct file and macro counts or the disabling causes
 /// from a `summary.json` `assumptions` object when placement assumptions were
 /// requested (WP-481). Returns `None` when absent or not requested.
 pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
@@ -2667,7 +2667,21 @@ pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<Str
         .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
         .unwrap_or(false);
     if enabled {
-        return Some("assumptions=on".to_owned());
+        let mut files = BTreeSet::new();
+        let mut macros = BTreeSet::new();
+        for row in assumptions.get("excluded").and_then(members).unwrap_or_default() {
+            if let Some(paths) = row.get("files").and_then(members) {
+                files.extend(paths.iter().filter_map(Value::as_str));
+            }
+            if let Some(defs) = row.get("macros").and_then(members) {
+                macros.extend(defs.iter().filter_map(|d| get_str(d, "name")));
+            }
+        }
+        return Some(format!(
+            "assumptions=on(withheld {} files, {} macros)",
+            files.len(),
+            macros.len(),
+        ));
     }
     let mut excluded = 0u64;
     let mut unselected = 0u64;

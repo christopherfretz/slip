@@ -1,4 +1,4 @@
-//! Excluded-command records narrow placement only where they have a reader.
+//! `spec/migrate.md` §9.2. Excluded-command records narrow placement only where they have a reader.
 use super::{Value, fs, get_field, get_str, json, os, run_slip_env, test_root};
 
 struct Case<'a> {
@@ -14,12 +14,24 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
     fs::write(root.join("unowned.h"), "#define FOREIGN 42\n").unwrap();
     fs::write(src.join("config.h"), "#define OWNED 1\n").unwrap();
     fs::write(src.join("never.h"), "#define NEVER 42\n").unwrap();
+    fs::write(src.join("asm_only.h"), "#define ASMONLY 1\n").unwrap();
+    // Independent splits. Without an excluded reader, both require and get
+    // placement assumptions, including the edit to CALL's replacement list.
+    fs::write(src.join("free.h"),
+        "#ifdef FREE_SCOPE\n#define OTHER namespace hidden {\nOTHER\n#undef OTHER\n#define OTHER }\nOTHER\n#endif\n\
+         namespace legacy {\ninline int free_move() { return 1; }\nnamespace {\nint free_stay() { return 2; }\nint free_other() { return 3; }\n}\n}\n").unwrap();
     fs::write(src.join("edit.h"),
         "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n\
-         namespace legacy {\ninline int move() { return 1; }\nnamespace {\nint stay() { return 2; }\nint other() { return 3; }\n}\n}\n").unwrap();
-    fs::write(src.join("main.cpp"),
-        "#include \"config.h\"\n#include \"edit.h\"\nint main() { return legacy::move() + legacy::stay() + legacy::other(); }\n").unwrap();
-    fs::write(root.join("policy"), "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+         namespace legacy {\ninline int move() { return 1; }\nnamespace {\nint stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+         #define CALL legacy::move()\n").unwrap();
+    fs::write(
+        src.join("main.cpp"),
+        "#include \"config.h\"\n#include \"free.h\"\n#include \"edit.h\"\n\
+         int main() { return CALL + legacy::move() + legacy::stay() + legacy::other()\n\
+         + legacy::free_move() + legacy::free_stay() + legacy::free_other(); }\n",
+    )
+    .unwrap();
+    fs::write(root.join("policy"), "stay legacy::(anonymous namespace)::stay()\nstay legacy::(anonymous namespace)::free_stay()\n").unwrap();
     let entry = |file: &str, flags: &[&str]| {
         let mut argv = vec![Value::Str("clang".into())];
         argv.extend(flags.iter().map(|f| Value::Str((*f).to_owned())));
@@ -78,7 +90,8 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
     if label == "wp499-clear" {
         let (base, original, _) = invoke(&commands[..1], "base");
         assert_eq!(patch, original);
-        assert!(patch.contains("acme::move()"), "{patch}");
+        assert!(patch.contains("acme::move()") && patch.contains("acme::free_move()"), "{patch}");
+        assert!(patch.contains("+#define CALL ::acme::move()"), "{patch}");
         assert_eq!(get_field(&doc, "sides").unwrap(), get_field(&base, "sides").unwrap());
         commands.reverse();
         let (reordered, permuted, _) = invoke(&commands, "reverse");
@@ -106,7 +119,7 @@ fn clear_preprocessing_keeps_the_same_image_and_is_order_independent() {
             },
         ],
         |a, _, out| {
-            assert!(out.contains("assumptions=on"), "{out}");
+            assert!(out.contains("assumptions=on(withheld 0 files, 0 macros)"), "{out}");
             for row in rows(a) {
                 assert_eq!(get_str(row, "class"), Some("clear"), "{out}");
             }
@@ -123,22 +136,97 @@ fn direct_skipped_and_probed_owned_files_withhold_their_cut() {
     ] {
         run(label, &[Case { name: "assembly.S", source, flags: &[] }], |a, patch, out| {
             assert!(
-                out.contains("assumptions=on")
+                out.contains("assumptions=on(withheld 1 files, 0 macros)")
                     && out.contains("touches_run")
                     && out.contains("edit.h"),
                 "{out}"
             );
             let row = &rows(a)[0];
-            assert_eq!(get_str(row, "class"), Some("touches_run"));
-            assert!(
-                get_field(row, "files")
-                    .unwrap()
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|v| matches!(v,Value::Str(path) if path.ends_with("/edit.h")))
-            );
-            assert!(!patch.contains("acme::move()"), "{label}: {patch}");
+            assert_file(row, "/edit.h");
+            assert_scoped_patch(patch);
+        });
+    }
+}
+
+fn assert_scoped_patch(patch: &str) {
+    assert!(!patch.contains("acme::move()") && !patch.contains("/edit.h"), "{patch}");
+    assert!(patch.contains("acme::free_move()") && patch.contains("/free.h"), "{patch}");
+}
+
+fn assert_file(row: &Value, file: &str) {
+    assert_eq!(get_str(row, "class"), Some("touches_run"), "{row:?}");
+    let files = get_field(row, "files").unwrap().as_array().unwrap();
+    assert!(files.iter().filter_map(Value::as_str).any(|path| path.ends_with(file)), "{row:?}");
+}
+
+fn assert_macro(row: &Value, name: &str, file: &str) {
+    let definitions = get_field(row, "macros").unwrap().as_array().unwrap();
+    assert!(
+        definitions.iter().any(|d| {
+            get_str(d, "name") == Some(name) && get_str(d, "file").unwrap().ends_with(file)
+        }),
+        "{row:?}"
+    );
+}
+
+#[test]
+fn assembly_takes_the_opposite_conditional_arm() {
+    run(
+        "wp499-wrong-answer",
+        &[Case { name: "probe.S", source: "#include \"src/edit.h\"\n", flags: &["-DA6_SCOPE"] }],
+        |a, patch, _| {
+            let row = &rows(a)[0];
+            assert_macro(row, "WRAP", "/edit.h");
+            assert_file(row, "/edit.h");
+            assert_scoped_patch(patch);
+        },
+    );
+}
+
+#[test]
+fn owned_definition_seen_only_by_assembly_is_tied() {
+    run(
+        "wp499-asm-only",
+        &[Case {
+            name: "probe.S",
+            source: "#include \"src/asm_only.h\"\n.long ASMONLY\n",
+            flags: &[],
+        }],
+        |a, patch, _| {
+            let row = &rows(a)[0];
+            assert_macro(row, "ASMONLY", "/asm_only.h");
+            assert_file(row, "/asm_only.h");
+            assert!(patch.contains("acme::move()"), "{patch}");
+        },
+    );
+}
+
+#[test]
+fn defined_and_undefined_reads_withhold_the_macro_edit_but_leave_the_other_split() {
+    // Includes define CALL. A probe consults the same file without defining
+    // CALL. Each reader must identify the same owned definition.
+    for (label, prefix, expand) in [
+        ("wp499-defined", "#include \"src/edit.h\"\n", true),
+        ("wp499-undefined", "#if __has_include(\"src/edit.h\")\n#endif\n", false),
+    ] {
+        let ifdef = format!("{prefix}#ifdef CALL\n#endif\n");
+        let defined = format!("{prefix}#if defined(CALL)\n#endif\n");
+        let expansion = format!("{prefix}.long CALL\n");
+        let mut cases = vec![
+            Case { name: "ifdef.S", source: &ifdef, flags: &[] },
+            Case { name: "defined.S", source: &defined, flags: &[] },
+        ];
+        if expand {
+            cases.push(Case { name: "expansion.S", source: &expansion, flags: &[] });
+        }
+        run(label, &cases, |a, patch, out| {
+            assert!(out.contains("assumptions=on(withheld 1 files, 1 macros)"), "{out}");
+            for row in rows(a) {
+                assert_file(row, "/edit.h");
+                assert_macro(row, "CALL", "/edit.h");
+            }
+            assert_scoped_patch(patch);
+            assert!(!patch.contains("-#define CALL"), "{patch}");
         });
     }
 }
@@ -149,7 +237,11 @@ fn macro_only_header_and_owned_main_do_not_withhold_unrelated_edits() {
         "wp499-scoped",
         &[Case { name: "src/owned.S", source: "#include \"config.h\"\n.long OWNED\n", flags: &[] }],
         |a, patch, out| {
-            assert!(out.contains("assumptions=on") && out.contains("macro=OWNED@"), "{out}");
+            assert!(
+                out.contains("assumptions=on(withheld 2 files, 1 macros)")
+                    && out.contains("macro=OWNED@"),
+                "{out}"
+            );
             let row = &rows(a)[0];
             assert_eq!(get_str(row, "class"), Some("touches_run"), "{out}");
             assert_eq!(get_field(row, "files").unwrap().as_array().unwrap().len(), 2, "{out}");
@@ -170,7 +262,8 @@ fn tested_undefined_and_expanded_names_match_owned_definitions() {
         ],
         |a, patch, out| {
             assert!(
-                out.contains("assumptions=on") && patch.contains("acme::move()"),
+                out.contains("assumptions=on(withheld 0 files, 2 macros)")
+                    && patch.contains("acme::move()"),
                 "{out}\n{patch}"
             );
             for row in rows(a) {
@@ -207,7 +300,9 @@ fn incomplete_preprocessing_is_run_wide_and_names_its_cause() {
         ],
         |a, patch, out| {
             assert!(
-                out.contains("assumptions=off(3 excluded") && !patch.contains("acme::move()"),
+                out.contains("assumptions=off(3 excluded")
+                    && !patch.contains("acme::move()")
+                    && !patch.contains("acme::free_move()"),
                 "{out}"
             );
             for row in rows(a) {
@@ -235,7 +330,9 @@ fn driver_refusal_is_run_wide_and_cannot_be_inferred_from_extension() {
         ],
         |a, patch, out| {
             assert!(
-                out.contains("assumptions=off(2 excluded") && !patch.contains("acme::move()"),
+                out.contains("assumptions=off(2 excluded")
+                    && !patch.contains("acme::move()")
+                    && !patch.contains("acme::free_move()"),
                 "{out}"
             );
             for row in rows(a) {

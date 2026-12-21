@@ -2427,7 +2427,8 @@ in `verified_by_outcome`.
     does not parse (`spec/cdb.md` §6), log every left-out path, and append
     `db_entries_left_out=<n>(<language>)` to the result line (zero entries left
     out produces no output). When placement assumptions are requested, result
-    lines also carry `assumptions=on` or
+    lines also carry `assumptions=on(withheld <n> files, <n> macros)`
+    with the distinct counts from `spec/migrate.md` §9.2 or
     `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.

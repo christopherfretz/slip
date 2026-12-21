@@ -2977,6 +2977,21 @@ state = \"planned\"
     }
 
     #[test]
+    fn wp499_target_line_counts_distinct_withheld_files_and_names() {
+        let result = json::parse(
+            br#"{"assumptions":{"requested":true,"enabled":true,"excluded":[
+                {"path":"one.S","class":"touches_run","files":["one.S","config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]},
+                {"path":"two.S","class":"touches_run","files":["config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]}
+            ]}}"#,
+        )
+        .unwrap();
+        let text = line(&Value::Null, Some(&result));
+        assert!(text.contains("assumptions=on(withheld 2 files, 1 macros)"), "{text}");
+    }
+
+    #[test]
     fn wp481_target_line_prints_assumptions_and_db_entries_left_out() {
         let on_point = json::parse(
             br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",

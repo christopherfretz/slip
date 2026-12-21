@@ -3276,13 +3276,17 @@ the withheld files and macro names with their defining files. Entries classed
 `not_preprocessable` or `incomplete` include their reason. Excluded entries
 never become semantic observers or receive edits.
 
-Whenever `--placement-assumptions` is requested and not enabled, `slip migrate run` emits a single diagnostic on stderr at the point of
-decision naming every disabling cause (each excluded entry's path and
+When enabled, the migration report line reads
+`assumptions=on(withheld <n> files, <n> macros)`. These counts are the
+distinct owned paths and macro names withheld across all entries, including
+zero when none are tied. When `--placement-assumptions` is requested but
+disabled, `slip migrate run` emits a single diagnostic on stderr at the
+point of decision naming every disabling cause (each excluded entry's path and
 language/reason, the number of unselected observers, each round-0 failure, and
 any missing closed-world premise or empty plan), records the same list under
 `assumptions.disabled_by` (`[{kind, path, reason}]`) alongside
 `assumptions.requested` and `assumptions.enabled` in `summary.json`, and prints
-`assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+`assumptions=off(<n> excluded, <n> unselected, <n> failed)`
 on the migration report line. When `--placement-assumptions` is not requested,
 no diagnostic is emitted. Before
 the first fold, a provisional survey discovers the placement assumptions

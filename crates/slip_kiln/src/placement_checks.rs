@@ -578,6 +578,10 @@ mod tests {
         assert_eq!(query(&Closed::default()), Err(PlacementRefusal::ArmsUnclosed));
         let closed = Closed { arms: Allowlist::from([(key, arms)]), ..Closed::default() };
         assert_eq!(query(&closed), Ok(()));
+        // Even an otherwise closed waiver cannot cover an excluded reader's cut.
+        let path = tree.root().join("h.h").into_os_string().into_encoded_bytes();
+        let withheld = Closed { withheld_files: BTreeSet::from([path]), ..closed };
+        assert!(matches!(query(&withheld), Err(PlacementRefusal::Kiln(_))));
     }
 
     /// C2: a command that does not read the cut's file, but whose record has

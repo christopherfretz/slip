@@ -919,14 +919,18 @@ impl Report {
     }
 
     /// Short report tag when placement assumptions were requested:
-    /// `assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`.
+    /// count distinct withheld files and names, or the disabling causes.
     /// Returns `None` when placement assumptions were not requested.
     pub(super) fn status_tag(&self) -> Option<String> {
         if !self.requested {
             return None;
         }
         if self.enabled {
-            return Some("assumptions=on".to_owned());
+            return Some(format!(
+                "assumptions=on(withheld {} files, {} macros)",
+                self.population.withheld_files.len(),
+                self.population.withheld_macros.len(),
+            ));
         }
         let mut detail = format!(
             "{} excluded, {} unselected, {} failed",
@@ -1805,6 +1809,16 @@ mod tests {
     }
 
     #[test]
+    fn a5_only_plan_checks_withheld_files() {
+        let closed = Closed {
+            withheld_files: BTreeSet::from([b"/src/edit.h".to_vec()]),
+            ..Closed::default()
+        };
+        let plan = Pass::Plan(BTreeSet::from(["PATH_MAX".to_owned()]), closed.clone());
+        assert_eq!(plan.policy(), Some(Policy::Checked(&closed)));
+    }
+
+    #[test]
     fn excluded_reader_withholds_its_arm_macro_waiver_and_observed_cut() {
         let ob = dummy_observer(1);
         let at = cut(40);
@@ -2026,7 +2040,10 @@ mod tests {
         assert!(complete.disabled_by.is_empty());
         let rep_on = Report::new(true, complete);
         assert!(rep_on.enabled());
-        assert_eq!(rep_on.status_tag().as_deref(), Some("assumptions=on"));
+        assert_eq!(
+            rep_on.status_tag().as_deref(),
+            Some("assumptions=on(withheld 0 files, 0 macros)")
+        );
         let mut err_buf = Vec::new();
         rep_on.write_disabled_notice(&mut err_buf);
         assert!(err_buf.is_empty(), "enabled run must not emit disabled notice");
