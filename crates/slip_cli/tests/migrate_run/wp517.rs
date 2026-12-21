@@ -363,6 +363,11 @@ fn directive(harm: bool) {
         assert_eq!(get_str(trial, "state"), Some("reverted"));
         assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
         assert_eq!(get_u64(trial, "helped"), Some(2));
+        let [cost] = rows(&passes[1], "newly_rejected") else {
+            panic!("expected the third reader")
+        };
+        assert_eq!(cost.get("reader"), Some(bad));
+        assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
         for path in ["/m.cpp", "/b.cpp"] {
             assert!(
                 rows(trial, "helped_readers")

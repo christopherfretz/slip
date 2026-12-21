@@ -337,6 +337,7 @@ fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
         assert_eq!(pins, before.pins);
         assert_eq!(audit.elements[a].state, "reverted");
         assert_eq!(audit.elements[b].state, "split");
+        assert_eq!(audit.spent(), json_u64(1));
         assert_eq!(audit.next_batch(&mut decisions, &pins), Some(BTreeSet::from([HELD, B])));
         assert_eq!(audit.next_batch(&mut decisions, &pins), None);
         assert_eq!(audit.elements[a].reapplied, 0);
