@@ -30,8 +30,8 @@ use slip_digest::spelling::{
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
-    Relax, RelaxScope, RelaxSide, RelaxTables, digest_kept, digest_relaxed,
-    markable_edits_from_overlay,
+    Relax, RelaxScope, RelaxSide, RelaxTables, markable_edits_from_overlay,
+    nominations::post_image,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -781,15 +781,9 @@ fn post_walk(
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::production(t).with_main(unit.private_main_file()),
-                        ),
-                        None => digest_kept(input, &options, kept),
-                    }
+                    let relax =
+                        tables.map(|t| Relax::production(t).with_main(unit.private_main_file()));
+                    post_image(input, &options, kept, relax)
                 });
                 (out, unit.lookups().cloned())
             })
@@ -1005,17 +999,16 @@ fn overlay_walk<'o>(
                         Relax::for_strings(t, RelaxSide::Post, &edits)
                             .with_main(unit.private_main_file())
                     });
-                    let output = match (placement.as_deref_mut(), relax) {
-                        (Some(rows), relaxed) => slip_digest::records::digest_with_placement(
+                    let output = match placement.as_deref_mut() {
+                        Some(rows) => slip_digest::records::digest_with_placement(
                             input,
                             &options,
                             kept,
-                            relaxed,
+                            relax,
                             rows,
                             (!params.declared.created().is_empty()).then_some(l.overlay()),
                         ),
-                        (None, Some(relaxed)) => digest_relaxed(input, &options, kept, relaxed),
-                        (None, None) => digest_kept(input, &options, kept),
+                        None => post_image(input, &options, kept, relax),
                     };
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;

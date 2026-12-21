@@ -176,7 +176,7 @@ pub fn digest_with_placement(
     placement: &mut Placement,
     image: Option<&slip_model::overlay::Overlay>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+    walk::run_post(input, options, kept, relax, |w, written, output| {
         *placement = Placement::default();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();

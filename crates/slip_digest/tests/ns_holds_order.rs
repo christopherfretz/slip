@@ -53,6 +53,15 @@ fn digest(dep: &str, body: &str) -> Output {
 /// [`digest`], counting the rule's use when `rule_use` (WP-255: the moved
 /// declarations of Kiln's witness query are the entities a rule made).
 fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
+    with_input(dep, body, rule_use, slip_digest::digest)
+}
+
+fn with_input<R>(
+    dep: &str,
+    body: &str,
+    rule_use: bool,
+    run: impl FnOnce(&Input<'_>, &Options<'_>) -> R,
+) -> R {
     let main = format!("#include \"dep.h\"\n{body}");
     let files = [("main.cpp", main.as_str()), ("dep.h", dep)];
     let snippet = slip_kiln::snippet::Snippet {
@@ -95,7 +104,7 @@ fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
             tokens: &[],
             owned_lists: false,
         };
-        slip_digest::digest(&input, &options)
+        run(&input, &options)
     })
     .unwrap_or_else(|e| panic!("does not parse: {e}"))
 }
@@ -737,6 +746,36 @@ fn wp251_implicit_std_extended_by_written_std_stays_in_e_k() {
         assert_eq!(out.namespace_parts.len(), 1, "{target}: {:?}", out.namespace_parts);
         assert_eq!(out.namespace_parts[0].missing[0].0, "acme", "{target}");
     }
+}
+
+/// WP-515. Rule-use counting leaves the ordinary occurrence list alone.
+/// Only the verifier asks for the lookup evidence, with or without placement.
+#[test]
+fn wp515_occurrence_evidence_belongs_to_the_verify_walk() {
+    let routed = "namespace legacy { struct Old {}; }\nnamespace acme { struct Dep {}; }\n\
+                  namespace legacy { using namespace acme; }\n";
+    let body = format!("{MEMBER}{DIRECTIVE}int u() {{ return g(1); }}\n");
+    let off = digest(routed, &body);
+    with_input(routed, &body, true, |input, options| {
+        let counted = slip_digest::digest_kept(input, options, &[]);
+        assert_eq!(off.directives, counted.directives);
+        let mut verified = slip_digest::nominations::post_image(input, options, &[], None);
+        let placed = slip_digest::records::digest_with_placement(
+            input,
+            options,
+            &[],
+            None,
+            &mut slip_digest::records::Placement::default(),
+            None,
+        );
+        assert_eq!(verified, placed);
+        let mut witnesses = 0;
+        for occurrence in verified.directives.values_mut().flatten().flatten() {
+            witnesses += usize::from(occurrence.evidence.take().is_some());
+        }
+        assert_eq!(witnesses, 1);
+        assert_eq!(verified, counted);
+    });
 }
 
 /// WP-255: Kiln's witnesses of a directive whose reading is a part of its

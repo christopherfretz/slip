@@ -328,7 +328,7 @@ mod tests {
                 None,
                 false,
                 false,
-                false,
+                super::super::Retain::None,
                 |w, _, _| {
                     w.note_key(&key);
                 },
@@ -355,7 +355,7 @@ mod tests {
                 None,
                 false,
                 false,
-                false,
+                super::super::Retain::None,
                 |w, _, o| {
                     w.note_key(&key);
                     o
