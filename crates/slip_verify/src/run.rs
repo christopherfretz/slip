@@ -389,13 +389,13 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
         return Err("the shard's by_outcome section disagrees with its findings by kind".into());
     }
     if pairs > 0 {
-        let sides: BTreeMap<_, _> = b
+        let pair_kinds: BTreeMap<_, _> = b
             .nominations
             .iter()
             .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
             .collect();
         for f in &verdict.findings {
-            let side = f.key.and_then(|k| sides.get(&k));
+            let side = f.key.and_then(|k| pair_kinds.get(&k));
             let derived =
                 matches!(f.kind, FindingKind::DerivedIndeterminate | FindingKind::DerivedChanged);
             if side.copied() != (!derived).then_some(f.kind) {
