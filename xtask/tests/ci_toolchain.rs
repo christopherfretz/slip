@@ -3569,6 +3569,7 @@ fn wp499_closure_and_slice_preserve_selected_commands_in_order() {
     add("preproc.cpp", &["c++", "-E", "preproc.cpp"]);
     add("precompiled.o", &["cc", "-c", "precompiled.o"]);
     add("a.cpp", &["c++", "-x", "unsupported", "-c", "a.cpp"]);
+    add("a.cpp", &["c++", "-x", "", "-c", "a.cpp"]);
     input.push_str("\n]\n");
     let db = input.as_bytes();
     units.insert("no-command.cpp".to_owned());
@@ -3576,4 +3577,21 @@ fn wp499_closure_and_slice_preserve_selected_commands_in_order() {
     assert_eq!(missing, ["no-command.cpp"]);
     assert_eq!(closure, db);
     assert_eq!(filter_database_paths(db, &[src.display().to_string()]).unwrap(), db);
+}
+
+/// The selectors now parse each entry themselves. A malformed entry must
+/// still explain why the database could not be read, even outside a slice.
+#[test]
+fn wp499_closure_and_slice_report_malformed_database_entries() {
+    use xtask::corpus::targets::{filter_database, filter_database_paths};
+
+    let db = br#"[{"directory":"/c/build" "file":"/c/src/a.cpp"}]"#;
+    let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
+    for err in [
+        filter_database(db, Path::new("/c/src"), &units).unwrap_err(),
+        filter_database_paths(db, &["other.cpp".to_owned()]).unwrap_err(),
+    ] {
+        assert!(err.starts_with("compilation database: "), "{err}");
+        assert!(err.contains("expected ',' or '}'"), "{err}");
+    }
 }
