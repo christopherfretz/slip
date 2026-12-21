@@ -486,7 +486,6 @@ impl Trials {
             || ladders.dropped.contains_key(at)
             || self.widened.contains(at)
             || self.exhausted.contains(at)
-            || self.attempted.contains(&(at.clone(), "old_spelling_alias"))
         {
             return Err("unavailable");
         }

@@ -114,6 +114,20 @@ fn wp521_one_diagnosis_trials_three_names_then_publishes_the_clean_image() {
     assert_eq!(rows(early, "elements").len(), 3);
     assert!(rows(early, "elements").iter().all(|e| get_str(e, "state") == Some("trial")));
     assert!(rows(ladder, "elements").iter().all(|e| get_str(e, "state") == Some("accepted")));
+    let reader_val = reader.unwrap();
+    for elem in &rows(ladder, "elements")[1..] {
+        assert_eq!(
+            rows(elem, "readers"),
+            std::slice::from_ref(reader_val),
+            "widened element must keep triggering reader: {elem:?}"
+        );
+        let [req] = rows(elem, "requesters") else { panic!("{elem:?}") };
+        assert_eq!(
+            rows(req, "readers"),
+            std::slice::from_ref(reader_val),
+            "widened element requester must keep triggering reader: {req:?}"
+        );
+    }
     assert!(rows(ladder, "pins").is_empty());
     assert_eq!(rows(ladder, "aliases").len(), 3);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -173,6 +187,18 @@ fn rejected(overload: &str, other: &str, extra_stays: &str, ambiguous: bool) {
     assert!(rows(a, "spent_repairs").is_empty() && rows(a, "harmed_readers").is_empty());
     assert_eq!(get_str(name, "text"), Some(" namespace legacy { using ::acme::Name; } "));
     assert_eq!(get_str(name, "state"), Some("refuted"));
+    let main_obs = unit(&result, "/m.cpp").get("observer").unwrap();
+    assert_eq!(
+        rows(name, "readers"),
+        std::slice::from_ref(main_obs),
+        "widened element must keep triggering reader: {name:?}"
+    );
+    let [name_req] = rows(name, "requesters") else { panic!("{name:?}") };
+    assert_eq!(
+        rows(name_req, "readers"),
+        std::slice::from_ref(main_obs),
+        "widened element requester must keep triggering reader: {name_req:?}"
+    );
     let third = unit(&result, "/third.cpp").get("observer").unwrap();
     assert_eq!(rows(name, "harmed_readers"), std::slice::from_ref(third));
     let [cost] = rows(&passes[1], "newly_rejected") else { panic!("{passes:?}") };
@@ -193,10 +219,27 @@ fn rejected(overload: &str, other: &str, extra_stays: &str, ambiguous: bool) {
     }
     // Reverting a prediction is not evidence against the original spelling.
     // Only a fresh comparison without this import can justify its pin.
+    let name_lo = data.find("Name").unwrap() as u64;
+    assert!(
+        !rows(ladder, "repairs").iter().any(|r| {
+            get_u64(r, "lo") == Some(name_lo)
+                && r.get("verify_round") == passes[1].get("verify_round")
+        }),
+        "refuting the widened import must not spend a repair at Name in passes[1]: {:?}",
+        rows(ladder, "repairs")
+    );
     let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
     assert_eq!(pin.get("origin"), spent.get("origin"));
     assert_eq!(pin.get("verify_round"), passes[2].get("verify_round"));
     assert!(rows(&passes[2], "refutations").iter().any(|r| r.get("target") == pin.get("origin")));
+    let [attempt] = rows(&passes[2], "attempts") else { panic!("{:?}", &passes[2]) };
+    let skipped = rows(attempt, "skipped");
+    let skip_reason = |kind: &str| {
+        skipped.iter().find(|s| get_str(s, "kind") == Some(kind)).and_then(|s| get_str(s, "reason"))
+    };
+    assert_eq!(skip_reason("wrap"), Some("no_single_moving_declaration_or_free_cut"));
+    assert_eq!(skip_reason("forwarder"), Some("no_cross_side_named_route_or_free_anchor"));
+    assert_eq!(skip_reason("old_spelling_alias"), Some("already_tried"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::A;"));
     assert!(!patch.lines().any(|line| line.starts_with('+') && line.contains("Name")));
@@ -226,4 +269,47 @@ fn wp521_silent_rebinding_through_ordinary_lookup_or_adl_is_refuted() {
         "stay legacy::Base\nstay legacy::Child\n",
         false,
     );
+}
+
+// The trigger site A is read by BOTH readers, but only m.cpp rejects it.
+// third.cpp must not become a trigger: it rejected nothing, so nothing is
+// requested for its own C, and B's trigger names m.cpp alone.
+#[test]
+fn wp521_shared_trigger_site_does_not_widen_for_a_non_rejecting_reader() {
+    let root = test_root("wp521-shared");
+    let data = "#ifdef SECOND\nint w = C{0}.i;\n#endif\nint v = A{sizeof(B)}.i;\n";
+    let other = "#define SECOND\n#include \"def.h\"\nusing namespace legacy; using namespace acme;\n#include \"data.h\"\nusing namespace acme;\n";
+    let result = run(&root, HEADER, data, Some(other), STAY, true);
+    let ladder = report(&result);
+    let first = &rows(ladder, "blame")[0];
+    counts(first, 1, 1);
+    let requests = rows(ladder, "repairs");
+    let widened: Vec<_> = requests.iter().filter(|r| r.get("widened_from").is_some()).collect();
+    let [b] = widened.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(get_u64(b, "lo"), Some(data.rfind('B').unwrap() as u64));
+    let m = unit(&result, "/m.cpp").get("observer");
+    let triggers = rows(b, "widened_from");
+    assert_eq!(triggers.len(), 1, "{triggers:?}");
+    assert_eq!(triggers[0].get("reader"), m);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("using ::acme::C;"), "{patch}");
+}
+
+// Two direct requests from one reader in one file: the widened site's
+// trigger is the first in physical site order (spec/landed/migrate/WP-521.md).
+#[test]
+fn wp521_widened_trigger_is_the_first_direct_request_in_site_order() {
+    let root = test_root("wp521-order");
+    let data = "int v = A{sizeof(B)}.i;\nint w = C{0}.i;\n";
+    let result = run(&root, HEADER, data, None, STAY, true);
+    let ladder = report(&result);
+    let first = &rows(ladder, "blame")[0];
+    counts(first, 2, 1);
+    let requests = rows(ladder, "repairs");
+    let widened: Vec<_> = requests.iter().filter(|r| r.get("widened_from").is_some()).collect();
+    let [b] = widened.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(get_u64(b, "lo"), Some(data.find('B').unwrap() as u64));
+    let [trigger] = rows(b, "widened_from") else { panic!("{b:?}") };
+    let origin = trigger.get("origin").unwrap();
+    assert_eq!(get_u64(origin, "lo"), Some(data.find('A').unwrap() as u64), "{origin:?}");
 }

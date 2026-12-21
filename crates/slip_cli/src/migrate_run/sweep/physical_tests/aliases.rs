@@ -309,3 +309,113 @@ fn wp521_replan_regenerates_proven_requests_once_and_only_in_the_named_file() {
     );
     assert!(next.pins.is_empty());
 }
+
+#[test]
+fn wp521_replan_does_not_regenerate_a_refuted_widened_import() {
+    const HEADER2: &[u8] = b"/src/decl2.h";
+    let (mut first, mut table) = fixture();
+    table.anchors.clear();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let live = BTreeSet::from([MOVING, OTHER]);
+    let reader = Digest([17; 32]);
+    let seed = site(FILE, 42, 43);
+    let hidden = site(FILE, 52, 53);
+    let other_name = table.names.remove(&HELD).unwrap();
+    table.names.insert(OTHER, other_name);
+    table.roots.insert(
+        HEADER2.to_vec(),
+        vec![DeclarationRoot {
+            open: 0,
+            end: 34,
+            sites: BTreeSet::from([(10, 16)]),
+            units: BTreeSet::from([OTHER]),
+        }],
+    );
+    table.root_closes.insert(HEADER2.to_vec(), BTreeMap::from([(0, (33, 34))]));
+    table
+        .old_names
+        .entry(FILE.to_vec())
+        .or_default()
+        .insert((52, 53), BTreeSet::from([(OTHER, OTHER)]));
+    table.old_readers.insert(
+        FILE.to_vec(),
+        BTreeMap::from([
+            ((42, 43), BTreeSet::from([reader])),
+            ((52, 53), BTreeSet::from([reader])),
+        ]),
+    );
+    let add_sites = |p: &mut Projection| {
+        let opening = p.ladders.sites[&site(FILE, 10, 16)].clone();
+        p.ladders.sites.insert(site(HEADER2, 10, 16), opening);
+        let mut names = Proposals::default();
+        names.observe(hidden.clone(), &[OTHER], Reason::None);
+        p.ladders.sites.extend(names.reduce(|_, _| Base { rank: u32::MAX, start: true }).sites);
+    };
+    add_sites(&mut first);
+    let cx = Context { table: &table, rule: &rule };
+    // Round 1: seed rejected -> direct alias for seed + widened alias for hidden.
+    let mut blame1 = blame::Round::default();
+    blame1.binding(seed.clone(), false);
+    blame1.sites.get_mut(&seed).unwrap().readers.insert(reader);
+    first.observe_judgment(
+        1,
+        &table,
+        &[],
+        &live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame1,
+        Digest([18; 32]),
+    );
+    first.step_before_replan(&mut blame1, 1, cx, &live);
+    assert_eq!(first.trials.records.len(), 2);
+    let hidden_slot = first
+        .trials
+        .alias_slots()
+        .into_iter()
+        .find(|slot| matches!(slot, Site::Insert(ins) if ins.path == HEADER2))
+        .expect("widened hidden import must have its own slot in HEADER2");
+    // Round 2: refute ONLY hidden's widened import slot so cursor spends hidden.
+    let mut blame2 = blame::Round::default();
+    blame2.binding(hidden_slot, false);
+    first.observe_judgment(
+        2,
+        &table,
+        &[],
+        &live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: 2, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame2,
+        Digest([19; 32]),
+    );
+    first.step_before_replan(&mut blame2, 2, cx, &live);
+    let records_before_replan = first.trials.records.len();
+    assert_eq!(records_before_replan, 2);
+    // Simulate a pin replan: rebuild Trials from scratch and replay writes.
+    first.remember_writes();
+    first.trace.ledger.audit.remove_unjudged();
+    first.trace.repairs = first.trials.records;
+    let (mut next, _) = fixture();
+    add_sites(&mut next);
+    next.resume(first.trace);
+    next.read_ledger(&table, &live, None, None, 3).unwrap();
+    next.replay_writes(cx, &live);
+    next.blame.push(json_obj(vec![("verify_round", json_u64(1))]));
+    let report = next.report(1, None);
+    let pass = &report.get("blame").unwrap().as_array().unwrap()[0];
+    assert_eq!(pass.get("aliases_diagnosed"), Some(&json_u64(1)));
+    assert_eq!(pass.get("aliases_widened"), Some(&json_u64(1)));
+    assert_eq!(
+        next.trials.active_writes().map(|(s, _)| s).collect::<Vec<_>>(),
+        vec![&seed],
+        "refuted widened import at hidden must not be regenerated across replan"
+    );
+    assert_eq!(
+        next.trials.records.len(),
+        records_before_replan + 1,
+        "replan may replay seed only, not regenerate a record for hidden"
+    );
+    assert!(next.pins.is_empty());
+}
