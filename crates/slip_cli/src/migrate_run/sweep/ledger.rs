@@ -457,11 +457,20 @@ impl Ledger {
 }
 
 impl Projection {
-    fn unlinked_uses(&self, blame: &mut blame::Round, live: &BTreeSet<Digest>) {
+    fn unlinked_uses(&self, blame: &mut blame::Round, live: &BTreeSet<Digest>, table: &Physical) {
         // A located use is still unlinked when it has neither a
         // moving subject of its own nor a route through a trial write.
         // A newly ambiguous resident, for instance, has no winner.
         for (key, (row, at)) in std::mem::take(&mut blame.unedited_diagnostics) {
+            // A pin can leave the target stationary but split its recorded
+            // lookup, or diagnose the very site which requested that pin.
+            // These are linked votes, even without a live moving subject.
+            if let Site::Range(r) = &at
+                && (table.broken(&r.path, r.lo, r.hi, &|k| !live.contains(k)).next().is_some()
+                    || self.trace.ledger.audit.pending_pin_at(r))
+            {
+                continue;
+            }
             if self.ladders.sites.get(&at).is_none_or(|l| l.number() == 0)
                 && (!self.ladders.sites.contains_key(&at)
                     || self.repair_subjects(&at, live).is_empty())
@@ -488,7 +497,7 @@ impl Projection {
         blame: &mut blame::Round,
         overlay: Digest,
     ) {
-        self.unlinked_uses(blame, live);
+        self.unlinked_uses(blame, live, table);
         let ledger = &mut self.trace.ledger;
         let round = verdict.verify_round;
         let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);

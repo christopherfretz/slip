@@ -563,6 +563,14 @@ impl Audit {
         }
     }
 
+    pub(super) fn pending_pin_at(&self, r: &Range) -> bool {
+        let origin = Origin::Site(SiteId::Range(r.clone()));
+        self.pending.iter().any(|&id| {
+            let e = &self.elements[id];
+            e.is_pin() && (e.origin == origin || e.requesters.contains_key(&origin))
+        })
+    }
+
     pub(super) fn measure(
         &mut self,
         previous: Option<&Baseline>,
