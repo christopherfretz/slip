@@ -392,3 +392,6 @@ int f() { return Switch<@::X>::n; }
     row(&w, DerivedChanged, "Switch<old_root::X, void>::<definition>", "resolved");
     row(&w, DerivedChanged, "Switch<old_root::X, void>::n::<definition>", "IntegerLiteral");
 }
+
+#[path = "zz_review332.rs"]
+mod zz_review332;
