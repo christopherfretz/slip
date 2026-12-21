@@ -235,7 +235,7 @@ impl Proposals {
             }
             sites.insert(site, ladder);
         }
-        let mut result = Ladders { sites, units, unwritable, dropped: BTreeMap::new() };
+        let mut result = Ladders { sites, units, unwritable, ..Ladders::default() };
         // A unit that cannot start together stays together.
         for members in result.units.values() {
             if members.iter().any(|s| result.unwritable.contains_key(s)) {
@@ -293,8 +293,11 @@ impl Ladder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ladders {
+    /// Insertion slots added by a judge repair. These are run through
+    /// ordinary insertion reduction and geometry on each application.
+    pub(crate) repairs: BTreeSet<Insertion>,
     pub sites: BTreeMap<Site, Ladder>,
     pub units: BTreeMap<Digest, Vec<Site>>,
     /// Unit members with no proposed write, with any observer reasons.
@@ -305,6 +308,41 @@ pub struct Ladders {
 }
 
 impl Ladders {
+    /// Add fresh slots for one judge repair, as an atomic group if
+    /// there are two halves. Existing map claims can never be replaced.
+    pub fn insert_repair(
+        &mut self,
+        slots: &[(Insertion, TokenRange, Vec<u8>)],
+        key: Digest,
+    ) -> bool {
+        if slots.is_empty()
+            || slots.iter().any(|(s, _, _)| self.sites.contains_key(&Site::Insert(s.clone())))
+        {
+            return false;
+        }
+        let mut offers = Proposals::default();
+        let sites: Vec<_> = slots.iter().map(|(s, _, _)| Site::Insert(s.clone())).collect();
+        if sites.len() > 1 {
+            offers.tie(&sites);
+        }
+        for (slot, token, text) in slots {
+            self.repairs.insert(slot.clone());
+            offers.add(Proposal {
+                site: Site::Insert(slot.clone()),
+                rungs: vec![(
+                    0,
+                    Rung::Write { pieces: vec![Piece::Literal(text.clone())], token: Some(*token) },
+                )],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let result = offers.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        self.sites.extend(result.sites);
+        self.units.extend(result.units);
+        true
+    }
+
     /// False hands the site to repair. Never advance one member of a unit.
     pub fn advance(&mut self, site: &Site) -> bool {
         let Some(ladder) = self.sites.get_mut(site) else { return false };
@@ -327,6 +365,13 @@ impl Ladders {
                 }
             }
         } else if let Some(ladder) = self.sites.get_mut(site) {
+            ladder.reset();
+        }
+    }
+
+    /// Discard the whole tentative pass without manufacturing any pins.
+    pub fn reset_all(&mut self) {
+        for ladder in self.sites.values_mut() {
             ladder.reset();
         }
     }
