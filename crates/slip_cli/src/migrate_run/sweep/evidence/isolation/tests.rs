@@ -3,6 +3,7 @@
 use super::*;
 mod wp528;
 mod wp534;
+mod zz_review_text_rows;
 use slip_model::migrate::MigrateRule;
 
 const THIRD: Digest = Digest([31; 32]);
