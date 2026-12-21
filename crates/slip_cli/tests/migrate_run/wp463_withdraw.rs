@@ -110,6 +110,34 @@ int main(){return bad()+other::use()-legacy::unrelated();}
     assert!(!patch.contains("primary.h") && !patch.contains("value("), "{patch}");
 }
 
+fn comparison_image(store: &Store, comparison: &Value) -> Overlay {
+    let id = Digest::from_hex(get_str(comparison, "overlay").unwrap()).unwrap();
+    let bytes = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+    assert_eq!(slip_model::formats::content_id(&bytes).unwrap(), id);
+    Overlay::from_bytes(&bytes).unwrap()
+}
+
+// Permuting a compilation database changes the plan, the basis and the
+// overlay's edit-set pointer. Compare the entire remaining overlay for
+// every judgement, including all file blob ids and optional tables.
+fn compared_images(store: &Path, ladder: &Value) -> Value {
+    let store = Store::open(store, Access::Shared).unwrap();
+    let mut report = ladder.clone();
+    let Value::Object(fields) = &mut report else { panic!() };
+    let Value::Array(passes) = &mut fields.iter_mut().find(|(n, _)| n == "blame").unwrap().1 else {
+        panic!()
+    };
+    assert!(!passes.is_empty());
+    for pass in passes {
+        let mut image = comparison_image(&store, pass);
+        image.edits = Digest([0; 32]);
+        let Value::Object(row) = pass else { panic!() };
+        row.iter_mut().find(|(n, _)| n == "overlay").unwrap().1 =
+            Value::Str(content_digest(&image.to_bytes()).to_string());
+    }
+    report
+}
+
 const SPLIT_WRITER: &str = r#"namespace legacy { int fixed(){return 5;} }
 #include "lib.h"
 #include "inner.h"
@@ -243,8 +271,15 @@ fn wp500_split_nomination_keeps_three_readers_on_the_same_image() {
     files.reverse();
     let reverse = run(&files);
     let round = &rows(&reverse, "rounds")[0];
-    assert_eq!(round.get("site_ladders"), Some(ladder));
-    assert_eq!(reverse.get("overlay"), summary.get("overlay"));
+    let reverse_ladder = round.get("site_ladders").unwrap();
+    assert_eq!(
+        compared_images(&root.join("ordered"), ladder),
+        compared_images(&root.join("store"), reverse_ladder)
+    );
+    assert_eq!(
+        rows(reverse_ladder, "blame").last().unwrap().get("overlay"),
+        reverse.get("overlay")
+    );
     assert_eq!(reverse.get("sides"), summary.get("sides"));
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), patch);
 }
@@ -285,6 +320,18 @@ fn wp500_second_reader_cannot_name_the_staying_namespace() {
             .iter()
             .any(|r| get_str(r, "slot") == Some("After/2") && get_u64(r, "rung") != Some(0))
     );
+    // The rejected pair must be absent in the *very next* judgement.
+    // A later whole-reader withdrawal would also erase it and would
+    // make a check of the final patch alone vacuous.
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let checked = rows(ladder, "blame");
+    for (pass, has_pair) in [(&checked[1], true), (&checked[2], false)] {
+        let overlay = comparison_image(&store, pass);
+        let shared = overlay.files.iter().find(|f| f.path.ends_with(b"shared.h")).unwrap();
+        let bytes = store.read_blob(&shared.post.content).unwrap().unwrap();
+        let image = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(image.contains("using namespace ::acme::inner;"), has_pair, "{image}");
+    }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("using namespace ::acme"));
     assert!(patch.contains("namespace acme {int spare()"));
