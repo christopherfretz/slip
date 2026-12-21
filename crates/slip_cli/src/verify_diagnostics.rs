@@ -77,10 +77,15 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 /// capped section 48 samples or alter the judge verdict if it is absent.
 #[derive(Default)]
 pub(crate) struct Evidence {
+    /// Content ids of the pre-image maps read by this comparison. A
+    /// diagnosed post-image has no verdict of its own to carry this id.
+    pub pre_shards: std::collections::BTreeMap<Digest, Digest>,
     pub diagnosed: Diagnostics,
     pub routes: std::collections::BTreeMap<Digest, Vec<Route>>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
+    /// Required diagnostic or finding sidecar could not be bound.
+    pub incomplete: bool,
 }
 
 impl Evidence {

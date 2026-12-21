@@ -51,7 +51,7 @@ pub enum SlotUse {
 
 /// The exact post range and all ordinary obligations used for one candidate.
 /// Different readers can have different expected keys at that range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrdinarySlots {
     pub lo: u64,
     pub hi: u64,
@@ -59,7 +59,7 @@ pub struct OrdinarySlots {
 }
 
 /// One provisional spelling, with its required readers identified by plan ID.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateSite {
     pub location: PhysicalSite,
     /// Where the exact edit correspondence places the ordinary obligations.

@@ -90,7 +90,39 @@ pub(super) struct Context<'a> {
     pub rule: &'a MigrateRule,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Advertisement {
+    slot: Site,
+    keys: [Digest; 2],
+    alias: Option<(Digest, String, String)>,
+}
+
 impl Trials {
+    #[cfg(test)]
+    pub(super) fn with_import(set: &EditSet, target: Digest) -> Self {
+        let mut trials = Self::default();
+        let e = &set.insertions.edits[0];
+        let slot = Site::Insert(Insertion {
+            path: set.files[e.file as usize].path.clone(),
+            at: e.at,
+            side: e.side,
+            rank: e.rank,
+        });
+        trials.created.insert(slot.clone(), [Digest([1; 32]), Digest([2; 32])]);
+        trials.aliases.insert(slot, (target, "using ::legacy::f;".into(), "legacy".into()));
+        trials
+    }
+
+    pub fn imports(&self, set: &EditSet) -> Vec<Advertisement> {
+        self.applied(set)
+            .map(|slot| Advertisement {
+                keys: self.created[&slot],
+                alias: self.aliases.get(&slot).cloned(),
+                slot,
+            })
+            .collect()
+    }
+
     pub fn skip(&mut self, at: &Site, kind: &'static str) {
         self.attempted.insert((at.clone(), kind));
     }
