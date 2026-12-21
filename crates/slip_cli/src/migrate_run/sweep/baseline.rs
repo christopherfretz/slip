@@ -339,3 +339,7 @@ fn wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context() {
         assert_eq!(p.trace.replacement, pin.then(|| live.clone()));
     }
 }
+
+#[cfg(test)]
+#[path = "zz_terminal_atomic.rs"]
+mod zz_terminal_atomic;
