@@ -1,5 +1,5 @@
 //! Per-reader opening membership for a rejected using-directive.
-use super::{Unit,FileId,BTreeMap,DeclId,Digest,DeclKind};
+use super::{BTreeMap, DeclId, DeclKind, Digest, FileId, Unit};
 use slip_kiln::kiln::ast::decl::NamespaceData;
 use slip_kiln::kiln::directive_witnesses::{
     UsingDirectiveOpeningError, UsingDirectiveOpeningIndex,
@@ -38,15 +38,13 @@ pub(super) fn write(
         let hi = if end.is_macro() { sm.expansion_span(end).hi } else { end };
         let hi =
             sm.offset_of(hi).filter(|&(f, o)| f == file && o > lo).map_or(after, |(_, o)| o + 1);
-        let mut skip = match ast.decls.get(d).ctx().map(|c| ast.decls.get(c).kind()) {
-            Some(DeclKind::TranslationUnit) => "",
-            Some(DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export) => {
-                "enclosing_scope"
-            }
-            _ => "block_scope",
-        };
+        let mut skip = scope(ast.decls.get(d).ctx().map(|c| ast.decls.get(c).kind()));
         let mut inline = Vec::new();
-        let keys = match unit.pp_record().map(|pp|index.get_or_insert_with(||UsingDirectiveOpeningIndex::new(ast,sm,pp)).query(terminal)) {
+        let keys = match unit.pp_record().map(|pp| {
+            index
+                .get_or_insert_with(|| UsingDirectiveOpeningIndex::new(ast, sm, pp))
+                .query(terminal)
+        }) {
             Some(Ok(site)) => {
                 if !site.aliases.is_empty() {
                     skip = "namespace_alias";
@@ -115,5 +113,13 @@ pub(super) fn write(
                 e.digest(&key);
             }
         }
+    }
+}
+
+fn scope(context: Option<DeclKind>) -> &'static str {
+    match context {
+        Some(DeclKind::TranslationUnit) => "",
+        Some(DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export) => "enclosing_scope",
+        _ => "block_scope",
     }
 }

@@ -440,8 +440,7 @@ impl Progress {
 pub(super) struct Projection {
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
-    missing_view:BTreeMap<Site,Site>,
-    requests: BTreeMap<Site, anchors::Request>,
+    missing_view: BTreeMap<Site, Site>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
     anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
@@ -702,17 +701,13 @@ impl Projection {
             .collect()
     }
 
-    // Collect first, then change all cursors together. An independent
-    // step-back does not touch the stay set. Only a refutation (never
-    // missing coverage) can trigger a hard repair.
-    fn step(
+    fn step_sites(
         &mut self,
         failures: &BTreeMap<Site, &'static str>,
         round: u64,
         limit: bool,
-        movers: &BTreeSet<Digest>,
         context: Option<Context<'_>>,
-    ) -> bool {
+    ) -> (bool, BTreeSet<Site>) {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
@@ -730,7 +725,7 @@ impl Projection {
                 continue;
             }
             let l = &self.ladders.sites[at];
-            if l.unit.is_some() || number == 0 || self.requests.contains_key(at) {
+            if l.unit.is_some() || number == 0 || self.trials.requests.contains_key(at) {
                 repairs.insert(at.clone());
             } else if limit {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
@@ -740,6 +735,21 @@ impl Projection {
                 changed |= self.ladders.advance(at);
             }
         }
+        (changed, repairs)
+    }
+
+    // Collect first, then change all cursors together. An independent
+    // step-back does not touch the stay set. Only a refutation (never
+    // missing coverage) can trigger a hard repair.
+    fn step(
+        &mut self,
+        failures: &BTreeMap<Site, &'static str>,
+        round: u64,
+        limit: bool,
+        movers: &BTreeSet<Digest>,
+        context: Option<Context<'_>>,
+    ) -> bool {
+        let (mut changed, repairs) = self.step_sites(failures, round, limit, context);
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
         for at in &repairs {
@@ -750,43 +760,31 @@ impl Projection {
             let l = &self.ladders.sites[at];
             let unit = l.unit;
             let number = l.number();
-            let subjects = self.requests.get(at).map_or_else(
+            let subjects = self.trials.requests.get(at).map_or_else(
                 || self.repair_subjects(at, movers),
                 |req| req.members.intersection(movers).copied().collect(),
             );
-            let direct=subjects.clone();
+            let direct = subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
-                let request = self.requests.get(at);
-                let choice = if let Some(req) = request {
-                    self.trials.finish_choice(
-                        at,
-                        round,
-                        "hard_pin",
-                        direct.clone(),
-                        (cx.table, movers, &self.pins),
-                        req.skipped.clone(),
-                        None,
-                    )
-                } else {
-                    self.trials.choose(
-                        cx,
-                        &mut self.ladders,
-                        &target,
-                        at == &target && number == 0 && failures[at] != "repair",
-                        subjects,
-                        movers,
-                        &self.pins,
-                        round,
-                        !self.trace.cursor.provisional.contains(at),
-                    )
-                };
+                let request = self.trials.requests.get(at).map(|req| req.round);
+                let choice = self.trials.choose(
+                    cx,
+                    &mut self.ladders,
+                    &target,
+                    at == &target && number == 0 && failures.get(at) != Some(&"repair"),
+                    subjects,
+                    movers,
+                    &self.pins,
+                    round,
+                    !self.trace.cursor.provisional.contains(at),
+                );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
                     let replay = self.trace.ledger.audit.replay;
                     if let Some(req) = request {
-                        self.trace.ledger.audit.replay = Some(req.round);
+                        self.trace.ledger.audit.replay = Some(req);
                     }
                     let id = self.trace.ledger.audit.propose_write(
                         round,
@@ -1134,27 +1132,7 @@ impl Projection {
             ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
-            (
-                "directive_skips",
-                Value::Array(
-                    self.directive_skips
-                        .iter()
-                        .map(|(at, ids)| {
-                            json_obj(vec![
-                                ("origin", blame::location(at)),
-                                (
-                                    "readers",
-                                    Value::Array(
-                                        ids.iter().map(|d| Value::Str(d.to_string())).collect(),
-                                    ),
-                                ),
-                                ("namespace_anchor", Value::Str("uneditable".into())),
-                                ("hard_pin", Value::Str("opening_unknown".into())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
+            ("directive_skips", self.skipped_directives()),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", self.active_evidence()),
@@ -1595,7 +1573,7 @@ impl Projection {
                 }
             }
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
-                let mut pins=BTreeMap::new();
+                let mut pins = BTreeMap::new();
                 for at in undo {
                     self.history.entry(at.clone()).or_default().push((
                         round,
@@ -1603,15 +1581,19 @@ impl Projection {
                         "directive_pair",
                     ));
                     self.ladders.undo(&at);
-                    let origin=match &at {
-                        Site::Insert(_)=>self.missing_view.remove(&at),
-                        Site::Range(_)=>Some(at),
+                    let origin = match &at {
+                        Site::Insert(_) => self.missing_view.remove(&at),
+                        Site::Range(_) => Some(at),
                     };
-                    if let Some(origin)=origin && !self.after_nomination(&origin,context,round) {
-                        pins.insert(origin,"directive_pair");
+                    if let Some(origin) = origin
+                        && !self.after_nomination(&origin, context, round)
+                    {
+                        pins.insert(origin, "directive_pair");
                     }
                 }
-                if !pins.is_empty(){self.step(&pins,round,false,&movers,Some(context));}
+                if !pins.is_empty() {
+                    self.step(&pins, round, false, &movers, Some(context));
+                }
                 self.steps += 1;
                 gate = Some(verdict);
                 if choosing {

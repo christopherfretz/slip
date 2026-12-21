@@ -81,32 +81,7 @@ impl Projection {
                             pre = prev.pre_hi + (offset - prev.post_hi);
                         }
                     }
-                    if let Some((&(lo, hi), by_reader)) = cx
-                        .table
-                        .nominees
-                        .get(path)
-                        .and_then(|rows| rows.range(..=(pre, u64::MAX)).next_back())
-                        && pre < hi
-                        && by_reader
-                            .get(&id)
-                            .is_some_and(|rows| rows.iter().any(|r| r.skip == "uneditable"))
-                    {
-                        let mut charged = false;
-                        for row in &by_reader[&id] {
-                            let (file, at) =
-                                row.expansion.as_ref().map_or((path, lo), |(f, a)| (f, *a));
-                            for slot in self.trials.anchors.keys() {
-                                if matches!(slot,Site::Insert(i) if &i.path==file && i.at==at)
-                                    && self.ladders.sites[slot].number() != 0
-                                {
-                                    self.anchor_votes.entry(slot.clone()).or_default().insert(id);
-                                    charged = true;
-                                }
-                            }
-                        }
-                        if !charged {
-                            self.directive_skips.entry(site(path, lo, hi)).or_default().insert(id);
-                        }
+                    if self.macro_nomination(cx.table, path, pre, id) {
                         continue;
                     }
                     let Some(rows) = cx.table.directives.get(path) else { continue };
@@ -122,14 +97,20 @@ impl Projection {
                     // An inserted pair can expose a missing original view
                     // in another reader. Attribute that unchanged target
                     // independently of any harm by the second directive.
-                    if let Some(pair)=self.paired.iter().find(|s| matches!(s,Site::Insert(i) if &i.path==path && i.at==hi)) {
+                    if let Some(pair) = self
+                        .paired
+                        .iter()
+                        .find(|s| matches!(s,Site::Insert(i) if &i.path==path && i.at==hi))
+                    {
                         if !self.ladders.sites.contains_key(&at) {
-                            let mut offers=Proposals::default();
-                            offers.observe(at.clone(),&[key],Reason::None);
-                            self.ladders.sites.extend(offers.reduce(|_,_|Base{rank:0,start:true}).sites);
+                            let mut offers = Proposals::default();
+                            offers.observe(at.clone(), &[key], Reason::None);
+                            self.ladders
+                                .sites
+                                .extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
                         }
-                        self.survey.directive_sites.insert((path.clone(),offset),at.clone());
-                        self.missing_view.insert(pair.clone(),at);
+                        self.survey.directive_sites.insert((path.clone(), offset), at.clone());
+                        self.missing_view.insert(pair.clone(), at);
                         continue;
                     }
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
@@ -217,7 +198,8 @@ impl Projection {
         round: u64,
     ) -> bool {
         if number == 0 {
-            if self.requests.contains_key(at) || limit
+            if self.trials.requests.contains_key(at)
+                || limit
                 || self.nominations.get(at).is_none_or(|choices| choices.len() != 1)
                 || !self.ladders.advance(at)
             {

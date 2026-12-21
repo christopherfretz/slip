@@ -866,7 +866,9 @@ fn write_directives(
         // A block directive is compared inside its function and has no
         // independent content key. Its bound namespace identifies the
         // spelling trial only. Opening members supply any later pin.
-        let key = if let Ok(key)=keys.content_key_id(d) {key} else {
+        let key = if let Ok(key) = keys.content_key_id(d) {
+            key
+        } else {
             let Some(target) = ast.using_target(d) else { continue };
             let Ok(key) = keys.key_id(target) else { continue };
             key

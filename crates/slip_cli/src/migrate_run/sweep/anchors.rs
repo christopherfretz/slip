@@ -29,8 +29,8 @@ impl Anchor {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Request {
+#[derive(Clone, Default)]
+pub(in crate::migrate_run) struct Request {
     pub round: u64,
     pub readers: BTreeSet<Digest>,
     pub members: BTreeSet<Digest>,
@@ -47,8 +47,63 @@ impl Request {
 }
 
 impl Projection {
+    // An expansion diagnostic can point at the definition. Only
+    // Kiln's recorded expansion links it back to a changed directive.
+    pub(super) fn macro_nomination(
+        &mut self,
+        table: &Physical,
+        path: &[u8],
+        pre: u64,
+        id: Digest,
+    ) -> bool {
+        if let Some((&(lo, hi), by_reader)) =
+            table.nominees.get(path).and_then(|rows| rows.range(..=(pre, u64::MAX)).next_back())
+            && pre < hi
+            && by_reader.get(&id).is_some_and(|rows| rows.iter().any(|r| r.skip == "uneditable"))
+        {
+            let mut charged = false;
+            for row in &by_reader[&id] {
+                let (file, at) =
+                    row.expansion.as_ref().map_or((path, lo), |(f, a)| (f.as_slice(), *a));
+                for slot in self.trials.anchors.keys() {
+                    if matches!(slot,Site::Insert(i) if i.path==file && i.at==at)
+                        && self.ladders.sites[slot].number() != 0
+                    {
+                        self.anchor_votes.entry(slot.clone()).or_default().insert(id);
+                        charged = true;
+                    }
+                }
+            }
+            if !charged {
+                self.directive_skips.entry(site(path, lo, hi)).or_default().insert(id);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn skipped_directives(&self) -> Value {
+        Value::Array(
+            self.directive_skips
+                .iter()
+                .map(|(at, ids)| {
+                    json_obj(vec![
+                        ("origin", blame::location(at)),
+                        (
+                            "readers",
+                            Value::Array(ids.iter().map(|d| Value::Str(d.to_string())).collect()),
+                        ),
+                        ("namespace_anchor", Value::Str("uneditable".into())),
+                        ("hard_pin", Value::Str("opening_unknown".into())),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
     pub(super) fn after_nomination(&mut self, at: &Site, cx: Context<'_>, round: u64) -> bool {
-        let Some((evidence, readers)) = self.trace.ledger.audit.nomination_evidence(at,round) else {
+        let Some((evidence, readers)) = self.trace.ledger.audit.nomination_evidence(at, round)
+        else {
             return false;
         };
         let mut request = Request { round: evidence, readers, ..Request::default() };
@@ -57,7 +112,7 @@ impl Projection {
                 let record = anchor.json(&slot);
                 self.trace.ledger.audit.anchor(round, at, &slot, &record, cx.table, &self.ladders);
                 self.trials.anchors.insert(slot, anchor);
-                self.requests.insert(at.clone(), request);
+                self.trials.requests.insert(at.clone(), request);
                 true
             }
             Err(reason) => {
@@ -65,7 +120,7 @@ impl Projection {
                 if request.members.is_empty() {
                     request.skip("hard_pin", "opening_unknown");
                 }
-                self.requests.insert(at.clone(), request);
+                self.trials.requests.insert(at.clone(), request);
                 false
             }
         }
@@ -97,7 +152,9 @@ impl Projection {
         let mut keys = BTreeSet::new();
         for id in &request.readers {
             for row in rows.get(id).ok_or("opening_unknown")? {
-                if row.skip=="uneditable" {return Err("uneditable");}
+                if row.skip == "uneditable" {
+                    return Err("uneditable");
+                }
                 keys.extend(row.members.as_ref().ok_or("opening_unknown")?);
             }
         }
