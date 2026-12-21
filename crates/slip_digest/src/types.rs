@@ -64,6 +64,10 @@ impl Walk<'_> {
         own_fn: Option<DeclId>,
     ) {
         s.digest(&t.digest).absorb(t.cause);
+        s.type_field(|| {
+            use slip_kiln::kiln::ast::types::{PrintOptions, print_type};
+            print_type(&self.ast.types, self.ast, written, PrintOptions::CANONICAL)
+        });
         if self.unit_level() {
             crate::own_spelling::left_out_of_type(self, s, written, own_fn);
         }
