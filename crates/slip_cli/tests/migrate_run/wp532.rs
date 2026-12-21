@@ -9,12 +9,13 @@ const PICK: &str = "namespace acme { inline int* pick(int*){return nullptr;} }\n
 const IMPORT: &str = "namespace acme { using ::acme::pick; }\n";
 const MOVE: &str = "namespace legacy { int g(){return 0;} }\n";
 
-fn accepted(tag: &str, files: &[(&str, &str)], readers: &[&str]) {
+fn accepted(tag: &str, files: &[(&str, &str)], readers: &[&str]) -> String {
     let (patch, report, summary) = wp343_run_summary(tag, files, readers);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(patch.contains("+namespace acme { int g()"), "{patch}");
     wp343_verified(tag, &report, &patch);
     assert_eq!(get_u64(report.get("findings").unwrap(), "total"), Some(0));
+    patch
 }
 
 #[test]
@@ -33,20 +34,51 @@ fn wp532_two_readers_share_the_resident_import_in_a_header() {
 }
 
 #[test]
+fn wp532_disjoint_reader_publishes_alongside_the_resident_import() {
+    let patch = accepted(
+        "wp532-disjoint",
+        &[
+            ("m.cpp", &format!("{PICK}{IMPORT}{MOVE}")),
+            ("b.cpp", "namespace legacy { int extra(){return 4;} }\n"),
+        ],
+        &["m.cpp", "b.cpp"],
+    );
+    assert!(patch.contains("+namespace acme { int extra()"), "{patch}");
+}
+
+#[test]
 fn wp532_resident_forwarder_keeps_every_overload() {
-    let resident = "namespace source { int pick(int); long pick(long); }\n\
-                    namespace acme { using ::source::pick; }\n\
-                    int call(){return acme::pick(1);}\n";
+    let resident = format!("{OVERLOADS}int call(){{return acme::pick(1);}}\n");
     accepted("wp532-forward", &[("m.cpp", &format!("{resident}{MOVE}"))], &["m.cpp"]);
 }
 
 #[test]
 fn wp532_content_units_and_implicit_anonymous_union_remain_resident() {
-    let resident = "namespace source { enum class E { A, B }; }\n\
-                    namespace acme { using namespace ::source; using enum ::source::E;\n\
-                    static_assert(true); asm(\"\"); static union { int i; long l; }; }\n\
-                    int read(){return acme::i;}\n";
-    accepted("wp532-content", &[("m.cpp", &format!("{resident}{MOVE}"))], &["m.cpp"]);
+    for (tag, resident) in [
+        (
+            "enum",
+            "namespace lib { enum class E { A, B }; } namespace acme { using enum ::lib::E; }",
+        ),
+        ("directive", "namespace lib { int pick(); } namespace acme { using namespace ::lib; }"),
+        ("assert", "namespace acme { static_assert(true); }"),
+        ("asm", "namespace acme { asm(\"\"); }"),
+        (
+            "union",
+            "namespace acme { static union { int i; long l; }; } int read(){return acme::i;}",
+        ),
+    ] {
+        accepted(&format!("wp532-{tag}"), &[("m.cpp", &format!("{resident}\n{MOVE}"))], &["m.cpp"]);
+    }
+}
+
+#[test]
+fn wp532_aliases_friends_and_explicit_specializations_remain_resident() {
+    let resident = "namespace lib { int pick(); }\n\
+                    namespace acme { namespace dep = ::lib; typedef int I; using U = I;\n\
+                    struct A { friend int pick(A){return 0;} };\n\
+                    template<class T> int f(T){return 0;} template<> int f(int){return 1;} }\n\
+                    acme::U read(){return acme::dep::pick()+pick(acme::A{})+acme::f(4);}\n";
+    accepted("wp532-neighbours", &[("m.cpp", &format!("{resident}{MOVE}"))], &["m.cpp"]);
 }
 
 #[test]
@@ -136,12 +168,21 @@ fn wp532_reader_resolving_to_the_new_overload_is_reported() {
 
 // Compare deliberately altered source with the original migration's
 // actual resident lists. A fresh parse supplies an ordinary verify map.
-fn changed_import(tag: &str, before: &str, after: &str) -> Vec<Value> {
+fn changed_resident(tag: &str, before: &str, after: &str) -> Vec<Value> {
     let root = test_root(tag);
     let declared = root.join("declared");
-    let summary =
-        run_with_options(&root, "3", before, "", &[], &["--declared", declared.to_str().unwrap()]);
+    // Include namespace-scope consteval blocks, which require C++26.
+    let summary = wp438_judge::run_with_standard(
+        &root,
+        "3",
+        before,
+        "",
+        &[],
+        &["--declared", declared.to_str().unwrap()],
+        "c++2c",
+    );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(&summary, "overlay").is_some());
     let src = root.join("src");
     let post = root.join("post");
     let store = root.join("strict");
@@ -184,7 +225,7 @@ fn wp532_adding_or_removing_an_import_changes_both_units() {
     for (kind, side, before, after) in
         [("added", "post", &bare, &imported), ("removed", "pre", &imported, &bare)]
     {
-        let findings = changed_import(&format!("wp532-{kind}"), before, after);
+        let findings = changed_resident(&format!("wp532-{kind}"), before, after);
         for node in ["using_declaration", "using_shadow"] {
             assert!(
                 findings.iter().any(|row| {
@@ -204,12 +245,105 @@ fn wp532_retargeting_the_using_changes_its_shadow() {
     let prefix = "namespace one { int pick(int); } namespace two { int pick(int); }\n";
     let before = format!("{prefix}namespace acme {{ using ::one::pick; }}\n{MOVE}");
     let after = before.replace("::one::pick", "::two::pick");
-    let findings = changed_import("wp532-retarget", &before, &after);
+    let findings = changed_resident("wp532-retarget", &before, &after);
     for (kind, target) in [("removed", "<shadow one::pick"), ("added", "<shadow two::pick")] {
         assert!(
             findings.iter().any(|row| get_str(row, "kind") == Some(kind)
                 && get_str(row, "name").unwrap().contains(target)),
             "{findings:?}"
         );
+    }
+}
+
+#[test]
+fn wp532_real_changes_to_content_residents_are_reported_on_both_sides() {
+    let prefix =
+        "namespace one { enum class E { A, B }; } namespace two { enum class F { C, D }; }\n";
+    let before = format!(
+        "{prefix}namespace acme {{ using enum ::one::E; using namespace ::one;\n\
+                          static_assert(true); asm(\"\"); consteval {{ int a=1; }} }}\n{MOVE}"
+    );
+    let after = format!(
+        "{prefix}namespace acme {{ using enum ::two::F; using namespace ::two;\n\
+                         static_assert(1); asm(\"nop\"); consteval {{ int a=2; }} }}\n{MOVE}"
+    );
+    let findings = changed_resident("wp532-change-content", &before, &after);
+    for (kind, side) in [("removed", "pre"), ("added", "post")] {
+        for node in [
+            "using_enum",
+            "using_directive",
+            "static_assert",
+            "file_scope_asm",
+            "consteval_block",
+            "using_shadow",
+        ] {
+            let count = findings
+                .iter()
+                .filter(|row| {
+                    get_str(row, "kind") == Some(kind)
+                        && get_str(row.get("where").unwrap().get(side).unwrap(), "node")
+                            == Some(node)
+                })
+                .count();
+            assert_eq!(
+                count,
+                if node == "using_shadow" { 2 } else { 1 },
+                "{node} {kind}: {findings:?}"
+            );
+        }
+    }
+}
+
+fn reported(rows: &[Value], kind: &str, name: &str) -> bool {
+    rows.iter().any(|row| get_str(row, "kind") == Some(kind) && get_str(row, "name") == Some(name))
+}
+
+#[test]
+fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
+    let before = format!(
+        "namespace acme {{ static union {{ int i; long l; }}; }}\n\
+                          int read(){{return acme::i;}}\n{MOVE}"
+    );
+    let rows = changed_resident("wp532-field", &before, &before.replace("long l", "long k"));
+    assert!(reported(&rows, "removed", "acme::l"));
+    assert!(reported(&rows, "added", "acme::k"));
+    assert!(!rows.iter().any(|row| get_str(row, "name") == Some("acme::i")));
+}
+
+#[test]
+fn wp532_removing_class_usings_loses_method_and_constructor_shadows() {
+    let imports = "using B::B; using B::pick;";
+    let before = format!(
+        "namespace acme {{ struct B {{ B(int); int pick(); }};\n\
+                          struct D : B {{ {imports} }}; }}\n{MOVE}"
+    );
+    let rows = changed_resident("wp532-ctor", &before, &before.replace(imports, ""));
+    for target in ["B(int)", "pick()"] {
+        assert!(reported(&rows, "removed", &format!("acme::D::<shadow acme::B::{target}>")));
+    }
+}
+
+const OVERLOADS: &str = "namespace source { int pick(int); long pick(long); }\n\
+                         namespace acme { using ::source::pick; }\n";
+
+#[test]
+fn wp532_losing_one_overload_removes_only_its_shadow() {
+    let before = format!("{OVERLOADS}{MOVE}");
+    let after = before.replace(" long pick(long);", "");
+    let rows = changed_resident("wp532-loss", &before, &after);
+    assert!(reported(&rows, "removed", "acme::<shadow source::pick(long)>"));
+    assert!(!rows.iter().any(|r| get_str(r, "name").unwrap().contains("pick(int)")));
+}
+
+#[test]
+fn wp532_import_moved_to_another_namespace_keeps_neither_old_shadow() {
+    let before = format!("{OVERLOADS}{MOVE}");
+    let after = before.replace("namespace acme", "namespace elsewhere");
+    let rows = changed_resident("wp532-transfer", &before, &after);
+    for tail in
+        ["<using ::source::pick>", "<shadow source::pick(int)>", "<shadow source::pick(long)>"]
+    {
+        assert!(reported(&rows, "removed", &format!("acme::{tail}")));
+        assert!(reported(&rows, "added", &format!("elsewhere::{tail}")));
     }
 }
