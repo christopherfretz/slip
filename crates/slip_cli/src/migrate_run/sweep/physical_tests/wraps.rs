@@ -353,3 +353,82 @@ fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
     assert!(table.wrap_runs(FILE, &row, &row.keys).is_none());
     assert_eq!(table.census(&[MOVING], &[]), (0, 0));
 }
+
+/// The sibling and the opening are in one atomic unit. Co-location
+/// restores the opening before `undo_pinned` can see it as affected.
+/// The pending wrap must credit the sibling's repair.
+#[test]
+fn wp466_unit_repair_that_restores_a_wrapped_opening_gets_the_credit() {
+    let (_, mut table) = shared_opening();
+    let mut pass = Sweep::default();
+    let sibling = site(FILE, 140, 146);
+    for (lo, subjects, unit) in [
+        (10, vec![MOVING, OTHER], vec![sibling.clone()]),
+        (140, vec![OTHER], vec![]),
+        (120, vec![OTHER], vec![]),
+    ] {
+        pass.proposals.add(Proposal {
+            site: site(FILE, lo, lo + 6),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects,
+            unit,
+        });
+    }
+    pass.proposals.observe(site(FILE, 42, 43), &[MOVING], Reason::TagDeclares);
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    let opening = site(FILE, 10, 16);
+    let unit = p.ladders.sites[&opening].unit.expect("atomic opening");
+    assert_eq!(p.ladders.sites[&sibling].unit, Some(unit));
+    table.lookups.entry(FILE.to_vec()).or_default().insert(
+        140,
+        vec![HoldRow {
+            class: HoldClass::HDep,
+            site: 140,
+            holder: Some(UnitRef::Keyed(OTHER)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(MOVING), kind: RouteKind::OrdNs }],
+        }],
+    );
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    assert!(p.step(&failed, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.trials.pending[&MOVING].0.get("repair").unwrap().as_str(), Some("wrap"));
+    assert_eq!(p.ladders.sites[&opening].number(), 1);
+    let failed = BTreeMap::from([(sibling.clone(), "binding")]);
+    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.ladders.sites[&opening].number(), 0);
+    assert_eq!(p.ladders.sites[&sibling].number(), 0);
+    assert!(p.trials.pending.is_empty());
+    let pin = p
+        .evidence
+        .iter()
+        .find(|r| r.get("key") == Some(&Value::Str(MOVING.to_string())))
+        .expect("settled wrap pin");
+    assert_eq!(pin.get("repair").unwrap().as_str(), Some("co_location"));
+    assert_eq!(pin.get("reason").unwrap().as_str(), Some("binding"));
+    assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+    assert_eq!(pin.get("lo"), Some(&json_u64(140)));
+    assert_eq!(pin.get("hi"), Some(&json_u64(146)));
+}
+
+/// Only the outer row has guards. Processing the shorter row first
+/// would look for an insertion point that the wrap never needs.
+#[test]
+fn wp466_contained_row_with_the_same_start_needs_no_guards() {
+    use slip_model::edits::TokenRange;
+
+    let (_, mut table) = shared_opening();
+    table.declarations.get_mut(FILE).unwrap().push(Written {
+        lo: 25,
+        hi: 40,
+        keys: BTreeSet::from([MOVING]),
+        root_name: Some((10, 16)),
+        root_close: Some((90, 91)),
+    });
+    let row = table.declarations[FILE][0].clone();
+    assert!(!table.anchors[FILE].contains_key(&(25, 40)));
+    assert_eq!(
+        table.wrap_runs(FILE, &row, &row.keys),
+        Some(vec![[TokenRange { lo: 25, hi: 28 }, TokenRange { lo: 50, hi: 51 }]])
+    );
+}
