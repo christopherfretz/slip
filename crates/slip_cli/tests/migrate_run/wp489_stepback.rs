@@ -551,40 +551,108 @@ fn wp502_cross_file_repair_matches_both_pre_pinned_deliveries() {
     );
 }
 
+// A tier alone would miss a changed finding, waiver or spelling check.
+// Read the complete verdicts bound to each run's own judged overlay.
+fn compare_reader_verdicts(root: &Path, earned: &Image, replay: &Image) {
+    let stepped = Store::open(&root.join("stepped"), Access::Shared).unwrap();
+    let control = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [_, _, projected] = rows(report(&earned.summary), "blame") else { panic!() };
+    let [first] = rows(report(&replay.summary), "blame") else { panic!() };
+    assert_eq!(earned.tiers.len(), 2);
+    for &observer in earned.tiers.keys() {
+        let a = verify_shard(&stepped, earned.edits.plan, observer, projected);
+        let b = verify_shard(&control, replay.edits.plan, observer, first);
+        assert_eq!(a.verdict.unwrap(), b.verdict.unwrap());
+        assert_eq!(a.by_outcome, b.by_outcome);
+        assert_eq!(a.spellings, b.spellings);
+    }
+}
+
 #[test]
 fn wp510_ledger_replay_reproduces_first_projection_and_all_readers() {
     let root = test_root("wp510-replay");
     let rounds = root.join("rounds");
-    let source = r"namespace legacy { int f() { return 0; } }
-#define DISCARD_PASTE(...)
-#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
-int main() { return XX(legacy::f()); }
+    // Moving f changes the selected overload at FUN. Keeping the macro's
+    // original spelling then fails too, earning a pin on the second try.
+    let source = r"namespace acme { int f(int x){return x;} }
+namespace legacy { int f(long x){return x;} }
+#define FUN ::legacy::f
+int main(){return FUN(0);}
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let after = run_with_options(
-        &root,
-        "6",
-        source,
-        "",
-        &[],
-        &["--site-ladders", "--rounds-dir", rounds.to_str().unwrap()],
-    );
+    // The other reader independently rejects both unrooted writes.
+    // Pinning f leaves the context of h unchanged.
+    let second = "namespace legacy { int h(){return 7;} }\nnamespace sub { namespace acme {} int g(){return legacy::h();} }\n";
+    let files = [("b.cpp", second)];
+    let args = ["--site-ladders", "--rounds-dir", rounds.to_str().unwrap()];
+    let after = run_with_options(&root, "3", source, "", &files, &args);
     let stepped = capture(&root, after, &[]);
     assert_eq!(stepped.edits.round, 2);
-    let ledger = rounds.join("ladder-ledger-2.txt");
+    let ladder = report(&stepped.summary);
+    let [first, second_try, _] = rows(ladder, "blame") else { panic!() };
+    let [pin] = rows(ladder, "pins") else { panic!() };
+    let [step] = rows(ladder, "replans") else { panic!() };
+    assert_eq!(pin.get("verify_round"), second_try.get("verify_round"));
+    assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+    assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+    assert_eq!(get_u64(pin, "lo"), Some(source.find("::legacy::f").unwrap() as u64));
+    assert_eq!(rows(step, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+    assert_eq!(rows(step, "pins"), rows(stepped.summary.get("sides").unwrap(), "stayers"));
+    let [skipped] = rows(ladder, "ledger_skips") else { panic!() };
+    let lo = second.find("legacy::h").unwrap() as u64;
+    assert!(get_str(skipped, "path").unwrap().ends_with("/b.cpp"));
+    assert_eq!(get_u64(skipped, "lo"), Some(lo));
+    assert_eq!(get_u64(skipped, "hi"), Some(lo + "legacy::h".len() as u64));
+    let refuted = rows(ladder.get("ledger").unwrap(), "refuted");
+    for trial in [first, second_try] {
+        assert!(refuted.iter().any(|e| {
+            e.get("site") == Some(skipped)
+                && e.get("verify_round") == trial.get("verify_round")
+                && get_str(e, "quality") == Some("root")
+        }));
+    }
+    assert!(stepped.patch.contains("return ::acme::h();"));
+    let ledger = root.join("exported-ledger.txt");
+    fs::rename(rounds.join("ladder-ledger-2.txt"), &ledger).unwrap();
     assert!(fs::read_to_string(&ledger).unwrap().lines().count() > 1);
+    let planned = fs::read(rounds.join("ladder-inventory-2.txt")).unwrap();
+    fs::rename(&rounds, root.join("stepped-rounds")).unwrap();
     fs::rename(root.join("store"), root.join("stepped")).unwrap();
-    let control = run_with_options(
-        &root,
-        "6",
-        source,
-        "stay legacy::f\n",
-        &[],
-        &["--site-ladders", "--ladder-ledger", ledger.to_str().unwrap()],
-    );
+
+    // PI-1. Without the ledger the same plan must learn h's two
+    // rejections again. This also checks the replay is consequential.
+    let hold = "stay legacy::f\n";
+    let fresh = run_with_options(&root, "3", source, hold, &files, &args);
+    let inventory = || fs::read(rounds.join("ladder-inventory-1.txt")).unwrap();
+    assert!(planned == inventory(), "pre-pinned proposal inventory differs");
+    assert_eq!(fresh.get("sides"), stepped.summary.get("sides"));
+    let fresh = report(&fresh);
+    assert!(rows(fresh, "pins").is_empty() && rows(fresh, "replans").is_empty());
+    assert!(rows(fresh, "ledger_skips").is_empty());
+    assert_eq!(get_u64(fresh, "judge_rounds"), Some(3));
+    let h = rows(fresh, "sites")
+        .iter()
+        .find(|s| s.get("path") == skipped.get("path") && get_u64(s, "lo") == Some(lo))
+        .unwrap();
+    let [a, b] = rows(h, "refutations") else { panic!() };
+    assert_eq!((get_u64(a, "rung"), get_u64(b, "rung")), (Some(1), Some(2)));
+    fs::rename(root.join("store"), root.join("fresh")).unwrap();
+    fs::rename(&rounds, root.join("fresh-rounds")).unwrap();
+
+    // PI-2. The first control image must already be the entire
+    // replan's image, including h and both reader verdicts.
+    let mut replay = args.to_vec();
+    replay.extend(["--ladder-ledger", ledger.to_str().unwrap()]);
+    let control = run_with_options(&root, "3", source, hold, &files, &replay);
     let before = capture(&root, control, &[]);
-    assert_eq!(rows(report(&before.summary), "blame").len(), 1);
+    assert_eq!(before.edits.round, 1);
+    assert!(planned == inventory(), "replay proposal inventory differs");
+    let replayed = report(&before.summary);
+    assert_eq!(rows(replayed, "ledger_skips"), std::slice::from_ref(skipped));
+    assert!(rows(replayed, "pins").is_empty() && rows(replayed, "replans").is_empty());
+    assert_eq!(rows(replayed, "blame").len(), 1);
     compare(&stepped, &before);
+    compare_reader_verdicts(&root, &stepped, &before);
 }
 
 #[test]
