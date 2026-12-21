@@ -8,17 +8,23 @@ use slip_model::{
 };
 
 fn twin(tag: &str, body: &str) -> Shard {
+    with_route(tag, body, "", "")
+}
+
+fn with_route(tag: &str, body: &str, old: &str, new: &str) -> Shard {
     let before = "namespace legacy { constexpr int choose(long){return 1;} }\n";
     let moved = "namespace acme { constexpr int choose(long){return 1;} }\n";
     let after = format!("{moved}namespace legacy {{ using ::acme::choose; }}\n");
-    let source =
-        format!("#include \"resident.h\"\n#include \"def.h\"\nusing namespace legacy;\n{body}\n");
+    let source = format!(
+        "#include \"resident.h\"\n#include \"def.h\"\n#include \"route.h\"\nusing namespace legacy;\n{body}\n"
+    );
     let t = Tree::new(
         tag,
         &[
             ("a.cpp", &source),
             ("resident.h", "namespace acme {constexpr int choose(int){return 2;}}\n"),
             ("def.h", before),
+            ("route.h", old),
         ],
     );
     let observer = t.observer();
@@ -26,7 +32,7 @@ fn twin(tag: &str, body: &str) -> Shard {
     assert_eq!(map.outcome.status, Status::Ok);
     t.store.publish_blob(after.as_bytes()).unwrap();
     let content = |s: &str| Content { size: s.len() as u64, content: content_digest(s.as_bytes()) };
-    let overlay = Overlay {
+    let mut overlay = Overlay {
         edits: Digest([1; 32]),
         files: vec![OverlayFile {
             path: bytes(&t.subject.join("def.h")),
@@ -47,6 +53,20 @@ fn twin(tag: &str, body: &str) -> Shard {
         spelling_roles: vec![],
         residue: vec![],
     };
+    if old != new {
+        t.store.publish_blob(new.as_bytes()).unwrap();
+        overlay.files.push(OverlayFile {
+            path: bytes(&t.subject.join("route.h")),
+            pre: content(old),
+            post: content(new),
+            spans: vec![OverlaySpan {
+                pre_lo: 0,
+                pre_hi: old.len() as u64,
+                post_lo: 0,
+                post_hi: new.len() as u64,
+            }],
+        });
+    }
     overlay.validate().unwrap();
     let image = Image::overlay(content_id(&overlay.to_bytes()).unwrap(), overlay.into());
     let verify = |created| {
@@ -111,6 +131,44 @@ fn wp515_changed_callee_and_never_instantiated_widening_name_the_use() {
                 .count(),
             2,
             "{v:?}"
+        );
+    }
+}
+
+#[test]
+fn wp515_unchanged_using_is_allowed_but_an_edited_one_is_not() {
+    let original = "namespace misc {int stay();} namespace legacy { using ::misc::stay; }\n";
+    let body = "int a=choose(1L); int c=stay();";
+    let ok = with_route("wp515-existing", body, original, original);
+    assert!(ok.by_outcome.is_some(), "{:?}", ok.verdict);
+    // Same entity, same digest and same lookup outcome, but the
+    // introducing declaration itself has been rewritten by the run.
+    let changed = original.replace("::misc::stay", "misc::stay");
+    let bad = with_route("wp515-edited", body, original, &changed);
+    assert!(bad.by_outcome.is_none());
+    let v = bad.verdict.unwrap();
+    assert!(v.findings.iter().any(|f| f.name.contains("using declaration was edited")), "{v:?}");
+}
+
+#[test]
+fn wp515_other_steps_between_nomination_and_entity_are_not_usings() {
+    for (tag, route) in [
+        ("transitive", "namespace misc {int stay();} namespace legacy {using namespace misc;}"),
+        ("inline", "namespace legacy {inline namespace nested {int stay();}}"),
+        ("anonymous", "namespace legacy {namespace {int stay();}}"),
+        (
+            "namespace-alias",
+            "namespace misc {int stay();} namespace shortname=misc; namespace legacy {using shortname::stay;}",
+        ),
+    ] {
+        let s =
+            with_route(&format!("wp515-{tag}"), "int a=choose(1L); int c=stay();", route, route);
+        assert!(s.by_outcome.is_none(), "{tag}: {:?}", s.by_outcome);
+        let v = s.verdict.unwrap();
+        assert_eq!(v.kind, VerdictKind::Mismatch, "{tag}: {v:?}");
+        assert!(
+            v.findings.iter().any(|f| f.name.contains("inexact pre-image route")),
+            "{tag}: {v:?}"
         );
     }
 }

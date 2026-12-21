@@ -373,12 +373,19 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.operands_one_sided = comparison.operands_one_sided;
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
+    let created: Vec<_> = params
+        .declared
+        .created()
+        .iter()
+        .copied()
+        .filter(|k| comparison.used.binary_search(k).is_ok())
+        .collect();
     let matched = cleared_nominations(
         &comparison.findings,
         &pre_image.directives,
         &post.directives,
         &post.nomination_witnesses,
-        through.as_ref().map(|t| (t.loaded.overlay(), params.declared.created())),
+        through.as_ref().map(|t| (t.loaded.overlay(), created.as_slice())),
     );
     if matched.moved_parent != 0 {
         post.counters.push(Counter {
@@ -386,7 +393,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             value: matched.moved_parent,
         });
     }
-    let pairs = &matched.clear;
+    let pairs = &matched.accepted;
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post, pairs);
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
@@ -528,7 +535,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     .then_some(OneSidedDerivedSection { entries: one_sided });
     for f in &mut v.findings {
         if let Some(reason) = f.key.and_then(|key| matched.failures.get(&key)) {
-            f.name = clip_message(&format!("{} [{reason}]", f.name)).to_owned();
+            clip_message(&format!("{} [{reason}]", f.name)).clone_into(&mut f.name);
         }
     }
     post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
@@ -1601,14 +1608,14 @@ type Directives = BTreeMap<Digest, Option<Vec<slip_digest::DirectiveOccurrence>>
 
 #[derive(Default)]
 struct MatchedNominations {
-    clear: Vec<ClearedNomination>,
+    accepted: Vec<ClearedNomination>,
     moved_parent: u64,
     failures: BTreeMap<Digest, String>,
 }
 
-/// WP-492: match a removed key against the added key's whole reading.
-/// Positions are for reporting only. A repeat must have the same file
-/// multiset on both sides and Kiln must clear every occurrence.
+/// Match each removed key against the added key's whole reading. WP-492
+/// requires every occurrence to be clear. WP-515 additionally matches
+/// physical sites and compares the exact lookup records on both images.
 fn cleared_nominations(
     findings: &[Finding],
     pre: &Directives,
@@ -1666,7 +1673,7 @@ fn cleared_nominations(
             }
         }
     }
-    result.clear = pairs.into_values().flatten().collect();
+    result.accepted = pairs.into_values().flatten().collect();
     result
 }
 
@@ -3628,7 +3635,7 @@ mod tests {
                 Finding { kind: FindingKind::Added, ..finding(3) },
             ];
             let pair = |answers: &[_]| {
-                cleared_nominations(&findings[..2], &pre, &post, answers, None).clear
+                cleared_nominations(&findings[..2], &pre, &post, answers, None).accepted
             };
             assert_eq!(pair(&[(d(2), Witness::Clear)]).len(), 1);
             assert!(pair(&[]).is_empty());
@@ -3636,7 +3643,7 @@ mod tests {
             assert!(pair(&[(d(2), Witness::Unknown(vec![]))]).is_empty());
             assert!(pair(&[(d(1), Witness::Clear), (d(2), Witness::Witnessed(1))]).is_empty());
             let both = [(d(2), Witness::Clear), (d(3), Witness::Clear)];
-            assert!(cleared_nominations(&findings, &pre, &post, &both, None).clear.is_empty());
+            assert!(cleared_nominations(&findings, &pre, &post, &both, None).accepted.is_empty());
         }
 
         /// The walk's record of keys `1..=n`, each a substitution unit

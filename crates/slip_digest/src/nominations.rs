@@ -6,7 +6,7 @@ use slip_kiln::kiln::{
     ast::{
         DeclId,
         decl::DeclKind,
-        written_refs::{REF_INEXACT, REF_UNRESOLVED, RefRole, RouteState, WrittenRefId},
+        written_refs::{QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteState, WrittenRefId},
     },
     directive_witnesses::{
         DirectiveLookup, DirectiveWitness, MovedDeclarations, UsingDeclarationRoutes,
@@ -161,6 +161,37 @@ impl Reader<'_, '_> {
         Some(id)
     }
 
+    /// A directive path omits inline namespaces and anonymous records.
+    /// Check the full namespace steps on the selected or definition route.
+    fn direct_route(&self, d: DeclId, x: &DirectiveWitness) -> bool {
+        let refs = &self.w.ast.written_refs;
+        let routes = match x.lookup {
+            DirectiveLookup::Written(id) if x.selected => refs.route_set_id(id),
+            DirectiveLookup::Written(_) => return true,
+            DirectiveLookup::Definition { entry, candidate } => {
+                refs.pattern_ord_route_set_id(entry, candidate).or_else(|| refs.route_set_id(entry))
+            }
+            _ => return false,
+        };
+        let Some(set) = routes else {
+            return false;
+        };
+        if refs.route_state_of(routes) != RouteState::Complete {
+            return false;
+        }
+        let mut seen = false;
+        for route in refs.routes_of(set).iter().filter(|r| r.found == x.found) {
+            let steps = refs.qual_steps(route);
+            if steps.contains(&QualStep::Udir(d)) {
+                if steps != [QualStep::Udir(d)] {
+                    return false;
+                }
+                seen = true;
+            }
+        }
+        seen
+    }
+
     fn uses(&mut self, d: DeclId, ws: Vec<DirectiveWitness>) -> Result<Vec<Use>, Option<Source>> {
         let mut groups = BTreeMap::<usize, Vec<DirectiveWitness>>::new();
         for x in ws {
@@ -169,7 +200,7 @@ impl Reader<'_, '_> {
             else {
                 return Err(self.lookup_site(x.lookup));
             };
-            if x.path != [d] {
+            if x.path != [d] || !self.direct_route(d, &x) {
                 return Err(self.lookup_site(x.lookup));
             }
             groups.entry(id.index()).or_default().push(x);
@@ -230,7 +261,13 @@ impl Reader<'_, '_> {
         // Kiln's containment only as far as the first recorded owner.
         let mut owner = row.enclosing?;
         let mut outcome = Vec::new();
-        loop {
+        for _ in 0..ast.decls.len() {
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::TranslationUnit | DeclKind::Namespace
+            ) {
+                return None;
+            }
             if let Some(units) = self.units.get(&self.w.entity(owner)) {
                 for u in units {
                     if u.cause().is_some() || u.collided {
@@ -241,6 +278,9 @@ impl Reader<'_, '_> {
                 break;
             }
             owner = ast.semantic_parent(owner)?;
+        }
+        if outcome.is_empty() {
+            return None;
         }
         outcome.sort_unstable();
         Some(Use { site, role: row.role as u8, selected, supplied, found, outcome, routes })
