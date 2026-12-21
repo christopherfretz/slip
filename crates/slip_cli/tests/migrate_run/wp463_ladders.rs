@@ -1394,10 +1394,25 @@ fn wp466_repair(
     assert_eq!(rows(r, "pins").len(), pins);
     for pin in rows(r, "pins") {
         assert!(keys.contains(pin.get("key").unwrap()));
-        assert_eq!(get_str(pin, "repair"), Some(kind));
-        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
         assert_eq!(pin.get("verify_round"), repair.get("verify_round"));
     }
+    let direct = if kind == "hard_pin" {
+        // #329 closes the pin over declaration identity. Only the key named
+        // by the stringized use has a diagnostic at the repair site.
+        let [direct, tied] = rows(r, "pins") else { panic!("{r:?}") };
+        assert_ne!(direct.get("key"), tied.get("key"));
+        assert_eq!(get_u64(direct, "lo"), Some(lo));
+        assert_eq!(rows(direct, "classes"), [Value::Str("stringized".into())]);
+        assert_eq!(get_str(tied, "reason"), Some("same_side"));
+        assert_eq!(tied.get("unit"), Some(&Value::Bool(true)));
+        assert!(tied.get("repair").is_none());
+        direct
+    } else {
+        let [direct] = rows(r, "pins") else { panic!("{r:?}") };
+        direct
+    };
+    assert_eq!(get_str(direct, "repair"), Some(kind));
+    assert_eq!(get_str(direct, "reason"), Some("diagnostic"));
     let site = rows(r, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
     let [failure] = rows(site, "refutations") else { panic!("{site:?}") };
     assert_eq!(failure.get("verify_round"), repair.get("verify_round"));
