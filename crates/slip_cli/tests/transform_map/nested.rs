@@ -883,3 +883,73 @@ fn wp478_declared_swap_beside_failed_substitution() {
         overload_twin(&t, &set, &t.read("src/lib.h"));
     }
 }
+
+/// An included expression has no digest group of its own. The first
+/// observer would pass on equal sums, the second on the swap in b.h.
+fn invalid_fragment(name: &str, body: &str, fragment: &str, real_change: bool) {
+    use slip_model::verdict::VerdictKind;
+    let t = Tree::new(name);
+    t.write("src/lib.h", "#pragma once\nnamespace lib { int foo(int,int); int bar(int,int); }\n");
+    t.write("src/frag.inc", fragment);
+    t.write("src/route.h", "#define FRAGMENT \"frag.inc\"\n#include FRAGMENT\n");
+    t.write(
+        "src/a.h",
+        &format!("#include \"lib.h\"\nnamespace lib {{ inline int a(){{return\n{body}\n;}} }}\n"),
+    );
+    t.write("src/b.h", "#include \"lib.h\"\nnamespace lib { inline int b(){return foo(2,3);} }\n");
+    t.write("src/a.cpp", "#include \"a.h\"\nint ua(){return lib::a();}\n");
+    t.write(
+        "src/both.cpp",
+        "#include \"a.h\"\n#include \"b.h\"\nint both(){return lib::a()+lib::b();}\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/both.cpp", "")]);
+    let mut set = swap(&t, false);
+    let file = set.files.iter().position(|f| f.path.ends_with(b"/frag.inc")).unwrap() as u64;
+    let entry = set.changed.iter_mut().find(|c| c.place.file == file).unwrap();
+    let start = entry.place.lo;
+    entry.place.lo += 1;
+    set.edits.iter_mut().find(|e| e.file == file && e.lo == start).unwrap().pieces = text("foo");
+    let sites = places(&t, &set);
+    assert_eq!(sites.invalid_files.len(), 1);
+    assert!(sites.invalid_files.iter().next().unwrap().ends_with(b"/frag.inc"));
+    let check = check_with_set(&t, &set);
+    let shards = verify_shards(&t);
+    assert_eq!(shards.len(), 2);
+    for sh in &shards {
+        assert!(sh.inputs.iter().flatten().any(|i| i.path.ends_with(b"/frag.inc")));
+        let v = sh.verdict.as_ref().unwrap();
+        if real_change {
+            assert_eq!(v.kind, VerdictKind::Mismatch, "{check:?}");
+        } else {
+            assert_eq!(v.kind, VerdictKind::Unverifiable, "{check:?}");
+            assert_eq!(v.reason, "unmappable_place");
+        }
+        assert!(sh.by_outcome.is_none());
+    }
+    assert!(check.has_line("state not_verified"), "{check:?}");
+}
+
+#[test]
+fn wp478_invalid_place_in_unitless_fragment() {
+    invalid_fragment("fragment", "#include \"frag.inc\"", "foo(1,1)\n", false);
+}
+
+#[test]
+fn wp478_invalid_fragment_preserves_real_findings() {
+    invalid_fragment("fragment-real", "#include \"frag.inc\"", "foo(1,2)\n", true);
+}
+
+#[test]
+fn wp478_invalid_fragment_entered_twice() {
+    invalid_fragment(
+        "fragment-twice",
+        "#include \"frag.inc\"\n+\n#include \"frag.inc\"",
+        "foo(1,1)\n",
+        false,
+    );
+}
+
+#[test]
+fn wp478_invalid_fragment_through_macro_header() {
+    invalid_fragment("fragment-macro", "#include \"route.h\"", "foo(1,1)\n", false);
+}

@@ -299,8 +299,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
-    let unmappable =
-        params.declared.site_scoped() && declared_sites.unmappable(pre_digests, &post.digests);
+    let unmappable = params.declared.site_scoped()
+        && declared_sites.unmappable(pre.shard.inputs.as_deref(), Some(post_inputs));
     if unmappable {
         post.counters
             .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });

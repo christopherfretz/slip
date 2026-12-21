@@ -3056,13 +3056,14 @@ place checks and report rows apply to those holes. A nested site
 inside a hole needs no second location in that tree.
 
 **Refusal scope.** An invalid place supplies no site in any tree.
-If either image has a digest group for its file, the observer cannot
-be accepted. This test uses group sums even when the unit list is
-absent. Equal sums and comparisons that would otherwise qualify as
-verified or by outcome become unverifiable with reason
-`unmappable_place`. Concrete refusals keep their findings. A waiver
-for another site cannot clear the observer. A file absent from both
-images' groups does not block that observer. The run-wide failures
+An observer that read its file in either image cannot be accepted.
+Check both shards' input lists before accepting equal sums or granting
+a waiver. An included expression can belong to the enclosing function's
+digest group and have no group of its own. Missing inputs cannot prove
+that the file was absent. A comparison that would otherwise pass becomes
+unverifiable with reason `unmappable_place`. Concrete refusals keep
+their findings. A file absent from both complete input lists does not
+block that observer. The run-wide failures
 above apply the same refusal to every observer of a site-scoped
 declaration.
 

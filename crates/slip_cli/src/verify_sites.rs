@@ -49,7 +49,7 @@ pub struct Sites {
     pub post: Vec<DeclaredSite>,
     /// The indices of the places explicitly declared on each direct holder.
     pub owners: BTreeMap<Digest, Vec<usize>>,
-    /// A group for one of these paths prevents acceptance on either image.
+    /// Reading one of these paths in either image prevents acceptance.
     pub invalid_files: BTreeSet<Vec<u8>>,
 }
 
@@ -125,13 +125,16 @@ impl Sites {
     /// Otherwise constrain only observers of an invalid place's file.
     pub(crate) fn unmappable(
         &self,
-        pre: &slip_model::digests::Digests,
-        post: &slip_model::digests::Digests,
+        pre: Option<&[slip_model::FileRef]>,
+        post: Option<&[slip_model::FileRef]>,
     ) -> bool {
         if self.invalid_files.is_empty() {
             return self.pre.is_empty();
         }
-        pre.groups.iter().chain(&post.groups).any(|g| self.invalid_files.contains(&g.file))
+        // A fragment included in an expression contributes to the enclosing
+        // file's group. Only the input lists cover that read on both sides.
+        let (Some(pre), Some(post)) = (pre, post) else { return true };
+        pre.iter().chain(post).any(|input| self.invalid_files.contains(&input.path))
     }
 }
 
@@ -494,29 +497,20 @@ pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slip_model::digests::{Digests, Group, GroupClass};
+    use slip_model::FileRef;
 
     #[test]
-    fn wp478_scope_checks_each_image_without_unit_lists() {
-        let sums = |file: &[u8]| Digests {
-            scheme: 1,
-            tu: Digest([0; 32]),
-            groups: vec![Group {
-                class: GroupClass::Derived,
-                file: file.to_vec(),
-                count: 1,
-                indeterminate: 0,
-                digest: Digest([1; 32]),
-                units: None,
-            }],
-            alt: None,
-        };
-        let (a, b) = (sums(b"a"), sums(b"b"));
+    fn wp478_scope_includes_a_fragment_read_in_either_image() {
+        let inputs =
+            |path: &[u8]| [FileRef { path: path.to_vec(), size: 23, content: Digest([1; 32]) }];
+        let (a, b) = (inputs(b"/frag.inc"), inputs(b"/other.cpp"));
         let mut sites = Sites::default();
-        assert!(sites.unmappable(&b, &b));
-        sites.invalid_files.insert(b"a".to_vec());
-        assert!(sites.unmappable(&a, &b));
-        assert!(sites.unmappable(&b, &a));
-        assert!(!sites.unmappable(&b, &b));
+        assert!(sites.unmappable(Some(&b), Some(&b)));
+        sites.invalid_files.insert(b"/frag.inc".to_vec());
+        assert!(sites.unmappable(Some(&a), Some(&b)));
+        assert!(sites.unmappable(Some(&b), Some(&a)));
+        assert!(!sites.unmappable(Some(&b), Some(&b)));
+        assert!(sites.unmappable(None, Some(&b)));
+        assert!(sites.unmappable(Some(&b), None));
     }
 }

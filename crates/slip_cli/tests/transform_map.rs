@@ -281,7 +281,7 @@ fn wp092_swap_arguments_across_two_units() {
     assert!(s.counter("api.host_calls") > 0 && s.counter("api.steps") > 0);
     assert_eq!(s.counter("api.edits"), 12, "{:?}", s.set.counters);
     assert_eq!(s.check.code(), Some(0), "{s:?}");
-    assert!(s.check.has_line("state verified"), "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
     let apply = s.apply.as_ref().unwrap();
     assert_eq!(apply.code(), Some(0), "{apply:?}");
     assert!(t.read("src/lib.h").contains("return bar(2 * x, x);"), "{}", t.read("src/lib.h"));
@@ -931,7 +931,7 @@ fn wp092_a_failed_run_beside_edits_is_residue() {
     assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 1"), "{s:?}");
     assert!(s.reduce.has_line("failed run not_constant: division by zero (1 observer(s)"), "{s:?}");
     assert!(!s.set.edits.is_empty(), "{s:?}");
-    assert!(s.check.has_line("state verified_with_residue"), "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
     let write = s.apply.as_ref().expect("apply --write was tried");
     assert_eq!(write.code(), Some(1), "{write:?}");
     assert!(write.stderr.contains("nothing was written"), "{write:?}");
@@ -1023,16 +1023,16 @@ fn check_again(t: &Tree, s: &Stages, extra: &[&str]) -> Out {
 }
 
 const CONSEQUENCE_LINES: &str = "not accepted: 1 observer(s)\n  \
-    1 with differences only in entities holding a declared change (build and tests judge)\n  \
-    0 with other differences\n";
+    0 with differences only in entities holding a declared change (build and tests judge)\n  \
+    1 with other differences\n";
 
 /// WP-288 (`spec/verify.md` §7.4 `consequence`, design
 /// `verify-general-acceptance` §5.3): the instantiation of a template whose
 /// own unit is declared changed changes with it. The finding stays (no
 /// exemption reaches a derived key), labelled an expected consequence: a
 /// label only. The result is `not_verified`, `apply --patch` refuses it
-/// (`permits` is false), and the lines say the observer has expected
-/// consequences only.
+/// (`permits` is false), and the direct holder also fails the place check, so the observer
+/// has another finding beside the derived consequence.
 #[test]
 fn wp288_a_derived_consequence_of_a_declared_change_is_labelled() {
     let t = consequence_tree("consequence");
@@ -1045,7 +1045,7 @@ fn wp288_a_derived_consequence_of_a_declared_change_is_labelled() {
     assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
     assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
-    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
     assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0], "never in the tier");
     // A label never accepts: `apply` refuses the result.
     let out = t.slip(
@@ -1197,7 +1197,7 @@ fn wp288_an_accepted_candidate_says_accepted() {
 fn wp288_a_consequence_through_a_lambda_in_a_template(t: &Tree, s: &Stages) {
     let shards = verify_shards(t);
     let shard = site_observer(&shards, t, "src/lambda.h");
-    assert_observer_sites(shard, 1, &[("src/lambda.h:6:31", 1)], "lib::each");
+    assert_observer_sites(shard, 2, &[("src/lambda.h:6:31", 2)], "lib::each");
     assert!(!s.check.stdout.contains("not accepted:"), "{}", s.check.stdout);
 }
 
@@ -1294,11 +1294,11 @@ fn wp288_an_undeclared_change_beside_a_declared_one_is_not_labelled(t: &Tree, s:
     assert_eq!(counter(shard, "verify.findings.consequence"), 0);
     assert_eq!(counter(shard, "verify.outcome.consequence_only"), 0);
     assert_eq!(counter(shard, "verify.sites.accepted"), 0);
-    assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 1);
+    assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2);
 }
 
 /// Control for the limit: the same tree with only the declared change is
-/// labelled and consequence-only (what the label is for).
+/// labelled on the derived key. The dependent direct holder still refuses.
 #[test]
 fn wp288_limit_control_the_declared_change_alone() {
     let t = same_body_tree("wp288-same-body-control");
@@ -1309,7 +1309,7 @@ fn wp288_limit_control_the_declared_change_alone() {
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
-    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
 }
 
 // WP-291 (`spec/verify.md` §4.5, Rule S): a declared change is a site.
@@ -1440,9 +1440,9 @@ fn wp291_wp288_widened_places_cannot_hide_either_overload_change() {
             assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
             assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
             if !widened {
-                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 1, "{file}");
+                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
             } else if name == "more" {
-                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1, "{file}");
+                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 2, "{file}");
             }
         }
     };
@@ -1478,7 +1478,15 @@ fn check_with_set(t: &Tree, set: &EditSet) -> Out {
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
     let plan = t.plan();
     let id = id.to_string();
-    t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
+    // The pack controls have 13 direct findings before the 13 derived
+    // findings. Locate both halves so the refusal can name its instance.
+    t.slip(
+        &[
+            "check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store",
+            "--locate", "26",
+        ],
+        &[],
+    )
 }
 
 fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
