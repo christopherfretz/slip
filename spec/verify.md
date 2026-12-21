@@ -2190,15 +2190,16 @@ The observer is **verified** when there is no finding.
      pair in the observer: step 2r reads rows a miss may lack, and which
      pattern a miss belongs to is not compared, so no miss is waived
      beside an accepted pair (stricter than the design note's "no pair
-     whose pattern's template is the miss's specialisation"). Other
-     operand units, instantiations and `<order>` (whatever the class of
-     its miss) must be determinate and equal. The only exception for
-     declared units is WP-486 below.
+     whose pattern's template is the miss's specialisation"). The other
+     operand exception is an inherited pending default (WP-508 below).
+     Instantiations and `<order>` (whatever the class of its miss) must
+     be determinate and equal. The only exception for declared units is
+     WP-486 below.
    - **R3. Causes.** In each image, **every** cause of the key (the
      every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
      Kiln declares it did not record: `unaccounted substitution/unaccounted`,
      `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`; on an
-     operand unit that R2 admits, it is `unaccounted kiln/spec-row-miss`
+     operand unit admitted for a miss, it is `unaccounted kiln/spec-row-miss`
      only, so any other cause beside the miss fails here. A matched
      pending default admits only its single cause below. Never
      waived: a reader failure (any cause of another class or word,
@@ -2290,6 +2291,30 @@ The observer is **verified** when there is no finding.
    naming the function in the template census. Verification by outcome
    leaves the mismatch and the finding in place.
 
+   **Operands of matched pending defaults (WP-508).** An operand
+   unit inherits every cause of its parent (`digest.md` §2.4). The
+   inherited pending cause on a `derived_indeterminate` finding passes
+   R2 and R3 only when all four conditions hold.
+
+   1. On both images the operand key is exactly
+      `Key::operands_of(owner.key).id()` for the same declared owner.
+      No rule maps that part independently. The printed name has no
+      role in the match.
+   2. That owner's own `indeterminate` finding qualifies under WP-486
+      in this comparison, including equal kinds, equal nonempty pending
+      positions, its sole cause, exact R4 and complete error-free parses.
+   3. The operand's own R4 multisets are nonempty and identical,
+      including flags. Neither key can take the one-sided exception.
+   4. Both walks record only operand units for that key and exactly
+      the inherited pending cause. An additional cause on either side
+      disqualifies the operand, whatever its origin.
+
+   Otherwise the ordinary rules and refusal counts still apply. The
+   report counts the qualifying operand under the same cause beside
+   `default_argument`, with kind `operands`. Both findings count
+   under the matched function in the template census. The strict
+   verdict remains a mismatch.
+
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
    class word, with Kiln's key kind word or `sentinel` for a substitution
@@ -2297,11 +2322,11 @@ The observer is **verified** when there is no finding.
    16 templates with the most waived keys (keys descending, then name) and
    how many more there were; an operand unit counts under kind
    `operands` and, as its template, the entity whose operands it holds.
-   The digest names that entity only on a key whose every cause is the
-   waivable miss, the only operand key the section can list: a name
-   prints the entity's signature, which nested alias templates can make
-   exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
-   and the number of step 2r pairs only.
+   For an inherited pending cause the judge uses the matched owner's
+   existing name. The digest names the operand separately only for the
+   waivable miss because nested alias templates can make a printed
+   signature exponential in the source. The census depends only on the
+   findings, the walks, the groups and the number of step 2r pairs.
 
    **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
    finding whose key a walk has indeterminate names its *cause*: the

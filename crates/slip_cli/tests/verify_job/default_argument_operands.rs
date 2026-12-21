@@ -48,22 +48,32 @@ fn pending(name: &str, source: &str, owner: &str) {
     pair(&v, owner, None);
     let b = v.by_outcome.unwrap_or_else(|| panic!("{name}: {:?}", v.causes));
     assert_eq!(b.keys, 2);
+    assert_eq!(b.waived.len(), 2);
+    for (row, kind) in b.waived.iter().zip(["default_argument", "operands"]) {
+        assert_eq!(row.cause, "ParamData/flags-default-arg-pending");
+        assert_eq!(row.kind, kind);
+        assert_eq!(row.keys, 1);
+    }
+    assert_eq!(b.templates.len(), 1);
+    assert_eq!(b.templates[0].name, owner);
+    assert_eq!(b.templates[0].keys, 2);
+    assert!(v.causes.as_ref().unwrap().not_waived.is_empty());
 }
 
 #[test]
-fn wp486_sfinae_unused_defaults() {
+fn wp508_sfinae_unused_defaults() {
     pending("sfinae-unused", SFINAE, OWNER);
 }
 
 const ONE_DEFAULT: &str = "int use() { return M::make(PM{}, false); }";
 
 #[test]
-fn wp486_sfinae_one_pending_default() {
+fn wp508_sfinae_one_pending_default() {
     pending("sfinae-partial", &format!("{SFINAE}\n{ONE_DEFAULT}"), OWNER);
 }
 
 #[test]
-fn wp486_sfinae_both_defaults_used() {
+fn wp508_sfinae_both_defaults_used() {
     let source = format!("{SFINAE}\nint use() {{ return M::make(PM{{}}); }}");
     let v = rename("sfinae-used", &source, &source);
     assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
@@ -71,7 +81,7 @@ fn wp486_sfinae_both_defaults_used() {
 }
 
 #[test]
-fn wp486_sfinae_rename_switches_the_primary_and_its_default() {
+fn wp508_sfinae_rename_switches_the_primary_and_its_default() {
     // ADL changes fresh(PM{}) from M::fresh(long) to ::fresh(int).
     // The call then takes true for a from the other primary.
     let dependent = SFINAE.replace("value = true", "value = __is_same(decltype(fresh(T{})), int)");
@@ -88,7 +98,7 @@ fn wp486_sfinae_rename_switches_the_primary_and_its_default() {
 }
 
 #[test]
-fn wp486_sfinae_pending_default_cannot_hide_a_changed_operand() {
+fn wp508_sfinae_pending_default_cannot_hide_a_changed_operand() {
     // The selected function changes inside decltype, but both return int.
     let source = SFINAE
         .replace("void fresh(long)", "int fresh(long)")
@@ -103,7 +113,7 @@ fn changed_operand(v: &Shard) {
 }
 
 #[test]
-fn wp486_sfinae_owner_with_a_second_cause() {
+fn wp508_sfinae_owner_with_a_second_cause() {
     // Materialise both defaults first to expose the VLA cause on its own.
     // Leaving them pending must not mask that cause on the owner or its operands.
     let source = SFINAE.replace("return 2*a+b;", "int x[a+1]; return sizeof(x);");

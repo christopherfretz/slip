@@ -965,3 +965,85 @@ fn wp486_pending_never_waives_a_second_cause_or_another_unit_change() {
     c.pre[0].kinds.push(KeyKind::Alias);
     still_refused(&c);
 }
+
+/// An operand inherits its parent's cause, but has a different unit digest.
+/// Use the real part key, with a deliberately uninformative display name.
+fn with_operand(parent: Digest) -> Case {
+    let mut c = pending_default();
+    let key = slip_model::keys::Key::operands_of(parent).id();
+    let mut op = operand_facts(2, &["unaccounted ParamData/flags-default-arg-pending"], "");
+    op.key = key;
+    c.pre.push(op);
+    c.pre.sort_by_key(|k| k.key);
+    c.post.clone_from(&c.pre);
+    let mut f = finding(FindingKind::DerivedIndeterminate, 2);
+    f.key = Some(key);
+    c.findings.insert(0, f);
+    let mut g = group(&[(1, 10), (2, 20)]);
+    let units = g.units.as_mut().unwrap();
+    units[1].key = key;
+    units.sort_by_key(|u| u.key);
+    c.pre_group = g.clone();
+    c.post_group = g;
+    c
+}
+
+#[test]
+fn wp508_only_the_matched_owner_can_account_for_an_operand() {
+    let c = with_operand(d(1));
+    let b = c.run().unwrap();
+    assert_eq!(b.keys, 2);
+    assert_eq!(b.templates, [WaivedTemplate { name: "f<int>".into(), keys: 2 }]);
+    assert!(c.not_waived().is_empty());
+
+    // The same qualifying function is present, but this key belongs to
+    // another declaration. Neither names nor finding order supply an edge.
+    let c = with_operand(d(3));
+    assert_eq!(c.run(), Err(Refused::Kind { key: slip_model::keys::Key::operands_of(d(3)).id() }));
+    assert_eq!(
+        c.not_waived(),
+        [nw("r2", "unaccounted ParamData/flags-default-arg-pending", "operands", 1)]
+    );
+}
+
+#[test]
+fn wp508_equal_units_need_the_owners_pending_pair_and_its_finding() {
+    for pre in [true, false] {
+        let mut c = with_operand(d(1));
+        let side = if pre { &mut c.pre } else { &mut c.post };
+        side.iter_mut().find(|k| k.key == d(1)).unwrap().pending_defaults.clear();
+        still_refused(&c);
+        assert!(c.not_waived().iter().any(|n| n.rule == "r2" && n.kind == "operands"));
+    }
+    let mut c = with_operand(d(1));
+    c.findings.pop();
+    still_refused(&c);
+    assert!(c.not_waived().iter().any(|n| n.rule == "r2" && n.kind == "operands"));
+}
+
+#[test]
+fn wp508_both_operand_units_must_be_present_exact_and_only_pending() {
+    for pre in [true, false] {
+        for change in 0..6 {
+            let mut c = with_operand(d(1));
+            let (facts, g) =
+                if pre { (&mut c.pre, &mut c.pre_group) } else { (&mut c.post, &mut c.post_group) };
+            let i = facts.iter().position(|k| k.key != d(1)).unwrap();
+            let units = g.units.as_mut().unwrap();
+            match change {
+                0 => units[i].flags |= Unit::EMITTED,
+                1 => {
+                    units.remove(i);
+                }
+                2 => {
+                    facts.remove(i);
+                }
+                3 => facts[i].causes.push(UNACC.into()),
+                4 => facts[i].kinds.push(KeyKind::Function),
+                _ => facts[i].subst_kind.clear(),
+            }
+            still_refused(&c);
+            assert!(c.not_waived().iter().any(|n| n.rule == "r2"), "{pre} {change}");
+        }
+    }
+}

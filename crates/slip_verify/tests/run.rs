@@ -2651,3 +2651,38 @@ fn wp486_a_default_waiver_cannot_account_for_a_changed_unit() {
     waived.kind = "default_argument".into();
     assert_eq!(state(Some(&s), MAP_OK), State::Failed);
 }
+
+#[test]
+fn wp508_report_separates_the_owner_and_its_operand_under_the_same_cause() {
+    use slip_model::verdict::Waived;
+    let mut s = tier_shard(1, 2, true);
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Indeterminate;
+    for c in &mut s.counters {
+        if matches!(
+            c.name.as_str(),
+            "verify.findings.indeterminate" | "verify.findings.derived_indeterminate"
+        ) {
+            c.value = 1;
+        }
+    }
+    let section = s.by_outcome.as_mut().unwrap();
+    let cause = "ParamData/flags-default-arg-pending";
+    section.waived = ["default_argument", "operands"]
+        .map(|kind| Waived { cause: cause.into(), kind: kind.into(), keys: 1 })
+        .into();
+    section.templates[0].name = "f<int>".into();
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&s.observer, b"/a.cpp", Some(&s), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), [s.observer]);
+    let text = r.to_text();
+    assert!(text.contains(&format!("  waived {cause} default_argument 1\n  waived {cause} operands 1\n  template 2 f<int>\n")), "{text}");
+    let j = r.to_json();
+    let t = &j.get("verified_by_outcome").unwrap().as_array().unwrap()[0];
+    let rows = t.get("waived").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, kind) in rows.iter().zip(["default_argument", "operands"]) {
+        assert_eq!(row.get("cause").unwrap().as_str(), Some(cause));
+        assert_eq!(row.get("kind").unwrap().as_str(), Some(kind));
+        assert_eq!(row.get("keys").unwrap().as_u64(), Some(1));
+    }
+}

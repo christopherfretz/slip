@@ -590,8 +590,8 @@ pub struct OutcomeKey {
     /// For a key with a substitution unit, the template substituted into,
     /// as a person would write it (a sentinel's cause and subject); for
     /// an operand unit's key whose every cause is the discarded spec-row
-    /// miss (the only one the tier can waive), the entity whose operands
-    /// it holds; empty otherwise.
+    /// miss, the entity whose operands it holds. Empty otherwise, including
+    /// inherited pending defaults, where the tier takes the parent's name.
     pub template: String,
 }
 
