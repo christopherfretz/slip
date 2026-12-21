@@ -2251,14 +2251,20 @@ The observer is **verified** when there is no finding.
    `crates/kiln_driver/tests/default_arg_pending.rs`.
 
    - **Materialisation on use.** A function produced by instantiation
-     can defer a default until the first use that needs it. Every such
+     can defer a default until the first use that needs it. Except as described below, each
      use materialises the expression on the corresponding parameter or
      diagnoses an error. This includes unevaluated operands (`noexcept`,
      `decltype`, `sizeof` and `requires`), exception specifications,
-     default member initialisers, uses between redeclarations, and overload
-     resolution with Clang's `enable_if` attribute. Failed instantiation
+     default member initialisers and uses between redeclarations. Failed instantiation
      restores the pending pair and emits an error. Class replay either
      finishes or leaves an error. Neither failure can qualify here.
+   - **Known exception for the Clang `enable_if` attribute.** When an
+     attribute condition reads a deferred default, Kiln can disable the
+     candidate without instantiating the default or diagnosing an error.
+     Clang evaluates the condition with that default. Kiln then reports
+     `(None, set)` even though Clang needed the value. Equal pending pairs
+     describe only Kiln's recorded outcomes in this case. The WP-508
+     `enable_if` fixture pins the fallback selection and the pair.
    - **Inheritance.** A merged declaration that writes no default can
      inherit a deferred one. For an explicit specialisation of a function
      or member, read the pair on its first declaration. Later declarations,

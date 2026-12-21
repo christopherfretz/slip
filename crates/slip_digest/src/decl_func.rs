@@ -1206,6 +1206,29 @@ pub(crate) mod tests {
         });
     }
 
+    // Kiln's known exception to materialisation on use. Clang takes the
+    // template and returns 1. Revisit the contract when Kiln does too.
+    #[test]
+    fn wp508_enable_if_disables_the_candidate_and_leaves_its_default_pending() {
+        let source = r#"template<class T> constexpr int f(T, int x = 1)
+              __attribute__((enable_if(x == 1, ""))) { return 1; }
+            constexpr int f(...) { return 2; }
+            static_assert(f(0) == 2);"#;
+        with_walk(source, |w| {
+            let ast = w.ast;
+            let f = named(w, "f", DeclKind::Function)
+                .into_iter()
+                .find(|&d| ast.spec_info(d).is_some())
+                .unwrap();
+            let params = ast.decls.function(f).unwrap().params;
+            let x = ast.lists.iter::<DeclId>(params).nth(1).unwrap();
+            let param = ast.decls.param(x).unwrap();
+            assert!(param.default_arg.is_none());
+            assert_ne!(param.flags & slip_kiln::kiln::ast::decl::ParamData::DEFAULT_ARG_PENDING, 0);
+            assert_eq!(super::pending_defaults(w, f), [1]);
+        });
+    }
+
     #[test]
     fn wp486_present_expression_does_not_count_even_with_the_bit_set() {
         let source = "template<class T> int f(T, int a = 1, int b = 2) { return a + b; }
