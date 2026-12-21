@@ -10,6 +10,9 @@
 
 mod common;
 
+#[path = "zz_wp492r2_harness.rs"]
+mod zz_wp492r2_harness;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
