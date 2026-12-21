@@ -169,7 +169,9 @@ impl Transition {
         context: Context<'_>,
         movers: &BTreeSet<Digest>,
     ) -> bool {
-        let snapshot = (!batch.units.is_empty()
+        let snapshot = (!p.deferred_units.is_empty()
+            || !p.deferred_sites.is_empty()
+            || !batch.units.is_empty()
             || batch.failures.keys().any(|at| {
                 let l = &p.ladders.sites[at];
                 l.unit.is_some() || l.number() == 0
@@ -192,9 +194,7 @@ impl Transition {
         let history = replay.then(|| std::mem::take(&mut p.history));
         p.trace.ledger.audit.replay = Some(evidence_round);
         let site = p.step(&batch.failures, round, batch.limit, movers, Some(context));
-        let unit = !batch.units.is_empty()
-            && !p.defer_pins()
-            && p.repair_units(&batch.units, round, context, movers);
+        let unit = p.offer_units(&batch.units, round, evidence_round, context, movers);
         if unit {
             p.undo_pinned(round, &BTreeMap::new(), BTreeMap::new());
             p.hold_ties(context.table, movers, round);

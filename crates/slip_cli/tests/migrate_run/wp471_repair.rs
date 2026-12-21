@@ -1,4 +1,4 @@
-//! Repair a real refused spelling as soon as both writes fail.
+//! Repair a real refused spelling only after both writes and the original fail.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -34,8 +34,7 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     assert_eq!(get_str(site, "comparison"), Some("confirmed"));
     assert_eq!(get_u64(site, "rung"), Some(0));
     let failures = rows(site, "refutations");
-    let first = if kinds == ["co_location"] { 2 } else { 1 };
-    assert_eq!(failures.len(), first + kinds.len());
+    assert_eq!(failures.len(), 2 + kinds.len());
     let blame = rows(result, "blame");
     for (i, failure) in failures.iter().enumerate() {
         assert_eq!(get_u64(failure, "rung"), Some([1, 2, 0, 0][i]));
@@ -47,7 +46,7 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
         assert_eq!(get_str(attempt, "kind"), Some(kind));
         assert_eq!(attempt.get("lo"), site.get("lo"));
         assert_eq!(attempt.get("hi"), site.get("hi"));
-        assert_eq!(attempt.get("verify_round"), failures[first + i].get("verify_round"));
+        assert_eq!(attempt.get("verify_round"), failures[2 + i].get("verify_round"));
     }
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
     let last = repairs.last().unwrap();

@@ -118,32 +118,22 @@ void yaml::IO::set(int x) { (void)x; }
     // The wrong IO binding is still rejected. After a fresh map the
     // pinned class has no edits, so the terminal reader checks the base.
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
-    // The unit finding cannot preempt either spelling vote. Only the
-    // failing original spelling permits the pin that restores the class.
-    let [first, second, base, confirmed] = rows(result, "blame") else { panic!() };
-    let [one, two, original] = rows(site, "refutations") else { panic!("{site:?}") };
-    for (rung, failure, pass) in [(1, one, first), (2, two, second)] {
-        assert_eq!(get_u64(failure, "rung"), Some(rung));
-        assert_eq!(get_str(failure, "reason"), Some("binding"));
-        assert_eq!(failure.get("verify_round"), pass.get("verify_round"));
-        assert_eq!(get_u64(pass, "units_refuted"), Some(1));
-        assert!(rows(pass, "pins").is_empty());
-    }
-    assert_eq!(get_u64(original, "rung"), Some(0));
-    assert_eq!(get_str(original, "reason"), Some("diagnostic"));
-    assert_eq!(original.get("verify_round"), base.get("verify_round"));
+    let [failure] = rows(site, "refutations") else { panic!("{site:?}") };
+    assert_eq!(get_u64(failure, "rung"), Some(1));
+    assert_eq!(get_str(failure, "reason"), Some("binding"));
     assert_eq!(get_str(site, "comparison"), Some("reader"));
     assert_eq!(get_u64(site, "rung"), Some(0));
     let [step] = rows(result, "replans") else { panic!("{result:?}") };
     assert_eq!(get_u64(step.get("counts").unwrap(), "declarator_placement_unknown"), Some(1));
-    assert_eq!(step.get("verify_round"), base.get("verify_round"));
+    assert_eq!(step.get("verify_round"), failure.get("verify_round"));
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(gate, "unverified"), Some(0));
-    assert_eq!(gate.get("verify_round"), confirmed.get("verify_round"));
-    assert!(rows(confirmed, "refutations").is_empty());
-    assert_eq!(get_u64(base.get("pins_by_repair").unwrap(), "hard_pin"), Some(1));
-    assert_eq!(get_u64(base.get("repairs").unwrap(), "hard_pin"), Some(1));
+    assert_eq!(gate.get("verify_round"), rows(result, "blame")[1].get("verify_round"));
+    let pass = &rows(result, "blame")[0];
+    assert_eq!(get_u64(pass, "units_refuted"), Some(1));
+    assert_eq!(get_u64(pass.get("pins_by_repair").unwrap(), "hard_pin"), Some(1));
+    assert_eq!(get_u64(pass.get("repairs").unwrap(), "hard_pin"), Some(1));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.is_empty(), "{patch}");
     wp343_compile_image(

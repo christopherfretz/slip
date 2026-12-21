@@ -114,7 +114,7 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
         run_with_options(&root, "3", &format!("{SHADOW}\n"), KEEP_SHADOW, &[], &["--site-ladders"]);
     let result = report(&summary);
     let round = &rows(&summary, "rounds")[0];
-    let [pass, retry] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    let [pass, alias, retry] = rows(round, "judge_passes") else { panic!("{round:?}") };
     assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
     for field in ["m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
         assert_eq!(get_u64(pass, field), Some(0));
@@ -124,7 +124,7 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
     assert_eq!(get_u64(pass, "m4.rq.judge.refuted"), Some(2));
     assert_eq!(get_u64(pass.get("sites_by_class").unwrap(), "finding"), Some(2));
     assert_eq!(get_u64(retry, "m4.rq.judge.refuted"), Some(0));
-    let [rejected, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
+    let [rejected, trial, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(rejected.get("overlay"), pass.get("overlay"));
     assert!(
         rows(rejected.get("run_wide").unwrap(), "reasons").contains(&Value::Str("mismatch".into()))
@@ -139,13 +139,23 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
     let evidence = changed.get("evidence").unwrap();
     assert_eq!(get_u64(evidence.get("pre").unwrap(), "offset"), Some(call));
     assert_eq!(get_u64(evidence.get("post").unwrap(), "offset"), Some(call - 2));
-    assert_eq!(rows(result, "pins").len(), 1);
-    assert!(rows(result.get("withdrawal").unwrap(), "events").is_empty());
+    // The alias now receives its own judgment before the hard vote.
+    // The dependent pin loses its parent when the alias is refuted.
+    assert_eq!(alias.get("overlay"), trial.get("overlay"));
+    assert_eq!(get_u64(alias, "m4.rq.judge.refuted"), Some(2));
+    let [import, hard] = rows(result, "elements") else { panic!() };
+    assert_eq!(get_str(import, "kind"), Some("old_spelling_alias"));
+    assert_eq!(get_str(import, "state"), Some("refuted"));
+    assert_eq!(get_str(hard, "kind"), Some("hard_pin"));
+    assert_eq!(get_str(hard, "state"), Some("withdrawn"));
+    let [event] = rows(result.get("withdrawal").unwrap(), "events") else { panic!() };
+    assert_eq!(get_str(event, "cause"), Some("missing_parent"));
+    assert!(rows(result, "pins").is_empty() && rows(result, "replans").is_empty());
     assert!(rows(rejected, "refutations").iter().all(
         |r| get_str(r, "reason") == Some("finding") && get_str(r, "blame") == Some("unedited")
     ));
-    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
-    assert_eq!(pin.get("verify_round"), pass.get("verify_round"));
+    let [pin] = rows(trial, "pins") else { panic!() };
+    assert_eq!(pin.get("verify_round"), alias.get("verify_round"));
     assert_eq!(get_str(pin, "reason"), Some("finding"));
     assert_eq!(rechecked.get("overlay"), retry.get("overlay"));
     assert!(rows(rechecked, "refutations").is_empty());
@@ -1279,6 +1289,7 @@ int use() { return legacy::next(); }
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(get_u64(gate, "unverified"), Some(1));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.len(), 476);
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
     assert!(patch.contains("+int ok() { return acme::spare(); }"), "{patch}");
     assert!(!patch.contains("+int use()"), "{patch}");

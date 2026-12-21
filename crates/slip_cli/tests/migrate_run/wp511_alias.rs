@@ -122,9 +122,15 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
         verified_readers(&root, &result);
         assert_eq!(rows(alias, "sites").len(), 2);
         assert_eq!(get_u64(alias, "editable_requesters"), Some(1));
-        for suffix in ["/b.cpp", "/gen.inc"] {
+        assert_eq!(get_u64(&result, "alias_served_site_count"), Some(2));
+        let served = rows(&result, "alias_served_sites");
+        assert_eq!(served.len(), 2);
+        for (suffix, reason) in [("/b.cpp", "verified_with_alias"), ("/gen.inc", "rebuilt")] {
             let matches = |v: &&Value| get_str(v, "path").unwrap().ends_with(suffix);
             let origin = rows(alias, "sites").iter().find(matches).unwrap();
+            let site = served.iter().find(|s| s.get("site") == Some(origin)).unwrap();
+            assert_eq!(get_u64(site, "alias"), Some(0));
+            assert_eq!(get_str(site, "reason"), Some(reason));
             let repair = rows(ladder, "repairs").iter().find(matches).unwrap();
             assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
             assert_eq!(origin.get("lo"), repair.get("lo"));

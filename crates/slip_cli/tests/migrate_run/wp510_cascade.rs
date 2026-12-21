@@ -152,9 +152,10 @@ int main(){return legacy::other();}
     let ledger = fs::read_to_string(dir.join("ladder-ledger-2.txt")).unwrap();
     assert!(ledger.lines().any(|line| line.ends_with(" wrap")), "{ledger}");
     let r = report(&summary);
-    assert_eq!(get_u64(r, "judge_rounds"), Some(2));
+    assert_eq!(get_u64(r, "judge_rounds"), Some(3));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.len(), 373);
     assert!(patch.contains("return acme::other()"), "{patch}");
     assert!(!patch.contains("int f()"), "{patch}");
 }
@@ -184,5 +185,6 @@ fn wp510_tied_baseline_uses_the_later_base_vote_before_terminal_reset() {
     assert_eq!(get_u64(ladder, "terminal_baseline"), get_u64(&judgments[0], "verify_round"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(patch, expected);
+    assert_eq!(patch.len(), 258);
     assert!(rows(ladder, "pins").iter().any(|pin| get_str(pin, "repair") == Some("terminal")));
 }

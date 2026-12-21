@@ -172,7 +172,6 @@ pub(super) struct Audit {
     solo: bool,
     judged: u64,
     failed_bases: BTreeSet<(u64, SiteId)>,
-    pub(super) retrying_spelling: bool,
     pub(super) dependencies: withdraw::Dependencies,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
@@ -672,7 +671,6 @@ impl Audit {
     ) {
         let round = current.verify_round;
         self.judged = round;
-        self.retrying_spelling = false;
         for site in &current.refuted {
             if current.chosen.get(site) == Some(&ledger::WriteId::Base) {
                 self.failed_bases.insert((round, site.clone()));
