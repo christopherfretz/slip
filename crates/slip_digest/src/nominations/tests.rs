@@ -369,3 +369,91 @@ fn wp515_missing_selection_or_owner_has_no_substitute() {
         assert!(r.declaration(d).is_none());
     });
 }
+
+#[test]
+fn wp515_unselected_directive_witness_with_indeterminate_key_refuses() {
+    let src = "namespace legacy { using ::lib::pick; int pick(long); }\n\
+               using namespace legacy; namespace client { int value = pick(1); }\n";
+    with_reader(
+        src,
+        |_| {},
+        |r, d, ws| {
+            assert_eq!(ws.len(), 2, "{ws:?}");
+            let selected = ws.iter().find(|x| x.selected).unwrap();
+            let unselected = ws.iter().find(|x| !x.selected).unwrap();
+            assert_ne!(selected.found, unselected.found);
+            let actual = r.uses(d, ws.clone()).unwrap();
+            assert_eq!(actual.len(), 1);
+            assert_eq!(actual[0].found.len(), 2);
+            assert_eq!(actual[0].supplied.len(), 1);
+
+            let entity = r.w.entity(r.w.ast.strip_shadow(unselected.found));
+            assert_ne!(entity, r.w.entity(r.w.ast.strip_shadow(selected.found)));
+            let (key, _) = r.w.keys.get_mut(&entity).unwrap();
+            let KeyRes::Key { cause, .. } = key else { panic!() };
+            *cause = Some(Cause::Unaccounted("test"));
+            assert!(r.uses(d, ws.clone()).is_err());
+            r.w.keys.insert(entity, (KeyRes::None(None), 0));
+            assert!(r.uses(d, ws).is_err());
+        },
+    );
+}
+
+#[test]
+fn wp515_selected_callee_with_indeterminate_key_refuses_when_directive_only_loses() {
+    let src = "namespace legacy { int pick(long); }\n\
+               int pick(int);\n\
+               using namespace legacy;\n\
+               namespace client { int value = pick(1); }\n";
+    with_reader(
+        src,
+        |_| {},
+        |r, d, ws| {
+            let [x] = ws.as_slice() else { panic!("{ws:?}") };
+            assert!(!x.selected, "{x:?}");
+            let DirectiveLookup::Written(id) = x.lookup else { panic!() };
+            let callee = r.w.ast.written_refs.get(id).entity.unwrap();
+            let witness_entity = r.w.entity(r.w.ast.strip_shadow(x.found));
+            let callee_entity = r.w.entity(callee);
+            assert_ne!(witness_entity, callee_entity);
+            let actual = r.uses(d, ws.clone()).unwrap();
+            assert_eq!(actual.len(), 1);
+            assert!(actual[0].selected.is_some());
+            assert!(actual[0].supplied.is_empty());
+
+            let (key, _) = r.w.keys.get_mut(&callee_entity).unwrap();
+            let KeyRes::Key { cause, .. } = key else { panic!() };
+            *cause = Some(Cause::Unaccounted("test"));
+            assert!(r.uses(d, ws.clone()).is_err());
+            r.w.keys.insert(callee_entity, (KeyRes::None(None), 0));
+            assert!(r.uses(d, ws).is_err());
+        },
+    );
+}
+
+#[test]
+fn wp515_definition_lookup_with_one_indeterminate_directive_candidate_refuses() {
+    let src = "namespace legacy { using ::lib::pick; int pick(long); }\n\
+               using namespace legacy;\n\
+               template<class T> int call(T t) { return pick(t); }\n";
+    with_reader(
+        src,
+        |_| {},
+        |r, d, ws| {
+            assert_eq!(ws.len(), 2, "{ws:?}");
+            assert!(ws.iter().all(|x| matches!(x.lookup, DirectiveLookup::Definition { .. })));
+            let actual = r.uses(d, ws.clone()).unwrap();
+            assert_eq!(actual.len(), 1);
+            assert_eq!(actual[0].found.len(), 2);
+            assert!(actual[0].selected.is_none());
+
+            let entity = r.w.entity(r.w.ast.strip_shadow(ws[1].found));
+            let (key, _) = r.w.keys.get_mut(&entity).unwrap();
+            let KeyRes::Key { cause, .. } = key else { panic!() };
+            *cause = Some(Cause::Unaccounted("test"));
+            assert!(r.uses(d, ws.clone()).is_err());
+            r.w.keys.insert(entity, (KeyRes::None(None), 0));
+            assert!(r.uses(d, ws).is_err());
+        },
+    );
+}
