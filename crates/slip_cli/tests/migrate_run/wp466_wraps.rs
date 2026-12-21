@@ -25,7 +25,7 @@ int main(){return legacy::other();}
     assert!(words.contains("namespace acme { int other()"), "{words}");
 }
 
-fn wrapped(tag: &str, src: &str, runs: usize, nkeys: usize) -> String {
+fn wrapped(tag: &str, src: &str, runs: usize) -> String {
     let root = test_root(tag);
     let summary = run_with_options(&root, "3", src, "", &[], &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -44,7 +44,7 @@ fn wrapped(tag: &str, src: &str, runs: usize, nkeys: usize) -> String {
         runs,
         "{patch}"
     );
-    assert_eq!(rows(wrap, "keys").len(), nkeys);
+    assert_eq!(rows(wrap, "keys").len(), 1);
     assert!(patch.contains("return acme::other()"), "{patch}");
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
     patch.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -56,7 +56,7 @@ fn wp466_contiguous_definition_shares_the_class_cut() {
 namespace legacy { struct S { int get() const; }; int S::get() const { return 0; } int other(){return 0;} }
 int main(){return legacy::other();}
 ";
-    let words = wrapped("wp466-outofline", src, 1, 1);
+    let words = wrapped("wp466-outofline", src, 1);
     assert!(words.contains("namespace legacy { struct S { int get() const; }; int S::get() const { return 0; } } namespace acme { int other()"), "{words}");
 }
 
@@ -66,7 +66,7 @@ fn wp466_separated_definition_keeps_the_intervening_mover() {
 namespace legacy { struct S { int get() const; }; int other(){return 0;} int S::get() const { return 0; } }
 int main(){return legacy::other();}
 ";
-    let words = wrapped("wp466-separated", src, 2, 1);
+    let words = wrapped("wp466-separated", src, 2);
     assert!(
         words.contains("namespace acme { int other(){return 0;} } namespace legacy { int S::get()"),
         "{words}"
@@ -80,7 +80,36 @@ namespace legacy { template<class T> struct B { int v; }; template<> struct B<in
 namespace legacy { int third(){return 0;} }
 int main(){ legacy::B<int> b{1}; return legacy::other() + legacy::third() + b.w - 1; }
 ";
-    let words = wrapped("wp466-spec", src, 1, 2);
+    let root = test_root("wp466-spec");
+    let summary = run_with_options(&root, "3", src, "", &[], &["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    // The primary's unit and the specialization's token are both
+    // refuted. The fresh map wraps their common identity closure once.
+    let [unit, site] = rows(result, "repairs") else { panic!("{result:?}") };
+    assert_eq!(get_str(unit, "kind"), Some("hard_pin"));
+    assert_eq!(get_str(site, "kind"), Some("hard_pin"));
+    assert_eq!(get_u64(site, "lo"), Some(src.find("B<int>").unwrap() as u64));
+    assert_eq!(rows(unit, "keys").len(), 2);
+    assert_eq!(rows(unit, "keys"), rows(site, "keys"));
+    assert!(rows(unit, "keys").contains(unit.get("target").unwrap()));
+    let [step] = rows(result, "replans") else { panic!("{result:?}") };
+    assert_eq!(rows(step, "pins"), rows(unit, "keys"));
+    assert_eq!(step.get("verify_round"), unit.get("verify_round"));
+    assert_eq!(step.get("verify_round"), site.get("verify_round"));
+    assert_eq!(rows(result, "blame").len(), 2);
+    assert!(rows(&rows(result, "blame")[1], "refutations").is_empty());
+    let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(words.matches("} namespace legacy {").count(), 1);
+    assert!(patch.contains("return acme::other() + acme::third()"), "{patch}");
+    wp343_compile_image(
+        "wp466-spec",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
     assert!(words.contains("namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; } namespace acme { int other()"), "{words}");
 }
 
@@ -133,11 +162,17 @@ int main(){return legacy::third();}
     assert_eq!(rows(pin, "keys"), rows(wrap, "keys"));
     assert_eq!(get_u64(pin, "verify_round"), get_u64(wrap, "verify_round").map(|n| n + 1));
     assert!(patch.contains("+namespace acme { int third()"));
-    assert!(
-        !patch
-            .lines()
-            .filter(|line| line.starts_with('+'))
-            .any(|line| line.contains("struct S") || line.contains("} namespace"))
-    );
+    let [step] = rows(report(&summary), "replans") else { panic!("{summary:?}") };
+    assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+    assert_eq!(rows(step, "pins"), rows(pin, "keys"));
+    // Replanning with S held keeps its definition and declaration
+    // together while moving the intervening function with a repaired use.
+    let added = patch.lines().find(|s| s.starts_with("+namespace acme { }")).unwrap();
+    assert_eq!(added.matches("} namespace legacy {").count(), 2);
+    assert!(added.contains("namespace legacy { struct S { int get() const; }; }"));
+    assert!(added.contains("namespace acme { int other(){return ::legacy::S{}.get();} }"));
+    assert!(added.contains("namespace legacy { int S::get() const { return 0; } }"));
+    let [_, _, last] = rows(report(&summary), "blame") else { panic!("{summary:?}") };
+    assert!(rows(last, "refutations").is_empty());
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
 }

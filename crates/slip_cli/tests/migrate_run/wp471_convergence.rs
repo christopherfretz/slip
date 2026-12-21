@@ -115,16 +115,27 @@ void yaml::IO::set(int x) { (void)x; }
         .iter()
         .find(|s| get_u64(s, "lo") == Some(source.find("yaml::IO").unwrap() as u64))
         .unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_str(&rows(site, "refutations")[0], "reason"), Some("binding"));
-    assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+    // The wrong IO binding is still rejected. After a fresh map the
+    // pinned class has no edits, so the terminal reader checks the base.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    let [failure] = rows(site, "refutations") else { panic!("{site:?}") };
+    assert_eq!(get_u64(failure, "rung"), Some(1));
+    assert_eq!(get_str(failure, "reason"), Some("binding"));
+    assert_eq!(get_str(site, "comparison"), Some("reader"));
     assert_eq!(get_u64(site, "rung"), Some(0));
+    let [step] = rows(result, "replans") else { panic!("{result:?}") };
+    assert_eq!(get_u64(step.get("counts").unwrap(), "declarator_placement_unknown"), Some(1));
+    assert_eq!(step.get("verify_round"), failure.get("verify_round"));
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(gate.get("verify_round"), rows(result, "blame")[1].get("verify_round"));
     let pass = &rows(result, "blame")[0];
     assert_eq!(get_u64(pass, "units_refuted"), Some(1));
     assert_eq!(get_u64(pass.get("pins_by_repair").unwrap(), "hard_pin"), Some(1));
     assert_eq!(get_u64(pass.get("repairs").unwrap(), "hard_pin"), Some(1));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+void "), "{patch}");
+    assert!(patch.is_empty(), "{patch}");
     wp343_compile_image(
         "wp471-macro-io",
         &root.join("src"),

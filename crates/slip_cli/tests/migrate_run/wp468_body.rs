@@ -475,15 +475,32 @@ SPEC(int)
     );
     let result = report(&s);
     let def = &rows(result, "macro_definitions")[0];
-    assert_eq!(get_str(def, "reason"), Some("proposed"));
+    // The proposal lives on map zero. Replanning with the whole
+    // definition pinned records a physical stay and offers no such site.
+    assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_str(def, "reason"), Some("physical_stay"));
     assert_eq!(rows(def, "subjects").len(), 2);
     assert!(patch.is_empty(), "{patch}");
-    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
-    assert_eq!(get_u64(at, "rung"), Some(0));
-    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1), "{result:?}");
+    assert!(rows(result, "sites").iter().all(|r| get_u64(r, "lo") != get_u64(def, "lo")));
+    let [trial, last] = rows(result, "blame") else { panic!() };
+    let [collision] = rows(trial, "refutations") else { panic!() };
+    assert_eq!(get_str(collision, "blame"), Some("edited"));
+    let at = collision.get("target").unwrap();
+    for field in ["path", "lo", "hi"] {
+        assert_eq!(at.get(field), def.get(field));
+    }
+    assert!(rows(last, "refutations").is_empty());
+    let [replan] = rows(result, "replans") else { panic!() };
+    assert_eq!(rows(replan, "pins"), rows(def, "subjects"));
     let pins = rows(result, "pins");
-    assert_eq!(pins.len(), 2, "{result:?}");
-    assert!(pins.iter().all(|pin| get_str(pin, "repair") == Some("macro_body")), "{result:?}");
+    assert_eq!(pins.len(), 2);
+    for pin in pins {
+        assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+        assert_eq!(get_u64(pin, "rung"), Some(1));
+        assert_eq!(get_u64(pin, "lo"), get_u64(def, "lo"));
+        assert_eq!(rows(pin, "classes")[0].as_str(), Some("proposed"));
+        assert_eq!(pin.get("verify_round"), trial.get("verify_round"));
+    }
 }
 
 #[test]
