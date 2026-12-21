@@ -278,6 +278,7 @@ mod tests {
                         comparison,
                         None,
                         Default::default(),
+                        crate::verify_sites::PreSites::default(),
                     )))
                 },
             )

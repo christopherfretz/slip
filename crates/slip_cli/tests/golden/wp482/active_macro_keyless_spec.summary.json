@@ -50,6 +50,9 @@
       "refused_groups": [],
       "requested": true
     },
+    "disabled_by": [],
+    "enabled": true,
+    "requested": true,
     "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
   },
   "carried_pending": [],
@@ -186,6 +189,17 @@
       "wraps": 0
     },
     {
+      "attempted": {
+        "by_rule": {
+          "S6:pin": 5
+        },
+        "moved_pct": 0.0,
+        "movers": 0,
+        "pinned_by_class": {
+          "unkeyed_unit": 5
+        },
+        "stayers": 5
+      },
       "basis_id": "<normalized>",
       "basis_verified": true,
       "block_refusals": {},
@@ -267,13 +281,11 @@
   },
   "stayer_census": {
     "by_rule": {
-      "S6:pin": 5
+      "stop:refusal_free": 5
     },
     "moved_pct": 0.0,
     "movers": 0,
-    "pinned_by_class": {
-      "unkeyed_unit": 5
-    },
+    "pinned_by_class": {},
     "stayers": 5
   },
   "stop_reason": "refusal_free",
