@@ -475,7 +475,14 @@ impl Audit {
     pub(super) fn remove_unjudged(&mut self) {
         self.pending.retain(|&id| {
             let e = &mut self.elements[id];
-            if matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias") {
+            if matches!(
+                e.kind,
+                "wrap"
+                    | "forwarder"
+                    | "old_spelling_alias"
+                    | "directive_pair"
+                    | "directive_retarget"
+            ) {
                 e.state = "reverted";
                 false
             } else {
