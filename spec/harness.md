@@ -726,8 +726,8 @@ binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a 
 their binary's seconds leave, at least 0.1 s each). Comments start with
 `#`; any other line, a duplicate key or a negative number fails the
 step. Only the balance depends on the numbers. Regenerate the table from
-a green CI run's downloaded `gate-*` artifacts (and optional
-`runner-timing` artifact) with
+a green CI run's downloaded `gate-*` artifacts (and `runner-timing` artifact,
+or `--run-id <id> --date <YYYY-MM-DD>` when absent) with
 `python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> --output bench/ci-shards.toml`.
 
 `cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
