@@ -160,8 +160,8 @@ fn wp522_nested_splits_preserve_fifo_and_a_fresh_turn_after_two_batches() {
     schedule.observed(); // J9
     let report = schedule.report(9, false).unwrap();
     let waiting = report.as_array().unwrap();
-    assert_eq!(waiting[0].get("latest_pass"), Some(&json_u64(10)));
-    assert_eq!(waiting[1].get("latest_pass"), Some(&json_u64(12)));
+    assert_eq!(waiting[0].get("latest_pass"), Some(&json_u64(11)));
+    assert_eq!(waiting[1].get("latest_pass"), Some(&json_u64(13)));
     for id in [0, 1] {
         assert!(schedule.due());
         let group = schedule.pop().unwrap();

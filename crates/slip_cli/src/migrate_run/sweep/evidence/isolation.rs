@@ -516,8 +516,6 @@ impl Projection {
         self.trials.park(&parked, &mut self.pins);
         self.trace.decisions.removed += pins.difference(&target).count();
         q.active.clone_from(&ids);
-        self.trace.decisions.schedule.rollback();
-        self.trace.decisions.schedule.split(self.trace.decisions.pass, &candidates);
         // WP-517's independent advances belong to the rollback. They are
         // never recomputed or advanced while testing an isolated subset.
         for at in missing {
@@ -527,6 +525,14 @@ impl Projection {
         }
         blame.failures = independent;
         self.step_before_replan(blame, self.last_round, cx, live);
+        let audit = &self.trace.ledger.audit;
+        let retained =
+            !q.steps.is_empty() || !audit.stepping.is_empty() || !audit.pending.is_empty();
+        self.trace.decisions.schedule.split_rollback(
+            self.trace.decisions.pass,
+            &candidates,
+            retained,
+        );
         if &target != pins {
             self.trace.replacement = Some(target);
         }

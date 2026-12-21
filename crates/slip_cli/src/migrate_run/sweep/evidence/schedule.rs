@@ -37,11 +37,11 @@ impl Schedule {
     }
 
     pub(super) fn enqueue(&mut self, pass: u64, ids: &[usize]) {
-        // Each predecessor can require one rollback, as can each fresh
-        // turn. Later arrivals cannot precede any of these reservations.
+        // A failed isolated group can require one restore. A fresh
+        // turn can require both the rollback and its stripped control.
         let ahead = self.waiting.len() as u64;
         let fresh = (self.consecutive + ahead) / BURST;
-        let latest = pass + u64::from(self.rollback) + 2 * (ahead + fresh) + 1;
+        let latest = pass + u64::from(self.rollback) + 2 * ahead + 3 * fresh + 1;
         self.waiting.push_back(Group { ids: ids.to_vec(), split: pass, queued: pass, latest });
     }
 
@@ -55,6 +55,19 @@ impl Schedule {
             return false;
         }
         true
+    }
+
+    pub(super) fn split_rollback(&mut self, pass: u64, ids: &[usize], retained: bool) {
+        let first = self.waiting.len();
+        self.rollback();
+        self.split(pass, ids);
+        // Reserve one more judgment only when the initial rollback
+        // carries steps. Never change an older group's deadline.
+        if retained {
+            for group in self.waiting.iter_mut().skip(first) {
+                group.latest += 1;
+            }
+        }
     }
 
     pub(super) fn split(&mut self, pass: u64, ids: &[usize]) {
