@@ -239,3 +239,60 @@ fn wp534_a_stalled_reader_isolates_the_write_even_when_its_new_site_cleared() {
         assert_eq!(run.elements()[0].harmed, BTreeSet::from([THIRD]));
     }
 }
+
+#[test]
+fn wp534_an_import_losing_a_stationary_name_is_isolated_not_spared() {
+    for located in [false, true] {
+        let (mut p, table, _) = physical_tests::aliases::queued_alias();
+        let original = site(b"/src/n.cpp", 42, 43);
+        let resident = site(b"/src/n.cpp", 48, 49);
+        let mut offers = Proposals::default();
+        offers.observe(resident.clone(), &[OTHER], Reason::None);
+        p.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+        let mut run = Run::new(p, table);
+        control(&mut run, &original);
+        let wrong = |run: &mut Run| {
+            if !located {
+                return run.judge_rows(&[THIRD], None, &["ambiguous"]);
+            }
+            let mut votes = at(&resident);
+            votes.failures.insert(resident.clone(), "diagnostic");
+            let d = crate::verify_diagnostics::Diagnostic {
+                message: "ambiguous".into(),
+                sites: vec![],
+            };
+            let overlay = Overlay {
+                edits: KEY,
+                files: vec![],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            };
+            let row = votes.rejection_rows.diagnostic(THIRD, &d, &overlay);
+            votes.diagnostic_rows.insert((THIRD, row), 1);
+            votes.unedited_diagnostics.insert((THIRD, 0), (row, resident.clone()));
+            run.judge_votes(&[THIRD], None, &[], votes)
+        };
+        assert!(wrong(&mut run).1);
+        assert!(run.judge_votes(&[THIRD], None, &[], at(&original)).1);
+        assert_eq!(
+            wrong(&mut run).0.isolation.unwrap().get("stage").unwrap().as_str(),
+            Some("harm")
+        );
+        assert_eq!(run.elements()[0].state, "refuted");
+        assert_eq!(run.elements()[0].harmed, BTreeSet::from([THIRD]));
+    }
+}
+
+#[test]
+fn wp534_a_replayed_site_cannot_advance_the_same_reader_again() {
+    let (mut run, _) = surfaced_case();
+    // Replaying the original control can show the exact same progress.
+    // It cannot buy a second turn with the same newly visible name.
+    let mut next = at(&request(1));
+    next.failures.insert(request(1), "diagnostic");
+    next.new_unlocated.insert(THIRD);
+    run.p.trace.ledger.audit.measured = vec![0];
+    assert!(run.p.surfaced(&next, &run.extra_live).is_empty());
+}
