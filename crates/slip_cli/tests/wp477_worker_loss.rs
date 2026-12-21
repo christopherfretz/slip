@@ -72,12 +72,17 @@ fn main() -> ExitCode {
         let code = slip_cli::run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
+    let ladder: &[&str] = &["--site-ladders", "--judge-rounds", "4"];
     for (label, mode, flags) in [
         ("merge_control", "control", &[][..]),
         ("all_workers", "all", &[]),
         ("only_merge_witness", "witness", &[]),
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
+        ("ladder_witness", "witness", ladder),
+        ("ladder_missing_recheck", "retry", &["--site-ladders", "--judge-rounds", "1"]),
+        ("ladder_pending", "pending_control", ladder),
+        ("ladder_no_sites", "pending_no_sites", ladder),
         ("pending_control", "pending_control", &[]),
         ("pending_no_sites", "pending_no_sites", &[]),
         ("pending_causes_differ", "pending_causes_differ", &[]),
@@ -107,7 +112,8 @@ fn check(mode: &str, flags: &[&str]) {
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
-    let offer = if flags.is_empty() { "" } else { OFFER };
+    // The ladder compares the openings without a dependent call.
+    let offer = if flags.is_empty() || flags.contains(&"--site-ladders") { "" } else { OFFER };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
     fs::write(src.join("b.cpp"), "int user2(){return 2;}\n").unwrap();
     let (reader, dependency) = if mode.starts_with("pending_") {
@@ -183,7 +189,14 @@ fn check(mode: &str, flags: &[&str]) {
                 && row.get("observer").unwrap().as_str().unwrap().len() == 64)
         );
     }
-    if mode == "retry" {
+    if mode == "retry" && !flags.is_empty() {
+        let ladder = rounds[0].get("site_ladders").unwrap();
+        assert_eq!(ladder.get("terminal_verify_round"), gate.get("verify_round"));
+        let [prior] = result.get("refutations").unwrap().as_array().unwrap() else { panic!() };
+        assert_eq!(prior.get("cause").unwrap().as_str(), Some("ownership_merge"));
+        assert_eq!(prior.get("pin"), prior.get("made_key"));
+    }
+    if mode == "retry" && flags.is_empty() {
         assert_eq!(rounds.len(), 2);
         let first = rounds[0].get("publication").unwrap();
         assert_eq!(first.get("checked"), Some(&Value::Bool(true)));

@@ -24,6 +24,13 @@ pub(super) struct Issue {
     pub entity: Option<Digest>,
 }
 
+pub(super) fn unattributed(rows: &[Issue]) -> Option<&'static str> {
+    unplaced(
+        rows.iter().any(|i| i.ownership() && i.entity.is_none()),
+        rows.iter().any(|i| !i.ownership() && i.entity.is_none()),
+    )
+}
+
 pub(super) fn unplaced(ownership: bool, spelling: bool) -> Option<&'static str> {
     match (ownership, spelling) {
         (true, true) => Some("unattributed_ownership_and_spelling"),

@@ -153,6 +153,28 @@ pub(super) struct Pass {
 }
 
 impl Pass {
+    /// Record the comparison, without awarding any site a verdict yet.
+    pub(super) fn attempt(
+        round: u64,
+        verify_cpu_ns: u64,
+        overlay: Digest,
+        checked: &MigrationReport,
+    ) -> Self {
+        Self {
+            verify_round: round,
+            verify_cpu_ns,
+            overlay,
+            preview: false,
+            classes: BTreeMap::new(),
+            plan: 0,
+            post: 0,
+            refuted: 0,
+            unobserved: 0,
+            blinded: 0,
+            unattributed: checked.unattributed.clone(),
+        }
+    }
+
     pub(super) fn record_site(
         &mut self,
         site: &CandidateSite,
@@ -330,19 +352,9 @@ impl Basis<'_> {
             let round = driver.take_round()?;
             let (report, checked, verify_cpu_ns) =
                 self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
-            let mut pass = Pass {
-                verify_round: round,
-                verify_cpu_ns,
-                overlay: overlay_id,
-                preview,
-                classes: classes_of(self.ordinary, choices.keys(), &classes),
-                plan: 0,
-                post: 0,
-                refuted: 0,
-                unobserved: 0,
-                blinded: 0,
-                unattributed: checked.unattributed.clone(),
-            };
+            let mut pass = Pass::attempt(round, verify_cpu_ns, overlay_id, &checked);
+            pass.preview = preview;
+            pass.classes = classes_of(self.ordinary, choices.keys(), &classes);
             // A partial comparison cannot drive a fallback, a pin or even a
             // preview. Return the attempted image to the publication gate.
             let mut verdict =

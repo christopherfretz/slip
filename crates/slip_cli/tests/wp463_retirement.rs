@@ -214,7 +214,13 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
 
     let events = rows(ladders.get("withdrawal").unwrap(), "events");
     if mode == "original_only" {
-        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("verify_rejected"));
+        // WP-477 requires the full input evidence before any reader can retire.
+        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("incomplete_verification"));
+        let gate = rows(result, "rounds")[0].get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
+        let [lost] = rows(gate, "missing") else { panic!("{gate:?}") };
+        assert!(lost.get("main").unwrap().as_str().unwrap().ends_with("/m.cpp"));
+        assert_eq!(result.get("overlay"), Some(&Value::Null));
         assert!(patch.is_empty());
         assert!(events.is_empty());
         assert!(rows(ladders, "sites").iter().all(|s| rows(s, "base_readers").is_empty()));

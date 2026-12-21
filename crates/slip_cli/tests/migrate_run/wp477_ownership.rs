@@ -25,6 +25,18 @@ fn run_with_reader(
     header: Option<&str>,
     reader: Option<&str>,
 ) -> (String, Value) {
+    compare(tag, a, b, dependency, header, reader, &[])
+}
+
+fn compare(
+    tag: &str,
+    a: &str,
+    b: &str,
+    dependency: &str,
+    header: Option<&str>,
+    reader: Option<&str>,
+    flags: &[&str],
+) -> (String, Value) {
     let root = test_root(&format!("wp477-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -43,6 +55,7 @@ fn run_with_reader(
     }
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &commands);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(os(flags));
     let patch = root.join("patch");
     let vfs = root.join("vfs");
     let summary = root.join("summary");
@@ -63,6 +76,12 @@ fn run_with_reader(
     let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
     let patch = fs::read_to_string(patch).unwrap();
     assert_eq!(rows(&summary, "units").len(), commands.len());
+    if !flags.is_empty() {
+        let issues = rows(&summary, "refutations");
+        let spells = issues.iter().filter(|i| get_str(i, "cause") == Some("spelling")).count();
+        let n = issues.len() - spells;
+        assert!(out.contains(&format!("{n} ownership issues, {spells} failed spellings")), "{out}");
+    }
     if get_str(&summary, "overlay").is_some() {
         wp343_compile_image(tag, &src, &vfs, &commands, &patch);
     }
@@ -441,3 +460,6 @@ namespace acme { int hook(int); }
     }
     assert_ne!(issues[0].get("cause"), issues[1].get("cause"));
 }
+
+#[path = "wp507_ladders.rs"]
+mod wp507_ladders;

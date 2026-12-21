@@ -26,7 +26,7 @@ fn checked() -> MigrationReport {
 }
 
 fn allowed(checked: &MigrationReport) -> bool {
-    publishable(checked, &publication::Verdict::default(), 1, 1)
+    publishable(checked, &publication::Verdict { checked: true, ..Default::default() }, 1, 1)
 }
 
 #[test]
@@ -72,4 +72,19 @@ fn wp463_reader_without_a_post_parse_needs_unchanged_evidence() {
     assert!(!allowed(&result));
     result.observers[0].tier = MigrationTier::Unchanged;
     assert!(allowed(&result));
+}
+
+#[test]
+fn wp507_confirmed_bindings_cannot_override_the_publication_verdict() {
+    use crate::migrate_run::issues::{Issue, Source};
+    let result = checked();
+    let mut gate = publication::Verdict { checked: true, ..Default::default() };
+    assert!(publishable(&result, &gate, 1, 1));
+    for cause in ["ownership_merge", "ownership_split", "spelling"] {
+        gate.issues = vec![Issue::new(cause, Source::Missing, vec![])];
+        assert!(!publishable(&result, &gate, 1, 1), "{cause}");
+    }
+    gate.issues.clear();
+    gate.checked = false;
+    assert!(!publishable(&result, &gate, 1, 1));
 }

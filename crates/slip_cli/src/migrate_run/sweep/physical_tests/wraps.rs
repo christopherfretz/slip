@@ -15,7 +15,7 @@ fn wrapped() -> (Projection, Physical) {
 fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
     let (p, _) = wrapped();
     let gate = publication::Verdict { verify_round: 2, ..Default::default() };
-    let result = p.finish(None, "verify_rejected", Counts::default(), Some(2), Some(gate));
+    let result = p.finish(None, "verify_rejected", Counts::default(), Some(2), Some(gate), vec![]);
     assert!(result.winner.is_none());
     let rows = |name| result.report.get(name).unwrap().as_array().unwrap();
     assert!(rows("sites").iter().all(|s| s.get("rung") == Some(&json_u64(0))));

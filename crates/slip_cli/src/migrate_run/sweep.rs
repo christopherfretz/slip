@@ -132,6 +132,7 @@ pub(super) struct ResultOfPass {
     pub report: Value,
     pub explain: String,
     pub gate: Option<publication::Verdict>,
+    pub issues: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
 }
@@ -147,7 +148,7 @@ fn publishable(
     use slip_verify::run::migration::MigrationReason;
     checked.sites.len() == slots
         && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-        && verdict.rejected.is_empty()
+        && verdict.accepts()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)
@@ -336,9 +337,7 @@ impl Projection {
         self.ladders.sites.extend(points.reduce(|_, _| Base { rank: u32::MAX, start: true }).sites);
     }
 
-    // Collect first, then change all cursors together. An independent
-    // step-back does not touch the stay set. Only a refutation (never
-    // missing coverage) can trigger a hard repair.
+    #[cfg(test)]
     fn step(
         &mut self,
         failures: &BTreeMap<Site, &'static str>,
@@ -347,13 +346,31 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         context: Option<Context<'_>>,
     ) -> bool {
+        self.step_with_issues(failures, round, limit, movers, context, &[])
+    }
+
+    // Collect first, then change all cursors together. An independent
+    // step-back does not touch the stay set. Only a refutation (never
+    // missing coverage) can trigger a hard repair.
+    fn step_with_issues(
+        &mut self,
+        failures: &BTreeMap<Site, &'static str>,
+        round: u64,
+        limit: bool,
+        movers: &BTreeSet<Digest>,
+        context: Option<Context<'_>>,
+        issues: &[super::issues::Issue],
+    ) -> bool {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
+        let causes: BTreeMap<_, _> =
+            issues.iter().filter_map(|i| Some((i.entity?, i.cause))).collect();
         for (at, &why) in failures {
             let l = &self.ladders.sites[at];
             let number = l.number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
-            if l.unit.is_some() || number == 0 {
+            if l.unit.is_some() || number == 0 || l.subjects.iter().any(|k| causes.contains_key(k))
+            {
                 repairs.insert(at);
             } else if limit {
                 self.ladders.undo(at);
@@ -371,10 +388,18 @@ impl Projection {
             let members = l
                 .unit
                 .map_or_else(|| std::slice::from_ref(at), |id| self.ladders.units[&id].as_slice());
-            let subjects: BTreeSet<_> = members
-                .iter()
-                .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
-                .collect();
+            // A gate refutation names the mover, even when its namespace
+            // write has other subjects. Never blame the whole opening.
+            let mut subjects: BTreeSet<_> =
+                l.subjects.iter().filter(|k| causes.contains_key(k)).copied().collect();
+            let gate = !subjects.is_empty();
+            if !gate {
+                subjects.extend(
+                    members
+                        .iter()
+                        .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied()),
+                );
+            }
             let (keys, kind) = if let Some(cx) = context {
                 let choice = self.trials.choose(
                     cx,
@@ -384,6 +409,7 @@ impl Projection {
                     movers,
                     &self.pins,
                     round,
+                    gate,
                 );
                 changed |= choice.trial;
                 if choice.kind == "forwarder" {
@@ -399,6 +425,8 @@ impl Projection {
                 units.entry(id).or_insert(cause);
             }
             for key in keys {
+                let cause =
+                    PinCause { reason: causes.get(&key).copied().unwrap_or(cause.reason), ..cause };
                 let added = self.pins.insert(key);
                 if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
                     adopted.insert(key, cause);
@@ -410,7 +438,9 @@ impl Projection {
                     changed |= added;
                 }
             }
-            self.ladders.undo(at);
+            if !gate || kind != "wrap" {
+                self.ladders.undo(at);
+            }
         }
         if !self.pins.is_empty() {
             self.undo_pinned(round, &adopted, units);
@@ -559,13 +589,14 @@ impl Projection {
         basis: &Basis<'_>,
         first_id: Digest,
         offers: &mut Offers,
-        movers: &[Digest],
+        fold: &super::FoldOutput,
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<ResultOfPass> {
-        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = fold.mover_units.iter().copied().collect();
+        let mut issues = Vec::new();
         let mut previous_stays = BTreeSet::new();
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
@@ -715,8 +746,38 @@ impl Projection {
                 &sites,
                 err,
             )?;
-            let verdict =
+            let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            self.blame.push(json_obj(vec![
+                ("verify_round", json_u64(round)),
+                ("overlay", Value::Str(overlay_id.to_string())),
+                ("run_wide", run_wide(&checked, &report)),
+            ]));
+            // A partial verdict cannot retire a reader or refute a choice.
+            if !verdict.missing.is_empty() {
+                if choosing {
+                    counts.passes.push(Pass::attempt(round, cpu, overlay_id, &checked));
+                }
+                gate = Some(verdict);
+                stop = "incomplete_verification";
+                break;
+            }
+            super::pending::classify(basis.store, basis.tracks, &report, &overlay, &mut verdict)?;
+            verdict.attribute(fold, &overlay, &set);
+            for issue in &mut verdict.issues {
+                if let Value::Object(fields) = &mut issue.evidence {
+                    fields.push(("verify_round".into(), json_u64(round)));
+                }
+            }
+            issues.extend_from_slice(&verdict.issues);
+            if let Some(reason) = super::issues::unattributed(&verdict.issues) {
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &BTreeMap::new());
+                }
+                gate = Some(verdict);
+                stop = reason;
+                break;
+            }
             self.tag_diagnostics(context.table, &verdict, &overlay);
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
@@ -742,16 +803,10 @@ impl Projection {
                 }
             }
             self.attribute(&verdict, &overlay, &mut failures);
-            // WP-250 gates publication on definite reader rejections. A
-            // run-wide verdict (e.g. an unfit kept C-linkage key) is
-            // separate evidence. It cannot refute a site or trigger a pin.
+            // Every ordinary obligation must hold too. A run-wide marker
+            // alone (e.g. an unfit C-linkage keep) still names no site.
             let clean = failures.is_empty()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
-            self.blame.push(json_obj(vec![
-                ("verify_round", json_u64(round)),
-                ("overlay", Value::Str(overlay_id.to_string())),
-                ("run_wide", run_wide(&checked, &report)),
-            ]));
             let fresh = progress.observe(&self.ladders, &failures, &verdict);
             let decision = gate.insert(verdict);
             if choosing {
@@ -773,8 +828,14 @@ impl Projection {
             let withdrew = choosing
                 && self.trials.rejected_trials(&mut self.ladders, &mut failures, &mut self.pins);
             if choosing && (fresh || withdrew) {
-                if self.step(&failures, round, pass + 1 >= budget, &movers, Some(context))
-                    || withdrew
+                if self.step_with_issues(
+                    &failures,
+                    round,
+                    pass + 1 >= budget,
+                    &movers,
+                    Some(context),
+                    &decision.issues,
+                ) || withdrew
                 {
                     continue;
                 }
@@ -787,10 +848,15 @@ impl Projection {
             // A subset never inherits the old verdict, even in unshared files.
             if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
             {
+                if decision.issues.iter().any(super::issues::Issue::ownership) {
+                    stop = "unresolved_ownership";
+                } else if !decision.issues.is_empty() {
+                    stop = "unresolved_spelling";
+                }
                 break;
             }
         }
-        Ok(self.finish(winner, stop, counts, terminal, gate))
+        Ok(self.finish(winner, stop, counts, terminal, gate, issues))
     }
 
     fn finish(
@@ -800,6 +866,7 @@ impl Projection {
         counts: Counts,
         terminal: Option<u64>,
         gate: Option<publication::Verdict>,
+        issues: Vec<super::issues::Issue>,
     ) -> ResultOfPass {
         if winner.is_none() {
             // No speculative write is the pass result after abandonment.
@@ -823,6 +890,7 @@ impl Projection {
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
             gate,
+            issues,
         }
     }
 
@@ -836,7 +904,9 @@ impl Projection {
     ) {
         // The ranges are in base bytes even when an earlier edit
         // changed length. Use apply's exact landing, including rung zero.
-        let mut keys = BTreeSet::new();
+        // The same attributed mover reaches the existing ladder step. A
+        // dependency key from the other side of a merge is never a subject.
+        let mut keys: BTreeSet<_> = verdict.issues.iter().filter_map(|i| i.entity).collect();
         let mut points: BTreeMap<usize, BTreeSet<u64>> = BTreeMap::new();
         for row in verdict.rejected.values() {
             keys.extend(row.units.iter().copied());
@@ -962,7 +1032,7 @@ pub(super) fn record_sides(
             continue;
         }
         if pinned {
-            pinned_by.entry(key).or_default().insert("judge".into());
+            pinned_by.entry(key).or_insert_with(|| BTreeSet::from(["judge".into()]));
         }
         fold.stayer_units.push(key);
         fold.stay_why.push(slip_reduce::fold::StayWhy {

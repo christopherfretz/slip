@@ -2880,7 +2880,9 @@ is *rejected* when its post-image does not parse, or when it has a `changed`,
 `removed` or `added` finding outside the outcome tier. Derived and
 indeterminate findings and residue remain report evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
-even when every reader accepts independently. A difference on a nomination (a using-directive or a namespace
+even when every reader accepts independently. This includes every site
+ladder image, including terminal and withdrawal rechecks (WP-507).
+A difference on a nomination (a using-directive or a namespace
 alias, by Kiln's key kind) is never waived by verify: what a nomination brings
 into lookup reaches readers the comparison does not see
 (`revisit7/s2-using-directive`). WP-255: Kiln's directive witnesses

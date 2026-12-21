@@ -205,6 +205,7 @@ impl Trials {
         movers: &BTreeSet<Digest>,
         pins: &BTreeSet<Digest>,
         round: u64,
+        gate: bool,
     ) -> Choice {
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
@@ -214,12 +215,16 @@ impl Trials {
         if let Site::Range(r) = at {
             let tag = ladders.sites[at].reasons.contains(&Reason::TagDeclares)
                 || cx.table.tags.get(&r.path).is_some_and(|rows| rows.contains_key(&(r.lo, r.hi)));
-            if tag
+            // An attributed gate failure can require the same member cut
+            // as a tag diagnostic, when other movers share its opening.
+            let shared = gate && !ladders.sites[at].subjects.is_subset(&keys);
+            let try_wrap = if gate { shared } else { tag };
+            if try_wrap
                 && self.attempted.insert((at.clone(), "wrap"))
-                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders)
+                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, gate)
                 && ladders.insert_repair(&slots, key)
             {
-                keys = BTreeSet::from([key]);
+                keys.clone_from(&trial.closed);
                 kind = "wrap";
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
@@ -227,6 +232,15 @@ impl Trials {
                     self.origins.insert(s, at.clone());
                 }
                 self.wraps.insert(at.clone(), trial);
+            } else if gate {
+                // No legal cut. Restoring a shared opening keeps every
+                // declaration it holds. A reference with the same subjects
+                // is not an opening and cannot spread the pin.
+                for row in cx.table.declarations.get(&r.path).into_iter().flatten() {
+                    if row.root_name == Some((r.lo, r.hi)) {
+                        keys.extend(&row.keys);
+                    }
+                }
             } else if self.attempted.insert((at.clone(), "forwarder"))
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays)
                 && ladders.insert_repair(std::slice::from_ref(&slot), key)
@@ -275,15 +289,22 @@ fn wrap(
     r: &Range,
     subjects: &BTreeSet<Digest>,
     ladders: &Ladders,
+    gate: bool,
 ) -> Option<(Digest, Wrap, Vec<Slot>)> {
     if cx.rule.from.len() != 1 || cx.rule.to.len() != 1 {
         return None;
     }
     let row = cx.table.declarations.get(&r.path)?.iter().find(|row| {
-        row.lo <= r.lo && r.hi <= row.hi && row.keys.len() == 1 && !row.keys.is_disjoint(subjects)
+        let matches = if gate {
+            row.root_name == Some((r.lo, r.hi))
+        } else {
+            row.lo <= r.lo && r.hi <= row.hi
+        };
+        matches && row.keys.len() == 1 && !row.keys.is_disjoint(subjects)
     })?;
     let key = *row.keys.first()?;
-    let closed = cx.table.close([key]);
+    let closed =
+        if gate { cx.table.close(subjects.iter().copied()) } else { cx.table.close([key]) };
     let runs = cx.table.wrap_runs(&r.path, row, &closed)?;
     let (lo, hi) = row.root_name?;
     let opening = Site::Range(Range { path: r.path.clone(), lo, hi });

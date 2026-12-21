@@ -973,7 +973,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &basis,
                 id,
                 &mut offers,
-                &fold_out.mover_units,
+                &fold_out,
                 repairs::Context { table, rule: &rule },
                 |extra, created| {
                     build_declared_with_repairs(
@@ -1034,6 +1034,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             if let Some(gate) = &mut rs.publication {
                 gate.frozen_added = frozen_count;
+                // A sweep has one public round. Keep every comparison's
+                // refutations, but only the last image's coverage and carries.
+                gate.issues = result.issues;
+                for issue in &gate.issues {
+                    if let Some(key) = issue.entity.filter(|k| sweep_pins.contains(k)) {
+                        gate.issue_pins.entry(key).or_default().insert(issue.cause.to_owned());
+                    }
+                }
+                gate.pins_added = gate.issue_pins.len() as u64;
+                pinned_by.extend(gate.issue_pins.clone());
             }
             if let Some(winner) = result.winner.take() {
                 rs.edits = winner.set.edits.len() as u64;
@@ -1389,11 +1399,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     withheld_issue = true;
-                    let ownership =
-                        record.issues.iter().any(|i| i.ownership() && i.entity.is_none());
-                    let spelling =
-                        record.issues.iter().any(|i| !i.ownership() && i.entity.is_none());
-                    issues::unplaced(ownership, spelling)
+                    issues::unattributed(&record.issues)
                         .unwrap_or("unresolved_refutation")
                         .clone_into(&mut stop_reason);
                 } else if stops {
