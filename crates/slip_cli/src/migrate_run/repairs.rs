@@ -460,8 +460,8 @@ impl Trials {
                 record.push(("insertion", super::blame::location(&site)));
             }
             self.attempts.entry(site.clone()).or_default().push(self.records.len());
-            self.created.insert(site, created);
             added.extend(created.provisional.into_iter().map(|k| Value::Str(k.to_string())));
+            self.created.insert(site, created);
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
@@ -517,8 +517,9 @@ fn wrap(
     ))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Requested {
+    literal: Vec<u8>,
     provisional: [Digest; 2],
     target: Digest,
 }
@@ -680,8 +681,8 @@ fn forwarder(
         let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
         return Some(Import {
             key: target,
+            created: Requested { literal: text.clone(), provisional: created, target: found },
             slot: (slot, TokenRange { lo, hi }, text),
-            created: Requested { provisional: created, target: found },
             alias: holder.is_none().then_some(found),
         });
     }

@@ -1,6 +1,6 @@
 //! Bind a Kiln post-image using-declaration to the exact applied slot.
 //! Co-located literal insertions share an overlay span in edit-set order.
-use super::*;
+use super::{BTreeSet, Digest, EditSet, Insertion, Overlay, Site, Trials, Value, json_obj};
 use slip_digest::records::Import as Observed;
 use slip_exec::store::Store;
 use slip_model::edits::Piece;
@@ -10,6 +10,7 @@ fn landing(
     set: &EditSet,
     image: &Overlay,
     slot: &Insertion,
+    literal: &[u8],
 ) -> Option<std::ops::Range<u64>> {
     let file = &image.files[image.find(&slot.path)?];
     let span = file.spans.iter().find(|s| s.pre_lo == slot.at && s.pre_hi == slot.at)?;
@@ -20,12 +21,19 @@ fn landing(
             && set.files[edit.file as usize].path == slot.path
     })?;
     let [Piece::Literal(bytes)] = edit.pieces.as_slice() else { return None };
+    if bytes != literal {
+        return None;
+    }
     // Apply may add inter-slot white space. Require one exact landing
     // of this literal inside the insertion span, including at a shared cut.
     let post = store.read_blob(&file.post.content).ok()??;
     let run = post.get(span.post_lo as usize..span.post_hi as usize)?;
+    unique_range(run, bytes, span.post_lo)
+}
+
+fn unique_range(run: &[u8], bytes: &[u8], base: u64) -> Option<std::ops::Range<u64>> {
     let mut hits = run.windows(bytes.len()).enumerate().filter(|(_, s)| *s == bytes);
-    let start = span.post_lo + hits.next()?.0 as u64;
+    let start = base + hits.next()?.0 as u64;
     hits.next().is_none().then_some(start..start + bytes.len() as u64)
 }
 
@@ -40,7 +48,9 @@ impl Trials {
         self.observed.clear();
         for site in self.applied(set).collect::<Vec<_>>() {
             let Site::Insert(slot) = &site else { continue };
-            let Some(range) = landing(store, set, image, slot) else { continue };
+            let Some(range) = landing(store, set, image, slot, &self.created[&site].literal) else {
+                continue;
+            };
             let mut matched =
                 rows.iter().filter(|r| r.path == slot.path && range.contains(&r.offset));
             let Some(mut row) = matched.next().cloned() else { continue };
@@ -101,4 +111,13 @@ impl Trials {
         }
         rows
     }
+}
+
+#[test]
+fn wp516_only_the_exact_import_within_a_shared_insertion_is_eligible() {
+    let run = b" using ::a::f;  using ::a::g; ";
+    let wanted = b" using ::a::g; ";
+    assert_eq!(unique_range(run, wanted, 50), Some(65..80));
+    assert_eq!(unique_range(run, b" using ::b::g; ", 50), None);
+    assert_eq!(unique_range(&[run.as_slice(), wanted].concat(), wanted, 50), None);
 }
