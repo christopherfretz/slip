@@ -142,8 +142,15 @@ pub fn digest_with_placement(
             if u.kind == KeyKind::Namespace || is_part(u) {
                 continue;
             }
-            let Some(ns) = u.entity.and_then(|e| crate::ns_refs::enclosing_namespace(w.ast, e))
-            else {
+            let Some(e) = u.entity else { continue };
+            // A unit uses its first declaration. A block-scope function
+            // or extern variable has a function as its immediate parent
+            // but targets Kiln's innermost enclosing namespace.
+            let Some(ns) = crate::ns_refs::enclosing_namespace(w.ast, e).or_else(|| {
+                w.is_local_extern(e)
+                    .then(|| w.ast.enclosing_namespace_by_ctx(e))
+                    .filter(|&ns| ns != w.ast.tu)
+            }) else {
                 continue;
             };
             let (dest, source) = *by_namespace
@@ -1346,34 +1353,38 @@ mod tests {
         .expect("real key cycle snippet parses");
     }
 
+    fn placement_of(src: &str) -> std::collections::BTreeMap<slip_model::Digest, bool> {
+        let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let options = super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+            let mut placement = std::collections::BTreeMap::new();
+            super::digest_with_placement(&input, &options, &[], None, &mut placement);
+            placement
+        })
+        .unwrap()
+    }
+
     #[test]
     fn wp501_placement_requires_every_declaration_in_a_single_judge_walk() {
-        let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
         let judge = |src: &str| {
-            let files = [("main.cpp", src)];
-            let snippet = slip_kiln::snippet::Snippet {
-                files: &files,
-                main: "main.cpp",
-                include: &[""],
-                std: "c++20",
-            };
-            slip_kiln::snippet::parse(&snippet, |p| {
-                assert_eq!(p.errors, 0, "{}", p.diagnostics);
-                let path = |f| p.path(f).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input {
-                    ast: p.ast,
-                    sm: p.sm,
-                    subject_path: &path,
-                    inclusions: Some(p.inclusions()),
-                };
-                let options =
-                    super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
-                let mut placement = std::collections::BTreeMap::new();
-                super::digest_with_placement(&input, &options, &[], None, &mut placement);
-                assert_eq!(placement.len(), 1, "{src}: {placement:?}");
-                placement.into_iter().next().unwrap()
-            })
-            .unwrap()
+            let placement = placement_of(src);
+            assert_eq!(placement.len(), 1, "{src}: {placement:?}");
+            placement.into_iter().next().unwrap()
         };
         let (key, moved) = judge("namespace acme { int f(); }");
         assert!(moved);
@@ -1383,6 +1394,27 @@ mod tests {
             "namespace acme { int f(); } namespace legacy { int f(); }",
         ] {
             assert_eq!(judge(src), (key, false), "{src}");
+        }
+    }
+
+    #[test]
+    fn wp501_block_first_source_declaration_prevents_full_movement() {
+        // The two namespace entities have the same mapped key. Evidence
+        // from the moved declaration must not hide a declaration still in
+        // the source namespace, even when the latter is first seen in w.
+        for (decl, definition) in
+            [("int t();", "int t() { return 0; }"), ("extern int v;", "int v;")]
+        {
+            let moved = format!("namespace acme {{ {decl} }}");
+            let stayed = format!("namespace legacy {{ void w() {{ {decl} }} {definition} }}");
+            let alone = placement_of(&moved);
+            assert_eq!(alone.len(), 1);
+            let (&key, &dest) = alone.first_key_value().unwrap();
+            assert!(dest);
+            for src in [format!("{stayed} {moved}"), format!("{moved} {stayed}")] {
+                let placement = placement_of(&src);
+                assert_eq!(placement.get(&key), Some(&false), "{src}: {placement:?}");
+            }
         }
     }
 

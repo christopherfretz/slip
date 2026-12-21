@@ -594,3 +594,6 @@ mod tests {
         assert_eq!(missing.held[&key], "unexplained");
     }
 }
+
+#[cfg(test)]
+mod block_scope;

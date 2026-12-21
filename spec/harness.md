@@ -2029,7 +2029,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   moved if the judgment saw it in the destination namespace and every
   observation of the unit agrees. Its namespace is the semantic namespace
   of its declaration, using the judge's namespace identities under the
-  migration rule. Its key is the judge's corresponding unit key, scoped
+  migration rule. If the first declaration is a block-scope function or
+  an `extern` variable at block scope, Kiln records the enclosing function
+  as its immediate parent. Use the innermost semantic namespace that
+  Kiln reports as the target of that declaration.
+  Its key is the judge's corresponding unit key, scoped
   by file for local entities. This includes instantiated friends. Part
   records are not declarations. Repeated sightings in one or more
   commands contribute one unit. The final comparison of a composed or
@@ -2057,7 +2061,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   A qualified member definition can propagate the class's outside status
   to a friend without declaring it again. Credit the opening only if the
   friend and class share that opening and the class is outside in the
-  same file. Require a separate write for each actual qualified declarator.
+  same file. A block-scope declaration ties its entity to the writer of
+  the enclosing function but grants no such exemption. Require a separate
+  write for each actual qualified declarator.
   For a macro opening join the invocation file, offset and delivered
   unit key to the token in the replacement list, even if the definition
   is in a different file.
