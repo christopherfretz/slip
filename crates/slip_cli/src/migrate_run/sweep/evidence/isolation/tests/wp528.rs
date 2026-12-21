@@ -2,6 +2,8 @@
 use super::*;
 use crate::migrate_run::UnitTrack;
 use slip_reduce::ladder::{Piece, Proposal};
+#[path = "zz_review_528_chain.rs"]
+mod zz_review_528_chain;
 
 fn opening() -> (Run, Site, Site, Digest) {
     let (mut p, table, key) = physical_tests::aliases::queued_alias();
