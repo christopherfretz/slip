@@ -438,6 +438,40 @@ fn wp517_shared_retarget_survives_when_every_reader_accepts() {
 // The generated reader needs one alias. Each unrelated pin fixes a
 // different unqualified name in the rebuilt text. Their split must not
 // drop the fresh directive findings from the same judgment.
+fn check_split_images(root: &Path, passes: &[Value], readers: usize, unused_last: bool) {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    for (idx, pass) in passes[2..].iter().enumerate() {
+        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+        let overlay =
+            Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
+                .unwrap();
+        let post = |path: &str| {
+            let f = overlay
+                .files
+                .iter()
+                .find(|f| f.path.ends_with(path.as_bytes()))
+                .unwrap_or_else(|| panic!("no edit in {path}"));
+            String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
+        };
+        assert_eq!(post("def.h").matches("using ::acme::Name;").count(), usize::from(idx >= 3));
+        let mut pairs = 0;
+        for i in 0..readers {
+            let file = format!("b{i}.cpp");
+            if !overlay.files.iter().any(|f| f.path.ends_with(file.as_bytes())) {
+                assert!(unused_last && i + 1 == readers);
+                continue;
+            }
+            let text = post(&file);
+            match text.lines().nth(1) {
+                Some("using namespace legacy; using namespace ::acme;") => pairs += 1,
+                Some("using namespace legacy;") => (),
+                other => panic!("unexpected directive in {file}: {other:?}"),
+            }
+        }
+        assert_eq!(pairs, [readers, 0, 0, 0, readers / 2, readers][idx]);
+    }
+}
+
 fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last: bool) {
     use std::fmt::Write as _;
     let root = test_root("wp517-pin-split");
@@ -520,33 +554,7 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
         assert_eq!(rows(e, "readers"), std::slice::from_ref(row.get("reader").unwrap()));
         assert_eq!(row.get("source").unwrap().get("path"), e.get("origin").unwrap().get("path"));
     }
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    for (idx, pass) in passes[2..].iter().enumerate() {
-        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
-        let overlay =
-            Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
-                .unwrap();
-        let post = |path: &str| {
-            let f = overlay
-                .files
-                .iter()
-                .find(|f| f.path.ends_with(path.as_bytes()))
-                .unwrap_or_else(|| panic!("no edit in {path}"));
-            String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
-        };
-        assert_eq!(post("def.h").matches("using ::acme::Name;").count(), usize::from(idx >= 3));
-        let mut pairs = 0;
-        for i in 0..readers {
-            let file = format!("b{i}.cpp");
-            let text = post(&file);
-            match text.lines().nth(1) {
-                Some("using namespace legacy; using namespace ::acme;") => pairs += 1,
-                Some("using namespace legacy;") => (),
-                other => panic!("unexpected directive in {file}: {other:?}"),
-            }
-        }
-        assert_eq!(pairs, [readers, 0, 0, 0, readers / 2, readers][idx]);
-    }
+    check_split_images(&root, passes, readers, unused_last);
     assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&result, "pins_added"), Some(pin_count as u64));

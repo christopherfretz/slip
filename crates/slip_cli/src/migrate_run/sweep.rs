@@ -779,6 +779,7 @@ impl Projection {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
+                let replay = self.trace.isolated_write(at);
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -789,28 +790,31 @@ impl Projection {
                     &self.pins,
                     round,
                     !self.trace.cursor.provisional.contains(at),
-                    self.trace.isolated_write(at),
+                    replay,
                 );
                 changed |= choice.trial;
-                let element = self.trials.records.get(before).map(|record| {
-                    let replay = self.trace.ledger.audit.replay;
-                    if let Some(req) = request {
-                        self.trace.ledger.audit.replay = Some(req);
-                    }
-                    let id = self.trace.ledger.audit.propose_write(
-                        round,
-                        &Source::Site(at.clone()),
-                        choice.kind,
-                        &choice.direct,
-                        &choice.keys,
-                        record,
-                        cx.table,
-                        &self.ladders,
-                        choice.introduction.as_ref(),
-                    );
-                    self.trace.ledger.audit.replay = replay;
-                    id
-                });
+                // Rebuilding the baseline does not add another participant
+                // to the isolated comparison.
+                let element =
+                    self.trials.records.get(before).filter(|_| replay.is_none()).map(|record| {
+                        let replay = self.trace.ledger.audit.replay;
+                        if let Some(req) = request {
+                            self.trace.ledger.audit.replay = Some(req);
+                        }
+                        let id = self.trace.ledger.audit.propose_write(
+                            round,
+                            &Source::Site(at.clone()),
+                            choice.kind,
+                            &choice.direct,
+                            &choice.keys,
+                            record,
+                            cx.table,
+                            &self.ladders,
+                            choice.introduction.as_ref(),
+                        );
+                        self.trace.ledger.audit.replay = replay;
+                        id
+                    });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
@@ -1608,7 +1612,7 @@ impl Projection {
                 gate = Some(verdict);
                 continue;
             }
-            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+            if !clean && !self.can_widen(overlay_id, &overlay, &report) {
                 gate = Some(verdict);
                 break;
             }
@@ -1777,8 +1781,16 @@ impl Projection {
         // Repairs can add sites during choosing. Withdrawal changes rungs
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
+        // Each rejected trial and its restoration cost two judgments.
+        // A retry adds a new edited file, whose write is gone on success.
+        // At most one final restoration can end without a retry.
+        let extra = if self.trace.ledger.restored_withdrawal {
+            sites.saturating_add(1).saturating_mul(2)
+        } else {
+            0
+        };
         let withdrawal_bound = 1u64
-            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
+            .saturating_add(extra)
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));

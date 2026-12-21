@@ -497,7 +497,9 @@ impl Trials {
             if replay_only.is_some_and(|kind| kind != name) {
                 return false;
             }
-            let fresh = self.attempted.insert((at.clone(), name));
+            // Exhaustion governs the next *fresh* choice. A comparison
+            // isolating another pin must keep the already judged write.
+            let fresh = self.attempted.insert((at.clone(), name)) || replay_only == Some(name);
             skipped.push(json_obj(vec![
                 ("kind", Value::Str(name.into())),
                 ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),

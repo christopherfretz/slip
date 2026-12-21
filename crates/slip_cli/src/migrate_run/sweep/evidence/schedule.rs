@@ -92,6 +92,14 @@ impl Schedule {
         self.waiting.pop_front()
     }
 
+    // An ordinary deferred pin has no split predecessors. Its reservation
+    // protects the map rebuild but does not start a burst of split groups.
+    pub(super) fn reserve_solo(&mut self, pass: u64, id: usize) {
+        debug_assert!(self.waiting.is_empty() && self.running.is_none());
+        self.consecutive = 0;
+        self.dispatch(Group { ids: vec![id], split: pass, queued: pass, latest: pass + 1 });
+    }
+
     pub(super) fn dispatch(&mut self, group: Group) {
         self.consecutive += 1;
         self.running = Some(group);
