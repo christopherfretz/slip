@@ -177,3 +177,7 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     result.sort_by_key(|f| (f.key, f.digest));
     result
 }
+
+#[cfg(test)]
+#[path = "projection.rs"]
+mod projection;
