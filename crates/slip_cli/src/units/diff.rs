@@ -11,7 +11,8 @@ use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_exec::store::Store;
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::{Declared, ExistingOpening};
-use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status};
+use slip_model::text_escape::escape;
+use slip_model::{Digest, FileRef, Observer, Phase, RunRecord, Shard, Status};
 
 use crate::args::{UnitDiff, UnitsArgs};
 use crate::commands::{self, Failure, Result};
@@ -42,48 +43,14 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
         .map_err(input)?
         .ok_or_else(|| input(format!("no verify run for plan {id} round {round}")))?;
     let run = RunRecord::from_bytes(&bytes).map_err(input)?;
-    if (run.run.plan, run.run.phase, run.run.round) != (id, Phase::Verify, round) {
-        return Err(input("verify run does not match the plan and round"));
-    }
-    commands::check_kiln_version("verify run", &run.run.tool_kiln)?;
-    let post = this_runs_shard(&store, &id, round, observer, &last_shards(&run))?
-        .filter(|s| (s.observer, s.phase, s.round) == (observer.id, Phase::Verify, round))
-        .ok_or_else(|| input(format!("no matching verify shard for observer {}", observer.id)))?;
-    let binding = post.binding.as_ref().ok_or_else(|| input("missing verify binding"))?;
-    let overlay = binding.overlay.ok_or_else(|| input("verify run has no overlay"))?;
-    let Some(MapRead::Shard(pre, pre_id)) = read_map_shard(&store, &id, binding.pre, &observer.id)?
-    else {
-        return Err(input("missing or invalid map shard"));
-    };
-    let verdict = post.verdict.as_ref().ok_or_else(|| input("no stored verdict"))?;
-    if verdict.pre != pre_id {
-        return Err(input("map shard does not match the verify run"));
-    }
-    let job =
-        Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
-    let (_, _, params) = worker::make_params(&store, &job, 0, 0, false, None).map_err(input)?;
-    let declared = &params.declared;
-    if declared.rules_id() != verdict.rules {
-        return Err(input("declared rules do not match the verify run"));
-    }
-    let openings = verify_job::active_existing_openings(
-        &store,
-        Some(&pre),
-        declared.files(),
-        declared.existing_openings(),
-    )
-    .map_err(input)?;
-    let (before, fields) = params
-        .image
-        .parse_pp(observer, Side::Pre, Phase::Map, pre.round, true, |i| {
-            walk(i, &Declared::none(), &[], diff.key)
-        })
-        .map_err(input)?;
-    let left = checked("pre", &pre, &before, fields)?;
-    let right = post_fields(&store, &params, observer, &post, &openings, diff.key)?;
-    if left.units.is_empty() && right.units.is_empty() {
-        return Err(input(format!("no unit with KeyId {} on either side", diff.key)));
-    }
+    let (overlay, left, right) = replay(&store, &run, id, diff, observer).map_err(|e| {
+        let Failure::Input(message) = e else { return e };
+        let tool = commands::tool();
+        Failure::Input(format!(
+            "{message} (verify recorded slip {}, kiln {}. Running slip {}, kiln {})",
+            run.run.tool_slip, run.run.tool_kiln, tool.slip, tool.kiln
+        ))
+    })?;
     writeln!(out, "observer\t{}\toverlay\t{overlay}\tkey\t{}", observer.id, diff.key)
         .map_err(input)?;
     if let ([(a, _)], [(b, _)]) = (left.units.as_slice(), right.units.as_slice()) {
@@ -107,6 +74,69 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
         }
     }
     Ok(status::OK)
+}
+
+fn replay(
+    store: &Store,
+    run: &RunRecord,
+    id: Digest,
+    diff: UnitDiff,
+    observer: &Observer,
+) -> Result<(Digest, Fields, Fields)> {
+    let UnitDiff { round, key, .. } = diff;
+    if (run.run.plan, run.run.phase, run.run.round) != (id, Phase::Verify, round) {
+        return Err(input(format!(
+            "expected verify plan {id} round {round}, stored {:?} plan {} round {}",
+            run.run.phase, run.run.plan, run.run.round
+        )));
+    }
+    commands::check_kiln_version("verify run", &run.run.tool_kiln)?;
+    let post = this_runs_shard(store, &id, round, observer, &last_shards(run))?
+        .filter(|s| (s.observer, s.phase, s.round) == (observer.id, Phase::Verify, round))
+        .ok_or_else(|| input(format!("no matching verify shard for observer {}", observer.id)))?;
+    let binding = post.binding.as_ref().ok_or_else(|| input("missing verify binding"))?;
+    let overlay = binding.overlay.ok_or_else(|| input("verify run has no overlay"))?;
+    let Some(MapRead::Shard(pre, pre_id)) = read_map_shard(store, &id, binding.pre, &observer.id)?
+    else {
+        return Err(input("missing or invalid map shard"));
+    };
+    let verdict = post.verdict.as_ref().ok_or_else(|| input("no stored verdict"))?;
+    if verdict.pre != pre_id {
+        return Err(input(format!(
+            "map shard id differs for round {}: verify recorded {}, store has {pre_id}",
+            binding.pre, verdict.pre
+        )));
+    }
+    let job =
+        Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
+    let (_, _, params) = worker::make_params(store, &job, 0, 0, false, None).map_err(input)?;
+    let declared = &params.declared;
+    if declared.rules_id() != verdict.rules {
+        return Err(input(format!(
+            "declared rules differ: verify recorded {}, replay has {}",
+            verdict.rules,
+            declared.rules_id()
+        )));
+    }
+    let openings = verify_job::active_existing_openings(
+        store,
+        Some(&pre),
+        declared.files(),
+        declared.existing_openings(),
+    )
+    .map_err(input)?;
+    let (before, fields) = params
+        .image
+        .parse_pp(observer, Side::Pre, Phase::Map, pre.round, true, |i| {
+            walk(i, &Declared::none(), &[], key)
+        })
+        .map_err(input)?;
+    let left = checked("pre", &pre, &before, fields)?;
+    let right = post_fields(store, &params, observer, &post, &openings, key)?;
+    if left.units.is_empty() && right.units.is_empty() {
+        return Err(input(format!("no unit with KeyId {key} on either side")));
+    }
+    Ok((overlay, left, right))
 }
 
 fn post_fields(
@@ -137,9 +167,11 @@ fn post_fields(
             options,
             None,
             |unit, subject| {
-                if unit.errors() != 0 || loaded.not_overlaid(unit.inputs(), &reads(unit)).is_some()
-                {
+                if unit.errors() != 0 {
                     return None;
+                }
+                if let Some(path) = loaded.not_overlaid(unit.inputs(), &reads(unit)) {
+                    return Some(Err(format!("{} was read outside the overlay", escape(path))));
                 }
                 Some(
                     with_input(unit, subject, |i| walk(i, &params.declared, openings, key))
@@ -157,18 +189,56 @@ fn checked(
     replay: &Shard,
     fields: Option<std::result::Result<Fields, String>>,
 ) -> Result<Fields> {
-    if replay.outcome.status != Status::Ok
-        || replay.inputs.is_none()
-        || replay.inputs != stored.inputs
-    {
-        return Err(input(format!("{side}-image parse or inputs differ from the stored run")));
+    if replay.outcome.status != Status::Ok {
+        return Err(input(format!(
+            "{side}-image parse: stored {:?}, replay {:?}: {}",
+            stored.outcome.status, replay.outcome.status, replay.outcome.message
+        )));
     }
-    let fields =
-        fields.ok_or_else(|| input(format!("cannot replay {side}-image")))?.map_err(input)?;
-    if stored.digests.as_ref().map(|d| d.tu) != Some(fields.tu) {
-        return Err(input(format!("{side}-image digest differs from the stored run")));
+    let expected = stored
+        .inputs
+        .as_deref()
+        .ok_or_else(|| input(format!("missing stored {side}-image inputs")))?;
+    let actual = replay
+        .inputs
+        .as_deref()
+        .ok_or_else(|| input(format!("missing replay {side}-image inputs")))?;
+    check_inputs(side, expected, actual)?;
+    let fields = fields
+        .ok_or_else(|| input(format!("cannot replay {side}-image")))?
+        .map_err(|e| input(format!("{side}-image walk: {e}")))?;
+    let tu = stored
+        .digests
+        .as_ref()
+        .ok_or_else(|| input(format!("missing stored {side}-image TU digest")))?
+        .tu;
+    if tu != fields.tu {
+        return Err(input(format!(
+            "{side}-image TU digest differs: stored {tu}, replay {}",
+            fields.tu
+        )));
     }
     Ok(fields)
+}
+
+// Both input lists are sorted by path. At the first difference the
+// smaller path is absent on the other side, even in the middle of a list.
+fn check_inputs(side: &str, expected: &[FileRef], actual: &[FileRef]) -> Result<()> {
+    let i = expected.iter().zip(actual).take_while(|(a, b)| a == b).count();
+    let (old, new) = (expected.get(i), actual.get(i));
+    let Some(path) = old.iter().chain(&new).map(|file| &file.path).min() else {
+        return Ok(());
+    };
+    let describe = |file: Option<&FileRef>| {
+        file.filter(|f| &f.path == path)
+            .map_or_else(|| "absent".to_owned(), |f| format!("{} ({} bytes)", f.content, f.size))
+    };
+    Err(input(format!(
+        "{side}-image inputs differ for {}: stored {}, replay {}",
+        escape(path),
+        describe(old),
+        describe(new)
+    )))
 }
 
 fn walk(
@@ -209,4 +279,37 @@ fn print(out: &mut dyn Write, side: &str, t: &Trace, fields: &[Field]) -> std::i
         writeln!(out, "{side}\t{i}\t{offset}\t{label}\t{}\t{}\t{hex}", field.kind, field.value)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_extra_input_names_the_unpaired_file() {
+        let file = |path: &[u8]| FileRef { path: path.to_vec(), size: 3, content: Digest([1; 32]) };
+        let a = file(b"/a.h");
+        let b = file(b"/b\xff.h");
+        let c = file(b"/c.h");
+        let digest = b.content;
+        let short = [a.clone(), c.clone()];
+        let long = [a, b, c];
+        for (expected, actual, detail) in [
+            (
+                long.as_slice(),
+                short.as_slice(),
+                format!("stored {digest} (3 bytes), replay absent"),
+            ),
+            (
+                short.as_slice(),
+                long.as_slice(),
+                format!("stored absent, replay {digest} (3 bytes)"),
+            ),
+        ] {
+            let Err(Failure::Input(error)) = check_inputs("post", expected, actual) else {
+                panic!("different input lists accepted");
+            };
+            assert_eq!(error, format!("units: post-image inputs differ for /b\\xff.h: {detail}"));
+        }
+    }
 }

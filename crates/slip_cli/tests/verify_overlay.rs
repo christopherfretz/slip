@@ -263,31 +263,28 @@ fn snapshot(dir: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::System
 
 // WP-493. Only the operand stream changes: the alias's result discards
 // its argument. The store has the new header only as an overlay blob.
-#[test]
-fn wp493_fields_of_the_runs_operand_unit() {
+const BEFORE: &str = "template<class> using Ignore = int;\nusing A = Ignore<char[7]>;\n";
+const AFTER: &str = "template<class> using Ignore = int;\nusing A = Ignore<char[9]>;\n";
+
+fn operand_run(t: &Tree) -> (RunRecord, Shard) {
     use slip_exec::store::Object;
     use slip_model::hash::content_digest;
     use slip_model::overlay::{Content, Overlay, OverlayFile};
-    use slip_model::verdict::FindingKind;
-    use std::fs;
 
-    let t = Tree::new("fields");
-    let before = "template<class> using Ignore = int;\nusing A = Ignore<char[7]>;\n";
-    let after = before.replace("[7]", "[9]");
-    t.write("src/h.h", before);
+    t.write("src/h.h", BEFORE);
     t.write("src/b.cpp", "#include \"h.h\"\nA b;\n");
     let (code, out, err) =
         t.slip(&["parse", "--db", "cdb.json", "--store", "store", "--only", "b.cpp"]);
     assert_eq!(code, Some(0), "{out}{err}");
     let plan = id(&out, "plan");
     let store = t.store();
-    let blob = store.publish_blob(after.as_bytes()).unwrap();
+    let blob = store.publish_blob(AFTER.as_bytes()).unwrap();
     let overlay = Overlay {
         edits: Digest([42; 32]),
         files: vec![OverlayFile {
             path: t.root.join("src/h.h").as_os_str().as_encoded_bytes().to_vec(),
-            pre: Content { content: content_digest(before.as_bytes()), size: before.len() as u64 },
-            post: Content { content: blob, size: after.len() as u64 },
+            pre: Content { content: content_digest(BEFORE.as_bytes()), size: BEFORE.len() as u64 },
+            post: Content { content: blob, size: AFTER.len() as u64 },
             spans: vec![],
         }],
         spellings: vec![],
@@ -316,29 +313,57 @@ fn wp493_fields_of_the_runs_operand_unit() {
     let shard =
         Shard::from_bytes(&store.read_shard(&plan, Phase::Verify, 5, &observer).unwrap().unwrap())
             .unwrap();
-    let findings = shard.verdict.unwrap().findings;
+    (run, shard)
+}
+
+fn operand(shard: &Shard) -> &slip_model::verdict::Finding {
+    use slip_model::verdict::FindingKind;
+    let findings = &shard.verdict.as_ref().unwrap().findings;
     let finding = findings
         .iter()
         .find(|f| f.name == "A::<operands>")
         .unwrap_or_else(|| panic!("{findings:?}"));
     assert_eq!(finding.kind, FindingKind::DerivedChanged);
+    finding
+}
+
+fn unit_diff(
+    t: &Tree,
+    run: &RunRecord,
+    key: Digest,
+    dir: &str,
+    obs: Digest,
+) -> (Option<i32>, String, String) {
+    t.slip(&[
+        "units",
+        "--plan",
+        &run.run.plan.to_string(),
+        "--store",
+        dir,
+        "--round",
+        &run.run.round.to_string(),
+        "--fields",
+        "--diff",
+        &key.to_string(),
+        "--observer",
+        &obs.to_string(),
+    ])
+}
+
+#[test]
+fn wp493_fields_of_the_runs_operand_unit() {
+    use slip_model::hash::content_digest;
+    use std::fs;
+
+    let t = Tree::new("fields");
+    let (run, shard) = operand_run(&t);
+    let store = t.store();
+    let observer = shard.observer;
+    let ov = shard.binding.as_ref().unwrap().overlay.unwrap();
+    let blob = content_digest(AFTER.as_bytes());
+    let finding = operand(&shard);
     let key = finding.key.unwrap();
-    let diff = |dir: &str, obs: Digest| {
-        t.slip(&[
-            "units",
-            "--plan",
-            &plan.to_string(),
-            "--store",
-            dir,
-            "--round",
-            "5",
-            "--fields",
-            "--diff",
-            &key.to_string(),
-            "--observer",
-            &obs.to_string(),
-        ])
-    };
+    let diff = |dir: &str, obs: Digest| unit_diff(&t, &run, key, dir, obs);
     let original = snapshot(store.root());
     let (code, out, err) = diff("store", observer);
     assert_eq!(code, Some(0), "{out}{err}");
@@ -348,16 +373,90 @@ fn wp493_fields_of_the_runs_operand_unit() {
     assert_eq!(diff("missing", observer).0, Some(3));
     assert!(!t.root.join("missing").exists());
     assert_eq!(diff("store", Digest([0; 32])).0, Some(3));
-    t.write("src/h.h", &after);
+    t.write("src/h.h", AFTER);
     let (code, out, err) = diff("store", observer);
     assert_eq!(code, Some(3), "{out}{err}");
-    assert!(out.is_empty() && err.contains("inputs differ"), "{out}{err}");
-    t.write("src/h.h", before);
+    assert!(out.is_empty(), "{out}{err}");
+    assert!(err.contains("pre-image inputs differ") && err.contains("src/h.h"), "{err}");
+    assert!(err.contains(&format!("stored {}", content_digest(BEFORE.as_bytes()))), "{err}");
+    assert!(err.contains(&format!("replay {blob}")), "{err}");
+    t.write("src/h.h", BEFORE);
     assert_eq!(snapshot(store.root()), original);
-    fs::write(store.blob_path(&blob), before).unwrap();
+    fs::write(store.blob_path(&blob), BEFORE).unwrap();
     let (code, out, err) = diff("store", observer);
     assert_eq!(code, Some(3), "{out}{err}");
     assert!(out.is_empty() && err.contains("does not hash to its name"), "{out}{err}");
+}
+
+// A valid new map shard can occupy the same slot after verify. Its own
+// inputs and TU still replay correctly with the new source.
+#[test]
+fn wp493_diff_refuses_a_replaced_map_shard() {
+    let t = Tree::new("remapped");
+    let (run, post) = operand_run(&t);
+    let plan = run.run.plan;
+    let old = post.verdict.as_ref().unwrap().pre;
+    let round = post.binding.as_ref().unwrap().pre;
+    t.write("src/h.h", AFTER);
+    let (code, out, err) =
+        t.slip(&["parse", "--plan", &plan.to_string(), "--store", "store", "--only", "b.cpp"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let bytes = t.store().read_shard(&plan, Phase::Map, round, &post.observer).unwrap().unwrap();
+    let new = content_id(&bytes).unwrap();
+    assert_ne!(old, new);
+    for source in [AFTER, BEFORE] {
+        t.write("src/h.h", source);
+        let (code, out, err) =
+            unit_diff(&t, &run, operand(&post).key.unwrap(), "store", post.observer);
+        assert_eq!(code, Some(3), "{out}{err}");
+        assert!(out.is_empty(), "{out}{err}");
+        assert!(err.contains("map shard id differs"), "{err}");
+        assert!(err.contains(&format!("verify recorded {old}, store has {new}")), "{err}");
+    }
+}
+
+// Keep the input list and every binding valid, but give the verify shard
+// the other walk's self-consistent groups and strict TU digest.
+#[test]
+fn wp493_diff_refuses_a_different_tu_digest() {
+    let t = Tree::new("wrong-tu");
+    let (mut run, mut post) = operand_run(&t);
+    let store = t.store();
+    let plan = run.run.plan;
+    let round = post.binding.as_ref().unwrap().pre;
+    let bytes = store.read_shard(&plan, Phase::Map, round, &post.observer).unwrap().unwrap();
+    let replay = post.digests.as_ref().unwrap().tu;
+    post.digests = Shard::from_bytes(&bytes).unwrap().digests;
+    let stored = post.digests.as_ref().unwrap().tu;
+    assert_ne!(stored, replay);
+    let id = store
+        .publish_shard(&plan, Phase::Verify, post.round, &post.observer, &post.to_bytes())
+        .unwrap();
+    run.jobs.last_mut().unwrap().shard = Some(id);
+    run.run.tool_slip = "earlier-build".to_owned();
+    store
+        .publish_run(&plan, Phase::Verify, post.round, run.run.started_unix_ns, &run.to_bytes())
+        .unwrap();
+
+    let (code, out, err) = unit_diff(&t, &run, operand(&post).key.unwrap(), "store", post.observer);
+    assert_eq!(code, Some(3), "{out}{err}");
+    assert!(out.is_empty(), "{out}{err}");
+    assert!(
+        err.contains(&format!("post-image TU digest differs: stored {stored}, replay {replay}")),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("verify recorded slip earlier-build, kiln {}", run.run.tool_kiln)),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!(
+            "Running slip {}, kiln {}",
+            env!("CARGO_PKG_VERSION"),
+            slip_kiln::kiln_version()
+        )),
+        "{err}"
+    );
 }
 
 fn check_streams(out: &str, finding: &slip_model::verdict::Finding) {
