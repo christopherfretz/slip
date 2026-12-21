@@ -190,6 +190,7 @@ struct Interval<'a> {
     hi: u64,
     site: &'a Site,
     edited: bool,
+    delivery: bool,
 }
 
 type Intervals<'a> = BTreeMap<&'a [u8], Vec<Interval<'a>>>;
@@ -244,12 +245,24 @@ impl<'a> Index<'a> {
                 }
                 for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
                     let (lo, hi) = (*start, *end);
-                    this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    this.pre.entry(file).or_default().push(Interval {
+                        lo,
+                        hi,
+                        site,
+                        edited,
+                        delivery: true,
+                    });
                     let mapped = image
                         .find(file)
                         .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
                     if let Some((lo, hi)) = mapped {
-                        this.post.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                        this.post.entry(file).or_default().push(Interval {
+                            lo,
+                            hi,
+                            site,
+                            edited,
+                            delivery: true,
+                        });
                     }
                 }
             }
@@ -259,22 +272,36 @@ impl<'a> Index<'a> {
                         .find(path)
                         .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
                     if let Some((a, b)) = kept {
-                        this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
+                        this.pre.entry(path).or_default().push(Interval {
+                            lo,
+                            hi,
+                            site,
+                            edited,
+                            delivery: false,
+                        });
                         this.post.entry(path).or_default().push(Interval {
                             lo: a,
                             hi: b,
                             site,
                             edited,
+                            delivery: false,
                         });
                     }
                 }
             }
-            this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
+            this.pre.entry(path).or_default().push(Interval {
+                lo,
+                hi,
+                site,
+                edited,
+                delivery: false,
+            });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
                 hi: post_hi,
                 site,
                 edited,
+                delivery: false,
             });
         }
         this
@@ -364,11 +391,46 @@ impl<'a> Index<'a> {
                     self.declaration(&mut found, at);
                     continue;
                 }
-                Kind::Range | Kind::Note => continue,
+                Kind::Range | Kind::Note | Kind::Expansion | Kind::StringizedToken => continue,
             };
             self.add(&mut found, at, rank);
         }
         found.resolve()
+    }
+
+    /// The sidecar's operands and invocation are post-image coordinates.
+    /// A body delivery mapped to a call is not itself a write in the call.
+    fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
+        let invocation = d.sites.iter().find(|s| s.kind == Kind::Expansion)?;
+        let file = &invocation.file;
+        if self.content(&file.path, true)
+            != Some(Content { size: file.size, content: file.content })
+        {
+            return None;
+        }
+        let lo = u64::from(invocation.lo);
+        let hi = u64::from(invocation.hi);
+        let tokens: BTreeSet<_> = d
+            .sites
+            .iter()
+            .filter(|s| s.kind == Kind::StringizedToken && s.file == *file && s.lo == s.hi)
+            .map(|s| u64::from(s.lo))
+            .filter(|at| (lo..hi).contains(at))
+            .collect();
+        let mut hits = BTreeSet::new();
+        for span in self.post.get(file.path.as_slice())? {
+            if span.edited
+                && !span.delivery
+                && span.lo < span.hi
+                && lo <= span.lo
+                && span.hi <= hi
+                && (tokens.is_empty() || tokens.range(span.lo..span.hi).next().is_some())
+            {
+                hits.insert(span.site.clone());
+            }
+        }
+        let via = if tokens.is_empty() { "expansion" } else { "stringized_tokens" };
+        (!hits.is_empty()).then_some((via, hits))
     }
 
     fn finding(&self, f: &Finding) -> Target {
@@ -662,8 +724,31 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            let target = index.diagnostic(d);
+            let mut target = index.diagnostic(d);
             let first = ordinal == 0;
+            let mut detail = diagnostic_detail(d);
+            if let Value::Object(fields) = &mut detail {
+                fields.push(("first".into(), Value::Bool(first)));
+            }
+            if target == Target::Unattributed
+                && let Some((via, hits)) = index.expansion(d)
+            {
+                if let Value::Object(fields) = &mut detail {
+                    fields.push(("via".into(), Value::Str(via.into())));
+                }
+                if hits.len() > 1 {
+                    // One diagnostic can refute several live writes. None
+                    // of those sites alone owns the first diagnostic.
+                    for at in hits {
+                        let signals = self.sites.entry(at.clone()).or_default();
+                        signals.vote = true;
+                        signals.helped.insert(id);
+                        self.add(Some(id), "diagnostic", Target::Edited(at), detail.clone());
+                    }
+                    continue;
+                }
+                target = Target::Edited(hits.into_iter().next().unwrap());
+            }
             if first {
                 if !unit.cut_short
                     && let Target::Edited(slot) = &target
@@ -688,10 +773,6 @@ impl Round {
                 if first {
                     signals.helped.insert(id);
                 }
-            }
-            let mut detail = diagnostic_detail(d);
-            if let Value::Object(fields) = &mut detail {
-                fields.push(("first".into(), Value::Bool(first)));
             }
             self.add(Some(id), "diagnostic", target, detail);
         }
@@ -893,6 +974,43 @@ mod tests {
             &[Route { lookup, change: insertion, directive: false }],
         );
         assert!(only_mark.routes.is_empty());
+    }
+
+    #[test]
+    fn wp514_old_components_track_only_kept_tokens_of_an_unedited_claim() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let Site::Range(original) = range(2) else { unreachable!() };
+        let Site::Range(edited) = range(0) else { unreachable!() };
+        // The same later component is also listed under a rewritten
+        // claim. It can only explain the claim still at base.
+        survey.old_components.insert(original, BTreeSet::from([(4, 5), (6, 7)]));
+        survey.old_components.insert(edited, BTreeSet::from([(6, 7)]));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, 10)])), Target::Unedited(range(2)));
+        for mut f in [finding(7, 0), finding(0, 11)] {
+            f.key = None;
+            assert_eq!(index.finding(&f), Target::Unedited(range(2)));
+        }
+        // The component at 4..5 was itself replaced, so it belongs only
+        // to that edit. It cannot put the old claim in either index.
+        for (rows, offset) in [(&index.pre, 4), (&index.post, 7)] {
+            assert!(rows[PATH].iter().all(|r| r.site != &range(2) || r.lo != offset));
+        }
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, 7)])), Target::Edited(range(4)));
+    }
+
+    #[test]
+    fn wp514_only_a_note_at_the_applied_alias_can_name_its_insertion() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let slot =
+            Site::Insert(Insertion { path: PATH.to_vec(), at: 0, side: Side::Before, rank: 1 });
+        let note = diag(&[(Kind::Declaration, 0)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Unattributed);
+        survey.alias_slots.insert(slot.clone());
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Edited(slot));
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Declaration, 1)])), Target::Unattributed);
     }
 
     #[test]
@@ -1184,6 +1302,45 @@ mod tests {
         // unchanged one. The next byte must not inherit either subject.
         for offset in [4, 6, 9, 11] {
             assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, offset)])), Target::Unattributed);
+        }
+    }
+
+    #[test]
+    fn wp509_expansion_votes_require_live_writes_in_the_exact_buffer() {
+        use super::super::sweep::ledger::Quality;
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let judge = |d| {
+            let mut round = Round::default();
+            let unit = UnitEvidence { diagnostics: vec![d], ..UnitEvidence::default() };
+            round.diagnostics(READER, &unit, &index);
+            round
+        };
+        let mut both = diag(&[(Kind::Expansion, 1)]);
+        both.sites[0].hi = 9;
+        let round = judge(both.clone());
+        assert_eq!(round.failures.len(), 2);
+        assert!(!round.first.contains_key(&READER));
+        for at in [range(0), range(4)] {
+            assert_eq!(round.sites[&at].quality(), Quality::Vote);
+            assert_eq!(round.sites[&at].first, None);
+        }
+        let mut exact = both.clone();
+        exact.sites.extend(diag(&[(Kind::Caret, 7)]).sites);
+        let round = judge(exact);
+        assert_eq!(round.first[&READER], Target::Edited(range(4)));
+        assert_eq!(round.sites.len(), 1);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        // A stale image, a partial crossing, or an invocation containing
+        // only a body delivery cannot nominate an argument.
+        let mut stale = both.clone();
+        stale.sites[0].file.content = KEY;
+        assert!(judge(stale).unattributed.contains(&READER));
+        for (lo, hi) in [(2, 8), (9, 12)] {
+            both.sites[0].lo = lo;
+            both.sites[0].hi = hi;
+            assert!(judge(both.clone()).unattributed.contains(&READER));
         }
     }
 

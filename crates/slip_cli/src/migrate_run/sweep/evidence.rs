@@ -663,3 +663,67 @@ impl Element {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod participant_tests {
+    use super::*;
+
+    #[test]
+    fn wp509_only_the_newly_pinned_participant_harms_the_reader() {
+        let [staying, moved, reader] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let at = site(b"/call.cpp", 10, 14);
+        let mut proposals = Proposals::default();
+        proposals.observe(at.clone(), &[staying, moved], Reason::None);
+        let ladders = proposals.reduce(|_, _| Base { rank: 0, start: false });
+        let table = Physical::default();
+        let mut audit = Audit::default();
+        for key in [staying, moved] {
+            let keys = BTreeSet::from([key]);
+            audit.propose(
+                1,
+                &Source::Unit(key),
+                "hard_pin",
+                &keys,
+                &keys,
+                &Value::Null,
+                &table,
+                &ladders,
+            );
+        }
+        let previous = Baseline {
+            pins: BTreeSet::from([staying]),
+            chosen: BTreeMap::new(),
+            rejected: BTreeSet::new(),
+            accepted: BTreeSet::from([reader]),
+            base_readers: BTreeSet::new(),
+            refuted: BTreeSet::new(),
+            confirmed: BTreeSet::new(),
+            overlay: Digest([4; 32]),
+            verify_round: 1,
+            score: (0, 0, 1, 1),
+        };
+        let current = Baseline {
+            pins: BTreeSet::from([staying, moved]),
+            accepted: BTreeSet::new(),
+            rejected: BTreeSet::from([reader]),
+            overlay: Digest([5; 32]),
+            verify_round: 2,
+            score: (1, 1, 2, 2),
+            ..previous.clone()
+        };
+        let mut blame = blame::Round::default();
+        blame.first.insert(reader, blame::Target::Unedited(at));
+        audit.measure(Some(&previous), &current, &mut blame, &ladders, &table);
+        let [new] = blame.newly_rejected.as_slice() else { panic!() };
+        assert_eq!(new.get("reader"), Some(&Value::Str(reader.to_string())));
+        assert_eq!(new.get("elements"), Some(&Value::Array(vec![json_u64(1)])));
+        let all = audit.json();
+        for elements in [all.as_array().unwrap(), blame.elements.as_slice()] {
+            let [old, new] = elements else { panic!() };
+            assert_eq!(old.get("harmed"), Some(&json_u64(0)));
+            assert_eq!(old.get("harmed_readers"), Some(&Value::Array(vec![])));
+            assert_eq!(new.get("harmed"), Some(&json_u64(1)));
+            assert_eq!(new.get("harmed_readers"), Some(&keys(&BTreeSet::from([reader]))));
+        }
+    }
+}

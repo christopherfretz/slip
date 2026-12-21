@@ -27,6 +27,12 @@ pub(crate) fn write_placement(
             e.digest(key).digest(target);
         }
     }
+    if !rows.created.is_empty() {
+        e.count(rows.created.len());
+        for (key, unit) in &rows.created {
+            e.digest(key).digest(unit);
+        }
+    }
     let path = dir.join(format!("{id}.placement"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
@@ -57,6 +63,15 @@ pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Pla
         }
         rows.imports.insert(Import { path, offset, declaration, shadows });
     }
+    if d.offset() < bytes.len() {
+        for _ in 0..d.count().ok()? {
+            let pair = (d.digest().ok()?, d.digest().ok()?);
+            if rows.created.last().is_some_and(|prev| *prev >= pair) {
+                return None;
+            }
+            rows.created.insert(pair);
+        }
+    }
     d.finish().ok()?;
     Some(rows)
 }
@@ -64,6 +79,33 @@ pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Pla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp530_creation_links_are_complete_ordered_and_bound_to_the_judgment() {
+        let dir = crate::case_scratch::Scratch::in_temp("wp530-links").unwrap();
+        let (plan, id, key, unit) =
+            (Digest([1; 32]), Digest([2; 32]), Digest([3; 32]), Digest([4; 32]));
+        let file = dir.join(format!("{id}.placement"));
+        let read = || read_placement(&dir, plan, id);
+        for n in [1, 2] {
+            let mut e = Encoder::new();
+            e.digest(&plan).digest(&id).count(0).count(0).count(n);
+            for _ in 0..n {
+                e.digest(&key).digest(&unit);
+            }
+            let mut data = e.into_bytes();
+            std::fs::write(&file, &data).unwrap();
+            if n == 1 {
+                assert_eq!(read().unwrap().created, [(key, unit)].into());
+                assert!(read_placement(&dir, key, id).is_none());
+            } else {
+                assert!(read().is_none());
+            }
+            data.pop();
+            std::fs::write(&file, data).unwrap();
+            assert!(read().is_none());
+        }
+    }
 
     #[test]
     fn wp501_placement_requires_the_plan_and_the_exact_complete_shard() {
@@ -85,7 +127,7 @@ mod tests {
                 assert!(read().is_none());
                 continue;
             }
-            assert_eq!(read().unwrap().sides.get(&key), Some(&true));
+            assert_eq!(read().unwrap().sides, [(key, true)].into());
             bytes.pop();
             std::fs::write(&file, &bytes).unwrap();
             assert!(read().is_none());

@@ -1000,13 +1000,14 @@ fn overlay_walk<'o>(
                             .with_main(unit.private_main_file())
                     });
                     let output = match placement.as_deref_mut() {
-                        Some(rows) => slip_digest::records::digest_with_placement(
+                        Some(rows) => slip_digest::records::digest_with_creations(
                             input,
                             &options,
                             kept,
                             relax,
                             rows,
                             (!params.declared.created().is_empty()).then_some(l.overlay()),
+                            params.declared.created(),
                         ),
                         None => post_image(input, &options, kept, relax),
                     };

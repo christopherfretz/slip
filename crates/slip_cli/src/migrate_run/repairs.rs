@@ -109,6 +109,14 @@ impl Trials {
         })
     }
 
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created.keys().flat_map(|site| {
+            let kind =
+                if self.aliases.contains_key(site) { "old_spelling_alias" } else { "forwarder" };
+            self.keys(site).into_iter().map(move |key| (site, kind, key))
+        })
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
