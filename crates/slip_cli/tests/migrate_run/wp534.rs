@@ -205,7 +205,8 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     };
     let wrong = alias("Name");
     assert_eq!(get_str(wrong, "state"), Some("refuted"));
-    assert!(!rows(wrong, "harmed_readers").is_empty());
+    let bad = unit(&result, "/third.cpp").get("observer").unwrap();
+    assert_eq!(rows(wrong, "harmed_readers"), std::slice::from_ref(bad));
     let right = alias("First");
     assert_eq!(get_str(right, "state"), Some("accepted"));
     assert_eq!(get_u64(right, "reapplied"), Some(1));

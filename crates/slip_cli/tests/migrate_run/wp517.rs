@@ -702,6 +702,7 @@ namespace legacy { inline int anchor(){return 4;} }
     // Third.cpp harms this alias. The requester has no Added finding.
     let requester = unit(&result, "/m.cpp").get("observer").unwrap();
     assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    assert_eq!(rows(trial, "helped_readers"), std::slice::from_ref(requester));
     assert!(!harm.iter().any(|r| r.get("reader") == Some(requester)));
     let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
     assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
