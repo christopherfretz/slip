@@ -482,7 +482,7 @@ impl Isolation {
 impl Audit {
     // A direct singleton vote already advances the original repair order.
     // No sibling needs protecting and another rollback repeats the comparison.
-    fn spent_single(&self, round: u64) -> bool {
+    pub(super) fn spent_single(&self, round: u64) -> bool {
         matches!(self.measured.as_slice(), [id] if
             self.elements[*id].requesters.values().any(|r| r.spent == Some(round)))
     }
@@ -844,26 +844,6 @@ impl Projection {
         self.select_best(pins);
     }
 
-    fn requires_split(&self, blame: &blame::Round, isolating: bool, fresh: bool) -> bool {
-        let audit = &self.trace.ledger.audit;
-        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
-        let spent_single = audit.spent_single(self.last_round);
-        let fresh_failed = fresh
-            && (grew
-                || !blame.new_unlocated.is_empty()
-                || !blame.newly_rejected.is_empty()
-                || audit
-                    .measured
-                    .iter()
-                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
-        !audit.measured.is_empty()
-            && (fresh_failed
-                || (!isolating
-                    && ((grew && !spent_single)
-                        || !blame.uncharged.is_empty()
-                        || !blame.new_unlocated.is_empty())))
-    }
-
     fn start_subset(&mut self, q: &mut Isolation) -> bool {
         // Count actual controls and probes, excluding restores and unrelated fresh turns.
         if !q.fresh && (q.control.is_none() || !q.active.is_empty()) {
@@ -886,6 +866,21 @@ impl Projection {
         fresh
     }
 
+    fn rollback_trial(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+        budget: bool,
+    ) -> bool {
+        self.begin_isolation(blame, pins, cx, live);
+        if !budget {
+            self.stop_isolation(pins);
+        }
+        true
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
@@ -901,10 +896,13 @@ impl Projection {
         }
         let steps = self.surfaced(blame, live);
         blame.new_unlocated.retain(|reader| !steps.contains_key(reader));
+        // A bundle going back to the control has not advanced the reader.
+        // Its isolated replay may surface the same request for the first time.
+        let keep = ongoing.is_none() && !self.requires_split(blame, false, false);
         let ledger = &mut self.trace.ledger;
         let current = ledger.previous.as_ref();
         let mut steps = Some(steps);
-        if ongoing.is_none()
+        if keep
             && blame.uncharged.is_empty()
             && let Some(current) = current
         {
@@ -915,11 +913,7 @@ impl Projection {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.
             self.trace.isolation = ongoing.take();
-            self.begin_isolation(blame, pins, cx, live);
-            if !budget {
-                self.stop_isolation(pins);
-            }
-            return true;
+            return self.rollback_trial(blame, pins, cx, live, budget);
         }
         let Some(mut q) = ongoing else {
             return false;
@@ -948,6 +942,16 @@ impl Projection {
         if advance && !q.active.is_empty() {
             let ledger = &mut self.trace.ledger;
             ledger.audit.advance_readers(ledger.previous.as_ref().unwrap(), steps.unwrap(), blame);
+            // start_subset consumed the active trials. Only stalled provisional
+            // writes can have returned to measured. Keep the cleared sibling
+            // on the control and isolate those writes before leaving the queue.
+            let stalled = &ledger.audit.measured;
+            if !stalled.is_empty() {
+                q.accepted.retain(|id| !stalled.contains(id));
+                blame.rejection_rows = q.control.take().unwrap().rows;
+                self.trace.isolation = Some(q);
+                return self.rollback_trial(blame, pins, cx, live, budget);
+            }
         }
         if !budget {
             for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {

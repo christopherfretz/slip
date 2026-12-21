@@ -188,13 +188,13 @@ fn wp534_projecting_a_diagnostic_to_the_request_is_not_another_refutation() {
     }
 }
 
-fn surfaced_case() -> (Run, Site) {
+fn surfaced_case(rows: &[&str]) -> (Run, Site) {
     let (mut run, slots) = pairs(1, false);
     run.extra_live.insert(Digest([1; 32]));
     control(&mut run, &request(0));
     let mut next = at(&request(1));
     next.failures.insert(request(1), "diagnostic");
-    let (row, more) = run.judge_votes(&[THIRD], None, &["secondary"], next);
+    let (row, more) = run.judge_votes(&[THIRD], None, rows, next);
     assert!(!more && row.isolation.is_none());
     let audit = &run.p.trace.ledger.audit;
     assert!(audit.provisional(0));
@@ -213,7 +213,7 @@ fn surfaced_case() -> (Run, Site) {
 
 #[test]
 fn wp534_only_a_clear_reader_confirms_the_provisional_directive() {
-    let (mut run, _) = surfaced_case();
+    let (mut run, _) = surfaced_case(&["secondary"]);
     assert!(!run.judge(&[]).1);
     assert!(!run.p.trace.ledger.audit.provisional(0));
     assert_eq!(run.elements()[0].state, "accepted");
@@ -222,7 +222,7 @@ fn wp534_only_a_clear_reader_confirms_the_provisional_directive() {
 #[test]
 fn wp534_a_stalled_reader_isolates_the_write_even_when_its_new_site_cleared() {
     for again in [true, false] {
-        let (mut run, slot) = surfaced_case();
+        let (mut run, slot) = surfaced_case(&["secondary"]);
         let mut votes = blame::Round::default();
         if again {
             votes = at(&request(1));
@@ -287,7 +287,7 @@ fn wp534_an_import_losing_a_stationary_name_is_isolated_not_spared() {
 
 #[test]
 fn wp534_a_replayed_site_cannot_advance_the_same_reader_again() {
-    let (mut run, _) = surfaced_case();
+    let (mut run, _) = surfaced_case(&["secondary"]);
     // Replaying the original control can show the exact same progress.
     // It cannot buy a second turn with the same newly visible name.
     let mut next = at(&request(1));
@@ -295,4 +295,52 @@ fn wp534_a_replayed_site_cannot_advance_the_same_reader_again() {
     next.new_unlocated.insert(THIRD);
     run.p.trace.ledger.audit.measured = vec![0];
     assert!(run.p.surfaced(&next, &run.extra_live).is_empty());
+}
+
+#[test]
+fn wp534_a_new_request_alone_defers_confirmation_until_the_reader_clears() {
+    let (mut run, _) = surfaced_case(&[]);
+    assert!(!run.judge(&[]).1);
+    assert!(!run.p.trace.ledger.audit.provisional(0));
+}
+
+fn predicted() -> Run {
+    let (mut run, _) = pairs(2, false);
+    run.extra_live.insert(Digest([1; 32]));
+    control(&mut run, &request(0));
+    // The second request was created by widening, without a diagnostic.
+    // Rollback parks it. The first isolated write then reveals the name.
+    let audit = &mut run.p.trace.ledger.audit;
+    let predicted = audit.elements[1].requesters.values_mut().next().unwrap();
+    predicted.signals.readers.insert(THIRD);
+    assert!(run.judge(&[OTHER]).1);
+    assert!(run.judge_votes(&[THIRD], None, &[], at(&request(0))).1);
+    let mut next = at(&request(1));
+    next.failures.insert(request(1), "diagnostic");
+    assert!(run.judge_votes(&[THIRD], None, &["secondary"], next).1);
+    assert!(run.p.trace.ledger.audit.provisional(0));
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    run
+}
+
+#[test]
+fn wp534_a_prediction_is_not_an_earlier_diagnostic_at_the_surfaced_site() {
+    let mut run = predicted();
+    assert!(!run.judge(&[]).1);
+    assert!(!run.p.trace.ledger.audit.provisional(0));
+}
+
+#[test]
+fn wp534_stalled_chain_at_the_last_isolated_sibling_still_requires_rollback() {
+    let mut run = predicted();
+    // The parked request succeeds but the reader retains its unlocated row.
+    // Test the first, provisional repair against the advanced control.
+    let (pass, more) = run.judge_rows(&[THIRD], None, &["secondary"]);
+    assert!(more);
+    assert_eq!(pass.isolation.unwrap().get("stage").unwrap().as_str(), Some("unattributed"));
+    assert_eq!(run.elements()[0].state, "unattributed");
+    assert_eq!(run.elements()[1].state, "accepted");
+    assert!(run.judge_votes(&[THIRD], None, &[], at(&request(0))).1);
+    assert!(run.judge_rows(&[THIRD], None, &["secondary"]).1);
+    assert_eq!(run.elements()[0].state, "refuted");
 }

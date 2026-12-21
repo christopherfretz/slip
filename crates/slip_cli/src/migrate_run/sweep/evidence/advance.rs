@@ -49,6 +49,31 @@ impl Audit {
 }
 
 impl Projection {
+    pub(super) fn requires_split(
+        &self,
+        blame: &blame::Round,
+        isolating: bool,
+        fresh: bool,
+    ) -> bool {
+        let audit = &self.trace.ledger.audit;
+        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
+        let spent_single = audit.spent_single(self.last_round);
+        let fresh_failed = fresh
+            && (grew
+                || !blame.new_unlocated.is_empty()
+                || !blame.newly_rejected.is_empty()
+                || audit
+                    .measured
+                    .iter()
+                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
+        !audit.measured.is_empty()
+            && (fresh_failed
+                || (!isolating
+                    && ((grew && !spent_single)
+                        || !blame.uncharged.is_empty()
+                        || !blame.new_unlocated.is_empty())))
+    }
+
     // A control, a restore and an unsuccessful replay are observations,
     // not opportunities to consume another site in the chain.
     pub(super) fn surfaced(
@@ -58,6 +83,9 @@ impl Projection {
     ) -> BTreeMap<Digest, (Site, BTreeSet<usize>)> {
         let audit = &self.trace.ledger.audit;
         let mut result = BTreeMap::new();
+        if !audit.measured.iter().any(|&id| audit.elements[id].progress) {
+            return result;
+        }
         for (at, signals) in &blame.sites {
             if !blame.failures.contains_key(at)
                 || !matches!(at, Site::Range(_))
@@ -70,11 +98,6 @@ impl Projection {
             }
             let origin = Origin::of(&Source::Site(at.clone()), &self.ladders);
             for &reader in &signals.readers {
-                if !blame.new_unlocated.contains(&reader)
-                    && !audit.advances.pending.contains_key(&reader)
-                {
-                    continue;
-                }
                 if result.contains_key(&reader)
                     || audit
                         .advances
@@ -83,7 +106,11 @@ impl Projection {
                         .is_some_and(|steps| steps.iter().any(|(_, s, _)| s == at))
                     || audit.elements.iter().any(|e| {
                         e.requesters.get(&origin).is_some_and(|r| {
-                            r.spent.is_none() && r.signals.readers.contains(&reader)
+                            r.spent.is_none()
+                                && audit
+                                    .signals
+                                    .get(&(r.round, origin.clone()))
+                                    .is_some_and(|s| s.readers.contains(&reader))
                         })
                     })
                 {
