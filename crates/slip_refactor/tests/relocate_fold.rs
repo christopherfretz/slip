@@ -8571,3 +8571,54 @@ fn wp466_a_file_cut_keeps_a_macro_opening_writable() {
         assert_eq!(folded.stayer_units.contains(&mover), !expected, "{header}");
     }
 }
+
+// The explicit using-declaration and both implicit shadows are separately
+// compared in each file. The class members follow their class's identity.
+#[test]
+fn wp532_residents_follow_digest_scope_and_all_declaring_files() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let using = "namespace acme { using ::source::pick; }\n";
+    let fx = Fixture::build(
+        "wp532-scope",
+        &[
+            ("a.h", using),
+            ("b.h", using),
+            (
+                "m.cpp",
+                "namespace source { int pick(int); long pick(long); }\n\
+                       #include \"a.h\"\n#include \"b.h\"\n\
+                       namespace acme { struct Base { Base(int); int pick(); };\n\
+                       struct Derived : Base { using Base::Base; using Base::pick; }; }\n\
+                       namespace legacy { int g(); }\n",
+            ),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let mut headers = Vec::new();
+    for (blob, _) in fx.extracted[0].blobs.values() {
+        let Some(row) = blob.row(FACT_KIND_EXISTING) else { continue };
+        let fact = ExistingFact::from_bytes(row).unwrap();
+        if blob.file == fx.path("m.cpp") {
+            assert_eq!(fact.program_wide.len(), 2, "{fact:?}");
+            assert!(fact.local.is_empty(), "{fact:?}");
+        } else {
+            headers.push(blob.file.clone());
+            assert!(fact.program_wide.is_empty());
+            let count = |kind| fact.local.iter().filter(|r| r.kind == kind).count();
+            assert_eq!(count(KeyKind::UsingDeclaration), 1);
+            assert_eq!(count(KeyKind::UsingShadow), 2);
+            assert_eq!(fact.local.len(), 3);
+        }
+    }
+    headers.sort();
+    assert_eq!(headers, [fx.path("a.h"), fx.path("b.h")]);
+    let residents = fx.fold_default().residents;
+    assert_eq!(residents.existing.len(), 2);
+    assert_eq!(residents.existing_local.len(), 6);
+    for pair in residents.existing_local.chunks_exact(2) {
+        assert_eq!(pair[0].key, pair[1].key);
+        assert_eq!(pair[0].file, headers[0]);
+        assert_eq!(pair[1].file, headers[1]);
+    }
+}
