@@ -2290,3 +2290,33 @@ fn wp516_import_standing_cannot_cover_an_unconsumed_shadow() {
         assert_eq!(report.stale(), [stale(0, 1, if selected == 1 { 1 } else { 3 })]);
     }
 }
+
+#[test]
+fn wp516_a_named_shadow_missing_from_declared_fails_the_observer() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+    let keys: Vec<_> = (0..3).map(|n| common::named_key(How::Direct, 0, n)).collect();
+    // All three names are in the direct sample. Only the first two
+    // belong to the declaration against which verification ran.
+    let mut run = Run::new(vec![], None);
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys[..2].to_vec(),
+        vec![],
+    )
+    .unwrap();
+    let mut image = run.ok(1, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 3)]);
+    image.verdict.as_mut().unwrap().used = keys[..2].to_vec();
+    for shadow in [1, 2] {
+        image.rule_use.as_mut().unwrap().created.push(CreatedImport {
+            rule: 0,
+            declaration: keys[0],
+            shadow: keys[shadow],
+            resolved: shadow == 1,
+        });
+    }
+    let mut report = run.report();
+    add(&mut report, &common::with_named(&image));
+    assert_eq!(count(&report, State::Failed), 1, "{}", report.to_text());
+}

@@ -193,3 +193,20 @@ fn wp515_dependent_defaults_unevaluated_operands_and_discarded_arms_refuse_a_new
         );
     }
 }
+
+#[test]
+fn wp516_import_records_every_consumed_shadow_but_only_mover_selection_gives_standing() {
+    for (tag, body, selected) in
+        [("wp516-used", "int a=choose(1L);", 1), ("wp516-unused", "int unused;", 0)]
+    {
+        let s = twin(tag, body);
+        let imports = &s.rule_use.as_ref().unwrap().created;
+        assert_eq!(imports.len(), 2, "{imports:?}");
+        assert_eq!(imports[0].declaration, imports[1].declaration);
+        assert_ne!(imports[0].shadow, imports[1].shadow);
+        assert_eq!(imports.iter().filter(|r| r.resolved).count(), selected);
+        let mut keys = vec![imports[0].declaration, imports[0].shadow, imports[1].shadow];
+        keys.sort_unstable();
+        assert_eq!(s.verdict.unwrap().used, keys);
+    }
+}
