@@ -94,7 +94,7 @@ impl Projection {
                     }
                     let &(a, b, key, guard) = owners.first().unwrap();
                     let at = site(path, a, b);
-                    if self.pair_miss(path, hi, &at, key, offset) {
+                    if self.pair_miss(path, hi, &at, key, offset, id) {
                         continue;
                     }
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
@@ -143,7 +143,15 @@ impl Projection {
         self.offer_nominations(&readers);
     }
 
-    fn pair_miss(&mut self, path: &[u8], hi: u64, at: &Site, key: Digest, offset: u64) -> bool {
+    fn pair_miss(
+        &mut self,
+        path: &[u8],
+        hi: u64,
+        at: &Site,
+        key: Digest,
+        offset: u64,
+        reader: Digest,
+    ) -> bool {
         // An inserted pair can expose a missing original view
         // in another reader. Attribute that unchanged target
         // independently of any harm by the second directive.
@@ -158,6 +166,9 @@ impl Projection {
                     .extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
             }
             self.survey.directive_sites.insert((path.to_vec(), offset), at.clone());
+            // This reader diagnosed the original half of this exact pair.
+            // A rollback that still lacks the nominee cannot clear that vote.
+            self.nomination_votes.entry(pair.clone()).or_default().insert(reader);
             self.missing_view.insert(pair.clone(), at.clone());
             return true;
         }

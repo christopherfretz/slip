@@ -3,7 +3,9 @@
 
 pub(super) mod directives;
 mod issues;
+mod rejections;
 mod routes;
+pub(super) use rejections::Rows;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -515,6 +517,7 @@ pub(super) struct Round {
     pub failed_bindings: BTreeMap<u64, BTreeMap<Digest, Digest>>,
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
+    pub rejection_rows: Rows,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
     pub traced_sites: Vec<Value>,
@@ -637,6 +640,7 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                self.rejection_rows.finding(id, f, image);
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
@@ -664,6 +668,7 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
+            self.rejection_rows.diagnostic(id, d, index.image);
             let target = index.diagnostic(d);
             let first = ordinal == 0;
             if first {
@@ -1024,6 +1029,32 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp523_compare_rows_at_the_same_kept_bytes_across_edits() {
+        let (_, image, _, _) = fixture();
+        let mut base = image.clone();
+        base.files.clear();
+        let mut before = Rows::default();
+        let mut after = Rows::default();
+        let mut old = diag(&[(Kind::Caret, 2)]);
+        old.sites[0].file.size = PRE.len() as u64;
+        old.sites[0].file.content = content_digest(PRE);
+        before.diagnostic(READER, &old, &base);
+        after.diagnostic(READER, &diag(&[(Kind::Caret, 5)]), &image);
+        let mut original = finding(3, 3);
+        original.location.as_mut().unwrap().post.source.as_mut().unwrap().buffer = content(PRE);
+        before.finding(READER, &original, &base);
+        after.finding(READER, &finding(3, 6), &image);
+        assert!(!after.adds(&READER, &before));
+        assert!(!before.adds(&READER, &after));
+        let mut changed = Rows::default();
+        changed.diagnostic(READER, &diag(&[(Kind::Caret, 6)]), &image);
+        assert!(changed.adds(&READER, &before));
+        let mut moved = Rows::default();
+        moved.finding(READER, &finding(3, 7), &image);
+        assert!(moved.adds(&READER, &before));
     }
 
     #[test]
