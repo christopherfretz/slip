@@ -618,6 +618,26 @@ pub struct OwnershipPending {
     /// The `(subject_path, line, column)` of the first skipped group's
     /// opener; `None` when the record gave it no line.
     pub opener: Option<(Vec<u8>, u64, u64)>,
+    /// Each pending opener, with the causes and macro definitions at that site.
+    pub groups: Vec<PendingGroup>,
+}
+
+/// One skipped conditional or inclusion that contributed a pending cause.
+/// Repeated instances at the same place contribute their union of evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingGroup {
+    /// Subject path, line, column and file byte offset of the directive's
+    /// `#`, or no place when Kiln gave no physical source location.
+    pub opener: Option<(Vec<u8>, u64, u64, u64)>,
+    /// Exclusive byte end of the directive in the opener's file.
+    pub directive_end: Option<u64>,
+    /// Distinct causes for this opener alone.
+    pub causes: Vec<Cause>,
+    /// Subject path and half-open byte range of each owned macro definition
+    /// read directly or through a derived definition, in source order.
+    pub definitions: Vec<(Vec<u8>, u64, u64)>,
+    /// A file-backed owned definition could not be placed in a subject file.
+    pub unknown_definition: bool,
 }
 
 impl Output {

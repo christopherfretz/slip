@@ -742,6 +742,8 @@ fn map_shard_survey(
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
+        shard.pending_sites =
+            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
         let cover_records = cover_records
             .as_deref()
             .map(|bytes| {

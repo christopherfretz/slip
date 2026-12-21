@@ -715,7 +715,8 @@ impl Projection {
                 &sites,
                 err,
             )?;
-            let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             self.tag_diagnostics(context.table, &verdict, &overlay);
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
@@ -759,6 +760,7 @@ impl Projection {
             if clean {
                 basis.publish(&set, id)?;
                 winner = Some(Winner {
+                    carried: None,
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),

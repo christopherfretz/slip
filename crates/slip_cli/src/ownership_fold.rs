@@ -446,6 +446,7 @@ impl<'a> OwnershipFolder<'a> {
                         enc.u8(TAG_MADE_BY_POST)
                             .digest(&post)
                             .uv(u64::from(list_id))
+                            .digest(&m.key)
                             .uv(m.rule)
                             .uv(m.line)
                             .uv(m.column)
@@ -892,6 +893,7 @@ fn decode_record(buf: &[u8], list_meta: &[ListMeta], out: &mut PartStreams) -> R
     match tag {
         TAG_MADE_BY_KEY | TAG_MADE_BY_POST => {
             let entry = MadeStreamEntry {
+                made_key: if tag == TAG_MADE_BY_POST { d.digest().map_err(bad)? } else { key },
                 join_key: key,
                 rule: d.uv().map_err(bad)?,
                 line: d.uv().map_err(bad)?,
