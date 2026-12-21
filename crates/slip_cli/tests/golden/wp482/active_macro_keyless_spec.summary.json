@@ -1,0 +1,340 @@
+{
+  "adl_reach_lost": 0,
+  "assumptions": {
+    "a5": {
+      "allowed": [],
+      "enabled": true,
+      "refused": [],
+      "requested": true,
+      "unknown_dependencies": 0
+    },
+    "a6": {
+      "closed": [],
+      "closed_cuts": 0,
+      "enabled": true,
+      "incomplete_cuts": 0,
+      "macro_neutrality": [],
+      "refused": [],
+      "refused_cuts": 0,
+      "requested": true,
+      "waived_arms": 0
+    },
+    "a8": {
+      "closed_cuts": 4,
+      "closed_groups": 0,
+      "enabled": true,
+      "hazards": [
+        {
+          "commands": 1,
+          "cuts": 4,
+          "instances": 1,
+          "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:2@32-36 opener=<root>/src/tied.h:2@32-36 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        },
+        {
+          "commands": 1,
+          "cuts": 4,
+          "instances": 1,
+          "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        },
+        {
+          "commands": 1,
+          "cuts": 4,
+          "instances": 1,
+          "record": "R4H3GapMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        }
+      ],
+      "record_bytes": "<normalized>",
+      "records": 3,
+      "records_omitted": 0,
+      "refused": [],
+      "refused_groups": [],
+      "requested": true
+    },
+    "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
+  },
+  "carried_pending": [],
+  "carried_pending_by_cause": {},
+  "carried_pending_count": 0,
+  "changed_files": [],
+  "closed_world": true,
+  "from": "legacy",
+  "frozen_observers": [],
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": [],
+  "line_directives": 0,
+  "line_shifting_edits": 0,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.joined": 0,
+  "m4.rq.judge.offered_refusals": 0,
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "max_rounds": 4,
+  "overlay": "<normalized>",
+  "paired_routes": 0,
+  "phases": {
+    "apply": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    },
+    "coordinator": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    },
+    "plan": "<normalized>",
+    "survey": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    }
+  },
+  "pin_budget": 1,
+  "pins_added": 5,
+  "pins_over_budget": true,
+  "plan": "<normalized>",
+  "plan_state": "refused",
+  "policy": [],
+  "refutations": [],
+  "rounds": [
+    {
+      "basis_id": "<normalized>",
+      "basis_verified": true,
+      "block_refusals": {
+        "unkeyed_unit": 1
+      },
+      "blocked_by_fold": 0,
+      "contested": {},
+      "edit_set_id": "<normalized>",
+      "edit_set_state": "refused",
+      "edits": 0,
+      "fallback_added": 0,
+      "fallback_total": 0,
+      "fold_error": null,
+      "fold_error_detail": null,
+      "frozen_added": 0,
+      "frozen_total": 0,
+      "h_violation": 0,
+      "hf_roots": 0,
+      "hf_span_roots": 0,
+      "hf_uncovered_macro_stayers": 0,
+      "hf_uncovered_stayers": 0,
+      "indeterminate": {
+        "unaccounted": 2,
+        "undeclared_local": 1,
+        "unsupported": 7
+      },
+      "judge_passes": [],
+      "judge_unattributed": 0,
+      "judge_unattributed_observers": [],
+      "lookup_retries": 0,
+      "m4.rq.cert.plan": 0,
+      "m4.rq.cert.post": 0,
+      "m4.rq.judge.blinded": 0,
+      "m4.rq.judge.joined": 0,
+      "m4.rq.judge.offered_refusals": 0,
+      "m4.rq.judge.pair_fallback": 0,
+      "m4.rq.judge.pair_pins": 0,
+      "m4.rq.judge.passes": 0,
+      "m4.rq.judge.pre_pin": {},
+      "m4.rq.judge.refuted": 0,
+      "m4.rq.judge.unobserved": 0,
+      "macro_block_new_pins_by_cause": {},
+      "macro_edited_t1": 0,
+      "macro_edited_t2": 0,
+      "macro_held": 0,
+      "macro_pin_none": 0,
+      "macro_pin_none_by_reason": {},
+      "movers": 5,
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "pin_none_by_reason": {},
+      "pin_none_files": 0,
+      "pins_added": 5,
+      "pins_hf_only": 0,
+      "pins_per_use": 5,
+      "pins_total": 5,
+      "placement_assumptions": {},
+      "planned": 1,
+      "requalify_refusals": {},
+      "round": 1,
+      "s8_units": 0,
+      "sites_by_reason": {
+        "unkeyed_unit": 1
+      },
+      "stay_not_honoured": 0,
+      "stay_seeds_by_rule": {},
+      "stay_set_size": 0,
+      "stayers": 0,
+      "stop_reason": "continue",
+      "t2_entities": [],
+      "unparsed": 0,
+      "wall_ns": "<normalized>",
+      "wrap_causes": {},
+      "wraps": 0
+    },
+    {
+      "basis_id": "<normalized>",
+      "basis_verified": true,
+      "block_refusals": {},
+      "blocked_by_fold": 0,
+      "contested": {},
+      "edit_set_id": "<normalized>",
+      "edit_set_state": "refused",
+      "edits": 0,
+      "fallback_added": 0,
+      "fallback_total": 0,
+      "fold_error": null,
+      "fold_error_detail": null,
+      "frozen_added": 0,
+      "frozen_total": 0,
+      "h_violation": 0,
+      "hf_roots": 0,
+      "hf_span_roots": 0,
+      "hf_uncovered_macro_stayers": 0,
+      "hf_uncovered_stayers": 0,
+      "indeterminate": {
+        "unaccounted": 2,
+        "undeclared_local": 1,
+        "unsupported": 7
+      },
+      "judge_passes": [],
+      "judge_unattributed": 0,
+      "judge_unattributed_observers": [],
+      "lookup_retries": 0,
+      "m4.rq.cert.plan": 0,
+      "m4.rq.cert.post": 0,
+      "m4.rq.judge.blinded": 0,
+      "m4.rq.judge.joined": 0,
+      "m4.rq.judge.offered_refusals": 0,
+      "m4.rq.judge.pair_fallback": 0,
+      "m4.rq.judge.pair_pins": 0,
+      "m4.rq.judge.passes": 0,
+      "m4.rq.judge.pre_pin": {},
+      "m4.rq.judge.refuted": 0,
+      "m4.rq.judge.unobserved": 0,
+      "macro_block_new_pins_by_cause": {},
+      "macro_edited_t1": 0,
+      "macro_edited_t2": 0,
+      "macro_held": 0,
+      "macro_pin_none": 0,
+      "macro_pin_none_by_reason": {},
+      "movers": 0,
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "pin_none_by_reason": {},
+      "pin_none_files": 0,
+      "pins_added": 0,
+      "pins_hf_only": 0,
+      "pins_per_use": 0,
+      "pins_total": 5,
+      "placement_assumptions": {},
+      "planned": 1,
+      "requalify_refusals": {},
+      "round": 2,
+      "s8_units": 0,
+      "sites_by_reason": {},
+      "stay_not_honoured": 0,
+      "stay_seeds_by_rule": {
+        "S6": 5
+      },
+      "stay_set_size": 5,
+      "stayers": 5,
+      "stop_reason": "refusal_free",
+      "t2_entities": [],
+      "unparsed": 0,
+      "wall_ns": "<normalized>",
+      "wrap_causes": {},
+      "wraps": 0
+    }
+  ],
+  "rounds_run": 2,
+  "sides": {
+    "movers_len": 0,
+    "stayers_len": 5
+  },
+  "stayer_census": {
+    "by_rule": {
+      "S6:pin": 5
+    },
+    "moved_pct": 0.0,
+    "movers": 0,
+    "pinned_by_class": {
+      "unkeyed_unit": 5
+    },
+    "stayers": 5
+  },
+  "stop_reason": "refusal_free",
+  "to": "acme",
+  "tool_kiln": "<normalized>",
+  "tool_slip": "0.0.0",
+  "udir_witness": {},
+  "units": [
+    {
+      "edited": false,
+      "final_map_failed": false,
+      "final_refusal_reasons": [],
+      "frozen": false,
+      "frozen_round": null,
+      "main_path": "<root>/src/first.cpp",
+      "observer": "<normalized>",
+      "refusal_reasons": [
+        "unkeyed_unit"
+      ],
+      "round0_status": "ok",
+      "round_evidence": [
+        {
+          "digest_indeterminate": {
+            "unaccounted": 2,
+            "undeclared_local": 1,
+            "unsupported": 7
+          },
+          "h_violation": 0,
+          "map_failure": null,
+          "refusal_reasons": [
+            "unkeyed_unit"
+          ],
+          "round": 1,
+          "rq_dropped": {},
+          "rq_emitted": {},
+          "rq_retained": {}
+        },
+        {
+          "digest_indeterminate": {
+            "unaccounted": 2,
+            "undeclared_local": 1,
+            "unsupported": 7
+          },
+          "h_violation": 0,
+          "map_failure": null,
+          "refusal_reasons": [],
+          "round": 2,
+          "rq_dropped": {},
+          "rq_emitted": {},
+          "rq_retained": {}
+        }
+      ],
+      "survey_digest_indeterminate": {
+        "unaccounted": 2,
+        "undeclared_local": 1,
+        "unsupported": 7
+      }
+    }
+  ],
+  "unobserved_count": 0,
+  "unobserved_files": [],
+  "unread_owned_headers": [],
+  "unread_owned_headers_count": 0
+}
