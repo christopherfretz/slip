@@ -176,6 +176,8 @@ fn wp516_outer_declaration_still_hides_both_imported_overloads() {
                   namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }\n";
     let result = run(&root, &format!("{RESIDENT}{FN}"), CALL, "", &[("third.cpp", reader)], false);
     let ladder = report(&result);
+    assert!(rows(&result, "frozen_observers").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
     assert_eq!(rows(alias, "shadows").len(), 2);
     assert_eq!(declared_keys(&root).len(), 3);
