@@ -80,3 +80,147 @@ fn wp509_pasted_argument_is_refuted_at_the_write() {
         assert_eq!(rows(doc.get("site_ladders").unwrap(), "blame"), &passes[..=i]);
     }
 }
+
+const PASTED_CALL: &str = "#define DISCARD(...)\n#define XX(x) (#x, DISCARD(prefix_ ## x) x)\n";
+
+#[test]
+fn wp509_first_and_follow_pin_chains_keep_emission_order_and_closure_edges() {
+    let root = test_root("wp509-causes");
+    let source = format!(
+        "namespace legacy {{ template<class T> struct Box {{}}; }}\n\
+         namespace legacy {{ template<> struct Box<int> {{}}; }}\n\
+         namespace legacy {{ int another() {{return 1;}} }}\n\
+         {PASTED_CALL}#define XX_TYPE(x) DISCARD(prefix_ ## x) x\n\
+         int main(){{return sizeof(XX_TYPE(legacy::Box<long>)) + XX(legacy::another());}}\n\
+         namespace legacy {{ int spare; }}\n"
+    );
+    let summary = run_with_options(&root, "4", &source, "", &[], &["--site-ladders"]);
+    let ladder = report(&summary);
+    let pins = rows(ladder, "pins");
+    assert_eq!(pins.len(), 3, "{ladder:?}");
+    let at = |name| source.find(name).unwrap() as u64;
+    let first = at("legacy::Box");
+    let follow = at("legacy::another");
+    let origin = |pin: &Value| get_u64(pin.get("origin").unwrap(), "lo").unwrap();
+    let direct = pins
+        .iter()
+        .find(|p| origin(p) == first && p.get("direct") == Some(&Value::Bool(true)))
+        .unwrap();
+    let closure = pins.iter().find(|p| p.get("direct") == Some(&Value::Bool(false))).unwrap();
+    assert_eq!(closure.get("via"), direct.get("key"));
+    assert_eq!(closure.get("origin"), direct.get("origin"));
+    assert_eq!(closure.get("element"), direct.get("element"));
+    assert_eq!(get_str(closure, "edge"), Some("primary_specialization"));
+    let ledger = ladder.get("ledger").unwrap();
+    for pin in pins {
+        let root = origin(pin) == first;
+        assert!(root || origin(pin) == follow);
+        assert_eq!(pin.get("first_diagnostic"), Some(&Value::Bool(root)));
+        let element = &rows(ladder, "elements")[get_u64(pin, "element").unwrap() as usize];
+        assert_eq!(element.get("origin"), pin.get("origin"));
+        assert_eq!(get_str(element, "kind"), Some("hard_pin"));
+        assert!(rows(element, "keys").contains(pin.get("key").unwrap()));
+        assert_eq!(get_u64(element, "helped"), Some(u64::from(root)));
+        let skipped = rows(element, "skipped");
+        assert_eq!(skipped.len(), 3);
+        for (row, kind) in skipped.iter().zip(["wrap", "forwarder", "co_location"]) {
+            assert_eq!(get_str(row, "kind"), Some(kind));
+            assert!(!get_str(row, "reason").unwrap().is_empty());
+        }
+        let entry =
+            rows(ledger, "refuted").iter().find(|r| r.get("site") == pin.get("origin")).unwrap();
+        assert_eq!(get_str(entry, "quality"), Some(if root { "root" } else { "follow" }));
+    }
+}
+
+#[test]
+fn wp509_pin_harms_a_previously_accepted_reader_through_its_first_diagnostic() {
+    let root = test_root("wp509-harmed");
+    let header = format!("namespace legacy {{ inline int f() {{ return 1; }} }}\n{PASTED_CALL}");
+    let source = "#include \"foo.h\"\nnamespace legacy { int spare; }\nint main(){return XX(legacy::f());}\n";
+    let other = "#include \"foo.h\"\nnamespace legacy { int g(){return XX(f());} }\n";
+    let summary = run_with_options(
+        &root,
+        "6",
+        source,
+        "",
+        &[("foo.h", &header), ("b.cpp", other)],
+        &["--site-ladders"],
+    );
+    let ladder = report(&summary);
+    let reader = rows(&summary, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
+        .unwrap()
+        .get("observer")
+        .unwrap();
+    let passes = rows(ladder, "blame");
+    assert!(rows(&passes[0], "newly_rejected").is_empty());
+    let [new] = rows(&passes[1], "newly_rejected") else { panic!("{ladder:?}") };
+    assert_eq!(new.get("reader"), Some(reader));
+    assert_eq!(get_u64(new.get("first").unwrap(), "lo"), Some(other.find("f()").unwrap() as u64));
+    let elements = rows(ladder, "elements");
+    assert_eq!(rows(new, "elements"), std::slice::from_ref(elements[0].get("id").unwrap()));
+    assert_eq!(get_u64(&elements[0], "helped"), Some(1));
+    assert_eq!(get_u64(&elements[0], "harmed"), Some(1));
+    assert_eq!(rows(&elements[0], "harmed_readers"), std::slice::from_ref(reader));
+    assert_eq!(get_u64(&elements[1], "generation"), Some(1));
+    assert_eq!(elements[1].get("cause"), elements[0].get("id"));
+}
+
+#[test]
+fn wp509_stopped_after_first_judgment_has_a_complete_checkpoint() {
+    use std::time::{Duration, Instant};
+    let root = test_root("wp509-interrupted");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("m.cpp"), PASTE).unwrap();
+    fs::write(src.join("foo.h"), format!("{HEADER}{STRICT}")).unwrap();
+    fs::write(src.join("b.cpp"), "#define PASTE\n#include \"foo.h\"\n").unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp", "b.cpp"]);
+    let dir = root.join("rounds");
+    let summary = root.join("summary.json");
+    let mut child = proc::program(slip_bin())
+        .env("SLIP_HARNESS", "1")
+        .args([
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--site-ladders",
+            "--judge-rounds",
+            "6",
+            "--db",
+        ])
+        .arg(db)
+        .arg("--owned")
+        .arg(&src)
+        .arg("--store")
+        .arg(root.join("store"))
+        .arg("--summary")
+        .arg(&summary)
+        .arg("--rounds-dir")
+        .arg(&dir)
+        .spawn()
+        .unwrap();
+    let path = dir.join(format!("site-ladders-{}.json", 1_u64 << 63));
+    let start = Instant::now();
+    while !path.is_file()
+        && child.try_wait().unwrap().is_none()
+        && start.elapsed() < Duration::from_secs(60)
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    assert!(!status.success() && !summary.exists(), "{status:?}");
+    let doc = json::parse(&fs::read(path).unwrap()).unwrap();
+    let [pass] = rows(doc.get("site_ladders").unwrap(), "blame") else { panic!("{doc:?}") };
+    assert_eq!(pass.get("verify_round"), doc.get("verify_round"));
+    assert_eq!(get_u64(pass, "sites_refuted"), Some(1));
+    assert_eq!(get_str(&rows(pass, "refutations")[0], "blame"), Some("edited"));
+}
