@@ -4,6 +4,8 @@
 //! with no race against the coordinator and no switch in the shipped CLI.
 #![forbid(unsafe_code)]
 
+#[path = "wp463_retirement/clearing.rs"]
+mod clearing;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -41,6 +43,10 @@ impl Task for Probe {
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         let mut shard = self.verify.run(job)?;
         if job.phase != Phase::Verify || !job.observer.main.path.ends_with(b"/m.cpp") {
+            return Ok(shard);
+        }
+        if self.mode == clearing::MODE {
+            clearing::alter(job, &mut shard);
             return Ok(shard);
         }
         if self.mode.starts_with("wp516_") {
@@ -149,6 +155,8 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let Ok(mode) = env::var("WP463_PROBE") {
         if let Ok(Invocation::Worker(a)) = args::parse(&args)
+            // The regular worker must also survey pass 1 for pass 2.
+            && (mode != clearing::MODE || a.survey_from.is_none())
             && let Some(diagnostics) = a.verify_diagnostics_dir.as_ref()
         {
             let options = ServeOptions {
@@ -177,6 +185,7 @@ fn main() -> ExitCode {
     ]
     .into_iter()
     .chain(imports::MODES)
+    .chain([clearing::MODE])
     {
         let name =
             if mode.starts_with("wp516_") { mode.to_string() } else { format!("wp463_{mode}") };
@@ -188,7 +197,9 @@ fn main() -> ExitCode {
         if args.iter().any(|a| a == "--list") {
             println!("{name}: test");
         } else if !args.iter().any(|a| a == "--ignored") {
-            if mode.starts_with("wp516_") {
+            if mode == clearing::MODE {
+                clearing::check();
+            } else if mode.starts_with("wp516_") {
                 imports::check(mode);
             } else {
                 check(mode);
