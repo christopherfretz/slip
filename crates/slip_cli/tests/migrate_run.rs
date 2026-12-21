@@ -2520,10 +2520,18 @@ mod wp495_census;
 mod wp500_opening;
 #[path = "migrate_run/wp501_census.rs"]
 mod wp501_census;
+#[path = "migrate_run/wp509.rs"]
+mod wp509;
 #[path = "migrate_run/wp511_alias.rs"]
 mod wp511_alias;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
+#[path = "migrate_run/wp513.rs"]
+mod wp513;
+#[path = "migrate_run/wp514_alias.rs"]
+mod wp514_alias;
+#[path = "migrate_run/wp515.rs"]
+mod wp515;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -3359,6 +3367,3 @@ fn wp496_move_request_is_held_by_the_stop() {
     assert_eq!(get_str(held, "rule"), Some("stop"));
     assert_eq!(get_str(held, "arm"), Some("max_rounds"));
 }
-
-#[path = "migrate_run/wp515.rs"]
-mod wp515;

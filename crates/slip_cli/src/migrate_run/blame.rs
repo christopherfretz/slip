@@ -30,6 +30,7 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
     pub alias_slots: BTreeSet<Site>,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
@@ -103,7 +104,7 @@ impl Survey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Target {
+pub(super) enum Target {
     Edited(Site),
     Unit(Digest),
     Unedited(Site),
@@ -379,6 +380,19 @@ impl<'a> Index<'a> {
             if self.content(path, post) != Some(point.buffer) || point.offset >= point.buffer.size {
                 return Target::Unattributed;
             }
+            // Kiln locates a changed string literal at the invocation.
+            // A unique live stringized argument of that exact invocation
+            // can be tried at its next rung. Ambiguity stays unattributed.
+            if !post
+                && mark.node == "StringLiteral"
+                && let Some(args) = self.survey.stringized.get(&(path.to_vec(), point.offset))
+                && let Some(intervals) = self.pre.get(path)
+            {
+                for span in intervals.iter().filter(|span| span.edited && args.contains(span.site))
+                {
+                    found.edited.entry(1).or_default().insert(span.site.clone());
+                }
+            }
             located = true;
             self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);
         }
@@ -469,8 +483,32 @@ fn run_wide(
     ])
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Signals {
+    pub readers: BTreeSet<Digest>,
+    pub helped: BTreeSet<Digest>,
+    pub first: Option<bool>,
+    pub vote: bool,
+}
+
+impl Signals {
+    pub fn quality(&self) -> super::sweep::ledger::Quality {
+        use super::sweep::ledger::Quality;
+        match (self.vote, self.first) {
+            (true, _) => Quality::Vote,
+            (_, Some(true)) => Quality::Root,
+            (_, Some(false) | None) => Quality::Follow,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Round {
+    pub sites: BTreeMap<Site, Signals>,
+    pub declarations: BTreeMap<Digest, Signals>,
+    pub first: BTreeMap<Digest, Target>,
+    pub newly_rejected: Vec<Value>,
+    pub elements: Vec<Value>,
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
@@ -494,6 +532,20 @@ impl Round {
 
     fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
         let name = target.name();
+        let signals = match &target {
+            Target::Edited(at) | Target::Unedited(at) => {
+                Some(self.sites.entry(at.clone()).or_default())
+            }
+            Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+            Target::Unattributed => None,
+        };
+        if let Some(signals) = signals {
+            signals.readers.extend(reader);
+            if matches!(reason, "finding" | "binding" | "spelling") {
+                signals.vote = true;
+                signals.helped.extend(reader);
+            }
+        }
         let value = match target {
             Target::Edited(site) | Target::Unedited(site) => {
                 let value = location(&site);
@@ -566,8 +618,8 @@ impl Round {
     ) {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
-        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
-        diagnostics.sort_unstable_by(|a, b| {
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
+        diagnostics.sort_by(|(_, a), (_, b)| {
             let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
             a.message.cmp(&b.message).then_with(|| {
                 a.sites
@@ -576,8 +628,30 @@ impl Round {
                     .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
             })
         });
-        for d in diagnostics {
-            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+        for (ordinal, d) in diagnostics {
+            let target = index.diagnostic(d);
+            let first = ordinal == 0;
+            if first {
+                self.first.insert(id, target.clone());
+            }
+            let signals = match &target {
+                Target::Edited(at) | Target::Unedited(at) => {
+                    Some(self.sites.entry(at.clone()).or_default())
+                }
+                Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+                Target::Unattributed => None,
+            };
+            if let Some(signals) = signals {
+                signals.first = Some(first || signals.first == Some(true));
+                if first {
+                    signals.helped.insert(id);
+                }
+            }
+            let mut detail = diagnostic_detail(d);
+            if let Value::Object(fields) = &mut detail {
+                fields.push(("first".into(), Value::Bool(first)));
+            }
+            self.add(Some(id), "diagnostic", target, detail);
         }
     }
 
@@ -611,6 +685,8 @@ impl Round {
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
             ("run_wide", evidence),
+            ("newly_rejected", Value::Array(std::mem::take(&mut self.newly_rejected))),
+            ("trial_elements", Value::Array(std::mem::take(&mut self.elements))),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
@@ -996,6 +1072,29 @@ mod tests {
         for offset in [4, 6, 9, 11] {
             assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, offset)])), Target::Unattributed);
         }
+    }
+
+    #[test]
+    fn wp509_root_is_the_first_emitted_diagnostic_in_any_reader() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "z".into();
+        let later = diag(&[(Kind::Frame, 7)]);
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, later.clone()], ..UnitEvidence::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Follow);
+        assert!(round.sites[&range(4)].helped.is_empty());
+        unit.diagnostics = vec![later];
+        let other = Digest([17; 32]);
+        round.diagnostics(other, &unit, &index);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
     }
 
     #[test]

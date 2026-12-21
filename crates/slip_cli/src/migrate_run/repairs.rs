@@ -15,6 +15,9 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{json_obj, json_u64};
 
+pub(super) const REPAIR_ORDER: [&str; 4] =
+    ["wrap", "forwarder", "old_spelling_alias", "co_location"];
+
 #[derive(Clone, Default)]
 pub(super) struct Trials {
     pub exhausted: BTreeSet<Site>,
@@ -52,6 +55,7 @@ impl Wrap {
 }
 
 pub(super) struct Choice {
+    pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
@@ -68,7 +72,7 @@ pub(super) struct Context<'a> {
 impl Trials {
     /// Carry the rejected prefix of the repair order across a rollback.
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
-        for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+        for name in REPAIR_ORDER {
             self.attempted.insert((at.clone(), name));
             if name == kind {
                 return;
@@ -237,14 +241,13 @@ impl Trials {
         }
     }
 
-    /// A failed trial has no standing of its own. If the new text
-    /// failed, retry the originating site with its next repair.
-    pub fn rejected_trials(
-        &mut self,
-        ladders: &mut Ladders,
-        failures: &mut BTreeMap<Site, &'static str>,
-        pins: &mut BTreeSet<Digest>,
-    ) -> bool {
+    // The comparison and the later withdrawal must attribute failed
+    // inserted text and protected openings to the same origins.
+    pub fn rejected_origins(
+        &self,
+        ladders: &Ladders,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> BTreeSet<Site> {
         let mut rejected: BTreeSet<_> = self
             .origins
             .iter()
@@ -269,6 +272,18 @@ impl Trials {
                 rejected.insert(source.clone());
             }
         }
+        rejected
+    }
+
+    /// A failed trial has no standing of its own. If the new text
+    /// failed, retry the originating site with its next repair.
+    pub fn rejected_trials(
+        &mut self,
+        ladders: &mut Ladders,
+        failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
+    ) -> bool {
+        let rejected = self.rejected_origins(ladders, failures);
         for source in &rejected {
             if let Some(wrap) = self.wraps.remove(source) {
                 for key in wrap.closed {
@@ -333,7 +348,7 @@ impl Trials {
                 })
             {
                 keys.clear();
-                for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+                for name in REPAIR_ORDER {
                     attempt(name, "covered_by_same_round_wrap");
                 }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
@@ -381,47 +396,53 @@ impl Trials {
                 skipped.pop();
             }
         } else {
-            for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+            for name in REPAIR_ORDER {
                 attempt(name, "atomic_definition_or_insertion");
             }
             if matches!(at, Site::Range(_)) {
                 kind = "macro_body";
             }
         }
-        let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        let direct = keys;
+        let keys: BTreeSet<_> =
+            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { kind, keys, trial: false };
+                return Choice { direct, kind, keys, trial: false };
             }
         }
-        let (path, lo, hi) = match at {
-            Site::Range(r) => (&r.path, r.lo, r.hi),
-            Site::Insert(i) => (&i.path, i.at, i.at),
+        let choice = Choice {
+            direct,
+            kind,
+            keys,
+            trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
         };
+        self.record_choice(at, round, &choice, skipped, import);
+        choice
+    }
+
+    fn record_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        choice: &Choice,
+        skipped: Vec<Value>,
+        import: Option<Import>,
+    ) {
+        let (path, lo, hi, _) = super::sweep::coordinates(at);
         let mut record = vec![
-            ("kind", Value::Str(kind.into())),
+            ("kind", Value::Str(choice.kind.into())),
             ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
             ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
             ("lo", json_u64(lo)),
             ("hi", json_u64(hi)),
-            ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
+            ("keys", Value::Array(choice.keys.iter().map(|k| Value::Str(k.to_string())).collect())),
         ];
-        self.record_import(at, import, &mut record);
-        self.records.push(json_obj(record));
-        Choice { kind, keys, trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias") }
-    }
-
-    fn record_import(
-        &mut self,
-        at: &Site,
-        import: Option<Import>,
-        record: &mut Vec<(&'static str, Value)>,
-    ) {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Some(Import { slot, created, alias, .. }) = import {
@@ -438,6 +459,7 @@ impl Trials {
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
+        self.records.push(json_obj(record));
     }
 }
 
@@ -505,6 +527,9 @@ fn alias_target<'a>(
     subjects: &BTreeSet<Digest>,
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(Digest, Digest), &'a str> {
+    if cx.table.aliases_disabled {
+        return Err("disabled");
+    }
     if !direct {
         return Err("not_direct_base");
     }

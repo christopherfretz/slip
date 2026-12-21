@@ -1291,6 +1291,7 @@ fn fold_from_summary(
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
     let mut bodies = Bodies::default();
+    let mut shared_text = BTreeSet::new();
     let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
@@ -2056,7 +2057,9 @@ fn fold_from_summary(
             // physical link distinct from lookup holds.
             if let Some(&first) = body.subjects.first() {
                 for &key in body.subjects.iter().skip(1) {
-                    primary_to_dependents.entry(first).or_default().insert(key);
+                    if primary_to_dependents.entry(first).or_default().insert(key) {
+                        shared_text.insert(unordered_link(first, key));
+                    }
                     dependent_to_primaries.entry(key).or_default().insert(first);
                 }
             }
@@ -2237,13 +2240,13 @@ fn fold_from_summary(
             |_, _| Some(true),
             |file| incomplete_observers.is_empty() && !unvouched.contains(file),
         );
+        table.record_links(&entities, &primary_to_dependents, &shared_text, &physical_friends);
         for (key, at) in table.record(
             options,
             &writable,
             &blocks_by_file,
             &file_readings,
             &entities,
-            &primary_to_dependents,
             &all_lookup_holds,
         ) {
             stay_set.entry(key).or_default().insert(StayReason::S1gGenerated);

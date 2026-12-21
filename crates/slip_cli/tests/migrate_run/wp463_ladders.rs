@@ -22,7 +22,8 @@ pub(super) fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
 fn wp489_zero_is_judged_then_pinned_before_replanning() {
     let root = test_root("wp463-zero");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
@@ -357,7 +358,8 @@ fn wp465_both_diagnostics_refute_their_own_site_in_the_first_round() {
     let root = test_root("wp465-two");
     let source = r"namespace legacy { int foo() { return 0; } }
 namespace legacy { int bar() { return 1; } }
-#define BOTH(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define BOTH(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int a() { return BOTH(legacy::foo()); }
 int b() { return BOTH(legacy::bar()); }
 namespace legacy { int independent() { return 3; } }
@@ -644,7 +646,8 @@ fn wp463_withdrawal_rechecks_again_when_a_shared_header_still_rejects() {
 fn wp463_one_choice_requires_a_terminal_comparison_before_publication() {
     let root = test_root("wp463-terminal");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { int other() { return 1; } }
 ";
@@ -919,17 +922,19 @@ fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
 #[test]
 fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
     let root = test_root("wp465-terminal-unit");
-    // The stringized argument pins legacy::f in the only choosing pass.
-    // Keep the second use stringized too. Otherwise the new plan now
+    // The pasted argument pins legacy::f in the only choosing pass.
+    // Paste the second use too. Otherwise the new plan now
     // qualifies it and there is no terminal diagnostic to exercise.
     // Now g in acme finds ::f, whose result cannot be passed to h(int).
     // The candidate declaration blames a different unit at the terminal check.
     let source = r#"const char* f(int) { return "a"; }
 namespace legacy { int f(int) { return 2; } }
 namespace legacy { int h(int) { return 0; } }
-#define CALL(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define CALL(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 namespace legacy { int g() { return h(CALL(f(1))); } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int a() { return XX(legacy::f(1)); }
 "#;
     let summary = run_with_options(&root, "1", source, "", &[], PIN_OPTIONS);
@@ -1068,8 +1073,9 @@ namespace legacy {int unrelated(){return 3;}}
 const PRIMARY: &str = r"namespace legacy { template<class T> struct A {}; }
 namespace legacy { template<class T> struct A<T*> {}; }
 namespace legacy { template<> struct A<int*> {}; }
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>); }
 namespace legacy { int spare() { return 42; } }
 namespace legacy {
 template<class T> int pick(T t) { return int(t); }
@@ -1175,8 +1181,9 @@ fn wp489_replanning_releases_the_neighbour_and_its_template() {
 fn wp465_shared_name_holds_members_from_both_readers() {
     let root = test_root("wp465-cross-reader");
     let main = r#"#include "t.h"
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>); }
 "#;
     let header = r"namespace legacy { template<class T> struct A {}; }
 namespace legacy { template<class T> struct A<T*> {}; }
@@ -1421,11 +1428,11 @@ fn wp466_repair(
     }
     let direct = if kind == "hard_pin" {
         // #329 closes the pin over declaration identity. Only the key named
-        // by the stringized use has a diagnostic at the repair site.
+        // by the pasted use has a diagnostic at the repair site.
         let [direct, tied] = rows(r, "pins") else { panic!("{r:?}") };
         assert_ne!(direct.get("key"), tied.get("key"));
         assert_eq!(get_u64(direct, "lo"), Some(lo));
-        assert_eq!(rows(direct, "classes"), [Value::Str("stringized".into())]);
+        assert_eq!(rows(direct, "classes"), ["pasted", "stringized"].map(|s| Value::Str(s.into())));
         assert_eq!(get_str(tied, "reason"), Some("same_side"));
         assert_eq!(tied.get("unit"), Some(&Value::Bool(true)));
         assert!(tied.get("repair").is_none());
@@ -1479,8 +1486,9 @@ int main(){return legacy::extra()-1;}
 fn wp466_hard_pin_closes_over_the_separate_specialisation() {
     let src = "namespace legacy { template<class T> struct Box {}; }
 namespace legacy { template<> struct Box<int> {}; }
-#define XX(x) (#x, x)
-int main(){return XX(sizeof(legacy::Box<long>))-1;}
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main(){return XX(legacy::Box<long>)-1;}
 namespace legacy { void extra(){} }
 ";
     let patch = wp466_repair("wp466-primary", src, &[], "legacy::Box", "hard_pin", 2);
@@ -1512,7 +1520,7 @@ int main(){return legacy::g(1)-legacy::extra();}
 
 #[test]
 fn wp476_first_repair_uses_strict_cover_records_with_qualified_placement() {
-    // The conditional member envelope needs placement discovery. The stringized
+    // The conditional member envelope needs placement discovery. The pasted
     // call then pins f, so the next comparison must cover a real stayer.
     let source = r"#ifdef A6_SCOPE
 #define WRAP namespace hidden {
@@ -1529,7 +1537,8 @@ int b() { return 2; }
 int c() { return 3; }
 }
 namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 ";
     let root = test_root("wp476-qualified-repair");

@@ -55,7 +55,7 @@ inline int pick(int t) { return t; }
 }
 template<class T> int call(T t) { return legacy::pick(t); }
 ";
-    let main = "#include \"t.h\"\n#define XX(x) (#x, x)\nint main() { return XX(sizeof(legacy::A<char>)); }\n";
+    let main = "#include \"t.h\"\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))\nint main() { return XX(legacy::A<char>); }\n";
     let second = "#define SECOND\n#include \"t.h\"\nint ok() { return legacy::spare(); }\nint use() { return legacy::next(); }\n";
     let summary = run_with_options(
         &root,

@@ -11,7 +11,7 @@ pub(super) enum Source {
 }
 
 impl Source {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         match self {
             Self::Site(at) => blame::location(at),
             Self::Unit(key) => json_obj(vec![("unit", Value::Str(key.to_string()))]),
@@ -51,7 +51,7 @@ pub(super) struct Transition {
     confirmed: BTreeSet<Site>,
 }
 
-fn participants(ladders: &Ladders, table: &Physical, at: &Site) -> BTreeSet<Digest> {
+pub(super) fn participants(ladders: &Ladders, table: &Physical, at: &Site) -> BTreeSet<Digest> {
     let mut keys = ladders.sites[at].subjects.clone();
     if let Some(unit) = ladders.sites[at].unit {
         for peer in &ladders.units[&unit] {
@@ -140,6 +140,9 @@ impl Transition {
             let rung = p.ladders.sites[at].number();
             p.history.entry(at.clone()).or_default().push((p.last_round, rung, why));
         }
+        if let Some(round) = before.batch.evidence_round {
+            p.trace.ledger.audit.rollback(round);
+        }
         p.ladders = before.ladders;
         p.pins = before.pins;
         p.shared_writes = before.shared_writes;
@@ -186,8 +189,10 @@ impl Transition {
         let evidence_round = batch.evidence_round.unwrap_or(round);
         let replay = evidence_round != round;
         let history = replay.then(|| std::mem::take(&mut p.history));
+        p.trace.ledger.audit.replay = Some(evidence_round);
         let unit = p.repair_units(&batch.units, round, context, movers);
         let site = p.step(&batch.failures, round, batch.limit, movers, Some(context));
+        p.trace.ledger.audit.replay = None;
         if let Some(history) = history {
             p.history = history;
             for item in
