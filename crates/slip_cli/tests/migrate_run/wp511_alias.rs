@@ -341,6 +341,13 @@ fn wp511_banked_alias_survives_a_second_pass() {
     let keys: BTreeSet<_> =
         rows(alias, "created").iter().map(|v| v.as_str().unwrap().to_owned()).collect();
     assert_eq!(keys.len(), 2);
+    let units = rows(&result, "created_units");
+    assert_eq!(units.len(), 2);
+    for unit in units {
+        assert_eq!(get_u64(unit, "pass"), Some(1));
+        assert_eq!(get_str(unit, "repair"), Some("old_spelling_alias"));
+        assert!(keys.contains(get_str(unit, "key").unwrap()));
+    }
     assert_eq!(declared_keys(&root), keys);
     verified_readers(&root, &result);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
