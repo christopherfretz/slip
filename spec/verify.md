@@ -2155,9 +2155,10 @@ The observer is **verified** when there is no finding.
    (§7), and the tier is recorded in the shard's `by_outcome` section
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
-   - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key; no other kind (so none of the emitted rule's `derived_only_pre`
-     and `derived_only_post`). A difference on a using-directive or a
+   - **R1. Findings.** Every finding has a key. It must be
+     `derived_indeterminate` or the `indeterminate` of a matched
+     pending default (WP-486 below). This excludes the emitted rule's
+     `derived_only_pre` and `derived_only_post`. A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
      (`revisit7/s2-using-directive`). Such findings are counted in
@@ -2189,15 +2190,18 @@ The observer is **verified** when there is no finding.
      pair in the observer: step 2r reads rows a miss may lack, and which
      pattern a miss belongs to is not compared, so no miss is waived
      beside an accepted pair (stricter than the design note's "no pair
-     whose pattern's template is the miss's specialisation"). Other
-     operand units, instantiations, `<order>` (whatever the class of its
-     miss) and every declared unit must be determinate and equal.
+     whose pattern's template is the miss's specialisation"). The other
+     operand exception is an inherited pending default (WP-508 below).
+     Instantiations and `<order>` (whatever the class of its miss) must
+     be determinate and equal. The only exception for declared units is
+     WP-486 below.
    - **R3. Causes.** In each image, **every** cause of the key (the
      every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
      Kiln declares it did not record: `unaccounted substitution/unaccounted`,
      `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`; on an
-     operand unit that R2 admits, it is `unaccounted kiln/spec-row-miss`
-     only, so any other cause beside the miss fails here. Never
+     operand unit admitted for a miss, it is `unaccounted kiln/spec-row-miss`
+     only, so any other cause beside the miss fails here. A matched
+     pending default admits only its single cause below. Never
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
@@ -2223,17 +2227,120 @@ The observer is **verified** when there is no finding.
      finding's key is indeterminate in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
 
+   **Matched pending defaults (WP-486).** The exception to R1 to R3
+   applies to an `indeterminate` finding on a declared function or
+   specialisation. Both walks must have the same key and kind and
+   exactly the cause `unaccounted ParamData/flags-default-arg-pending`.
+   For the instantiated or merged declaration each walk takes, in
+   parameter order, the indices of the parameters where Kiln records
+   both `default_arg == None` and `DEFAULT_ARG_PENDING`. These lists
+   must be nonempty and equal. R4 still requires equal unit digests
+   and flags on both sides, without its one-sided exception. R5 and
+   every other finding still have to pass.
+
+   Both images must be complete and free of errors. The verify job
+   admits only an `ok` parse on each side, including the pre-image
+   reparse. `slip_kiln::parse` takes the completed value and error
+   count from Kiln's front-end report. A withheld or cut-short result
+   cannot supply that value. An error anywhere in the unit prevents
+   `ok`, including a failed default instantiation or an incomplete
+   class whose deferred declarations were never replayed.
+
+   **Kiln assumptions.** This rule relies on Kiln WP-5474,
+   `spec/ast.md` §16.10 and the cases in
+   `crates/kiln_driver/tests/default_arg_pending.rs`.
+
+   - **Materialisation on use.** A function produced by instantiation
+     can defer a default until the first use that needs it. Except as described below, each
+     use materialises the expression on the corresponding parameter or
+     diagnoses an error. This includes unevaluated operands (`noexcept`,
+     `decltype`, `sizeof` and `requires`), exception specifications,
+     default member initialisers and uses between redeclarations. Failed instantiation
+     restores the pending pair and emits an error. Class replay either
+     finishes or leaves an error. Neither failure can qualify here.
+   - **Known exception for the Clang `enable_if` attribute.** When an
+     attribute condition reads a deferred default, Kiln can disable the
+     candidate without instantiating the default or diagnosing an error.
+     Clang evaluates the condition with that default. Kiln then reports
+     `(None, set)` even though Clang needed the value. Equal pending pairs
+     describe only Kiln's recorded outcomes in this case. The same gap
+     reaches strict verification. Kiln can select the fallback in both
+     images and Slip can report `verified` with no finding, even when a
+     rename changes which overload Clang selects. This can happen without
+     an operand unit. The landing check for Kiln's fix to deferred
+     defaults in `enable_if` conditions must cover the rename that adds
+     `::fresh(int)` to argument-dependent lookup in the deferred default
+     `sizeof(fresh(T{}))`. That change in selection must produce a mismatch
+     or refusal. The same pin update must revise the WP-508 digest fixture
+     that currently pins the fallback selection and the pending pair.
+   - **Inheritance.** A merged declaration that writes no default can
+     inherit a deferred one. For an explicit specialisation of a function
+     or member, read the pair on its first declaration. Later declarations,
+     including a separate definition, can say `(None, clear)` in either
+     case. That pair describes only that declaration. The strict stream
+     and the definition tree retain a pending first declaration when the
+     chain supplies no expression. A default materialised before the
+     specialisation was written can already be present on the first
+     declaration.
+   - **Import.** A module declaration image may defer a parameter's
+     default until its bodies are available. Kiln replays the default
+     for a specialisation that needs it. A materialised imported pattern
+     already carries the expression.
+   - **Pair semantics.** Setting the expression leaves the pending bit
+     unchanged. `(Some, set)` records a materialised deferred default,
+     `(Some, clear)` an expression never deferred on that declaration.
+     Compare both expressions normally. Generic lambda call operators
+     can be eager or lazy depending on the closure's scope. The same
+     pair rule applies in either case.
+
+   Equal `(None, set)` pairs therefore mean only that neither corresponding
+   parameter has an instantiated default to compare. The selected
+   constructor can have one while a deduction guide has none, as can a
+   concrete member specialisation while its pattern has none. Compare
+   those expressions and the written pattern as before. Default template
+   arguments are outside this rule.
+
+   The section counts each such key under cause
+   `ParamData/flags-default-arg-pending`, kind `default_argument`,
+   naming the function in the template census. Verification by outcome
+   leaves the mismatch and the finding in place.
+
+   **Operands of matched pending defaults (WP-508).** An operand
+   unit inherits every cause of its parent (`digest.md` §2.4). The
+   inherited pending cause on a `derived_indeterminate` finding passes
+   R2 and R3 only when all four conditions hold.
+
+   1. On both images the operand key is exactly
+      `Key::operands_of(owner.key).id()` for the same declared owner.
+      No rule maps that part independently. The printed name has no
+      role in the match.
+   2. That owner's own `indeterminate` finding qualifies under WP-486
+      in this comparison, including equal kinds, equal nonempty pending
+      positions, its sole cause, exact R4 and complete error-free parses.
+   3. The operand's own R4 multisets are nonempty and identical,
+      including flags. Neither key can take the one-sided exception.
+   4. Both walks record only operand units for that key and exactly
+      the inherited pending cause. An additional cause on either side
+      disqualifies the operand, whatever its origin.
+
+   Otherwise the ordinary rules and refusal counts still apply. The
+   report counts the qualifying operand under the same cause beside
+   `default_argument`, with kind `operands`. Both findings count
+   under the matched function in the template census. The strict
+   verdict remains a mismatch.
+
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
-   class word; the kind is Kiln's key kind word, or `sentinel`), and the
+   class word, with Kiln's key kind word or `sentinel` for a substitution
+   and `default_argument` for a matched pending default), and the
    16 templates with the most waived keys (keys descending, then name) and
    how many more there were; an operand unit counts under kind
    `operands` and, as its template, the entity whose operands it holds.
-   The digest names that entity only on a key whose every cause is the
-   waivable miss, the only operand key the section can list: a name
-   prints the entity's signature, which nested alias templates can make
-   exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
-   and the number of step 2r pairs only.
+   For an inherited pending cause the judge uses the matched owner's
+   existing name. The digest names the operand separately only for the
+   waivable miss because nested alias templates can make a printed
+   signature exponential in the source. The census depends only on the
+   findings, the walks, the groups and the number of step 2r pairs.
 
    **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
    finding whose key a walk has indeterminate names its *cause*: the
@@ -4226,11 +4333,12 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
   `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
-  in `verified`: the two counts are apart and never summed. A shard whose
-  section waives findings its counters say are not all
-  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
-  section's `keys`, or that has the counter without the section, is not
-  believed: the observer is `failed` (§7).
+  in `verified`. The two counts are apart and never summed. The count
+  of `indeterminate` findings must equal the section's count of matched
+  pending defaults. Every remaining finding must be
+  `derived_indeterminate`. The counter `verify.outcome.waived` must
+  equal the section's `keys` and is absent without the section.
+  Any disagreement makes the observer `failed` (§7).
 - `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
   "What was not waived"): an `indeterminate` or `derived_indeterminate`
   group has `cause`, the cause the shard of its shown finding (the one

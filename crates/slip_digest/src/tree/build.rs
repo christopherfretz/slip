@@ -1695,10 +1695,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 let default = if is_block_scope_param {
                     data.default_arg
                 } else {
-                    let (instantiated, def) = crate::decl_func::written_default(self.w, d);
-                    if !instantiated && def.is_none() && flags & ParamData::DEFAULT_ARG_PENDING != 0
-                    {
-                        s.indeterminate(Cause::Unaccounted("ParamData/flags-default-arg-pending"));
+                    let (pending, def) = crate::decl_func::written_default(self.w, d);
+                    if pending {
+                        s.indeterminate(crate::decl_func::DEFAULT_ARG_MISSING);
                     }
                     def
                 };

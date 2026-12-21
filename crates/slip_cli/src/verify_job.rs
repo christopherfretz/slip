@@ -2047,6 +2047,7 @@ fn key_facts_of(
             debug_assert_eq!(*key, o.key, "outcome_keys follows all_causes");
             outcome::KeyFacts {
                 key: *key,
+                pending_defaults: o.pending_defaults.clone(),
                 kinds: o.kinds.clone(),
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
@@ -3275,6 +3276,7 @@ mod tests {
             let all = (1..=n).map(|k| (d(k), causes.to_vec())).collect();
             let keys = (1..=n)
                 .map(|k| OutcomeKey {
+                    pending_defaults: vec![],
                     key: d(k),
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",
