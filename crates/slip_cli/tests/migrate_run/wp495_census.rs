@@ -131,3 +131,34 @@ fn wp495_a_kept_declarator_can_follow_its_moved_class() {
         "{patch}"
     );
 }
+
+#[test]
+fn wp495_declaration_audit_requires_a_ladder_run_but_plain_audit_works_on_both() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/mover_writes.py");
+    for ladder in [false, true] {
+        let root = test_root("wp495-audit");
+        let options: &[&str] = if ladder { &["--site-ladders"] } else { &[] };
+        run_with_options(&root, "10", "namespace legacy {int x;}\n", "", &[], options);
+        for declarations in [false, true] {
+            let mut cmd = proc::tool("python3");
+            cmd.arg("-I").arg(&script).arg(root.join("summary.json")).arg("--slip").arg(slip_bin());
+            if declarations {
+                cmd.arg("--declarations");
+            }
+            let out = cmd.output().unwrap();
+            let err = String::from_utf8(out.stderr).unwrap();
+            if declarations && !ladder {
+                assert!(!out.status.success() && out.stdout.is_empty());
+                assert_eq!(err, "--declarations requires a ladder run (--site-ladders)\n");
+            } else {
+                assert!(out.status.success(), "{err}");
+                let audit = json::parse(&out.stdout).unwrap();
+                assert_eq!(get_u64(&audit, "movers"), Some(1));
+                assert_eq!(get_u64(&audit, "no_write"), Some(0));
+                if declarations {
+                    assert_eq!(get_u64(&audit, "missing_readers"), Some(0));
+                }
+            }
+        }
+    }
+}
