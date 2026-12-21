@@ -1438,16 +1438,47 @@ fn diff(what: &str, want: &[String], got: &[String]) -> String {
     )
 }
 
-/// Partition of one large unit's expression-range checks (`pending`) across the
-/// existing `PAIR_SHARDS` shards so one large fixture does not pin a single
-/// shard (WP-488). Only the `owner` shard runs the unit's non-`pending` checks
-/// (tier-2 `body`, test 6 references/names, front-end errors, and `none`
-/// tallies), so the union across all shards matches an unsharded run exactly.
-#[derive(Clone, Copy)]
+/// Partition of one large unit's expression-range checks (`pending`) across
+/// `LARGE_PAIR_SHARDS` dedicated tests so one large fixture does not pin a
+/// single shard while being parsed only `LARGE_PAIR_SHARDS` times (WP-488).
+/// Only the `owner` shard runs the unit's non-`pending` checks (tier-2 `body`,
+/// test 6 references/names, front-end errors, and `none` tallies), so the union
+/// across all shards matches an unsharded run exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ExprShard {
     shard: usize,
     total: usize,
     owner: bool,
+}
+
+/// Number of dedicated tests that partition each large pair-test directory
+/// (`>= LARGE_PAIR_DIR_BYTES`), keeping each test under 4 minutes on the hosted
+/// runner while parsing the large unit only `LARGE_PAIR_SHARDS` times (WP-488).
+const LARGE_PAIR_SHARDS: usize = 4;
+
+fn expr_shard_for(shard: usize) -> ExprShard {
+    ExprShard { shard, total: LARGE_PAIR_SHARDS, owner: shard == 0 }
+}
+
+fn expr_shard_takes_pending(expr_shard: Option<ExprShard>, idx: usize) -> bool {
+    expr_shard.is_none_or(|s| idx % s.total == s.shard)
+}
+
+/// Pure partition of `0..total_pending` across `ACTIVE_LARGE_PAIR_SHARDS` using
+/// the exact [`expr_shard_for`] and [`expr_shard_takes_pending`] rules.
+fn partition_large_pending(total_pending: usize) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let mut per_shard = Vec::with_capacity(ACTIVE_LARGE_PAIR_SHARDS.len());
+    let mut owners = Vec::new();
+    for &s in ACTIVE_LARGE_PAIR_SHARDS {
+        let spec = expr_shard_for(s);
+        if spec.owner {
+            owners.push(s);
+        }
+        let taken: Vec<usize> =
+            (0..total_pending).filter(|&idx| expr_shard_takes_pending(Some(spec), idx)).collect();
+        per_shard.push(taken);
+    }
+    (per_shard, owners)
 }
 
 /// Test 4 over one unit: every expression's span (its first and last
@@ -1550,7 +1581,7 @@ fn property_of_sharded(
             } else {
                 let idx = pending_idx;
                 pending_idx += 1;
-                if expr_shard.is_none_or(|s| idx % s.total == s.shard) {
+                if expr_shard_takes_pending(expr_shard, idx) {
                     t.ranges[r.tier as usize] += 1;
                     pending.push((e, r, i, j));
                 }
@@ -2010,13 +2041,45 @@ fn pair_shard_of(rel: &str) -> usize {
     (stable_hash(rel.as_bytes()) as usize) % PAIR_SHARDS
 }
 
-fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
-    digest_pair_dirs(tests).into_iter().filter(|(rel, _)| pair_shard_of(rel) == shard).collect()
+struct PairDirPartition {
+    all: Vec<(String, PathBuf)>,
+    regular: Vec<(String, PathBuf)>,
+    large: Vec<(String, PathBuf)>,
 }
 
-/// Total file size threshold above which a pair-test directory's `pending`
-/// expression checks are partitioned across all `PAIR_SHARDS` shards instead
-/// of running sequentially inside one shard (WP-488).
+fn pair_dir_partition(tests: &Path) -> &'static PairDirPartition {
+    static PARTITION: std::sync::OnceLock<PairDirPartition> = std::sync::OnceLock::new();
+    PARTITION.get_or_init(|| {
+        let all = digest_pair_dirs(tests);
+        let mut regular = Vec::with_capacity(all.len());
+        let mut large = Vec::new();
+        for (rel, dir) in &all {
+            if is_large_pair_dir(dir) {
+                large.push((rel.clone(), dir.clone()));
+            } else {
+                regular.push((rel.clone(), dir.clone()));
+            }
+        }
+        PairDirPartition { all, regular, large }
+    })
+}
+
+fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
+    pair_dir_partition(tests)
+        .regular
+        .iter()
+        .filter(|(rel, _)| pair_shard_of(rel) == shard)
+        .cloned()
+        .collect()
+}
+
+fn large_pair_dirs(tests: &Path) -> Vec<(String, PathBuf)> {
+    pair_dir_partition(tests).large.clone()
+}
+
+/// Total file size threshold above which a pair-test directory is excluded from
+/// the 16 directory shards and given its own `LARGE_PAIR_SHARDS` dedicated
+/// expression-partitioned tests (WP-488).
 const LARGE_PAIR_DIR_BYTES: u64 = 16 * 1024;
 
 fn pair_dir_bytes(dir: &Path) -> u64 {
@@ -2034,13 +2097,7 @@ fn is_large_pair_dir(dir: &Path) -> bool {
     pair_dir_bytes(dir) >= LARGE_PAIR_DIR_BYTES
 }
 
-/// Test 4 (and 6) over every expression of every snippet in `shard` of the
-/// digest's pair tests, both sides. Libtest's threads run the `PAIR_SHARDS`
-/// shards in parallel. Large directories (`>= LARGE_PAIR_DIR_BYTES`) partition
-/// their `pending` expression checks modulo `PAIR_SHARDS` across all shards so
-/// no single large fixture pins one shard.
-fn run_digest_pair_shard(shard: usize) {
-    let tests = digest_tests_dir();
+fn load_pair_support(tests: &Path) -> Vec<(String, String)> {
     let mut support: Vec<(String, String)> = Vec::new();
     for e in std::fs::read_dir(tests.join("support")).into_iter().flatten().flatten() {
         if let (Some(n), Ok(t)) =
@@ -2050,37 +2107,91 @@ fn run_digest_pair_shard(shard: usize) {
         }
     }
     support.sort();
-    let all = digest_pair_dirs(&tests);
-    let mut owned_dirs = 0usize;
-    let mut large_slices = 0usize;
+    support
+}
+
+/// Counts the unsharded `pending` expression-check count of one `Source`
+/// without running `marked_by`, used by `shards_cover_all` to pin the large
+/// directory partition against the real expression count.
+fn count_unsharded_pending(src: &Source) -> usize {
+    with_unit(src, |u| {
+        let ast = u.p.ast;
+        let parsed_toks = parsed_tokens(u);
+        let index: HashMap<Loc, usize> =
+            parsed_toks.iter().enumerate().map(|(k, &(t, _))| (t.span.lo, k)).collect();
+        let mut seen: HashSet<(Loc, Loc)> = HashSet::new();
+        let mut pending = 0usize;
+        for k in 1..=ast.exprs.len() {
+            let Some(e) = u32::try_from(k).ok().and_then(ExprId::try_new) else { continue };
+            let (first, last) = (ast.begin_loc(e), ast.end_loc(e));
+            if !seen.insert((first, last)) {
+                continue;
+            }
+            let Some(r) = file_range(u.p.unit(), first, last) else { continue };
+            let (Some(&i), Some(&j)) = (index.get(&first), index.get(&last)) else { continue };
+            if i <= j && r.tier != Tier::MacroBody {
+                pending += 1;
+            }
+        }
+        pending
+    })
+    .unwrap_or(0)
+}
+
+/// Test 4 (and 6) over every expression of every non-large snippet in `shard`
+/// of the digest's pair tests, both sides. Large directories
+/// (`>= LARGE_PAIR_DIR_BYTES`) are run exclusively by the `LARGE_PAIR_SHARDS`
+/// dedicated tests below so they are parsed `LARGE_PAIR_SHARDS` times instead
+/// of `PAIR_SHARDS` times (WP-488).
+fn run_digest_pair_shard(shard: usize, test_name: &str) {
+    let started = std::time::Instant::now();
+    let tests = digest_tests_dir();
+    let support = load_pair_support(&tests);
+    let dirs = pair_shard_dirs(&tests, shard);
     let mut tally = Tally::default();
-    for (label, dir) in &all {
-        let owner = pair_shard_of(label);
-        if is_large_pair_dir(dir) {
-            if owner == shard {
-                owned_dirs += 1;
-            }
-            large_slices += 1;
-            let part = ExprShard { shard, total: PAIR_SHARDS, owner: owner == shard };
-            for (n, side) in pair_sides(dir, &support).iter().enumerate() {
-                tally.add(property_of_sharded(
-                    side,
-                    &format!("{label} side {n}"),
-                    None,
-                    1,
-                    Some(part),
-                ));
-            }
-        } else if owner == shard {
-            owned_dirs += 1;
-            for (n, side) in pair_sides(dir, &support).iter().enumerate() {
-                tally.add(property(side, &format!("{label} side {n}")));
-            }
+    for (label, dir) in &dirs {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            tally.add(property(side, &format!("{label} side {n}")));
         }
     }
     tally.failures.sort();
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
+            .as_bytes(),
+    );
+    eprintln!("shard {shard:02}: {} pair-test directories", dirs.len());
+    for n in &tally.notes {
+        eprintln!("{n}");
+    }
+    eprint!("{}", tally.report());
+    assert!(tally.failures.is_empty(), "{}\n{}", tally.failures.join("\n"), tally.report());
+}
+
+/// Dedicated expression-partitioned test for all large pair-test directories
+/// (`>= LARGE_PAIR_DIR_BYTES`, WP-488).
+fn run_digest_pair_large_shard(shard: usize, test_name: &str) {
+    let started = std::time::Instant::now();
+    let tests = digest_tests_dir();
+    let support = load_pair_support(&tests);
+    let dirs = large_pair_dirs(&tests);
+    let part = expr_shard_for(shard);
+    let mut tally = Tally::default();
+    for (label, dir) in &dirs {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            tally.add(property_of_sharded(side, &format!("{label} side {n}"), None, 1, Some(part)));
+        }
+    }
+    tally.failures.sort();
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
+            .as_bytes(),
+    );
     eprintln!(
-        "shard {shard:02}: {owned_dirs} pair-test directories ({large_slices} large-dir slices)"
+        "large shard {shard:02}/{LARGE_PAIR_SHARDS}: {} large pair-test directories (owner={})",
+        dirs.len(),
+        part.owner
     );
     for n in &tally.notes {
         eprintln!("{n}");
@@ -2095,7 +2206,19 @@ macro_rules! digest_pair_shards {
         $(
             #[test]
             fn $name() {
-                run_digest_pair_shard($idx);
+                run_digest_pair_shard($idx, stringify!($name));
+            }
+        )+
+    };
+}
+
+macro_rules! digest_large_pair_shards {
+    ($($name:ident => $idx:expr),+ $(,)?) => {
+        const ACTIVE_LARGE_PAIR_SHARDS: &[usize] = &[$($idx),+];
+        $(
+            #[test]
+            fn $name() {
+                run_digest_pair_large_shard($idx, stringify!($name));
             }
         )+
     };
@@ -2120,10 +2243,18 @@ digest_pair_shards! {
     s5_4_test4_property_over_digest_pair_tests_shard_15 => 15,
 }
 
-/// WP-206 item 2 & WP-488: the union of all digest pair-test shards covers every
-/// snippet of the unsharded walk exactly once, and `ACTIVE_PAIR_SHARDS` covers
-/// every residue `0..PAIR_SHARDS` exactly once so large directories'
-/// expression-level slices cover `0..pending.len()` disjointly.
+digest_large_pair_shards! {
+    s5_4_test4_property_over_digest_pair_tests_large_00 => 0,
+    s5_4_test4_property_over_digest_pair_tests_large_01 => 1,
+    s5_4_test4_property_over_digest_pair_tests_large_02 => 2,
+    s5_4_test4_property_over_digest_pair_tests_large_03 => 3,
+}
+
+/// WP-206 item 2 & WP-488 (F2, F4): the union of the `PAIR_SHARDS` regular
+/// shards and `large_pair_dirs` covers every snippet of the unsharded walk
+/// exactly once; for every large directory's actual pending count (and edge
+/// sizes), `partition_large_pending` sums to the unsharded count with disjoint
+/// full coverage of `0..pending` and has exactly one owner shard.
 #[test]
 fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
     let expected_shards: Vec<usize> = (0..PAIR_SHARDS).collect();
@@ -2132,8 +2263,14 @@ fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
         expected_shards.as_slice(),
         "ACTIVE_PAIR_SHARDS must cover every residue 0..PAIR_SHARDS exactly once"
     );
+    let expected_large: Vec<usize> = (0..LARGE_PAIR_SHARDS).collect();
+    assert_eq!(
+        ACTIVE_LARGE_PAIR_SHARDS,
+        expected_large.as_slice(),
+        "ACTIVE_LARGE_PAIR_SHARDS must cover every residue 0..LARGE_PAIR_SHARDS exactly once"
+    );
     let tests = digest_tests_dir();
-    let all = digest_pair_dirs(&tests);
+    let all = &pair_dir_partition(&tests).all;
     assert!(all.len() > 1000, "found only {} pair-test directories", all.len());
     let mut seen: HashSet<String> = HashSet::new();
     let mut total = 0usize;
@@ -2145,20 +2282,63 @@ fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
             assert!(seen.insert(rel.clone()), "snippet `{rel}` landed in more than one shard");
         }
     }
-    assert_eq!(total, all.len(), "sum of shard counts must equal unsharded walk");
-    let large_count = all.iter().filter(|(_, d)| is_large_pair_dir(d)).count();
+    let large = large_pair_dirs(&tests);
+    assert!(!large.is_empty(), "expected at least one large pair-test directory");
+    for (rel, _) in &large {
+        total += 1;
+        assert!(
+            seen.insert(rel.clone()),
+            "large snippet `{rel}` also landed in a regular directory shard"
+        );
+    }
+    assert_eq!(total, all.len(), "sum of regular + large counts must equal unsharded walk");
+    let expected: HashSet<String> = all.iter().map(|(rel, _)| rel.clone()).collect();
+    assert_eq!(seen, expected, "union of shards must equal unsharded walk");
+
+    // Verify pure large-dir partition: exact sum, disjoint full coverage, and
+    // single owner across edge sizes and each real large dir's unsharded count.
+    let check_partition = |what: &str, count: usize| {
+        let (per_shard, owners) = partition_large_pending(count);
+        assert_eq!(
+            owners.len(),
+            1,
+            "{what}: expected exactly one owner shard across ACTIVE_LARGE_PAIR_SHARDS, got {owners:?}"
+        );
+        let sum: usize = per_shard.iter().map(Vec::len).sum();
+        assert_eq!(
+            sum, count,
+            "{what}: sum of shard pending counts ({sum}) != unsharded ({count})"
+        );
+        let mut combined: Vec<usize> = per_shard.into_iter().flatten().collect();
+        combined.sort_unstable();
+        let want: Vec<usize> = (0..count).collect();
+        assert_eq!(combined, want, "{what}: union of shard indices != 0..{count}");
+    };
+    for n in [0, 1, 2, 3, 4, 5, 7, 16, 17, 100] {
+        check_partition(&format!("edge n={n}"), n);
+    }
+    let support = load_pair_support(&tests);
+    for (label, dir) in &large {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            let pending = count_unsharded_pending(side);
+            assert!(pending > 0, "{label} side {n} had 0 pending ranges");
+            check_partition(&format!("{label} side {n}"), pending);
+            eprintln!(
+                "large_dir={label} side={n} pending={pending} shards={LARGE_PAIR_SHARDS} owners=1"
+            );
+        }
+    }
+
     let mut list_buf = String::new();
-    for (rel, _) in &all {
+    for (rel, _) in all {
         let _ = writeln!(list_buf, "{rel}");
     }
     let list_hash = stable_hash(list_buf.as_bytes());
     eprintln!(
         "pair-test union: dirs={} large_dirs={} fnv1a={list_hash:016x}",
         all.len(),
-        large_count
+        large.len()
     );
-    let expected: HashSet<String> = all.into_iter().map(|(rel, _)| rel).collect();
-    assert_eq!(seen, expected, "union of shards must equal unsharded walk");
 }
 
 // ---------------------------------------------------------------------
