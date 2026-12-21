@@ -1133,6 +1133,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     continue;
                 }
             };
+            let _ = write!(out, "{}", result.routed_report);
             // Match the exact pass-local insertions before composition
             // replaces the winner's set and the frame takes its trials.
             let pass_aliases = result

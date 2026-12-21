@@ -13,7 +13,10 @@ fn run(main: &str, extra: &str, policy: &str, uses: &str) -> (Value, String) {
     let generated = root.join("src/gen.inc");
     let header = format!("{extra}{TYPES}");
     let summary = run_with_options(
-        &root, "10", main, policy,
+        &root,
+        "10",
+        main,
+        policy,
         &[("t.h", &header), ("gen.inc", uses), ("b.cpp", "#include \"t.h\"\n")],
         &["--site-ladders", "--rebuilt", generated.to_str().unwrap()],
     );
@@ -40,7 +43,8 @@ fn wp537_whole_namespace_already_retargets_without_trial() {
     assert!(patch.contains("+using namespace acme;"));
 }
 
-const SPLIT: &str = "namespace acme { int x; }\nnamespace legacy { inline int spare(){ return 2; } }\n";
+const SPLIT: &str =
+    "namespace acme { int x; }\nnamespace legacy { inline int spare(){ return 2; } }\n";
 const STAY: &str = "stay legacy::spare\n";
 
 #[test]

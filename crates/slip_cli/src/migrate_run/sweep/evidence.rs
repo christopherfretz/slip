@@ -864,6 +864,65 @@ impl Element {
 mod tests;
 
 impl Audit {
+    // Map-local slot numbers may change. Only the original physical
+    // nomination identifies a pair that has already lost its vote.
+    pub(super) fn pair_spent(&self, at: &Site) -> bool {
+        let Site::Range(r) = at else { return false };
+        let origin = Origin::Site(SiteId::Range(r.clone()));
+        self.elements.iter().any(|e| {
+            e.kind == "directive_pair"
+                && e.origin == origin
+                && e.requesters.values().any(|r| r.spent.is_some())
+        })
+    }
+
+    pub(super) fn pair_trial(&self, at: &Site, round: u64) -> Option<Site> {
+        let Site::Range(r) = at else { return None };
+        let origin = Origin::Site(SiteId::Range(r.clone()));
+        self.elements
+            .iter()
+            .rev()
+            .find(|e| {
+                e.kind == "directive_pair"
+                    && e.origin == origin
+                    && e.round == round
+                    && e.state == "trial"
+            })?
+            .change
+            .clone()
+    }
+
+    pub(super) fn routed_report(&self) -> String {
+        let mut report = String::new();
+        for e in &self.elements {
+            let Origin::Site(SiteId::Range(owner)) = &e.origin else { continue };
+            if e.kind != "directive_pair" || !e.requesters.keys().any(|r| r != &e.origin) {
+                continue;
+            }
+            let _ = writeln!(
+                report,
+                "directive pair {}:{}..{} {} requesters={}",
+                String::from_utf8_lossy(&owner.path),
+                owner.lo,
+                owner.hi,
+                e.state,
+                e.requesters.len()
+            );
+            for requester in e.requesters.keys() {
+                if let Origin::Site(SiteId::Range(r)) = requester {
+                    let _ = writeln!(
+                        report,
+                        "  requested by {}:{}..{}",
+                        String::from_utf8_lossy(&r.path),
+                        r.lo,
+                        r.hi
+                    );
+                }
+            }
+        }
+        report
+    }
+
     // A restored base may repeat the comparison that requested the pair.
     // Let only its requesting sites continue with the next repair.
     pub(super) fn retry_requesters(&self, slot: &Site, progress: &mut Progress) {
