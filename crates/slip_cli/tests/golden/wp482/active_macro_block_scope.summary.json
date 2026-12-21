@@ -20,25 +20,25 @@
       "waived_arms": 0
     },
     "a8": {
-      "closed_cuts": 4,
-      "closed_groups": 0,
+      "closed_cuts": 6,
+      "closed_groups": 1,
       "enabled": true,
       "hazards": [
         {
           "commands": 1,
-          "cuts": 4,
+          "cuts": 6,
           "instances": 1,
           "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:2@32-36 opener=<root>/src/tied.h:2@32-36 arms=[] observed={order=Before obligation=agreement demoted=true}"
         },
         {
           "commands": 1,
-          "cuts": 4,
+          "cuts": 6,
           "instances": 1,
           "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
         },
         {
           "commands": 1,
-          "cuts": 4,
+          "cuts": 6,
           "instances": 1,
           "record": "R4H3GapMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
         }
@@ -115,7 +115,7 @@
       "contested": {},
       "edit_set_id": "<normalized>",
       "edit_set_state": "accepted",
-      "edits": 7,
+      "edits": 5,
       "fallback_added": 0,
       "fallback_total": 0,
       "fold_error": null,
@@ -149,7 +149,7 @@
       "macro_held": 0,
       "macro_pin_none": 0,
       "macro_pin_none_by_reason": {},
-      "movers": 6,
+      "movers": 4,
       "peak_rss_max": "<normalized>",
       "peak_rss_sum": "<normalized>",
       "pin_none_by_reason": {},
@@ -158,7 +158,9 @@
       "pins_hf_only": 0,
       "pins_per_use": 0,
       "pins_total": 0,
-      "placement_assumptions": {},
+      "placement_assumptions": {
+        "A8-observed-unit": 1
+      },
       "planned": 1,
       "publication": {
         "checked": true,
@@ -176,28 +178,40 @@
       "s8_units": 0,
       "sites_by_reason": {},
       "stay_not_honoured": 0,
-      "stay_seeds_by_rule": {},
-      "stay_set_size": 0,
-      "stayers": 0,
+      "stay_seeds_by_rule": {
+        "S2": 1,
+        "S7": 1
+      },
+      "stay_set_size": 2,
+      "stayers": 2,
       "stop_reason": "refusal_free",
-      "t2_entities": [],
+      "t2_entities": [
+        {
+          "declaration": "<root>/src/tied.h",
+          "key": "76f5af0214e940ad7ebf0d2553e8dfaa122f4e02c6519aa0e899f129392324a5",
+          "name": "bx"
+        }
+      ],
       "unparsed": 0,
       "wall_ns": "<normalized>",
       "wrap_causes": {},
-      "wraps": 0
+      "wraps": 2
     }
   ],
   "rounds_run": 1,
   "sides": {
-    "movers_len": 6,
-    "stayers_len": 0
+    "movers_len": 4,
+    "stayers_len": 2
   },
   "stayer_census": {
-    "by_rule": {},
-    "moved_pct": 100.0,
-    "movers": 6,
+    "by_rule": {
+      "S2:declared_only": 1,
+      "S7:dependent_to_primary": 1
+    },
+    "moved_pct": 66.7,
+    "movers": 4,
     "pinned_by_class": {},
-    "stayers": 0
+    "stayers": 2
   },
   "stop_reason": "refusal_free",
   "to": "acme",
@@ -224,7 +238,7 @@
           "round": 1,
           "rq_dropped": {},
           "rq_emitted": {
-            "reroot": 5
+            "reroot": 4
           },
           "rq_retained": {}
         }

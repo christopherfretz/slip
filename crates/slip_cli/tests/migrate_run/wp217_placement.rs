@@ -1125,8 +1125,11 @@ fn wp482_golden_active_macro_hidden_friend() {
     );
 }
 
-/// WP-482 (F1, F2): active macro-defined namespace with a block-scope `--from`
-/// entity (`extern int bx;`), compared byte-for-byte against main goldens.
+/// WP-482 (F1, F2, F8): active macro-defined namespace with a block-scope
+/// `--from` entity (`extern int bx;`) declared ONLY at block scope in `tied.h`
+/// (no namespace-scope `bx` definition in `first.cpp`), compared byte-for-byte
+/// against main (`996d01dfc`) goldens. Dropping `block_scope_ties` from
+/// `discover_members` (mutant M1b) fails this test with `unit_unknown`.
 #[test]
 fn wp482_golden_active_macro_block_scope() {
     wp482_check_main_golden(
@@ -1149,7 +1152,6 @@ fn wp482_golden_active_macro_block_scope() {
          }\n\
          }\n",
         "#include \"tied.h\"\n\
-         namespace legacy { int bx = 7; }\n\
          int main() { return legacy::caller_fn() + legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 19; }\n",
         include_str!("../golden/wp482/active_macro_block_scope.patch"),
         include_str!("../golden/wp482/active_macro_block_scope.summary.json"),
@@ -1158,9 +1160,17 @@ fn wp482_golden_active_macro_block_scope() {
     );
 }
 
-/// WP-482 (F1, F2): active macro-defined namespace with a keyless partial
+/// WP-482 (F1, F2, F8): active macro-defined namespace with a keyless partial
 /// specialisation and keyless deduction guide (WJ1), compared byte-for-byte
-/// against main goldens.
+/// against main (`996d01dfc`) goldens.
+///
+/// Note: for keyless specialisations and deduction guides, dropping
+/// `keyless::specialisation_ties` during discovery changes only the dropped
+/// discovery census and cannot change `migrate run`'s emitted patch, summary,
+/// or hazards; that mutant (M1c) is killed directly by the census-parity unit
+/// tests `relocate::discovery_tests::wp482_discover_places_keyless_partial_specialisation`
+/// and `relocate::discovery_tests::wp482_discover_places_keyless_deduction_guide`
+/// in `crates/slip_refactor/src/relocate/discovery_tests.rs`.
 #[test]
 fn wp482_golden_active_macro_keyless_spec() {
     wp482_check_main_golden(
