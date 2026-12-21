@@ -2,12 +2,12 @@
 use super::wp463_ladders::{report, rows};
 use super::*;
 
-const FIRST: u64 = 1 << 63;
+pub(super) const FIRST: u64 = 1 << 63;
 
 // The rebuilt file needs the old names. Each alias also imports a better
 // overload visible only in third.cpp. The static_assert there fails on a
 // separate variable, so the diagnostic has no route to the responsible alias.
-fn fixture(root: &Path, names: usize) {
+pub(super) fn fixture(root: &Path, names: usize) {
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
     let mut header = String::from(
@@ -82,7 +82,7 @@ fn command(root: &Path, dir: &Path, budget: usize, reuse: bool) -> std::process:
     cmd
 }
 
-fn run(root: &Path, dir: &Path, budget: usize, reuse: bool) -> Value {
+pub(super) fn run(root: &Path, dir: &Path, budget: usize, reuse: bool) -> Value {
     let output = command(root, dir, budget, reuse).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
@@ -90,7 +90,7 @@ fn run(root: &Path, dir: &Path, budget: usize, reuse: bool) -> Value {
     summary
 }
 
-fn checkpoint(dir: &Path, round: u64) -> PathBuf {
+pub(super) fn checkpoint(dir: &Path, round: u64) -> PathBuf {
     dir.join(format!("rounds/site-ladders-{round}.json"))
 }
 
@@ -234,24 +234,11 @@ fn wp529_two_restores_reuse_one_control_then_accepted_pins_replace_it() {
 
 #[test]
 fn wp529_restart_after_control_judges_that_control_again() {
-    use std::time::{Duration, Instant};
     let root = test_root("wp529-restart");
     fixture(&root, 1);
     let dir = root.join("run");
     let control = FIRST + 2;
-    let mut child = command(&root, &dir, 5, true).spawn().unwrap();
-    let path = checkpoint(&dir, control);
-    let start = Instant::now();
-    while !path.is_file()
-        && child.try_wait().unwrap().is_none()
-        && start.elapsed() < Duration::from_mins(1)
-    {
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    child.kill().unwrap();
-    let status = child.wait().unwrap();
-    assert!(!status.success() && !dir.join("summary.json").exists(), "{status:?}");
-    let doc = json::parse(&fs::read(path).unwrap()).unwrap();
+    let doc = interrupt(&root, &dir, 5, control);
     let previous = &rows(doc.get("site_ladders").unwrap(), "blame")[2];
     assert_eq!(get_str(previous.get("isolation").unwrap(), "stage"), Some("control"));
     let plan_dir = fs::read_dir(dir.join("store/runs")).unwrap().next().unwrap().unwrap();
@@ -267,4 +254,21 @@ fn wp529_restart_after_control_judges_that_control_again() {
     assert_eq!(Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap(), plan);
     assert_ne!(started(), interrupted);
     check_steps(&dir, &summary, 6, &[(5, 3)]);
+}
+
+pub(super) fn interrupt(root: &Path, dir: &Path, budget: usize, control: u64) -> Value {
+    use std::time::{Duration, Instant};
+    let mut child = command(root, dir, budget, true).spawn().unwrap();
+    let path = checkpoint(dir, control);
+    let start = Instant::now();
+    while !path.is_file()
+        && child.try_wait().unwrap().is_none()
+        && start.elapsed() < Duration::from_mins(1)
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    assert!(!status.success() && !dir.join("summary.json").exists(), "{status:?}");
+    json::parse(&fs::read(path).unwrap()).unwrap()
 }

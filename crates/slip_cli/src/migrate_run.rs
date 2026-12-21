@@ -1060,7 +1060,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if !projection.project_isolation(&fold_out.pins.pins) {
                 projection.replay_writes(repairs::Context { table, rule: &rule }, &live);
             }
-            projection.carry_accepted(table, &live);
+            projection.carry_accepted(table, &live, &fold_out.pins.pins.iter().copied().collect());
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
