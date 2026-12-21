@@ -1716,6 +1716,7 @@ fn collisions(
 
 #[cfg(test)]
 mod tests {
+    include!("zz_wp527_review.rs");
     use super::*;
 
     #[test]
