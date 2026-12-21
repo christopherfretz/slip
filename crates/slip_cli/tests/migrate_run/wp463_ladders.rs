@@ -275,35 +275,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
             }
             assert!(pins.is_empty());
         }
-        for pin in pins.iter().filter(|pin| get_str(pin, "reason") != Some("same_side")) {
-            if get_field(pin, "unit") == Some(&Value::Bool(true)) {
-                // WP-465: the finding names the declaration of k. The
-                // split overload is considered only on the fresh image.
-                assert_eq!(class, "found_split");
-                let first = &rows(result, "blame")[0];
-                assert_eq!(get_u64(first, "sites_refuted"), Some(0));
-                assert_eq!(get_u64(first, "units_refuted"), Some(1));
-                let finding = &rows(first, "refutations")[0];
-                assert_eq!(get_str(finding, "reason"), Some("finding"));
-                assert_eq!(get_str(finding, "blame"), Some("unit"));
-                assert_eq!(get_str(finding, "target"), get_str(pin, "key"));
-                assert_eq!(get_u64(first, "verify_round"), get_u64(pin, "verify_round"));
-                let detail = get_field(finding, "evidence").unwrap();
-                assert_eq!(get_str(detail, "key"), get_str(pin, "key"));
-                assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(4));
-                continue;
-            }
-            assert!(sites.iter().any(|s| {
-                get_str(pin, "path") == get_str(s, "path")
-                    && get_u64(pin, "lo") == get_u64(s, "lo")
-                    && rows(s, "refutations").iter().any(|r| {
-                        get_u64(pin, "verify_round") == get_u64(r, "verify_round")
-                            && get_u64(pin, "rung") == get_u64(r, "rung")
-                            && get_str(pin, "refuted_by").or_else(|| get_str(pin, "reason"))
-                                == get_str(r, "reason")
-                    })
-            }));
-        }
+        check_pin_sources(pins, sites, result, class);
         // The refusal belongs to the initial map. It can disappear
         // after the planner knows the pin.
         let initial = rows(result, "replans").first().unwrap_or(result);
@@ -1655,3 +1627,35 @@ int main() { return XX(legacy::f()); }
 
 #[path = "wp466_wraps.rs"]
 mod wp466_wraps;
+
+fn check_pin_sources(pins: &[Value], sites: &[Value], result: &Value, class: &str) {
+    for pin in pins.iter().filter(|pin| get_str(pin, "reason") != Some("same_side")) {
+        if get_field(pin, "unit") == Some(&Value::Bool(true)) {
+            // WP-465: the finding names the declaration of k. The
+            // split overload is considered only on the fresh image.
+            assert_eq!(class, "found_split");
+            let first = &rows(result, "blame")[0];
+            assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+            assert_eq!(get_u64(first, "units_refuted"), Some(1));
+            let finding = &rows(first, "refutations")[0];
+            assert_eq!(get_str(finding, "reason"), Some("finding"));
+            assert_eq!(get_str(finding, "blame"), Some("unit"));
+            assert_eq!(get_str(finding, "target"), get_str(pin, "key"));
+            assert_eq!(get_u64(first, "verify_round"), get_u64(pin, "verify_round"));
+            let detail = get_field(finding, "evidence").unwrap();
+            assert_eq!(get_str(detail, "key"), get_str(pin, "key"));
+            assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(4));
+            continue;
+        }
+        assert!(sites.iter().any(|s| {
+            get_str(pin, "path") == get_str(s, "path")
+                && get_u64(pin, "lo") == get_u64(s, "lo")
+                && rows(s, "refutations").iter().any(|r| {
+                    get_u64(pin, "verify_round") == get_u64(r, "verify_round")
+                        && get_u64(pin, "rung") == get_u64(r, "rung")
+                        && get_str(pin, "refuted_by").or_else(|| get_str(pin, "reason"))
+                            == get_str(r, "reason")
+                })
+        }));
+    }
+}
