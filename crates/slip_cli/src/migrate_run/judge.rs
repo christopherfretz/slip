@@ -360,13 +360,27 @@ impl Basis<'_> {
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_round()?;
-            let (report, checked, verify_cpu_ns) = self.compare(
+            let (report, _, verify_cpu_ns) = self.compare(
                 round,
                 (overlay_id, &image),
                 (declared, *declared_id),
                 &sites,
                 None,
                 err,
+            )?;
+            let (checked, verdict) = super::pending::judge(
+                self.store,
+                super::pending::survey(self.tracks),
+                &report,
+                &overlay,
+                JudgeInput {
+                    plan: self.plan_id,
+                    declared: *declared_id,
+                    round,
+                    overlay: overlay_id,
+                    sites: &sites,
+                },
+                BTreeSet::new(),
             )?;
             let mut pass = Pass {
                 verify_round: round,
@@ -383,8 +397,7 @@ impl Basis<'_> {
             };
             // A partial comparison cannot drive a fallback, a pin or even a
             // preview. Return the attempted image to the publication gate.
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+
             if !verdict.missing.is_empty() {
                 counts.passes.push(pass);
                 return Ok((
@@ -453,7 +466,7 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+
                 let carried =
                     (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
                 let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));

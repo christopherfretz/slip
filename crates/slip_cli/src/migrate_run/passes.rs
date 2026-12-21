@@ -490,7 +490,7 @@ pub fn gate(
     let sites = slip_verify::run::migration::final_sites(overlay)
         .ok_or_else(|| Failure::Input("invalid final spelling scope".into()))?;
     let mut placement = crate::verify_diagnostics::Evidence::new();
-    let (report, checked, _) = basis.compare(
+    let (report, _, _) = basis.compare(
         round,
         (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
         (declared, decl),
@@ -498,9 +498,20 @@ pub fn gate(
         Some(&mut placement),
         err,
     )?;
-    let mut verdict =
-        super::publication::verdict_of(&report, &checked, overlay, round, BTreeSet::new());
-    super::pending::classify(basis.store, basis.tracks, &report, overlay, &mut verdict)?;
+    let (checked, verdict) = super::pending::judge(
+        basis.store,
+        super::pending::survey(basis.tracks),
+        &report,
+        overlay,
+        slip_verify::run::migration::JudgeInput {
+            plan: basis.plan_id,
+            declared: decl,
+            round,
+            overlay: id,
+            sites: &sites,
+        },
+        BTreeSet::new(),
+    )?;
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {

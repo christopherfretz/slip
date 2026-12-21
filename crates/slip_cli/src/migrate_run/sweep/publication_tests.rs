@@ -120,3 +120,18 @@ fn wp471_run_wide_lists_issues_even_without_a_global_failure() {
         );
     }
 }
+
+#[test]
+fn wp553_open_pending_group_vetoes_an_otherwise_publishable_image() {
+    use super::super::issues::{Issue, Source};
+    use super::super::publication::{Decision, Verdict, decide};
+    let checked = checked();
+    let empty = BTreeSet::new();
+    let mut verdict = Verdict { checked: true, ..Verdict::default() };
+    // No direct reader rejection or refuted slot can mask either veto.
+    assert!(publishable(&checked, &verdict, 1, 1));
+    assert_eq!(decide(&empty, &empty, Some(&verdict)), Decision::Publish);
+    verdict.issues.push(Issue::new("ownership_pending", Source::Missing, vec![]));
+    assert!(!publishable(&checked, &verdict, 1, 1));
+    assert_eq!(decide(&empty, &empty, Some(&verdict)), Decision::Repair);
+}

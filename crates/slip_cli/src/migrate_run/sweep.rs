@@ -1666,7 +1666,7 @@ impl Projection {
                 })
                 .flatten();
             let source = cached.as_ref().map(|saved| saved.source);
-            let (report, checked, evidence, cpu) = if let Some(saved) = cached {
+            let (report, _, evidence, cpu) = if let Some(saved) = cached {
                 self.trace.reused += 1;
                 self.trials.read_imports(basis.store, &set, &overlay, &saved.evidence.imports);
                 (saved.report, saved.checked, saved.evidence, 0)
@@ -1730,8 +1730,20 @@ impl Projection {
                 set: &set,
             };
             pending = Some(round);
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let (checked, verdict) = super::pending::judge(
+                basis.store,
+                |id| self.survey.pending_sites.get(&id).copied().flatten(),
+                &report,
+                &overlay,
+                slip_verify::run::migration::JudgeInput {
+                    plan: basis.plan_id,
+                    declared: declared_id,
+                    round,
+                    overlay: overlay_id,
+                    sites: &sites,
+                },
+                BTreeSet::new(),
+            )?;
             self.differences(basis.selected, &verdict, &overlay, &set, &report, &evidence);
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();
@@ -1761,13 +1773,7 @@ impl Projection {
                 stop = "incomplete_verification";
                 break;
             }
-            super::pending::classify_with(
-                basis.store,
-                |id| self.survey.pending_sites.get(&id).copied().flatten(),
-                &report,
-                &overlay,
-                &mut verdict,
-            )?;
+
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {

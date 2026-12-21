@@ -2571,6 +2571,8 @@ mod wp550_changed;
 mod wp438_diagnostics;
 #[path = "migrate_run/wp477_ownership.rs"]
 mod wp477_ownership;
+#[path = "migrate_run/wp474_gate.rs"]
+mod wp474_gate;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
@@ -3269,6 +3271,9 @@ mod wp476_passes;
 mod wp530_forwarders;
 #[path = "migrate_run/wp535.rs"]
 mod wp535;
+
+#[path = "migrate_run/wp553_changed.rs"]
+mod wp553_changed;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
