@@ -290,6 +290,10 @@ pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
+///
+/// Callers computing a digest must first exclude units with error
+/// diagnostics. The AST alone cannot establish that a recovered
+/// constructor's initializer list is complete (Kiln AST §8.6).
 pub struct Input<'a> {
     pub ast: &'a kiln::ast::Ast,
     pub sm: &'a kiln::source::SourceManager,

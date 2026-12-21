@@ -939,6 +939,7 @@ fn every_fixture_has_a_test() {
 }
 
 wrong_images! {
+    wp474_new_root_captures_the_call => "wp474/new-root-capture";
     wp193_a_p04b_inline_multi_to => "wp193/a-p04b-inline-multi-to";
     wp193_a_p04b_inline_multi_to_right => "wp193/a-p04b-inline-multi-to-right";
     wp193_a_p06c_define_name_qualifier => "wp193/a-p06c-define-name-qualifier";

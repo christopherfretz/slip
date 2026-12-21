@@ -16,6 +16,8 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod pre_cache;
+
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::hash::BuildHasher;
@@ -34,7 +36,7 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::{Lookups, ParseOptions};
+use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
@@ -141,7 +143,6 @@ struct PreImage {
 /// or cannot be decoded when `Declared.existing_openings` is not empty; a
 /// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
 /// observer's main file.
-#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
 }
@@ -180,14 +181,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if job.transform.is_some() {
         return Err("a verify job with a transform".to_owned());
     }
-    let rules = params.declared.rules();
     let files = params.declared.files();
-    let rules_id = params.declared.rules_id();
     let observer = &job.observer;
 
     // Step 0: the pre shard.
     let pre = read_pre(store, job, params.pre)?;
-    let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
     let pre_digests = pre
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
@@ -207,48 +205,106 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let sums: Vec<GroupSum> =
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
-    // The overlay form (§5.1, WP-074) loads "the pre shard's inputs (every
-    // file of the overlay if the pre shard is not usable)" first.
-    let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
-    let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first, &active_openings, diagnostics)?;
+    let mut work = slip_model::VerifyWork::default();
+    let walk = VerifyWalk {
+        store,
+        params,
+        observer,
+        pre,
+        active_openings: &active_openings,
+        work: &mut work,
+    };
+    let before = observer_frontend_runs();
+    let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
+    work.frontend_runs += observer_frontend_runs() - before;
+    slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some((mut output, lookups)) = output else {
+    let Some(Judged { mut post, verdict, made, fixed }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
+    // Publish only after the parse and its callback have both succeeded.
+    if !params.declared.rules().is_empty() {
+        shard.pending_sites =
+            crate::migrate_run::pending::publish(store, post.ownership_pending.as_ref())?;
+        post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
+    }
+    post.counters.append(&mut shard.counters);
+    Ok(post.finish(&mut shard, verdict))
+}
+
+/// State kept while the front end owns the post unit. Only the final
+/// loading iteration consumes the pre shard and runs the comparison.
+struct VerifyWalk<'a> {
+    store: &'a Store,
+    params: &'a Params,
+    observer: &'a Observer,
+    pre: Option<Pre>,
+    active_openings: &'a [ExistingOpening],
+    work: &'a mut slip_model::VerifyWork,
+}
+
+struct Judged {
+    post: Post,
+    verdict: Verdict,
+    made: Vec<slip_digest::Made>,
+    fixed: Vec<slip_digest::Fixed>,
+}
+
+impl VerifyWalk<'_> {
+    fn judge(
+        &mut self,
+        unit: &slip_kiln::Unit<'_>,
+        input: &slip_digest::Input<'_>,
+        mut output: Output,
+        through: Option<Through<'_>>,
+    ) -> Result<Judged, String> {
+        let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
+        let made = std::mem::take(&mut output.made);
+        let fixed = std::mem::take(&mut output.fixed);
+        // Kiln runs this callback on its own thread. Count nested calls
+        // here, separately from the worker thread's post loading loop.
+        let before = observer_frontend_runs();
+        let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        self.work.frontend_runs += observer_frontend_runs() - before;
+        Ok(Judged { post, verdict, made, fixed })
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+fn compare_live(
+    walk: &mut VerifyWalk<'_>,
+    post_inputs: &[FileRef],
+    lookups: &Lookups,
+    input: &slip_digest::Input<'_>,
+    mut output: Output,
+    mut through: Option<Through<'_>>,
+) -> Result<(Post, Verdict), String> {
+    let (params, observer, active_openings) = (walk.params, walk.observer, walk.active_openings);
+    let pre = walk.pre.take();
+    let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
+    let rules = params.declared.rules();
+    let files = params.declared.files();
+    let rules_id = params.declared.rules_id();
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
-    // WP-150 stage 2: section 35 (ownership list blobs) and its counters,
-    // on every `ok` verify shard under non-empty rules (inert for verdicts).
-    let ownership = if rules.is_empty() {
-        None
-    } else {
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
-        let made = std::mem::take(&mut output.made);
-        let fixed = std::mem::take(&mut output.fixed);
-        Some(publish_ownership_lists(store, &made, &fixed, published)?)
-    };
-    let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
+    let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
-    post.ownership = ownership;
-    let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
-        Ok(post.finish(&mut shard, unverifiable(reason, pre_id, rules_id)))
-    };
+    let unverifiable_now =
+        |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
 
     // Step 2: P1 to P3, G1, L1, G4, G5, G6, O2, N1, C.
     let Some(pre) = pre else {
-        return unverifiable_now(post, shard, "pre-image: no map shard");
+        return unverifiable_now(post, "pre-image: no map shard");
     };
     if pre.shard.outcome.status != Status::Ok {
         let reason = format!("pre-image: the map shard is {}", pre.shard.outcome.status.name());
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // WP-136 (`spec/digest.md` §10, §12): carry the pre-image map shard's
     // `digest.invalid.unmarked` count into the verify shard so `Report`
@@ -260,36 +316,33 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         .find(|c| c.name == "digest.invalid.unmarked")
         .map_or(0, |c| c.value);
     let Some(pre_digests) = pre.shard.digests.as_ref() else {
-        return unverifiable_now(post, shard, "pre-image: the map shard has no digests");
+        return unverifiable_now(post, "pre-image: the map shard has no digests");
     };
-    let Some(post_inputs) = shard.inputs.as_ref() else {
-        return Err("the post-image parsed without error and has no inputs".to_owned());
-    };
-    let guards = step_2_guards(params, observer, &pre, post_inputs, &lookups, through.as_ref());
+    let guards = step_2_guards(params, observer, &pre, post_inputs, lookups, through.as_ref());
     if let Some(reason) = guards {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // Guard RB (WP-118 R6.3): after the form's other guards, before
     // `comparable`.
     if let Some(reason) = guard_rb(&params.image, &walked_rebuilt.declares) {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     if let Some(reason) = not_comparable(pre_digests, &post.digests) {
-        return unverifiable_now(post, shard, &reason);
+        return unverifiable_now(post, &reason);
     }
     // §4.4 (WP-112): the notes, on both paths that compare (a declared
     // rename leaves the sums equal). A map shard with digests has names
     // (`spec/model.md` §8.7), so this guard cannot fire on a shard the
     // store gave back; it is kept so that no note is ever "none" by default.
     let Some(pre_names) = pre.shard.names.as_ref() else {
-        return unverifiable_now(post, shard, "pre-image: the map shard has no names section");
+        return unverifiable_now(post, "pre-image: the map shard has no names section");
     };
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
+        AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
         AtSums::Differing(g) => g,
     };
     if g.is_empty() {
@@ -299,6 +352,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         return Err("at_sums gave no differing group for sums that differ".to_owned());
     }
     post.differing = g.len() as u64;
+
+    // Record the post lookup bindings before doing the pre-image work.
+    let witness = (params.locate > 0).then(|| {
+        PostWitness::capture(params.image.command(&observer.command), post_inputs, lookups)
+    });
 
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
@@ -318,6 +376,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         post_held.retain(|idx| exact.contains(idx));
     }
     let parsed = pre_image(
+        walk.store,
+        walk.work,
         observer,
         params,
         &pre,
@@ -333,7 +393,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
         Ok(parsed) => parsed,
-        Err(reason) => return unverifiable_now(post, shard, &reason),
+        Err(reason) => return unverifiable_now(post, &reason),
     };
 
     // Step 5: the verdict from the comparison.
@@ -414,88 +474,52 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
-    // Step 6: names, from a second parse of the post-image; G3.
+    // Step 6: trace just the chosen keys on the same live post unit.
+    // G3 still rechecks what a fresh parse would read, including files
+    // reached by a different spelling and the overlay's disk fallbacks.
+    let trace = |wanted: &[Digest]| {
+        let side = locate::take(
+            input,
+            rules,
+            files,
+            params.declared.existing(),
+            params.declared.existing_local(),
+            active_openings,
+            params.declared.tokens(),
+            wanted,
+        );
+        (*side.tu() == post.digests.tu
+            && witness.as_ref().is_some_and(|w| {
+                w.matches(&params.image.command(&observer.command), post_inputs, through.as_ref())
+            }))
+        .then_some(side)
+    };
     if v.total > 0 && locate_n > 0 {
-        let existing = params.declared.existing();
-        let existing_local = params.declared.existing_local();
-        let take = |input: &slip_digest::Input<'_>| {
-            let tokens = params.declared.tokens();
-            locate::take(
-                input,
-                rules,
-                files,
-                existing,
-                existing_local,
-                &active_openings,
-                tokens,
-                &keys,
-            )
-        };
-        let again = post_again(params, through.as_ref(), observer, job.round, take);
-        post.reparsed += 1;
-        let (again_shard, post_side) = again?;
-        let same = again_shard.outcome.status == Status::Ok
-            && again_shard.inputs == shard.inputs
-            && post_side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
-        match post_side {
-            Some(post_side) if same => {
-                locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
-                locate::fill_one_sided(
-                    &mut one_sided,
-                    locate_n,
-                    pre_side.as_ref(),
-                    Some(&post_side),
-                );
-                (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
-                sides = (pre_side, Some(post_side));
-            }
-            _ => {
-                post.by_kind = [0; 8];
-                post.outcome = None;
-                post.not_waived.clear();
-                post.finding_causes.clear();
-                post.operands_one_sided = 0;
-                one_sided.clear();
-                v = unverifiable("post-image: changed during the job", pre.id, rules_id);
-            }
+        if let Some(post_side) = trace(&keys) {
+            locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
+            (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
+            sides = (pre_side, Some(post_side));
+        } else {
+            post.by_kind = [0; 8];
+            post.outcome = None;
+            post.not_waived.clear();
+            post.finding_causes.clear();
+            post.operands_one_sided = 0;
+            one_sided.clear();
+            v = unverifiable("post-image: changed during the job", pre.id, rules_id);
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
-        let post_side = if post_keys.is_empty() {
-            None
-        } else {
-            let existing = params.declared.existing();
-            let existing_local = params.declared.existing_local();
-            let take = |input: &slip_digest::Input<'_>| {
-                locate::take(
-                    input,
-                    rules,
-                    files,
-                    existing,
-                    existing_local,
-                    &active_openings,
-                    params.declared.tokens(),
-                    &post_keys,
-                )
-            };
-            let again = post_again(params, through.as_ref(), observer, job.round, take);
-            post.reparsed += 1;
-            let (again_shard, side) = again?;
-            let same = again_shard.outcome.status == Status::Ok
-                && again_shard.inputs == shard.inputs
-                && side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
-            // Report-only: if the post-image moved during this informational
-            // re-parse, omit post-side names rather than changing a verified
-            // verdict.
-            side.filter(|_| same)
-        };
+        // Report-only: G3 failure omits post names without changing the verdict.
+        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys) };
         locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
     post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
-    Ok(post.finish(&mut shard, v))
+    Ok((post, v))
 }
 
 /// Whether `declared` contains at least one namespace rule (`m4-trusted-base-gaps.md` §5.1).
@@ -517,16 +541,18 @@ pub fn relaxed_active(declared: &Declared) -> bool {
 }
 
 /// Parse options for `post_walk`, `overlay_walk`, and `pre_image`
-/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2):
-/// enables `written` and `pp_record` on top of `base` iff
+/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2;
+/// WP-482): enables `written_refs` and `pp_record` on top of `base` iff
 /// [`relaxed_active_for`] holds, leaving `base` untouched otherwise.
+/// (`RelaxTables::from_unit` reads `written_refs` and `pp_record` only, never
+/// `decl_extents`.)
 pub fn job_parse_options_for<'a>(
     declared: &Declared,
     mut base: ParseOptions<'a>,
     sites_enabled: bool,
 ) -> ParseOptions<'a> {
     if relaxed_active_for(declared, sites_enabled) {
-        base.written = true;
+        base.written_refs = true;
         base.pp_record = true;
     }
     base
@@ -583,15 +609,65 @@ fn relaxed_active_with_edits(declared: &Declared, edits: &[MarkableEdit]) -> boo
         || (Relax::string_sites_enabled() && !edits.is_empty())
 }
 
-/// [`job_parse_options_for`] for an overlay job with `edits`: `written` and
-/// `pp_record` on whenever [`relaxed_active_with_edits`] holds.
+/// Production [`ParseOptions`] for tree `post_walk` (WP-482).
+pub(crate) fn post_walk_parse_options(declared: &Declared) -> ParseOptions<'static> {
+    let sites_on = Relax::set_sites_enabled();
+    let mut base = ParseOptions::default();
+    base.lookups = true;
+    // The digest's ledger of written names reads `written_refs` alone, never
+    // `decl_extents` (L0, `image::parse_with`, WP-482).
+    base.written_refs = true;
+    let mut parse_opts = job_parse_options_for(declared, base, sites_on);
+    // The ownership walk's skipped-group checks, and section 44's pending
+    // causes, read the preprocessing record under any rule (WP-180).
+    parse_opts.pp_record |= !declared.rules().is_empty();
+    parse_opts
+}
+
+/// Production [`ParseOptions`] for `overlay_walk` (WP-482).
+pub(crate) fn overlay_walk_parse_options<'a>(
+    declared: &Declared,
+    loaded: &'a Loaded<'a>,
+    edits: &[MarkableEdit],
+) -> ParseOptions<'a> {
+    let mut base = loaded.parse_options();
+    base.lookups = true;
+    let mut options = parse_options_with_edits(declared, base, edits);
+    // As in `post_walk`: the record under any rule (WP-180). And under
+    // any obligation: a name range in a replacement list (tier 2) is
+    // Kiln's `PpRecord::written_range` (§10.2; WP-369), a head obligation
+    // reads the record's body tokens and expansions (WP-385), and
+    // `spelling::referring_decl`/`using_of`/`using_around` read
+    // `decl_extents` (WP-482: off when there are no obligations).
+    let obligated = loaded.overlay().obligation_count() != 0;
+    options.pp_record |= !declared.rules().is_empty() || obligated;
+    options.decl_extents_only |= obligated;
+    options
+}
+
+/// Production [`ParseOptions`] for Step 4 `pre_image` (WP-482).
+pub(crate) fn pre_image_parse_options(
+    declared: &Declared,
+    edits: &[MarkableEdit],
+) -> ParseOptions<'static> {
+    let mut base = ParseOptions::default();
+    // Snapshot admission compares this parse's lookup facts with the map shard.
+    base.lookups = true;
+    // L0: the digest's ledger of written names reads `written_refs` alone,
+    // never `decl_extents` (`image::parse_with`, WP-482).
+    base.written_refs = true;
+    parse_options_with_edits(declared, base, edits)
+}
+
+/// [`job_parse_options_for`] for an overlay job with `edits`: `written_refs`
+/// and `pp_record` on whenever [`relaxed_active_with_edits`] holds (WP-482).
 fn parse_options_with_edits<'a>(
     declared: &Declared,
     mut base: ParseOptions<'a>,
     edits: &[MarkableEdit],
 ) -> ParseOptions<'a> {
     if relaxed_active_with_edits(declared, edits) {
-        base.written = true;
+        base.written_refs = true;
         base.pp_record = true;
     }
     base
@@ -688,13 +764,8 @@ pub(crate) fn active_existing_openings(
 /// rule table (a `failed` one would be the coordinator's, which has none;
 /// WP-114 removed §9.3's exception for a tree image and no rule); under a
 /// rule table that is not empty the walk counts the rule use.
-fn post_walk(
-    params: &Params,
-    observer: &Observer,
-    round: u64,
-    detail: Detail<'_>,
-    existing_openings: &[ExistingOpening],
-) -> Result<(Shard, Option<(Output, Lookups)>), String> {
+fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result<Step1, String> {
+    let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
@@ -702,14 +773,7 @@ fn post_walk(
     // Tree form has no overlay spans, so G-str is inactive there (`O5`).
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
-    let mut base = ParseOptions::default();
-    base.lookups = true;
-    // The digest's ledger of written names reads the table (L0, `image::parse_with`).
-    base.written = true;
-    let mut parse_opts = job_parse_options_for(&params.declared, base, sites_on);
-    // The ownership walk's skipped-group checks, and section 44's pending
-    // causes, read the preprocessing record under any rule (WP-180).
-    parse_opts.pp_record |= !rules.is_empty();
+    let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -720,7 +784,7 @@ fn post_walk(
         |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
-                let out = with_input(unit, subject, |input| {
+                with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
                         rules,
@@ -737,7 +801,7 @@ fn post_walk(
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    match tables {
+                    let output = match tables {
                         Some(t) => digest_relaxed(
                             input,
                             &options,
@@ -745,26 +809,16 @@ fn post_walk(
                             Relax::production(t).with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
-                    }
-                });
-                (out, unit.lookups().cloned())
+                    };
+                    walk.judge(unit, input, output, None)
+                })?
             })
         },
     )?;
     if shard.outcome.status != Status::Failed {
         shard.binding = Some(binding(params));
     }
-    let value = match walked.flatten() {
-        Some((Ok(output), Some(lookups))) if shard.outcome.status == Status::Ok => {
-            Some((output, lookups))
-        }
-        Some((Ok(_), None)) if shard.outcome.status == Status::Ok => {
-            return Err("the front end recorded no lookup log".to_owned());
-        }
-        Some((Err(e), _)) => return Err(e),
-        _ => None,
-    };
-    Ok((shard, value))
+    Ok((shard, walked.flatten().transpose()?))
 }
 
 /// The `binding` of the job's shards (`spec/verify.md` §9.1), from its
@@ -775,42 +829,20 @@ fn binding(params: &Params) -> Binding {
     Binding { overlay: params.image.overlay_id(), declared: params.declared_id, pre: params.pre }
 }
 
-/// Step 1's shard, the walk's output with the lookups when it ran, and
-/// with an overlay image what [`Through`] adds.
-type Step1<'o> = (Shard, Option<(Output, Lookups)>, Option<Through<'o>>);
+/// The parse shard and, for a usable unit, steps 2–6 on that unit.
+type Step1 = (Shard, Option<Judged>);
 
-/// Step 1 (§5.2): [`post_walk`] for a tree; for an overlay image,
-/// [`overlay_walk`] with the blobs this observer reads ([`Loaded`], made
-/// here: one job's), which the shard's [`Through`] keeps for step 6.
-#[allow(clippy::too_many_arguments, reason = "forwards step 1's parse controls and evidence sink")]
-fn step_1<'o>(
+fn step_1(
     store: &Store,
-    params: &'o Params,
-    observer: &Observer,
+    walk: VerifyWalk<'_>,
     round: u64,
     detail: Detail<'_>,
-    first: Option<&[FileRef]>,
-    existing_openings: &[ExistingOpening],
     diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
-) -> Result<Step1<'o>, String> {
-    match params.image.overlay_of() {
-        None => {
-            let (shard, output) = post_walk(params, observer, round, detail, existing_openings)?;
-            Ok((shard, output, None))
-        }
+) -> Result<Step1, String> {
+    match walk.params.image.overlay_of() {
+        None => post_walk(walk, round, detail),
         Some((id, overlay)) => {
-            let loaded = Loaded::new(overlay, id);
-            overlay_walk(
-                store,
-                params,
-                loaded,
-                observer,
-                round,
-                detail,
-                first,
-                existing_openings,
-                diagnostics,
-            )
+            overlay_walk(store, walk, Loaded::new(overlay, id), round, detail, diagnostics)
         }
     }
 }
@@ -818,7 +850,7 @@ fn step_1<'o>(
 /// What step 1's parse of an overlay image gives beside M1's: the blobs
 /// given, how the unit read each input (for guard O1) and section 26.
 struct Through<'o> {
-    loaded: Loaded<'o>,
+    loaded: &'o Loaded<'o>,
     read: Vec<Read>,
     spellings: Option<(Spellings, Vec<Counter>)>,
     /// Without a namespace rule, the claims whose post range is exactly one
@@ -827,14 +859,8 @@ struct Through<'o> {
     exact: Option<HashSet<u64>>,
 }
 
-/// The walk's result in the loading loop's last parse: the walk's output
-/// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
-
-/// What the closure of one parse of the loading loop gives back: how each
-/// input was read, the overlay files to give next, and (in the last parse,
-/// when the unit has no error) the walk with the lookups.
-type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option<Lookups>)>);
+/// Missing overlay files and, on the final error-free unit, its verdict.
+type LoopParse = (Vec<usize>, Option<Result<Judged, String>>);
 
 /// Step 1 (§5.2) of an overlay image: the loading loop of §5.1 "Loading",
 /// whose last parse is step 1's. `first` is the pre shard's `inputs` when
@@ -846,7 +872,7 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
 /// hook (`Image::with_loading_limit`) stops at. In it, after the walk and on
 /// the same input, the checks of §10.2 over the obligations of the overlay
 /// files the unit read, with the declared rules and the walk's read-only
-/// files. The number of parses is in nothing returned.
+/// files. Only the run record counts the loading retries.
 ///
 /// The parse is the observer's own command with the overlay given, Kiln's
 /// written-reference tables when the overlay has obligations, and the
@@ -862,17 +888,22 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
     clippy::too_many_arguments,
     reason = "overlay loading loop, relaxed walk, and spelling check"
 )]
-fn overlay_walk<'o>(
+fn overlay_walk(
     store: &Store,
-    params: &Params,
-    mut loaded: Loaded<'o>,
-    observer: &Observer,
+    mut walk: VerifyWalk<'_>,
+    mut loaded: Loaded<'_>,
     round: u64,
     detail: Detail<'_>,
-    first: Option<&[FileRef]>,
-    existing_openings: &[ExistingOpening],
     mut diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
-) -> Result<Step1<'o>, String> {
+) -> Result<Step1, String> {
+    let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
+    // §5.1: start with the pre shard's inputs, or all overlay files
+    // when there is no usable pre shard.
+    let first = walk
+        .pre
+        .as_ref()
+        .filter(|p| p.shard.outcome.status == Status::Ok && p.shard.digests.is_some())
+        .and_then(|p| p.shard.inputs.as_deref());
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
     loaded.index()?;
@@ -892,15 +923,8 @@ fn overlay_walk<'o>(
         parses += 1;
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
-        let mut base = l.parse_options();
-        base.lookups = true;
-        let mut options = parse_options_with_edits(&params.declared, base, &edits);
-        // As in `post_walk`: the record under any rule (WP-180). And under
-        // any obligation: a name range in a replacement list (tier 2) is
-        // Kiln's `PpRecord::written_range` (§10.2; WP-369), and a head
-        // obligation reads the record's body tokens and expansions (WP-385).
         let obligated = l.overlay().obligation_count() != 0;
-        options.pp_record |= !rules.is_empty() || obligated;
+        let options = overlay_walk_parse_options(&params.declared, l, &edits);
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -912,9 +936,13 @@ fn overlay_walk<'o>(
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
-                    return (read, missing, None);
+                    return (missing, None);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                // A diagnosed parse discards even a stack error below. Check
+                // entry here, where a skipped and a discarded walk differ.
+                #[cfg(test)]
+                assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -943,7 +971,7 @@ fn overlay_walk<'o>(
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;
                         let (heads, head_indices) = l.heads(unit.inputs())?;
-                        let walk = WalkInputs {
+                        let walk_inputs = WalkInputs {
                             rules,
                             read_only: ReadOnly::files(&read_only),
                             existing,
@@ -955,7 +983,7 @@ fn overlay_walk<'o>(
                         let (mut res, by_head) = check_spellings_and_heads_with_requirements(
                             unit,
                             input,
-                            &walk,
+                            &walk_inputs,
                             &obligations,
                             &heads,
                             &requirements,
@@ -964,21 +992,32 @@ fn overlay_walk<'o>(
                         // the numbering of `Overlay::obligation`.
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
-                        Ok((res, indices))
+                        Ok::<_, String>((res, indices))
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
                         .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
-                    (output, checked, exact)
+                    let spellings = checked
+                        .map(|c| {
+                            let (results, indices) = c?;
+                            spellings_section(
+                                &results,
+                                &indices,
+                                l.overlay().spellings.len() as u64,
+                            )
+                        })
+                        .transpose()?;
+                    let through = Through { loaded: l, read, spellings, exact };
+                    walk.judge(unit, input, output, Some(through))
                 });
-                (read, missing, Some((walked, unit.lookups().cloned())))
+                (missing, Some(walked.flatten()))
             },
         )?;
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
         }
-        let Some((read, missing, walked)) = ran else {
+        let Some((missing, walked)) = ran else {
             // No parse happened (a command the front end rejects).
-            return Ok((shard, None, None));
+            return Ok((shard, None));
         };
         if !missing.is_empty() && !stop {
             if loaded.load_indices(store, &mut missing.into_iter())? == 0 {
@@ -992,23 +1031,9 @@ fn overlay_walk<'o>(
             {
                 points.clear();
             }
-            return Ok((shard, None, None));
+            return Ok((shard, None));
         }
-        let Some((walked, lookups)) = walked else {
-            return Err("the post-image parsed without error and the walk did not run".to_owned());
-        };
-        let (output, checked, exact) = walked?;
-        let Some(lookups) = lookups else {
-            return Err("the front end recorded no lookup log".to_owned());
-        };
-        let spellings = checked
-            .map(|c| {
-                let (results, indices) = c?;
-                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
-            })
-            .transpose()?;
-        let through = Through { loaded, read, spellings, exact };
-        return Ok((shard, Some((output, lookups)), Some(through)));
+        return Ok((shard, walked.transpose()?));
     }
 }
 
@@ -1024,66 +1049,80 @@ fn step_2_guards(
     through: Option<&Through<'_>>,
 ) -> Option<String> {
     match through {
-        Some(t) => overlay_guards(params, observer, pre, post_inputs, &t.loaded, &t.read),
+        Some(t) => overlay_guards(params, observer, pre, post_inputs, t.loaded, &t.read),
         None => image_guards(params, observer, pre, post_inputs, lookups),
     }
 }
 
-/// Step 6's second parse (§5.2): [`Image::parse`] of the post-image for a
-/// tree, [`overlay_again`] for an overlay image (G3 through the overlay:
-/// the same entries as step 1's last parse).
-///
-/// # Errors
-///
-/// The parse's.
-fn post_again<R: Send>(
-    params: &Params,
-    through: Option<&Through<'_>>,
-    observer: &Observer,
-    round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
-) -> Result<(Shard, Option<R>), String> {
-    match through {
-        None => params.image.parse_pp(
-            observer,
-            Side::Post,
-            Phase::Verify,
-            round,
-            !params.declared.rules().is_empty(),
-            f,
-        ),
-        Some(t) => overlay_again(params, &t.loaded, observer, round, f),
+/// Step 6's G3. A live input proves which bytes the trace uses, but does
+/// not by itself detect a concurrent edit. Keep the command and the
+/// successful lookup bindings, including hard-link classes, and recheck
+/// them, the misses and every effective input before using the trace.
+struct PostWitness {
+    command: Command,
+    found: Option<slip_model::Found>,
+    missed: Vec<Vec<u8>>,
+}
+
+impl PostWitness {
+    fn capture(command: Command, inputs: &[FileRef], lookups: &Lookups) -> Self {
+        let found =
+            negatives::record(negatives::found_places(&command.directory, lookups), inputs).ok();
+        let missed = negatives::places(&command.directory, lookups);
+        Self { command, found, missed }
+    }
+
+    fn matches(
+        &self,
+        command: &Command,
+        inputs: &[FileRef],
+        through: Option<&Through<'_>>,
+    ) -> bool {
+        let Some(found) = &self.found else { return false };
+        let places = found.places.iter().map(|p| p.path.clone()).collect();
+        if &self.command != command
+            || negatives::record(places, inputs).as_ref() != Ok(found)
+            || self.missed.iter().any(|p| negatives::exists(p))
+        {
+            return false;
+        }
+        let Some(t) = through else {
+            return inputs.iter().all(|f| still_there(f).is_ok());
+        };
+        // Replay only the bindings of the entries given to the final
+        // parse. Kiln identifies them by device and inode, including
+        // consulted files and hard links. Their bytes are the immutable
+        // blobs already checked by Loaded, never the pre-image on disk.
+        let mut entries = BTreeMap::new();
+        for (path, _) in t.loaded.entries() {
+            if let Some(id) = file_identity(path)
+                && entries.insert(id, *path).is_some()
+            {
+                return false;
+            }
+        }
+        inputs.iter().zip(&t.read).all(|(file, read)| {
+            let entry = file_identity(&file.path).and_then(|id| entries.get(&id));
+            match entry {
+                Some(path) => {
+                    let overlay = t.loaded.overlay();
+                    *read != Read::Disk
+                        && as_recorded(&file.path)
+                        && overlay.find(path).is_some_and(|i| {
+                            let post = &overlay.files[i].post;
+                            (post.size, post.content) == (file.size, file.content)
+                        })
+                }
+                None => *read != Read::Overlay && still_there(file).is_ok(),
+            }
+        })
     }
 }
 
-/// Step 6's second parse (§5.2) of an overlay image: the post-image through
-/// the same entries as step 1's last parse (guard G3 then compares the two),
-/// `f` on the input when the unit has no error and is `ok`.
-///
-/// # Errors
-///
-/// The parse's; `with_input`'s.
-fn overlay_again<R: Send>(
-    params: &Params,
-    loaded: &Loaded<'_>,
-    observer: &Observer,
-    round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
-) -> Result<(Shard, Option<R>), String> {
-    let mut options = loaded.parse_options();
-    options.pp_record |= !params.declared.rules().is_empty();
-    let (shard, ran) = params.image.parse_unit(
-        observer,
-        Side::Post,
-        Phase::Verify,
-        round,
-        options,
-        None,
-        |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
-    )?;
-    let value = ran.flatten().transpose()?;
-    let ok = shard.outcome.status == Status::Ok;
-    Ok((shard, value.filter(|_| ok)))
+fn file_identity(path: &[u8]) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(OsStr::from_bytes(path)).ok()?;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 
 fn candidate_requirements(
@@ -1174,6 +1213,8 @@ fn spellings_section(
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
+    store: &Store,
+    work: &mut slip_model::VerifyWork,
     observer: &Observer,
     params: &Params,
     pre: &Pre,
@@ -1208,175 +1249,134 @@ fn pre_image(
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
-    let mut base = ParseOptions::default();
-    // L0: the digest's ledger of written names reads the table (`image::parse_with`).
-    base.written = true;
-    let parse_opts = parse_options_with_edits(&params.declared, base, edits);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = {
-        let (shard, ran) = params.image.parse_unit(
-            observer,
-            Side::Pre,
-            Phase::Map,
-            params.pre,
-            parse_opts,
-            None,
-            |unit, subject| {
-                (unit.errors() == 0).then(|| {
-                    let tables = relax_on.then(|| RelaxTables::from_unit(unit));
-                    with_input(unit, subject, |input| {
-                        let out = match (tables, post_relax_scope) {
-                            (Some(t), Some(scope)) => {
-                                // Classify every pre-image buffer against the run's ownership so
-                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
-                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
-                                // digests remain invariant because `rules` is empty and
-                                // `owned_lists` is false.
-                                let classify_path =
-                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
-                                let ro_files = ReadOnlyFiles::new(
-                                    params.declared.files(),
-                                    input.sm,
-                                    &classify_path,
-                                );
-                                let pre_opts =
-                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
-                                digest_relaxed(
-                                    input,
-                                    &pre_opts,
-                                    &[],
-                                    Relax::for_pre(t, scope, edits)
-                                        .with_main(unit.private_main_file()),
-                                )
-                            }
-                            (Some(t), None) => digest_relaxed(
+    let parse_opts = pre_image_parse_options(&params.declared, edits);
+    let parsed =
+        pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
+            (unit.errors() == 0).then(|| {
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                with_input(unit, subject, |input| {
+                    let out = match (tables, post_relax_scope) {
+                        (Some(t), Some(scope)) => {
+                            // Classify every pre-image buffer against the run's ownership so
+                            // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                            // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                            // digests remain invariant because `rules` is empty and
+                            // `owned_lists` is false.
+                            let classify_path =
+                                |file| unit.real_path(file).map(subject).unwrap_or_default();
+                            let ro_files = ReadOnlyFiles::new(
+                                params.declared.files(),
+                                input.sm,
+                                &classify_path,
+                            );
+                            let pre_opts =
+                                Options { read_only: ReadOnly::files(&ro_files), ..options };
+                            digest_relaxed(
                                 input,
-                                &options,
+                                &pre_opts,
                                 &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits)
-                                    .with_main(unit.private_main_file()),
-                            ),
-                            (None, _) => digest(input, &options),
-                        };
-                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-                        let post_alts =
-                            post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        // The context is built for every comparison
-                        // (WP-289): step 3 decides a failed attempt through
-                        // the selection it fed with or without a relaxed
-                        // site kind or a namespace rule. Its string claims
-                        // hold only where relaxed recording is on.
-                        let (pre_held, string_qualified) = if relax_on {
-                            let mut pre_held = check_pre_string_claims(unit, input, edits);
-                            // Without a namespace rule, the pre range too
-                            // is exactly the name (WP-285).
-                            if !has_ns_rule {
-                                let exact = exact_name_claims(unit, input, edits, RelaxSide::Pre);
-                                pre_held.retain(|idx| exact.contains(idx));
-                            }
-                            // A qualified reference's name in a stringized
-                            // argument never holds without a namespace rule:
-                            // count the sites it marks (WP-285).
-                            let string_qualified = if has_ns_rule {
-                                0
-                            } else {
-                                let mut q = qualified_name_claims(unit, input, edits);
-                                q.retain(|id| !pre_held.contains(id));
-                                qualified_string_sites(&out.relaxed, &q)
-                            };
-                            (pre_held, string_qualified)
+                                Relax::for_pre(t, scope, edits).with_main(unit.private_main_file()),
+                            )
+                        }
+                        (Some(t), None) => digest_relaxed(
+                            input,
+                            &options,
+                            &[],
+                            Relax::for_strings(t, RelaxSide::Pre, edits)
+                                .with_main(unit.private_main_file()),
+                        ),
+                        (None, _) => digest(input, &options),
+                    };
+                    let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
+                    let post_alts =
+                        post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                    // The context is built for every comparison
+                    // (WP-289): step 3 decides a failed attempt through
+                    // the selection it fed with or without a relaxed
+                    // site kind or a namespace rule. Its string claims
+                    // hold only where relaxed recording is on.
+                    let (pre_held, string_qualified) = if relax_on {
+                        let mut pre_held = check_pre_string_claims(unit, input, edits);
+                        // Without a namespace rule, the pre range too
+                        // is exactly the name (WP-285).
+                        if !has_ns_rule {
+                            let exact = exact_name_claims(unit, input, edits, RelaxSide::Pre);
+                            pre_held.retain(|idx| exact.contains(idx));
+                        }
+                        // A qualified reference's name in a stringized
+                        // argument never holds without a namespace rule:
+                        // count the sites it marks (WP-285).
+                        let string_qualified = if has_ns_rule {
+                            0
                         } else {
-                            (HashSet::new(), 0)
+                            let mut q = qualified_name_claims(unit, input, edits);
+                            q.retain(|id| !pre_held.contains(id));
+                            qualified_string_sites(&out.relaxed, &q)
                         };
-                        let claim_holds =
-                            |id: u64| post_held.contains(&id) && pre_held.contains(&id);
-                        let pre_alts =
-                            out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let rcx = RelaxedContext {
-                            pre: &out.relaxed,
-                            post: post_relaxed,
-                            pre_alternates: pre_alts,
-                            has_namespace_rule: has_ns_rule,
-                            namespace_rule_used,
-                            closed_world: params
-                                .closed_world
-                                .then(|| params.declared.files())
-                                .flatten(),
-                            claim_holds: &claim_holds,
-                            pre_attempts: &out.attempts,
-                            post_attempts,
-                        };
-                        let comparison = compare_groups_full(
-                            &pre_g,
-                            &post_g,
-                            post_alts,
-                            &exemptions,
-                            Some(&rcx),
-                        );
-                        let side = match &comparison {
-                            Ok(c) if locate_n > 0 => {
-                                let mut keys = locate::traced(&c.findings, limit, locate_n);
-                                let kept_one_sided =
-                                    &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
-                                keys.extend(locate::wanted_one_sided(
-                                    kept_one_sided,
-                                    locate_n,
-                                    OneSidedSide::Pre,
-                                ));
-                                keys.sort_unstable();
-                                keys.dedup();
-                                (!c.findings.is_empty() || !keys.is_empty()).then(|| {
-                                    locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
-                                })
-                            }
-                            _ => None,
-                        };
-                        let consequences = match &comparison {
-                            Ok(c) => {
-                                consequence_keys(&c.findings, params.declared.changed(), |k| {
-                                    slip_digest::query::Keys::new(input).derived_from_keys(k)
-                                })
-                            }
-                            Err(_) => Vec::new(),
-                        };
-                        let image = PreImage {
-                            keys: key_facts(&out),
-                            digests: out.digests,
-                            nominations: out.nomination_keys,
-                            nominees: out.directive_nominees,
-                            string_qualified,
-                            consequences,
-                            directives: out.directives,
-                        };
-                        (image, comparison, side)
-                    })
+                        (pre_held, string_qualified)
+                    } else {
+                        (HashSet::new(), 0)
+                    };
+                    let claim_holds = |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                    let pre_alts =
+                        out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                    let rcx = RelaxedContext {
+                        pre: &out.relaxed,
+                        post: post_relaxed,
+                        pre_alternates: pre_alts,
+                        has_namespace_rule: has_ns_rule,
+                        namespace_rule_used,
+                        closed_world: params
+                            .closed_world
+                            .then(|| params.declared.files())
+                            .flatten(),
+                        claim_holds: &claim_holds,
+                        pre_attempts: &out.attempts,
+                        post_attempts,
+                    };
+                    let comparison =
+                        compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    let side = match &comparison {
+                        Ok(c) if locate_n > 0 => {
+                            let mut keys = locate::traced(&c.findings, limit, locate_n);
+                            let kept_one_sided =
+                                &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
+                            keys.extend(locate::wanted_one_sided(
+                                kept_one_sided,
+                                locate_n,
+                                OneSidedSide::Pre,
+                            ));
+                            keys.sort_unstable();
+                            keys.dedup();
+                            (!c.findings.is_empty() || !keys.is_empty()).then(|| {
+                                locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
+                            })
+                        }
+                        _ => None,
+                    };
+                    let consequences = match &comparison {
+                        Ok(c) => consequence_keys(&c.findings, params.declared.changed(), |k| {
+                            slip_digest::query::Keys::new(input).derived_from_keys(k)
+                        }),
+                        Err(_) => Vec::new(),
+                    };
+                    let image = PreImage {
+                        keys: key_facts(&out),
+                        digests: out.digests,
+                        nominations: out.nomination_keys,
+                        nominees: out.directive_nominees,
+                        string_qualified,
+                        consequences,
+                        directives: out.directives,
+                    };
+                    (image, comparison, side)
                 })
-            },
-        )?;
-        let value = match ran.flatten() {
-            Some(Ok(v)) if shard.outcome.status == Status::Ok => Some(v),
-            Some(Err(e)) => return Err(e),
-            _ => None,
-        };
-        (shard, value)
+            })
+        })?;
+    let (pre_parsed, comparison, pre_side) = match parsed {
+        Ok(value) => value,
+        Err(reason) => return Ok(Err(reason)),
     };
-    // R1.
-    if pre_shard.outcome.status != Status::Ok {
-        return Ok(Err(format!(
-            "pre-image: no longer parses ({}): {}",
-            pre_shard.outcome.status.name(),
-            pre_shard.outcome.message
-        )));
-    }
-    let Some((pre_parsed, comparison, pre_side)) = parsed else {
-        return Err("the pre-image parsed without error and the walk did not run".to_owned());
-    };
-    // G2.
-    if let Some(path) = first_difference(
-        pre_shard.inputs.as_deref().unwrap_or_default(),
-        pre.shard.inputs.as_deref().unwrap_or_default(),
-    ) {
-        return Ok(Err(format!("pre-image: {} changed since the map phase", show_path(path))));
-    }
     // R2.
     let stored = pre.shard.digests.as_ref().map(without_units);
     if stored.as_ref() != Some(&without_units(&pre_parsed.digests)) {
@@ -1388,7 +1388,7 @@ fn pre_image(
 /// What the post shard is made of, gathered along the steps.
 struct Post {
     directives: Directives,
-    /// The parse's and the walk's counters of step 1.
+    /// The walk's counters of step 1.
     counters: Vec<Counter>,
     /// Step 1's `digests`, with the unit lists of detail `differing`.
     digests: Digests,
@@ -1447,7 +1447,7 @@ struct Post {
     /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
-    ownership_pending: Option<slip_model::ownership::Pending>,
+    ownership_pending: Option<slip_digest::OwnershipPending>,
     /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
     /// conditional groups hidden by a command-line `-D` or `-U` under a
     /// non-empty rule table, and their summed count for
@@ -1652,14 +1652,10 @@ fn verdict_counters(
 }
 
 impl Post {
-    /// After step 1: the parse's counters (taken from `shard`) and the
-    /// walk's, its `digests`, and its rule use. §9.1: `rule_use` in every
-    /// `ok` shard under a rule table that is not empty (`counted`: the
-    /// walk counted only then), from step 1's walk, the only walk that counts (step
-    /// 6's second parse is tied to it by G3).
-    fn new(shard: &mut Shard, output: Output, rules_id: Digest, counted: bool) -> Post {
-        let mut counters = std::mem::take(&mut shard.counters);
-        counters.extend(walk_counters(&output));
+    /// Step 1's walk counters include every counter the tier reads.
+    /// The parse's input and token counters join them before `finish`.
+    fn new(output: Output, rules_id: Digest, counted: bool) -> Post {
+        let counters = walk_counters(&output);
         let outcome_keys = key_facts(&output);
         let nominations = output.nomination_keys.clone();
         let nomination_witnesses = output.nomination_witnesses.clone();
@@ -1667,8 +1663,7 @@ impl Post {
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let token_homes = (!output.token_homes.is_empty()).then_some(output.token_homes);
-        let ownership_pending =
-            output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
+        let ownership_pending = output.ownership_pending.filter(|_| counted);
         let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
             cmdline_skipped_section(&output.cmdline_skipped_groups)
         } else {
@@ -1838,7 +1833,7 @@ impl Post {
         out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
-        out.ownership_pending = ownership_pending;
+        out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
         out.by_outcome = by_outcome;
@@ -3003,6 +2998,10 @@ fn still_there_with(
 use crate::case_scratch;
 
 #[cfg(test)]
+#[path = "../tests/common/wp504_overlay.rs"]
+mod wp504_overlay;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -3074,6 +3073,54 @@ mod tests {
         assert!(compared(ok, &observer).is_ok());
     }
 
+    // A second path now selects another previously-read input with the
+    // same bytes. Checking just the set of inputs would miss the switch.
+    #[test]
+    fn g3_rechecks_lookup_routes_misses_and_content() {
+        let root = case_scratch::Scratch::in_test_root_or("wp483-g3", test_target_tmp)
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let command = Command {
+            directory: root.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec()],
+            env: Vec::new(),
+        };
+        let inputs = ["a.h", "b.h"].map(|name| {
+            let path = root.join(name);
+            std::fs::write(&path, b"abc").unwrap();
+            FileRef {
+                path: path.into_os_string().into_vec(),
+                size: 3,
+                content: content_digest(b"abc"),
+            }
+        });
+        let alias = root.join("which.h");
+        std::os::unix::fs::symlink("a.h", &alias).unwrap();
+        let lookups = Lookups {
+            found: vec![(".".into(), "which.h".into())],
+            missed: vec![(".".into(), "missing.h".into())],
+            ..Lookups::default()
+        };
+        let w = PostWitness::capture(command.clone(), &inputs, &lookups);
+        let unchanged = || w.matches(&command, &inputs, None);
+        assert!(unchanged());
+        let mut different = command.clone();
+        different.argv.push(b"-DOTHER".to_vec());
+        assert!(!w.matches(&different, &inputs, None));
+        std::fs::write(root.join("missing.h"), b"").unwrap();
+        assert!(!unchanged());
+        std::fs::remove_file(root.join("missing.h")).unwrap();
+        assert!(unchanged());
+        std::fs::write(root.join("b.h"), b"def").unwrap();
+        assert!(!unchanged());
+        std::fs::write(root.join("b.h"), b"abc").unwrap();
+        assert!(unchanged());
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink("b.h", &alias).unwrap();
+        assert!(!unchanged());
+    }
+
     // §2.1 (WP-164 fix round 1): `still_there` carries non-not-found
     // `real_path` error detail in `Left::Unresolvable` (not `Gone`), and
     // `as_recorded` returns `false` on any `real_path` error.
@@ -3124,6 +3171,57 @@ mod tests {
                 .unwrap();
         let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn wp504_diagnosed_overlay_never_enters_the_digest() {
+        let (dir, store) = test_store("wp504-overlay");
+        let path = dir.join("r.cpp");
+        let pre = "struct C { int x,y; C() : x(1), y(2) {} };";
+        let post = "struct C { int x,y; C() : x(1), missing(2) {} };";
+        std::fs::write(&path, pre).unwrap();
+        let (id, overlay) = wp504_overlay::publish(&store, &path, pre, post);
+        let file = &overlay.files[0];
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++17".to_vec(), file.path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: file.path.clone(),
+                size: file.pre.size,
+                content: file.pre.content,
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let declared = Declared::none();
+        let params = Params {
+            closed_world: false,
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::overlay(id, overlay.into()),
+            limit: 1,
+            locate: 1,
+        };
+        let walk = VerifyWalk {
+            store: &store,
+            params: &params,
+            observer: &observer,
+            pre: None,
+            active_openings: &[],
+            work: &mut slip_model::VerifyWork::default(),
+        };
+        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
+        assert_eq!(shard.binding.unwrap().overlay, Some(id));
+        assert_eq!(shard.outcome.status, Status::Diagnosed);
+        assert_eq!(shard.outcome.errors, 1);
+        assert!(judged.is_none());
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
