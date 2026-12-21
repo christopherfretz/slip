@@ -3,6 +3,7 @@
 
 pub(super) mod directives;
 mod issues;
+mod routes;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -507,6 +508,8 @@ pub(super) struct Round {
     pub sites: BTreeMap<Site, Signals>,
     pub declarations: BTreeMap<Digest, Signals>,
     pub first: BTreeMap<Digest, Target>,
+    pub finding_keys: BTreeMap<Digest, BTreeSet<Digest>>,
+    pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub traced_sites: Vec<Value>,
     pub elements: Vec<Value>,
@@ -585,9 +588,9 @@ impl Round {
         movers: &BTreeSet<Digest>,
         rejected: &publication::Verdict,
         report: &slip_verify::run::Report,
-        evidence: &Evidence,
+        evidence: &crate::verify_diagnostics::Evidence,
     ) {
-        self.coverage(evidence);
+        self.coverage(&evidence.diagnosed);
         if rejected.accepts() {
             return;
         }
@@ -595,12 +598,20 @@ impl Round {
         self.issues(&index, &rejected.issues, rejected.verify_round);
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
-            if let Some(unit) = evidence.get(&id) {
+            if let Some(unit) = evidence.diagnosed.get(&id) {
                 self.diagnostics(id, unit, &index);
             }
             let findings = report.ladder_findings(&id);
+            if let Some(routes) = evidence.routes.get(&id) {
+                self.routes(&index, id, evidence.diagnosed.get(&id), findings, routes);
+            }
             let pairs = index.split_pairs(findings);
             for (i, f) in findings.iter().enumerate() {
+                if let Some(key) = f.key {
+                    let keys = self.finding_keys.entry(id).or_default();
+                    keys.insert(key);
+                    keys.extend(survey.unit(key));
+                }
                 let target = if let Some((at, pair)) = pairs.get(&i) {
                     self.splits.entry(at.clone()).or_default().insert(pair.clone());
                     Target::Edited(at.clone())
@@ -1037,7 +1048,15 @@ mod tests {
         let mut rejected = publication::Verdict::default();
         rejected.rejected.insert(READER, publication::Rejection::default());
         let mut round = Round::default();
-        round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &Evidence::new());
+        round.attribute(
+            &survey,
+            &image,
+            &ladders,
+            &movers,
+            &rejected,
+            &report,
+            &crate::verify_diagnostics::Evidence::new(),
+        );
         assert!(!round.can_accept());
         assert_eq!(round.unattributed, BTreeSet::from([READER]));
         let row = round.json_with_evidence(1, &KEY, Value::Null);

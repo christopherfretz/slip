@@ -1447,7 +1447,7 @@ impl Projection {
                 &movers,
                 &verdict,
                 &report,
-                &evidence.diagnosed,
+                &evidence,
             );
             self.trials.charge_created(&self.ladders, &mut blame);
             self.splits = std::mem::take(&mut blame.splits);
