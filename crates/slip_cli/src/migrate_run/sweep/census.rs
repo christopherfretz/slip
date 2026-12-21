@@ -15,6 +15,66 @@ pub(super) struct Declarators {
 }
 
 impl Declarators {
+    /// A failed parse cannot supply the final ownership rows. Join the
+    /// same pre-image keys from the written and stationary root openings,
+    /// restricted to diagnosed declarators with no alternative write left.
+    pub fn split_diagnostics(
+        &self,
+        table: &Physical,
+        image: &Overlay,
+        ladders: &Ladders,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> BTreeSet<Digest> {
+        let mut diagnosed = BTreeMap::<&[u8], Spans>::new();
+        for (at, why) in failures {
+            let Site::Range(r) = at else { continue };
+            let l = &ladders.sites[at];
+            if *why != "diagnostic"
+                || l.unit.is_some()
+                || l.number() == 0
+                || l.number() != l.rungs().iter().filter(|(_, r)| *r != super::Rung::Base).count()
+            {
+                continue;
+            }
+            diagnosed.entry(&r.path).or_default().insert((r.lo, r.hi));
+        }
+        // Proposal subjects can include lookup candidates or omit the
+        // actual declarator. Use every declaration at the attributed
+        // extent, independent of proposal order. Scan each file once.
+        let mut keys = BTreeSet::new();
+        for (path, sites) in diagnosed {
+            for (&key, spans) in self.direct.get(path).into_iter().flatten() {
+                if !sites.is_disjoint(spans) {
+                    keys.insert(key);
+                }
+            }
+        }
+        if keys.is_empty() {
+            return keys;
+        }
+        let mut made = Vec::new();
+        let mut fixed = Vec::new();
+        for (path, roots) in &table.roots {
+            let file = image.find(path).map(|i| &image.files[i]);
+            for root in roots {
+                if root.sites.is_empty() || root.units.is_disjoint(&keys) {
+                    continue;
+                }
+                let moved = file.is_some_and(|f| {
+                    f.pre != f.post
+                        && f.spans.iter().any(|s| root.sites.contains(&(s.pre_lo, s.pre_hi)))
+                });
+                let side = if moved { &mut made } else { &mut fixed };
+                side.extend(root.units.intersection(&keys).copied());
+            }
+        }
+        made.sort_unstable();
+        fixed.sort_unstable();
+        slip_verify::ownership::ownership_joins(&made, &fixed, |k| *k, |k| *k)
+            .map(|(m, _)| m[0])
+            .collect()
+    }
+
     pub fn observe(&mut self, s: &SiteProposal) {
         let Some(key) = s.declaration else { return };
         // The name in `void A::f()` reached via `using legacy::A`
@@ -474,5 +534,90 @@ mod tests {
         let missing = census(&partial, &BTreeMap::new());
         assert!(missing.missing && missing.applied.is_empty());
         assert_eq!(missing.held[&key], "unexplained");
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+    use crate::migrate_run::sweep::site;
+    use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+    use slip_reduce::fold::DeclarationRoot;
+    use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Rung};
+
+    #[test]
+    fn wp502_only_the_diagnosed_declaration_in_both_root_streams_repairs() {
+        let key = Digest([1; 32]);
+        let neighbour = Digest([2; 32]);
+        let path = b"/src/x.h".to_vec();
+        let at = site(&path, 32, 33);
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"legacy::y".to_vec())]))],
+            subjects: vec![neighbour],
+            unit: vec![],
+        });
+        let mut ladders = offers.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut d = Declarators::default();
+        d.direct.insert(
+            path.clone(),
+            BTreeMap::from([(key, Spans::from([(32, 33)])), (neighbour, Spans::from([(35, 36)]))]),
+        );
+        let mut table = Physical::default();
+        let root = |open: u64| DeclarationRoot {
+            open,
+            end: open + 19,
+            sites: Spans::from([(open, open + 6)]),
+            units: BTreeSet::from([key, neighbour]),
+        };
+        table.roots.insert(path.clone(), vec![root(0), root(20)]);
+        let image = Overlay {
+            edits: key,
+            files: vec![OverlayFile {
+                path: path.clone(),
+                pre: Content { size: 40, content: key },
+                post: Content { size: 46, content: neighbour },
+                spans: vec![
+                    OverlaySpan { pre_lo: 20, pre_hi: 26, post_lo: 20, post_hi: 24 },
+                    OverlaySpan { pre_lo: 32, pre_hi: 33, post_lo: 30, post_hi: 39 },
+                ],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        image.validate().unwrap();
+        let failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+        let named = |table: &Physical, l: &Ladders, fs: &BTreeMap<Site, &'static str>| {
+            d.split_diagnostics(table, &image, l, fs)
+        };
+        assert_eq!(named(&table, &ladders, &failures), BTreeSet::from([key]));
+        // A split without a parse diagnostic belongs to ordinary
+        // ownership verification. Counts and unobserved slots supply no
+        // declaration evidence, nor can any other kind of site failure.
+        assert!(named(&table, &ladders, &BTreeMap::new()).is_empty());
+        for cause in ["binding", "finding", "stale", "site_unobserved"] {
+            assert!(named(&table, &ladders, &BTreeMap::from([(at.clone(), cause)])).is_empty());
+        }
+        // A root with no recorded name cannot prove a stationary
+        // declaration. Neither can an unrelated stationary name.
+        let first = &mut table.roots.get_mut(&path).unwrap()[0];
+        first.sites.clear();
+        assert!(named(&table, &ladders, &failures).is_empty());
+        let first = &mut table.roots.get_mut(&path).unwrap()[0];
+        first.sites.insert((0, 6));
+        first.units.remove(&key);
+        assert!(named(&table, &ladders, &failures).is_empty());
+        // Both declarations in a single applied opening. The same
+        // diagnostic exhausts the site, but only the ordinary cursor
+        // steps back to base, without a unit pin.
+        table.roots.get_mut(&path).unwrap().remove(0);
+        assert!(named(&table, &ladders, &failures).is_empty());
+        assert!(ladders.advance(&at));
+        assert_eq!(ladders.sites[&at].number(), 0);
+        table.roots.get_mut(&path).unwrap().push(root(0));
+        assert!(named(&table, &ladders, &failures).is_empty());
     }
 }

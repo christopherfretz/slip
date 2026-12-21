@@ -29,6 +29,9 @@ use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
 pub(super) struct Survey {
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
+    /// Invocation file, invocation offset and member key for each
+    /// declaration delivered by a definition. All in base coordinates.
+    pub deliveries: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, Digest)>>,
     seen: BTreeSet<Digest>,
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
@@ -173,6 +176,7 @@ struct Interval<'a> {
 type Intervals<'a> = BTreeMap<&'a [u8], Vec<Interval<'a>>>;
 
 struct Index<'a> {
+    deliveries: BTreeMap<(&'a [u8], u64, Digest), BTreeSet<&'a Site>>,
     pre: Intervals<'a>,
     post: Intervals<'a>,
     survey: &'a Survey,
@@ -187,7 +191,14 @@ impl<'a> Index<'a> {
         ladders: &'a Ladders,
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
-        let mut this = Self { pre: BTreeMap::new(), post: BTreeMap::new(), survey, image, movers };
+        let mut this = Self {
+            deliveries: BTreeMap::new(),
+            pre: BTreeMap::new(),
+            post: BTreeMap::new(),
+            survey,
+            image,
+            movers,
+        };
         for (site, ladder) in &ladders.sites {
             let (path, lo, hi, _) = coordinates(site);
             let edited = ladder.number() != 0;
@@ -209,6 +220,9 @@ impl<'a> Index<'a> {
             // Never count a replaced or swallowed site as unchanged.
             let Some((post_lo, post_hi)) = post else { continue };
             if edited {
+                for (file, offset, key) in survey.deliveries.get(site).into_iter().flatten() {
+                    this.deliveries.entry((file, *offset, *key)).or_default().insert(site);
+                }
                 for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
                     let (lo, hi) = (*start, *end);
                     this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
@@ -267,6 +281,15 @@ impl<'a> Index<'a> {
         }
         for member in self.survey.members.get(at.path).into_iter().flatten() {
             if (member.lo..member.hi).contains(&offset) && self.movers.contains(&member.key) {
+                // A declaration note can point inside an argument,
+                // away from both the invocation name and the changed
+                // replacement list. Join that member to a live delivery
+                // by file, invocation start and key, below a direct hit
+                // or a frame but above a bare unit. Never extend a caret
+                // match to the entire invocation.
+                if let Some(sites) = self.deliveries.get(&(at.path, member.lo, member.key)) {
+                    found.edited.entry(2).or_default().extend(sites.iter().copied().cloned());
+                }
                 found.units.insert(member.key);
             }
         }
@@ -647,6 +670,46 @@ mod tests {
         ladders.undo(&range(0));
         let index = Index::new(&survey, &image, &ladders, &movers);
         assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(4)));
+    }
+
+    #[test]
+    fn wp502_only_a_matching_live_delivery_explains_a_declaration() {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        // The declaration note is in the argument, one byte after the
+        // invocation start. The member start joins the delivery.
+        survey
+            .members
+            .insert(PATH.to_vec(), BTreeSet::from([MemberUnit { lo: 5, hi: 7, key: KEY }]));
+        let note = diag(&[(Kind::Declaration, 10)]);
+        let at = range(0);
+        let delivery = (PATH.to_vec(), 5, KEY);
+        let other = Digest([22; 32]);
+        let misses =
+            [(b"/other".to_vec(), 5, KEY), (PATH.to_vec(), 6, KEY), (PATH.to_vec(), 5, other)];
+        // An observed but unwritten site cannot explain the note.
+        survey.deliveries.entry(range(2)).or_default().insert(delivery.clone());
+        survey.deliveries.entry(at.clone()).or_default().extend(misses);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Unit(KEY));
+        survey.deliveries.get_mut(&at).unwrap().insert(delivery.clone());
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Edited(at.clone()));
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, 10)])), Target::Unattributed);
+        for kind in [Kind::Caret, Kind::Frame] {
+            assert_eq!(
+                index.diagnostic(&diag(&[(Kind::Declaration, 10), (kind, 7)])),
+                Target::Edited(range(4))
+            );
+        }
+        survey.deliveries.entry(range(4)).or_default().insert(delivery);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Unattributed);
+        ladders.undo(&range(4));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Edited(at.clone()));
+        ladders.undo(&at);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Unit(KEY));
     }
 
     #[test]
