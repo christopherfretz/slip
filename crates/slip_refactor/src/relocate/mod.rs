@@ -1539,3 +1539,5 @@ pub(super) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID)
 }
+#[cfg(test)]
+mod zz_wp484_accessor_probe;

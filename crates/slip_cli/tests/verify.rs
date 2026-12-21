@@ -5550,3 +5550,5 @@ fn verify_rejects_inline_flip() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+#[path = "verify/zz_wp484_partial_shapes.rs"]
+mod zz_wp484_partial_shapes;
