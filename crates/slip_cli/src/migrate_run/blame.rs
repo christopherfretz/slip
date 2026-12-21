@@ -29,6 +29,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 #[derive(Default)]
 pub(super) struct Survey {
     pub directives: BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>,
+    pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
@@ -294,6 +295,12 @@ impl<'a> Index<'a> {
                 continue;
             }
             let at = Address { path, lo: site.lo.into(), hi: site.hi.into(), post: true };
+            if matches!(site.kind, Kind::Caret | Kind::Subject)
+                && let Some(at) = self.survey.directive_sites.get(&(path.clone(), at.lo))
+            {
+                found.unchanged.entry(0).or_default().insert(at.clone());
+                continue;
+            }
             let rank = match site.kind {
                 Kind::Subject | Kind::Caret => 0,
                 Kind::Frame => 1,
@@ -885,7 +892,8 @@ mod tests {
             diag(&[(Kind::Caret, 2)]),
         ];
         let run = |errors: Vec<Diagnostic>| {
-            let unit = UnitEvidence { cut_short: true, diagnostics: errors };
+            let unit =
+                UnitEvidence { cut_short: true, diagnostics: errors, ..UnitEvidence::default() };
             let mut round = Round::default();
             round.coverage(&Evidence::from([(READER, unit.clone())]));
             round.diagnostics(READER, &unit, &index);
@@ -910,7 +918,7 @@ mod tests {
         let mut round = Round::default();
         round.coverage(&Evidence::from([(
             READER,
-            UnitEvidence { cut_short: true, diagnostics: vec![] },
+            UnitEvidence { cut_short: true, diagnostics: vec![], ..UnitEvidence::default() },
         )]));
         assert_eq!(round.no_verdict, BTreeSet::from([READER]));
         assert!(!round.can_accept());

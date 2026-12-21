@@ -31,6 +31,8 @@ pub struct Physical {
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
+    /// Each using-directive extent maps to its nomination and content key.
+    pub directives: ByExtent<BTreeSet<(u64, u64, Digest)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -293,6 +295,17 @@ impl Physical {
                     }
                 })
                 .or_insert(anchors);
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                self.directives.entry(path).or_default().entry(extent).or_default().insert((
+                    d.uv()?,
+                    d.uv()?,
+                    d.digest()?,
+                ));
+            }
         }
         d.finish()
     }

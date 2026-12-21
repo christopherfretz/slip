@@ -30,6 +30,9 @@ impl Capture {
 pub struct UnitEvidence {
     pub cut_short: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// On a completed ladder parse with errors, the first opening of each
+    /// named namespace in the image. A stopped parse has no such evidence.
+    pub openings: std::collections::BTreeMap<String, (Vec<u8>, u64)>,
 }
 
 /// One error, with the written sites that Kiln supplies in its record.

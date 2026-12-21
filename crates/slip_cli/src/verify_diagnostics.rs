@@ -107,6 +107,13 @@ pub(crate) fn write_ladder(
             e.uv(kind as u64).uv(input as u64).uv(u64::from(site.lo)).uv(u64::from(site.hi));
         }
     }
+    e.count(unit.openings.len());
+    for (name, (path, offset)) in &unit.openings {
+        let input = inputs
+            .binary_search_by(|f| f.path.cmp(path))
+            .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
+        e.str(name).uv(input as u64).uv(*offset);
+    }
     let path = dir.join(format!("{id}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
@@ -146,8 +153,20 @@ pub(crate) fn read_ladder(
         }
         diagnostics.push(Diagnostic { message, sites });
     }
+    let mut openings = std::collections::BTreeMap::new();
+    for _ in 0..d.count().ok()? {
+        let name = d.str().ok()?.to_owned();
+        let file = shard.inputs.as_ref()?.get(usize::try_from(d.uv().ok()?).ok()?)?;
+        let offset = d.uv().ok()?;
+        if cut_short
+            || offset >= file.size
+            || openings.insert(name, (file.path.clone(), offset)).is_some()
+        {
+            return None;
+        }
+    }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics })
+    Some(UnitEvidence { cut_short, diagnostics, openings })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the
@@ -163,7 +182,7 @@ pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
             sites: Vec::new(),
         })
         .collect();
-    UnitEvidence { cut_short: true, diagnostics }
+    UnitEvidence { cut_short: true, diagnostics, ..UnitEvidence::default() }
 }
 
 /// Only the verdict's ordinary display fields go into SHRD. Keep Kiln's
@@ -245,4 +264,45 @@ pub(crate) fn restore_sources(
         mark.source = Some(point);
     }
     Some(())
+}
+
+/// Kiln's first opening, in translation-unit order. This is proposal
+/// information only. Every reader still judges the resulting image.
+pub(crate) fn namespace_openings(
+    unit: &slip_kiln::Unit<'_>,
+) -> std::collections::BTreeMap<String, (Vec<u8>, u64)> {
+    use slip_kiln::kiln::ast::{decl::DeclKind, types::TypeNames};
+    use slip_kiln::ranges::unit_order;
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut first = std::collections::BTreeMap::new();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.kind() != DeclKind::Namespace || node.name().is_empty() {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else {
+            continue;
+        };
+        let mut name = String::new();
+        ast.write_decl_name(d, true, &mut name);
+        let start = ext.full.lo;
+        first
+            .entry(name)
+            .and_modify(|old| {
+                if unit_order(sm, start, *old).is_lt() {
+                    *old = start;
+                }
+            })
+            .or_insert(start);
+    }
+    first
+        .into_iter()
+        .filter_map(|(name, start)| {
+            let pos = if start.is_macro() { sm.expansion_span(start).lo } else { start };
+            let (file, offset) = sm.offset_of(pos)?;
+            let path = unit.real_path(file)?;
+            Some((name, (path.to_vec(), u64::from(offset))))
+        })
+        .collect()
 }

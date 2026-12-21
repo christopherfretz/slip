@@ -1,0 +1,134 @@
+//! A diagnostic in a written using-directive belongs to the directive,
+//! independently of whether the planner proposed a spelling at that name.
+use super::*;
+use crate::verify_diagnostics::{Evidence, Kind, UnitEvidence};
+use slip_model::migrate::MigrateRule;
+use slip_reduce::ladder::{Piece, Proposal};
+
+fn replacement(
+    unit: &UnitEvidence,
+    path: &[u8],
+    point: u64,
+    rule: &MigrateRule,
+    old: &[Vec<u8>],
+) -> Option<Vec<u8>> {
+    let tail = old.strip_prefix(rule.from.as_slice())?;
+    let new: Vec<_> = rule.to.iter().chain(tail).cloned().collect();
+    let mut text = Vec::new();
+    for part in [old, &new] {
+        let name = MigrateRule::format_path(part);
+        let Some((file, at)) = unit.openings.get(&name) else {
+            continue;
+        };
+        if file == path && *at >= point {
+            continue;
+        }
+        if !text.is_empty() {
+            text.extend_from_slice(b"; using namespace ");
+        }
+        text.extend_from_slice(b"::");
+        text.extend_from_slice(name.as_bytes());
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+impl Projection {
+    pub(super) fn directive_diagnostics(
+        &mut self,
+        cx: Context<'_>,
+        verdict: &publication::Verdict,
+        overlay: &Overlay,
+        evidence: &Evidence,
+    ) {
+        self.nominations.clear();
+        self.survey.directive_sites.clear();
+        let mut readers = BTreeMap::new();
+        for &id in verdict.rejected.keys() {
+            let Some(unit) = evidence.get(&id).filter(|u| !u.cut_short) else {
+                continue;
+            };
+            for diagnostic in &unit.diagnostics {
+                for point in &diagnostic.sites {
+                    if !matches!(point.kind, Kind::Caret | Kind::Subject) {
+                        continue;
+                    }
+                    let path = &point.file.path;
+                    let Some(rows) = cx.table.directives.get(path) else {
+                        continue;
+                    };
+                    let offset = u64::from(point.lo);
+                    let image = overlay.find(path).map(|i| &overlay.files[i]);
+                    let mut pre = offset;
+                    if let Some(file) = image {
+                        if point.file.content != file.post.content
+                            || point.file.size != file.post.size
+                        {
+                            continue;
+                        }
+                        let i = file.spans.partition_point(|s| s.post_hi <= offset);
+                        // Existing writes are ordinary ladder sites. Never
+                        // manufacture a second claim inside such a write.
+                        if file.spans.get(i).is_some_and(|s| s.post_lo <= offset) {
+                            continue;
+                        }
+                        if i > 0 {
+                            let prev = &file.spans[i - 1];
+                            pre = prev.pre_hi + (offset - prev.post_hi);
+                        }
+                    }
+                    let Some((&(lo, hi), owners)) = rows.range(..=(pre, u64::MAX)).next_back()
+                    else {
+                        continue;
+                    };
+                    if pre >= hi || owners.len() != 1 {
+                        continue;
+                    }
+                    let &(a, b, key) = owners.first().unwrap();
+                    let at = site(path, a, b);
+                    if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
+                        || self.ladders.sites.get(&at).is_some_and(|l| {
+                            l.number() != 0 || l.unit.is_some() || l.rungs().len() > 1
+                        })
+                    {
+                        continue;
+                    }
+                    if image.is_some_and(|file| file.kept_post_range(lo, hi).is_none()) {
+                        continue;
+                    }
+                    let Some(names) =
+                        self.survey.directives.get(&(path.clone(), lo)).filter(|v| v.len() == 1)
+                    else {
+                        continue;
+                    };
+                    let Some(text) =
+                        replacement(unit, path, offset, cx.rule, names.first().unwrap())
+                    else {
+                        continue;
+                    };
+                    self.survey.directive_sites.insert((path.clone(), offset), at.clone());
+                    self.nominations.entry(at.clone()).or_default().insert((key, text));
+                    readers.entry(at).or_insert(id);
+                }
+            }
+        }
+        for (at, choices) in &self.nominations {
+            let Site::Range(r) = at else {
+                continue;
+            };
+            let mut offers = Proposals::default();
+            if choices.len() == 1 {
+                let (key, text) = choices.first().unwrap();
+                offers.add(Proposal {
+                    site: at.clone(),
+                    rungs: vec![(1, Rung::replace(vec![Piece::Literal(text.clone())]))],
+                    subjects: vec![*key],
+                    unit: vec![],
+                });
+                self.ladders.nominations.insert(r.clone(), readers[at]);
+            } else {
+                offers.observe(at.clone(), &[], Reason::None);
+            }
+            self.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+        }
+    }
+}

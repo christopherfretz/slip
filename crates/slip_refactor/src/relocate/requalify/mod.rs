@@ -17,7 +17,7 @@ pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
 mod spell;
-mod udir;
+pub(super) mod udir;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};

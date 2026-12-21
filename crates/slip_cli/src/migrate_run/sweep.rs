@@ -24,6 +24,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+mod directives;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -382,6 +383,7 @@ impl Progress {
 pub(super) struct Projection {
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
+    nominations: BTreeMap<Site, BTreeSet<(Digest, Vec<u8>)>>,
     shared_writes: BTreeSet<Digest>,
     declarations: census::Declarators,
     trace: Trace,
@@ -606,7 +608,18 @@ impl Projection {
             let l = &self.ladders.sites[at];
             let number = l.number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
-            if l.unit.is_some() || number == 0 {
+            if !limit
+                && number == 0
+                && let Some(choices) = self.nominations.get(at)
+                && choices.len() == 1
+            {
+                changed |= self.ladders.advance(at);
+            } else if number != 0
+                && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
+            {
+                self.ladders.undo(at);
+                changed = true;
+            } else if l.unit.is_some() || number == 0 {
                 repairs.insert(at.clone());
             } else if limit {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
@@ -1215,6 +1228,7 @@ impl Projection {
                 break;
             }
             self.tag_diagnostics(context.table, &verdict, &overlay, &evidence);
+            self.directive_diagnostics(context, &verdict, &overlay, &evidence);
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();

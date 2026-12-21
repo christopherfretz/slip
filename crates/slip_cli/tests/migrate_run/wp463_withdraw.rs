@@ -218,10 +218,18 @@ fn wp500_second_reader_cannot_name_the_staying_namespace() {
     assert!(get_str(diagnostic.get("evidence").unwrap(), "message").unwrap().contains("legacy"));
     let trial = rejected.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
     assert_eq!(diagnostic.get("reader"), trial.get("reader"));
-    let slot =
-        rows(ladder, "sites").iter().find(|r| get_str(r, "slot") == Some("After/2")).unwrap();
-    assert_eq!(get_u64(slot, "rung"), Some(0));
-    assert_eq!(get_str(&rows(slot, "refutations")[0], "reason"), Some("directive_pair"));
+    // The fresh map discards tentative insertions. Only the trace of
+    // this rejected image can identify the slot the second reader undid.
+    let slot = trial.get("target").unwrap();
+    assert_eq!(get_str(slot, "slot"), Some("After/2"));
+    assert!(get_str(slot, "path").unwrap().ends_with("shared.h"));
+    assert_eq!(get_u64(slot, "lo"), get_u64(slot, "hi"));
+    assert_eq!(get_str(trial, "blame"), Some("edited"));
+    assert!(
+        !rows(ladder, "sites")
+            .iter()
+            .any(|r| get_str(r, "slot") == Some("After/2") && get_u64(r, "rung") != Some(0))
+    );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("using namespace ::acme"));
     assert!(patch.contains("namespace acme {int spare()"));

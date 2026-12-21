@@ -444,7 +444,7 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 
 /// Each written using-directive's target name: the terminal row of role
 /// `using-directive` it holds (`enclosing`, Kiln §18.3).
-fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
+pub(in crate::relocate) fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
     for (id, r) in ast.written_refs.iter() {
@@ -661,16 +661,16 @@ fn pair_edit(
     })
 }
 
-pub(super) struct WrittenNomination {
+pub(in crate::relocate) struct WrittenNomination {
     pub(super) names: Vec<Symbol>,
     pub(super) rooted: bool,
-    pub(super) whole: FileRange,
+    pub(in crate::relocate) whole: FileRange,
     leader: FileRange,
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-pub(super) fn written_nomination(
+pub(in crate::relocate) fn written_nomination(
     unit: &Unit<'_>,
     terminal: WrittenRefId,
 ) -> Option<WrittenNomination> {
