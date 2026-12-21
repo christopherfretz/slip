@@ -15,7 +15,9 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
     let generated = root.join("src/gen.inc");
     let result = run_configured(
         &root,
-        "5",
+        // Complete overload evidence leaves the ambiguous call for
+        // isolation. Allow the restored image to reach the next pin.
+        "8",
         source,
         if stay { "stay legacy::Name\n" } else { "" },
         &[("def.h", header), ("gen.inc", "int value=Name(42);\n"), ("third.cpp", other)],
@@ -42,7 +44,16 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
                     .is_some_and(|s| s.contains("ambiguous"))
         }));
         assert_eq!(rows(ladder, "pins").len(), 1);
-        assert!((2..=5).contains(&get_u64(ladder, "judge_rounds").unwrap()));
+        assert_eq!(get_u64(ladder, "judge_rounds"), Some(6));
+        assert_eq!(blame.len(), 7);
+        assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
+        let trial = element(ladder, "old_spelling_alias");
+        assert_eq!(get_str(trial, "state"), Some("refuted"));
+        let bad = unit(&result, "/third.cpp").get("observer").unwrap();
+        assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+        assert_eq!(get_str(blame[3].get("isolation").unwrap(), "stage"), Some("harm"));
+        assert_eq!(get_str(blame[4].get("isolation").unwrap(), "stage"), Some("restored"));
+        assert_eq!(blame[4].get("overlay"), blame[2].get("overlay"));
     }
     assert!(rows(ladder, "aliases").is_empty());
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
@@ -613,21 +624,14 @@ namespace legacy { inline int anchor(){return 4;} }
     assert_eq!(cost.get("reader"), Some(bad));
     assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
     assert_eq!(get_str(trial, "state"), Some("refuted"));
-    // The old requester stays rejected. Its two new findings point
-    // directly into the import. Only Third.cpp is newly rejected.
+    // WP-516 advertises the complete overload set on recheck.
+    // The requester clears and only the changed binding harms a reader.
     let requester = unit(&result, "/m.cpp").get("observer").unwrap();
-    let harmed = rows(trial, "harmed_readers");
-    assert_eq!(harmed.len(), 2);
-    assert!(harmed.contains(bad) && harmed.contains(requester));
-    let added: Vec<_> = harm.iter().filter(|r| r.get("reader") == Some(requester)).collect();
-    assert_eq!(added.len(), 2);
-    for r in added {
-        let target = r.get("target").unwrap();
-        assert!(get_str(target, "path").unwrap().ends_with("/def.h"));
-        assert_eq!(get_u64(target, "lo"), get_u64(target, "hi"));
-        assert!(get_str(target, "slot").is_some());
-        assert_eq!(get_str(r.get("evidence").unwrap(), "kind"), Some("Added"));
-    }
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    assert_eq!(rows(trial, "helped_readers"), std::slice::from_ref(requester));
+    assert_eq!(get_u64(trial, "harmed"), Some(1));
+    assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    assert!(harm.iter().all(|r| r.get("reader") != Some(requester)));
     let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
     assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
     let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);

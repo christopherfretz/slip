@@ -175,7 +175,9 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     // Both original directives need openings on the rollback. The
     // first pin loses that context and is offered again on the new map.
-    assert_eq!(passes.len(), 6);
+    assert_eq!(passes.len(), 8);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(7));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
     assert_eq!(get_str(passes[2].get("isolation").unwrap(), "stage"), Some("control"));
     let call = rows(&passes[1], "refutations")
         .iter()
@@ -196,17 +198,28 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     };
     let wrong = alias("Name");
     assert_eq!(get_str(wrong, "state"), Some("refuted"));
-    assert!(!rows(wrong, "harmed_readers").is_empty());
+    let bad = unit(&result, "/third.cpp").get("observer").unwrap();
+    assert_eq!(rows(wrong, "harmed_readers"), std::slice::from_ref(bad));
     let right = alias("First");
     assert_eq!(get_str(right, "state"), Some("accepted"));
     assert_eq!(get_u64(right, "reapplied"), Some(1));
     let [solo] = rows(&passes[3], "trial_elements") else { panic!() };
     assert_eq!(solo.get("element"), right.get("id"));
+    // The accepted First image becomes the control. Trying Name alone
+    // now reproduces the ambiguity, and restoring removes just Name.
+    assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("accepted"));
+    let [retry] = rows(&passes[4], "trial_elements") else { panic!() };
+    assert_eq!(retry.get("element"), wrong.get("id"));
+    assert_eq!(get_str(passes[4].get("isolation").unwrap(), "stage"), Some("harm"));
+    let [rejected] = rows(&passes[4], "newly_rejected") else { panic!() };
+    assert_eq!(rejected.get("reader"), Some(bad));
+    assert_eq!(get_str(passes[5].get("isolation").unwrap(), "stage"), Some("restored"));
+    assert_eq!(passes[5].get("overlay"), passes[3].get("overlay"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::First;"));
     assert!(!patch.contains("using ::acme::Name;"));
-    assert!(rows(&passes[5], "refutations").is_empty());
-    assert_eq!(passes[5].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[7], "refutations").is_empty());
+    assert_eq!(passes[7].get("overlay"), result.get("overlay"));
     wp343_compile_image(
         "wp534-ambiguity",
         &root.join("src"),
