@@ -246,6 +246,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let fixed = std::mem::take(&mut output.fixed);
         Some(publish_ownership_lists(store, &made, &fixed, published)?)
     };
+    let created = params.declared.created();
+    output.imports.retain(|row| {
+        created.binary_search(&row.declaration).is_ok()
+            && created.binary_search(&row.shadow).is_ok()
+    });
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
@@ -1800,6 +1805,7 @@ impl Post {
                 kept: output.kept,
                 named: output.named,
                 named_more: output.named_more,
+                created: output.imports,
             }),
             digests: output.digests,
             differing: 0,
