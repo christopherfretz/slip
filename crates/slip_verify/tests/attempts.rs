@@ -299,3 +299,6 @@ fn missing_roles_keep_raw_attempts_and_indeterminate_findings() {
     assert_eq!(result.findings[0].kind, FindingKind::DerivedIndeterminate);
     assert!(result.equal_outcomes.is_empty());
 }
+
+#[path = "attempts/zz_review332r2.rs"]
+mod zz_review332r2;
