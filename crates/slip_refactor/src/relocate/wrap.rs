@@ -168,6 +168,9 @@ pub(super) struct WrapRoot<'p> {
     pub path: &'p [u8],
     /// Its `open_offset` (the basis' block key).
     pub open_offset: u64,
+    /// A single leading cut may be proposed for the ladder judge instead
+    /// of pre-certified. Never set in the ordinary planner or the census.
+    pub propose_leading: bool,
 }
 
 /// Certifies and writes the wraps of `root`'s subtree, or refuses it (module doc).
@@ -322,10 +325,20 @@ fn leading_cut(
     pins: &[Digest],
     assumptions: &mut PlacementAssumptions,
 ) -> Result<(MacroRootCut, InsertClaim), String> {
-    let evidence =
-        unit.placement_admissible_with_evidence(root.file, offset).map_err(placement_note)?;
-    let placement = evidence.placement;
-    assumptions.insert(evidence.assumptions);
+    let (placement, proposed) = match unit.placement_admissible_with_evidence(root.file, offset) {
+        Ok(evidence) => {
+            assumptions.insert(evidence.assumptions);
+            (evidence.placement, false)
+        }
+        Err(
+            reason @ PlacementRefusal::Kiln(PlacementReason::ConditionalArmChangesScope { .. }),
+        ) if root.propose_leading => {
+            let candidate = openings::proposed_cut(unit, root.file, offset)
+                .ok_or_else(|| placement_note(reason))?;
+            (candidate, true)
+        }
+        Err(reason) => return Err(placement_note(reason)),
+    };
     let ast = unit.ast();
     let sm = unit.sm();
     // The extent belongs to the live entry Kiln certified. Its file position
@@ -351,7 +364,7 @@ fn leading_cut(
     let lo = u64::from(offset);
     let half =
         insert_claim(lo, LEAD_ORDER, TokenRange { lo, hi: u64::from(end) }, &pieces, pins, false);
-    let cut = MacroRootCut { at, openings: chain.iter().map(|def| def.decl).collect() };
+    let cut = MacroRootCut { at, proposed, openings: chain.iter().map(|def| def.decl).collect() };
     Ok((cut, half))
 }
 
@@ -858,6 +871,7 @@ CLOSE
                     file,
                     path: b"body.h",
                     open_offset: u64::from(open_offset),
+                    propose_leading: false,
                 };
                 let (cut, claim) = leading_cut(
                     unit,
