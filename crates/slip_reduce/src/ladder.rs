@@ -213,14 +213,36 @@ impl Proposals {
     /// the table. The judge reads unchanged input independently. The pass
     /// can add further alternatives from its own records via `add`.
     pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) -> Result<(), String> {
+        self.add_shard_with(shard, rank, |_, write| Some(write))
+    }
+
+    #[cfg(test)]
+    fn extend(&mut self, edits: &Edits, rank: u32) {
+        self.extend_with(edits, rank, |_, write| Some(write));
+    }
+
+    /// Hold a replacement out of the union until its cross-reader
+    /// observations have been combined. Keep insertion and unit handling
+    /// identical to the ordinary shard path.
+    pub fn add_shard_with(
+        &mut self,
+        shard: &slip_model::Shard,
+        rank: u32,
+        project: impl FnMut(&slip_model::edits::Claim, Proposal) -> Option<Proposal>,
+    ) -> Result<(), String> {
         shard.validate()?;
         if let Some(edits) = &shard.edits {
-            self.extend(edits, rank);
+            self.extend_with(edits, rank, project);
         }
         Ok(())
     }
 
-    fn extend(&mut self, edits: &Edits, rank: u32) {
+    fn extend_with(
+        &mut self,
+        edits: &Edits,
+        rank: u32,
+        mut project: impl FnMut(&slip_model::edits::Claim, Proposal) -> Option<Proposal>,
+    ) {
         let range = |c: &slip_model::edits::Claim| {
             Site::Range(Range {
                 path: edits.files[c.file as usize].path.clone(),
@@ -238,12 +260,19 @@ impl Proposals {
         };
         for c in &edits.claims {
             match c.stance {
-                Stance::Replace => self.add(Proposal {
-                    site: range(c),
-                    rungs: vec![(rank, Rung::replace(kpieces(edits, &c.pieces)))],
-                    subjects: c.subjects.clone(),
-                    unit: Vec::new(),
-                }),
+                Stance::Replace => {
+                    if let Some(write) = project(
+                        c,
+                        Proposal {
+                            site: range(c),
+                            rungs: vec![(rank, Rung::replace(kpieces(edits, &c.pieces)))],
+                            subjects: c.subjects.clone(),
+                            unit: Vec::new(),
+                        },
+                    ) {
+                        self.add(write);
+                    }
+                }
                 Stance::Refuse | Stance::Unresolved => {
                     self.observe(range(c), &c.subjects, c.reason);
                 }

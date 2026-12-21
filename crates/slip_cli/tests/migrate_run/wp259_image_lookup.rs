@@ -77,3 +77,50 @@ fn wp259_position_builtin_admission_is_offered_to_the_judge() {
         &patch,
     );
 }
+
+// A directive inside the child prevents the counterfactual from cutting
+// its whole opening. The qualifier is the macro body's exact claim site.
+#[test]
+fn wp520_map_shard_records_the_admit_cause_only_with_ladders() {
+    let source = r#"#include "dep/a.h"
+namespace legacy { namespace detail {
+#if 1
+enum ID { first, second };
+#endif
+} }
+using namespace legacy;
+#define CASE(ID) case detail::ID:
+int f(int x) { switch (x) { CASE(first) return 1; } return 0; }
+"#;
+    let header = "namespace legacy { namespace detail { int keep(); } }\n";
+    let lo = source.find("detail::ID").unwrap() as u64;
+    let hi = lo + "detail".len() as u64;
+    for ladders in [false, true] {
+        let root = test_root(&format!("wp520-admit-cause-{ladders}"));
+        let options: &[&str] = if ladders { &["--site-ladders"] } else { &[] };
+        let summary = run_with_options(&root, "3", source, "", &[("dep/a.h", header)], options);
+        let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
+        let store_path = root.join("store");
+        let basis = BasisRoot::from_bytes(&fs::read(store_path.join("basis.1")).unwrap()).unwrap();
+        let [observer] = basis.observers.as_slice() else { panic!("expected one reader") };
+        let store = Store::open(&store_path, Access::Shared).unwrap();
+        let bytes = store.read_shard(&plan, Phase::Map, 1, observer).unwrap().unwrap();
+        let edits = slip_model::Shard::from_bytes(&bytes).unwrap().edits.unwrap();
+        let notes: Vec<_> = edits
+            .reports
+            .iter()
+            .filter_map(|report| {
+                let at = report.place?;
+                ((at.lo, at.hi) == (lo, hi)
+                    && edits.files[at.file as usize].path.ends_with(b"/m.cpp"))
+                .then(|| std::str::from_utf8(&report.message).unwrap())
+            })
+            .collect();
+        if !ladders {
+            assert!(notes.contains(&"spell_rejected: admit_image_lookup_failed"), "{notes:?}");
+        }
+        let causes: Vec<_> =
+            notes.iter().filter_map(|n| n.strip_prefix("admit_image_lookup_failed: ")).collect();
+        assert_eq!(causes, if ladders { vec!["non_plain_child_opening"] } else { vec![] });
+    }
+}

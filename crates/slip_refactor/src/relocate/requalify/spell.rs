@@ -61,7 +61,7 @@ use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
 
-use super::rejected::{SpellRejected as R, Why};
+use super::rejected::{AdmitCause, SpellRejected as R, Why};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::Site;
@@ -367,14 +367,17 @@ pub(super) fn spell(
 
 /// The concrete split session retries only an image lookup refusal.
 pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
-    matches!(planned, Err(Why::Spell(R::AdmitImageLookupFailed)))
+    matches!(planned, Err(why) if why.spell() == Some(R::AdmitImageLookupFailed))
 }
 
 /// Whether the exact split query can replace the nominal lookup check.
 pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
+    !ask.head && reference_site(ask)
+}
+
+fn reference_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    !ask.head
-        && !ask.refuse_wrapped_retained
+    !ask.refuse_wrapped_retained
         && !matches!(
             terminal.role,
             RefRole::Redecl
@@ -517,6 +520,62 @@ pub(super) fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         }
         _ => None,
     })
+}
+
+/// WP-520. The nominal rehome failed to answer the lookup question.
+/// Keep the exact member and the token checks. A head writes only the
+/// qualifier, so the existing HEAD obligations check every delivered member.
+pub(super) fn macro_rooted(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    (side, view): (Side, DeclId),
+    why: Why,
+) -> Option<Replacement> {
+    let ast = ask.unit.ast();
+    if !why.is_admit_lookup_refused()
+        || !matches!(ask.tier, Tier::MacroArgument | Tier::MacroBody)
+        || !reference_site(ask)
+        || [ask.anchor, ask.terminal].iter().any(|&id| {
+            ast.written_refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) != 0
+        })
+    {
+        return None;
+    }
+    let (components, global) = chain(ast, ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let image = image_path(ask, side, view).ok()?;
+    if let Err(err) = image.lookup
+        && !err.reason().is_admit_lookup_refused()
+    {
+        return None;
+    }
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let qualifiers = &components[..components.len() - 1];
+    let replacement = if ask.head {
+        only_tokens(ask, qualifiers, global, None).ok()?;
+        head_replacement(path)
+    } else {
+        exact_binding(ask, keys)?;
+        spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
+    };
+    spliced(ask, &replacement).then_some(replacement)
+}
+
+pub(super) fn rooted_argument_offer(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    target: (Side, DeclId),
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let replacement = macro_rooted(ask, keys, target, why)?;
+    let expected = exact_binding(ask, keys)?;
+    let candidate = JudgeSpelling {
+        spelling: Spelled::Replace(replacement),
+        check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
+    };
+    super::judge::Offer::from_edit(vec![(JudgeRung::Rooted, Ok(candidate))], expected)
 }
 
 /// A refused argument has no mapped write. Ask for P0's physical form
@@ -786,7 +845,7 @@ fn pieces_of(
     // WP-404: when the in-place fallback does not apply, preserve the
     // refusal of the image path.
     let in_place_or_image_error = |anchor, image| match exact_spelling(anchor) {
-        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(Why::from(image)),
+        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(image),
         other => other.map(BuiltSpelling::declarator),
     };
     let (lead, path, post) = match form {
@@ -798,18 +857,18 @@ fn pieces_of(
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
                 Err(Why::Spell(image)) if side == Side::M => {
-                    return in_place_or_image_error(anchor, image);
+                    return in_place_or_image_error(anchor, image.into());
                 }
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
                 (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
-                    Some((expected, PostReason::LookupRefused(reason.into())))
+                    Some((expected, PostReason::LookupRefused(reason)))
                 }
                 (Err(image), _) if side == Side::M => {
                     return in_place_or_image_error(anchor, image.reason());
                 }
-                (Err(reason), _) => return Err(reason.reason().into()),
+                (Err(reason), _) => return Err(reason.reason()),
                 (Ok(()), expected) if form == Form::FullUnrooted => {
                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
                 }
@@ -1643,8 +1702,8 @@ struct ImagePath {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImageLookupError {
-    Lookup(R),
-    Structure(R),
+    Lookup(Why),
+    Structure(Why),
 }
 
 impl ImageLookupError {
@@ -1652,39 +1711,19 @@ impl ImageLookupError {
     /// `Unanswerable` supplies no verdict on the actual rendered image. A
     /// typed structural or placement refusal still stops this candidate.
     fn query(reason: R, error: NsViewError) -> Self {
-        match error {
-            NsViewError::Unanswerable(_) => Self::Lookup(reason),
-            NsViewError::NotPlainText(_)
-            | NsViewError::NoSuchDecl(_)
-            | NsViewError::NoSuchNewNs(_)
-            | NsViewError::NotANamespace(_)
-            | NsViewError::RehomeNotNamespace(_)
-            | NsViewError::InvalidRename(_)
-            | NsViewError::OverlappingRename(_)
-            | NsViewError::MacroNamespaceName { .. }
-            | NsViewError::SharedMacroToken { .. }
-            | NsViewError::MacroOperatorOrDirective(_)
-            | NsViewError::ImportedOrPchNamespace(_)
-            | NsViewError::RenameComposedWithEdit
-            | NsViewError::NamespaceInAddRemove(_)
-            | NsViewError::NotAMember { .. }
-            | NsViewError::ParentCycle(_)
-            | NsViewError::MacroStateDiffers(_)
-            | NsViewError::MacroStateUnknown
-            | NsViewError::InlineNamespaceCollision(_)
-            | NsViewError::SplitRedeclaration(_)
-            | NsViewError::PositionBuiltin
-            | NsViewError::InvalidAddedDirective(_)
-            | NsViewError::InvalidDirectivePairs(_)
-            | NsViewError::InvalidDirectiveRespelling(_)
-            | NsViewError::InvalidSynthetic(_)
-            | NsViewError::Forwarder(_)
-            | NsViewError::UsingNamesNothing(_)
-            | NsViewError::LayoutNotRecorded => Self::Structure(reason),
+        if matches!(error, NsViewError::Unanswerable(_)) {
+            Self::Lookup(reason.into())
+        } else {
+            Self::Structure(reason.into())
         }
     }
 
-    fn reason(self) -> R {
+    fn admit(cause: AdmitCause) -> Self {
+        let why = Why::Admit(cause);
+        if why.is_admit_lookup_refused() { Self::Lookup(why) } else { Self::Structure(why) }
+    }
+
+    fn reason(self) -> Why {
         match self {
             Self::Lookup(reason) | Self::Structure(reason) => reason,
         }
@@ -1710,7 +1749,9 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
             let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
                 .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
-                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
+                .and_then(|got| {
+                    image_verdict(got, target).map_err(|r| ImageLookupError::Lookup(r.into()))
+                });
             let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
@@ -1789,7 +1830,7 @@ fn admit_moved(
         new_ns.push(NewNs { parent, name: sym, inline: false });
         parent = NsRef::New(
             u32::try_from(new_ns.len() - 1)
-                .map_err(|_| ImageLookupError::Structure(R::AdmitNewNsOverflow))?,
+                .map_err(|_| ImageLookupError::Structure(R::AdmitNewNsOverflow.into()))?,
         );
     }
     let to_ref = parent;
@@ -1828,10 +1869,7 @@ fn admit_moved_verdict(
 ) -> Result<(), ImageLookupError> {
     match result {
         Err(NsViewError::NotPlainText(opening)) if child_opening(opening) => {
-            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
-        }
-        Err(NsViewError::PositionBuiltin) => {
-            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+            Err(ImageLookupError::admit(AdmitCause::NonPlainChildOpening))
         }
         result => admit_verdict(result, expected),
     }
@@ -1874,9 +1912,9 @@ fn admit_verdict(
 ) -> Result<(), ImageLookupError> {
     match got {
         Ok(Some(got)) if got == expected => Ok(()),
-        Ok(Some(_)) => Err(ImageLookupError::Lookup(R::AdmitNamesOther)),
-        Ok(None) => Err(ImageLookupError::Lookup(R::AdmitNamesNothing)),
-        Err(error) => Err(ImageLookupError::query(R::AdmitImageLookupFailed, error)),
+        Ok(Some(_)) => Err(ImageLookupError::Lookup(R::AdmitNamesOther.into())),
+        Ok(None) => Err(ImageLookupError::Lookup(R::AdmitNamesNothing.into())),
+        Err(error) => Err(ImageLookupError::admit(error.into())),
     }
 }
 
@@ -2276,7 +2314,7 @@ namespace use_site { ENABLE() }
             "acme",
             |ask, keys, view| {
                 let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
-                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(why, Why::Admit(AdmitCause::Unanswerable));
                 let target = Some((Side::M, view));
                 assert!(refused_spellings(ask, keys, target, why).is_some());
                 ask.head = true;
@@ -2294,7 +2332,7 @@ namespace use_site { ENABLE() }
             "acme",
             |ask, keys, view| {
                 let refusal = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
-                assert_eq!(refusal, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(refusal, Why::Admit(AdmitCause::Unanswerable));
                 let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
                 let [(JudgeRung::Relative, Ok(candidate)), _, (JudgeRung::Rooted, Err(rooted))] =
                     &rungs[..]
@@ -2586,21 +2624,21 @@ mod wp404_tests {
         assert_eq!(admit_verdict(Ok(Some(want)), want), Ok(()));
         assert_eq!(
             admit_verdict(Ok(Some(other)), want),
-            Err(ImageLookupError::Lookup(R::AdmitNamesOther))
+            Err(ImageLookupError::Lookup(R::AdmitNamesOther.into()))
         );
         assert_eq!(
             admit_verdict(Ok(None), want),
-            Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
+            Err(ImageLookupError::Lookup(R::AdmitNamesNothing.into()))
         );
         assert_eq!(
             admit_verdict(Err(NsViewError::ParentCycle(other)), want),
-            Err(ImageLookupError::Structure(R::AdmitImageLookupFailed))
+            Err(ImageLookupError::Structure(Why::Admit(AdmitCause::ParentCycle)))
         );
     }
 
     /// WP-259: only a cut of the child's opening and a position builtin are
     /// lookup refusals of the moved admission; `Unanswerable` is one through
-    /// [`ImageLookupError::query`]. Every other Kiln error stays structural.
+    /// [`ImageLookupError::admit`]. Every other Kiln error stays structural.
     /// The match has no wildcard, so a new `NsViewError` variant must be
     /// classified here.
     #[test]
@@ -2612,11 +2650,9 @@ mod wp404_tests {
         let (want, other) = (NsRef::New(0), NsRef::New(1));
         let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
         let child_opening = |d: DeclId| d == child;
-        let lookup = Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
-        let structure = Err(ImageLookupError::Structure(R::AdmitImageLookupFailed));
         let expected = |error: &NsViewError| match error {
-            NsViewError::PositionBuiltin | NsViewError::Unanswerable(_) => lookup,
-            NsViewError::NotPlainText(d) if *d == child => lookup,
+            NsViewError::PositionBuiltin | NsViewError::Unanswerable(_) => true,
+            NsViewError::NotPlainText(d) if *d == child => true,
             NsViewError::NotPlainText(_)
             | NsViewError::NoSuchDecl(_)
             | NsViewError::NoSuchNewNs(_)
@@ -2642,7 +2678,7 @@ mod wp404_tests {
             | NsViewError::InvalidSynthetic(_)
             | NsViewError::Forwarder(_)
             | NsViewError::UsingNamesNothing(_)
-            | NsViewError::LayoutNotRecorded => structure,
+            | NsViewError::LayoutNotRecorded => false,
         };
         let errors = [
             NsViewError::PositionBuiltin,
@@ -2677,27 +2713,31 @@ mod wp404_tests {
             NsViewError::UsingNamesNothing(elsewhere),
             NsViewError::LayoutNotRecorded,
         ];
+        let mut codes = std::collections::BTreeSet::new();
         for error in errors {
+            let verdict = admit_moved_verdict(Err(error), want, child_opening).unwrap_err();
             assert_eq!(
-                admit_moved_verdict(Err(error), want, child_opening),
+                matches!(verdict, ImageLookupError::Lookup(_)),
                 expected(&error),
                 "{error:?}"
             );
+            let Why::Admit(cause) = verdict.reason() else { panic!("missing cause for {error:?}") };
+            assert!(codes.insert(cause.name()), "duplicate cause for {error:?}");
         }
         // The child's opening is a lookup refusal only when a child is re-homed.
         assert_eq!(
             admit_moved_verdict(Err(NsViewError::NotPlainText(child)), want, |_| false),
-            structure
+            Err(ImageLookupError::Structure(Why::Admit(AdmitCause::NotPlainText)))
         );
         // Answers go to `admit_verdict` unchanged.
         assert_eq!(admit_moved_verdict(Ok(Some(want)), want, child_opening), Ok(()));
         assert_eq!(
             admit_moved_verdict(Ok(Some(other)), want, child_opening),
-            Err(ImageLookupError::Lookup(R::AdmitNamesOther))
+            Err(ImageLookupError::Lookup(R::AdmitNamesOther.into()))
         );
         assert_eq!(
             admit_moved_verdict(Ok(None), want, child_opening),
-            Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
+            Err(ImageLookupError::Lookup(R::AdmitNamesNothing.into()))
         );
     }
 
