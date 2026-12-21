@@ -9,14 +9,13 @@ const BURST: u64 = 2;
 pub(super) struct Group {
     pub ids: Vec<usize>,
     pub split: u64,
-    pub retry: bool,
     queued: u64,
     latest: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Schedule {
-    waiting: VecDeque<Group>,
+    pub(super) waiting: VecDeque<Group>,
     pub running: Option<Group>,
     consecutive: u64,
     rollback: bool,
@@ -37,19 +36,13 @@ impl Schedule {
         trial
     }
 
-    pub(super) fn enqueue(&mut self, pass: u64, ids: &[usize], retry_of: Option<u64>) {
+    pub(super) fn enqueue(&mut self, pass: u64, ids: &[usize]) {
         // Each predecessor can require one rollback, as can each fresh
         // turn. Later arrivals cannot precede any of these reservations.
         let ahead = self.waiting.len() as u64;
         let fresh = (self.consecutive + ahead) / BURST;
         let latest = pass + u64::from(self.rollback) + 2 * (ahead + fresh) + 1;
-        self.waiting.push_back(Group {
-            ids: ids.to_vec(),
-            split: retry_of.unwrap_or(pass),
-            queued: pass,
-            retry: retry_of.is_some(),
-            latest,
-        });
+        self.waiting.push_back(Group { ids: ids.to_vec(), split: pass, queued: pass, latest });
     }
 
     pub(super) fn rollback(&mut self) {
@@ -62,6 +55,24 @@ impl Schedule {
             return false;
         }
         true
+    }
+
+    pub(super) fn split(&mut self, pass: u64, ids: &[usize]) {
+        let (left, right) = ids.split_at(ids.len() / 2);
+        for group in [left, right].into_iter().filter(|g| !g.is_empty()) {
+            self.enqueue(pass, group);
+        }
+    }
+
+    // The planned group did not reach the judge. Keep the original
+    // deadline for every participant whose exact write still applies.
+    pub(super) fn unavailable(&mut self, retry: Vec<usize>) {
+        let mut group = self.running.take().expect("unavailable isolated projection");
+        self.consecutive -= 1;
+        if !retry.is_empty() {
+            group.ids = retry;
+            self.waiting.push_front(group);
+        }
     }
 
     pub(super) fn pop(&mut self) -> Option<Group> {
@@ -96,7 +107,7 @@ impl Schedule {
             let reason = if budget {
                 "judge_budget"
             } else if group.queued == pass {
-                if group.retry { "deferred" } else { "split" }
+                "split"
             } else {
                 self.previous
             };

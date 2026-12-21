@@ -432,3 +432,11 @@ fn wp466_contained_row_with_the_same_start_needs_no_guards() {
         Some(vec![[TokenRange { lo: 25, hi: 28 }, TokenRange { lo: 50, hi: 51 }]])
     );
 }
+
+#[test]
+fn wp523_wrap_twins_replay_both_cuts_together() {
+    for harm in [false, true] {
+        let (p, table) = wrapped();
+        evidence::isolation::tests::twin(p, table, "wrap", 2, harm);
+    }
+}

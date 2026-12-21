@@ -1,0 +1,731 @@
+//! WP-523. The rollback is itself a comparison. Each subset is measured
+//! against the last clean control, never against the preceding failed probe.
+use super::*;
+use std::sync::Arc;
+
+fn ids(group: &[usize]) -> Value {
+    Value::Array(group.iter().map(|&id| json_u64(id as u64)).collect())
+}
+
+pub(super) struct Evidence {
+    round: u64,
+    uncharged: BTreeSet<Digest>,
+    state: &'static str,
+    control: Option<(u64, Digest)>,
+    since: Vec<usize>,
+}
+
+impl Evidence {
+    pub(super) fn json(&self) -> Value {
+        json_obj(vec![
+            ("bundle_round", json_u64(self.round)),
+            ("uncharged_readers", keys(&self.uncharged)),
+            ("state", Value::Str(self.state.into())),
+            ("control_round", self.control.map_or(Value::Null, |c| json_u64(c.0))),
+            ("control_overlay", self.control.map_or(Value::Null, |c| Value::Str(c.1.to_string()))),
+            ("accepted_since", ids(&self.since)),
+        ])
+    }
+}
+
+#[derive(Clone)]
+struct Frame {
+    projected: Ladders,
+    trials: Trials,
+    local: BTreeSet<Digest>,
+    shared: BTreeSet<Digest>,
+    guards: BTreeMap<Site, (Digest, String)>,
+    paired: BTreeSet<Site>,
+}
+
+impl Frame {
+    fn capture(p: &Projection) -> Self {
+        Self {
+            projected: p.ladders.clone(),
+            trials: p.trials.clone(),
+            local: p.pins.clone(),
+            shared: p.shared_writes.clone(),
+            guards: p.guards.clone(),
+            paired: p
+                .trace
+                .ledger
+                .audit
+                .directives
+                .keys()
+                .filter(|slot| p.ladders.sites.get(*slot).is_some_and(|l| l.number() != 0))
+                .cloned()
+                .chain(p.paired.iter().cloned())
+                .collect(),
+        }
+    }
+
+    fn restore(&self, p: &mut Projection) {
+        p.ladders.clone_from(&self.projected);
+        let history = std::mem::take(&mut p.trials.records);
+        p.trials.clone_from(&self.trials);
+        p.trials.records = history;
+        p.pins.clone_from(&self.local);
+        p.shared_writes.clone_from(&self.shared);
+        p.guards.clone_from(&self.guards);
+        // Only newly nominated pairs are subject to the immediate
+        // pair check. The control already judged these fixed edits.
+        p.paired.clear();
+    }
+}
+
+struct Control {
+    frame: Frame,
+    judged: Baseline,
+    pins: BTreeSet<Digest>,
+}
+
+pub(in super::super) struct Isolation {
+    round: u64,
+    active: Vec<usize>,
+    accepted: Vec<usize>,
+    fresh: bool,
+    restore_for_fresh: bool,
+    sources: BTreeMap<usize, Arc<Frame>>,
+    frozen: BTreeMap<usize, Frozen>,
+    uncharged: BTreeSet<Digest>,
+    control: Option<Control>,
+    unavailable: BTreeSet<usize>,
+}
+
+#[derive(Default)]
+struct Frozen {
+    slots: BTreeSet<Site>,
+    pins: BTreeSet<Digest>,
+    choices: BTreeSet<ledger::Choice>,
+    pin_choices: BTreeMap<Site, Rung>,
+}
+
+impl Frozen {
+    fn capture(e: &Element, p: &Projection, ids: &ledger::Identities<'_>) -> Self {
+        if e.is_pin() {
+            let pin_choices = affected(&p.ladders, &e.keys);
+            return Self { pins: e.keys.clone(), pin_choices, ..Self::default() };
+        }
+        let mut slots = BTreeSet::new();
+        if let Some(at) = &e.change {
+            slots.insert(at.clone());
+        } else if let Origin::Site(SiteId::Range(r)) = &e.origin {
+            slots = p.trials.wrap_slots(&Site::Range(r.clone()));
+        }
+        let choices = slots
+            .iter()
+            .map(|at| ids.choice(&p.ladders, at, p.ladders.sites[at].chosen()))
+            .collect();
+        Self { slots, choices, ..Self::default() }
+    }
+}
+
+fn affected(ladders: &Ladders, keys: &BTreeSet<Digest>) -> BTreeMap<Site, Rung> {
+    ladders
+        .sites
+        .iter()
+        .filter(|(_, l)| !l.subjects.is_disjoint(keys))
+        .map(|(at, l)| (at.clone(), l.chosen().clone()))
+        .collect()
+}
+
+impl Isolation {
+    pub(in super::super) fn control(&self) -> Option<&Baseline> {
+        self.control.as_ref().map(|c| &c.judged)
+    }
+
+    fn row(&self, p: &Projection, stage: &str, rejected_without: &BTreeSet<Digest>) -> Value {
+        let control = self.control();
+        json_obj(vec![
+            ("bundle_round", json_u64(self.round)),
+            ("stage", Value::Str(stage.into())),
+            ("elements", ids(&self.active)),
+            ("accepted_since", ids(&self.accepted)),
+            ("control_round", control.map_or(Value::Null, |c| json_u64(c.verify_round))),
+            ("control_overlay", control.map_or(Value::Null, |c| Value::Str(c.overlay.to_string()))),
+            ("not_caused", keys(rejected_without)),
+            (
+                "queued",
+                Value::Array(
+                    p.trace.decisions.schedule.waiting.iter().map(|v| ids(&v.ids)).collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+// Reuse the original literal, token, side, rank and subjects of every
+// repair slot. A collision or a different offer is not a substitute.
+fn install(slots: &BTreeSet<Site>, source: &Frame, p: &mut Projection) -> bool {
+    let mut writes = Vec::new();
+    let mut subject = None;
+    for at in slots {
+        let Some(saved) = source.projected.sites.get(at) else { return false };
+        if saved.number() == 0 || p.ladders.dropped.contains_key(at) {
+            return false;
+        }
+        if let Some(now) = p.ladders.sites.get(at) {
+            if now.number() != 0 || now.rungs() != saved.rungs() || now.subjects != saved.subjects {
+                return false;
+            }
+            p.ladders.sites.insert(at.clone(), saved.clone());
+        } else {
+            let Site::Insert(slot) = at else { return false };
+            let Rung::Write { pieces, token: Some(token) } = saved.chosen() else { return false };
+            let [slip_reduce::ladder::Piece::Literal(text)] = pieces.as_slice() else {
+                return false;
+            };
+            let Some(&key) = saved.subjects.first() else { return false };
+            if saved.subjects.len() != 1 || subject.is_some_and(|k| k != key) {
+                return false;
+            }
+            subject = Some(key);
+            writes.push((slot.clone(), *token, text.clone()));
+        }
+        if let Some(guard) = source.guards.get(at) {
+            p.guards.insert(at.clone(), guard.clone());
+        }
+    }
+    if let Some(key) = subject
+        && (writes.len() != slots.len() || !p.ladders.insert_repair(&writes, key))
+    {
+        return false;
+    }
+    p.trials.restore_slots(&source.trials, slots, &mut p.pins);
+    true
+}
+
+impl Frame {
+    // Planning supplies all pin-induced choices. Keep the control's other
+    // spellings at their judged cursors, and carry exact judge-created slots
+    // separately. Do not ask the repair chooser for a new proposal.
+    fn onto_map(&self, p: &mut Projection, changes: &BTreeSet<Digest>) -> bool {
+        let planned = std::mem::take(&mut p.ladders);
+        self.restore(p);
+        p.ladders = planned;
+        for (at, l) in &self.projected.sites {
+            if let Site::Range(r) = at
+                && let Some(&reader) = self.projected.nominations.get(r)
+            {
+                if p.ladders.sites.get(at).is_some_and(|v| v.number() != 0 || v.unit.is_some()) {
+                    return false;
+                }
+                p.ladders.nominations.insert(r.clone(), reader);
+                p.ladders.sites.insert(at.clone(), l.clone());
+            } else if l.subjects.is_disjoint(changes)
+                && let Some(current) = p.ladders.sites.get(at)
+                && current.rungs() == l.rungs()
+                && current.subjects == l.subjects
+                && !p.ladders.retry(at, l.chosen())
+            {
+                return false;
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for at in self.trials.live_slots().chain(&self.paired) {
+            if !matches!(at, Site::Insert(_)) || seen.contains(at) {
+                continue;
+            }
+            let saved = &self.projected.sites[at];
+            let slots = saved.unit.map_or_else(
+                || BTreeSet::from([at.clone()]),
+                |u| self.projected.units[&u].iter().cloned().collect(),
+            );
+            if !install(&slots, self, p) {
+                return false;
+            }
+            seen.extend(slots);
+        }
+        true
+    }
+}
+
+impl Isolation {
+    fn pins(&self) -> BTreeSet<Digest> {
+        self.active.iter().flat_map(|id| self.frozen[id].pins.iter().copied()).collect()
+    }
+
+    fn project(&mut self, p: &mut Projection, pins: &BTreeSet<Digest>, replan: bool) {
+        let control = self.control.as_ref().unwrap();
+        let changes = self.pins();
+        let valid = if replan && pins != &control.pins {
+            control.frame.onto_map(p, &changes)
+        } else {
+            control.frame.restore(p);
+            true
+        };
+        if !valid || !changes.is_subset(pins) {
+            // A planner conflict prevents holding the control fixed. Only
+            // the pins need a different map. The other ids can still run.
+            self.unavailable
+                .extend(self.active.iter().filter(|id| !self.frozen[id].pins.is_empty()));
+        }
+        for id in &self.active {
+            let f = &self.frozen[id];
+            if f.pins.is_empty() && (f.slots.is_empty() || !install(&f.slots, &self.sources[id], p))
+            {
+                self.unavailable.insert(*id);
+            }
+        }
+        if !self.unavailable.is_empty() {
+            control.frame.restore(p);
+        }
+    }
+
+    // Check the applied choices with the same participants, opening state
+    // and unit identity used by the run-long ledger, before any comparison.
+    fn validate(&mut self, p: &Projection, table: &Physical, live: &BTreeSet<Digest>) {
+        if self.active.is_empty() || !self.unavailable.is_empty() {
+            return;
+        }
+        let ids = ledger::Identities::new(&p.ladders, table, live);
+        for &id in &self.active {
+            let f = &self.frozen[&id];
+            let matches = if f.pins.is_empty() {
+                f.slots
+                    .iter()
+                    .filter_map(|at| {
+                        Some(ids.choice(&p.ladders, at, p.ladders.sites.get(at)?.chosen()))
+                    })
+                    .collect::<BTreeSet<_>>()
+                    == f.choices
+            } else {
+                affected(&p.ladders, &f.pins) == f.pin_choices
+            };
+            if !matches {
+                self.unavailable.insert(id);
+            }
+        }
+    }
+
+    // Reserve only genuinely new sites. Parked requests must wait for
+    // their exact writes, including a pin's same-side closure.
+    fn try_fresh(
+        &mut self,
+        p: &mut Projection,
+        blame: &blame::Round,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) -> bool {
+        let mut batch = Batch {
+            failures: blame.failures.clone(),
+            units: blame.units.clone(),
+            evidence_round: Some(p.last_round),
+            ..Default::default()
+        };
+        for id in p.trace.decisions.schedule.waiting.iter().flat_map(|group| &group.ids) {
+            let e = &p.trace.ledger.audit.elements[*id];
+            for origin in e.requesters.keys().chain(std::iter::once(&e.origin)) {
+                match origin {
+                    Origin::Site(SiteId::Range(r)) => {
+                        batch.failures.remove(&Site::Range(r.clone()));
+                    }
+                    Origin::Unit(k) => {
+                        batch.units.remove(k);
+                    }
+                    _ => {}
+                }
+            }
+            for at in &self.frozen[id].slots {
+                batch.failures.remove(at);
+            }
+        }
+        if batch.failures.is_empty() && batch.units.is_empty() {
+            return false;
+        }
+        self.fresh = Transition::default().apply(p, &batch, p.last_round, cx, live);
+        if self.fresh {
+            self.active.clear();
+        }
+        self.fresh
+    }
+
+    fn schedule(&mut self, p: &mut Projection, pins: &BTreeSet<Digest>) {
+        let control = self.control.as_ref().unwrap();
+        self.active.clear();
+        if let Some(group) = p.trace.decisions.schedule.pop() {
+            self.active.clone_from(&group.ids);
+            p.trace.decisions.schedule.dispatch(group);
+        }
+        let target = control.pins.union(&self.pins()).copied().collect();
+        for &id in &self.active {
+            let e = &mut p.trace.ledger.audit.elements[id];
+            e.reapplied += 1;
+            e.harmed.clear();
+            e.state = "trial";
+            let evidence = e.isolation.as_mut().unwrap();
+            evidence.state = "isolating";
+            evidence.control = Some((control.judged.verify_round, control.judged.overlay));
+            evidence.since.clone_from(&self.accepted);
+        }
+        p.trace.ledger.audit.pending.clone_from(&self.active);
+        p.trace.ledger.audit.solo = self.active.len() == 1;
+        if *pins != target {
+            p.trace.replacement = Some(target);
+        } else {
+            self.project(p, pins, false);
+        }
+    }
+}
+
+impl Projection {
+    pub(in crate::migrate_run) fn project_isolation(&mut self, pins: &[Digest]) -> bool {
+        let Some(mut q) = self.trace.isolation.take() else { return false };
+        let replay = q.control.is_some() && !q.fresh;
+        if replay {
+            q.project(self, &pins.iter().copied().collect(), true);
+        }
+        self.trace.isolation = Some(q);
+        replay
+    }
+}
+
+impl Element {
+    fn reject(&mut self, round: u64, readers: &BTreeSet<Digest>, state: &'static str) {
+        self.state = if self.is_pin() { "reverted" } else { "refuted" };
+        self.harmed.extend(readers);
+        self.isolation.as_mut().unwrap().state = state;
+        // Preserve an existing WP-517 request vote. A solo delta with
+        // no route discharges the creator, not all shared requesters.
+        if self.requesters.values().all(|r| r.spent.is_none()) {
+            self.requesters.get_mut(&self.origin).unwrap().spent = Some(round);
+        }
+    }
+}
+
+impl Projection {
+    fn begin_isolation(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) {
+        let mut ids = std::mem::take(&mut self.trace.ledger.audit.measured);
+        ids.sort_unstable();
+        let audit = &self.trace.ledger.audit;
+        let mut pins_by_size: Vec<_> =
+            ids.iter().copied().filter(|&i| audit.elements[i].is_pin()).collect();
+        pins_by_size.sort_by_key(|&i| (audit.elements[i].keys.len(), i));
+        for (dst, src) in ids.iter_mut().filter(|i| audit.elements[**i].is_pin()).zip(pins_by_size)
+        {
+            *dst = src;
+        }
+        let original = Arc::new(Frame::capture(self));
+        let mut q = Isolation {
+            round: self.last_round,
+            active: vec![],
+            accepted: vec![],
+            fresh: false,
+            restore_for_fresh: false,
+            sources: BTreeMap::new(),
+            frozen: BTreeMap::new(),
+            uncharged: blame.uncharged.clone(),
+            control: None,
+            unavailable: BTreeSet::new(),
+        };
+        if let Some(old) = self.trace.isolation.take() {
+            q.sources = old.sources;
+            q.frozen = old.frozen;
+            q.accepted = old.accepted;
+        }
+        let identity = ledger::Identities::new(&self.ladders, cx.table, live);
+        let mut candidates = Vec::new();
+        let mut target = pins.clone();
+        let mut parked = BTreeSet::new();
+        let mut independent = blame.failures.clone();
+        for &id in &ids {
+            let f = Frozen::capture(&self.trace.ledger.audit.elements[id], self, &identity);
+            let e = &mut self.trace.ledger.audit.elements[id];
+            e.isolation = Some(Evidence {
+                round: self.last_round,
+                uncharged: blame.uncharged.clone(),
+                state: "queued",
+                control: None,
+                since: vec![],
+            });
+            if e.is_pin() {
+                self.trace.decisions.decided.insert((e.origin.clone(), e.kind));
+                target.retain(|k| !e.keys.contains(k));
+            }
+            let direct = e.direct_rejection(blame, &original.projected);
+            for slot in &f.slots {
+                self.ladders.undo(slot);
+                self.paired.remove(slot);
+                independent.remove(slot);
+                parked.insert(slot.clone());
+            }
+            for origin in e.requesters.keys() {
+                if let Origin::Site(SiteId::Range(r)) = origin {
+                    independent.remove(&Site::Range(r.clone()));
+                }
+            }
+            if direct || e.harmed.len() > e.signals.helped.len() {
+                e.reject(self.last_round, &BTreeSet::new(), "direct_or_excess_harm");
+            } else {
+                e.state = "unattributed";
+                candidates.push(id);
+            }
+            q.sources.insert(id, original.clone());
+            q.frozen.insert(id, f);
+        }
+        for e in &self.trace.ledger.audit.elements {
+            if e.state == "accepted" && e.is_pin() {
+                target.extend(e.keys.intersection(pins).copied());
+            }
+        }
+        self.trials.park(&parked, &mut self.pins);
+        self.trace.decisions.removed += pins.difference(&target).count();
+        q.active.clone_from(&ids);
+        self.trace.decisions.schedule.rollback();
+        self.trace.decisions.schedule.split(self.trace.decisions.pass, &candidates);
+        // WP-517's independent advances belong to the rollback. They are
+        // never recomputed or advanced while testing an isolated subset.
+        blame.failures = independent;
+        self.step_before_replan(blame, self.last_round, cx, live);
+        if &target != pins {
+            self.trace.replacement = Some(target);
+        }
+        blame.isolation = Some(q.row(self, "unattributed", &BTreeSet::new()));
+        q.active.clear();
+        self.trace.isolation = Some(Box::new(q));
+    }
+
+    fn spend_isolated(&mut self, id: usize) {
+        let e = &self.trace.ledger.audit.elements[id];
+        for (origin, request) in &e.requesters {
+            if request.spent.is_some()
+                && let Origin::Site(SiteId::Range(r)) = origin
+            {
+                let at = Site::Range(r.clone());
+                self.trace.cursor.spend(&at, e.kind);
+                self.trials.skip(&at, e.kind);
+                if e.is_pin() {
+                    self.trials.advance_past(&at, e.kind);
+                }
+            }
+        }
+    }
+
+    // A different planned slot is not evidence about the parked write.
+    pub(in super::super) fn skip_unavailable(
+        &mut self,
+        pins: &BTreeSet<Digest>,
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
+    ) -> bool {
+        let Some(mut q) = self.trace.isolation.take() else { return false };
+        let mut changed = false;
+        loop {
+            let live = movers.difference(&self.pins).copied().collect();
+            q.validate(self, table, &live);
+            if q.unavailable.is_empty() {
+                break;
+            }
+            changed = true;
+            let mut retry = Vec::new();
+            for &id in &q.active {
+                if !q.unavailable.contains(&id) {
+                    retry.push(id);
+                    continue;
+                }
+                let e = &mut self.trace.ledger.audit.elements[id];
+                e.state = "unavailable";
+                e.isolation.as_mut().unwrap().state = "projection_changed";
+                self.spend_isolated(id);
+            }
+            self.trace.decisions.schedule.unavailable(retry);
+            q.unavailable.clear();
+            q.schedule(self, pins);
+            if self.trace.replacement.is_some() {
+                break;
+            }
+        }
+        self.trace.isolation = Some(q);
+        changed
+    }
+
+    pub(in super::super) fn isolate(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+        budget: bool,
+    ) -> bool {
+        self.trace.decisions.schedule.observed();
+        let mut ongoing = self.trace.isolation.take();
+        if ongoing.as_ref().is_some_and(|q| q.fresh)
+            && !blame.uncharged.is_empty()
+            && !self.trace.ledger.audit.measured.is_empty()
+        {
+            self.trace.isolation = ongoing.take();
+        }
+        let Some(mut q) = ongoing else {
+            if blame.uncharged.is_empty() || self.trace.ledger.audit.measured.is_empty() {
+                return false;
+            }
+            self.begin_isolation(blame, pins, cx, live);
+            if !budget {
+                for e in &mut self.trace.ledger.audit.elements {
+                    if e.state == "unattributed"
+                        && let Some(iso) = e.isolation.as_mut()
+                    {
+                        iso.state = "judge_budget";
+                    }
+                }
+                self.trace.isolation = None;
+                self.trace.replacement = None;
+                self.select_best(pins);
+            }
+            return true;
+        };
+        let fresh = std::mem::take(&mut q.fresh);
+        if fresh {
+            q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
+            for &id in &q.active {
+                self.trace.ledger.audit.elements[id].isolation = Some(Evidence {
+                    round: self.last_round,
+                    uncharged: BTreeSet::new(),
+                    state: "fresh_turn",
+                    control: q.control().map(|c| (c.verify_round, c.overlay)),
+                    since: q.accepted.clone(),
+                });
+            }
+        }
+        self.trace.ledger.audit.measured.clear();
+        if q.control.is_some()
+            && q.active.is_empty()
+            && !fresh
+            && self.trace.decisions.schedule.waiting.is_empty()
+        {
+            blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
+            return false;
+        }
+        let current = self.trace.ledger.previous.as_ref().unwrap().clone();
+        let mut advance = true;
+        if let Some(control) = &q.control
+            && (fresh || !q.active.is_empty())
+        {
+            let harm: BTreeSet<_> =
+                current.rejected.intersection(&control.judged.accepted).copied().collect();
+            let active = &q.active;
+            if fresh && !harm.is_empty() && !active.is_empty() {
+                self.trace.ledger.audit.measured.clone_from(active);
+                self.trace.isolation = Some(q);
+                self.begin_isolation(blame, pins, cx, live);
+                return true;
+            }
+            let mut remaining = Vec::new();
+            let mut reject = Vec::new();
+            for &id in active {
+                let e = &mut self.trace.ledger.audit.elements[id];
+                if e.direct_rejection(blame, &self.ladders)
+                    || e.harmed.len() > e.signals.helped.len()
+                    || (active.len() == 1 && !harm.is_empty())
+                {
+                    let readers = if active.len() == 1 { harm.clone() } else { e.harmed.clone() };
+                    e.reject(current.verify_round, &readers, "refuted");
+                    reject.push(id);
+                } else {
+                    remaining.push(id);
+                }
+            }
+            advance = harm.is_empty() && reject.is_empty() && self.trace.ledger.complete;
+            blame.isolation = Some(q.row(
+                self,
+                if advance && fresh {
+                    "fresh_turn"
+                } else if advance {
+                    "accepted"
+                } else {
+                    "harm"
+                },
+                &BTreeSet::new(),
+            ));
+            for &id in &remaining {
+                let e = &mut self.trace.ledger.audit.elements[id];
+                (e.state, e.isolation.as_mut().unwrap().state) =
+                    if advance { ("accepted", "accepted") } else { ("unattributed", "queued") };
+            }
+            if advance {
+                q.accepted.extend(&remaining);
+            } else {
+                if !self.trace.ledger.complete {
+                    self.trace.decisions.schedule.waiting.clear();
+                } else {
+                    self.trace.decisions.schedule.split(self.trace.decisions.pass, &remaining);
+                }
+                for id in reject {
+                    self.spend_isolated(id);
+                }
+            }
+        }
+        if q.restore_for_fresh {
+            blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
+        }
+        if advance {
+            // Isolated writes bypass the ordinary replay chooser. Carry
+            // the base observation that nominated each retained write so
+            // a later fresh pin can reproduce it on the next map.
+            let ids = ledger::Identities::new(&self.ladders, cx.table, live);
+            for (at, _) in self.trials.active_writes() {
+                if let Some(l) = self.ladders.sites.get(at) {
+                    let choice = ids.choice(&self.ladders, at, l.chosen());
+                    if self.trace.quality(&choice).is_some() {
+                        Self::remember_base(&mut self.trace.cursor, at, &choice);
+                    }
+                }
+            }
+            let rollback = q.control.is_none();
+            let independent = q.uncharged.intersection(&current.rejected).copied().collect();
+            q.control =
+                Some(Control { frame: Frame::capture(self), judged: current, pins: pins.clone() });
+            if rollback {
+                blame.isolation = Some(q.row(self, "control", &independent));
+            }
+        }
+        if !budget {
+            for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {
+                self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state =
+                    "judge_budget";
+            }
+            if advance {
+                return false;
+            }
+            self.trace.replacement = None;
+            self.select_best(pins);
+            return true;
+        }
+        if self.trace.decisions.schedule.waiting.is_empty() && advance {
+            self.trace.decisions.schedule.due();
+            return false;
+        }
+        if (std::mem::take(&mut q.restore_for_fresh) || !self.trace.decisions.schedule.due())
+            && !self.trace.decisions.schedule.waiting.is_empty()
+        {
+            if !advance {
+                self.trace.decisions.schedule.rollback();
+                q.active.clear();
+                let c = q.control.as_ref().unwrap();
+                c.frame.restore(self);
+                if pins != &c.pins {
+                    self.trace.replacement = Some(c.pins.clone());
+                }
+                q.restore_for_fresh = true;
+                self.trace.isolation = Some(q);
+                return true;
+            }
+            if q.try_fresh(self, blame, cx, live) {
+                self.trace.isolation = Some(q);
+                return true;
+            }
+        }
+        q.schedule(self, pins);
+        self.trace.isolation = Some(q);
+        true
+    }
+}
+
+#[cfg(test)]
+pub(in crate::migrate_run::sweep) mod tests;

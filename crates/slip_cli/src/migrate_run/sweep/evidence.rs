@@ -1,6 +1,8 @@
 //! Evidence follows a repair from the comparison that proposed it to
 //! the next image, even when planning replaced every ladder in between.
 use super::ledger::{Baseline, SiteId};
+
+pub(super) mod isolation;
 use super::*;
 
 pub(super) fn keys(ids: &BTreeSet<Digest>) -> Value {
@@ -61,6 +63,7 @@ struct Element {
     harmed: BTreeSet<Digest>,
     deferred: bool,
     reapplied: usize,
+    isolation: Option<isolation::Evidence>,
 }
 
 impl Element {
@@ -110,6 +113,7 @@ impl Element {
             ("state", Value::Str(self.state.into())),
             ("deferred", Value::Bool(self.deferred)),
             ("reapplied", json_u64(self.reapplied as u64)),
+            ("isolation", self.isolation.as_ref().map_or(Value::Null, isolation::Evidence::json)),
             ("generation", json_u64(self.generation)),
             ("cause", self.cause.map_or(Value::Null, |id| json_u64(id as u64))),
             ("helped", json_u64(self.signals.helped.len() as u64)),
@@ -128,6 +132,7 @@ pub(super) struct Audit {
     rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
     measured: Vec<usize>,
+    solo: bool,
     judged: u64,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
@@ -153,6 +158,7 @@ impl Audit {
                 .insert(Origin::Reader(reader), Request { site, round, signals, spent: None });
         }
         self.elements.push(Element {
+            isolation: None,
             requesters,
             change: None,
             id,
@@ -279,6 +285,7 @@ impl Audit {
             harmed: BTreeSet::new(),
             deferred: false,
             reapplied: 0,
+            isolation: None,
         });
         if state == "trial" {
             self.pending.push(id);
@@ -494,14 +501,16 @@ impl Audit {
     pub(super) fn remove_unjudged(&mut self) {
         self.pending.retain(|&id| {
             let e = &mut self.elements[id];
-            if matches!(
-                e.kind,
-                "wrap"
-                    | "forwarder"
-                    | "old_spelling_alias"
-                    | "directive_pair"
-                    | "directive_retarget"
-            ) {
+            if e.isolation.is_none()
+                && matches!(
+                    e.kind,
+                    "wrap"
+                        | "forwarder"
+                        | "old_spelling_alias"
+                        | "directive_pair"
+                        | "directive_retarget"
+                )
+            {
                 e.state = "reverted";
                 false
             } else {
@@ -529,6 +538,7 @@ impl Audit {
         let round = current.verify_round;
         self.judged = round;
         let trial = std::mem::take(&mut self.pending);
+        let solo = std::mem::take(&mut self.solo) && trial.len() == 1;
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));
         for (at, signals) in &blame.sites {
             self.signals.insert((round, origin(at)), signals.clone());
@@ -584,10 +594,8 @@ impl Audit {
                     blame.routes.get(slot).is_some_and(|uses| uses.contains_key(&reader))
                         || blame.sites.get(slot).is_some_and(|s| s.helped.contains(&reader))
                 });
-                // File withdrawal is judged in isolation. The only
-                // change since the previous comparison is this reset.
                 let withdrawal = e.kind == "withdrawal" && previous.overlay != current.overlay;
-                if diagnostic || finding || routed || withdrawal {
+                if diagnostic || finding || routed || solo || withdrawal {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
                     // An independent finding cannot explain an unrelated first diagnostic.
@@ -596,13 +604,16 @@ impl Audit {
                     }
                 }
             }
+            if links.is_empty() {
+                blame.uncharged.insert(reader);
+            }
             blame.newly_rejected.push(json_obj(vec![
                 ("reader", Value::Str(reader.to_string())),
                 ("first", target.as_ref().map_or(Value::Null, Source::json)),
                 ("elements", Value::Array(links)),
             ]));
         }
-        self.measured = trial.iter().copied().filter(|&i| self.elements[i].is_pin()).collect();
+        self.measured.clone_from(&trial);
         self.settle_trials(trial, current, blame);
     }
 
@@ -620,6 +631,8 @@ impl Audit {
             };
             e.state = if still_refuted {
                 "refuted"
+            } else if !blame.uncharged.is_empty() {
+                "unattributed"
             } else if blame.no_verdict.is_empty() {
                 "accepted"
             } else {
@@ -643,6 +656,7 @@ pub(super) struct Decisions {
     decided: BTreeSet<(Origin, &'static str)>,
     retry: BTreeSet<usize>,
     deferred: BTreeSet<(usize, usize)>,
+    pub(super) pass: u64,
     schedule: schedule::Schedule,
     pub removed: usize,
 }
@@ -651,60 +665,30 @@ impl Audit {
     pub(super) fn decide(
         &mut self,
         decisions: &mut Decisions,
-        pass: u64,
         pins: &BTreeSet<Digest>,
         blame: &blame::Round,
         ladders: &Ladders,
     ) -> Option<BTreeSet<Digest>> {
-        let isolated = decisions.schedule.observed();
-        let mut retries = Vec::new();
         let mut batch = std::mem::take(&mut self.measured);
+        batch.retain(|&id| self.elements[id].is_pin());
         batch.sort_by_key(|&id| (self.elements[id].keys.len(), id));
         let mut changed = false;
         let mut remaining = pins.clone();
-        let lost = blame
-            .newly_rejected
-            .iter()
-            .filter(|r| matches!(r.get("elements"),Some(Value::Array(v)) if v.is_empty()))
-            .count();
-        let halve = batch.len() > 1 && 2 * lost > blame.newly_rejected.len();
+        debug_assert!(batch.is_empty() || blame.uncharged.is_empty());
         for &id in &batch {
             let e = &mut self.elements[id];
-            let direct = e.requesters.values().any(|r| r.spent.is_some())
-                || match &e.origin {
-                    Origin::Reader(_) => false,
-                    Origin::Site(site) => blame.failures.keys().any(|at| {
-                        SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
-                            && blame
-                                .sites
-                                .get(at)
-                                .is_some_and(|s| s.quality() != ledger::Quality::Follow)
-                    }),
-                    Origin::Unit(key) => {
-                        blame.units.contains_key(key)
-                            && blame
-                                .declarations
-                                .get(key)
-                                .is_some_and(|s| s.quality() != ledger::Quality::Follow)
-                    }
-                };
+            let direct = e.direct_rejection(blame, ladders);
             let prior = decisions.retry.contains(&id);
             decisions.decided.insert((e.origin.clone(), e.kind));
             let costly = e.harmed.len() > e.signals.helped.len();
-            e.state = if direct || (halve && costly) {
+            e.state = if direct {
                 for r in e.requesters.values_mut() {
                     r.spent.get_or_insert(self.judged);
                 }
                 "reverted"
-            } else if halve && e.harmed.is_empty() {
-                "split"
             } else if !prior && costly {
                 e.deferred = true;
-                if isolated.is_some() {
-                    retries.push((e.harmed.len(), id));
-                } else {
-                    decisions.deferred.insert((e.harmed.len(), id));
-                }
+                decisions.deferred.insert((e.harmed.len(), id));
                 "deferred"
             } else {
                 "accepted"
@@ -725,58 +709,7 @@ impl Audit {
             }
         }
         decisions.removed += pins.difference(&remaining).count();
-        if remaining != *pins {
-            decisions.schedule.rollback();
-        }
-        if let Some(group) = isolated {
-            retries.sort_unstable();
-            for (_, id) in retries {
-                decisions.schedule.enqueue(pass, &[id], Some(group.split));
-            }
-        }
-        if halve {
-            // Only unlinked trials still need an isolated judgment.
-            batch.retain(|&id| self.elements[id].state == "split");
-            let (left, right) = batch.split_at(batch.len() / 2);
-            for half in [left, right].into_iter().filter(|h| !h.is_empty()) {
-                decisions.schedule.enqueue(pass, half, None);
-            }
-        }
         (remaining != *pins).then_some(remaining)
-    }
-
-    fn reapply(&mut self, pins: &BTreeSet<Digest>, ids: &[usize]) -> Option<BTreeSet<Digest>> {
-        let mut after = pins.clone();
-        for &id in ids {
-            let e = &mut self.elements[id];
-            if e.keys.is_subset(pins) {
-                e.state = "covered";
-                continue;
-            }
-            e.reapplied += 1;
-            after.extend(&e.keys);
-            e.harmed.clear();
-            e.state = "trial";
-            self.pending.push(id);
-        }
-        (after != *pins).then_some(after)
-    }
-
-    fn next_half(
-        &mut self,
-        decisions: &mut Decisions,
-        pins: &BTreeSet<Digest>,
-    ) -> Option<BTreeSet<Digest>> {
-        while let Some(group) = decisions.schedule.pop() {
-            if group.retry {
-                decisions.retry.extend(&group.ids);
-            }
-            if let Some(target) = self.reapply(pins, &group.ids) {
-                decisions.schedule.dispatch(group);
-                return Some(target);
-            }
-        }
-        None
     }
 
     pub(super) fn next_batch(
@@ -784,17 +717,20 @@ impl Audit {
         decisions: &mut Decisions,
         pins: &BTreeSet<Digest>,
     ) -> Option<BTreeSet<Digest>> {
-        // No fresh choice used its turn. Give the slot straight back.
-        if let Some(target) = self.next_half(decisions, pins) {
-            return Some(target);
-        }
-        while let Some((_, id)) = decisions.deferred.pop_first() {
+        loop {
+            let (_, id) = decisions.deferred.pop_first()?;
             decisions.retry.insert(id);
-            if let Some(target) = self.reapply(pins, &[id]) {
-                return Some(target);
+            let e = &mut self.elements[id];
+            if e.keys.is_subset(pins) {
+                e.state = "covered";
+                continue;
             }
+            e.reapplied += 1;
+            e.harmed.clear();
+            e.state = "trial";
+            self.pending.push(id);
+            return Some(pins.union(&e.keys).copied().collect());
         }
-        None
     }
 
     pub(super) fn unrepaired(&self) -> Value {
@@ -842,21 +778,28 @@ impl Decisions {
     }
 }
 
-impl Projection {
-    // The rollback has already been judged. Reserve this comparison
-    // before a fresh proposal, directive undo or provisional retry can
-    // change the image. Existing writes are regenerated on the new map.
-    pub(super) fn reserve_half(&mut self, map_pins: &BTreeSet<Digest>) -> bool {
-        if !self.trace.decisions.schedule.due() {
-            return false;
-        }
-        self.trace.replacement =
-            self.trace.ledger.audit.next_half(&mut self.trace.decisions, map_pins);
-        self.trace.replacement.is_some()
-    }
-}
-
 impl Element {
+    fn direct_rejection(&self, blame: &blame::Round, ladders: &Ladders) -> bool {
+        self.requesters.values().any(|r| r.spent.is_some())
+            || match &self.origin {
+                Origin::Reader(_) => false,
+                Origin::Site(site) => blame.failures.keys().any(|at| {
+                    SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
+                        && blame
+                            .sites
+                            .get(at)
+                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                }),
+                Origin::Unit(key) => {
+                    blame.units.contains_key(key)
+                        && blame
+                            .declarations
+                            .get(key)
+                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                }
+            }
+    }
+
     fn is_pin(&self) -> bool {
         !self.keys.is_empty()
             && !matches!(

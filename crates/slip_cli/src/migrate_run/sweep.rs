@@ -332,6 +332,7 @@ pub(super) struct Trace {
     pub ledger: ledger::Ledger,
     cursor: cursor::Memory,
     decisions: evidence::Decisions,
+    isolation: Option<Box<evidence::isolation::Isolation>>,
     replacement: Option<BTreeSet<Digest>>,
     saved: Option<Box<baseline::Saved>>,
     terminal: Option<u64>,
@@ -1227,6 +1228,11 @@ impl Projection {
             if let Some(round) = pending.take() {
                 self.flush(basis, round, &counts, terminal)?;
             }
+            if self.trace.replacement.is_none()
+                && self.skip_unavailable(&map_pins, context.table, &movers)
+            {
+                initial = None;
+            }
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck && self.trace.terminal.is_none();
@@ -1237,7 +1243,13 @@ impl Projection {
             if !recheck
                 && (self.trace.replacement.is_some() || (settled && self.trace.terminal.is_none()))
             {
-                let round = gate.as_ref().expect("only a judgment can add pins").verify_round;
+                let round = self
+                    .trace
+                    .ledger
+                    .previous
+                    .as_ref()
+                    .expect("only a judgment can add pins")
+                    .verify_round;
                 for (key, _) in std::mem::take(&mut self.trials.pending) {
                     self.pins.remove(&key);
                 }
@@ -1520,7 +1532,12 @@ impl Projection {
             );
             self.splits = std::mem::take(&mut blame.splits);
             let undo = blame.rejected_pairs(
-                std::mem::take(&mut self.paired),
+                if self.trace.isolation.is_some() {
+                    self.paired.clear();
+                    BTreeSet::new()
+                } else {
+                    std::mem::take(&mut self.paired)
+                },
                 basis.tracks,
                 &verdict,
                 &self.ladders,
@@ -1554,10 +1571,19 @@ impl Projection {
                 &mut blame,
                 overlay_id,
             );
+            self.trace.decisions.pass = pass + 1;
+            if choosing && self.isolate(&mut blame, &map_pins, context, &live, pass + 1 < budget) {
+                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
+                refutations.append(&mut blame.refutations);
+                record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                gate = Some(verdict);
+                transition = Transition::default();
+                progress = Progress::default();
+                continue;
+            }
             if choosing {
                 self.trace.replacement = self.trace.ledger.audit.decide(
                     &mut self.trace.decisions,
-                    pass + 1,
                     &map_pins,
                     &blame,
                     &self.ladders,
@@ -1584,12 +1610,6 @@ impl Projection {
                 }
                 if self.trace.replacement.is_some() {
                     self.step_before_replan(&mut blame, round, context, &live);
-                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
-                    gate = Some(verdict);
-                    continue;
-                }
-                if blame.no_verdict.is_empty() && self.reserve_half(&map_pins) {
-                    self.summarize(self.evidence.len(), self.trials.records.len());
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     gate = Some(verdict);
                     continue;

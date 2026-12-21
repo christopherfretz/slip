@@ -487,26 +487,45 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
     assert_eq!(rows(&passes[1], "newly_rejected").len(), readers);
     assert_eq!(rows(&passes[1], "refutations").len(), 2 * readers);
     assert_eq!(get_u64(ladder, "pins_reverted"), Some(pin_count as u64));
-    // Check the first rebuilt image, before a later pin could mask the fault.
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let id = Digest::from_hex(get_str(&passes[2], "overlay").unwrap()).unwrap();
-    let overlay =
-        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
-    let post = |path: &str| {
-        let f = overlay
-            .files
-            .iter()
-            .find(|f| f.path.ends_with(path.as_bytes()))
-            .unwrap_or_else(|| panic!("no edit in {path}"));
-        String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
-    };
-    assert_eq!(post("def.h").matches("using ::acme::Name;").count(), 1);
-    for i in 0..readers {
-        assert_eq!(
-            post(&format!("b{i}.cpp")).lines().nth(1),
-            Some("using namespace legacy; using namespace ::acme;")
-        );
+    // WP-523. The uncharged comparison cannot approve even the alias.
+    // Keep all independent steps fixed from the judged rollback onwards.
+    assert_eq!(get_u64(&passes[1], "uncharged_newly_rejected"), Some(readers as u64));
+    assert_eq!(passes.len(), 5);
+    for (pass, stage) in passes[1..].iter().zip(["unattributed", "control", "accepted", "accepted"])
+    {
+        assert_eq!(get_str(pass.get("isolation").unwrap(), "stage"), Some(stage));
     }
+    assert_eq!(
+        passes[3].get("isolation").unwrap().get("control_overlay"),
+        passes[2].get("overlay")
+    );
+    assert_eq!(
+        passes[4].get("isolation").unwrap().get("control_overlay"),
+        passes[3].get("overlay")
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    for (idx, pass) in passes[2..].iter().enumerate() {
+        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+        let overlay =
+            Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
+                .unwrap();
+        let post = |path: &str| {
+            let f = overlay
+                .files
+                .iter()
+                .find(|f| f.path.ends_with(path.as_bytes()))
+                .unwrap_or_else(|| panic!("no edit in {path}"));
+            String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
+        };
+        assert_eq!(post("def.h").matches("using ::acme::Name;").count(), usize::from(idx == 2));
+        for i in 0..readers {
+            assert_eq!(
+                post(&format!("b{i}.cpp")).lines().nth(1),
+                Some("using namespace legacy; using namespace ::acme;")
+            );
+        }
+    }
+    assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&result, "pins_added"), Some(pin_count as u64));
     assert!(rows(&result, "frozen_observers").is_empty());
