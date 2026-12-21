@@ -775,9 +775,11 @@ impl Projection {
         round: u64,
         limit: bool,
         context: Option<Context<'_>>,
-    ) -> (bool, BTreeSet<Site>) {
+        movers: &BTreeSet<Digest>,
+    ) -> (bool, BTreeSet<Site>, BTreeSet<Site>) {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
+        let mut advanced = Vec::new();
         for (at, &why) in failures {
             if !self.trace.ledger.audit.eligible(round, &Source::Site(at.clone()), &self.ladders) {
                 continue;
@@ -816,6 +818,7 @@ impl Projection {
                 if !self.ladders.advance(at) {
                     continue;
                 }
+                advanced.push(at);
                 self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(original);
                 changed = true;
                 if let Some(prior) = prior {
@@ -823,7 +826,19 @@ impl Projection {
                 }
             }
         }
-        (changed, repairs)
+        // Look up the whole image once. No hard pin is justified until
+        // the original spelling has failed in a judged image of its own.
+        let mut exhausted = BTreeSet::new();
+        if !advanced.is_empty()
+            && let Some(cx) = context
+        {
+            self.skip_known(cx.table, movers, advanced.iter().copied());
+            exhausted.extend(
+                advanced.into_iter().filter(|at| self.ladders.sites[*at].number() == 0).cloned(),
+            );
+            repairs.extend(exhausted.iter().cloned());
+        }
+        (changed, repairs, exhausted)
     }
 
     fn alias_cuts(
@@ -925,7 +940,8 @@ impl Projection {
         if !limit && let Some(cx) = context {
             self.remember_pairs(cx, movers, round);
         }
-        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context);
+        let (mut changed, mut repairs, reached_base) =
+            self.step_sites(failures, round, limit, context, movers);
         if !limit && let Some(cx) = context {
             changed |= self.routed_pairs(&mut repairs, round, cx, movers);
         }
@@ -952,6 +968,7 @@ impl Projection {
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
                 let allow_pin = !exhausted
+                    && !reached_base.contains(at)
                     && !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers);
                 let replay = self.trace.isolated_write(at);

@@ -85,9 +85,17 @@ fn stringized(result: &Value, reason: &str) {
     assert!(!sites.is_empty());
     for site in sites {
         assert_eq!(get_u64(site, "rung"), Some(0));
-        let [write, base] = rows(site, "refutations") else { panic!("{site:?}") };
+        let [write] = rows(site, "refutations") else { panic!("{site:?}") };
         assert_eq!((get_u64(write, "rung"), get_str(write, "reason")), (Some(1), Some(reason)));
-        assert_eq!((get_u64(base, "rung"), get_str(base, "reason")), (Some(0), Some("diagnostic")));
+        // The last rejected write can nominate an import immediately.
+        // Its restored spelling was never judged without the import.
+        assert!(
+            rows(report(result), "repairs")
+                .iter()
+                .any(|r| r.get("verify_round") == write.get("verify_round")
+                    && r.get("lo") == site.get("lo")
+                    && get_str(r, "kind") == Some("old_spelling_alias"))
+        );
     }
 }
 
