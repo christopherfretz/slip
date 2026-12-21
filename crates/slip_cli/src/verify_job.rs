@@ -1749,6 +1749,7 @@ impl Post {
     /// `digests` without unit lists; `v`.
     fn finish(self, shard: &mut Shard, v: Verdict) -> Shard {
         let Post {
+            directives: _,
             mut counters,
             mut digests,
             rule_use,
@@ -1757,6 +1758,7 @@ impl Post {
             by_kind,
             operands_one_sided,
             mut names,
+            name_strings: _,
             unstable,
             panicked,
             pre_unmarked,
@@ -1766,20 +1768,27 @@ impl Post {
             existing_use,
             token_homes,
             ownership,
+            relaxed_units: _,
+            attempts: _,
+            relax_scope: _,
             relaxed,
             relaxed_stats,
+            indeterminate_attempts: _,
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
             cmdline_once_guard_count,
             read_only_cuts,
+            outcome_keys: _,
+            nominations: _,
+            nomination_witnesses: _,
+            nominees: _,
             outcome,
             one_sided_derived,
             not_waived,
             finding_causes,
             blame,
-            ..
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         push_optional_counters(
