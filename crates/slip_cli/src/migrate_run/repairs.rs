@@ -23,6 +23,7 @@ pub(super) struct Trials {
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
     created: BTreeMap<Site, [Digest; 2]>,
+    aliases: BTreeMap<Site, (Digest, String)>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -70,7 +71,7 @@ impl Trials {
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
         for name in ["wrap", "forwarder", "co_location"] {
             self.attempted.insert((at.clone(), name));
-            if name == kind {
+            if name == kind || (name == "forwarder" && kind == "old_spelling_alias") {
                 return;
             }
         }
@@ -80,23 +81,57 @@ impl Trials {
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
-        if self.created.is_empty() {
-            return BTreeSet::new();
-        }
-        set.insertions
-            .edits
-            .iter()
-            .filter_map(|edit| {
-                let site = Site::Insert(Insertion {
-                    path: set.files[edit.file as usize].path.clone(),
-                    at: edit.at,
-                    side: edit.side,
-                    rank: edit.rank,
-                });
-                self.created.get(&site).copied()
+        self.applied(set).flat_map(|slot| self.created[&slot]).collect()
+    }
+
+    fn applied<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
+        set.insertions.edits.iter().filter(|_| !self.created.is_empty()).filter_map(|edit| {
+            let site = Site::Insert(Insertion {
+                path: set.files[edit.file as usize].path.clone(),
+                at: edit.at,
+                side: edit.side,
+                rank: edit.rank,
+            });
+            self.created.contains_key(&site).then_some(site)
+        })
+    }
+
+    /// Only a chosen, applied import has a published effect. Its repair
+    /// attempts remain per origin, including those later withdrawn.
+    pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<[Digest; 2], Value> {
+        self.applied(set)
+            .filter_map(|slot| {
+                let (entity, text) = self.aliases.get(&slot)?;
+                let keys = self.created[&slot];
+                Some((
+                    keys,
+                    json_obj(vec![
+                        ("entity", Value::Str(entity.to_string())),
+                        ("insertion", super::blame::location(&slot)),
+                        ("text", Value::Str(text.clone())),
+                        (
+                            "created",
+                            Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect()),
+                        ),
+                        (
+                            "sites",
+                            Value::Array(
+                                self.origins
+                                    .get(&slot)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(super::blame::location)
+                                    .collect(),
+                            ),
+                        ),
+                    ]),
+                ))
             })
-            .flatten()
             .collect()
+    }
+
+    pub fn alias_slots(&self) -> BTreeSet<Site> {
+        self.aliases.keys().cloned().collect()
     }
 
     /// A renamed opening does not move a declaration between a complete
@@ -274,6 +309,7 @@ impl Trials {
         cx: Context<'_>,
         ladders: &mut Ladders,
         at: &Site,
+        direct_base: bool,
         subjects: BTreeSet<Digest>,
         movers: &BTreeSet<Digest>,
         pins: &BTreeSet<Digest>,
@@ -284,6 +320,7 @@ impl Trials {
         let mut keys = subjects;
         let mut added = Vec::new();
         let mut spelling = String::new();
+        let mut import = None;
         let mut skipped = Vec::new();
         let mut attempt = |name, missing: &str| {
             let fresh = self.attempted.insert((at.clone(), name));
@@ -329,16 +366,21 @@ impl Trials {
                 }
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
-                && let Some((key, slot, created)) = forwarder(cx, r, &stays, ladders)
+                && let Some(Import { key, slot, created, alias }) =
+                    forwarder(cx, r, &stays, ladders, direct_base.then_some(&keys))
                 && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
                     || ladders.insert_repair(std::slice::from_ref(&slot), key))
             {
                 spelling = String::from_utf8_lossy(&slot.2).into_owned();
                 let s = Site::Insert(slot.0);
                 self.origins.entry(s.clone()).or_default().insert(at.clone());
+                if let Some(entity) = alias {
+                    self.aliases.insert(s.clone(), (entity, spelling.clone()));
+                    import = Some((entity, s.clone()));
+                }
                 self.created.insert(s, created);
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
-                kind = "forwarder";
+                kind = if alias.is_some() { "old_spelling_alias" } else { "forwarder" };
                 keys.clear();
             } else if attempt("co_location", "no_split_lookup_or_name_family")
                 && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
@@ -370,7 +412,7 @@ impl Trials {
             }
         }
         let (path, lo, hi, _) = super::sweep::coordinates(at);
-        self.records.push(json_obj(vec![
+        let mut record = vec![
             ("kind", Value::Str(kind.into())),
             ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
@@ -380,8 +422,13 @@ impl Trials {
             ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
             ("created", Value::Array(added)),
             ("text", Value::Str(spelling)),
-        ]));
-        Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
+        ];
+        if let Some((entity, slot)) = import {
+            record.push(("entity", Value::Str(entity.to_string())));
+            record.push(("insertion", super::blame::location(&slot)));
+        }
+        self.records.push(json_obj(record));
+        Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias") }
     }
 }
 
@@ -433,6 +480,13 @@ fn wrap(
     ))
 }
 
+struct Import {
+    key: Digest,
+    slot: Slot,
+    created: [Digest; 2],
+    alias: Option<Digest>,
+}
+
 // Propose one named import after a declaration in its own file. Both
 // namespace paths and the spelling come from structured front-end facts.
 fn forwarder(
@@ -440,7 +494,8 @@ fn forwarder(
     r: &Range,
     stays: &dyn Fn(&Digest) -> bool,
     ladders: &Ladders,
-) -> Option<(Digest, Slot, [Digest; 2])> {
+    direct: Option<&BTreeSet<Digest>>,
+) -> Option<Import> {
     let mut candidates = BTreeSet::new();
     for row in cx.table.broken(&r.path, r.lo, r.hi, stays) {
         for route in &row.routes {
@@ -458,10 +513,33 @@ fn forwarder(
             }
         }
     }
-    for (found, holder) in candidates {
-        let Some((from, designator)) = cx.table.names.get(&found) else { continue };
-        let Some((into, _)) = cx.table.names.get(&holder) else { continue };
+    let routes = candidates.into_iter().map(|(found, holder)| (found, found, Some(holder)));
+    let aliases = direct.into_iter().flat_map(|subjects| {
+        cx.table
+            .old_names
+            .get(&r.path)
+            .and_then(|rows| rows.get(&(r.lo, r.hi)))
+            .into_iter()
+            .flatten()
+            .filter(move |(_, unit)| subjects.contains(unit) && !stays(unit))
+            .map(|&(entity, unit)| (entity, unit, None))
+    });
+    for (found, unit, holder) in routes.chain(aliases) {
+        let Some((from, owner)) = cx.table.names.get(&unit) else { continue };
+        let designator = if found == unit {
+            owner
+        } else {
+            let Some(name) = cx.table.enumerators.get(&found) else { continue };
+            name
+        };
+        let (into, destination_old, source_old) = if let Some(key) = holder {
+            let Some((path, _)) = cx.table.names.get(&key) else { continue };
+            (path, stays(&key), stays(&found))
+        } else {
+            (from, true, false)
+        };
         if designator.how != DesignatorHow::Declared
+            || designator.spelling.is_empty()
             || designator.scope.iter().any(|s| s.unnamed)
             || !from.starts_with(&cx.rule.from)
             || !into.starts_with(&cx.rule.from)
@@ -476,37 +554,74 @@ fn forwarder(
         };
         let Parent::Unit(source) = namespace_parent(from) else { continue };
         let Parent::Unit(parent) = namespace_parent(into) else { continue };
-        let target = if stays(&found) { holder } else { found };
-        for (file, rows) in &cx.table.declarations {
-            for row in rows {
-                let Some((lo, hi)) = row.root_close else { continue };
-                if !row.keys.contains(&found) || (*file == r.path && hi > r.lo) {
-                    continue;
-                }
-                let mut text = format!(
-                    " namespace {} {{ using ::{}::",
-                    side(into, stays(&holder)),
-                    side(from, stays(&found))
-                )
-                .into_bytes();
-                text.extend_from_slice(&designator.spelling);
-                text.extend_from_slice(b"; } ");
-                let mut slot = Insertion { path: file.clone(), at: hi, side: Side::After, rank: 2 };
-                while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
-                    // Several refutations can ask for the same named
-                    // import. Share it and keep every initiating site.
-                    if let slip_reduce::ladder::Rung::Write { pieces, .. } = existing.chosen()
-                        && let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice()
-                        && *bytes == text
-                    {
-                        break;
-                    }
-                    slot.rank = slot.rank.checked_add(1)?;
-                }
-                let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
-                return Some((target, (slot, TokenRange { lo, hi }, text), created));
+        let target = holder.filter(|_| source_old).unwrap_or(unit);
+        let anchor = if holder.is_none() {
+            alias_anchor(cx.table, ladders, unit, r)
+        } else {
+            cx.table.declarations.iter().find_map(|(file, rows)| {
+                rows.iter().find_map(|row| {
+                    let pair = row.root_close?;
+                    (row.keys.contains(&found) && (*file != r.path || pair.1 <= r.lo))
+                        .then_some((file, pair))
+                })
+            })
+        };
+        let Some((file, (lo, hi))) = anchor else { continue };
+        let mut text = format!(
+            " namespace {} {{ using ::{}::",
+            side(into, destination_old),
+            side(from, source_old)
+        )
+        .into_bytes();
+        text.extend_from_slice(&designator.spelling);
+        text.extend_from_slice(b"; } ");
+        let mut slot = Insertion { path: file.clone(), at: hi, side: Side::After, rank: 2 };
+        while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
+            // Several refutations can ask for the same named
+            // import. Share it and keep every initiating site.
+            if let slip_reduce::ladder::Rung::Write { pieces, .. } = existing.chosen()
+                && let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice()
+                && *bytes == text
+            {
+                break;
             }
+            slot.rank = slot.rank.checked_add(1)?;
         }
+        let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
+        return Some(Import {
+            key: target,
+            slot: (slot, TokenRange { lo, hi }, text),
+            created,
+            alias: holder.is_none().then_some(found),
+        });
     }
     None
+}
+
+/// A nested member travels with its outer opening. Use the outer brace
+/// token and require its moving write to be live in this projection.
+fn alias_anchor<'a>(
+    table: &'a Physical,
+    ladders: &Ladders,
+    unit: Digest,
+    r: &Range,
+) -> Option<(&'a Vec<u8>, (u64, u64))> {
+    table.roots.iter().find_map(|(file, roots)| {
+        let closes = table.root_closes.get(file)?;
+        roots.iter().find_map(|root| {
+            if !root.units.contains(&unit) || (*file == r.path && root.end > r.lo) {
+                return None;
+            }
+            let pair = *closes.get(&root.open)?;
+            root.sites
+                .iter()
+                .any(|&(lo, hi)| {
+                    ladders
+                        .sites
+                        .get(&super::sweep::site(file, lo, hi))
+                        .is_some_and(|s| s.number() != 0)
+                })
+                .then_some((file, pair))
+        })
+    })
 }

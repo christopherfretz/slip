@@ -236,7 +236,14 @@ int main() { return XX(legacy::f()); }
         [("b.cpp", "#include \"dep/d.h\"\n"), ("dep/d.h", "namespace acme { int hook(int); }\n")];
     for limit in ["1", "2"] {
         let root = test_root(&format!("wp471-terminal-merge-{limit}"));
-        let summary = run_with_options(&root, limit, src, "", &files, &["--site-ladders"]);
+        let summary = run_with_options(
+            &root,
+            limit,
+            src,
+            "",
+            &files,
+            &["--site-ladders", "--no-old-spelling-aliases"],
+        );
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         let passes = rows(report(&summary), "blame");
         assert_eq!(get_u64(&passes[0], "units_refuted"), Some(0));
@@ -276,7 +283,14 @@ inline int useIt() { return XX(legacy::myfunc()); }
     let src = "#define ARG 0\n#include \"shared.h\"\nnamespace legacy { int spare(){return 0;} }\n";
     let files = [("b.cpp", "#define ARG 1.1\n#include \"shared.h\"\n"), ("shared.h", header)];
     let root = test_root("wp471-terminal-spelling");
-    let summary = run_with_options(&root, "1", src, "", &files, &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "1",
+        src,
+        "",
+        &files,
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     assert_eq!(get_str(&summary, "stop_reason"), Some("unresolved_spelling"));
     assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
