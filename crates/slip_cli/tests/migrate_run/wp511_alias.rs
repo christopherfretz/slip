@@ -360,3 +360,104 @@ fn wp511_banked_alias_survives_a_second_pass() {
         &patch,
     );
 }
+
+/// WP-511 (F5): `--site-ladders --passes 2` where pass 2 banks an
+/// `old_spelling_alias` that replay (`step_back`) subsequently discards.
+/// Published `alias_count` must equal only the imports surviving in the
+/// published `DECL` (0 for the dropped alias), killing the call-site mutant
+/// at `migrate_run.rs:1906` (`retain_published_aliases`).
+#[test]
+fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
+    let root = test_root("wp511-replay-drop-alias");
+    let declared = root.join("declared");
+    let rebuilt = root.join("src/gen.inc");
+    let wrap = "namespace acme { using S=int; }\n\
+                namespace legacy { struct S; int other(){return 0;} }\n\
+                int main(){return legacy::other();}\n";
+    let reader = |shadow: &str, with_gen: bool| {
+        let inc = if with_gen { "#include \"gen.inc\"\n" } else { "" };
+        format!(
+            "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
+             namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n{inc}"
+        )
+    };
+    let main = reader("", true);
+    let second = reader("int h();", false);
+    let result = run_with_options(
+        &root,
+        "5",
+        &main,
+        "",
+        &[
+            ("b.cpp", &second),
+            ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
+            (
+                "shared.h",
+                "#define FUN f\nstatic int use(){using namespace legacy; return FUN(legacy::h());}\n",
+            ),
+            ("gen.inc", "int gen_use(){return legacy::f((int*)0);}\n"),
+            ("replay.cpp", wrap),
+        ],
+        &[
+            "--site-ladders",
+            "--passes",
+            "2",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+            "--declared",
+            declared.to_str().unwrap(),
+        ],
+    );
+    let rounds = rounds_of(&result);
+    assert_eq!(rounds.len(), 2, "expected two passes: {result:?}");
+    assert!(
+        rows(rounds[0].get("site_ladders").unwrap(), "aliases").is_empty(),
+        "pass 1 (the surviving frame) must have no alias in its report: {rounds:?}"
+    );
+    let pass2_aliases = rows(rounds[1].get("site_ladders").unwrap(), "aliases");
+    assert_eq!(
+        pass2_aliases.len(),
+        1,
+        "pass 2 must bank an old_spelling_alias before replay drops it: {rounds:?}"
+    );
+    assert_eq!(
+        get_str(&pass2_aliases[0], "text").map(str::trim),
+        Some("namespace legacy { using ::acme::f; }")
+    );
+    let [step] = rows(&result, "replays") else {
+        panic!("expected a single replay discarding pass 2 edits: {result:?}");
+    };
+    assert_eq!(get_str(step, "action"), Some("step_back"));
+    assert!(
+        rows(step, "dropped").iter().any(|row| {
+            let at = row.get("site").unwrap();
+            get_u64(row, "pass") == Some(2)
+                && get_str(at, "slot") == Some("After/2")
+                && get_str(at, "path").unwrap().ends_with("/defs.h")
+        }),
+        "replay must drop pass 2's defs.h alias insertion: {step:?}"
+    );
+    let decl_bytes = fs::read(&declared).unwrap();
+    let decl = Declared::from_bytes(&decl_bytes).unwrap();
+    let published_import_pairs = (decl.created().len() / 2) as u64;
+    assert_eq!(
+        published_import_pairs,
+        0,
+        "dropped alias keys must be absent from published DECL: {:?}",
+        decl.created()
+    );
+    assert_eq!(
+        get_u64(&result, "alias_count"),
+        Some(published_import_pairs),
+        "alias_count must match published DECL import pairs (0 for dropped alias): {result:?}"
+    );
+    assert!(
+        result.get("created_units").is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "dropped alias must not appear in published created_units: {result:?}"
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        !patch.contains("using ::acme::f;"),
+        "dropped alias must not appear in final.patch:\n{patch}"
+    );
+}
