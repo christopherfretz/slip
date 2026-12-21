@@ -1375,7 +1375,7 @@ impl VerifyTask {
 /// does not exist or is not spelled on disk
 /// ([`crate::commands::entries_on_disk`]); the image is refused
 /// (`Image::from_post`).
-fn make_params(
+pub(crate) fn make_params(
     store: &Store,
     post: &Post,
     limit: usize,

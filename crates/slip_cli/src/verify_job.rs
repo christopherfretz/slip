@@ -49,14 +49,14 @@ use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
-    Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind, FindingName,
-    NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
+    AttemptBlame, Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind,
+    FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
@@ -955,6 +955,10 @@ fn overlay_walk<'o>(
                     return (read, missing, None);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                // A diagnosed parse discards even a stack error below. Check
+                // entry here, where a skipped and a discarded walk differ.
+                #[cfg(test)]
+                assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -1925,32 +1929,36 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-    unproven: &[(Digest, &'static str)],
+    unproven: &[(Digest, Unproven)],
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
     if v.kind != VerdictKind::Mismatch || determinate.is_empty() {
         return None;
     }
-    let reason = |f: &Finding| -> Option<&'static str> {
+    let reason = |f: &Finding| -> Option<Unproven> {
         let key = f.key.filter(|_| f.kind == FindingKind::DerivedChanged)?;
         unproven.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| unproven[i].1)
     };
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).unwrap_or_else(|| locate::field(f, pre, post));
+        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
     let mut fields = Vec::new();
     let mut reasons = Vec::new();
+    let mut attempts = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
         if let Some(r) = reason(f) {
-            reasons.push((i as u64, r));
+            reasons.push((i as u64, r.reason));
+            if r.holder.is_some() || r.outer.is_some() {
+                attempts.push(AttemptBlame { finding: i as u64, holder: r.holder, outer: r.outer });
+            }
         }
     }
     let names: Vec<String> = fields
@@ -1971,6 +1979,7 @@ fn blame_section(
             .collect()
     };
     Some(Blame {
+        attempts,
         fields: indexed(fields),
         reasons: indexed(reasons),
         names,
@@ -2975,6 +2984,10 @@ fn still_there_with(
 use crate::case_scratch;
 
 #[cfg(test)]
+#[path = "../tests/common/wp504_overlay.rs"]
+mod wp504_overlay;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -3096,6 +3109,50 @@ mod tests {
                 .unwrap();
         let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn wp504_diagnosed_overlay_never_enters_the_digest() {
+        let (dir, store) = test_store("wp504-overlay");
+        let path = dir.join("r.cpp");
+        let pre = "struct C { int x,y; C() : x(1), y(2) {} };";
+        let post = "struct C { int x,y; C() : x(1), missing(2) {} };";
+        std::fs::write(&path, pre).unwrap();
+        let (id, overlay) = wp504_overlay::publish(&store, &path, pre, post);
+        let file = &overlay.files[0];
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++17".to_vec(), file.path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: file.path.clone(),
+                size: file.pre.size,
+                content: file.pre.content,
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let declared = Declared::none();
+        let params = Params {
+            closed_world: false,
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::overlay(id, overlay.into()),
+            limit: 1,
+            locate: 1,
+        };
+        let (shard, output, through) =
+            step_1(&store, &params, &observer, 0, Detail::None, None, &[], None).unwrap();
+        assert_eq!(shard.binding.unwrap().overlay, Some(id));
+        assert_eq!(shard.outcome.status, Status::Diagnosed);
+        assert_eq!(shard.outcome.errors, 1);
+        assert!(output.is_none() && through.is_none());
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
@@ -3659,6 +3716,7 @@ mod tests {
         #[test]
         fn wp287_the_blame_section_classes_every_determinate_finding() {
             use FindingKind::*;
+            use slip_verify::compare::Unproven;
             let all = [
                 finding(Changed, 1, true),
                 finding(Indeterminate, 2, true),
@@ -3669,7 +3727,10 @@ mod tests {
             ];
             let determinate: Vec<Finding> =
                 all.iter().filter(|f| f.kind != Indeterminate).cloned().collect();
-            let unproven = [(d(3), HOLDER_DIFFERS), (d(6), OUTER_UNPROVEN)];
+            let unproven = [
+                (d(3), Unproven { reason: HOLDER_DIFFERS, holder: Some(d(8)), outer: None }),
+                (d(6), Unproven { reason: OUTER_UNPROVEN, holder: None, outer: Some(d(9)) }),
+            ];
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
             let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
@@ -3683,6 +3744,10 @@ mod tests {
                 ]
             );
             assert_eq!(b.reasons, [FindingName { finding: 2, name: 0 }]);
+            assert_eq!(
+                b.attempts,
+                [slip_model::verdict::AttemptBlame { finding: 2, holder: Some(d(8)), outer: None }]
+            );
             let class = |c: &str, keys| BlameClass { class: c.to_owned(), keys };
             assert_eq!(
                 b.classes,

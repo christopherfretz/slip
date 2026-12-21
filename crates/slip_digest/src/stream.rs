@@ -20,7 +20,9 @@
 //! stream hashed as a unit is kept. Every other stream, which is every
 //! stream of the ordinary walk and every sub-stream of a traced one, has
 //! no recorder: a mark is a test of an `Option` that is `None`, and no
-//! byte, no hash and no allocation depends on it.
+//! byte, no hash and no allocation depends on it. The separate diagnostic
+//! [`crate::trace::fields`] also records nested operand fields, only during
+//! its second writing.
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::source::Loc;
@@ -32,6 +34,7 @@ use slip_model::wire::Encoder;
 use crate::Area;
 use crate::Cause;
 use crate::tables::Row;
+use crate::trace::Field;
 use crate::walk::NodeRef;
 
 /// What a mark records (WP-054): a node, or where the rows of a
@@ -85,6 +88,8 @@ pub(crate) struct Stream {
 /// What a traced stream records ("The recorder" above).
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
+    /// Only [`FieldScope`] enables the optional field log.
+    fields: Option<Vec<Field>>,
     /// The stream's length where the walk began each node, and the node.
     marks: Vec<(u64, Hook)>,
     /// The offset of each `digest` field.
@@ -114,6 +119,7 @@ impl Drop for Recorder {
 /// The bytes of a traced stream and what it recorded.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Recording {
+    pub fields: Vec<Field>,
     pub bytes: Vec<u8>,
     pub marks: Vec<(u64, Hook)>,
     pub digests: Vec<u64>,
@@ -131,6 +137,26 @@ const BUSY: u8 = 2;
 const STREAM_POOL_MAX: usize = 16;
 const STREAM_BUF_CAP_MAX: usize = 16 * 1024;
 const STREAM_BUF_INIT_CAP: usize = 256;
+
+thread_local! {
+    static FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scoped to the diagnostic second writing, including nested operand
+/// streams. Leave the ordinary trace's arming and hash checks intact.
+pub(crate) struct FieldScope(bool);
+
+impl FieldScope {
+    pub(crate) fn new() -> Self {
+        Self(FIELDS.replace(true))
+    }
+}
+
+impl Drop for FieldScope {
+    fn drop(&mut self) {
+        FIELDS.set(self.0);
+    }
+}
 
 thread_local! {
     /// The identity the next stream of this thread takes. A walk runs on
@@ -209,6 +235,8 @@ impl Default for Stream {
         let id = next_id();
         let rec = if ARMING.with(std::cell::Cell::get) == ARMED {
             Some(Box::new(armed_recorder()))
+        } else if FIELDS.get() {
+            Some(Box::new(recorder()))
         } else {
             None
         };
@@ -235,7 +263,9 @@ fn recorder() -> Recorder {
         let live = LIVE.with(std::cell::Cell::get);
         MAX_LIVE.with(|m| m.set(m.get().max(live)));
     }
-    Recorder::default()
+    let mut r = Recorder::default();
+    r.fields = FIELDS.get().then(Vec::new);
+    r
 }
 
 /// While it lives, the stream module of this thread is armed: each stream
@@ -417,19 +447,39 @@ impl Stream {
     pub(crate) fn into_recording(mut self) -> Recording {
         let enc = std::mem::take(&mut self.enc);
         let rec = self.rec.take();
-        let (marks, digests, sections) = rec.map_or_else(Default::default, |mut r| {
+        let (fields, marks, digests, sections) = rec.map_or_else(Default::default, |mut r| {
             (
+                r.fields.take().unwrap_or_default(),
                 std::mem::take(&mut r.marks),
                 std::mem::take(&mut r.digests),
                 std::mem::take(&mut r.sections),
             )
         });
-        Recording { bytes: enc.into_bytes(), marks, digests, sections }
+        Recording { bytes: enc.into_bytes(), fields, marks, digests, sections }
+    }
+
+    #[inline]
+    fn field(&mut self, kind: &'static str, value: impl FnOnce() -> String) {
+        if let Some(fields) = self.rec.as_mut().and_then(|r| r.fields.as_mut()) {
+            fields.push(Field { offset: self.enc.as_bytes().len(), kind, value: value() });
+        }
+    }
+
+    /// Annotate the just-written type digest with Kiln's rendering.
+    #[inline]
+    pub(crate) fn type_field(&mut self, render: impl FnOnce() -> String) {
+        if let Some(field) =
+            self.rec.as_mut().and_then(|r| r.fields.as_mut()).and_then(|f| f.last_mut())
+        {
+            field.kind = "type";
+            field.value = slip_model::text_escape::escape(render().as_bytes());
+        }
     }
 
     /// `uv`.
     #[inline]
     pub(crate) fn uv(&mut self, v: u64) -> &mut Self {
+        self.field("uv", || v.to_string());
         self.enc.uv(v);
         self
     }
@@ -438,6 +488,7 @@ impl Stream {
     #[inline]
     #[allow(dead_code, reason = "the interface of an area that lands later (lib.rs)")]
     pub(crate) fn sv(&mut self, v: i64) -> &mut Self {
+        self.field("sv", || v.to_string());
         self.enc.sv(v);
         self
     }
@@ -445,6 +496,7 @@ impl Stream {
     /// `bool`.
     #[inline]
     pub(crate) fn bool(&mut self, v: bool) -> &mut Self {
+        self.field("bool", || v.to_string());
         self.enc.bool(v);
         self
     }
@@ -452,6 +504,7 @@ impl Stream {
     /// `bytes`.
     #[inline]
     pub(crate) fn bytes(&mut self, v: &[u8]) -> &mut Self {
+        self.field("bytes", || slip_model::text_escape::escape(v));
         self.enc.bytes(v);
         self
     }
@@ -459,6 +512,7 @@ impl Stream {
     /// `digest`.
     #[inline]
     pub(crate) fn digest(&mut self, v: &Digest) -> &mut Self {
+        self.field("digest", String::new);
         if let Some(r) = &mut self.rec {
             r.digests.push(self.enc.as_bytes().len() as u64);
         }
@@ -470,6 +524,7 @@ impl Stream {
     #[inline]
     #[allow(dead_code, reason = "the interface of an area that lands later (lib.rs)")]
     pub(crate) fn name(&mut self, n: &slip_model::keys::Name) -> &mut Self {
+        self.field("name", String::new);
         n.encode(&mut self.enc);
         self
     }
@@ -477,13 +532,33 @@ impl Stream {
     /// Bytes another stream encoded (the elements of `*sorted`).
     #[inline]
     pub(crate) fn raw(&mut self, v: &[u8]) -> &mut Self {
+        self.field("raw", String::new);
         self.enc.raw(v);
+        self
+    }
+
+    /// As `raw(nested.as_bytes())`, preserving the fields of an operand
+    /// group or entry when the diagnostic replay asked for them.
+    #[inline]
+    pub(crate) fn append(&mut self, nested: &Stream) -> &mut Self {
+        if let Some(dst) = self.rec.as_mut().and_then(|r| r.fields.as_mut()) {
+            let Some(src) = nested.rec.as_ref().and_then(|r| r.fields.as_ref()) else {
+                return self.raw(nested.as_bytes());
+            };
+            let base = self.enc.as_bytes().len();
+            dst.extend(src.iter().cloned().map(|mut f| {
+                f.offset += base;
+                f
+            }));
+        }
+        self.enc.raw(nested.as_bytes());
         self
     }
 
     /// The count of a list (`*`, `spec/digest-kinds.md` §1.3).
     #[inline]
     pub(crate) fn count(&mut self, n: usize) -> &mut Self {
+        self.field("count", || n.to_string());
         self.enc.count(n);
         self
     }
@@ -491,6 +566,7 @@ impl Stream {
     /// The presence byte of an optional (`?`).
     #[inline]
     pub(crate) fn opt(&mut self, present: bool) -> &mut Self {
+        self.field("opt", || present.to_string());
         self.enc.bool(present);
         self
     }
@@ -498,6 +574,7 @@ impl Stream {
     /// `tag N` of a variant row whose decision the caller has checked.
     #[inline]
     pub(crate) fn tag(&mut self, row: Row) -> &mut Self {
+        self.field("tag", || row.tag.to_string());
         self.enc.uv(u64::from(row.tag));
         self
     }
@@ -505,6 +582,7 @@ impl Stream {
     /// A record's flag word (`spec/digest-kinds.md` §2.1), as `uv`.
     #[inline]
     pub(crate) fn flags(&mut self, word: FlagWord) -> &mut Self {
+        self.field("flags", || word.bits.to_string());
         self.enc.uv(word.bits);
         if word.n > 64 {
             self.indeterminate(FLAGS_OVERFLOW);
@@ -578,6 +656,9 @@ impl Stream {
     #[inline]
     pub(crate) fn clear_reuse(&mut self) {
         self.enc.clear();
+        if let Some(fields) = self.rec.as_mut().and_then(|r| r.fields.as_mut()) {
+            fields.clear();
+        }
         self.causes.clear();
         self.nodes = 0;
         self.id = next_id();
