@@ -940,16 +940,24 @@ mod tests {
             elapsed < Duration::from_secs(5),
             "forward_and_wait should finish promptly after 200 ms grace, took {elapsed:?}"
         );
+        let proc_alive = |p: u32| -> bool {
+            let Ok(text) = std::fs::read_to_string(format!("/proc/{p}/stat")) else {
+                return false;
+            };
+            let Some((_, rest)) = text.rsplit_once(')') else {
+                return false;
+            };
+            rest.split_whitespace().next() != Some("Z")
+        };
         let gone_deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < gone_deadline {
-            let alive = |p: u32| std::path::Path::new(&format!("/proc/{p}")).exists();
-            if !alive(p1) && !alive(p2) {
+            if !proc_alive(p1) && !proc_alive(p2) {
                 break;
             }
             thread::sleep(Duration::from_millis(20));
         }
-        assert!(!std::path::Path::new(&format!("/proc/{p1}")).exists(), "leader {p1} survived");
-        assert!(!std::path::Path::new(&format!("/proc/{p2}")).exists(), "grandchild {p2} survived");
+        assert!(!proc_alive(p1), "leader {p1} survived");
+        assert!(!proc_alive(p2), "grandchild {p2} survived");
         drop(child);
     }
 
