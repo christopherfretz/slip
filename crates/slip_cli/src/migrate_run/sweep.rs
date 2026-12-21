@@ -1567,7 +1567,7 @@ impl Projection {
                 gate = Some(verdict);
                 continue;
             }
-            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+            if !clean && !self.can_widen(overlay_id, &overlay, &report) {
                 gate = Some(verdict);
                 break;
             }
@@ -1736,8 +1736,16 @@ impl Projection {
         // Repairs can add sites during choosing. Withdrawal changes rungs
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
+        // Each rejected trial and its restoration cost two judgments.
+        // A retry adds a new edited file, whose write is gone on success.
+        // At most one final restoration can end without a retry.
+        let extra = if self.trace.ledger.restored_withdrawal {
+            sites.saturating_add(1).saturating_mul(2)
+        } else {
+            0
+        };
         let withdrawal_bound = 1u64
-            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
+            .saturating_add(extra)
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
