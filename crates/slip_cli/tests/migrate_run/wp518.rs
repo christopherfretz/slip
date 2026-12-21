@@ -259,6 +259,16 @@ fn wp518_rejected_pair_anchors_the_readers_missing_view() {
     let pair = trial(ladder, "directive_pair");
     let anchor = trial(ladder, "namespace_anchor");
     assert_eq!(get_str(pair, "state"), Some("reverted"));
+    // WP-523. The missing original nominee is a direct pair vote. It
+    // never enters the queue as unattributed merely because the rejected
+    // reader also diagnoses the absent namespace on an unpaired rollback.
+    let failed = &rows(ladder, "blame")[1];
+    assert_eq!(get_u64(failed, "uncharged_newly_rejected"), Some(0));
+    assert_eq!(
+        rows(&rows(failed, "newly_rejected")[0], "elements"),
+        std::slice::from_ref(pair.get("id").unwrap())
+    );
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
     assert_eq!(anchor.get("verify_round"), rows(pair, "spent_repairs")[0].get("verify_round"));
     let reader = rows(&result, "units")
         .iter()
@@ -301,4 +311,42 @@ fn wp518_a_live_alias_in_another_reader_cannot_save_the_directive() {
     assert_eq!(get_u64(&result, "alias_count"), Some(1));
     assert!(patch.contains("using ::acme::named;"));
     assert!(!patch.contains("+namespace acme { inline int moving()"));
+}
+
+#[test]
+fn wp523_an_unrelated_split_preserves_the_missing_nominee_vote() {
+    let root = test_root("wp523-pair");
+    let result = run_with_options(
+        &root,
+        "14",
+        "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\nint x(){return moving();}\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", SECOND),
+            ("c.cpp", EXTRA),
+            ("def.h", "namespace legacy { inline int Name(int){return 1;} struct Other {}; }\n"),
+            ("gen.inc", "int v=legacy::Name(42);\n"),
+            ("gen.cpp", "#include \"def.h\"\n#include \"gen.inc\"\n"),
+            ("other.cpp", "#include \"def.h\"\nusing namespace legacy;\nOther obj;\n"),
+        ],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    let ladder = report(&result);
+    let failed = &rows(ladder, "blame")[1];
+    assert_eq!(get_u64(failed, "uncharged_newly_rejected"), Some(1));
+    let pair = rows(ladder, "elements")
+        .iter()
+        .find(|e| get_str(e, "kind") == Some("directive_pair"))
+        .unwrap();
+    assert_eq!(get_str(pair, "state"), Some("reverted"));
+    assert_eq!(
+        trial(ladder, "namespace_anchor").get("verify_round"),
+        rows(pair, "spent_repairs")[0].get("verify_round")
+    );
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
 }

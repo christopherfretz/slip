@@ -74,6 +74,7 @@ impl Frame {
 }
 
 struct Control {
+    rows: blame::Rows,
     frame: Frame,
     judged: Baseline,
     pins: BTreeSet<Digest>,
@@ -88,6 +89,8 @@ pub(in super::super) struct Isolation {
     sources: BTreeMap<usize, Arc<Frame>>,
     frozen: BTreeMap<usize, Frozen>,
     uncharged: BTreeSet<Digest>,
+    original_rows: blame::Rows,
+    added: BTreeSet<Digest>,
     control: Option<Control>,
     unavailable: BTreeSet<usize>,
 }
@@ -144,6 +147,7 @@ impl Isolation {
             ("control_round", control.map_or(Value::Null, |c| json_u64(c.verify_round))),
             ("control_overlay", control.map_or(Value::Null, |c| Value::Str(c.overlay.to_string()))),
             ("not_caused", keys(rejected_without)),
+            ("added_evidence", keys(&self.added)),
             (
                 "queued",
                 Value::Array(
@@ -421,6 +425,8 @@ impl Projection {
             sources: BTreeMap::new(),
             frozen: BTreeMap::new(),
             uncharged: blame.uncharged.clone(),
+            original_rows: std::mem::take(&mut blame.rejection_rows),
+            added: BTreeSet::new(),
             control: None,
             unavailable: BTreeSet::new(),
         };
@@ -434,6 +440,7 @@ impl Projection {
         let mut target = pins.clone();
         let mut parked = BTreeSet::new();
         let mut independent = blame.failures.clone();
+        let mut missing = BTreeSet::new();
         for &id in &ids {
             let f = Frozen::capture(&self.trace.ledger.audit.elements[id], self, &identity);
             let e = &mut self.trace.ledger.audit.elements[id];
@@ -448,7 +455,8 @@ impl Projection {
                 self.trace.decisions.decided.insert((e.origin.clone(), e.kind));
                 target.retain(|k| !e.keys.contains(k));
             }
-            let direct = e.direct_rejection(blame, &original.projected);
+            let missing_view = e.change.as_ref().and_then(|slot| self.missing_view.remove(slot));
+            let direct = missing_view.is_some() || e.direct_rejection(blame, &original.projected);
             for slot in &f.slots {
                 self.ladders.undo(slot);
                 self.paired.remove(slot);
@@ -462,6 +470,11 @@ impl Projection {
             }
             if direct || e.harmed.len() > e.signals.helped.len() {
                 e.reject(self.last_round, &BTreeSet::new(), "direct_or_excess_harm");
+                if let Some(at) = missing_view {
+                    e.state = "reverted";
+                    independent.remove(&at);
+                    missing.insert(at);
+                }
             } else {
                 e.state = "unattributed";
                 candidates.push(id);
@@ -481,6 +494,11 @@ impl Projection {
         self.trace.decisions.schedule.split(self.trace.decisions.pass, &candidates);
         // WP-517's independent advances belong to the rollback. They are
         // never recomputed or advanced while testing an isolated subset.
+        for at in missing {
+            if !self.after_nomination(&at, cx, self.last_round) {
+                independent.insert(at, "directive_pair");
+            }
+        }
         blame.failures = independent;
         self.step_before_replan(blame, self.last_round, cx, live);
         if &target != pins {
@@ -561,8 +579,12 @@ impl Projection {
         if let Some(control) = &q.control
             && (fresh || !q.active.is_empty())
         {
-            let harm: BTreeSet<_> =
-                current.rejected.intersection(&control.judged.accepted).copied().collect();
+            let harm: BTreeSet<_> = current
+                .rejected
+                .intersection(&control.judged.accepted)
+                .chain(&q.added)
+                .copied()
+                .collect();
             let active = &q.active;
             let mut remaining = Vec::new();
             let mut reject = Vec::new();
@@ -626,9 +648,18 @@ impl Projection {
                 }
             }
             let rollback = q.control.is_none();
-            let independent = q.uncharged.intersection(&current.rejected).copied().collect();
-            q.control =
-                Some(Control { frame: Frame::capture(self), judged: current, pins: pins.clone() });
+            let independent = q
+                .uncharged
+                .intersection(&current.rejected)
+                .filter(|id| !q.original_rows.adds(id, &blame.rejection_rows))
+                .copied()
+                .collect();
+            q.control = Some(Control {
+                rows: std::mem::take(&mut blame.rejection_rows),
+                frame: Frame::capture(self),
+                judged: current,
+                pins: pins.clone(),
+            });
             if rollback {
                 blame.isolation = Some(q.row(self, "control", &independent));
             }
@@ -646,9 +677,21 @@ impl Projection {
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
+        if let Some(q) = ongoing.as_mut()
+            && let Some(control) = &q.control
+        {
+            let current = self.trace.ledger.previous.as_ref().unwrap();
+            q.added = current
+                .rejected
+                .intersection(&control.judged.rejected)
+                .filter(|id| blame.rejection_rows.adds(id, &control.rows))
+                .copied()
+                .collect();
+        }
         let audit = &self.trace.ledger.audit;
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
-            && (!blame.newly_rejected.is_empty()
+            && (ongoing.as_ref().is_some_and(|q| !q.added.is_empty())
+                || !blame.newly_rejected.is_empty()
                 || audit
                     .measured
                     .iter()

@@ -42,6 +42,14 @@ impl Run {
         self.judge_at(rejected, None)
     }
     fn judge_at(&mut self, rejected: &[Digest], failure: Option<Site>) -> (blame::Round, bool) {
+        self.judge_rows(rejected, failure, &[])
+    }
+    fn judge_rows(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+    ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
@@ -49,6 +57,19 @@ impl Run {
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &self.table, rule: &rule };
         let mut blame = blame::Round::default();
+        for &message in diagnostics {
+            let d =
+                crate::verify_diagnostics::Diagnostic { message: message.into(), sites: vec![] };
+            let overlay = Overlay {
+                edits: KEY,
+                files: vec![],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            };
+            blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
+        }
         if let Some(at) = failure {
             blame.binding(at, false);
         }
@@ -382,4 +403,28 @@ fn wp523_fresh_spelling_advances_the_control_before_the_next_solo() {
     assert!(!run.judge(&[]).1);
     assert_eq!(run.elements()[0].state, "refuted");
     assert!(run.elements()[1..].iter().all(|e| e.state == "accepted"));
+}
+
+#[test]
+fn wp523_rejected_reader_charges_only_additional_evidence() {
+    for (rows, harm) in [
+        (&["a", "b"][..], false),
+        (&["a"][..], false),
+        (&["a", "b", "c"][..], true),
+        (&["b", "b"][..], true),
+    ] {
+        let (mut run, _) = pairs(1, false);
+        assert!(run.judge_rows(&[THIRD], None, rows).1);
+        let (control, more) = run.judge_rows(&[THIRD], None, &["b", "a"]);
+        assert!(more);
+        let field = |b: &blame::Round, field: &str| {
+            b.isolation.as_ref().unwrap().get(field).unwrap().as_array().unwrap().len()
+        };
+        assert_eq!(field(&control, "not_caused"), usize::from(!harm));
+        let (probe, more) = run.judge_rows(&[THIRD], None, rows);
+        assert_eq!(field(&probe, "added_evidence"), usize::from(harm));
+        assert_eq!(more, harm);
+        assert_eq!(run.elements()[0].state, if harm { "refuted" } else { "accepted" });
+        assert_eq!(run.elements()[0].harmed.contains(&THIRD), harm);
+    }
 }

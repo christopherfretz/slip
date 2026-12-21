@@ -470,7 +470,7 @@ pub(super) struct Projection {
     paired: BTreeSet<Site>,
     missing_view: BTreeMap<Site, Site>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
-    anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
+    nomination_votes: BTreeMap<Site, BTreeSet<Digest>>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,
@@ -1564,7 +1564,7 @@ impl Projection {
                 &evidence,
             );
             self.trials.charge_created(&self.ladders, &mut blame);
-            for (slot, ids) in std::mem::take(&mut self.anchor_votes) {
+            for (slot, ids) in std::mem::take(&mut self.nomination_votes) {
                 blame.repair_vote(&slot, &ids);
             }
             self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);

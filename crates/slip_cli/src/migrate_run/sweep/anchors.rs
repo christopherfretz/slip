@@ -82,7 +82,7 @@ impl Projection {
                     if matches!(slot,Site::Insert(i) if i.path==file && i.at==at)
                         && self.ladders.sites[slot].number() != 0
                     {
-                        self.anchor_votes.entry(slot.clone()).or_default().insert(id);
+                        self.nomination_votes.entry(slot.clone()).or_default().insert(id);
                         charged = true;
                     }
                 }
