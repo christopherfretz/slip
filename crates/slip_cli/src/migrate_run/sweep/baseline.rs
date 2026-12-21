@@ -345,3 +345,10 @@ fn wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context() {
 
 #[cfg(test)]
 mod atomic;
+
+#[cfg(test)]
+#[path = "zz_terminal_atomic.rs"]
+mod zz_terminal_atomic;
+
+#[cfg(test)]
+mod zz_terminal_unit;
