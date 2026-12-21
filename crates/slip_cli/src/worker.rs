@@ -1394,12 +1394,16 @@ fn map_shard_migrate_plan(
                 let mut names = slip_model::wire::Encoder::new();
                 names.count(plan.old_names.len());
                 for row in plan.old_names {
-                    names
-                        .bytes(&row.path)
-                        .uv(row.lo)
-                        .uv(row.hi)
-                        .digest(&row.entity)
-                        .digest(&row.unit);
+                    names.bytes(&row.path).uv(row.lo).uv(row.hi).bool(row.target.is_ok());
+                    match row.target {
+                        Ok((entity, unit)) => {
+                            names.digest(&entity).digest(&unit);
+                        }
+                        Err(reason) => {
+                            names.str(reason);
+                            continue;
+                        }
+                    }
                     names.count(row.components.len());
                     for (lo, hi) in row.components {
                         names.uv(lo).uv(hi);

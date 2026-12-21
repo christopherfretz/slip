@@ -69,9 +69,9 @@ pub(super) struct Context<'a> {
 impl Trials {
     /// Carry the rejected prefix of the repair order across a rollback.
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
-        for name in ["wrap", "forwarder", "co_location"] {
+        for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
             self.attempted.insert((at.clone(), name));
-            if name == kind || (name == "forwarder" && kind == "old_spelling_alias") {
+            if name == kind {
                 return;
             }
         }
@@ -349,6 +349,7 @@ impl Trials {
         if let Site::Range(r) = at
             && !ladders.bodies.contains_key(r)
         {
+            let alias = alias_target(cx, r, direct_base, &keys, &stays);
             // Several diagnostics in one comparison can name the same
             // declaration and its definitions. A cut already enclosing this
             // site leaves no additional subject to repair until rejudged.
@@ -361,10 +362,9 @@ impl Trials {
                 })
             {
                 keys.clear();
-                skipped.push(json_obj(vec![
-                    ("kind", Value::Str("wrap".into())),
-                    ("reason", Value::Str("covered_by_same_round_wrap".into())),
-                ]));
+                for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+                    attempt(name, "covered_by_same_round_wrap");
+                }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
@@ -382,13 +382,22 @@ impl Trials {
                 }
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
-                && let Some(proposal) =
-                    forwarder(cx, r, &stays, ladders, direct_base.then_some(&keys))
+                && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
                 && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
                     == Some(&proposal.created)
                     || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
             {
-                kind = if proposal.alias.is_some() { "old_spelling_alias" } else { "forwarder" };
+                kind = "forwarder";
+                import = Some(proposal);
+                keys.clear();
+            } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
+                && let Ok(target) = alias
+                && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some(target))
+                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
+                    == Some(&proposal.created)
+                    || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
+            {
+                kind = "old_spelling_alias";
                 import = Some(proposal);
                 keys.clear();
             } else if allow_pin
@@ -402,7 +411,7 @@ impl Trials {
                 skipped.pop();
             }
         } else {
-            for name in ["wrap", "forwarder", "co_location"] {
+            for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
                 attempt(name, "atomic_definition_or_insertion");
             }
             if matches!(at, Site::Range(_)) {
@@ -529,6 +538,59 @@ struct Import {
     alias: Option<Digest>,
 }
 
+/// The exact refuted claim must name a single moving entity. Importing
+/// a homonym into a split overload set would change the old view.
+fn alias_target<'a>(
+    cx: Context<'a>,
+    r: &Range,
+    direct: bool,
+    subjects: &BTreeSet<Digest>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Result<(Digest, Digest), &'a str> {
+    if !direct {
+        return Err("not_direct_base");
+    }
+    let extent = (r.lo, r.hi);
+    if let Some(reason) = cx
+        .table
+        .alias_skips
+        .get(&r.path)
+        .and_then(|rows| rows.get(&extent))
+        .and_then(BTreeSet::first)
+    {
+        return Err(reason);
+    }
+    let Some(rows) = cx.table.old_names.get(&r.path).and_then(|rows| rows.get(&extent)) else {
+        return Err("no_uneditable_old_name");
+    };
+    if rows.len() != 1 {
+        return Err("multiple_targets");
+    }
+    let &(entity, unit) = rows.first().unwrap();
+    if stays(&unit) || !subjects.contains(&unit) {
+        return Err("not_moving_subject");
+    }
+    let (path, owner) = cx.table.names.get(&unit).ok_or("not_nameable")?;
+    let name = if entity == unit {
+        owner
+    } else {
+        cx.table.enumerators.get(&entity).ok_or("not_nameable")?
+    };
+    if name.how != DesignatorHow::Declared
+        || name.spelling.is_empty()
+        || name.scope.iter().any(|s| s.unnamed)
+        || path.iter().any(Vec::is_empty)
+    {
+        return Err("not_nameable");
+    }
+    if cx.table.names.iter().any(|(key, (ns, d))| {
+        ns == path && d.scope == name.scope && d.name == name.name && stays(key)
+    }) {
+        return Err("same_name_stays");
+    }
+    Ok((entity, unit))
+}
+
 // Propose one named import after a declaration in its own file. Both
 // namespace paths and the spelling come from structured front-end facts.
 fn forwarder(
@@ -536,7 +598,7 @@ fn forwarder(
     r: &Range,
     stays: &dyn Fn(&Digest) -> bool,
     ladders: &Ladders,
-    direct: Option<&BTreeSet<Digest>>,
+    alias: Option<(Digest, Digest)>,
 ) -> Option<Import> {
     let mut candidates = BTreeSet::new();
     for row in cx.table.broken(&r.path, r.lo, r.hi, stays) {
@@ -556,17 +618,8 @@ fn forwarder(
         }
     }
     let routes = candidates.into_iter().map(|(found, holder)| (found, found, Some(holder)));
-    let aliases = direct.into_iter().flat_map(|subjects| {
-        cx.table
-            .old_names
-            .get(&r.path)
-            .and_then(|rows| rows.get(&(r.lo, r.hi)))
-            .into_iter()
-            .flatten()
-            .filter(move |(_, unit)| subjects.contains(unit) && !stays(unit))
-            .map(|&(entity, unit)| (entity, unit, None))
-    });
-    for (found, unit, holder) in routes.chain(aliases) {
+    let aliases = alias.into_iter().map(|(entity, unit)| (entity, unit, None));
+    for (found, unit, holder) in routes.filter(|_| alias.is_none()).chain(aliases) {
         let Some((from, owner)) = cx.table.names.get(&unit) else { continue };
         let designator = if found == unit {
             owner

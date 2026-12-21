@@ -1685,7 +1685,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Keep the qualifier evidence before a refusal merges unrelated
         // pins at the same extent. In particular, class X has no SiteProposal.
         if builder.site_ladders {
-            record_old_name(&classifier, unit, keys, &mut ns_cache, &c, subject_path, builder);
+            record_old_name(unit, keys, &mut ns_cache, &c, subject_path, builder);
         }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
@@ -2397,10 +2397,10 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     Ok(())
 }
 
-/// A leading global qualifier is allowed, but it alone proves nothing.
-/// Check every component of the old root against Kiln's namespace chain.
+/// Read the selected lookup at each written component. For `T::get`
+/// the importable name is the type qualifier, not its member. An absent
+/// route is never inferred from the selected entity or the lexical scope.
 fn record_old_name(
-    classifier: &Classifier<'_, '_>,
     input: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
@@ -2408,19 +2408,43 @@ fn record_old_name(
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
+    use slip_kiln::kiln::ast::written_refs::RouteKind;
+    if !matches!(claim.stance, Stance::Refuse { .. }) {
+        return;
+    }
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
-    let n = ns.rule.from.len();
-    if chain.len() <= n
-        || !chain.iter().rev().take(n).enumerate().all(|(i, &id)| {
-            let part = wr.get(id);
-            let Some(d) = part.found.or(part.entity) else { return false };
-            ast.decls.get(d).kind() == DeclKind::Namespace
-                && ns.path_with_anon(ast, d) == ns.rule.from[..=i]
-        })
-    {
-        return;
+    let mut target = Err("route_unknown");
+    let mut enumerator = None;
+    'components: for &id in chain.iter().rev() {
+        if !wr.routes_complete(id) {
+            continue;
+        }
+        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
+            let d = route.found;
+            let kind = ast.decls.get(d).kind();
+            if matches!(kind, DeclKind::Namespace | DeclKind::NamespaceAlias) {
+                continue;
+            }
+            target = Err("not_old_namespace_route");
+            if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. })
+                || ast.shadow_using(d).is_some()
+                || !ns.under_from(ast, ast.enclosing_namespace(d))
+            {
+                continue;
+            }
+            let owner = namespace_scope_unit(ast, keys, d);
+            target = Err("not_nameable");
+            let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else { continue };
+            if kind == DeclKind::EnumConstant {
+                enumerator = keys.designator(d);
+            } else if entity != unit {
+                continue;
+            }
+            target = Ok((entity, unit));
+            break 'components;
+        }
     }
     // A rebuilt claim may cover only its first token. Join a diagnostic
     // on any other component of the same written chain to that claim.
@@ -2434,22 +2458,14 @@ fn record_old_name(
                 .then_some((u64::from(lo), u64::from(hi)))
         })
         .collect();
-    let anchor = wr.get(claim.anchor);
-    for d in classifier.found(claim.anchor, anchor).unwrap_or_default() {
-        let owner = namespace_scope_unit(ast, keys, d);
-        let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else { continue };
-        builder.old_names.insert(crate::relocate::blocks::OldName {
-            path: path(claim.at.file),
-            lo: claim.at.lo,
-            hi: claim.at.hi,
-            entity,
-            unit,
-            components: components.clone(),
-            enumerator: (ast.decls.get(d).kind() == DeclKind::EnumConstant)
-                .then(|| keys.designator(d))
-                .flatten(),
-        });
-    }
+    builder.old_names.insert(crate::relocate::blocks::OldName {
+        path: path(claim.at.file),
+        lo: claim.at.lo,
+        hi: claim.at.hi,
+        target,
+        components,
+        enumerator,
+    });
 }
 
 /// The namespaces each component before the anchor found, leader first.
