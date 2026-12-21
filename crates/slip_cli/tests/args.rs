@@ -216,6 +216,7 @@ fn s8_4_worker_options() {
             migrate_transform: None,
             migrate_sites_dir: None,
             migrate_judge_sites: false,
+            migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
         }))
@@ -235,6 +236,7 @@ fn s8_4_worker_options() {
             migrate_transform: None,
             migrate_sites_dir: None,
             migrate_judge_sites: false,
+            migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
         }))
@@ -254,6 +256,7 @@ fn s8_4_worker_options() {
             migrate_transform: None,
             migrate_sites_dir: None,
             migrate_judge_sites: false,
+            migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
         }))
@@ -273,6 +276,7 @@ fn s8_4_worker_options() {
             migrate_transform: None,
             migrate_sites_dir: None,
             migrate_judge_sites: false,
+            migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
         }))
@@ -850,6 +854,7 @@ fn s8_9_units_options() {
             "--name=::legacy::g",
         ]),
         UnitsArgs {
+            diff: None,
             plan: "abcd".into(),
             post_image: true,
             key_fields: true,
@@ -1133,4 +1138,27 @@ fn wp288_candidate_patch_usage_refusals() {
     );
     assert!(parse(&with(&["--relative-to", "src", "--candidate-patch", "c.patch"])).is_ok());
     assert!(parse(&with(&[])).is_ok());
+}
+
+#[test]
+fn wp493_units_diff_is_bound_to_a_stored_run() {
+    let id = "ab".repeat(32);
+    let base = ["units", "--plan", &id, "--fields", "--diff", &id, "--round", "7"];
+    let args = units_args(&base);
+    let diff = args.diff.unwrap();
+    assert_eq!(diff.round, 7);
+    assert_eq!(diff.key.to_string(), id);
+    assert!(diff.observer.is_none());
+    for extra in [
+        &["--post-image"][..],
+        &["--root", "s", "--post", "p"],
+        &["--name", "f"],
+        &["--match", "f"],
+        &["--observer", &id, "--only", "a.cpp"],
+    ] {
+        usage_error(&[&base[..], extra].concat());
+    }
+    usage_error(&["units", "--plan", "x.plan", "--fields", "--diff", &id, "--round", "7"]);
+    usage_error(&["units", "--plan", &id, "--fields", "--diff", &id]);
+    usage_error(&["units", "--plan", &id, "--diff", &id, "--round", "7"]);
 }

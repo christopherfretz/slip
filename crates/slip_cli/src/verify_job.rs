@@ -49,14 +49,14 @@ use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
-    Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind, FindingName,
-    NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
+    AttemptBlame, Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind,
+    FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
@@ -235,6 +235,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let ownership = if rules.is_empty() {
         None
     } else {
+        shard.pending_sites =
+            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
         Some(publish_ownership_lists(store, &made, &fixed, published)?)
@@ -1919,32 +1921,36 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-    unproven: &[(Digest, &'static str)],
+    unproven: &[(Digest, Unproven)],
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
     if v.kind != VerdictKind::Mismatch || determinate.is_empty() {
         return None;
     }
-    let reason = |f: &Finding| -> Option<&'static str> {
+    let reason = |f: &Finding| -> Option<Unproven> {
         let key = f.key.filter(|_| f.kind == FindingKind::DerivedChanged)?;
         unproven.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| unproven[i].1)
     };
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).unwrap_or_else(|| locate::field(f, pre, post));
+        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
     let mut fields = Vec::new();
     let mut reasons = Vec::new();
+    let mut attempts = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
         if let Some(r) = reason(f) {
-            reasons.push((i as u64, r));
+            reasons.push((i as u64, r.reason));
+            if r.holder.is_some() || r.outer.is_some() {
+                attempts.push(AttemptBlame { finding: i as u64, holder: r.holder, outer: r.outer });
+            }
         }
     }
     let names: Vec<String> = fields
@@ -1965,6 +1971,7 @@ fn blame_section(
             .collect()
     };
     Some(Blame {
+        attempts,
         fields: indexed(fields),
         reasons: indexed(reasons),
         names,
@@ -3653,6 +3660,7 @@ mod tests {
         #[test]
         fn wp287_the_blame_section_classes_every_determinate_finding() {
             use FindingKind::*;
+            use slip_verify::compare::Unproven;
             let all = [
                 finding(Changed, 1, true),
                 finding(Indeterminate, 2, true),
@@ -3663,7 +3671,10 @@ mod tests {
             ];
             let determinate: Vec<Finding> =
                 all.iter().filter(|f| f.kind != Indeterminate).cloned().collect();
-            let unproven = [(d(3), HOLDER_DIFFERS), (d(6), OUTER_UNPROVEN)];
+            let unproven = [
+                (d(3), Unproven { reason: HOLDER_DIFFERS, holder: Some(d(8)), outer: None }),
+                (d(6), Unproven { reason: OUTER_UNPROVEN, holder: None, outer: Some(d(9)) }),
+            ];
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
             let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
@@ -3677,6 +3688,10 @@ mod tests {
                 ]
             );
             assert_eq!(b.reasons, [FindingName { finding: 2, name: 0 }]);
+            assert_eq!(
+                b.attempts,
+                [slip_model::verdict::AttemptBlame { finding: 2, holder: Some(d(8)), outer: None }]
+            );
             let class = |c: &str, keys| BlameClass { class: c.to_owned(), keys };
             assert_eq!(
                 b.classes,
