@@ -60,10 +60,18 @@ fn wp543_convergence_needs_no_reserve_even_at_one() {
     published(&root, &result, &["m.cpp"]);
 }
 
-fn trial(root: &Path, budget: &str, pin: bool, shared_directive: bool) -> Value {
+fn trial(root: &Path, budget: &str, two_aliases: bool, shared_directive: bool) -> Value {
     let mut header = String::from(
         "namespace legacy { inline int Name(int){return 1;} }\nnamespace legacy { struct Other {}; }\n",
     );
+    if two_aliases {
+        // Give the first half an independent reader. It can accept
+        // Alpha while Name remains queued and m.cpp still rejects.
+        header.insert_str(
+            0,
+            "#ifdef P0\nnamespace legacy { inline int Alpha(int){return 1;} }\n#endif\n",
+        );
+    }
     // Only b.cpp uses the directive. Put it either in the file reset
     // with Name and Other, or in a file still vouching for that header.
     let mut reader = String::from("#define NEED\n#include \"def.h\"\n");
@@ -79,13 +87,9 @@ fn trial(root: &Path, budget: &str, pin: bool, shared_directive: bool) -> Value 
         ("b.cpp", reader.as_str()),
         ("spare.cpp", "namespace legacy { int spare; }\n"),
     ];
-    if pin {
-        generated
-            .push_str("#ifdef P0\nnamespace legacy { static_assert(sizeof(T0)>0); }\n#endif\n");
-        files.push((
-            "p0.cpp",
-            "#define P0\nnamespace legacy { struct T0 {}; }\n#include \"gen.inc\"\n",
-        ));
+    if two_aliases {
+        generated.push_str("#ifdef P0\nint av=legacy::Alpha(42);\n#endif\n");
+        files.push(("p0.cpp", "#define P0\n#include \"def.h\"\n#include \"gen.inc\"\n"));
     }
     generated.push_str("#ifdef NAME\nint v=legacy::Name(42);\n#endif\n");
     files.push(("gen.inc", &generated));
@@ -131,13 +135,13 @@ fn withdrawn<'a>(root: &Path, result: &'a Value) -> &'a Value {
     assert_eq!(best.get("verify_round"), ladder.get("terminal_baseline"));
     assert_eq!(best.get("overlay"), attempts[3].get("overlay"));
     assert_ne!(best.get("overlay"), attempts[5].get("overlay"));
-    assert_eq!(get_u64(best, "movers"), Some(3));
-    assert_eq!(get_u64(best, "owned"), Some(5));
-    assert_eq!(best.get("moved_pct"), Some(&Value::Float(60.0)));
+    assert_eq!(get_u64(best, "movers"), Some(4));
+    assert_eq!(get_u64(best, "owned"), Some(4));
+    assert_eq!(best.get("moved_pct"), Some(&Value::Float(100.0)));
     assert_eq!(rows(end, "withdrawn_readers"), std::slice::from_ref(observer(result, "/m.cpp")));
     let header = root.join("src/def.h");
     assert_eq!(rows(end, "withdrawn_files"), [Value::Str(header.to_str().unwrap().into())]);
-    assert_eq!(rows(end, "withdrawn_entities").len(), 2);
+    assert_eq!(rows(end, "withdrawn_entities").len(), 3);
     assert_eq!(rows(end, "withdrawn_entities"), rows(&rows(withdrawal, "events")[0], "entities"));
     assert_eq!(end.get("reason"), result.get("stop_reason"));
     end
@@ -151,7 +155,7 @@ fn wp543_isolation_reserves_an_exact_judgment_after_withdrawal() {
     assert_eq!(end.get("published"), Some(&Value::Bool(true)));
     assert_eq!(get_str(end, "reason"), Some("refusal_free"));
     assert!(rows(end, "rejected_readers").is_empty());
-    assert_eq!(end.get("published_moved_pct"), Some(&Value::Float(20.0)));
+    assert_eq!(end.get("published_moved_pct"), Some(&Value::Float(25.0)));
     assert_eq!(
         end.get("published_moved_pct"),
         result.get("stayer_census").unwrap().get("moved_pct")
@@ -218,16 +222,29 @@ fn wp543_early_convergence_keeps_the_pre_reserve_patch_and_report() {
     assert!(ladder.get("end_state").is_none());
     assert_eq!(ladder.get("terminal_verify_round"), Some(&Value::Null));
     assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
-    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert_eq!(get_u64(&result, "alias_count"), Some(2));
     let expected = concat!(
-        "--- def.h\n+++ def.h\n@@ -1,6 +1,6 @@\n",
+        "--- def.h\n",
+        "+++ def.h\n",
+        "@@ -1,9 +1,9 @@\n",
+        " #ifdef P0\n",
+        "-namespace legacy { inline int Alpha(int){return 1;} }\n",
+        "+namespace acme { inline int Alpha(int){return 1;} }  namespace legacy { using ::acme::Alpha; } \n",
+        " #endif\n",
         "-namespace legacy { inline int Name(int){return 1;} }\n",
         "-namespace legacy { struct Other {}; }\n",
         "+namespace acme { inline int Name(int){return 1;} }  namespace legacy { using ::acme::Name; } \n",
-        "+namespace acme { struct Other {}; }\n #ifdef NEED\n",
-        "-using namespace legacy;\n+using namespace legacy; using namespace ::acme;\n",
-        " Other obj;\n #endif\n--- spare.cpp\n+++ spare.cpp\n@@ -1 +1 @@\n",
-        "-namespace legacy { int spare; }\n+namespace acme { int spare; }\n"
+        "+namespace acme { struct Other {}; }\n",
+        " #ifdef NEED\n",
+        "-using namespace legacy;\n",
+        "+using namespace legacy; using namespace ::acme;\n",
+        " Other obj;\n",
+        " #endif\n",
+        "--- spare.cpp\n",
+        "+++ spare.cpp\n",
+        "@@ -1 +1 @@\n",
+        "-namespace legacy { int spare; }\n",
+        "+namespace acme { int spare; }\n",
     );
     assert_eq!(fs::read(root.join("final.patch")).unwrap(), expected.as_bytes());
 }
