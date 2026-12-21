@@ -158,6 +158,22 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
     ) -> usize {
+        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn propose_write(
+        &mut self,
+        round: u64,
+        source: &Source,
+        kind: &'static str,
+        direct: &BTreeSet<Digest>,
+        keys: &BTreeSet<Digest>,
+        record: &Value,
+        table: &Physical,
+        ladders: &Ladders,
+        introduction: Option<&Site>,
+    ) -> usize {
         let origin = Origin::of(source, ladders);
         let evidence_round = self.replay.unwrap_or(round);
         let signals =
@@ -172,6 +188,20 @@ impl Audit {
             signals: signals.clone(),
             spent: None,
         };
+        // Several written sites can request the very same applied import.
+        if let Some(slot) = introduction {
+            let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
+            if let Some(&owner) = self.imports.get(&key)
+                && matches!(self.elements[owner].state, "trial" | "accepted")
+            {
+                let e = &mut self.elements[owner];
+                e.signals.readers.extend(signals.readers);
+                e.signals.helped.extend(signals.helped);
+                e.requesters.entry(origin).or_insert(request);
+                return owner;
+            }
+            self.imports.insert(key, id);
+        }
         self.elements.push(Element {
             requesters: BTreeMap::from([(origin.clone(), request)]),
             id,
@@ -195,26 +225,6 @@ impl Audit {
         if state == "trial" {
             self.pending.push(id);
         }
-        id
-    }
-
-    // An insertion can have many requests, including requests from
-    // different observers in mutually exclusive preprocessing arms.
-    pub(super) fn share(&mut self, id: usize, slot: &Site, ladders: &Ladders) -> usize {
-        let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
-        if let Some(&owner) = self.imports.get(&key)
-            && matches!(self.elements[owner].state, "trial" | "accepted")
-        {
-            assert_eq!(id + 1, self.elements.len());
-            let other = self.elements.pop().unwrap();
-            assert_eq!(self.pending.pop(), Some(id));
-            let e = &mut self.elements[owner];
-            e.signals.readers.extend(other.signals.readers);
-            e.signals.helped.extend(other.signals.helped);
-            e.requesters.extend(other.requesters);
-            return owner;
-        }
-        self.imports.insert(key, id);
         id
     }
 

@@ -14,10 +14,29 @@ pub(super) struct Memory {
     // subjects move. Never transfer insertion ranks or source offsets.
     bases: BTreeMap<Site, Digest>,
     writes: BTreeMap<Digest, &'static str>,
+    spent: BTreeMap<Digest, BTreeSet<&'static str>>,
     retried: BTreeSet<Choice>,
     retried_units: BTreeSet<Digest>,
     pub(super) provisional: BTreeSet<Site>,
     pub(super) skipped: BTreeSet<Site>,
+}
+
+impl Memory {
+    // Reconstructing a plan discards local insertion ranks and trial
+    // cursors. Preserve only the kind consumed for the same base choice.
+    pub(super) fn spend(&mut self, at: &Site, kind: &'static str) {
+        if let Some(&base) = self.bases.get(at) {
+            self.spent.entry(base).or_default().insert(kind);
+        }
+    }
+
+    pub(super) fn apply_spent(&self, at: &Site, trials: &mut Trials) {
+        if let Some(spent) = self.bases.get(at).and_then(|id| self.spent.get(id)) {
+            for &kind in spent {
+                trials.skip(at, kind);
+            }
+        }
+    }
 }
 
 impl Choice {

@@ -508,6 +508,7 @@ pub(super) struct Round {
     pub sites: BTreeMap<Site, Signals>,
     pub declarations: BTreeMap<Digest, Signals>,
     pub first: BTreeMap<Digest, Target>,
+    pub written: BTreeSet<Site>,
     pub finding_keys: BTreeMap<Digest, BTreeSet<Digest>>,
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
@@ -659,6 +660,15 @@ impl Round {
             let target = index.diagnostic(d);
             let first = ordinal == 0;
             if first {
+                if !unit.cut_short
+                    && let Target::Edited(slot) = &target
+                    && d.sites.iter().any(|p| {
+                        matches!(p.kind, Kind::Caret | Kind::Subject)
+                            && index.route_change(p).as_ref() == Some(slot)
+                    })
+                {
+                    self.written.insert(slot.clone());
+                }
                 self.first.insert(id, target.clone());
             }
             let signals = match &target {
