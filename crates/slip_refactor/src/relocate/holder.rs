@@ -1,0 +1,616 @@
+//! Canonical holder resolution for written references and closure owners
+//! (`spec/migrate.md` §10.6, WP-484).
+//!
+//! This module is the **single** place in `relocate` that reads a written
+//! reference's raw holder (`WrittenRef::enclosing`, `WrittenRefs::holders`,
+//! `TokenLessSelection::holder`) or a closure's raw owner (`Ast::closure_owner`)
+//! and resolves it through Kiln's `WrittenRefs::text_owner` (`spec/ast.md`
+//! §18.3.2) plus parameter projection (real function parameters -> their
+//! function; template parameters -> their template).
+//!
+//! Every other module under `relocate/` obtains holders, closure owners, and
+//! directive/using/alias identities exclusively through these accessors, so a
+//! call site cannot bypass Kiln's link or forget parameter projection.
+
+use std::collections::HashMap;
+
+use slip_digest::query::Keys;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::written_refs::{
+    REF_GROUP, RefRole, TokenLessSelection, WrittenRef, WrittenRefId, WrittenRefs,
+};
+use slip_kiln::written::DetailedRef;
+
+use super::{namespace_scope_unit, past_requires_body};
+
+/// Lazy per-TU cache of template parameter -> owning template mappings used by
+/// parameter projection.
+#[derive(Debug, Default)]
+pub(super) struct HolderCache {
+    template_params: Option<HashMap<DeclId, DeclId>>,
+}
+
+impl HolderCache {
+    /// Projects a canonical writer to its carrier declaration: a real function
+    /// parameter to its function, a template parameter (including a template
+    /// template parameter's own head parameter) to its template, and any other
+    /// declaration to itself. Returns `None` for an unattached parameter (for
+    /// example an explicit instantiation declarator's parameter).
+    fn parameter_carrier(&mut self, ast: &Ast, owner: DeclId) -> Option<DeclId> {
+        match ast.decls.get(owner).kind() {
+            DeclKind::ParmVar => {
+                ast.decls.get(owner).ctx().filter(|&f| ast.decls.function(f).is_some())
+            }
+            DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm => {
+                let map = self.template_params.get_or_insert_with(|| template_params(ast));
+                let mut cur = owner;
+                for _ in 0..64 {
+                    let t = map.get(&cur).copied()?;
+                    if ast.template_parm(t).is_none() {
+                        return Some(t);
+                    }
+                    cur = t;
+                }
+                None
+            }
+            _ => Some(owner),
+        }
+    }
+}
+
+/// Template parameter -> the template (or partial specialisation) whose head
+/// declares it.
+fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
+    let mut m = HashMap::new();
+    for d in ast.decls.ids() {
+        let list = ast
+            .template_info(d)
+            .map(|i| i.params)
+            .or_else(|| ast.partial_spec_info(d).map(|(_, i)| i.params))
+            .or_else(|| ast.template_parm(d).and_then(|p| p.params));
+        if let Some(l) = list {
+            for x in ast.lists.iter::<DeclId>(ast.templates.param_list(l).params) {
+                m.entry(x).or_insert(d);
+            }
+        }
+    }
+    m
+}
+
+/// Internal result of the ONE holder-resolution step in `relocate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolvedOwner {
+    /// No holder was recorded.
+    None,
+    /// `text_owner` produced a real parameter with no owning function or
+    /// template (such as an explicit instantiation declarator's parameter).
+    Unattached(DeclId),
+    /// Canonical writing declaration (function, template, class, namespace,
+    /// translation unit, etc.).
+    Decl(DeclId),
+}
+
+/// The **sole** place in `relocate` that calls `WrittenRefs::text_owner`
+/// (Kiln `spec/ast.md` §18.3.2) and projects real parameters to their owning
+/// function or template.
+fn resolve(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    cache: &mut HolderCache,
+    raw: Option<DeclId>,
+) -> ResolvedOwner {
+    let Some(raw) = raw else { return ResolvedOwner::None };
+    let owner = refs.text_owner(raw);
+    match cache.parameter_carrier(ast, owner) {
+        Some(carrier) => ResolvedOwner::Decl(carrier),
+        None => ResolvedOwner::Unattached(owner),
+    }
+}
+
+/// Where a reference's text lives for keyless ties and lookup holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Holder {
+    /// A namespace-scope unit (moved or stayed by its own key).
+    Unit(DeclId),
+    /// Text no declaration holds (a namespace's or linkage block's own, an
+    /// explicit instantiation of a function, a lambda owned by no declaration):
+    /// attributed by position to the member span holding it.
+    Text,
+    /// Text outside every namespace (the translation unit's): it never moves.
+    Outside,
+}
+
+/// One step of walking a closure's owning declaration (`Ast::closure_owner`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClosureStep {
+    /// `w` is not a closure with an owner.
+    None,
+    /// The closure is owned by the translation unit.
+    Outside,
+    /// The closure is owned by a namespace, linkage block, or `export` block.
+    NamespaceOrBlock,
+    /// The closure is owned by an unattached parameter.
+    UnattachedParam,
+    /// The closure is owned by this canonical writing declaration.
+    Decl(DeclId),
+}
+
+/// Opaque handle to a `holds.rs` row's holders; raw `DeclId`s are resolved
+/// exclusively inside this module.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RowHolders {
+    Entry(WrittenRefId),
+    TokenLess(Option<DeclId>),
+}
+
+impl RowHolders {
+    pub(super) fn for_entry(id: WrittenRefId) -> Self {
+        Self::Entry(id)
+    }
+
+    pub(super) fn for_token_less(tl: &TokenLessSelection) -> Self {
+        Self::TokenLess(tl.holder)
+    }
+
+    /// Resolves every holder of the row through [`resolve`] and maps each to a
+    /// [`Holder`]. Returns `None` only for a token-less selection whose
+    /// `holder` Kiln did not record (`holds.rs` Rule 5).
+    pub(super) fn resolve_holders(
+        self,
+        ast: &Ast,
+        refs: &WrittenRefs,
+        keys: &Keys<'_>,
+        cache: &mut HolderCache,
+    ) -> Option<Vec<Holder>> {
+        match self {
+            Self::Entry(id) => {
+                let row = refs.get(id);
+                let raw = if row.flags & REF_GROUP != 0 {
+                    refs.holders(id)
+                } else {
+                    row.enclosing.as_slice()
+                };
+                Some(if raw.is_empty() {
+                    vec![Holder::Text]
+                } else {
+                    raw.iter().map(|&h| of_raw(ast, refs, keys, cache, Some(h))).collect()
+                })
+            }
+            Self::TokenLess(raw) => raw.map(|h| vec![of_raw(ast, refs, keys, cache, Some(h))]),
+        }
+    }
+}
+
+/// Canonical writing declaration of written reference `id`, after Kiln's
+/// `text_owner` and parameter projection (`None` when absent or unattached).
+pub(super) fn writer_of(ast: &Ast, id: WrittenRefId, cache: &mut HolderCache) -> Option<DeclId> {
+    match resolve(ast, &ast.written_refs, cache, ast.written_refs.get(id).enclosing) {
+        ResolvedOwner::Decl(d) => Some(d),
+        ResolvedOwner::Unattached(_) | ResolvedOwner::None => None,
+    }
+}
+
+/// Canonical writing declaration of written reference `id`, falling back to
+/// the unattached parameter declaration itself when a caller needs its lexical
+/// context (such as `Start::Holder` side lookup or namespace-scope unit
+/// projection for an explicit instantiation declarator).
+pub(super) fn lexical_writer_of(
+    ast: &Ast,
+    id: WrittenRefId,
+    cache: &mut HolderCache,
+) -> Option<DeclId> {
+    match resolve(ast, &ast.written_refs, cache, ast.written_refs.get(id).enclosing) {
+        ResolvedOwner::Decl(d) | ResolvedOwner::Unattached(d) => Some(d),
+        ResolvedOwner::None => None,
+    }
+}
+
+/// Namespace-scope unit of the canonical writer of written reference `id`.
+pub(super) fn writer_unit_of(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    id: WrittenRefId,
+    cache: &mut HolderCache,
+) -> Option<DeclId> {
+    lexical_writer_of(ast, id, cache).map(|h| namespace_scope_unit(ast, keys, h))
+}
+
+/// Maps a single raw holder (from `enclosing`, `holders`, or `TokenLess`) to a
+/// [`Holder`] via [`resolve`] and [`unit_holding`].
+fn of_raw(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    raw: Option<DeclId>,
+) -> Holder {
+    let decl = match resolve(ast, refs, cache, raw) {
+        ResolvedOwner::Decl(d) => d,
+        ResolvedOwner::None | ResolvedOwner::Unattached(_) => return Holder::Text,
+    };
+    match ast.decls.get(decl).kind() {
+        DeclKind::TranslationUnit => Holder::Outside,
+        DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => Holder::Text,
+        _ => unit_holding(ast, keys, cache, decl),
+    }
+}
+
+/// Resolves the [`Holder`] of written reference `id` against `refs`.
+pub(super) fn of_ref(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    id: WrittenRefId,
+) -> Holder {
+    of_raw(ast, refs, keys, cache, refs.get(id).enclosing)
+}
+
+/// Resolves the [`Holder`] of a [`DetailedRef`] through [`resolve`].
+pub(super) fn of_detailed_ref(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    name: &DetailedRef,
+) -> Holder {
+    of_raw(ast, &ast.written_refs, keys, cache, name.enclosing)
+}
+
+/// Canonical writing declaration of a [`DetailedRef`], falling back to an
+/// unattached parameter declaration when a caller needs its lexical scope.
+pub(super) fn lexical_writer_of_detailed(
+    ast: &Ast,
+    cache: &mut HolderCache,
+    name: &DetailedRef,
+) -> Option<DeclId> {
+    match resolve(ast, &ast.written_refs, cache, name.enclosing) {
+        ResolvedOwner::Decl(d) | ResolvedOwner::Unattached(d) => Some(d),
+        ResolvedOwner::None => None,
+    }
+}
+
+/// Resolves every holder recorded on a definition-time lookup row (`holds.rs`).
+/// Returns an empty vector iff Kiln recorded neither a holder group nor an
+/// `enclosing` declaration.
+pub(super) fn definition_holders(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    id: WrittenRefId,
+) -> Vec<Holder> {
+    let row = refs.get(id);
+    let raw = if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
+    raw.iter().map(|&h| of_raw(ast, refs, keys, cache, Some(h))).collect()
+}
+
+/// Resolves one closure-owner hop (`Ast::closure_owner`) through [`resolve`].
+pub(super) fn closure_owner(ast: &Ast, cache: &mut HolderCache, w: DeclId) -> ClosureStep {
+    let Some(raw) = ast.closure_owner(w) else { return ClosureStep::None };
+    match resolve(ast, &ast.written_refs, cache, Some(raw)) {
+        ResolvedOwner::None => ClosureStep::None,
+        ResolvedOwner::Unattached(_) => ClosureStep::UnattachedParam,
+        ResolvedOwner::Decl(owner) => match ast.decls.get(owner).kind() {
+            DeclKind::TranslationUnit => ClosureStep::Outside,
+            DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
+                ClosureStep::NamespaceOrBlock
+            }
+            _ => ClosureStep::Decl(owner),
+        },
+    }
+}
+
+/// The next declaration up `World::opening_of`'s chain from `x`: for a closure
+/// type whose lambda-expression Kiln records in the text of a declaration other
+/// than its default context, that owner resolved through [`resolve`]; otherwise
+/// Kiln's lexical context.
+pub(super) fn closure_text_ctx(ast: &Ast, cache: &mut HolderCache, x: DeclId) -> Option<DeclId> {
+    match ast.closure_owner(x) {
+        Some(o) if o != ast.closure_owner_default(ast.first(x)) => {
+            match resolve(ast, &ast.written_refs, cache, Some(o)) {
+                ResolvedOwner::Decl(d) | ResolvedOwner::Unattached(d) => Some(d),
+                ResolvedOwner::None => None,
+            }
+        }
+        _ => ast.decls.lexical_ctx(x),
+    }
+}
+
+/// WK1 (FR12): the unit whose text holds declaration `d`: its namespace-scope
+/// unit, and, while that is a closure type, the unit of the declaration owning
+/// the lambda ([`closure_owner`]).
+pub(super) fn unit_holding(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    d: DeclId,
+) -> Holder {
+    let mut w = past_requires_body(ast, keys, d, namespace_scope_unit(ast, keys, d));
+    for _ in 0..64 {
+        match closure_owner(ast, cache, w) {
+            ClosureStep::None => return Holder::Unit(w),
+            ClosureStep::Outside => return Holder::Outside,
+            ClosureStep::NamespaceOrBlock | ClosureStep::UnattachedParam => return Holder::Text,
+            ClosureStep::Decl(t) => {
+                w = past_requires_body(ast, keys, t, namespace_scope_unit(ast, keys, t));
+            }
+        }
+    }
+    Holder::Text
+}
+
+/// Specialisation holders recorded on a `SpecTarget` written reference
+/// (`ownership.rs`): returns empty for any other role.
+pub(super) fn spec_target_holders(refs: &WrittenRefs, id: WrittenRefId) -> &[DeclId] {
+    if refs.get(id).role == RefRole::SpecTarget { refs.holders(id) } else { &[] }
+}
+
+/// The `UsingDirective` declaration owning a `RefRole::UsingDirective` row in
+/// `refs` (directive identity, never a prototype parameter).
+pub(super) fn using_directive_in(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    id: WrittenRefId,
+) -> Option<DeclId> {
+    let row = refs.get(id);
+    if row.role != RefRole::UsingDirective {
+        return None;
+    }
+    row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+}
+
+/// The `UsingDirective` declaration owning a `RefRole::UsingDirective` row
+/// (directive identity, never a prototype parameter).
+pub(super) fn using_directive_of(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
+    using_directive_in(ast, &ast.written_refs, id)
+}
+
+/// The `Using` declaration owning a `RefRole::UsingDecl` row.
+pub(super) fn using_decl_of(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
+    using_decl_of_row(ast, ast.written_refs.get(id))
+}
+
+/// The `Using` declaration owning `row` when `row.role == RefRole::UsingDecl`.
+pub(super) fn using_decl_of_row(ast: &Ast, row: &WrittenRef) -> Option<DeclId> {
+    if row.role != RefRole::UsingDecl {
+        return None;
+    }
+    row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::Using)
+}
+
+/// The `NamespaceAlias` declaration owning a `RefRole::NamespaceAlias` row.
+pub(super) fn namespace_alias_of(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
+    let row = ast.written_refs.get(id);
+    if row.role != RefRole::NamespaceAlias {
+        return None;
+    }
+    row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::NamespaceAlias)
+}
+
+/// True iff written reference `r` is a friend tag declarator (`friend class X;`
+/// held by the granting class or a `Friend` / `FriendTemplate` declaration).
+pub(super) fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
+    r.enclosing.is_some_and(|h| {
+        let n = ast.decls.get(h);
+        let held_by_class = matches!(
+            n.kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        ) && r.entity.is_none_or(|e| ast.entity_key(e) != ast.entity_key(h));
+        held_by_class
+            || matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
+            || n.misc().friend() != FriendKind::None
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    /// Structural guard (WP-484 F1): outside `holder.rs`, no production code
+    /// under `crates/slip_refactor/src/relocate/` may read a written
+    /// reference's raw `enclosing` field, `WrittenRefs::holders`,
+    /// `WrittenRefs::text_owner`, `WrittenRefs::prototype_param_owner`, or
+    /// `Ast::closure_owner`.
+    #[test]
+    fn wp484_no_raw_written_holder_reads_outside_holder_module() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/relocate");
+        let mut files = Vec::new();
+        collect_rs(&root, &mut files);
+        files.sort();
+        let mut violations = Vec::new();
+        for path in files {
+            if path.file_name().is_some_and(|n| n == "holder.rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let prod = production_prefix(&text);
+            for (idx, raw_line) in prod.lines().enumerate() {
+                let line = strip_line_comment(raw_line);
+                let line_no = idx + 1;
+                for forbidden in
+                    [".text_owner(", ".prototype_param_owner(", ".holders(", ".closure_owner("]
+                {
+                    if line.contains(forbidden) {
+                        violations.push(format!("{rel}:{line_no}: forbidden `{forbidden}`"));
+                    }
+                }
+                if contains_field(line, ".enclosing") {
+                    violations.push(format!("{rel}:{line_no}: raw `.enclosing` read"));
+                }
+                if contains_field(line, ".holder") {
+                    violations.push(format!("{rel}:{line_no}: raw `.holder` read"));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "raw written-reference holder reads outside holder.rs:\n{}",
+            violations.join("\n")
+        );
+    }
+
+    fn contains_field(line: &str, field: &str) -> bool {
+        let bytes = line.as_bytes();
+        let mut start = 0;
+        while let Some(pos) = line[start..].find(field) {
+            let after = start + pos + field.len();
+            if after >= bytes.len()
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_')
+            {
+                return true;
+            }
+            start += pos + 1;
+        }
+        false
+    }
+
+    fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                collect_rs(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// Returns the production code of a Rust file before any trailing
+    /// `#[cfg(test)]` module.
+    fn production_prefix(text: &str) -> &str {
+        if let Some(at) = text.find("\n#[cfg(test)]") { &text[..at] } else { text }
+    }
+
+    fn strip_line_comment(line: &str) -> &str {
+        match line.find("//") {
+            Some(at) => &line[..at],
+            None => line,
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct TagRow {
+        line: usize,
+        writer: Option<String>,
+        lexical: Option<String>,
+        unit: Option<String>,
+        holder: Option<String>,
+    }
+
+    fn collect_tag_rows(ast: &Ast, sm: &slip_kiln::kiln::source::SourceManager) -> Vec<TagRow> {
+        let refs = &ast.written_refs;
+        let path = b"/src/m.cpp";
+        let subject_path = |_| path.to_vec();
+        let input = slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+        let keys = Keys::new(&input);
+        let mut cache = HolderCache::default();
+        let mut out = Vec::new();
+        for (id, row) in refs.iter() {
+            if row.role != RefRole::Type
+                || row.entity.is_none_or(|e| slip_digest::display_name(ast, e) != "legacy::Tag")
+            {
+                continue;
+            }
+            let line = sm.line_col(row.range.lo).unwrap().line as usize;
+            let holder = of_ref(ast, refs, &keys, &mut cache, id);
+            assert_eq!(
+                RowHolders::for_entry(id).resolve_holders(ast, refs, &keys, &mut cache).unwrap(),
+                vec![holder]
+            );
+            assert_eq!(definition_holders(ast, refs, &keys, &mut cache, id), vec![holder]);
+            let fmt = |d| slip_digest::display_name(ast, d);
+            out.push(TagRow {
+                line,
+                writer: writer_of(ast, id, &mut cache).map(fmt),
+                lexical: lexical_writer_of(ast, id, &mut cache).map(fmt),
+                unit: writer_unit_of(ast, &keys, id, &mut cache).map(fmt),
+                holder: Some(match holder {
+                    Holder::Unit(u) => fmt(u),
+                    Holder::Text => "<text>".to_owned(),
+                    Holder::Outside => "<outside>".to_owned(),
+                }),
+            });
+        }
+        out
+    }
+
+    /// Pins the single holder accessor (`writer_of`, `lexical_writer_of`,
+    /// `writer_unit_of`, `of_ref`, `RowHolders`, `definition_holders`,
+    /// `closure_owner`, `closure_text_ctx`) across all holder shapes.
+    #[test]
+    fn wp484_accessor_resolves_all_holder_shapes() {
+        let source = "\
+namespace legacy {
+  struct Tag {};
+  void direct_val(Tag);
+  void direct_ref(const Tag &);
+  void proto_fn(void (*)(Tag));
+  template <class T = Tag> struct TplDefault {};
+  template <class T> void tpl_proto(void (*)(Tag)) {}
+  inline auto lam_in_proto = [](void (*)(Tag)) {};
+}
+template void legacy::tpl_proto<legacy::Tag>(void (*)(legacy::Tag));
+";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++17" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let ast = parsed.ast;
+            let rows = collect_tag_rows(ast, parsed.sm);
+            let on = |needle: &str| {
+                let line = source.lines().position(|l| l.contains(needle)).unwrap() + 1;
+                rows.iter().filter(|r| r.line == line).cloned().collect::<Vec<_>>()
+            };
+            let assert_same = |needle: &str, expect: &str| {
+                let got = on(needle);
+                assert_eq!(got.len(), 1, "{needle}: {got:?}");
+                let e = Some(expect.to_owned());
+                assert_eq!(
+                    (&got[0].writer, &got[0].lexical, &got[0].unit, &got[0].holder),
+                    (&e, &e, &e, &e)
+                );
+            };
+
+            assert_same("void direct_val(Tag);", "legacy::direct_val(legacy::Tag)");
+            assert_same("void direct_ref(const Tag &);", "legacy::direct_ref(const legacy::Tag &)");
+            assert_same("void proto_fn(void (*)(Tag));", "legacy::proto_fn(void (*)(legacy::Tag))");
+            assert_same("struct TplDefault", "legacy::TplDefault");
+
+            let lam = on("lam_in_proto");
+            assert_eq!(lam.len(), 1);
+            assert_eq!(lam[0].holder.as_deref(), Some("legacy::lam_in_proto"));
+            let mut cache = HolderCache::default();
+            let lam_var = ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(ast, d) == "legacy::lam_in_proto")
+                .expect("lam_in_proto var");
+            let closure = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.closure_lambda(d).is_some()
+                        && closure_owner(ast, &mut cache, d) == ClosureStep::Decl(lam_var)
+                })
+                .expect("closure owned by lam_in_proto");
+            assert_eq!(closure_text_ctx(ast, &mut cache, closure), Some(lam_var));
+
+            let expl = on("template void legacy::tpl_proto");
+            assert!(!expl.is_empty(), "expected Tag refs in explicit instantiation");
+            for r in expl {
+                assert_eq!(r.writer, r.lexical);
+                assert_eq!(r.unit, r.holder);
+                assert_ne!(r.writer.as_deref(), Some("legacy::tpl_proto"));
+            }
+        })
+        .unwrap();
+    }
+}

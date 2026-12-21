@@ -7,7 +7,7 @@
 //! rows. S6 also reads each direct ordinary route in Kiln's dependent
 //! definition-time found set. The two facts keep their own requirements.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -17,7 +17,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, Tem
 use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
+    AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
@@ -29,7 +29,9 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::keyless::{Holder, holder_of, unit_holding};
+use super::holder::{
+    Holder, HolderCache, RowHolders, definition_holders, unit_holding, using_directive_in,
+};
 use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
 
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
@@ -56,10 +58,9 @@ struct RawRow<'a> {
     /// Route-set state (`NotInScope | Complete | Incomplete`; WP-3959) and routes slice.
     route_state: RouteState,
     routes: &'a [KilnRoute],
-    /// `Some(holders)` when Kiln gives holder(s) (entries, `SpecRef`, `SubstRef`, and
-    /// token-less rows with `holder = Some(h)` from WP-3957); `None` for token-less rows
-    /// where Kiln gives no holder (Design 227r §2.6 rule 5).
-    holders: Option<&'a [DeclId]>,
+    /// Opaque handle to the row's holder(s) (entries, `SpecRef`, `SubstRef`, and
+    /// token-less rows), resolved exclusively through `relocate::holder`.
+    holders: RowHolders,
     site_loc: Loc,
     token_span: Option<Span>,
 }
@@ -143,7 +144,7 @@ fn collect_from_refs(
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
 ) -> Result<LookupFacts, String> {
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params = HolderCache::default();
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
     let mut paired_reach = PairedReach {
@@ -174,8 +175,6 @@ fn collect_from_refs(
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
         let route_state = refs.route_state(id);
         let routes = refs.routes(id);
-        let holders =
-            if e.flags & REF_GROUP != 0 { refs.holders(id) } else { e.enclosing.as_slice() };
         let row = RawRow {
             source: RowSource::Entry,
             role: Some(e.role),
@@ -185,7 +184,7 @@ fn collect_from_refs(
             adl: refs.adl_set(id),
             route_state,
             routes,
-            holders: Some(holders),
+            holders: RowHolders::for_entry(id),
             site_loc: e.range.lo,
             token_span: Some(e.range),
         };
@@ -214,11 +213,6 @@ fn collect_from_refs(
             if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
         let route_state = refs.spec_route_state(spec_row);
         let routes = refs.spec_routes(spec_row);
-        let holders = if e.flags & REF_GROUP != 0 {
-            refs.holders(spec_row.entry)
-        } else {
-            e.enclosing.as_slice()
-        };
         let row = RawRow {
             source: RowSource::Spec,
             role: Some(e.role),
@@ -228,7 +222,7 @@ fn collect_from_refs(
             adl: refs.spec_adl_set(spec_row),
             route_state,
             routes,
-            holders: Some(holders),
+            holders: RowHolders::for_entry(spec_row.entry),
             site_loc: e.range.lo,
             token_span: Some(e.range),
         };
@@ -261,11 +255,6 @@ fn collect_from_refs(
             };
             let route_state = refs.subst_route_state(subst_row);
             let routes = refs.subst_routes(subst_row);
-            let holders = if e.flags & REF_GROUP != 0 {
-                refs.holders(subst_row.entry)
-            } else {
-                e.enclosing.as_slice()
-            };
             let row = RawRow {
                 source: RowSource::Subst,
                 role: Some(e.role),
@@ -275,7 +264,7 @@ fn collect_from_refs(
                 adl: refs.subst_adl_set(subst_row),
                 route_state,
                 routes,
-                holders: Some(holders),
+                holders: RowHolders::for_entry(subst_row.entry),
                 site_loc: e.range.lo,
                 token_span: Some(e.range),
             };
@@ -310,7 +299,7 @@ fn collect_from_refs(
             adl: refs.token_less_adl_set(tl),
             route_state,
             routes,
-            holders: tl.holder.as_ref().map(std::slice::from_ref),
+            holders: RowHolders::for_token_less(tl),
             site_loc: tl.loc,
             token_span: None,
         };
@@ -399,7 +388,7 @@ fn collect_adl_bringers(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
@@ -605,7 +594,7 @@ fn collect_ordinary_definition(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     id: WrittenRefId,
     row: &WrittenRef,
@@ -665,21 +654,17 @@ fn collect_ordinary_definition(
     // through a block-scope directive under `--from` (`holds_block_route`, WP-346).
     let requalifiable =
         row.role == RefRole::Expr && !found.adl() && is_editable_token(sm, file_cache, row.range);
-    let holders =
-        if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
-    if holders.is_empty() {
+    let holder_values = definition_holders(ast, refs, keys, params, id);
+    if holder_values.is_empty() {
         return Err(refuses("definition lookup has no holder"));
     }
     let (file, site) = resolve_site(sm, main_file, file_cache, row.range.lo)
         .map_err(|_| refuses("definition lookup has no file location"))?;
-    let holder_units = holders
-        .iter()
-        .map(|&decl| {
-            let holder = holder_of(ast, refs, keys, params, Some(decl));
-            match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
-                ResolvedUnit::Ref(unit) => Ok(unit),
-                _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
-            }
+    let holder_units = holder_values
+        .into_iter()
+        .map(|holder| match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder) {
+            ResolvedUnit::Ref(unit) => Ok(unit),
+            _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (candidate, udirs) in candidates {
@@ -782,7 +767,7 @@ fn process_row(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
@@ -1018,7 +1003,7 @@ fn process_row(
 
     // At least one ordinary route survived holder-independent checks: a holder is needed.
     // Rule 5: token-less row needing a holder that Kiln does not give.
-    let Some(raw_holders) = row.holders else {
+    let Some(holder_values) = row.holders.resolve_holders(ast, refs, keys, params) else {
         return Err(format!(
             "lookup_unknown: token-less {} has an ordinary route but Kiln gives no holder \
              (`spec/migrate.md` §2.2, kind 7)",
@@ -1026,15 +1011,9 @@ fn process_row(
         ));
     };
 
-    let holder_values: Vec<Holder> = if raw_holders.is_empty() {
-        vec![Holder::Text]
-    } else {
-        raw_holders.iter().map(|&h| holder_of(ast, refs, keys, params, Some(h))).collect()
-    };
-
     for holder_val in holder_values {
         let mut pin_holder: Option<Option<DeclId>> = None;
-        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder_val) {
+        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder_val) {
             ResolvedUnit::Ref(u) => u,
             ResolvedUnit::ContentKeyed(w) => {
                 // Design 227r §2.5: content-keyed holder.
@@ -1291,12 +1270,8 @@ fn writable_nominees(
     file_cache: &mut FileCache<'_>,
 ) -> BTreeSet<DeclId> {
     let mut all = BTreeMap::new();
-    for (id, written) in refs.iter().filter(|(_, written)| written.role == RefRole::UsingDirective)
-    {
-        let Some(directive) = written.enclosing else { continue };
-        if ast.decls.get(directive).kind() != DeclKind::UsingDirective {
-            continue;
-        }
+    for (id, _) in refs.iter() {
+        let Some(directive) = using_directive_in(ast, refs, id) else { continue };
         let plain = |loc: Loc| loc.is_valid() && !loc.is_macro();
         let mut cur = id;
         let accepted = loop {
@@ -1403,7 +1378,7 @@ fn classify_hold(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     routes: &[KilnRoute],
@@ -1585,7 +1560,7 @@ fn resolve_found(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     found: DeclId,
 ) -> Result<UnitRef, String> {
@@ -1616,7 +1591,7 @@ fn resolve_bringer(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     bringer: DeclId,
 ) -> Result<UnitRef, String> {
@@ -1638,12 +1613,12 @@ fn resolve_decl_unit(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     d: DeclId,
 ) -> ResolvedUnit {
     let h = unit_holding(ast, keys, params, d);
-    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &h)
+    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, h)
 }
 
 /// Maps a [`Holder`] to a [`ResolvedUnit`] (Design 227r §2.2).
@@ -1654,9 +1629,9 @@ fn resolve_holder(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-    holder: &Holder,
+    holder: Holder,
 ) -> ResolvedUnit {
-    match *holder {
+    match holder {
         Holder::Outside => ResolvedUnit::Ref(UnitRef::Fixed),
         Holder::Text => ResolvedUnit::Text,
         Holder::Unit(w) => {
@@ -2080,8 +2055,13 @@ mod tests {
                     let param = row.enclosing.unwrap();
                     let owner = refs.prototype_param_owner(param).expect("prototype owner");
                     assert_ne!(Some(owner), ast.decls.get(param).ctx());
-                    let Holder::Unit(unit) = holder_of(ast, refs, &keys, &mut None, Some(param))
-                    else {
+                    let Holder::Unit(unit) = crate::relocate::holder::of_ref(
+                        ast,
+                        refs,
+                        &keys,
+                        &mut HolderCache::default(),
+                        id,
+                    ) else {
                         panic!("prototype attributed to namespace text at {index}");
                     };
                     assert_eq!(
@@ -2169,7 +2149,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     &mut keys,
                     &mut ns,
                     &mut files,
-                    &mut None,
+                    &mut HolderCache::default(),
                     &mut ties,
                     entry,
                     row,

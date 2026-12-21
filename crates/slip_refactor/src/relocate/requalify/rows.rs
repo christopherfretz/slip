@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_kiln::Tokens;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
@@ -55,7 +55,8 @@ use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
-use super::super::{FileCache, NsCache, namespace_scope_unit_by, written_holder};
+use super::super::holder;
+use super::super::{FileCache, NsCache, namespace_scope_unit_by};
 use super::world::{Side, World};
 
 /// A written name's file and byte range.
@@ -429,6 +430,8 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// plan's bringer holders ([`super::bringer_holders`]): their names are
     /// walked with every bringer held, as under WP-398.
     bringer_holders: HashSet<DeclId>,
+    /// Per-TU cache for canonical holder resolution (`relocate::holder`).
+    holders: std::cell::RefCell<holder::HolderCache>,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -672,14 +675,24 @@ impl<'u, 'c> Classifier<'u, 'c> {
             pair_paths,
             fallback,
             bringer_holders,
+            holders: std::cell::RefCell::new(holder::HolderCache::default()),
         }
+    }
+
+    /// Namespace-scope unit of the canonical writer of written reference `id`.
+    pub(super) fn writer_unit_of(
+        &self,
+        keys: &slip_digest::query::Keys<'_>,
+        id: WrittenRefId,
+    ) -> Option<DeclId> {
+        holder::writer_unit_of(self.ast, keys, id, &mut self.holders.borrow_mut())
     }
 
     /// Whether P0 dismisses a route dead at a bringer for the name with row
     /// `id` (WP-264): not in a bringer holder, where every bringer must hold
     /// (WP-398).
     fn dismisses(&self, id: WrittenRefId) -> bool {
-        !written_holder(&self.ast.written_refs, self.ast.written_refs.get(id).enclosing)
+        !holder::writer_of(self.ast, id, &mut self.holders.borrow_mut())
             .is_some_and(|d| self.bringer_holders.contains(&d))
     }
 
@@ -1044,9 +1057,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
-            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
-                Start::Holder(written_holder(wr, or.enclosing).map(|h| self.holder_side(h, cx)))
-            }
+            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => Start::Holder(
+                holder::lexical_writer_of(self.ast, chain[last], &mut self.holders.borrow_mut())
+                    .map(|h| self.holder_side(h, cx)),
+            ),
         };
         let mut components = Vec::with_capacity(last + 1);
         let mut anchor_read = Vec::new();
@@ -1889,21 +1903,18 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// WP-361: `terminal` is the target of a kept directive written from the global
     /// namespace ([`Self::kept_rooted_view`]).
     fn kept_rooted_target(&self, terminal: WrittenRefId, cx: &WalkCx<'_, '_, '_, '_>) -> bool {
-        let tr = self.ast.written_refs.get(terminal);
-        tr.role == RefRole::UsingDirective
-            && tr.enclosing.is_some_and(|d| {
-                self.targets.get(&d) == Some(&terminal) && cx.kept_rooted.contains_key(&d)
-            })
+        holder::using_directive_of(self.ast, terminal).is_some_and(|d| {
+            self.targets.get(&d) == Some(&terminal) && cx.kept_rooted.contains_key(&d)
+        })
     }
 
     /// WP-351: the rooted directive whose target name ends at `terminal` (Kiln's
     /// `using-directive` row the directive holds), for a name with no anchor.
     fn rooted_target(&self, anchor: Option<usize>, terminal: WrittenRefId) -> Option<DeclId> {
-        let tr = self.ast.written_refs.get(terminal);
-        if anchor.is_some() || tr.role != RefRole::UsingDirective {
+        if anchor.is_some() {
             return None;
         }
-        let d = tr.enclosing?;
+        let d = holder::using_directive_of(self.ast, terminal)?;
         (self.rooted.contains(&d) && self.targets.get(&d) == Some(&terminal)).then_some(d)
     }
 
@@ -1937,11 +1948,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         applied: &[DeclId],
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Outcome> {
-        let tr = self.ast.written_refs.get(terminal);
-        if anchor.is_some() || tr.role != RefRole::UsingDirective {
+        if anchor.is_some() {
             return None;
         }
-        let d = tr.enclosing?;
+        let d = holder::using_directive_of(self.ast, terminal)?;
         if self.targets.get(&d) != Some(&terminal) {
             return None;
         }
@@ -2507,16 +2517,11 @@ impl Named {
 /// or of role `using-directive` held by the directive (`enclosing == d`, Kiln
 /// §18.3).
 fn targets(ast: &Ast) -> HashMap<DeclId, WrittenRefId> {
-    let wr = &ast.written_refs;
     let mut out = HashMap::new();
-    for (id, r) in wr.iter() {
-        let Some(h) = r.enclosing else { continue };
-        let holds = match r.role {
-            RefRole::NamespaceAlias => ast.decls.get(h).kind() == DeclKind::NamespaceAlias,
-            RefRole::UsingDirective => ast.decls.get(h).kind() == DeclKind::UsingDirective,
-            _ => false,
-        };
-        if holds {
+    for (id, _) in ast.written_refs.iter() {
+        if let Some(h) =
+            holder::namespace_alias_of(ast, id).or_else(|| holder::using_directive_of(ast, id))
+        {
             out.insert(h, id);
         }
     }
@@ -2535,10 +2540,8 @@ fn declarators(ast: &Ast) -> HashMap<DeclId, Vec<WrittenRefId>> {
         }
     }
     let mut out: HashMap<DeclId, Vec<WrittenRefId>> = HashMap::new();
-    for (id, r) in wr.iter() {
-        let Some(u) = r.enclosing else { continue };
-        if r.role == RefRole::UsingDecl
-            && ast.decls.get(u).kind() == DeclKind::Using
+    for (id, _) in wr.iter() {
+        if let Some(u) = holder::using_decl_of(ast, id)
             && !qualifiers.contains(&id)
         {
             out.entry(u).or_default().push(id);
@@ -3222,18 +3225,7 @@ fn is_local(ast: &Ast, d: DeclId) -> bool {
 /// declaration of the row's own entity. (A non-friend `class X;` inside a class
 /// declares a member, found in class scope: class L before this is asked.)
 fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
-    r.enclosing.is_some_and(|h| {
-        let n = ast.decls.get(h);
-        let held_by_class = matches!(
-            n.kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-        ) && r.entity.is_none_or(|e| ast.entity_key(e) != ast.entity_key(h));
-        held_by_class
-            || matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
-            || n.misc().friend() != FriendKind::None
-    })
+    holder::is_friend_declarator(ast, r)
 }
 
 /// The namespace that holds `d` semantically: Kiln's `Ast::enclosing_namespace`

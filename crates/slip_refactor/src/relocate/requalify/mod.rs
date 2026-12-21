@@ -50,7 +50,8 @@ pub use udir::{VISIBILITY_NOTE, VisibilityArm};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
-use super::{FileCache, NsCache, namespace_scope_unit, unit_key, written_holder};
+use super::holder;
+use super::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
 /// What K1 learns about one unit: its rows, the breaks of H, and the counters.
 #[derive(Clone, Debug, Default)]
@@ -200,8 +201,7 @@ pub fn survey<L: BasisPartLoader>(
     let holders: Vec<DeclId> = rows
         .iter()
         .filter(|row| row.past_bringer)
-        .filter_map(|row| written_holder(&ast.written_refs, ast.written_refs.get(row.id).enclosing))
-        .map(|d| namespace_scope_unit(ast, keys, d))
+        .filter_map(|row| classifier.writer_unit_of(keys, row.id))
         .collect();
     let mut brought: Vec<Digest> = holders
         .into_iter()
@@ -460,9 +460,10 @@ pub(super) fn bringer_holders<L: BasisPartLoader>(
         return Ok(HashSet::new());
     }
     let ast = unit.ast();
+    let mut holders = holder::HolderCache::default();
     let mut seen: HashMap<DeclId, bool> = HashMap::new();
-    for (_, r) in ast.written_refs.iter() {
-        let Some(d) = written_holder(&ast.written_refs, r.enclosing) else { continue };
+    for (id, _) in ast.written_refs.iter() {
+        let Some(d) = holder::writer_of(ast, id, &mut holders) else { continue };
         if seen.contains_key(&d) {
             continue;
         }
@@ -611,9 +612,9 @@ fn body_sites<L: BasisPartLoader>(
             .map(|&d| namespace_scope_unit(ast, keys, d))
             .collect();
         if !classifier.rooted(row.id, ns_cache)
-            && let Some(h) = written_holder(&ast.written_refs, r.enclosing)
+            && let Some(u) = classifier.writer_unit_of(keys, row.id)
         {
-            units.push(namespace_scope_unit(ast, keys, h));
+            units.push(u);
         }
         let pins = movers(unit, world, keys, basis, file_cache, units.into_iter())?;
         let pins = pins.keys.into_iter().map(|(k, _)| k).collect();
