@@ -33,7 +33,7 @@ fn wp463_first_withdrawal_reaches_shared_inputs() {
     let summary = run_with_options(
         &root,
         "3",
-        "#include \"lib.h\"\n#include \"use.h\"\nnamespace legacy { int f() { return 0; } }\n#define XX(x) (#x, x)\nint main() { return XX(legacy::f()) + use2(); }\n",
+        "#include \"lib.h\"\n#include \"use.h\"\nnamespace legacy { int f() { return 0; } }\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)\nint main() { return XX(legacy::f()) + use2(); }\n",
         "",
         &[
             ("lib.h", "namespace legacy { struct S {}; inline int other(S) { return 1; } }\n"),
@@ -128,12 +128,31 @@ fn compared_images(store: &Path, ladder: &Value) -> Value {
         panic!()
     };
     assert!(!passes.is_empty());
-    for pass in passes {
+    let normalize = |pass: &mut Value| {
         let mut image = comparison_image(&store, pass);
         image.edits = Digest([0; 32]);
         let Value::Object(row) = pass else { panic!() };
         row.iter_mut().find(|(n, _)| n == "overlay").unwrap().1 =
             Value::Str(content_digest(&image.to_bytes()).to_string());
+    };
+    for pass in passes {
+        normalize(pass);
+    }
+    // Both baselines must name the original image from their own
+    // judgment before the same edit-set pointer is normalized there.
+    let Value::Object(ledger) = &mut fields.iter_mut().find(|(n, _)| n == "ledger").unwrap().1
+    else {
+        panic!()
+    };
+    for (name, baseline) in ledger {
+        if matches!(name.as_str(), "previous" | "best") {
+            let pass = rows(ladder, "blame")
+                .iter()
+                .find(|pass| pass.get("verify_round") == baseline.get("verify_round"))
+                .unwrap();
+            assert_eq!(baseline.get("overlay"), pass.get("overlay"));
+            normalize(baseline);
+        }
     }
     report
 }

@@ -55,6 +55,7 @@ impl Wrap {
 }
 
 pub(super) struct Choice {
+    pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
@@ -240,14 +241,13 @@ impl Trials {
         }
     }
 
-    /// A failed trial has no standing of its own. If the new text
-    /// failed, retry the originating site with its next repair.
-    pub fn rejected_trials(
-        &mut self,
-        ladders: &mut Ladders,
-        failures: &mut BTreeMap<Site, &'static str>,
-        pins: &mut BTreeSet<Digest>,
-    ) -> bool {
+    // The comparison and the later withdrawal must attribute failed
+    // inserted text and protected openings to the same origins.
+    pub fn rejected_origins(
+        &self,
+        ladders: &Ladders,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> BTreeSet<Site> {
         let mut rejected: BTreeSet<_> = self
             .origins
             .iter()
@@ -272,6 +272,18 @@ impl Trials {
                 rejected.insert(source.clone());
             }
         }
+        rejected
+    }
+
+    /// A failed trial has no standing of its own. If the new text
+    /// failed, retry the originating site with its next repair.
+    pub fn rejected_trials(
+        &mut self,
+        ladders: &mut Ladders,
+        failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
+    ) -> bool {
+        let rejected = self.rejected_origins(ladders, failures);
         for source in &rejected {
             if let Some(wrap) = self.wraps.remove(source) {
                 for key in wrap.closed {
@@ -391,17 +403,20 @@ impl Trials {
                 kind = "macro_body";
             }
         }
-        let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        let direct = keys;
+        let keys: BTreeSet<_> =
+            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { kind, keys, trial: false };
+                return Choice { direct, kind, keys, trial: false };
             }
         }
         let choice = Choice {
+            direct,
             kind,
             keys,
             trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
@@ -418,10 +433,7 @@ impl Trials {
         skipped: Vec<Value>,
         import: Option<Import>,
     ) {
-        let (path, lo, hi) = match at {
-            Site::Range(r) => (&r.path, r.lo, r.hi),
-            Site::Insert(i) => (&i.path, i.at, i.at),
-        };
+        let (path, lo, hi, _) = super::sweep::coordinates(at);
         let mut record = vec![
             ("kind", Value::Str(choice.kind.into())),
             ("skipped", Value::Array(skipped)),

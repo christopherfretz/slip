@@ -110,7 +110,7 @@ fn wp476_one_parse_job_per_command_for_judge_and_next_survey() {
 #[test]
 fn wp476_only_the_winning_survey_reaches_the_next_pass() {
     let root = test_root("wp476-refuted");
-    let src = "namespace legacy { int f() { return 0; } }\n#define XX(x) (#x, x)\nint main() { return XX(legacy::f()); }\nnamespace legacy { struct S {}; int other(S) { return 1; } }\n";
+    let src = "namespace legacy { int f() { return 0; } }\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)\nint main() { return XX(legacy::f()); }\nnamespace legacy { struct S {}; int other(S) { return 1; } }\n";
     let result = run(&root, src, PIN_TWO);
     let [first, next] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_u64(first, "sweeps"), Some(3));
