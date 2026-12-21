@@ -383,6 +383,14 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }
         }
+        if b.nominations
+            .iter()
+            .flat_map(|n| &n.sites)
+            .flat_map(|s| &s.widened)
+            .any(|key| verdict.used.binary_search(key).is_err())
+        {
+            return Err("a widened candidate set names an unused alias".into());
+        }
         let witnessed = b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64;
         if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
             || counter(shard, NOMINATIONS_CLEAR_COUNTER).unwrap_or(0) != 2 * (pairs - witnessed)
