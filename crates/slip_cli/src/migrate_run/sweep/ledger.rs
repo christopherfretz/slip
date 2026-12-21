@@ -233,7 +233,8 @@ pub(crate) struct Baseline {
 pub(crate) struct Ledger {
     pub(super) audit: evidence::Audit,
     withdrawal: Option<Box<WithdrawalTrial>>,
-    pub(super) restored_withdrawal: Option<u64>,
+    pub(super) retry: Option<WiderWithdrawal>,
+    pub(super) restored_withdrawal: bool,
     pub refuted: BTreeMap<Choice, Refutation>,
     pub confirmed: BTreeMap<Choice, u64>,
     pub previous: Option<Baseline>,
@@ -246,12 +247,24 @@ pub(crate) struct Ledger {
 /// immediate recheck. The prior reader diagnosis remains in blame.
 struct WithdrawalTrial {
     element: usize,
-    round: u64,
+    overlay: Digest,
+    readers: BTreeSet<Digest>,
     ladders: Ladders,
     trials: Trials,
     withdrawal: withdraw::Withdrawal,
     evidence: usize,
     explain: usize,
+}
+
+/// The next trial keeps the prior file reset and its original requesters.
+/// Files added for harmed readers are not new requests to freeze them.
+pub(super) struct WiderWithdrawal {
+    element: usize,
+    overlay: Digest,
+    harmed: BTreeSet<Digest>,
+    readers: BTreeSet<Digest>,
+    pub(super) start: u64,
+    pub(super) files: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
 }
 
 impl Projection {
@@ -268,6 +281,11 @@ impl Projection {
         if readers.is_empty() {
             readers.clone_from(&slots.readers);
         }
+        let prior = self.trace.ledger.retry.as_ref();
+        if prior.is_some_and(|retry| retry.readers != readers) {
+            return false;
+        }
+        let prior = prior.map(|retry| retry.element);
         let before = self.withdrawal.clone();
         let ladders = self.ladders.clone();
         let trials = self.trials.clone();
@@ -284,10 +302,14 @@ impl Projection {
         let element = self.trace.ledger.audit.withdrawal(verdict.verify_round, &readers, removed);
         if let Value::Object(fields) = event {
             fields.push(("element".into(), json_u64(element as u64)));
+            if let Some(prior) = prior {
+                fields.push(("widened_from".into(), json_u64(prior as u64)));
+            }
         }
         self.trace.ledger.withdrawal = Some(Box::new(WithdrawalTrial {
             element,
-            round: verdict.verify_round,
+            overlay: self.trace.ledger.previous.as_ref().unwrap().overlay,
+            readers,
             ladders,
             trials,
             withdrawal: before,
@@ -299,12 +321,20 @@ impl Projection {
 
     /// A recheck has exactly one trial, so the ledger can charge
     /// every newly rejected reader to that file reset. Restore that
-    /// exact projection once. The next comparison ends the pass.
+    /// exact projection before trying a larger reset against it.
     pub(super) fn decide_withdrawal(&mut self) -> bool {
         let Some(trial) = self.trace.ledger.withdrawal.take() else { return false };
-        if !self.trace.ledger.audit.decide_withdrawal(trial.element) {
+        let Some(harmed) = self.trace.ledger.audit.decide_withdrawal(trial.element) else {
             return false;
-        }
+        };
+        self.trace.ledger.retry = Some(WiderWithdrawal {
+            element: trial.element,
+            overlay: trial.overlay,
+            readers: trial.readers,
+            harmed,
+            start: self.withdrawal.start.unwrap(),
+            files: std::mem::take(&mut self.withdrawal.last_files),
+        });
         self.ladders = trial.ladders;
         self.trials = trial.trials;
         self.evidence.truncate(trial.evidence);
@@ -315,12 +345,36 @@ impl Projection {
         self.withdrawal.events = events;
         self.withdrawal.rechecks = rechecks;
         let event = self.withdrawal.events.last_mut().unwrap();
-        self.trace.ledger.restored_withdrawal = Some(trial.round);
+        self.trace.ledger.restored_withdrawal = true;
         if let Value::Object(fields) = event {
             fields.push(("state".into(), Value::Str("reverted".into())));
             fields.push(("reverted_at".into(), json_u64(self.last_round)));
         }
         true
+    }
+
+    /// Read file membership on the restored image, where the harmed
+    /// readers accepted. The failed parse can have lost some of its inputs.
+    pub(super) fn can_widen(
+        &mut self,
+        id: Digest,
+        overlay: &Overlay,
+        report: &slip_verify::run::Report,
+    ) -> bool {
+        let Some(retry) = &mut self.trace.ledger.retry else { return true };
+        if id != retry.overlay {
+            return false;
+        }
+        let before = retry.files.len();
+        let mut independent = false;
+        for file in overlay.files.iter().filter(|f| f.pre != f.post) {
+            if report.migration_file_readers(&file.path).any(|id| retry.harmed.contains(&id)) {
+                retry.files.entry(file.path.clone()).or_default();
+            } else if !retry.files.contains_key(&file.path) {
+                independent = true;
+            }
+        }
+        independent && retry.files.len() > before
     }
 }
 
