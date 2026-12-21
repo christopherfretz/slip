@@ -56,7 +56,7 @@ use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
@@ -104,6 +104,7 @@ struct Pre {
 /// two the `verify.strings.qualified_name` count and the `consequence`
 /// keys, §7.4).
 type PreParse = (
+    Vec<AttemptBlame>,
     Digests,
     Result<Comparison, CompareError>,
     Option<locate::Side>,
@@ -112,7 +113,8 @@ type PreParse = (
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
 /// side of step 6.
-type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
+type Compared =
+    (Vec<AttemptBlame>, Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
 
 /// What step 5's tier (`spec/verify.md` §4 step 5, WP-342) reads of step
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
@@ -294,7 +296,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
+        AtSums::Equal => {
+            let attempts = substitutions::records(&post.attempts, &post.attempts);
+            if !attempts.is_empty() {
+                post.blame = Some(Blame { attempts, ..Blame::default() });
+            }
+            return Ok(post.finish(&mut shard, verified(pre.id, rules_id)));
+        }
         AtSums::Differing(g) => g,
     };
     if g.is_empty() {
@@ -322,6 +330,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if let Some(exact) = through.as_ref().and_then(|t| t.exact.as_ref()) {
         post_held.retain(|idx| exact.contains(idx));
     }
+    substitutions::align(&mut post.attempts, None);
     let parsed = pre_image(
         observer,
         params,
@@ -336,7 +345,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         &post_held,
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, pre_image) = match parsed {
+    let (attempt_records, comparison, pre_side, pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, shard, &reason),
     };
@@ -346,7 +355,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
-    post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
+    post.equal_outcomes = std::mem::take(&mut comparison.equal_outcomes);
     for f in &comparison.findings {
         post.by_kind[kind_index(f.kind)] += 1;
     }
@@ -402,7 +411,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
-    let unproven = std::mem::take(&mut comparison.unproven);
+
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
@@ -486,7 +495,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
-    post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
+    post.blame = blame_section(&v, &determinate, sides.0.as_ref(), sides.1.as_ref());
+    if !attempt_records.is_empty() {
+        post.blame.get_or_insert_with(Blame::default).attempts = attempt_records;
+    }
     Ok(post.finish(&mut shard, v))
 }
 
@@ -1216,7 +1228,7 @@ fn pre_image(
                 (unit.errors() == 0).then(|| {
                     let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                     with_input(unit, subject, |input| {
-                        let out = match (tables, post_relax_scope) {
+                        let mut out = match (tables, post_relax_scope) {
                             (Some(t), Some(scope)) => {
                                 // Classify every pre-image buffer against the run's ownership so
                                 // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
@@ -1249,6 +1261,11 @@ fn pre_image(
                             ),
                             (None, _) => digest(input, &options),
                         };
+                        substitutions::align(
+                            &mut out.attempts,
+                            params.image.overlay_of().map(|(_, v)| v),
+                        );
+                        let records = substitutions::records(&out.attempts, post_attempts);
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
@@ -1337,7 +1354,7 @@ fn pre_image(
                             string_qualified,
                             consequences,
                         );
-                        (out.digests, comparison, side, keys)
+                        (records, out.digests, comparison, side, keys)
                     })
                 })
             },
@@ -1357,7 +1374,7 @@ fn pre_image(
             pre_shard.outcome.message
         )));
     }
-    let Some((pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
+    let Some((records, pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
         return Err("the pre-image parsed without error and the walk did not run".to_owned());
     };
     // G2.
@@ -1373,6 +1390,7 @@ fn pre_image(
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
     Ok(Ok((
+        records,
         comparison,
         pre_side,
         PreImage {
@@ -1441,9 +1459,8 @@ struct Post {
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
-    /// Step 3's one-sided indeterminate failed attempts whose attempt
-    /// decision holds (WP-299), ascending: read by step 5's R4 alone.
-    indeterminate_attempts: Vec<Digest>,
+    /// Indeterminate keys with equal substituted outcomes.
+    equal_outcomes: Vec<Digest>,
     /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
@@ -1527,14 +1544,12 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 4] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
         ("verify.relaxed.strings", stats.strings),
         ("verify.relaxed.refused", stats.refused),
-        ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
-        ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
 }
 
@@ -1654,7 +1669,7 @@ impl Post {
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
-            indeterminate_attempts: Vec::new(),
+            equal_outcomes: Vec::new(),
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
@@ -1715,7 +1730,7 @@ impl Post {
             relax_scope: _,
             relaxed,
             relaxed_stats,
-            indeterminate_attempts: _,
+            equal_outcomes: _,
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
@@ -1872,46 +1887,31 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 
 /// Section 67 (`blame`, WP-287; `spec/verify.md` §4 step 5 "Blame"):
 /// beside a `mismatch` verdict `v`, the field ([`locate::field`]) of each
-/// listed determinate finding with a key, the reason
-/// (`Comparison::unproven`) of each listed `derived_changed` finding that
-/// is an attempt left unproven, and the classes of all `determinate`
-/// findings (the comparison's, listed or not): the kind, a space, and the
-/// reason if it has one, else the field. `None` without a determinate
-/// finding. The traces are step 6's (`None` when it did not run).
+/// listed determinate finding with a key and classes for all such findings.
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-    unproven: &[(Digest, Unproven)],
+
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
     if v.kind != VerdictKind::Mismatch || determinate.is_empty() {
         return None;
     }
-    let reason = |f: &Finding| -> Option<Unproven> {
-        let key = f.key.filter(|_| f.kind == FindingKind::DerivedChanged)?;
-        unproven.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| unproven[i].1)
-    };
+
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
+        let detail = locate::field(f, pre, post);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
     let mut fields = Vec::new();
-    let mut reasons = Vec::new();
-    let mut attempts = Vec::new();
+    let reasons = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
-        if let Some(r) = reason(f) {
-            reasons.push((i as u64, r.reason));
-            if r.holder.is_some() || r.outer.is_some() {
-                attempts.push(AttemptBlame { finding: i as u64, holder: r.holder, outer: r.outer });
-            }
-        }
     }
     let names: Vec<String> = fields
         .iter()
@@ -1931,7 +1931,7 @@ fn blame_section(
             .collect()
     };
     Some(Blame {
-        attempts,
+        attempts: Vec::new(),
         fields: indexed(fields),
         reasons: indexed(reasons),
         names,
@@ -2071,7 +2071,7 @@ fn tier(
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
-        &post.indeterminate_attempts,
+        &post.equal_outcomes,
     )
 }
 
@@ -2090,7 +2090,7 @@ fn not_waived(
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
-        &post.indeterminate_attempts,
+        &post.equal_outcomes,
     )
 }
 
@@ -3578,7 +3578,6 @@ mod tests {
     mod blame {
         use slip_model::verdict::{BlameClass, Finding, FindingKind, FindingName, VerdictKind};
         use slip_model::{Digest, verdict::Verdict};
-        use slip_verify::compare::{HOLDER_DIFFERS, OUTER_UNPROVEN};
 
         use super::super::blame_section;
         use crate::locate::{NO_PAIR, UNTRACED};
@@ -3613,14 +3612,11 @@ mod tests {
             }
         }
 
-        /// The classes count every determinate finding, listed or not;
-        /// an attempt left unproven is classed by its reason, every other
-        /// finding by its field; only listed findings get a field or a
-        /// reason; an indeterminate finding gets neither.
+        /// All determinate findings are classed by their fields.
         #[test]
         fn wp287_the_blame_section_classes_every_determinate_finding() {
             use FindingKind::*;
-            use slip_verify::compare::Unproven;
+
             let all = [
                 finding(Changed, 1, true),
                 finding(Indeterminate, 2, true),
@@ -3631,43 +3627,37 @@ mod tests {
             ];
             let determinate: Vec<Finding> =
                 all.iter().filter(|f| f.kind != Indeterminate).cloned().collect();
-            let unproven = [
-                (d(3), Unproven { reason: HOLDER_DIFFERS, holder: Some(d(8)), outer: None }),
-                (d(6), Unproven { reason: OUTER_UNPROVEN, holder: None, outer: Some(d(9)) }),
-            ];
+
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
-            let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
-            assert_eq!(b.names, [HOLDER_DIFFERS, NO_PAIR, UNTRACED]);
+            let b = blame_section(&v, &determinate, None, None).unwrap();
+            assert_eq!(b.names, [NO_PAIR, UNTRACED]);
             assert_eq!(
                 b.fields,
                 [
-                    FindingName { finding: 0, name: 2 },
-                    FindingName { finding: 2, name: 2 },
-                    FindingName { finding: 3, name: 1 },
+                    FindingName { finding: 0, name: 1 },
+                    FindingName { finding: 2, name: 1 },
+                    FindingName { finding: 3, name: 0 },
                 ]
             );
-            assert_eq!(b.reasons, [FindingName { finding: 2, name: 0 }]);
-            assert_eq!(
-                b.attempts,
-                [slip_model::verdict::AttemptBlame { finding: 2, holder: Some(d(8)), outer: None }]
-            );
+            assert!(b.reasons.is_empty() && b.attempts.is_empty());
             let class = |c: &str, keys| BlameClass { class: c.to_owned(), keys };
             assert_eq!(
                 b.classes,
                 [
                     class("changed untraced", 1),
-                    class("derived_changed holder/differs", 1),
                     class("derived_changed no_pair", 1),
-                    class("derived_changed outer/unproven", 1),
+                    class("derived_changed untraced", 2),
                     class("removed no_pair", 1),
                 ]
             );
             // Not beside another verdict, nor without a determinate finding.
             let mut other = v.clone();
             other.kind = VerdictKind::Verified;
-            assert_eq!(blame_section(&other, &determinate, &unproven, None, None), None);
-            assert_eq!(blame_section(&v, &[], &unproven, None, None), None);
+            assert_eq!(blame_section(&other, &determinate, None, None), None);
+            assert_eq!(blame_section(&v, &[], None, None), None);
         }
     }
 }
+
+mod substitutions;

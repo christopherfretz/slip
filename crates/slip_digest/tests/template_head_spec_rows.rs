@@ -1656,13 +1656,7 @@ fn tier_of_with(
     edit(&mut post_keys);
     let pre_image = Image { keys: &pre_keys, groups: &pre_groups, counters: &pre.counters };
     let post_image = Image { keys: &post_keys, groups: &post_groups, counters: &post.counters };
-    by_outcome(
-        &cmp.findings,
-        &pre_image,
-        &post_image,
-        cmp.accepted.len(),
-        &cmp.indeterminate_attempts,
-    )
+    by_outcome(&cmp.findings, &pre_image, &post_image, cmp.accepted.len(), &cmp.equal_outcomes)
 }
 
 /// WP-350: a miss Kiln frames as a discarded substitution with no key is

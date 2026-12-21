@@ -79,7 +79,7 @@ fn entry(s: &mut Stream, entries: &Entries, id: WrittenRefId) {
     }
 }
 
-fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
+pub(super) fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
     let ast = w.ast;
     let refs = &ast.written_refs;
     s.uv(super::slot_of(edge.kind) as u64);
@@ -198,7 +198,7 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
     }
 }
 
-fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+pub(super) fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
     let refs = &w.ast.written_refs;
     w.write_found_ref(s, w.entity(route.found));
     match route.kind {

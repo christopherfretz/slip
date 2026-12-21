@@ -5,8 +5,9 @@
 //! This is trusted base: every rule below is a sentence of §4, and the
 //! preconditions on its inputs are those of §4.2.
 
+mod substitutions;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 
 use slip_model::Digest;
@@ -304,14 +305,6 @@ pub struct RelaxedStats {
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
-    /// `verify.relaxed.attempts_accepted`: keys of failed substitution
-    /// attempts that differ and whose selection places' units are equal
-    /// in both images or accepted pairs (§4 step 3; WP-345).
-    pub attempts_accepted: u64,
-    /// `verify.relaxed.attempts_unproven`: keys of failed substitution
-    /// attempts that differ and that step 3 keeps as a finding because
-    /// their places prove nothing or a unit of them differs (WP-345).
-    pub attempts_unproven: u64,
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -334,8 +327,7 @@ pub struct RelaxedContext<'a> {
     pub closed_world: Option<&'a Ownership>,
     /// Whether a string site's claim index holds in both parses of this observer (§4.3).
     pub claim_holds: &'a dyn Fn(u64) -> bool,
-    /// What the pre-image's failed attempts' selection places prove,
-    /// sorted by `(key, digest)` (§4 step 3; WP-345).
+    /// Pre-image substitution records sorted by key and strict digest.
     pub pre_attempts: &'a [AttemptFeed],
     /// The same for the post-image.
     pub post_attempts: &'a [AttemptFeed],
@@ -382,76 +374,9 @@ pub struct Comparison {
     pub accepted: Vec<Accepted>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
-    /// Each differing failed attempt's key that step 3 keeps as a
-    /// `derived_changed` finding, with why ([`UNPROVEN_REASONS`], §4 step
-    /// 3 "Why an attempt is unproven"; WP-287), ascending by key.
-    /// Informational: [`verdict`] does not read it.
-    pub unproven: Vec<(Digest, Unproven)>,
-    /// The keys whose units are in one image only, each a failed attempt
-    /// and one at least indeterminate, and whose attempt decision holds
-    /// (§4 step 3, WP-299), ascending: the places prove, the holders are
-    /// the same or accepted, the outers are proven. Each keeps its `derived_indeterminate`
-    /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
-    /// [`verdict`] does not read it.
-    pub indeterminate_attempts: Vec<Digest>,
+    /// Indeterminate substitution keys whose mapped outcomes agree.
+    pub equal_outcomes: Vec<Digest>,
 }
-
-/// First failed check of an attempt, read only after the decision.
-/// Place errors and absent feeds do not identify a blocking key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unproven {
-    pub reason: &'static str,
-    pub holder: Option<Digest>,
-    pub outer: Option<Digest>,
-}
-
-impl Unproven {
-    fn new(reason: &'static str) -> Self {
-        Self { reason, holder: None, outer: None }
-    }
-}
-
-/// Why a differing failed attempt is kept as a finding: the comparison has
-/// no step 2r context, so no attempt is decided (`spec/verify.md` §4 step
-/// 3, WP-345). The verify job always gives one (WP-289).
-pub const ATTEMPT_NO_CONTEXT: &str = "attempt/no-context";
-/// Why: a unit of the key that one image has and the other has not is not
-/// a failed attempt (a successful match against a failed one).
-pub const ATTEMPT_NOT_ATTEMPT: &str = "attempt/not-attempt";
-/// Why: the image that has such a unit gives no feed of it.
-pub const ATTEMPT_NO_FEED: &str = "attempt/no-feed";
-/// Why: a feed of such a unit has neither a holder nor an outer key.
-pub const ATTEMPT_NO_HOLDER: &str = "attempt/no-holder";
-/// Why: a holder key has an indeterminate unit in an image.
-pub const HOLDER_INDETERMINATE: &str = "holder/indeterminate";
-/// Why: a holder key's units differ and step 2r did not accept them.
-pub const HOLDER_DIFFERS: &str = "holder/differs";
-/// Why: the key's own places prove, and a substitution it was made in is
-/// neither the same in both images nor proven (WP-391), or the chain is a
-/// cycle.
-pub const OUTER_UNPROVEN: &str = "outer/unproven";
-
-/// Every reason [`Comparison::unproven`] can give (`spec/verify.md` §4
-/// step 3 "Why an attempt is unproven", WP-287): the walk's own words for
-/// places that prove nothing (`slip_digest`'s `AttemptFeed::holders`,
-/// WP-345 and WP-391), then the comparison's.
-pub const UNPROVEN_REASONS: [&str; 15] = [
-    "place/incomplete",
-    "place/unswept",
-    "place/none",
-    "place/no-construct",
-    "place/no-selection",
-    "place/no-holder-unit",
-    "place/no-outer-unit",
-    "place/not-selection",
-    ATTEMPT_NO_CONTEXT,
-    ATTEMPT_NOT_ATTEMPT,
-    ATTEMPT_NO_FEED,
-    ATTEMPT_NO_HOLDER,
-    HOLDER_INDETERMINATE,
-    HOLDER_DIFFERS,
-    OUTER_UNPROVEN,
-];
 
 /// A group given to `compare_groups` that breaks a precondition. `post`
 /// says which image it came from.
@@ -882,7 +807,10 @@ fn first_file<'a>(run: &[Occ<'a>], keep: impl Fn(&Occ<'a>) -> bool) -> Option<&'
 /// and holds a unit of the key, in the pre-image, else in the post-image.
 fn difference(kind: FindingKind, key: Digest, p: &[Occ<'_>], q: &[Occ<'_>]) -> Finding {
     let (r, a) = differences(p, q);
-    let file = first_file(p, |o| o.differs).or_else(|| first_file(q, |o| o.differs));
+    let file = first_file(p, |o| o.differs)
+        .or_else(|| first_file(q, |o| o.differs))
+        .or_else(|| first_file(p, |_| true))
+        .or_else(|| first_file(q, |_| true));
     let Some(file) = file else {
         unreachable!("§6: a key with a difference has a unit in a group that differs")
     };
@@ -1362,12 +1290,8 @@ pub fn compare_groups_full(
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
-    let mut attempts = Vec::new();
+    let mut equal_outcomes = Vec::new();
     let mut one_sided_derived = Vec::new();
-    let mut unproven = Vec::new();
-    // WP-299: one-sided keys of indeterminate failed attempts.
-    let mut lost = Vec::new();
-    let mut indeterminate_attempts = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1378,105 +1302,9 @@ pub fn compare_groups_full(
         &mut accepted,
         &mut relaxed_stats,
         &parents,
-        &mut attempts,
+        &mut equal_outcomes,
         &mut one_sided_derived,
-        &mut unproven,
-        &mut lost,
     )?;
-    if let Some(cx) = relaxed
-        && !(attempts.is_empty() && lost.is_empty())
-    {
-        let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
-        runs(
-            &before.declared,
-            &after.declared,
-            |o| o.key,
-            |key, pk, qk| {
-                declared.push((key, pk, qk));
-            },
-        );
-        // A selection place identifies its holder, and a pair step 2r
-        // accepted is settled whatever its sites were (WP-289): a string
-        // site passes only as the operand of an array-to-pointer decay in
-        // a frame that is otherwise equal, so what reads the bound leaves
-        // no string site and the pair is not accepted.
-        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).collect();
-        settled.sort_unstable();
-        let equal = |key: Digest| -> bool {
-            if settled.binary_search(&key).is_ok() {
-                return true;
-            }
-            [&declared, &derived].into_iter().all(|set| {
-                match set.binary_search_by_key(&key, |&(k, _, _)| k) {
-                    Ok(i) => unit_equal(set[i].1, set[i].2),
-                    Err(_) => true,
-                }
-            })
-        };
-        // Each key's own places first, then the substitutions it was made
-        // in (WP-391): a key with `Subst` places is proven when each outer
-        // key is the same in both images or is itself proven, a differing
-        // attempt or a substitution lost on one side (no finding of its
-        // own) whose places prove. The least fixed point: a chain that ends
-        // nowhere, or a cycle, proves nothing.
-        debug_assert!(attempts.is_sorted(), "attempt keys ascending");
-        debug_assert!(lost.is_sorted(), "lost attempt keys ascending");
-        let mut own: BTreeMap<Digest, Option<Vec<Digest>>> = BTreeMap::new();
-        // WP-299: a one-sided key whose units are all indeterminate failed
-        // attempts (checked when it was taken) is decided by its places, as
-        // an outer key is: a key that is also an outer is decided once.
-        let mut todo: Vec<(Digest, bool)> =
-            lost.iter().map(|&k| (k, false)).chain(attempts.iter().map(|&k| (k, true))).collect();
-        while let Some((key, attempt)) = todo.pop() {
-            if own.contains_key(&key) {
-                continue;
-            }
-            let (pk, qk) = derived_runs(key);
-            let proof = if attempt || pk.is_empty() != qk.is_empty() {
-                attempt_proven(key, pk, qk, cx, &equal, attempt)
-            } else {
-                None
-            };
-            for &o in proof.iter().flatten() {
-                if !own.contains_key(&o) && !equal(o) {
-                    todo.push((o, attempts.binary_search(&o).is_ok()));
-                }
-            }
-            own.insert(key, proof);
-        }
-        let proven = outers_proven(&own, &equal);
-        indeterminate_attempts = lost.into_iter().filter(|k| proven.contains(k)).collect();
-        // Why each unproven key is (WP-287): read after the decision, from
-        // the same evidence, so that no verdict depends on it.
-        let holder = |h: Digest| -> &'static str {
-            let any_indeterminate = [&declared, &derived].into_iter().any(|set| {
-                set.binary_search_by_key(&h, |&(k, _, _)| k)
-                    .is_ok_and(|i| set[i].1.iter().chain(set[i].2).any(|o| o.indeterminate))
-            });
-            if any_indeterminate { HOLDER_INDETERMINATE } else { HOLDER_DIFFERS }
-        };
-        for key in attempts {
-            if proven.contains(&key) {
-                relaxed_stats.attempts_accepted += 1;
-            } else {
-                let (pk, qk) = derived_runs(key);
-                relaxed_stats.attempts_unproven += 1;
-                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
-                let mut why = unproven_reason(key, pk, qk, cx, &equal, &holder);
-                if why.reason == OUTER_UNPROVEN {
-                    // Use exactly the same membership test as outers_proven.
-                    // The proof already sorted and deduplicated these keys.
-                    why.outer = own.get(&key).and_then(Option::as_ref).and_then(|outers| {
-                        outers.iter().copied().find(|o| {
-                            if own.contains_key(o) { !proven.contains(o) } else { !equal(*o) }
-                        })
-                    });
-                }
-                unproven.push((key, why));
-            }
-        }
-    }
-    unproven.sort_unstable_by_key(|&(key, _)| key);
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
@@ -1495,60 +1323,8 @@ pub fn compare_groups_full(
         notes: Vec::new(),
         accepted,
         relaxed_stats,
-        unproven,
-        indeterminate_attempts,
+        equal_outcomes,
     })
-}
-
-/// §4 step 3 (WP-287): why the differing attempt `key` (units `pk`, `qk`)
-/// that [`attempt_proven`] and [`outers_proven`] left unproven is: the
-/// first check of [`attempt_proven`] that fails, in its order (the
-/// pre-image's unmatched units, then the post-image's; each unit's
-/// attempt flag, then its feeds in order, each feed's `Err`, its holders
-/// in order); [`OUTER_UNPROVEN`] when its own evidence holds. `holder`
-/// names why a holder `equal` does not hold of is not the same.
-fn unproven_reason(
-    key: Digest,
-    pk: &[Occ<'_>],
-    qk: &[Occ<'_>],
-    cx: &RelaxedContext<'_>,
-    equal: &dyn Fn(Digest) -> bool,
-    holder: &dyn Fn(Digest) -> &'static str,
-) -> Unproven {
-    let (r, a) = differences(pk, qk);
-    for (occs, unmatched, feeds) in [(pk, &r, cx.pre_attempts), (qk, &a, cx.post_attempts)] {
-        for &d in unmatched {
-            if !occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt) {
-                return Unproven::new(ATTEMPT_NOT_ATTEMPT);
-            }
-            let start = feeds.partition_point(|f| (f.key, f.digest) < (key, d));
-            let mut mine =
-                feeds[start..].iter().take_while(|f| f.key == key && f.digest == d).peekable();
-            if mine.peek().is_none() {
-                return Unproven::new(ATTEMPT_NO_FEED);
-            }
-            for f in mine {
-                match &f.holders {
-                    Err(why) => {
-                        debug_assert!(
-                            UNPROVEN_REASONS.contains(why),
-                            "a walk word not listed: {why}"
-                        );
-                        return Unproven::new(why);
-                    }
-                    Ok(holders) if holders.is_empty() && f.outers.is_empty() => {
-                        return Unproven::new(ATTEMPT_NO_HOLDER);
-                    }
-                    Ok(holders) => {
-                        if let Some(&h) = holders.iter().find(|&&h| !equal(h)) {
-                            return Unproven { holder: Some(h), ..Unproven::new(holder(h)) };
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Unproven::new(OUTER_UNPROVEN)
 }
 
 /// §4 step 3 and step 2r over the derived multiset `V`.
@@ -1563,29 +1339,28 @@ fn compare_derived(
     accepted: &mut Vec<Accepted>,
     relaxed_stats: &mut RelaxedStats,
     parents: &HashMap<Digest, (bool, bool)>,
-    attempts: &mut Vec<Digest>,
+    equal_outcomes: &mut Vec<Digest>,
     one_sided_derived: &mut Vec<OneSidedDerived>,
-    unproven: &mut Vec<(Digest, Unproven)>,
-    lost: &mut Vec<Digest>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
-    // WP-345's discharge of a determinate failed attempt through the
-    // selection it fed needs only a context, with or without a namespace
-    // rule (WP-289).
-    let discharge = relaxed.is_some();
     for &(key, pk, qk) in derived {
+        if let Some(cx) = relaxed
+            && let Some(equal) = substitutions::equal(cx, key, pk, qk)
+        {
+            if !equal {
+                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+            } else {
+                if pk.iter().chain(qk).any(|o| o.indeterminate) {
+                    equal_outcomes.push(key);
+                    findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+                }
+            }
+            continue;
+        }
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
-            // WP-299 requires a namespace rule to list a one-sided
-            // indeterminate failed attempt for step 5's R4. The finding stays.
-            if relaxed.is_some_and(|cx| cx.has_namespace_rule)
-                && pk.is_empty() != qk.is_empty()
-                && pk.iter().chain(qk).all(|o| o.substitution_attempt)
-            {
-                lost.push(key);
-            }
             continue;
         }
         let (r, a) = differences(pk, qk);
@@ -1600,32 +1375,10 @@ fn compare_derived(
                     accepted.push(acc);
                     continue;
                 }
-                // A failed attempt that differs: decided once every key
-                // is compared, through the selection it fed (WP-345).
-                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
-                if discharge && attempt {
-                    attempts.push(key);
-                    continue;
-                }
-                if attempt {
-                    unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
-                }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
             // Step 4 took the key: it is a difference, not a count.
             _ if step4.binary_search(&key).is_ok() => {}
-            // A missing counterpart never discharges a recorded failed
-            // attempt: only the selection it fed, unchanged, does (WP-345).
-            _ if pk.iter().any(|o| o.substitution_attempt && r.contains(&o.digest))
-                || qk.iter().any(|o| o.substitution_attempt && a.contains(&o.digest)) =>
-            {
-                if discharge {
-                    attempts.push(key);
-                } else {
-                    unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
-                    findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
-                }
-            }
             // An operand unit on one side only (WP-156 fix round 5): a
             // difference unless its parent is on that side only too.
             (r_empty, _)
@@ -1677,115 +1430,6 @@ fn compare_derived(
         }
     }
     Ok((only_pre, only_post, operands_one_sided))
-}
-
-/// Whether the units of one key, `pk` in the pre-image and `qk` in the
-/// post-image, are the same: all determinate, and equal multisets.
-fn unit_equal(pk: &[Occ<'_>], qk: &[Occ<'_>]) -> bool {
-    if pk.iter().chain(qk).any(|o| o.indeterminate) {
-        return false;
-    }
-    let (r, a) = differences(pk, qk);
-    r.is_empty() && a.is_empty()
-}
-
-/// §4 step 3 for a failed substitution attempt `key` whose units differ
-/// (`pk`, `qk`; WP-345): whether every unit that one image has and the
-/// other has not is a failed attempt whose selection places that image's
-/// walk proves (`AttemptFeed::holders` is `Ok`), and every unit of their
-/// holders is the same in both images (`equal`: equal units, or a pair
-/// step 2r accepted, or a key among no group compared). The relaxed-pair
-/// rule (§4 step 2r) accepts a set that lost a candidate while the
-/// selection is the same; this accepts the attempt the lost candidate
-/// left, on the same evidence.
-///
-/// `Some` with the keys of the substitutions those units were made in
-/// (`AttemptFeed::outers`, WP-391), which [`outers_proven`] decides;
-/// `None` when the key is not proven. With `attempt` false, `key` is an
-/// outer key of one image only (WP-391): its units need not be attempts.
-fn attempt_proven(
-    key: Digest,
-    pk: &[Occ<'_>],
-    qk: &[Occ<'_>],
-    cx: &RelaxedContext<'_>,
-    equal: &dyn Fn(Digest) -> bool,
-    attempt: bool,
-) -> Option<Vec<Digest>> {
-    let (r, a) = differences(pk, qk);
-    let mut outers = Vec::new();
-    for (occs, unmatched, feeds) in [(pk, &r, cx.pre_attempts), (qk, &a, cx.post_attempts)] {
-        for &d in unmatched {
-            if attempt && !occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt) {
-                return None;
-            }
-            outers.extend(attempt_holders_equal(key, d, feeds, equal)?);
-        }
-    }
-    outers.sort_unstable();
-    outers.dedup();
-    Some(outers)
-}
-
-/// Whether the image's feeds of attempt unit `(key, digest)` all prove
-/// their places, through holders that `equal` holds of: `Some` with the
-/// keys of the substitutions it was made in, `None` when a feed proves
-/// nothing, when one has neither a holder nor an outer key, or when the
-/// image gives none.
-fn attempt_holders_equal(
-    key: Digest,
-    digest: Digest,
-    feeds: &[AttemptFeed],
-    equal: &dyn Fn(Digest) -> bool,
-) -> Option<Vec<Digest>> {
-    let start = feeds.partition_point(|f| (f.key, f.digest) < (key, digest));
-    let mine = feeds[start..].iter().take_while(|f| f.key == key && f.digest == digest);
-    let mut any = false;
-    let mut outers = Vec::new();
-    for f in mine {
-        any = true;
-        match &f.holders {
-            Ok(holders)
-                if !(holders.is_empty() && f.outers.is_empty())
-                    && holders.iter().all(|&h| equal(h)) =>
-            {
-                outers.extend_from_slice(&f.outers);
-            }
-            Ok(_) | Err(_) => return None,
-        }
-    }
-    any.then_some(outers)
-}
-
-/// §4 step 3, the substitutions an attempt was made in (WP-391): the keys
-/// of `own` that are proven, given what [`attempt_proven`] gave each. A key
-/// is proven when its own places are and every outer key is: a key of
-/// `own` when it is proven, any other when its units are the same in both
-/// images (`equal`). The least fixed point, so a key on a cycle, or whose
-/// chain reaches an outer that is neither, is not proven.
-fn outers_proven(
-    own: &BTreeMap<Digest, Option<Vec<Digest>>>,
-    equal: &dyn Fn(Digest) -> bool,
-) -> BTreeSet<Digest> {
-    let mut proven = BTreeSet::new();
-    loop {
-        let mut grew = false;
-        for (&key, outers) in own {
-            let Some(outers) = outers else { continue };
-            if proven.contains(&key) {
-                continue;
-            }
-            if outers
-                .iter()
-                .all(|o| if own.contains_key(o) { proven.contains(o) } else { equal(*o) })
-            {
-                proven.insert(key);
-                grew = true;
-            }
-        }
-        if !grew {
-            return proven;
-        }
-    }
 }
 
 /// Where the parent of each one-sided operand unit of `derived` is
@@ -1885,8 +1529,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         notes: _,
         accepted: _,
         relaxed_stats: _,
-        unproven: _,
-        indeterminate_attempts: _,
+        equal_outcomes: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

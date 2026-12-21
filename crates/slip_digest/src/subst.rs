@@ -65,6 +65,7 @@ use crate::units::{Written, WrittenPart, empty_file};
 use crate::walk::{FastMap, Walk};
 
 mod attempt;
+pub(crate) mod outcomes;
 
 /// `k` of a sentinel (WP-153 §3.3, §6): 0, which names no Kiln kind
 /// (`SubstKind` counts from 1), so a sentinel never shares a name with a

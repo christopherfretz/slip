@@ -213,7 +213,6 @@ use slip_model::digests::{GroupClass, GroupSum};
 #[rustfmt::skip]
 pub(crate) mod tables;
 
-mod attempts;
 mod attrs;
 mod decl;
 mod decl_class;
@@ -272,7 +271,6 @@ mod wp383_tests;
 #[cfg(test)]
 mod tests;
 
-pub use attempts::PLACE_REASONS;
 pub use gpat::RelaxScope;
 pub use kiln::ast::DeclId;
 pub use names::display_name;

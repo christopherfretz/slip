@@ -162,14 +162,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     assert_eq!(cmp.accepted.len(), 2);
     assert_eq!(
         cmp.relaxed_stats,
-        RelaxedStats {
-            accepted: 2,
-            patterns: 1,
-            strings: 1,
-            refused: 0,
-            attempts_accepted: 0,
-            attempts_unproven: 0,
-        }
+        RelaxedStats { accepted: 2, patterns: 1, strings: 1, refused: 0 }
     );
     assert_eq!(cmp.accepted[0].class, GroupClass::Declared);
     assert_eq!(cmp.accepted[0].key, d(1));
@@ -2406,89 +2399,4 @@ fn wp188_strict_strings_after_add_panics() {
         Some(MapShard::Read { status: Status::Ok, id: p }),
     );
     rep.strict_strings();
-}
-
-/// WP-345: a failed attempt on the pre-image's side only can be accepted
-/// when step 2r proved each holder's set changes (`spec/verify.md` §4
-/// step 3). A holder that differs strictly keeps the attempt as a finding.
-#[test]
-fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
-    use slip_model::relaxed::AttemptFeed;
-    let attempt = Unit { key: d(0xa0), digest: d(0xa1), flags: Unit::SUBSTITUTION_ATTEMPT };
-    let pre_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10), u(3, 0x30)]);
-    let post_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11), u(3, 0x31)]);
-    let pre_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x20), attempt]);
-    let post_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x21)]);
-    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post =
-        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
-    let ru_pre = vec![
-        relaxed_unit(
-            GroupClass::Declared,
-            1,
-            0x10,
-            b"sp-set",
-            vec![set_site(false, 3, false, vec![e_pre.clone()])],
-        ),
-        relaxed_unit(
-            GroupClass::Derived,
-            2,
-            0x20,
-            b"sp-derived-set",
-            vec![set_site(false, 3, false, vec![e_pre.clone()])],
-        ),
-    ];
-    let ru_post = vec![
-        relaxed_unit(
-            GroupClass::Declared,
-            1,
-            0x11,
-            b"sp-set",
-            vec![set_site(false, 4, false, vec![e_pre.clone(), e_post.clone()])],
-        ),
-        relaxed_unit(
-            GroupClass::Derived,
-            2,
-            0x21,
-            b"sp-derived-set",
-            vec![set_site(false, 4, false, vec![e_pre, e_post])],
-        ),
-    ];
-    let run = |holders: Vec<u8>| {
-        let feeds = [AttemptFeed {
-            key: d(0xa0),
-            digest: d(0xa1),
-            holders: Ok(holders.into_iter().map(d).collect()),
-            outers: Vec::new(),
-        }];
-        let cx = RelaxedContext {
-            pre: &ru_pre,
-            post: &ru_post,
-            has_namespace_rule: true,
-            pre_alternates: &[],
-            namespace_rule_used: true,
-            closed_world: None,
-            claim_holds: &|_| false,
-            pre_attempts: &feeds,
-            post_attempts: &[],
-        };
-        compare_groups_relaxed(
-            &[&pre_d, &pre_v],
-            &[&post_d, &post_v],
-            &Exemptions::none(),
-            Some(&cx),
-        )
-        .expect("compare")
-    };
-    let attempt_finding = |c: &slip_verify::compare::Comparison| {
-        c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
-    };
-    // Key 3 differs and has no relaxed unit: its own `changed` finding.
-    let c = run(vec![1, 2]);
-    assert_eq!(c.accepted.len(), 2);
-    assert!(!attempt_finding(&c), "{:?}", c.findings);
-    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
-    let c = run(vec![1, 3]);
-    assert!(attempt_finding(&c), "{:?}", c.findings);
-    assert_eq!(c.relaxed_stats.attempts_unproven, 1);
 }

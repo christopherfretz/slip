@@ -298,27 +298,36 @@ pub fn pattern_digest(
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
 }
 
-/// What one failed substitution attempt's selection places prove
-/// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
-///
-/// The walk gives one per attempt unit it wrote (`slip_digest::Output::attempts`),
-/// sorted by `(key, digest)`. It is part of no digest and of no shard: the
-/// comparison reads it in the job that walked both images.
+/// A spelling position in the subject's coordinates. Translate the pre-image
+/// coordinates at comparison time, when the full overlay is available.
+pub type EntryPoint = (Vec<u8>, u64);
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct OutcomeRow {
+    pub lo: Option<EntryPoint>,
+    pub hi: Option<EntryPoint>,
+    pub directive: Option<EntryPoint>,
+    pub payload: Digest,
+}
+
+/// Kiln's selected fields with mapped declaration identities.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SubstitutionOutcome {
+    pub head: Digest,
+    pub failure: Option<EntryPoint>,
+    pub rows: Vec<OutcomeRow>,
+    pub incomplete: bool,
+}
+
+/// One committed key. None is exclusive to Kiln’s `EvidenceOnly` membership.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttemptFeed {
-    /// The attempt unit's key.
     pub key: Digest,
-    /// The attempt unit's strict digest.
     pub digest: Digest,
-    /// The keys of every unit of each entity that holds one of the
-    /// attempt's selection places, strictly ascending: the units whose
-    /// equality in both images shows the selection the attempt fed
-    /// unchanged. `Err` names why the places prove nothing.
-    pub holders: Result<Vec<Digest>, &'static str>,
-    /// The keys of the units of the substitutions the attempt was made in,
-    /// strictly ascending: one per `Subst` place Kiln links the attempt to
-    /// (Kiln §18.14.12, `subst:<outer key>`; WP-391). The attempt is the
-    /// same in both images when each of these is (`spec/verify.md` §4
-    /// step 3). Empty when `holders` is `Err`.
-    pub outers: Vec<Digest>,
+    pub outcome: Option<SubstitutionOutcome>,
+    pub unplaced: Option<String>,
+    pub kind: String,
+    pub places: Vec<String>,
+    pub failure: Option<String>,
+    pub diagnostic: Option<String>,
 }
