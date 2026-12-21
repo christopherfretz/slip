@@ -118,3 +118,46 @@ fn wp540_rebinding_inside_nested_and_templated_bodies_is_compared() {
         changed(&before, &before.replace("A x", "B x"), FindingKind::DerivedChanged);
     }
 }
+
+#[test]
+fn wp540_same_type_rebinding_with_redeclared_block_typedef_changes_the_operand_unit() {
+    for fold in [VECTOR, BIT_INT] {
+        let before = format!(
+            "void f() {{ {fold} typedef int A; typedef int A; typedef int B; typedef int B; A x; }}"
+        );
+        changed(&before, &before.replace(" A x;", " B x;"), FindingKind::DerivedChanged);
+    }
+}
+
+// Known limit: an aligned block-scope typedef of `f` named inside a generic
+// lambda's specialisation belongs to `f`'s unit, not the derived unit, so the
+// derived unit stays fail-closed (`unaccounted key/local`).
+#[test]
+fn wp540_aligned_alias_in_generic_lambda_specialisation_is_derived_indeterminate_key_local() {
+    let src = "void f(){ typedef int I __attribute__((aligned(8))); \
+               auto l = [](auto y){ I a = y; return a; }; l(1); }\n";
+    let tree = Tree::new("wp540-aligned-generic-key-local", &[("a.cpp", src)]);
+    let o = tree.observer();
+    let m = tree.map(&o);
+    assert_eq!(m.outcome.status, Status::Ok, "{:?}", m.outcome);
+    let v = tree.verify(&o);
+    assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
+    let verdict = v.verdict.unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    let finding_idx = verdict
+        .findings
+        .iter()
+        .position(|f| {
+            f.kind == FindingKind::DerivedIndeterminate
+                && f.name == "f()::local(0)::operator()<int>(int) const::<definition>"
+        })
+        .unwrap_or_else(|| panic!("expected derived_indeterminate finding: {verdict:?}"));
+    let causes = v.causes.expect("causes section");
+    assert!(
+        causes.findings.iter().any(|fc| {
+            fc.finding == finding_idx as u64
+                && causes.names.get(fc.cause as usize).is_some_and(|c| c.contains("key/local"))
+        }),
+        "expected key/local cause on finding {finding_idx}: {causes:?}"
+    );
+}

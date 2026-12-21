@@ -101,3 +101,64 @@ fn wp540_other_block_entities_under_a_fold_are_strict() {
     }",
     );
 }
+
+#[test]
+fn wp540_redeclared_block_typedef_under_fold_is_strict() {
+    strict(
+        "redecl-vector",
+        "void f(){ typedef int I; typedef int I; I x = 0; (void)x; \
+         float v __attribute__((vector_size(8))); (void)v; }",
+    );
+    strict(
+        "redecl-width",
+        "void f(){ typedef int I; typedef int I; I x = 0; (void)x; _BitInt(8) v = 0; (void)v; }",
+    );
+}
+
+// Known limit: an aligned block-scope typedef belongs to `f`'s unit, not to
+// the derived specialisation of a generic lambda nested inside `f`. Until an
+// outer alias form exists, naming `I` inside the derived unit stays fail-closed
+// (`key/local` on the derived unit) rather than silently waiving it.
+#[test]
+fn wp540_aligned_alias_in_generic_lambda_specialisation_known_limit() {
+    let tree = Tree::new("wp540-aligned-generic-limit");
+    let body = "void f(){ typedef int I __attribute__((aligned(8))); \
+                auto l = [](auto y){ I a = y; return a; }; l(1); }";
+    let src = format!(
+        "namespace llvm {{ inline unsigned PowerOf2Ceil(unsigned x) {{ return x; }} }}\n{body}\n"
+    );
+    tree.write("src/a.cpp", &src);
+    tree.db(&["src/a.cpp"]);
+    tree.write("cdb.json", &tree.read("cdb.json").replace(" -c ", " -ffreestanding -c "));
+    let out = tree.slip(&[
+        "rename",
+        "--db",
+        "cdb.json",
+        "--from",
+        "llvm::PowerOf2Ceil",
+        "--to",
+        "powerOf2Ceil",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "-j",
+        "1",
+        "--write",
+    ]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert!(
+        out.has_line(
+            "tier not_accepted: strict 0, by_outcome 0, not_accepted 1; run reasons no_observer"
+        ),
+        "{out:?}"
+    );
+    assert!(
+        out.stdout.contains(
+            "finding derived_indeterminate f()::local(0)::operator()<int>(int) const::<definition>:"
+        ),
+        "{out:?}"
+    );
+    assert_eq!(tree.read("src/a.cpp"), src);
+}
