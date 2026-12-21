@@ -70,6 +70,7 @@ mod judge_pairs;
 pub(crate) mod judge_sites;
 pub(crate) mod placement;
 mod publication;
+mod repairs;
 mod requal_chains;
 mod sweep;
 
@@ -526,6 +527,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_heads = HeadObligations::new();
     let mut final_judged = None;
     let mut sweep_pins = BTreeSet::new();
+    let mut sweep_created = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -550,7 +552,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut fold_opts =
             FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
-        fold_opts.capture_physical = a.site_ladders;
+        fold_opts.physical_only = a.site_ladders;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.adopted.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
@@ -566,7 +568,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.bringer_holders =
             BringerHolders { units: bringer_holders.iter().copied().collect() };
 
-        let fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
                 let _ = writeln!(err, "slip: migrate run: {e}");
@@ -689,7 +691,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 basis_id,
                 transform_id,
                 dir,
-                (judge, census),
+                (judge, census, a.site_ladders),
                 &a.run,
                 err,
             )
@@ -788,6 +790,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 if let Some(pass) = &mut sweep {
                     pass.observe(&shard, &sites)?;
+                    let path = sites_dir.join(format!("{}.written", obs.id));
+                    let raw = fs::read(&path)
+                        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+                    if let Some(table) = &mut fold_out.physical {
+                        table.add_written(&raw).map_err(|e| Failure::Input(e.to_string()))?;
+                    }
                 }
                 tally.add(&sites);
                 // A bringer holder keeps no name past a bringer; the filter
@@ -923,7 +931,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let projection = pass.finish(&offers, &tally);
+            let mut projection = pass.finish(&offers, &tally);
+            let table = fold_out.physical.as_ref().expect("ladder fold");
+            projection.lookup_points(table);
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
@@ -954,10 +964,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &basis,
                 id,
                 &mut offers,
-                &rule,
                 &fold_out.mover_units,
-                fold_out.physical.as_ref().expect("ladder fold records physical ties"),
-                |extra| {
+                repairs::Context { table, rule: &rule },
+                |extra, created| {
                     build_declared_with_repairs(
                         &rule,
                         &ownership,
@@ -965,6 +974,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &store,
                         &strict_surveys,
                         extra,
+                        created,
                     )
                 },
                 &mut judge_driver,
@@ -972,6 +982,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
+            sweep_created = result.created;
             let count = |name: &str| {
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
@@ -1528,6 +1539,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &store,
                         &strict_surveys,
                         &sweep_pins,
+                        &sweep_created,
                     )
                     .map(|decl| (path, decl))
                 })
@@ -2517,7 +2529,7 @@ fn run_plan_map(
     basis_id: Digest,
     transform_id: Digest,
     sites_dir: &Path,
-    (collect_judge, census): (bool, bool),
+    (collect_judge, census, physical): (bool, bool, bool),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -2534,6 +2546,9 @@ fn run_plan_map(
     worker.args.push(transform_id.to_string().into());
     worker.args.push("--migrate-sites-dir".into());
     worker.args.push(sites_dir.as_os_str().to_owned());
+    if physical {
+        worker.args.push("--migrate-physical".into());
+    }
     if collect_judge {
         worker.args.push("--migrate-judge-sites".into());
     }
@@ -2575,7 +2590,15 @@ fn build_declared(
     store: &Store,
     survey: &KeyedShards<'_>,
 ) -> Result<Declared> {
-    build_declared_with_repairs(rule, ownership, fold_out, store, survey, &BTreeSet::new())
+    build_declared_with_repairs(
+        rule,
+        ownership,
+        fold_out,
+        store,
+        survey,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+    )
 }
 
 fn build_declared_with_repairs(
@@ -2585,6 +2608,7 @@ fn build_declared_with_repairs(
     store: &Store,
     survey: &KeyedShards<'_>,
     repairs: &BTreeSet<Digest>,
+    created: &BTreeSet<Digest>,
 ) -> Result<Declared> {
     let stayers = fold_out
         .stay_set
@@ -2621,11 +2645,12 @@ fn build_declared_with_repairs(
     let rules = RuleTable::new(vec![verify_rule.clone()])
         .map_err(|e| Failure::Input(format!("migrate run: declared rule: {e}")))?;
     let kept = crate::declare::cover_records::kept(store, survey, &stayers, &rules)?;
-    let decl = Declared::new(vec![verify_rule], Vec::new(), Vec::new(), Vec::new())
-        .and_then(|d| d.with_kept(kept))
-        .map(|d| d.with_files(Some(ownership.clone())))
-        .and_then(|d| d.with_existing(existing, existing_local))
-        .map_err(|e| Failure::Input(format!("migrate run: declared: {e}")))?;
+    let decl =
+        Declared::new(vec![verify_rule], Vec::new(), created.iter().copied().collect(), Vec::new())
+            .and_then(|d| d.with_kept(kept))
+            .map(|d| d.with_files(Some(ownership.clone())))
+            .and_then(|d| d.with_existing(existing, existing_local))
+            .map_err(|e| Failure::Input(format!("migrate run: declared: {e}")))?;
     decl.validate().map_err(|e| Failure::Input(format!("migrate run: declared invalid: {e}")))?;
     Ok(decl)
 }
@@ -3271,13 +3296,25 @@ fn stayer_census_json(fold: &FoldOutput, pinned_by: &BTreeMap<Digest, BTreeSet<S
         }
     }
     let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
-    json_obj(vec![
+    let mut fields = vec![
         ("movers", json_u64(movers)),
         ("stayers", json_u64(stayers)),
         ("moved_pct", moved_pct_json(movers, stayers)),
         ("by_rule", map_to_json(&by_rule)),
         ("pinned_by_class", map_to_json(&pinned)),
-    ])
+    ];
+    if let Some(table) = &fold.physical {
+        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
+        fields.push((
+            "written_declarations",
+            json_obj(vec![
+                ("movers", json_u64(yes)),
+                ("stayers", json_u64(no)),
+                ("moved_pct", moved_pct_json(yes, no)),
+            ]),
+        ));
+    }
+    json_obj(fields)
 }
 
 /// `movers / (movers + stayers)` in percent, to one decimal (WP-404); null with neither.

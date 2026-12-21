@@ -202,6 +202,20 @@ pub fn extract_facts_from_digest(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<ObserverFacts, String> {
+    extract_with_declarations(unit, digest_out, rule, ownership, subject_path, None)
+}
+
+/// Same extraction as [`extract_facts_from_digest`], optionally retaining
+/// written declaration locations from the already parsed unit.
+#[allow(clippy::too_many_lines, reason = "the extraction passes share one set of caches")]
+pub fn extract_with_declarations(
+    unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    written: Option<&mut Vec<u8>>,
+) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
         return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
@@ -328,6 +342,10 @@ pub fn extract_facts_from_digest(
         pp_barrier_checks,
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
+    if let Some(bytes) = written {
+        *bytes =
+            wrap::written_declarations(unit, &mut keys, &mut ns_cache, ownership, subject_path);
+    }
     Ok(ObserverFacts {
         rule: rule.clone(),
         pp_complete,
