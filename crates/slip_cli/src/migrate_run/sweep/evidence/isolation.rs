@@ -511,6 +511,23 @@ impl Projection {
         ids
     }
 
+    // Carry the ordinary nomination continuation into a rollback. A
+    // rejected retarget may still have a split guard to try first.
+    fn rollback_nomination(&mut self, id: usize, blame: &blame::Round) -> Option<Site> {
+        let e = &self.trace.ledger.audit.elements[id];
+        let slot = e.change.as_ref()?;
+        if let Some(origin) = self.missing_view.remove(slot) {
+            return Some(origin);
+        }
+        let guard =
+            self.guards.contains_key(slot) && self.splits.get(slot).is_some_and(|p| p.len() == 1);
+        let spent = e.kind == "directive_retarget"
+            && e.requesters.values().any(|r| r.spent == Some(self.last_round));
+        (matches!(slot, Site::Range(_))
+            && (blame.failures.get(slot) == Some(&"directive_pair") || spent && !guard))
+            .then(|| slot.clone())
+    }
+
     fn begin_isolation(
         &mut self,
         blame: &mut blame::Round,
@@ -550,6 +567,7 @@ impl Projection {
         let mut missing = BTreeSet::new();
         for &id in &ids {
             let f = Frozen::capture(&self.trace.ledger.audit.elements[id], self, &identity);
+            let missing_view = self.rollback_nomination(id, blame);
             let e = &mut self.trace.ledger.audit.elements[id];
             e.isolation = Some(Evidence {
                 round: self.last_round,
@@ -562,19 +580,6 @@ impl Projection {
                 self.trace.decisions.decided.insert((e.origin.clone(), e.kind));
                 target.retain(|k| !e.keys.contains(k));
             }
-            // A rejected retarget has the original range as its requester.
-            // Run the same nomination continuation as the ordinary rollback.
-            let missing_view = e.change.as_ref().and_then(|slot| {
-                self.missing_view.remove(slot).or_else(|| {
-                    (matches!(slot, Site::Range(_))
-                        && (blame.failures.get(slot) == Some(&"directive_pair")
-                            || e.kind == "directive_retarget"
-                                && e.requesters.values().any(|r| r.spent == Some(self.last_round))
-                                && !(self.guards.contains_key(slot)
-                                    && self.splits.get(slot).is_some_and(|p| p.len() == 1))))
-                    .then(|| slot.clone())
-                })
-            });
             let direct = missing_view.is_some() || e.direct_rejection(blame, &original.projected);
             for slot in &f.slots {
                 self.ladders.undo(slot);
