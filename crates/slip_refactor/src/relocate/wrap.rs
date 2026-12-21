@@ -799,6 +799,20 @@ pub(super) fn written_declarations(
             e.digest(&key).uv(a).uv(b);
         }
     }
+    write_directives(&mut e, unit, keys, ns, ownership, path_of);
+    e.into_bytes()
+}
+
+fn write_directives(
+    e: &mut slip_model::wire::Encoder,
+    unit: &Unit<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+    ns: &super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
     // File-written directives outside --from can name a moving
     // namespace. Keep the complete declaration and the independently
     // writable nomination separate from the declaration-mover census.
@@ -839,7 +853,6 @@ pub(super) fn written_declarations(
             .digest(&key)
             .bool(guard);
     }
-    e.into_bytes()
 }
 
 #[cfg(test)]

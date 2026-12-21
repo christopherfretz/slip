@@ -3139,7 +3139,7 @@ mod tests {
     fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
         use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
         let mut unit = UnitEvidence {
-            openings: Default::default(),
+            openings: BTreeMap::default(),
             cut_short: true,
             diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
         };

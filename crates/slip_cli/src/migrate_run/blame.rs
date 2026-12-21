@@ -23,12 +23,14 @@ use crate::commands::{Failure, Result};
 use crate::transform::store::StoreBlobs;
 use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 
+type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
+
 /// Facts from the adopted survey, including unchanged files omitted from
 /// the overlay. A declaration note can name a unit even when its name
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
-    pub directives: BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>,
+    pub directives: DirectivePaths,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -745,6 +747,29 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp500_a_whole_nomination_is_not_a_split_even_with_matching_marks() {
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.directives.entry((PATH.to_vec(), 2)).or_default().insert(vec![b"legacy".to_vec()]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // Enclose only the write at 4..5, which becomes 7..9 in the image.
+        let mut old = finding(3, 0);
+        old.kind = FindingKind::Removed;
+        old.location.as_mut().unwrap().pre.source.as_mut().unwrap().directive = Some((6, false));
+        let mut new = finding(0, 6);
+        new.kind = FindingKind::Added;
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().directive = Some((10, false));
+        let pair = |n: Finding| index.split_pairs(&[old.clone(), n]);
+        assert!(pair(new.clone()).is_empty());
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().directive = Some((10, true));
+        let both = pair(new.clone());
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[&0].0, range(4));
+        assert_eq!(both[&0], both[&1]);
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().buffer = content(PRE);
+        assert!(pair(new).is_empty());
     }
 
     #[test]

@@ -135,6 +135,10 @@ impl Projection {
                 }
             }
         }
+        self.offer_nominations(&readers);
+    }
+
+    fn offer_nominations(&mut self, readers: &BTreeMap<Site, Digest>) {
         for (at, choices) in &self.nominations {
             let Site::Range(r) = at else {
                 continue;
@@ -162,5 +166,64 @@ impl Projection {
             }
             self.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
         }
+    }
+
+    pub(super) fn step_nomination(
+        &mut self,
+        at: &Site,
+        number: usize,
+        limit: bool,
+        context: Option<Context<'_>>,
+    ) -> bool {
+        if number == 0 {
+            return !limit
+                && self.nominations.get(at).is_some_and(|choices| choices.len() == 1)
+                && self.ladders.advance(at);
+        }
+        if !matches!(at, Site::Range(r) if self.ladders.nominations.contains_key(r)) {
+            if !limit
+                && self.ladders.sites[at].unit.is_none()
+                && let Some(pair) = self.splits.get(at).filter(|p| p.len() == 1)
+                && let Some(cx) = context
+                && let Some(slot) = pair.first().unwrap().try_pair(at, &mut self.ladders, cx.rule)
+            {
+                self.paired.insert(slot);
+                self.ladders.undo(at);
+                return true;
+            }
+            return false;
+        }
+        // The visible part parsed, but R1 proved a dropped view.
+        // Only now may an empty opening precede a later part.
+        if !limit
+            && number == 1
+            && self.guards.contains_key(at)
+            && self.splits.get(at).is_some_and(|p| p.len() == 1)
+            && self.ladders.advance(at)
+        {
+            self.paired.insert(at.clone());
+        } else {
+            self.ladders.undo(at);
+        }
+        true
+    }
+
+    pub(super) fn live_guards(&self) -> Vec<Value> {
+        self.guards
+            .iter()
+            .filter_map(|(at, (directive, name))| {
+                let ladder = self.ladders.sites.get(at)?;
+                if ladder.number() != 2 {
+                    return None;
+                }
+                let (file, lo, _, _) = coordinates(at);
+                Some(json_obj(vec![
+                    ("file", Value::Str(String::from_utf8_lossy(file).into_owned())),
+                    ("lo", json_u64(lo)),
+                    ("directive", Value::Str(directive.to_string())),
+                    ("namespace", Value::Str(name.clone())),
+                ]))
+            })
+            .collect()
     }
 }

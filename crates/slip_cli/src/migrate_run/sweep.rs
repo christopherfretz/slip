@@ -606,41 +606,17 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
-            let l = &self.ladders.sites[at];
-            let number = l.number();
+            let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
-            if !limit
-                && number == 0
-                && let Some(choices) = self.nominations.get(at)
-                && choices.len() == 1
-            {
-                changed |= self.ladders.advance(at);
-            } else if number != 0
-                && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
-            {
-                // The moved-only spelling parsed. Its R1 dropped part
-                // can now name the later, staying view through a guard.
-                if !limit
-                    && number == 1
-                    && self.guards.contains_key(at)
-                    && self.splits.get(at).is_some_and(|p| p.len() == 1)
-                {
-                    changed |= self.ladders.advance(at);
-                } else {
-                    self.ladders.undo(at);
-                    changed = true;
-                }
-            } else if l.unit.is_some() || number == 0 {
+            if self.step_nomination(at, number, limit, context) {
+                changed = true;
+                continue;
+            }
+            let l = &self.ladders.sites[at];
+            if l.unit.is_some() || number == 0 {
                 repairs.insert(at.clone());
             } else if limit {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
-                self.ladders.undo(at);
-                changed = true;
-            } else if let Some(pair) = self.splits.get(at).filter(|p| p.len() == 1)
-                && let Some(cx) = context
-                && let Some(slot) = pair.first().unwrap().try_pair(at, &mut self.ladders, cx.rule)
-            {
-                self.paired.insert(slot);
                 self.ladders.undo(at);
                 changed = true;
             } else {
@@ -965,23 +941,7 @@ impl Projection {
                 ])
             })
             .collect();
-        let guards = self
-            .guards
-            .iter()
-            .filter_map(|(at, (directive, name))| {
-                let ladder = self.ladders.sites.get(at)?;
-                if ladder.number() != 2 {
-                    return None;
-                }
-                let (file, lo, _, _) = coordinates(at);
-                Some(json_obj(vec![
-                    ("file", Value::Str(String::from_utf8_lossy(file).into_owned())),
-                    ("lo", json_u64(lo)),
-                    ("directive", Value::Str(directive.to_string())),
-                    ("namespace", Value::Str(name.clone())),
-                ]))
-            })
-            .collect::<Vec<_>>();
+        let guards = self.live_guards();
         json_obj(vec![
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),

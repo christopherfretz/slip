@@ -430,7 +430,8 @@ fn made(
         && let Some(d) = u.entity
         && w.ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::UsingDirective
         && !loc.is_macro()
-        && let Some(semi) = w.ast.decl_extents.get(d).and_then(|e| e.semi())
+        && let Some(extent) = w.ast.decl_extents.get(d)
+        && let Some(semi) = extent.semi()
         && !semi.lo.is_macro()
         && let Some((id, end)) = w.sm.offset_of(semi.lo)
         && w.sm.offset_of(loc).is_some_and(|(f, lo)| f == id && lo < end)

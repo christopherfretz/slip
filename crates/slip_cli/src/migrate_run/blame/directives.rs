@@ -106,12 +106,15 @@ impl Round {
     ) -> BTreeSet<Site> {
         let mut undo = BTreeSet::new();
         for at in pairs {
-            let Site::Insert(slot) = &at else { continue };
-            if !ladders.sites.get(&at).is_some_and(|l| l.number() != 0) {
+            let path = match &at {
+                Site::Insert(slot) => &slot.path,
+                Site::Range(range) => &range.path,
+            };
+            if ladders.sites.get(&at).is_none_or(|l| l.number() == 0) {
                 continue;
             }
             for t in tracks {
-                if verdict.rejected.contains_key(&t.observer) && t.inputs.contains(&slot.path) {
+                if verdict.rejected.contains_key(&t.observer) && t.inputs.contains(path) {
                     self.add(
                         Some(t.observer),
                         "directive_pair",
