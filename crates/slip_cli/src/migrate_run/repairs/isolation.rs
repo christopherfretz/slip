@@ -15,6 +15,8 @@ impl Trials {
             self.origins.remove(slot);
             self.creators.remove(slot);
             self.created.remove(slot);
+            self.attempts.remove(slot);
+            self.observed.remove(slot);
             self.aliases.remove(slot);
         }
         self.wraps.retain(|_, w| w.halves.is_disjoint(slots));
@@ -36,12 +38,14 @@ impl Trials {
         for slot in slots {
             if let Some(sites) = source.origins.get(slot) {
                 self.origins.insert(slot.clone(), sites.clone());
+                self.widened.extend(sites.intersection(&source.widened).cloned());
             }
             if let Some(owner) = source.creators.get(slot) {
                 self.creators.insert(slot.clone(), owner.clone());
             }
             if let Some(created) = source.created.get(slot) {
                 self.created.insert(slot.clone(), created.clone());
+                self.attempts.insert(slot.clone(), source.attempts[slot].clone());
             }
             if let Some(alias) = source.aliases.get(slot) {
                 self.aliases.insert(slot.clone(), alias.clone());
