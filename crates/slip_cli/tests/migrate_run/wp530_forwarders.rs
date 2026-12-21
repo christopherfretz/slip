@@ -325,6 +325,24 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
+    if aliases {
+        // The forwarder still loses. Trying the alias before the pin
+        // now banks the same keys at this opening in the first pass.
+        let first = &rounds_of(&result)[0];
+        let ladder = first.get("site_ladders").unwrap();
+        let [initial, _, retry, _] = rows(ladder, "blame") else { panic!() };
+        for (kind, state, at) in
+            [("forwarder", "refuted", initial), ("old_spelling_alias", "accepted", retry)]
+        {
+            let element =
+                rows(ladder, "elements").iter().find(|e| get_str(e, "kind") == Some(kind)).unwrap();
+            assert_eq!(get_str(element, "state"), Some(state));
+            assert_eq!(element.get("verify_round"), at.get("verify_round"));
+        }
+        assert_eq!(creation(first, IMPORT_F), import_keys(first, IMPORT_F, "old_spelling_alias"));
+        alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], replay);
+        return;
+    }
     assert_eq!(get_u64(&result, "alias_count"), Some(0));
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
@@ -422,11 +440,19 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
         expression("post"),
         before.replace(IMPORT, "namespace acme { using ::acme::operator+; }")
     );
-    assert!(rows(trial, "pins").iter().any(|pin| {
-        get_str(pin, "reason") == Some("finding")
-            && get_str(pin, "path") == file.to_str()
-            && rows(&summary, "created_units").iter().any(|u| id(u, "unit") == id(pin, "key"))
-    }));
+    // The first comparison also needs a wrap. Its trial must finish
+    // before the repeated finding can hold the created declaration.
+    let [wrap] = rows(trial, "attempts") else { panic!() };
+    assert_eq!(get_str(wrap, "kind"), Some("wrap"));
+    assert!(rows(trial, "pins").is_empty());
+    let next = &rows(ladder, "blame")[1];
+    assert_eq!(rows(next, "refutations"), std::slice::from_ref(finding));
+    let [pin] = rows(next, "pins") else { panic!() };
+    assert_eq!(get_str(pin, "reason"), Some("finding"));
+    assert_eq!(get_str(pin, "repair"), Some("co_location"));
+    assert_eq!(get_str(pin, "path"), file.to_str());
+    assert_eq!(pin.get("lo"), finding.get("target").unwrap().get("lo"));
+    assert!(rows(&summary, "created_units").iter().any(|u| id(u, "unit") == id(pin, "key")));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
 }
 
