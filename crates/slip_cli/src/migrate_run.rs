@@ -3636,6 +3636,30 @@ fn phase_val(m: &PhaseMetrics) -> Value {
     ])
 }
 
+fn census_json(
+    final_fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    unpublished: Option<&Unpublished<'_>>,
+) -> Value {
+    if let Some(stopped) = unpublished {
+        return stopped.census().json();
+    }
+    let Some(fold) = final_fold else { return Value::Null };
+    let mut value = stayer_census(fold, pinned_by).json();
+    if let (Some(table), Value::Object(fields)) = (&fold.physical, &mut value) {
+        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
+        fields.push((
+            "written_declarations".to_owned(),
+            json_obj(vec![
+                ("movers", json_u64(yes)),
+                ("stayers", json_u64(no)),
+                ("moved_pct", moved_pct_json(yes, no)),
+            ]),
+        ));
+    }
+    value
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
@@ -3701,29 +3725,7 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
-        (
-            "stayer_census",
-            unpublished.map_or_else(
-                || {
-                    final_fold.map_or(Value::Null, |f| {
-                        let mut value = stayer_census(f, pinned_by).json();
-                        if let (Some(table), Value::Object(fields)) = (&f.physical, &mut value) {
-                            let (yes, no) = table.census(&f.mover_units, &f.stayer_units);
-                            fields.push((
-                                "written_declarations".to_owned(),
-                                json_obj(vec![
-                                    ("movers", json_u64(yes)),
-                                    ("stayers", json_u64(no)),
-                                    ("moved_pct", moved_pct_json(yes, no)),
-                                ]),
-                            ));
-                        }
-                        value
-                    })
-                },
-                |s| s.census().json(),
-            ),
-        ),
+        ("stayer_census", census_json(final_fold, pinned_by, unpublished)),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
