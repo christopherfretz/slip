@@ -329,6 +329,11 @@ impl Projection {
         cx: Context<'_>,
         movers: &BTreeSet<Digest>,
     ) -> bool {
+        // A carried write can acquire a route through a new plan. Keep
+        // the trial to its advertised changes until a fresh comparison.
+        if self.trace.replay_only() {
+            return false;
+        }
         let mut groups = BTreeMap::<(Vec<u8>, u64), BTreeMap<Site, BTreeSet<Digest>>>::new();
         for at in repairs.iter() {
             let Site::Range(r) = at else { continue };

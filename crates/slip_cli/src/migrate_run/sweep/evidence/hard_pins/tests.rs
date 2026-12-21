@@ -161,7 +161,16 @@ fn wp542_definition_recheck_cannot_replan_over_a_wrap_trial() {
 
 #[test]
 fn wp542_fresh_pin_replan_cannot_introduce_a_new_import() {
-    let (mut previous, table, at, mut live) = physical_tests::wrap_and_forwarder();
+    fresh_pin_replan(false);
+}
+
+#[test]
+fn wp542_pin_replay_defers_a_routed_pair_to_a_fresh_turn() {
+    fresh_pin_replan(true);
+}
+
+fn fresh_pin_replan(route: bool) {
+    let (mut previous, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table: &table, rule: &rule };
     live.insert(SITE_KEY);
@@ -188,10 +197,43 @@ fn wp542_fresh_pin_replan_cannot_introduce_a_new_import() {
     previous.remember_writes();
     let (mut retry, _, _, _) = physical_tests::wrap_and_forwarder();
     retry.resume(previous.trace);
+    if route {
+        // The new map has a usable directive for this reader. The
+        // request on the carried base must not turn it into a joint trial.
+        let Site::Range(r) = &at else { unreachable!() };
+        let path = b"/source".to_vec();
+        let reader = Digest([9; 32]);
+        table
+            .directive_routes
+            .entry(r.clone())
+            .or_default()
+            .entry(reader)
+            .or_default()
+            .insert((path.clone(), 0));
+        table
+            .directives
+            .entry(path.clone())
+            .or_default()
+            .entry((0, 4))
+            .or_default()
+            .insert((1, 2, SITE_KEY, false));
+        retry.survey.directives.entry((path, 0)).or_default().insert(rule.from.clone());
+        let origin = Origin::of(&Source::Site(at.clone()), &retry.ladders);
+        retry.trace.ledger.audit.signals.entry((2, origin)).or_default().readers.insert(reader);
+    }
+    let cx = Context { table: &table, rule: &rule };
     retry.read_ledger(&table, &live, None, None, 3).unwrap();
     retry.replay_writes(cx, &live);
     assert_eq!(retry.trials.active_writes().collect::<Vec<_>>(), [(&at, "wrap"); 2]);
     assert_eq!(retry.trace.ledger.audit.pending, [1]);
+    assert!(retry.paired.is_empty());
+    if route {
+        judge(&mut retry, cx, &live, 3, &Batch::default());
+        let mut requests = BTreeSet::from([at]);
+        assert!(retry.routed_pairs(&mut requests, 2, cx, &live));
+        assert!(requests.is_empty());
+        assert_eq!(retry.paired.len(), 1);
+    }
 }
 
 #[test]
