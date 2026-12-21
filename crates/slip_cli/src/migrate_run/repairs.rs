@@ -448,7 +448,7 @@ impl Trials {
     }
 
     fn insert_import(
-        created: &BTreeMap<Site, [Digest; 2]>,
+        created: &BTreeMap<Site, Requested>,
         proposal: &Import,
         ladders: &mut Ladders,
     ) -> bool {
