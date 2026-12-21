@@ -65,6 +65,13 @@ impl Choice {
 const VERSION: &str = "slip-ladder-ledger-v1";
 
 impl Trace {
+    pub(super) fn isolated_write(&self, at: &Site) -> Option<&'static str> {
+        if !self.decisions.isolated() {
+            return None;
+        }
+        self.cursor.writes.get(self.cursor.bases.get(at)?).copied()
+    }
+
     fn was_chosen(&self, choice: &Choice) -> bool {
         self.ledger
             .previous

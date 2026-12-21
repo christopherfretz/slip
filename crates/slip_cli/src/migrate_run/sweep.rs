@@ -784,6 +784,7 @@ impl Projection {
                     &self.pins,
                     round,
                     !self.trace.cursor.provisional.contains(at),
+                    self.trace.isolated_write(at),
                 );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
@@ -2556,6 +2557,15 @@ mod physical_tests {
         }
         pass.proposals.observe(site(FILE, 42, 43), &[MOVING], reason);
         pass.finish(&Offers::default(), &ContestTally::default())
+    }
+
+    pub(super) fn wrap_and_forwarder() -> (Projection, Physical, Site, BTreeSet<Digest>) {
+        (
+            plan(Reason::None),
+            repairs_at_origin(),
+            site(FILE, 42, 43),
+            BTreeSet::from([MOVING, OTHER]),
+        )
     }
 
     fn repairs_at_origin() -> Physical {

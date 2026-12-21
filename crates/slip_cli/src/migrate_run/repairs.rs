@@ -68,6 +68,18 @@ pub(super) struct Choice {
     pub introduction: Option<Site>,
 }
 
+impl Choice {
+    fn provisional(direct: BTreeSet<Digest>) -> Self {
+        Self {
+            kind: "provisional",
+            keys: BTreeSet::new(),
+            direct,
+            trial: false,
+            introduction: None,
+        }
+    }
+}
+
 type Slot = (Insertion, TokenRange, Vec<u8>);
 
 #[derive(Clone, Copy)]
@@ -459,6 +471,7 @@ impl Trials {
         pins: &BTreeSet<Digest>,
         round: u64,
         allow_pin: bool,
+        replay_only: Option<&str>,
     ) -> Choice {
         if let Some(req) = self.requests.get(at) {
             return self.finish_choice(
@@ -477,6 +490,11 @@ impl Trials {
         let mut import = None;
         let mut skipped = Vec::new();
         let mut attempt = |name, missing: &str| {
+            // A regenerated write may no longer be available. In an
+            // isolated pin trial leave its alternatives untried.
+            if replay_only.is_some_and(|kind| kind != name) {
+                return false;
+            }
             let fresh = self.attempted.insert((at.clone(), name));
             skipped.push(json_obj(vec![
                 ("kind", Value::Str(name.into())),
@@ -554,13 +572,7 @@ impl Trials {
             }
         }
         if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
-            return Choice {
-                kind: "provisional",
-                keys: BTreeSet::new(),
-                direct: keys,
-                trial: false,
-                introduction: None,
-            };
+            return Choice::provisional(keys);
         }
         self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import)
     }

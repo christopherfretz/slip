@@ -172,3 +172,44 @@ fn wp522_neighbour_exposed_by_the_first_half_waits_for_its_sibling() {
     assert_eq!(audit.elements[1].harmed, BTreeSet::from([FIRST]));
     assert!(audit.elements[0].harmed.is_empty());
 }
+
+#[test]
+fn wp522_spent_wrap_cannot_introduce_a_forwarder_during_an_isolated_trial() {
+    use slip_model::migrate::MigrateRule;
+
+    let (mut previous, table, at, live) = physical_tests::wrap_and_forwarder();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), true);
+    previous.observe_judgment(
+        1,
+        &table,
+        &[],
+        &live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([7; 32]),
+    );
+    previous.step_before_replan(&mut blame, 1, cx, &live);
+    assert_eq!(previous.trials.active_writes().next(), Some((&at, "wrap")));
+    previous.trace.cursor.spend(&at, "wrap");
+    previous.remember_writes();
+    let (mut queued, _, baseline) = split();
+    assert!(queued.reserve_half(&baseline.pins));
+    queued.trace.cursor = previous.trace.cursor;
+    queued.trace.ledger.refuted = previous.trace.ledger.refuted;
+    let (mut retry, _, _, _) = physical_tests::wrap_and_forwarder();
+    retry.resume(queued.trace);
+    retry.read_ledger(&table, &live, None, None, 4).unwrap();
+    retry.replay_writes(cx, &live);
+    assert!(retry.trials.active_writes().next().is_none());
+    assert_eq!(retry.trace.ledger.audit.pending, [1]);
+    // The next fresh comparison can now request the forwarder.
+    retry.trace.decisions.schedule.observed();
+    let failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+    assert!(retry.step(&failures, 4, false, &live, Some(cx)));
+    assert_eq!(retry.trials.active_writes().next(), Some((&at, "forwarder")));
+}
