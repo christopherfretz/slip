@@ -40,7 +40,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{AliasCuts, Context, Trials};
+use super::repairs::{AliasCuts, Choice, Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -814,6 +814,37 @@ impl Projection {
         cuts
     }
 
+    fn record_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        request: Option<u64>,
+        before: usize,
+        choice: &Choice,
+        table: &Physical,
+    ) -> Option<usize> {
+        let record = self.trials.records.get(before)?;
+        let audit = &mut self.trace.ledger.audit;
+        let replay = audit.replay;
+        if let Some(req) = request {
+            audit.replay = Some(req);
+        }
+        let id = audit.propose_write(
+            round,
+            &Source::Site(at.clone()),
+            choice.kind,
+            &choice.direct,
+            &choice.keys,
+            record,
+            table,
+            &self.ladders,
+            choice.introduction.as_ref(),
+            None,
+        );
+        audit.replay = replay;
+        Some(id)
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -870,26 +901,7 @@ impl Projection {
                     self.trace.isolated_write(at),
                 );
                 changed |= choice.trial;
-                let element = self.trials.records.get(before).map(|record| {
-                    let replay = self.trace.ledger.audit.replay;
-                    if let Some(req) = request {
-                        self.trace.ledger.audit.replay = Some(req);
-                    }
-                    let id = self.trace.ledger.audit.propose_write(
-                        round,
-                        &Source::Site(at.clone()),
-                        choice.kind,
-                        &choice.direct,
-                        &choice.keys,
-                        record,
-                        cx.table,
-                        &self.ladders,
-                        choice.introduction.as_ref(),
-                        None,
-                    );
-                    self.trace.ledger.audit.replay = replay;
-                    id
-                });
+                let element = self.record_choice(at, round, request, before, &choice, cx.table);
                 if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
