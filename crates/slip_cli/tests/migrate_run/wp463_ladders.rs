@@ -640,19 +640,90 @@ fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
-#[test]
-fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
-    let root = test_root("wp465-terminal-unit");
-    // The stringized argument pins legacy::f in the only choosing pass.
-    // Now g in acme finds ::f, whose result cannot be passed to h(int).
-    // The candidate declaration blames a different unit at the terminal check.
-    let source = r#"const char* f(int) { return "a"; }
+const UNIT_AFTER_SITE_PIN: &str = r#"const char* f(int) { return "a"; }
 namespace legacy { int f(int) { return 2; } }
 namespace legacy { int h(int) { return 0; } }
 namespace legacy { int g() { return h(f(1)); } }
 #define XX(x) (#x, x)
 int a() { return XX(legacy::f(1)); }
 "#;
+
+#[test]
+fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
+    let root = test_root("wp468-unit-pin");
+    // Give the same unit diagnostic as the terminal case below a choosing round.
+    let summary = run_with_options(&root, "2", UNIT_AFTER_SITE_PIN, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let [first, second, ..] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(second, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(second, "units_refuted"), Some(1));
+    let [unit] = rows(second, "refutations") else { panic!("{second:?}") };
+    assert_eq!(get_str(unit, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(unit, "blame"), Some("unit"));
+    let [site_pin, unit_pin] = rows(result, "pins") else { panic!("{result:?}") };
+    assert_eq!(site_pin.get("verify_round"), first.get("verify_round"));
+    assert_eq!(unit_pin.get("verify_round"), second.get("verify_round"));
+    assert_eq!(unit_pin.get("unit"), Some(&Value::Bool(true)));
+    assert_eq!(unit_pin.get("key"), unit.get("target"));
+    assert_eq!(get_u64(result, "step_back_rounds"), Some(2));
+}
+
+#[test]
+fn wp468_withdrawing_a_wrap_alone_is_not_a_step_back_round() {
+    let root = test_root("wp468-withdraw-wrap");
+    // A conflict with acme::S requests a wrap. A separate reader already
+    // needs S pinned for its stringized use. With S wrapped, other() sees
+    // int instead of the class, so the wrap fails without adding a pin.
+    let header = "namespace legacy {
+struct S { int get() const; };
+inline int other(){return S{}.get();}
+inline int S::get() const { return 0; }
+}
+";
+    let src = r#"namespace acme { using S=int; }
+#include "class.h"
+namespace legacy { int third(){return 0;} }
+int main(){return legacy::third();}
+"#;
+    let use_site = r#"#include "class.h"
+#define XX(x) (#x, x)
+int use() { return XX(sizeof(legacy::S)); }
+"#;
+    let summary = run_with_options(
+        &root,
+        "3",
+        src,
+        "",
+        &[("class.h", header), ("use.cpp", use_site)],
+        &["--site-ladders"],
+    );
+    let result = report(&summary);
+    let [first, retry, last] = rows(result, "blame") else { panic!("{result:?}") };
+    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+    assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+    let repairs = rows(result, "repairs");
+    let wrap = repairs.iter().find(|r| get_str(r, "kind") == Some("wrap")).unwrap();
+    assert_eq!(wrap.get("verify_round"), first.get("verify_round"));
+    assert_eq!(rows(wrap, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
+    assert!(repairs.iter().any(|r| {
+        get_str(r, "kind") == Some("hard_pin")
+            && r.get("verify_round") == retry.get("verify_round")
+            && r.get("lo") == wrap.get("lo")
+            && r.get("keys") == wrap.get("keys")
+    }));
+    assert_ne!(retry.get("overlay"), last.get("overlay"));
+    assert!(rows(last, "refutations").is_empty());
+    assert_eq!(get_u64(result, "step_back_rounds"), Some(1));
+}
+
+#[test]
+fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
+    let root = test_root("wp465-terminal-unit");
+    // The stringized argument pins legacy::f in the only choosing pass.
+    // Now g in acme finds ::f, whose result cannot be passed to h(int).
+    // The candidate declaration blames a different unit at the terminal check.
+    let source = UNIT_AFTER_SITE_PIN;
     let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
     let result = report(&summary);
     assert_eq!(get_u64(result, "judge_rounds"), Some(1));
