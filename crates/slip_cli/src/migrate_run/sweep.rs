@@ -762,7 +762,7 @@ impl Projection {
                 terminal = Some(round);
                 round
             } else {
-                driver.take_round()?
+                driver.take_ladder_round(basis.store)?
             };
             let (report, checked, cpu) = basis.compare(
                 round,
