@@ -1470,6 +1470,12 @@ impl Projection {
             );
             self.trials.charge_created(&self.ladders, &mut blame);
             self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
+            self.trace.ledger.audit.charge_placements(
+                context.table,
+                &self.ladders,
+                &mut blame,
+                round,
+            );
             self.splits = std::mem::take(&mut blame.splits);
             let undo = blame.rejected_pairs(
                 std::mem::take(&mut self.paired),
