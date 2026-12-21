@@ -168,7 +168,11 @@ impl Projection {
             self.survey.directive_sites.insert((path.to_vec(), offset), at.clone());
             // This reader diagnosed the original half of this exact pair.
             // A rollback that still lacks the nominee cannot clear that vote.
-            self.nomination_votes.entry(pair.clone()).or_default().insert(reader);
+            // During isolation the control can lack an opening supplied by
+            // a parked alias. Only a pair on trial earns a permanent vote.
+            if self.trace.isolation.as_ref().is_none_or(|q| q.trying_pair(pair)) {
+                self.nomination_votes.entry(pair.clone()).or_default().insert(reader);
+            }
             self.missing_view.insert(pair.clone(), at.clone());
             return true;
         }
