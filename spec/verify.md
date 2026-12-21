@@ -2985,6 +2985,10 @@ accepted by Rule S when all five hold:
    inside the site or enclosing expression up to the full-expression is
    instantiation-dependent. The innermost lambda body containing the site
    bounds that search. No generic lambda body holds the site.
+   If Kiln records a written token pair without a single-file expression
+   range, refuse with `no_node` unless translation-unit order excludes
+   the site from that pair. An implicit node with no written tokens
+   supplies no such pair.
 
    For each instantiated definition `e`, require **`pack_free(e)`** on
    each image. Kiln marks a pack by the pack flag of a template parameter

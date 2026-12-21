@@ -229,3 +229,57 @@ fn wp291_variant_requires_clause(shard: &slip_model::Shard) {
     assert_eq!(shard.outcome.status, slip_model::Status::Diagnosed);
     assert_eq!(counter(shard, "verify.sites.accepted"), 0);
 }
+
+/// The call operator and its enclosing function are distinct derived keys.
+/// Require each observer to refuse both even when the lambda closes in a header.
+#[test]
+fn wp291_generic_lambda_tails_with_and_without_an_enclosing_pack() {
+    let t = Tree::new("wp291-lambda-tails");
+    let cases = [
+        ("src/pack.cpp", "class... T", "int", "int(sizeof...(T))", "each<int, long>", true),
+        ("src/plain.cpp", "class U", "U", "3", "each", true),
+        ("src/control.cpp", "class U", "U", "3", "each", false),
+    ];
+    let tail = "  }(a);\n}\n";
+    t.write("src/tail.inc", tail);
+    for (file, params, ty, n, call, split) in cases {
+        let end = if split { "#include \"tail.inc\"\n" } else { tail };
+        t.write(
+            file,
+            &format!(
+                "namespace lib {{
+int foo(int,int); int bar(int,int);
+template <{params}> int each({ty} a) {{
+  return [](auto v) {{
+    int n = {n};
+    int r = foo(1, 2);
+    return r + n + int(v);
+{end}}}
+int ua() {{ return lib::{call}(1); }}
+"
+            ),
+        );
+    }
+    t.db(&cases.map(|(file, ..)| (file, "-std=c++20")));
+    let s = site_run(&t, &super::example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
+    assert_eq!(s.check.code(), Some(1));
+    let shards = verify_shards(&t);
+    assert_eq!(shards.len(), cases.len());
+    for (file, pack, missing, generic) in
+        [("src/pack.cpp", 1, 1, 0), ("src/plain.cpp", 0, 2, 0), ("src/control.cpp", 0, 0, 2)]
+    {
+        let shard = super::site_observer(&shards, &t, file);
+        assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
+        assert!(shard.by_outcome.is_none(), "{file}");
+        assert_eq!(
+            shard.verdict.as_ref().unwrap().kind,
+            slip_model::verdict::VerdictKind::Mismatch,
+            "{file}"
+        );
+        assert_eq!(counter(shard, "verify.findings.derived_changed"), 2, "{file}");
+        assert_eq!(counter(shard, "verify.sites.refused.pack"), pack, "{file}");
+        assert_eq!(counter(shard, "verify.sites.refused.no_node"), missing, "{file}");
+        assert_eq!(counter(shard, "verify.sites.refused.generic_lambda"), generic, "{file}");
+    }
+}
