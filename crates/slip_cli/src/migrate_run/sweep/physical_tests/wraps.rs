@@ -220,6 +220,7 @@ fn wp466_wrap_retries_its_origin_for_any_refutation_in_the_opening() {
 
 #[test]
 fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
+    use crate::verify_diagnostics::{Diagnostic, Kind, Site as Point, UnitEvidence};
     use slip_model::overlay::OverlaySpan;
     let (mut p, table) = shared_opening();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -260,7 +261,6 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
     }
     // WP-465 stores diagnostic coordinates separately from the ordinary
     // publication points. Only this rejected reader's current post image counts.
-    use crate::verify_diagnostics::{Diagnostic, Kind, Site as Point, UnitEvidence};
     for (reader, kind, digest, size, hits) in [
         (HELD, Kind::Caret, OTHER, 188, true),
         (HELD, Kind::Caret, MOVING, 188, false),
