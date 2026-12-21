@@ -223,8 +223,9 @@ pub(super) fn collect(
         };
         fields.push(("hi", json_u64(hi)));
         match &report.spellings()[i] {
-            Outcome::DenotesOther { first, found, observers, .. } => fields.extend([
+            Outcome::DenotesOther { first, found, observers, name } => fields.extend([
                 ("why", Value::Str("denotes_other".into())),
+                ("found_name", Value::Str(name.clone())),
                 ("first", json_u64(*first as u64)),
                 ("observers", json_u64(*observers)),
                 ("found", found.as_ref().map_or(Value::Null, digest)),
