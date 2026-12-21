@@ -3287,3 +3287,73 @@ fn wp496_move_request_is_held_by_the_stop() {
     assert_eq!(get_str(held, "rule"), Some("stop"));
     assert_eq!(get_str(held, "arm"), Some("max_rounds"));
 }
+
+#[test]
+fn wp496_fold_error_survey_leaves_out_read_only_dependencies() {
+    for bad in [false, true] {
+        let root = test_root(if bad { "wp496-dep-bad" } else { "wp496-dep-ok" });
+        let src = root.join("src");
+        let dep = root.join("dep");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dep).unwrap();
+        fs::write(dep.join("ro.h"), "namespace legacy { inline int dep() { return 1; } }\n")
+            .unwrap();
+        fs::write(
+            src.join("a.cpp"),
+            "#include \"../dep/ro.h\"\nnamespace legacy { int x; int y() { return dep(); } }\n",
+        )
+        .unwrap();
+        let mut tus = vec!["a.cpp"];
+        if bad {
+            fs::write(src.join("bad.cpp"), "namespace legacy { int missing;\n").unwrap();
+            tus.push("bad.cpp");
+        }
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &tus);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (k, p) in [
+            ("--db", cdb),
+            ("--owned", src),
+            ("--readonly", dep),
+            ("--store", root.join("store")),
+            ("--summary", root.join("summary")),
+        ] {
+            args.push(k.into());
+            args.push(p.into());
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, i32::from(bad), "{out} {err}");
+        let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
+        let c = summary.get("stayer_census").unwrap();
+        assert_eq!(get_u64(c, "movers").unwrap() + get_u64(c, "stayers").unwrap(), 2);
+        if bad {
+            assert_eq!(assert_unpublished(&summary, "fold_error"), 2);
+        }
+    }
+}
+
+#[test]
+fn wp496_patch_failure_preserves_the_last_round() {
+    let root = test_root("wp496-patch-failure");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.cpp"), "namespace legacy { int x; }\n").unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (k, p) in [
+        ("--db", cdb),
+        ("--owned", src.clone()),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary")),
+        ("--rounds-dir", root.join("rounds")),
+        ("--patch", src),
+    ] {
+        args.push(k.into());
+        args.push(p.into());
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(!root.join("summary").exists());
+    let last = json::parse(&fs::read(root.join("rounds/round-1.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&last, "movers"), Some(1));
+}

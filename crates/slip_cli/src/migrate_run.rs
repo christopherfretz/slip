@@ -653,6 +653,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 for t in &mut tracks {
                     t.refuse(reason.clone());
                 }
+                write_round_record(a.rounds_dir.as_deref(), &rs)?;
                 rounds.push(rs);
                 "fold_error".clone_into(&mut final_stop_reason);
                 final_edit_set = None;
@@ -1514,9 +1515,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
-        if stop_reason == "continue" {
-            write_round_record(a.rounds_dir.as_deref(), &rs)?;
-        }
+        // Preserve the attempt even if building or publishing its image
+        // fails. A completed run without changes projects this record below.
+        write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
 
         // Re-fold guard pins before applying the image. On a pin or round
@@ -1619,29 +1620,24 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     vfs_entries.push((f.path.clone(), real_blob));
                 }
             }
-            if !changed_files.is_empty() {
-                let fold = final_fold.as_ref().ok_or_else(|| {
-                    Failure::Input(
-                        "migrate run: internal error: published edits without a final fold".into(),
-                    )
-                })?;
-                check_mover_writes(&fold.mover_units, edit_set)?;
-            }
-            if let Some(patch_path) = &a.patch
-                && let Some(refused) =
-                    write_patch(&store, &built, patch_path, a.relative_to.as_deref())
-                        .map_err(crate::transform::failure)?
-            {
-                let (name, _) = crate::transform::apply::refused_name(&refused);
-                return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
-            }
-            if let Some(vfs_path) = &a.vfs {
-                let text = format_vfs_overlay(&vfs_entries)?;
-                write_file_atomic(vfs_path, text.as_bytes())?;
-            }
-            if let Some((decl_path, decl)) = declared {
-                write_file_atomic(decl_path, &decl.to_bytes())?;
-            }
+            publish_files(
+                edit_set,
+                final_fold.as_ref().map(|fold| fold.mover_units.as_slice()),
+                &vfs_entries,
+                a.vfs.as_deref(),
+                declared,
+                || {
+                    if let Some(patch_path) = &a.patch
+                        && let Some(refused) =
+                            write_patch(&store, &built, patch_path, a.relative_to.as_deref())
+                                .map_err(crate::transform::failure)?
+                    {
+                        let (name, _) = crate::transform::apply::refused_name(&refused);
+                        return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
+                    }
+                    Ok(())
+                },
+            )?;
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.
@@ -1670,10 +1666,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let unpublished = changed_files.is_empty().then(|| {
         Unpublished::new(&final_stop_reason, final_fold.as_ref(), survey_shards, &blob_store, &rule)
     });
-    if let Some(last) = rounds.last_mut() {
-        if let Some(stopped) = &unpublished {
-            stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
-        }
+    if let (Some(last), Some(stopped)) = (rounds.last_mut(), &unpublished) {
+        stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
         write_round_record(a.rounds_dir.as_deref(), last)?;
     }
 
@@ -2975,6 +2969,34 @@ fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
     json::write_pretty(&doc).map_err(|e| Failure::Input(format!("vfs overlay: {e}")))
 }
 
+/// Check the final write subjects before any of the public outputs.
+/// Every changed file has one VFS entry, even without a requested VFS.
+fn publish_files(
+    set: &EditSet,
+    movers: Option<&[Digest]>,
+    entries: &[(Vec<u8>, PathBuf)],
+    vfs: Option<&Path>,
+    declared: Option<(&PathBuf, Declared)>,
+    patch: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !entries.is_empty() {
+        let movers = movers.ok_or_else(|| {
+            Failure::Input(
+                "migrate run: internal error: published edits without a final fold".into(),
+            )
+        })?;
+        check_mover_writes(movers, set)?;
+    }
+    patch()?;
+    if let Some(path) = vfs {
+        write_file_atomic(path, format_vfs_overlay(entries)?.as_bytes())?;
+    }
+    if let Some((path, decl)) = declared {
+        write_file_atomic(path, &decl.to_bytes())?;
+    }
+    Ok(())
+}
+
 fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()> {
     let Some(dir) = rounds_dir else { return Ok(()) };
     let path = dir.join(format!("round-{}.json", rs.round));
@@ -3617,6 +3639,37 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp496_corrupt_mover_stops_publication_before_the_patch() {
+        let json =
+            json::parse(include_bytes!("../../slip_model/tests/golden/editset.json")).unwrap();
+        let set = EditSet::from_json(&json).unwrap();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let first = set.edits[0].subjects[0];
+        let mut written = false;
+        let result = publish_files(
+            &set,
+            Some(&[first, content_digest(b"unwritten")]),
+            &entries,
+            None,
+            None,
+            || {
+                written = true;
+                Ok(())
+            },
+        );
+        assert!(!written);
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("2 reported movers, 1 covered by final writes"))
+        );
+        publish_files(&set, Some(&[first]), &entries, None, None, || {
+            written = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(written);
+    }
 
     fn track() -> UnitTrack {
         UnitTrack {
