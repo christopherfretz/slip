@@ -160,7 +160,11 @@ fn wp511_off_falls_through_to_the_existing_pin() {
     stayed(&root, &result);
     let ladder = report(&result);
     assert_eq!(rows(ladder, "pins").len(), 1);
-    assert_eq!(get_str(&rows(ladder, "repairs")[0], "kind"), Some("hard_pin"));
+    let repair = &rows(ladder, "repairs")[0];
+    assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
+    assert!(rows(repair, "skipped").iter().any(|s| {
+        get_str(s, "kind") == Some("old_spelling_alias") && get_str(s, "reason") == Some("disabled")
+    }));
 }
 
 #[test]
@@ -230,6 +234,21 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
         let ladder = report(&result);
         assert_eq!(rows(ladder, "pins").len(), 1, "{tag}");
         let first = &rows(ladder, "repairs")[0];
+        if matches!(tag, "overload" | "later" | "dependency") {
+            // WP-514 excludes a second declaration in the old view before
+            // any trial, including one known only from another reader.
+            assert!(
+                rows(ladder, "repairs").iter().all(|r| {
+                    get_str(r, "kind") != Some("old_spelling_alias")
+                        && rows(r, "skipped").iter().any(|s| {
+                            get_str(s, "kind") == Some("old_spelling_alias")
+                                && get_str(s, "reason") == Some("same_name_stays")
+                        })
+                }),
+                "{tag}: {first:?}"
+            );
+            continue;
+        }
         assert_eq!(get_str(first, "kind"), Some("old_spelling_alias"), "{tag}");
         let rejected = &rows(ladder, "blame")[1];
         assert!(

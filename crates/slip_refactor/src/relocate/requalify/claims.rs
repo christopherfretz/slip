@@ -2358,9 +2358,42 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "alias_tests.rs"]
+mod alias_tests;
+
 /// Read the selected lookup at each written component. For `T::get`
 /// the importable name is the type qualifier, not its member. An absent
 /// route is never inferred from the selected entity or the lexical scope.
+fn old_lookup(
+    ast: &Ast,
+    ns: &mut NsCache<'_>,
+    chain: &[WrittenRefId],
+) -> Result<DeclId, &'static str> {
+    use slip_kiln::kiln::ast::written_refs::RouteKind;
+    let wr = &ast.written_refs;
+    let mut reason = "route_unknown";
+    for &id in chain.iter().rev() {
+        if !wr.routes_complete(id) {
+            continue;
+        }
+        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
+            let d = route.found;
+            if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias) {
+                continue;
+            }
+            reason = "not_old_namespace_route";
+            if matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. })
+                && ast.shadow_using(d).is_none()
+                && ns.under_from(ast, ast.enclosing_namespace(d))
+            {
+                return Ok(d);
+            }
+        }
+    }
+    Err(reason)
+}
+
 fn record_old_name(
     input: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -2369,44 +2402,25 @@ fn record_old_name(
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
-    use slip_kiln::kiln::ast::written_refs::RouteKind;
     if !matches!(claim.stance, Stance::Refuse { .. }) {
         return;
     }
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
-    let mut target = Err("route_unknown");
     let mut enumerator = None;
-    'components: for &id in chain.iter().rev() {
-        if !wr.routes_complete(id) {
-            continue;
+    let target = old_lookup(ast, ns, &chain).and_then(|d| {
+        let owner = namespace_scope_unit(ast, keys, d);
+        let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else {
+            return Err("not_nameable");
+        };
+        if ast.decls.get(d).kind() == DeclKind::EnumConstant {
+            enumerator = keys.designator(d);
+        } else if entity != unit {
+            return Err("not_nameable");
         }
-        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
-            let d = route.found;
-            let kind = ast.decls.get(d).kind();
-            if matches!(kind, DeclKind::Namespace | DeclKind::NamespaceAlias) {
-                continue;
-            }
-            target = Err("not_old_namespace_route");
-            if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. })
-                || ast.shadow_using(d).is_some()
-                || !ns.under_from(ast, ast.enclosing_namespace(d))
-            {
-                continue;
-            }
-            let owner = namespace_scope_unit(ast, keys, d);
-            target = Err("not_nameable");
-            let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else { continue };
-            if kind == DeclKind::EnumConstant {
-                enumerator = keys.designator(d);
-            } else if entity != unit {
-                continue;
-            }
-            target = Ok((entity, unit));
-            break 'components;
-        }
-    }
+        Ok((entity, unit))
+    });
     // A rebuilt claim may cover only its first token. Join a diagnostic
     // on any other component of the same written chain to that claim.
     let components: Vec<_> = chain

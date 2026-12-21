@@ -15,6 +15,9 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{json_obj, json_u64};
 
+pub(super) const REPAIR_ORDER: [&str; 4] =
+    ["wrap", "forwarder", "old_spelling_alias", "co_location"];
+
 #[derive(Clone, Default)]
 pub(super) struct Trials {
     pub exhausted: BTreeSet<Site>,
@@ -68,7 +71,7 @@ pub(super) struct Context<'a> {
 impl Trials {
     /// Carry the rejected prefix of the repair order across a rollback.
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
-        for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+        for name in REPAIR_ORDER {
             self.attempted.insert((at.clone(), name));
             if name == kind {
                 return;
@@ -333,7 +336,7 @@ impl Trials {
                 })
             {
                 keys.clear();
-                for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+                for name in REPAIR_ORDER {
                     attempt(name, "covered_by_same_round_wrap");
                 }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
@@ -381,7 +384,7 @@ impl Trials {
                 skipped.pop();
             }
         } else {
-            for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+            for name in REPAIR_ORDER {
                 attempt(name, "atomic_definition_or_insertion");
             }
             if matches!(at, Site::Range(_)) {
@@ -505,6 +508,9 @@ fn alias_target<'a>(
     subjects: &BTreeSet<Digest>,
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(Digest, Digest), &'a str> {
+    if cx.table.aliases_disabled {
+        return Err("disabled");
+    }
     if !direct {
         return Err("not_direct_base");
     }
