@@ -15,19 +15,15 @@
 //! subset of TOML `bench/corpora.toml` uses, with array tables added.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use slip_exec::store::{Access, Store};
 use slip_model::json::{self, Value};
 use slip_model::migrate::Policy;
-use slip_model::{Digest, Excluded, Plan, Reason};
 
 use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
@@ -703,198 +699,10 @@ pub fn find<'a>(targets: &'a [Target], name: &str) -> Result<&'a Target, String>
 // ---------------------------------------------------------------------------
 // The filtered compilation database
 
-/// One compile-database entry left out by the interim WP-481 harness filter
-/// because `slip plan` excluded it as `not_a_compile` or `unsupported_language`.
-/// Removed once Kiln's preprocess-only record for excluded entries lands
-/// (`docs/wp/WP-481.md`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LeftOutEntry {
-    pub path: String,
-    pub language: String,
-}
-
-fn left_out_label(ex: &Excluded) -> Option<String> {
-    match ex.reason {
-        Reason::NotACompile => Some("not_a_compile".to_owned()),
-        Reason::UnsupportedLanguage => {
-            Some(if ex.detail.is_empty() || ex.detail.chars().any(char::is_whitespace) {
-                "unsupported_language".to_owned()
-            } else {
-                ex.detail.clone()
-            })
-        }
-        Reason::UnsupportedFlag
-        | Reason::MissingFile
-        | Reason::MalformedEntry
-        | Reason::UnsupportedCompiler => None,
-    }
-}
-
-/// Runs `slip plan` on the unfiltered compilation database `db` in a scratch
-/// directory under `work` and returns the 0-based entry indices that `slip plan`
-/// excluded with [`Reason::NotACompile`] or [`Reason::UnsupportedLanguage`],
-/// mapped to their display label. Every entry `slip plan` keeps (or excludes
-/// for any other reason) is absent from the returned map.
-fn plan_excluded_entries(
-    slip: &Path,
-    db: &[u8],
-    work: &Path,
-) -> Result<BTreeMap<u64, String>, String> {
-    struct CleanDir<'a> {
-        parent: &'a Path,
-        dir: &'a Path,
-    }
-    impl Drop for CleanDir<'_> {
-        fn drop(&mut self) {
-            let _ = slip_run::remove_tree(self.parent, self.dir);
-        }
-    }
-
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    fs::create_dir_all(work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
-    let canon_work =
-        fs::canonicalize(work).map_err(|e| format!("cannot resolve {}: {e}", work.display()))?;
-    let scratch = canon_work.join(format!(
-        "plan-filter-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&scratch).map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
-    let _clean = CleanDir { parent: &canon_work, dir: &scratch };
-
-    let db_path = scratch.join("compile_commands.json");
-    let store_dir = scratch.join("store");
-    let err_path = scratch.join("plan.stderr");
-    fs::write(&db_path, db).map_err(|e| format!("cannot write {}: {e}", db_path.display()))?;
-    let err_file = fs::File::create(&err_path)
-        .map_err(|e| format!("cannot create {}: {e}", err_path.display()))?;
-
-    let args = [
-        OsString::from("plan"),
-        OsString::from("--db"),
-        db_path.into_os_string(),
-        OsString::from("--store"),
-        store_dir.clone().into_os_string(),
-    ];
-    let ran = slip_run::run_to(slip, &args, Stdio::from(err_file))?;
-    // `slip plan` exits 0 when no non-`not_a_compile` exclusions occurred and
-    // 1 (`status::FINDINGS`) when any other exclusion occurred.
-    if !matches!(ran.status, 0 | 1) {
-        let stderr = fs::read_to_string(&err_path).unwrap_or_default();
-        return Err(format!(
-            "database filter: `slip plan` failed (exit {}): {}",
-            ran.status,
-            stderr.trim()
-        ));
-    }
-    let hex = slip_run::line(&ran.stdout, "plan")
-        .ok_or_else(|| "database filter: `slip plan` produced no `plan <id>` line".to_owned())?;
-    let id = Digest::from_hex(hex)
-        .ok_or_else(|| format!("database filter: `slip plan` returned invalid plan id `{hex}`"))?;
-    let store = Store::open(&store_dir, Access::Shared)
-        .map_err(|e| format!("database filter: cannot open {}: {e}", store_dir.display()))?;
-    let bytes = store
-        .read_plan(&id)
-        .map_err(|e| format!("database filter: cannot read plan {id}: {e}"))?
-        .ok_or_else(|| format!("database filter: plan {id} missing from store"))?;
-    let plan =
-        Plan::from_bytes(&bytes).map_err(|e| format!("database filter: invalid plan {id}: {e}"))?;
-
-    let mut excluded = BTreeMap::new();
-    for ex in &plan.excluded {
-        if ex.configuration != 0 {
-            continue;
-        }
-        if let Some(label) = left_out_label(ex) {
-            excluded.insert(ex.entry, label);
-        }
-    }
-    Ok(excluded)
-}
-
-/// Formats `db_entries_left_out=<n>(<reason>)` when non-empty.
-pub fn db_entries_left_out_text(left_out: &[LeftOutEntry]) -> Option<String> {
-    if left_out.is_empty() {
-        return None;
-    }
-    let mut by_lang: BTreeMap<&str, usize> = BTreeMap::new();
-    for entry in left_out {
-        *by_lang.entry(entry.language.as_str()).or_insert(0) += 1;
-    }
-    let detail = if by_lang.len() == 1 {
-        let (lang, _) = by_lang.into_iter().next().unwrap();
-        lang.to_owned()
-    } else {
-        by_lang.into_iter().map(|(lang, n)| format!("{lang}:{n}")).collect::<Vec<_>>().join(",")
-    };
-    Some(format!("db_entries_left_out={}({detail})", left_out.len()))
-}
-
-/// Logs the entries left out by the interim planner-backed database filter.
-pub fn log_left_out(out: &mut dyn Write, left_out: &[LeftOutEntry]) {
-    if let Some(tag) = db_entries_left_out_text(left_out) {
-        say(out, &format!("database filter: {tag} (interim unsupported-language filter)"));
-        for entry in left_out {
-            say(out, &format!("  left out ({}): {}", entry.language, entry.path));
-        }
-    }
-}
-
-/// Output of [`filter_database_with_plan`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FilteredDatabase {
-    pub database: Vec<u8>,
-    pub missing: Vec<String>,
-    pub left_out: Vec<LeftOutEntry>,
-}
-
-/// The entries of the compilation database `db` whose `file` (resolved
-/// against the entry's `directory`) is one of `units`, relative to `src`:
-/// each entry byte for byte as the database writes it, in its order. Runs
-/// `slip plan` on the unfiltered `db` and leaves out only the entries that
-/// `slip plan` excludes with `not_a_compile` or `unsupported_language`
-/// (matched by entry index); every entry `slip plan` keeps (or excludes for
-/// any other reason) is retained.
-pub fn filter_database_with_plan(
-    slip: &Path,
-    db: &[u8],
-    src: &Path,
-    units: &BTreeSet<String>,
-    work: &Path,
-) -> Result<FilteredDatabase, String> {
-    let spans = array_spans(db)?;
-    let excluded = plan_excluded_entries(slip, db, work)?;
-    let mut kept: Vec<&[u8]> = Vec::new();
-    let mut found = BTreeSet::new();
-    let mut left_out = Vec::new();
-    for (idx, span) in spans.into_iter().enumerate() {
-        let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
-        let (Some(dir), Some(file)) = (
-            entry.get("directory").and_then(Value::as_str),
-            entry.get("file").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        if let Ok(rel) = closure::root_relative(file, Path::new(dir), src)
-            && units.contains(&rel)
-        {
-            found.insert(rel.clone());
-            if let Some(language) = excluded.get(&(idx as u64)) {
-                left_out.push(LeftOutEntry { path: rel, language: language.clone() });
-            } else {
-                kept.push(span);
-            }
-        }
-    }
-    let missing = units.iter().filter(|u| !found.contains(*u)).cloned().collect();
-    Ok(FilteredDatabase { database: join_entries(&kept), missing, left_out })
-}
-
 /// The entries of the compilation database `db` whose `file` (resolved
 /// against the entry's `directory`) is one of `units`, relative to `src`:
 /// each entry byte for byte as the database writes it, in its order. Also
-/// returns the units no entry compiles. Performs pure unit selection without
-/// invoking `slip plan`.
+/// returns the units no entry compiles.
 pub fn filter_database(
     db: &[u8],
     src: &Path,
@@ -922,51 +730,8 @@ pub fn filter_database(
 }
 
 /// Select the database entries of a whole path slice, comparing the same
-/// real path as the plan's observer selection. Runs `slip plan` on the
-/// unfiltered `db` and leaves out only the entries that `slip plan` excludes
-/// with `not_a_compile` or `unsupported_language` (matched by entry index);
-/// every entry `slip plan` keeps (or excludes for any other reason) is
-/// retained.
-pub fn filter_database_paths_with_plan(
-    slip: &Path,
-    db: &[u8],
-    only: &[String],
-    work: &Path,
-) -> Result<(Vec<u8>, Vec<LeftOutEntry>), String> {
-    let spans = array_spans(db)?;
-    let excluded = plan_excluded_entries(slip, db, work)?;
-    let mut kept = Vec::new();
-    let mut left_out = Vec::new();
-    for (idx, span) in spans.into_iter().enumerate() {
-        let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
-        let path = entry.get("file").and_then(Value::as_str).and_then(|file| {
-            let dir = entry.get("directory").and_then(Value::as_str)?;
-            Some(Path::new(dir).join(file))
-        });
-        let matched = path.as_ref().is_none_or(|path| {
-            let path = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-            let bytes = path.as_os_str().as_encoded_bytes();
-            only.iter().any(|p| p.is_empty() || bytes.windows(p.len()).any(|b| b == p.as_bytes()))
-        });
-        if matched {
-            if let Some(language) = excluded.get(&(idx as u64)) {
-                let display = path
-                    .as_ref()
-                    .map(|p| {
-                        fs::canonicalize(p).unwrap_or_else(|_| p.clone()).display().to_string()
-                    })
-                    .unwrap_or_default();
-                left_out.push(LeftOutEntry { path: display, language: language.clone() });
-            } else {
-                kept.push(span);
-            }
-        }
-    }
-    Ok((join_entries(&kept), left_out))
-}
-
-/// Select the database entries of a whole path slice, comparing the same
-/// real path as the plan's observer selection, without invoking `slip plan`.
+/// real path as the plan's observer selection. Retain unknown entries so
+/// the plan can report exclusions and withhold the premise.
 pub fn filter_database_paths(db: &[u8], only: &[String]) -> Result<Vec<u8>, String> {
     let mut kept = Vec::new();
     for span in array_spans(db)? {
@@ -975,12 +740,11 @@ pub fn filter_database_paths(db: &[u8], only: &[String]) -> Result<Vec<u8>, Stri
             let dir = entry.get("directory").and_then(Value::as_str)?;
             Some(Path::new(dir).join(file))
         });
-        let matched = path.as_ref().is_none_or(|path| {
-            let path = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if path.is_none_or(|path| {
+            let path = fs::canonicalize(&path).unwrap_or(path);
             let bytes = path.as_os_str().as_encoded_bytes();
             only.iter().any(|p| p.is_empty() || bytes.windows(p.len()).any(|b| b == p.as_bytes()))
-        });
-        if matched {
+        }) {
             kept.push(span);
         }
     }
@@ -1205,25 +969,18 @@ pub struct Selection {
     pub units: BTreeSet<String>,
     /// Closure units no database entry compiles.
     pub missing: Vec<String>,
-    /// Entries left out by the interim WP-481 unsupported-language filter.
-    pub left_out: Vec<LeftOutEntry>,
     /// The filtered database.
     pub database: Vec<u8>,
 }
 
 /// Configures a scratch build of `c` with a file API query, reads the
 /// closures of `t`'s tests, takes out the excluded units and filters the
-/// corpus database to the rest using `slip plan`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "closure target, corpus, layout, scratch, slip, env, out"
-)]
+/// corpus database to the rest.
 pub(crate) fn closure_selection(
     t: &Target,
     c: &Corpus,
     layout: &Layout,
     scratch: &Path,
-    slip: &Path,
     env: &Env,
     out: &mut dyn Write,
 ) -> Result<Selection, String> {
@@ -1265,16 +1022,22 @@ pub(crate) fn closure_selection(
     let model = closure::read_codemodel(&build)?;
     let db = fs::read(layout.database())
         .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
-    select(t, &model, &build, &layout.source_dir(c), &layout.src, &db, slip, &tmp)
+    select(t, &model, &build, &layout.source_dir(c), &layout.src, &db)
 }
 
-fn select_units(
+/// The selection of `t` from `model`, the codemodel of the scratch build
+/// `build`: the union of the link closures of its tests, less its excluded
+/// units (an excluded unit outside the closure is an error), and the
+/// entries of the corpus database `db` for the rest. Units are relative to
+/// `src`; the codemodel's sources to `source_dir`.
+fn select(
     t: &Target,
     model: &BTreeMap<String, closure::TargetInfo>,
     build: &Path,
     source_dir: &Path,
     src: &Path,
-) -> Result<(Vec<String>, BTreeSet<String>), String> {
+    db: &[u8],
+) -> Result<Selection, String> {
     let mut targets = BTreeSet::new();
     let mut units = BTreeSet::new();
     for test in &t.tests {
@@ -1295,34 +1058,8 @@ fn select_units(
             ));
         }
     }
-    Ok((targets.into_iter().collect(), units))
-}
-
-/// The selection of `t` from `model`, the codemodel of the scratch build
-/// `build`: the union of the link closures of its tests, less its excluded
-/// units (an excluded unit outside the closure is an error), and the
-/// entries of the corpus database `db` for the rest. Units are relative to
-/// `src`; the codemodel's sources to `source_dir`.
-#[allow(clippy::too_many_arguments, reason = "selection target, codemodel, paths, db, slip, work")]
-fn select(
-    t: &Target,
-    model: &BTreeMap<String, closure::TargetInfo>,
-    build: &Path,
-    source_dir: &Path,
-    src: &Path,
-    db: &[u8],
-    slip: &Path,
-    work: &Path,
-) -> Result<Selection, String> {
-    let (targets, units) = select_units(t, model, build, source_dir, src)?;
-    let filtered = filter_database_with_plan(slip, db, src, &units, work)?;
-    Ok(Selection {
-        targets,
-        units,
-        missing: filtered.missing,
-        left_out: filtered.left_out,
-        database: filtered.database,
-    })
+    let (database, missing) = filter_database(db, src, &units)?;
+    Ok(Selection { targets: targets.into_iter().collect(), units, missing, database })
 }
 
 /// The migration options of `t` under `o`.
@@ -1348,7 +1085,6 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         keep_failed: o.keep,
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
-        db_entries_left_out: Vec::new(),
         plan_only: o.plan_only,
     }
 }
@@ -1431,9 +1167,7 @@ pub fn run(
             .map_or_else(|| repo.join("target"), PathBuf::from)
             .join("corpus-targets");
         let dir = base.join(&t.name);
-        let slip = env.find_slip(repo, o.slip.as_deref()).map_err(Failure::Error)?;
-        let sel =
-            closure_selection(t, c, &layout, &dir, &slip, env, out).map_err(Failure::Error)?;
+        let sel = closure_selection(t, c, &layout, &dir, env, out).map_err(Failure::Error)?;
         scratch = Some((base, dir));
         say(
             out,
@@ -1448,7 +1182,6 @@ pub fn run(
         for m in sel.missing.iter().take(20) {
             say(out, &format!("  no database entry: {m}"));
         }
-        log_left_out(out, &sel.left_out);
         selection.push(("closure_units", Value::Int(i128::try_from(sel.units.len()).unwrap_or(0))));
         result_fields.push((
             "closure",
@@ -1469,7 +1202,6 @@ pub fn run(
         ));
         opts.closed_world &= sel.missing.is_empty();
         opts.database = Database::Filtered(sel.database);
-        opts.db_entries_left_out = sel.left_out;
     }
     if let Some((base, dir)) = &scratch
         && !o.keep
@@ -1642,14 +1374,6 @@ fn append_premise_and_wp481_fields(line: &mut String, point: &Value, result: Opt
     {
         line.push(' ');
         line.push_str(&status);
-    }
-    if let Some(left_out) = point
-        .get("db_entries_left_out")
-        .and_then(Value::as_str)
-        .or_else(|| result.and_then(|r| r.get("db_entries_left_out")).and_then(Value::as_str))
-    {
-        line.push(' ');
-        line.push_str(left_out);
     }
 }
 
@@ -2392,12 +2116,8 @@ mod tests {
                     [t.one]\nbase = \"t\"\ntests = [\"T1\"]\ntier = \"manual\"\nstate = \"planned\"\n\
                     [[t.one.excluded]]\nunit = \"llvm/lib/x.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
         let targets = parse(text).unwrap();
-        let select_unfiltered = |t: &Target| -> Result<Selection, String> {
-            let (targets, units) = select_units(t, &model, &build, source_dir, src)?;
-            let (database, missing) = filter_database(db.as_bytes(), src, &units)?;
-            Ok(Selection { targets, units, missing, left_out: Vec::new(), database })
-        };
-        let sel = select_unfiltered(target(&targets, "t")).unwrap();
+        let sel =
+            select(target(&targets, "t"), &model, &build, source_dir, src, db.as_bytes()).unwrap();
         let selection = super::super::support_tests::obj(selection_fields(
             target(&targets, "t"),
             sel.units.len(),
@@ -2420,7 +2140,8 @@ mod tests {
                 .join(",\n")
         );
         assert_eq!(String::from_utf8(sel.database).unwrap(), want);
-        let err = select_unfiltered(target(&targets, "t.one")).unwrap_err();
+        let err = select(target(&targets, "t.one"), &model, &build, source_dir, src, db.as_bytes())
+            .unwrap_err();
         assert!(err.contains("excludes `llvm/lib/x.cpp`, which is not in the closure"), "{err}");
     }
 
@@ -2683,14 +2404,7 @@ mod tests {
         let src = Path::new("/c/llvm/src");
         let source_dir = Path::new("/c/llvm/src/llvm");
         let build = Path::new("/c/llvm/build");
-        let (_, units) = select_units(support, &model, build, source_dir, src).unwrap();
-        let sel = Selection {
-            targets: Vec::new(),
-            units,
-            missing: Vec::new(),
-            left_out: Vec::new(),
-            database: Vec::new(),
-        };
+        let sel = select(support, &model, build, source_dir, src, b"[]").unwrap();
 
         // 1. Every compiled unit in SupportTests + LLVMCore is covered by `owned`.
         for unit in &sel.units {
@@ -2838,9 +2552,7 @@ state = \"planned\"
           {"directory":"/c/tiny/build","command":"cc -c ../src/lib/ir.cpp","file":"../src/lib/ir.cpp"},
           {"directory":"/c/tiny/build","command":"cc -c ../src/lib/rem.cpp","file":"../src/lib/rem.cpp"}
         ]"#;
-        let (targets, units) = select_units(root, &model, build, src, src).unwrap();
-        let (database, missing) = filter_database(db, src, &units).unwrap();
-        let sel = Selection { targets, units, missing, left_out: Vec::new(), database };
+        let sel = select(root, &model, build, src, src, db).unwrap();
         assert_eq!(sel.targets, ["ExtraDep", "ExtraLib", "Support", "T1"]);
         assert_eq!(
             sel.units,
@@ -3089,55 +2801,6 @@ state = \"planned\"
     }
 
     #[test]
-    fn wp481_left_out_formatting_and_label_rules() {
-        let left_out = vec![
-            LeftOutEntry {
-                path: "blake3_sse2_x86-64_unix.S".to_owned(),
-                language: "assembler-with-cpp".to_owned(),
-            },
-            LeftOutEntry { path: "preprocess.c".to_owned(), language: "not_a_compile".to_owned() },
-        ];
-        assert_eq!(
-            db_entries_left_out_text(&left_out).as_deref(),
-            Some("db_entries_left_out=2(assembler-with-cpp:1,not_a_compile:1)")
-        );
-        assert_eq!(
-            db_entries_left_out_text(&left_out[..1]).as_deref(),
-            Some("db_entries_left_out=1(assembler-with-cpp)")
-        );
-        assert_eq!(db_entries_left_out_text(&[]), None);
-
-        let ex = |reason, detail: &str| Excluded {
-            configuration: 0,
-            entry: 0,
-            file: b"a.S".to_vec(),
-            reason,
-            detail: detail.to_owned(),
-        };
-        assert_eq!(
-            left_out_label(&ex(Reason::NotACompile, "input `a.S` is not a source file")).as_deref(),
-            Some("not_a_compile")
-        );
-        assert_eq!(
-            left_out_label(&ex(Reason::UnsupportedLanguage, "assembler-with-cpp")).as_deref(),
-            Some("assembler-with-cpp")
-        );
-        assert_eq!(
-            left_out_label(&ex(Reason::UnsupportedLanguage, "input `no_ext` has no extension"))
-                .as_deref(),
-            Some("unsupported_language")
-        );
-        for kept_reason in [
-            Reason::UnsupportedFlag,
-            Reason::MissingFile,
-            Reason::MalformedEntry,
-            Reason::UnsupportedCompiler,
-        ] {
-            assert_eq!(left_out_label(&ex(kept_reason, "detail")), None, "{kept_reason:?}");
-        }
-    }
-
-    #[test]
     fn wp499_target_line_counts_distinct_withheld_files_and_names() {
         let result = json::parse(
             br#"{"assumptions":{"requested":true,"enabled":true,"excluded":[
@@ -3153,19 +2816,17 @@ state = \"planned\"
     }
 
     #[test]
-    fn wp481_target_line_prints_assumptions_and_db_entries_left_out() {
+    fn wp481_target_line_prints_assumptions() {
         let on_point = json::parse(
             br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
                  "rounds":1,"closed_world":true,
                  "assumptions_status":"assumptions=on",
-                 "db_entries_left_out":"db_entries_left_out=4(assembler-with-cpp)",
                  "totals":{"total":10,"verified":10,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
                            "verify_rejected":0,"refused":0,"frozen":0,"broken":0,"wrong":0}}"#,
         )
         .unwrap();
         let l_on = line(&on_point, None);
         assert!(l_on.contains("assumptions=on"), "{l_on}");
-        assert!(l_on.contains("db_entries_left_out=4(assembler-with-cpp)"), "{l_on}");
 
         let off_point = json::parse(
             br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",

@@ -122,9 +122,6 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
-    /// Entries left out of the filtered database because Slip does not parse
-    /// their language (WP-481 interim harness filter).
-    pub db_entries_left_out: Vec<super::targets::LeftOutEntry>,
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
@@ -587,7 +584,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
-            db_entries_left_out: Vec::new(),
             closed_world: false,
             plan_only: false,
         },
@@ -811,21 +807,18 @@ pub fn run_recorded(
     let run_tag = run_tag(&opts.from, &opts.to, std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
-    let mut effective_opts;
-    let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
-        let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
-        let (filtered, left_out) =
-            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
-                .map_err(e)?;
-        super::targets::log_left_out(out, &left_out);
-        effective_opts = opts.clone();
-        effective_opts.database = Database::Filtered(filtered);
-        effective_opts.db_entries_left_out.extend(left_out);
-        &effective_opts
-    } else {
-        opts
-    };
-    let database = match &opts.database {
+    let sliced;
+    let database =
+        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+            sliced = Database::Filtered(
+                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
+            );
+            &sliced
+        } else {
+            &opts.database
+        };
+    let database = match database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = work_dir.join("compile_commands.json");
@@ -1665,7 +1658,6 @@ fn execute_run(
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
-    let left_out_tag = super::targets::db_entries_left_out_text(&opts.db_entries_left_out);
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
@@ -1690,11 +1682,18 @@ fn execute_run(
         outcomes_line.push(' ');
         outcomes_line.push_str(tag);
     }
-    if let Some(tag) = &left_out_tag {
-        outcomes_line.push(' ');
-        outcomes_line.push_str(tag);
-    }
     say(out, &outcomes_line);
+    if let Some(rows) =
+        summary.assumptions.as_ref().and_then(|a| a.get("excluded")).and_then(members)
+    {
+        for row in rows {
+            if let (Some(path), Some(class)) = (get_str(row, "path"), get_str(row, "class")) {
+                let complete =
+                    if matches!(class, "clear" | "touches_run") { " (complete)" } else { "" };
+                say(out, &format!("  excluded {path}: {class}{complete}"));
+            }
+        }
+    }
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -1929,23 +1928,6 @@ fn execute_run(
         }
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
-        if let Some(tag) = &left_out_tag {
-            fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
-            fields.push((
-                "db_entries_left_out_entries".to_owned(),
-                Value::Array(
-                    opts.db_entries_left_out
-                        .iter()
-                        .map(|entry| {
-                            obj(vec![
-                                ("path", Value::Str(strip_prefixes(&entry.path, &prefixes))),
-                                ("language", Value::Str(entry.language.clone())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ));
-        }
     }
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
@@ -2004,9 +1986,6 @@ fn execute_run(
     }
     if let Some(tag) = assumptions_status {
         history.push(("assumptions_status", Value::Str(tag)));
-    }
-    if let Some(tag) = left_out_tag {
-        history.push(("db_entries_left_out", Value::Str(tag)));
     }
 
     if fold_failed {
