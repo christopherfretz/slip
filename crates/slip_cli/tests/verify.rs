@@ -5648,3 +5648,16 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     assert_eq!(second.to_bytes(), run(false).to_bytes());
     assert_eq!(second.to_bytes(), run(true).to_bytes());
 }
+
+/// A stuck opening cannot contain the explicit specialisation of a moved
+/// primary. Exercise the judge with this broken image independently of S7.
+#[test]
+fn wp466_specialisation_in_the_wrong_namespace_is_refuted() {
+    let pre = "namespace legacy { template<class T> struct Box {}; }\n\
+               namespace legacy { template<> struct Box<int> {}; }\n";
+    let bad = pre.replacen("namespace legacy", "namespace acme", 1);
+    let (out, report) = wp261_one("wp466-separated", pre, &bad, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    wp261_verifies("wp466-together", pre, &pre.replace("legacy", "acme"), None);
+}

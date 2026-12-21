@@ -234,6 +234,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     };
     // Publish only after the parse and its callback have both succeeded.
     if !params.declared.rules().is_empty() {
+        shard.pending_sites =
+            crate::migrate_run::pending::publish(store, post.ownership_pending.as_ref())?;
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
     post.counters.append(&mut shard.counters);
@@ -1408,7 +1410,7 @@ struct Post {
     /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
-    ownership_pending: Option<slip_model::ownership::Pending>,
+    ownership_pending: Option<slip_digest::OwnershipPending>,
     /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
     /// conditional groups hidden by a command-line `-D` or `-U` under a
     /// non-empty rule table, and their summed count for
@@ -1563,8 +1565,7 @@ impl Post {
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let token_homes = (!output.token_homes.is_empty()).then_some(output.token_homes);
-        let ownership_pending =
-            output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
+        let ownership_pending = output.ownership_pending.filter(|_| counted);
         let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
             cmdline_skipped_section(&output.cmdline_skipped_groups)
         } else {
@@ -1741,7 +1742,7 @@ impl Post {
         out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
-        out.ownership_pending = ownership_pending;
+        out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
         out.by_outcome = by_outcome;
