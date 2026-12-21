@@ -14,6 +14,9 @@ pub(super) struct Memory {
     // subjects move. Never transfer insertion ranks or source offsets.
     bases: BTreeMap<Site, Digest>,
     writes: BTreeMap<Digest, &'static str>,
+    // A split nomination has a generated successor, absent from the
+    // planner's static rungs. Keep the evidence, never the old insertion.
+    pairs: BTreeMap<Choice, (u64, blame::directives::Split)>,
     spent: BTreeMap<Digest, BTreeSet<&'static str>>,
     retried: BTreeSet<Choice>,
     retried_units: BTreeSet<Digest>,
@@ -129,6 +132,78 @@ impl Trace {
 }
 
 impl Projection {
+    // A pin decision replaces the map, not the other votes in its
+    // judgment. Advance spelling choices and request write repairs now.
+    // A new pin (including co-location) needs evidence on the rebuilt map.
+    pub(super) fn step_before_replan(
+        &mut self,
+        blame: &mut blame::Round,
+        round: u64,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) {
+        self.trials.rejected_trials(&mut self.ladders, &mut blame.failures, &mut self.pins);
+        self.trace.cursor.provisional = blame.failures.keys().cloned().collect();
+        self.step(&blame.failures, round, false, live, Some(cx));
+        self.trace.cursor.provisional.clear();
+    }
+
+    pub(super) fn remember_pairs(&mut self, cx: Context<'_>, live: &BTreeSet<Digest>, round: u64) {
+        if self.splits.is_empty() {
+            return;
+        }
+        let ids = Identities::new(&self.ladders, cx.table, live);
+        for (at, pairs) in &self.splits {
+            let l = &self.ladders.sites[at];
+            if l.unit.is_none()
+                && l.number() != 0
+                && pairs.len() == 1
+                && !matches!(at, Site::Range(r) if self.ladders.nominations.contains_key(r))
+            {
+                let choice = ids.choice(&self.ladders, at, l.chosen());
+                if self.trace.quality(&choice).is_some() {
+                    self.trace.cursor.pairs.insert(choice, (round, pairs.first().unwrap().clone()));
+                }
+            }
+        }
+    }
+
+    fn replay_pairs(&mut self, cx: Context<'_>, live: &BTreeSet<Digest>) {
+        if self.trace.cursor.pairs.is_empty() {
+            return;
+        }
+        let ids = Identities::new(&self.ladders, cx.table, live);
+        for at in &self.trace.cursor.skipped {
+            let l = &self.ladders.sites[at];
+            if l.unit.is_some() || l.number() != 0 {
+                continue;
+            }
+            let Some((round, pair)) = l
+                .rungs()
+                .iter()
+                .find_map(|(_, r)| self.trace.cursor.pairs.get(&ids.choice(&self.ladders, at, r)))
+            else {
+                continue;
+            };
+            if let Some(slot) = pair.try_pair(at, &mut self.ladders, cx.rule) {
+                let write = ids.choice(&self.ladders, &slot, self.ladders.sites[&slot].chosen());
+                if self.trace.quality(&write).is_some() {
+                    self.ladders.undo(&slot);
+                    continue;
+                }
+                self.trace.ledger.audit.nomination(
+                    *round,
+                    at,
+                    &slot,
+                    "directive_pair",
+                    cx.table,
+                    &self.ladders,
+                );
+                self.paired.insert(slot);
+            }
+        }
+    }
+
     pub(super) fn remember_writes(&mut self) {
         let memory = &mut self.trace.cursor;
         memory.writes = self
@@ -148,7 +223,11 @@ impl Projection {
     // A carried repair is a request to try the same kind of write on
     // this map. It cannot authorize a pin or supply bytes to publication.
     pub fn replay_writes(&mut self, cx: Context<'_>, live: &BTreeSet<Digest>) {
-        if self.trace.terminal.is_some() || self.trace.cursor.writes.is_empty() {
+        if self.trace.terminal.is_some() {
+            return;
+        }
+        self.replay_pairs(cx, live);
+        if self.trace.cursor.writes.is_empty() {
             return;
         }
         let ids = Identities::new(&self.ladders, cx.table, live);
