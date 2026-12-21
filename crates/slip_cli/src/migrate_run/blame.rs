@@ -521,6 +521,7 @@ pub(super) struct Round {
     pub rejection_rows: Rows,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
+    pub reused_from: Option<u64>,
     pub traced_sites: Vec<Value>,
     pub elements: Vec<Value>,
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
@@ -728,6 +729,10 @@ impl Round {
     }
 
     fn json_with_evidence(&mut self, round: u64, overlay: &Digest, evidence: Value) -> Value {
+        if let (Some(round), Some(Value::Object(row))) = (self.reused_from, self.isolation.as_mut())
+        {
+            row.push(("reused_from".into(), json_u64(round)));
+        }
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }

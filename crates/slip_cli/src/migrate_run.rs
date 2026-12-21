@@ -89,6 +89,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 }
 mod repairs;
 mod requal_chains;
+mod restore_inputs;
 mod sweep;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].

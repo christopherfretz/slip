@@ -98,7 +98,48 @@ pub(super) struct Context<'a> {
     pub rule: &'a MigrateRule,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Advertisement {
+    slot: Site,
+    request: Requested,
+    observed: Option<slip_digest::records::Import>,
+    alias: Option<(Digest, String, String)>,
+}
+
 impl Trials {
+    #[cfg(test)]
+    pub(super) fn with_import(set: &EditSet, target: Digest) -> Self {
+        let mut trials = Self::default();
+        let e = &set.insertions.edits[0];
+        let slot = Site::Insert(Insertion {
+            path: set.files[e.file as usize].path.clone(),
+            at: e.at,
+            side: e.side,
+            rank: e.rank,
+        });
+        trials.created.insert(
+            slot.clone(),
+            Requested {
+                literal: b"using ::legacy::f;".to_vec(),
+                provisional: [Digest([1; 32]), Digest([2; 32])],
+                target,
+            },
+        );
+        trials.aliases.insert(slot, (target, "using ::legacy::f;".into(), "legacy".into()));
+        trials
+    }
+
+    pub fn imports(&self, set: &EditSet) -> Vec<Advertisement> {
+        self.applied(set)
+            .map(|slot| Advertisement {
+                request: self.created[&slot].clone(),
+                observed: self.observed.get(&slot).cloned(),
+                alias: self.aliases.get(&slot).cloned(),
+                slot,
+            })
+            .collect()
+    }
+
     pub fn skip(&mut self, at: &Site, kind: &'static str) {
         self.attempted.insert((at.clone(), kind));
     }
