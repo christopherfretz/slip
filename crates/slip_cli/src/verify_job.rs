@@ -1881,12 +1881,7 @@ impl Post {
         let by_outcome = tier_counters(outcome, &v, &mut counters);
         let not_waived = if refused && by_outcome.is_none() { not_waived } else { Vec::new() };
         let causes = causes_section(&v, &finding_causes, not_waived);
-        counters.extend(
-            KINDS
-                .iter()
-                .zip(by_kind)
-                .map(|(&(_, n), value)| Counter { name: format!("verify.findings.{n}"), value }),
-        );
+        extend_finding_counters(&mut counters, by_kind);
         let spellings = spellings.map(|(section, spelling_counters)| {
             counters.extend(spelling_counters);
             section
@@ -1926,6 +1921,15 @@ impl Post {
         out.one_sided_derived = one_sided_derived;
         out
     }
+}
+
+fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {
+    counters.extend(
+        KINDS
+            .iter()
+            .zip(by_kind)
+            .map(|(&(_, n), value)| Counter { name: format!("verify.findings.{n}"), value }),
+    );
 }
 
 /// Of `findings`, how many are `derived_changed` with a key in
