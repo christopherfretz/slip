@@ -1346,11 +1346,7 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let round = if !choosing {
-                driver.take_gate_round()?
-            } else {
-                driver.take_round()?
-            };
+            let round = if choosing { driver.take_round()? } else { driver.take_gate_round()? };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             let mut cpu = 0;
             let comparison =
