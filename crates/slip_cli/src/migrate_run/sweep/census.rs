@@ -205,8 +205,16 @@ mod tests {
             frozen: vec![],
             withdrawn: BTreeSet::new(),
         };
-        let err = record_sides(&mut partition, &result, &mut BTreeMap::new()).unwrap_err();
-        assert!(err.contains("internal error: 2 reported movers, 1 moved by image"), "{err}");
+        let mut stderr = Vec::new();
+        let code = record_sides(partition, &result, &mut BTreeMap::new(), &mut stderr).unwrap_err();
+        assert_eq!(code, 70);
+        let err = String::from_utf8(stderr).unwrap();
+        assert!(
+            err.starts_with(
+                "slip: migrate run: internal error: 2 reported movers, 1 moved by image"
+            ),
+            "{err}"
+        );
         assert!(err.contains(&format!("first report-only {a}, image-only -")), "{err}");
     }
 
@@ -297,11 +305,11 @@ mod tests {
 
     // Only the opening and a reference were edited. A kept outside
     // declarator can follow the opening only through a known moving binding.
-    fn kept_outside(found: Vec<(Option<Digest>, Side)>) -> Census {
+    fn unwritten_outside(proposal: &str, found: Vec<(Option<Digest>, Side)>) -> Census {
         let (table, mut ladders, mut image) = outside_declarator();
         image.files[0].spans.remove(1);
-        // A second reading refused to spell this name. If the keep
-        // cannot follow its binding, the refusal must hold the unit.
+        // A second reading refused to spell this name. Only a keep
+        // through a moving binding can survive the missing write.
         let at = site(FILE, 40, 49);
         ladders.undo(&at);
         ladders.sites.get_mut(&at).unwrap().reasons.insert(Reason::SpellRejected);
@@ -310,7 +318,7 @@ mod tests {
             path: FILE.to_vec(),
             lo: 40,
             hi: 49,
-            proposal: "keep".into(),
+            proposal: proposal.into(),
             declaration: Some(KEY),
             retained_spelling: None,
             found_breaks_h: false,
@@ -323,15 +331,22 @@ mod tests {
     }
 
     #[test]
+    fn wp495_reroot_declarator_needs_its_own_write_even_with_a_moving_binding() {
+        let reroot = unwritten_outside("reroot", vec![(Some(KEY), Side::M)]);
+        assert_eq!(reroot.held[&KEY], "spell_rejected");
+        assert!(reroot.applied.is_empty());
+    }
+
+    #[test]
     fn wp495_kept_declarator_with_a_staying_binding_holds_the_unit() {
-        let moving = kept_outside(vec![(Some(KEY), Side::M)]);
+        let moving = unwritten_outside("keep", vec![(Some(KEY), Side::M)]);
         assert_eq!(moving.applied, BTreeSet::from([KEY]));
         assert!(moving.held.is_empty());
         for found in [
             vec![(Some(KEY), Side::S)],
             vec![(Some(KEY), Side::M), (Some(Digest([8; 32])), Side::S)],
         ] {
-            let stayed = kept_outside(found);
+            let stayed = unwritten_outside("keep", found);
             assert_eq!(stayed.held[&KEY], "spell_rejected");
             assert!(stayed.applied.is_empty());
         }
@@ -339,7 +354,7 @@ mod tests {
 
     #[test]
     fn wp495_kept_declarator_without_a_binding_holds_the_unit() {
-        let unknown = kept_outside(vec![]);
+        let unknown = unwritten_outside("keep", vec![]);
         assert_eq!(unknown.held[&KEY], "spell_rejected");
         assert!(unknown.applied.is_empty());
     }

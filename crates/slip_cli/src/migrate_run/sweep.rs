@@ -15,6 +15,7 @@ use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
+use slip_reduce::fold::FoldOutput;
 use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
@@ -778,11 +779,14 @@ fn original(
 
 // Only the display inventories change. The checked, published plan basis
 // remains immutable. On abandonment the banked image is the original tree.
+// Consume the provisional fold so only a checked partition can reach
+// the round record and final report.
 pub(super) fn record_sides(
-    fold: &mut slip_reduce::fold::FoldOutput,
+    mut fold: FoldOutput,
     result: &ResultOfPass,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
-) -> std::result::Result<(), String> {
+    err: &mut dyn Write,
+) -> std::result::Result<FoldOutput, u8> {
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
     let identity = result.stop == "base_verified";
@@ -832,7 +836,13 @@ pub(super) fn record_sides(
             && !withdrawn.contains(key)
             && !result.census.held.contains_key(key)
     });
-    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned)
+    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned).map_err(
+        |problem| {
+            let _ = writeln!(err, "slip: {problem}");
+            crate::status::INTERNAL
+        },
+    )?;
+    Ok(fold)
 }
 
 #[cfg(test)]

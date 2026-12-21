@@ -976,14 +976,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut judge_driver,
                 err,
             )?;
-            let mut reported = fold_out;
             let all_movers = (result.stop == "base_verified")
-                .then(|| reported.mover_units.iter().copied().collect());
-            let provisional = reported.mover_units.len();
-            if let Err(problem) = sweep::record_sides(&mut reported, &result, &mut pinned_by) {
-                let _ = writeln!(err, "slip: {problem}");
-                return Ok(status::INTERNAL);
-            }
+                .then(|| fold_out.mover_units.iter().copied().collect());
+            let provisional = fold_out.mover_units.len();
+            let mut reported = match sweep::record_sides(fold_out, &result, &mut pinned_by, err) {
+                Ok(checked) => checked,
+                Err(code) => return Ok(code),
+            };
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             let pin_count = sweep_pins.len() as u64;

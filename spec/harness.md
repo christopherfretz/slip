@@ -2028,18 +2028,21 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   each provisional mover against every owned declaration, including roots
   with no proposal. Each opening must have a selected write at its name
   or leading macro cut. A qualified declaration outside the openings
-  needs its own write unless its name is kept through a moving binding.
-  Such a keep never establishes a move on its own. Repeated declarations
-  and readers contribute one unit to the count. Editing a use alone does
-  not move a declaration.
+  needs its own write unless its proposal is `keep` and every binding in
+  a nonempty lookup moves. A `reroot` still needs its own write even if
+  all bindings move. A keep never establishes a move on its own. Repeated
+  declarations and readers contribute one unit to the count. Editing a
+  use alone does not move a declaration.
 
   Independently, match the same declaration locations against the applied
   pre-image spans in changed overlay files. Before reporting, compare the
   mover keys and check that movers and stayers partition the owned units.
-  A disagreement is an internal error with counts and differing keys.
-  A verified identity and an abandoned pass have no movers. Their ladder
-  causes remain in `by_rule`. The summary, round and printed percentage
-  use the final partition, leaving the checked plan and image unchanged.
+  On disagreement the run prints an internal error with counts and
+  differing keys and exits with status 70 before writing the round
+  record, summary or final patch. A verified identity and an abandoned
+  pass have no movers. Their ladder causes remain in `by_rule`. The
+  summary, round and printed percentage use the final partition, leaving
+  the checked plan and image unchanged.
 
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.
