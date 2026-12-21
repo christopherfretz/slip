@@ -1870,14 +1870,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     // A replay may discard a previously banked insertion. Count only
     // imports in the declaration of the published image.
-    aliases.retain(|keys| {
-        keys.iter().all(|k| {
-            final_declared.as_ref().map_or_else(
-                || sweep_created.contains(k),
-                |decl| decl.created().binary_search(k).is_ok(),
-            )
-        })
-    });
+    let published = |k: &Digest| {
+        final_declared.as_ref().map_or_else(
+            || sweep_created.contains(k),
+            |decl| decl.created().binary_search(k).is_ok(),
+        )
+    };
+    aliases.retain(|keys| keys.iter().all(published));
+    widening.retain(|(declaration, shadow, _)| published(declaration) && published(shadow));
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();

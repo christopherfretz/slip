@@ -27,7 +27,7 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, Requested>,
     observed: BTreeMap<Site, slip_digest::records::Import>,
     attempts: BTreeMap<Site, Vec<usize>>,
     aliases: BTreeMap<Site, (Digest, String)>,
@@ -106,13 +106,13 @@ impl Trials {
 
     /// Only a chosen, applied import has a published effect. Its repair
     /// attempts remain per origin, including those later withdrawn.
-    pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<[Digest; 2], Value> {
+    pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<Vec<Digest>, Value> {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text) = self.aliases.get(&slot)?;
                 let keys = self.keys(&slot);
                 Some((
-                    [keys[0], self.created[&slot][1]],
+                    keys.clone(),
                     json_obj(vec![
                         ("shadows", self.shadows(&slot)),
                         ("entity", Value::Str(entity.to_string())),
@@ -461,7 +461,7 @@ impl Trials {
             }
             self.attempts.entry(site.clone()).or_default().push(self.records.len());
             self.created.insert(site, created);
-            added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
+            added.extend(created.provisional.into_iter().map(|k| Value::Str(k.to_string())));
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
@@ -517,10 +517,16 @@ fn wrap(
     ))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Requested {
+    provisional: [Digest; 2],
+    target: Digest,
+}
+
 struct Import {
     key: Digest,
     slot: Slot,
-    created: [Digest; 2],
+    created: Requested,
     alias: Option<Digest>,
 }
 
@@ -675,7 +681,7 @@ fn forwarder(
         return Some(Import {
             key: target,
             slot: (slot, TokenRange { lo, hi }, text),
-            created,
+            created: Requested { provisional: created, target: found },
             alias: holder.is_none().then_some(found),
         });
     }

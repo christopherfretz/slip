@@ -47,7 +47,7 @@ impl Trials {
             if !matched.all(|r| {
                 row.shadows.extend(&r.shadows);
                 r.offset == row.offset && r.declaration == row.declaration
-            }) || !row.shadows.iter().any(|&(key, _)| key == self.created[&site][1])
+            }) || !row.shadows.iter().any(|&(_, target)| target == self.created[&site].target)
             {
                 continue;
             }
@@ -70,7 +70,9 @@ impl Trials {
     }
 
     pub(super) fn keys(&self, site: &Site) -> Vec<Digest> {
-        let Some(row) = self.observed.get(site) else { return self.created[site].to_vec() };
+        let Some(row) = self.observed.get(site) else {
+            return self.created[site].provisional.to_vec();
+        };
         std::iter::once(row.declaration).chain(row.shadows.iter().map(|&(k, _)| k)).collect()
     }
 
@@ -80,7 +82,7 @@ impl Trials {
                 json_obj(vec![
                     ("key", Value::Str(key.to_string())),
                     ("target", Value::Str(target.to_string())),
-                    ("widening", Value::Bool(key != self.created[site][1])),
+                    ("widening", Value::Bool(target != self.created[site].target)),
                 ])
             });
         Value::Array(rows.collect())
@@ -91,7 +93,7 @@ impl Trials {
         for site in self.applied(set) {
             if let Some(r) = self.observed.get(&site) {
                 for &(key, target) in &r.shadows {
-                    if key != self.created[&site][1] {
+                    if target != self.created[&site].target {
                         rows.insert((r.declaration, key, target));
                     }
                 }

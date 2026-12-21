@@ -349,7 +349,7 @@ pub(super) struct ResultOfPass {
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
-    pub aliases: BTreeSet<[Digest; 2]>,
+    pub aliases: BTreeSet<Vec<Digest>>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -1557,6 +1557,8 @@ impl Projection {
             self.withdrawal.rechecks.len() as u64 + u64::from(terminal.is_some())
                 <= withdrawal_bound
         );
+        // One additional comparison per changed advertisement, including replans.
+        let withdrawal_bound = withdrawal_bound.saturating_add(driver.import_rechecks.len() as u64);
         debug_assert!(judges <= budget.saturating_add(withdrawal_bound));
         Ok(Outcome::Done(Box::new(self.finish(
             winner,
