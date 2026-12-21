@@ -191,8 +191,14 @@ impl Transition {
         let replay = evidence_round != round;
         let history = replay.then(|| std::mem::take(&mut p.history));
         p.trace.ledger.audit.replay = Some(evidence_round);
-        let unit = p.repair_units(&batch.units, round, context, movers);
         let site = p.step(&batch.failures, round, batch.limit, movers, Some(context));
+        let unit = !batch.units.is_empty()
+            && !p.defer_pins()
+            && p.repair_units(&batch.units, round, context, movers);
+        if unit {
+            p.undo_pinned(round, &BTreeMap::new(), BTreeMap::new());
+            p.hold_ties(context.table, movers, round);
+        }
         if site && !batch.limit && !batch.failures.is_empty() {
             let live = movers
                 .difference(&p.pins)

@@ -40,7 +40,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{AliasCuts, Choice, Context, Trials};
+use super::repairs::{AliasCuts, Choice, Context, HardPin, Selection, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -524,6 +524,7 @@ pub(super) struct Projection {
     trials: Trials,
     impacts: Vec<Impact>,
     exhausted_units: BTreeSet<Digest>,
+    waiting_for_pins: bool,
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
@@ -541,6 +542,20 @@ pub(super) fn coordinates(at: &Site) -> (&[u8], u64, u64, Value) {
         Site::Range(r) => (&r.path, r.lo, r.hi, Value::Null),
         Site::Insert(i) => (&i.path, i.at, i.at, Value::Str(format!("{:?}/{}", i.side, i.rank))),
     }
+}
+
+#[derive(Default)]
+struct Adoptions<'a> {
+    pins: Vec<StagedPin<'a>>,
+    keys: BTreeMap<Digest, PinCause<'a>>,
+    units: BTreeMap<Digest, PinCause<'a>>,
+}
+
+struct StagedPin<'a> {
+    target: Site,
+    cause: PinCause<'a>,
+    pin: HardPin,
+    request: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -926,6 +941,61 @@ impl Projection {
         }
     }
 
+    fn adopt<'a>(
+        &mut self,
+        target: Site,
+        cause: PinCause<'a>,
+        choice: Choice,
+        element: Option<usize>,
+        adopted: &mut Adoptions<'a>,
+    ) -> bool {
+        let cause = PinCause { kind: choice.kind, ..cause };
+        let at = cause.at;
+        let keys = choice.keys;
+        self.impacts.push(Impact {
+            source: Source::Site(target),
+            kind: choice.kind,
+            keys: keys.clone(),
+        });
+        let mut changed = cause.rung != 0;
+        if let Some(id) = self.ladders.sites[at].unit {
+            adopted.units.entry(id).or_insert(cause);
+        }
+        for key in keys {
+            let added = self.pins.insert(key);
+            if added || (choice.kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
+                adopted.keys.insert(key, cause);
+                self.record_adoption(key, cause, element, choice.direct.contains(&key));
+                changed |= added;
+            }
+        }
+        self.ladders.undo(at);
+        changed
+    }
+
+    fn commit_pins(
+        &mut self,
+        cx: Context<'_>,
+        movers: &BTreeSet<Digest>,
+        adopted: &mut Adoptions<'_>,
+    ) -> bool {
+        if adopted.pins.is_empty() || self.defer_pins() {
+            return false;
+        }
+        let mut changed = false;
+        for StagedPin { target, cause, pin, request } in std::mem::take(&mut adopted.pins) {
+            let before = self.trials.records.len();
+            let choice =
+                self.trials.commit_pin(&target, cause.round, pin, (cx.table, movers, &self.pins));
+            let element =
+                self.record_choice(cause.at, cause.round, request, before, &choice, cx.table);
+            if self.keep_choice(element, &target, &choice) {
+                changed |= self.adopt(target, cause, choice, element, adopted);
+            }
+        }
+        changed
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -945,8 +1015,7 @@ impl Projection {
         if !limit && let Some(cx) = context {
             changed |= self.routed_pairs(&mut repairs, round, cx, movers);
         }
-        let mut adopted = BTreeMap::new();
-        let mut units = BTreeMap::new();
+        let mut adopted = Adoptions::default();
         let mut diagnosed = BTreeSet::new();
         let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
@@ -956,24 +1025,30 @@ impl Projection {
                 continue;
             }
             let l = &self.ladders.sites[at];
-            let unit = l.unit;
             let number = l.number();
             let subjects = self
                 .trials
                 .requests
                 .get(at)
                 .map_or_else(|| self.repair_subjects(at, movers), |req| req.pin_subjects(movers));
-            let direct = subjects.clone();
-            let (keys, kind, element) = if let Some(cx) = context {
+            let cause = PinCause {
+                at,
+                round,
+                rung: number,
+                kind: "hard_pin",
+                reason: failures.get(at).copied().unwrap_or("namespace_anchor"),
+            };
+            let (choice, element) = if let Some(cx) = context {
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
                 let allow_pin = !exhausted
                     && !reached_base.contains(at)
                     && !self.trace.cursor.provisional.contains(at)
-                    && self.can_pin(at, cx.table, movers);
+                    && self.can_pin(at, cx.table, movers)
+                    && self.failed_base(at, round, request);
                 let replay = self.trace.isolated_write(at);
                 self.restore_attempts(&target, replay.is_some());
-                let choice = self.trials.choose(
+                let choice = match self.trials.choose(
                     cx,
                     &mut self.ladders,
                     &target,
@@ -985,7 +1060,13 @@ impl Projection {
                     round,
                     allow_pin,
                     replay,
-                );
+                ) {
+                    Selection::Ready(choice) => choice,
+                    Selection::HardPin(pin) => {
+                        adopted.pins.push(StagedPin { target, cause, pin, request });
+                        continue;
+                    }
+                };
                 let element = if replay.is_none() {
                     self.record_choice(at, round, request, before, &choice, cx.table)
                 } else {
@@ -995,40 +1076,23 @@ impl Projection {
                     continue;
                 }
                 changed |= choice.trial;
-                if choice.kind == "old_spelling_alias" {
+                if choice.kind == "old_spelling_alias" && replay.is_none() {
                     diagnosed.insert(at);
                 }
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
-                (choice.keys, choice.kind, element)
+                (choice, element)
             } else {
-                (subjects, "hard_pin", None)
+                (Choice::pin(subjects), None)
             };
-            self.impacts.push(Impact { source: Source::Site(target), kind, keys: keys.clone() });
-            changed |= number != 0;
-            let cause = PinCause {
-                at,
-                round,
-                rung: number,
-                kind,
-                reason: failures.get(at).copied().unwrap_or("namespace_anchor"),
-            };
-            if let Some(id) = unit {
-                units.entry(id).or_insert(cause);
-            }
-            for key in keys {
-                let added = self.pins.insert(key);
-                if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
-                    adopted.insert(key, cause);
-                    self.record_adoption(key, cause, element, direct.contains(&key));
-                    changed |= added;
-                }
-            }
-            self.ladders.undo(at);
+            changed |= self.adopt(target, cause, choice, element, &mut adopted);
+        }
+        if let Some(cx) = context {
+            changed |= self.commit_pins(cx, movers, &mut adopted);
         }
         if !self.pins.is_empty() {
-            self.undo_pinned(round, &adopted, units);
+            self.undo_pinned(round, &adopted.keys, adopted.units);
         }
         if let Some(cx) = context {
             self.hold_ties(cx.table, movers, round);
@@ -1070,7 +1134,7 @@ impl Projection {
         round: Option<u64>,
     ) -> bool {
         let (RecheckFailure::Unit(key), Some(round)) = (failure, round) else { return false };
-        if !live.contains(&key) || self.pins.contains(&key) {
+        if !live.contains(&key) || self.pins.contains(&key) || self.defer_pins() {
             return false;
         }
         let direct = BTreeSet::from([key]);
@@ -2005,7 +2069,8 @@ impl Projection {
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 continue;
             }
-            let fresh = progress.observe(&self.ladders, &blame, &verdict);
+            let waiting = std::mem::take(&mut self.waiting_for_pins);
+            let fresh = progress.observe(&self.ladders, &blame, &verdict) || waiting;
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);
             if choosing {
@@ -2753,7 +2818,7 @@ mod tests {
             assert_eq!(row.get("replacement_lo"), Some(&json_u64(15)));
             assert_eq!(row.get("replacement_hi"), Some(&json_u64(60)));
             let movers = BTreeSet::from([primary, member]);
-            assert!(p.step(
+            assert!(p.judged_step(
                 &BTreeMap::from([(refuted.clone(), "diagnostic")]),
                 8,
                 false,
@@ -3031,6 +3096,8 @@ mod physical_tests {
         let live = BTreeSet::from([MOVING, OTHER]);
         for same in [true, false] {
             let mut p = plan(Reason::None);
+            let failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+            p.judge_failures(&failures, 2, &live, &table);
             let empty = BTreeSet::new();
             let choice = |live: &BTreeSet<Digest>| {
                 ledger::Identities::new(&p.ladders, &table, live).choice(
@@ -3046,7 +3113,7 @@ mod physical_tests {
                 &at,
                 &choice(if same { &live } else { &empty }),
             );
-            p.step(&BTreeMap::from([(at.clone(), "diagnostic")]), 2, false, &live, Some(cx));
+            p.step(&failures, 2, false, &live, Some(cx));
             assert_eq!(
                 p.trials.records[0].get("kind").unwrap().as_str() == Some("forwarder"),
                 !same
@@ -3149,7 +3216,7 @@ mod physical_tests {
         // Refuting the proposed import falls through to the smallest tie.
         let mut again = BTreeMap::from([(origin.clone(), "diagnostic")]);
         assert!(p.trials.rejected_trials(&mut p.ladders, &mut again, &mut p.pins));
-        assert!(p.step(&again, 3, false, &movers, Some(context)));
+        assert!(p.judged_step(&again, 3, false, &movers, Some(context)));
         assert_eq!(p.trials.records[1].get("kind").unwrap().as_str(), Some("co_location"));
         assert_eq!(p.pins, BTreeSet::from([MOVING]));
     }
@@ -3174,6 +3241,7 @@ mod physical_tests {
                 ..Batch::default()
             };
             transition.compare(&mut p, &batch.failures, &table, true);
+            p.judge_failures(&batch.failures, 1, &BTreeSet::from([MOVING, OTHER]), &table);
             transition.apply(&mut p, &batch, 1, cx, &BTreeSet::from([MOVING, OTHER]));
             p.blame.push(json_obj(vec![]));
             let failures = BTreeMap::from([(victim, "binding")]);
@@ -3207,6 +3275,7 @@ mod physical_tests {
         let mut transition = Transition::default();
         p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
         transition.compare(&mut p, &batch.failures, &table, true);
+        p.judge_failures(&batch.failures, 1, &movers, &table);
         transition.apply(&mut p, &batch, 1, cx, &movers);
         let repair = &p.trials.records[0];
         let skipped = repair.get("skipped").unwrap().as_array().unwrap();
@@ -3255,7 +3324,7 @@ mod physical_tests {
             assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
             assert!(p.pins.is_empty());
             let failures = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-            assert!(p.step(
+            assert!(p.judged_step(
                 &failures,
                 1,
                 false,
@@ -3332,12 +3401,12 @@ mod physical_tests {
             let opening = site(FILE, 10, 16);
             if wrap {
                 let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-                assert!(p.step(&failed, 1, false, &movers, cx));
+                assert!(p.judged_step(&failed, 1, false, &movers, cx));
                 assert_eq!(p.pins, BTreeSet::from([MOVING]));
             }
             assert_eq!(p.ladders.sites[&opening].number(), 1);
             let failed = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
-            assert!(p.step(&failed, 2, false, &movers, cx));
+            assert!(p.judged_step(&failed, 2, false, &movers, cx));
             assert!(p.pins.contains(&OTHER));
             assert_eq!(p.ladders.sites[&site(FILE, 120, 126)].number(), 0);
             assert_eq!(p.ladders.sites[&opening].number(), 0, "wrap {wrap}");
@@ -3367,14 +3436,14 @@ mod physical_tests {
             let cx = Some(Context { table: &table, rule: &rule });
             let movers = BTreeSet::from([MOVING, OTHER]);
             let mut failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-            assert!(p.step(&failed, 1, false, &movers, cx));
+            assert!(p.judged_step(&failed, 1, false, &movers, cx));
             assert_eq!(p.trials.pending.len(), 1);
             if independent {
                 // A second refutation holds the same key on its own merits.
                 p.ladders.sites.get_mut(&site(FILE, 60, 61)).unwrap().subjects =
                     BTreeSet::from([MOVING]);
                 let other = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
-                p.step(&other, 2, false, &movers, cx);
+                p.judged_step(&other, 2, false, &movers, cx);
             }
             assert!(p.trials.rejected_trials(&mut p.ladders, &mut failed, &mut p.pins));
             assert!(p.trials.pending.is_empty());
@@ -3382,7 +3451,7 @@ mod physical_tests {
             if independent {
                 assert_eq!(p.evidence[0].get("reason").unwrap().as_str(), Some("binding"));
             } else {
-                assert!(p.step(&failed, 3, false, &movers, cx));
+                assert!(p.judged_step(&failed, 3, false, &movers, cx));
                 assert_eq!(p.evidence[0].get("repair").unwrap().as_str(), Some("co_location"));
             }
         }
@@ -3397,7 +3466,7 @@ mod physical_tests {
         let origin = site(FILE, 42, 43);
         let failures = BTreeMap::from([(origin.clone(), "diagnostic")]);
         let movers = BTreeSet::from([MOVING, OTHER]);
-        assert!(p.step(&failures, 1, false, &movers, context));
+        assert!(p.judged_step(&failures, 1, false, &movers, context));
         let opening = site(FILE, 10, 16);
         assert_eq!(p.ladders.sites[&opening].number(), 1);
         let mut rejected: BTreeMap<_, _> = p
@@ -3415,7 +3484,7 @@ mod physical_tests {
         assert_eq!(p.ladders.sites[&opening].number(), 1);
         assert!(p.ladders.sites.iter().all(|(at, l)| !p.trials.preserves(at, &MOVING)
             && (!matches!(at, Site::Insert(_)) || l.number() == 0)));
-        assert!(p.step(&rejected, 2, false, &movers, context));
+        assert!(p.judged_step(&rejected, 2, false, &movers, context));
         assert_eq!(p.pins, BTreeSet::from([MOVING]));
         assert_eq!(p.evidence.len(), 1);
         assert_eq!(p.evidence[0].get("repair").unwrap().as_str(), Some("hard_pin"));

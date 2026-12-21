@@ -75,7 +75,7 @@ const VERSION: &str = "slip-ladder-ledger-v1";
 
 impl Trace {
     pub(super) fn isolated_write(&self, at: &Site) -> Option<&'static str> {
-        if !self.decisions.isolated() {
+        if !self.replay_only() {
             return None;
         }
         self.cursor.writes.get(self.cursor.bases.get(at)?).copied()
@@ -219,7 +219,7 @@ impl Projection {
                     continue;
                 }
                 let write = ids.choice(&self.ladders, &slot, self.ladders.sites[&slot].chosen());
-                if self.trace.decisions.isolated() {
+                if self.trace.replay_only() {
                     // Replay an existing insertion only. A new pair
                     // would make this a joint trial.
                     if self.trace.was_chosen(&write) {
@@ -496,8 +496,11 @@ impl Projection {
             true
         });
         for (at, rung) in &retry {
-            if self.ladders.retry(at, rung)
-                && rung != &Rung::Base
+            if !self.ladders.retry(at, rung) {
+                continue;
+            }
+            self.trace.ledger.audit.retrying_spelling = true;
+            if rung != &Rung::Base
                 && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
                 && !self.trace.ledger.audit.nomination(
                     self.last_round,

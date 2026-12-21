@@ -78,6 +78,25 @@ impl Wrap {
     }
 }
 
+// The last alternative has no physical effects until the whole batch
+// has been surveyed. A later site may still supply a cheaper repair.
+pub(super) enum Selection {
+    Ready(Choice),
+    HardPin(HardPin),
+}
+
+impl Selection {
+    fn pin(kind: &'static str, direct: BTreeSet<Digest>, skipped: Vec<Value>) -> Self {
+        Self::HardPin(HardPin { kind, direct, skipped })
+    }
+}
+
+pub(super) struct HardPin {
+    kind: &'static str,
+    direct: BTreeSet<Digest>,
+    skipped: Vec<Value>,
+}
+
 pub(super) struct Choice {
     pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
@@ -87,6 +106,10 @@ pub(super) struct Choice {
 }
 
 impl Choice {
+    pub fn pin(keys: BTreeSet<Digest>) -> Self {
+        Self { direct: keys.clone(), kind: "hard_pin", keys, trial: false, introduction: None }
+    }
+
     fn provisional(direct: BTreeSet<Digest>) -> Self {
         Self {
             kind: "provisional",
@@ -610,26 +633,19 @@ impl Trials {
         round: u64,
         allow_pin: bool,
         replay_only: Option<&str>,
-    ) -> Choice {
+    ) -> Selection {
         if let Some(req) = self.requests.get(at) {
             if !allow_pin {
-                return Choice::provisional(subjects);
+                return Selection::Ready(Choice::provisional(subjects));
             }
-            return self.finish_choice(
-                at,
-                round,
-                "hard_pin",
-                subjects,
-                (cx.table, movers, pins),
-                req.skipped.clone(),
-                None,
-            );
+            return Selection::pin("hard_pin", subjects, req.skipped.clone());
         }
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
         let mut keys = subjects;
         let mut import = None;
         let mut skipped = Vec::new();
+        let mut attempted = Vec::new();
         let mut attempt = |name, missing: &str| {
             // A regenerated write may no longer be available. In an
             // isolated pin trial leave its alternatives untried.
@@ -638,7 +654,8 @@ impl Trials {
             }
             // Exhaustion governs the next *fresh* choice. A comparison
             // isolating another pin must keep the already judged write.
-            let fresh = self.attempted.insert((at.clone(), name)) || replay_only == Some(name);
+            let fresh = !self.attempted.contains(&(at.clone(), name)) || replay_only == Some(name);
+            attempted.push(name);
             let reason = if fresh { missing } else { "already_tried" };
             skipped.push(skipped_repair(name, reason));
             fresh
@@ -714,9 +731,27 @@ impl Trials {
             }
         }
         if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
-            return Choice::provisional(keys);
+            return Selection::Ready(Choice::provisional(keys));
         }
-        self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import)
+        if matches!(kind, "hard_pin" | "co_location" | "macro_body") && !keys.is_empty() {
+            return Selection::pin(kind, keys, skipped);
+        }
+        self.attempted.extend(attempted.into_iter().map(|kind| (at.clone(), kind)));
+        let map = (cx.table, movers, pins);
+        Selection::Ready(self.finish_choice(at, round, kind, keys, map, skipped, import))
+    }
+
+    pub fn commit_pin(
+        &mut self,
+        at: &Site,
+        round: u64,
+        pin: HardPin,
+        map: (&Physical, &BTreeSet<Digest>, &BTreeSet<Digest>),
+    ) -> Choice {
+        if !self.requests.contains_key(at) {
+            self.attempted.extend(REPAIR_ORDER.map(|kind| (at.clone(), kind)));
+        }
+        self.finish_choice(at, round, pin.kind, pin.direct, map, pin.skipped, None)
     }
 
     #[allow(clippy::too_many_arguments)]

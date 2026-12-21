@@ -4,6 +4,7 @@ use super::ledger::{Baseline, SiteId};
 
 pub(super) mod birth;
 mod carry;
+mod hard_pins;
 mod identity;
 pub(super) mod isolation;
 use super::*;
@@ -169,6 +170,8 @@ pub(super) struct Audit {
     measured: Vec<usize>,
     solo: bool,
     judged: u64,
+    failed_bases: BTreeSet<(u64, SiteId)>,
+    pub(super) retrying_spelling: bool,
     pub(super) dependencies: withdraw::Dependencies,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
@@ -668,6 +671,12 @@ impl Audit {
     ) {
         let round = current.verify_round;
         self.judged = round;
+        self.retrying_spelling = false;
+        for site in &current.refuted {
+            if current.chosen.get(site) == Some(&ledger::WriteId::Base) {
+                self.failed_bases.insert((round, site.clone()));
+            }
+        }
         self.stepped = std::mem::take(&mut self.stepping);
         let trial = std::mem::take(&mut self.pending);
         // Earlier subsets can change the control while this proposal waits.
