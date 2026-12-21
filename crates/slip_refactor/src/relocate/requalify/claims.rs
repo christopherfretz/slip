@@ -4624,3 +4624,7 @@ using namespace legacy::fs;
         );
     }
 }
+
+#[cfg(test)]
+#[path = "zz_alias_probe.rs"]
+mod zz_alias_probe;
