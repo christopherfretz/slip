@@ -59,7 +59,7 @@ fn carry(p: &mut Projection, table: &Physical) {
 fn lost(p: &Projection, reason: &str) {
     let e = &p.trace.ledger.audit.elements[0];
     assert_eq!(e.state, "unavailable");
-    assert_eq!(e.json().get("unavailable_reason"), Some(&Value::Str(reason.into())));
+    assert_eq!(e.json(false).get("unavailable_reason"), Some(&Value::Str(reason.into())));
     assert_eq!(e.reapplied, 0);
 }
 
