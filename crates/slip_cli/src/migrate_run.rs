@@ -1628,7 +1628,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             publish_files(
                 edit_set,
-                final_fold.as_ref().map(|fold| fold.mover_units.as_slice()),
+                final_fold.as_ref(),
                 &vfs_entries,
                 a.vfs.as_deref(),
                 declared,
@@ -2979,19 +2979,19 @@ fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
 /// Every changed file has one VFS entry, even without a requested VFS.
 fn publish_files(
     set: &EditSet,
-    movers: Option<&[Digest]>,
+    final_fold: Option<&FoldOutput>,
     entries: &[(Vec<u8>, PathBuf)],
     vfs: Option<&Path>,
     declared: Option<(&PathBuf, Declared)>,
     patch: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     if !entries.is_empty() {
-        let movers = movers.ok_or_else(|| {
+        let fold = final_fold.ok_or_else(|| {
             Failure::Input(
                 "migrate run: internal error: published edits without a final fold".into(),
             )
         })?;
-        check_mover_writes(movers, set)?;
+        check_mover_writes(&fold.mover_units, set)?;
     }
     patch()?;
     if let Some(path) = vfs {
@@ -3653,33 +3653,38 @@ mod tests {
 
     #[test]
     fn wp496_corrupt_mover_stops_publication_before_the_patch() {
-        let json =
-            json::parse(include_bytes!("../../slip_model/tests/golden/editset.json")).unwrap();
-        let set = EditSet::from_json(&json).unwrap();
+        let set = publication::tests::golden_set();
         let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
         let first = set.edits[0].subjects[0];
+        let mut fold = issues::tests::fold_with_movers(&[first]);
+        fold.mover_units.push(content_digest(b"unwritten"));
         let mut written = false;
-        let result = publish_files(
-            &set,
-            Some(&[first, content_digest(b"unwritten")]),
-            &entries,
-            None,
-            None,
-            || {
-                written = true;
-                Ok(())
-            },
-        );
+        let result = publish_files(&set, Some(&fold), &entries, None, None, || {
+            written = true;
+            Ok(())
+        });
         assert!(!written);
         assert!(
             matches!(result, Err(Failure::Input(e)) if e.contains("2 reported movers, 1 covered by final writes"))
         );
-        publish_files(&set, Some(&[first]), &entries, None, None, || {
+        fold.mover_units.pop();
+        publish_files(&set, Some(&fold), &entries, None, None, || {
             written = true;
             Ok(())
         })
         .unwrap();
         assert!(written);
+    }
+
+    #[test]
+    fn wp496_changed_files_require_a_final_fold() {
+        let set = publication::tests::golden_set();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let result = publish_files(&set, None, &entries, None, None, || panic!("unchecked patch"));
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("published edits without a final fold"))
+        );
+        publish_files(&set, None, &[], None, None, || Ok(())).unwrap();
     }
 
     fn track() -> UnitTrack {

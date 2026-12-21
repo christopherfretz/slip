@@ -24,7 +24,15 @@ fn run(
 ) -> (EditSet, String, Value, String) {
     let root = test_root(tag);
     let reader = format!("{READER}{extra}");
-    let s = run_with_options(&root, "3", TABLE, policy, &[("b.cpp", &reader)], &["--site-ladders"]);
+    let rounds = root.join("rounds");
+    let s = run_with_options(
+        &root,
+        "3",
+        TABLE,
+        policy,
+        &[("b.cpp", &reader)],
+        &["--site-ladders", "--rounds-dir", rounds.to_str().unwrap()],
+    );
     assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
@@ -42,6 +50,11 @@ fn run(
     assert_eq!(get_u64(written, "movers"), Some(declarations));
     assert_eq!(get_u64(written, "stayers"), Some(5 - declarations));
     let [round] = s.get("rounds").unwrap().as_array().unwrap() else { panic!("{s:?}") };
+    let saved = json::parse(&fs::read(rounds.join("round-1.json")).unwrap()).unwrap();
+    for field in ["movers", "stayers"] {
+        assert_eq!(get_u64(round, field), get_u64(census, field), "summary {field}");
+        assert_eq!(get_u64(&saved, field), get_u64(census, field), "saved round {field}");
+    }
     let id = Digest::from_hex(get_str(round, "edit_set_id").unwrap()).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let set =

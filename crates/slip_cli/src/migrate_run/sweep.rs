@@ -1306,6 +1306,36 @@ mod physical_tests {
     }
 
     #[test]
+    fn wp496_pin_reset_attributes_the_other_member_of_an_atomic_unit() {
+        let sites = [site(FILE, 10, 16), site(FILE, 120, 126)];
+        let movers = BTreeSet::from([MOVING, OTHER]);
+        for (pin, sibling, at) in [(MOVING, OTHER, &sites[1]), (OTHER, MOVING, &sites[0])] {
+            let mut offers = Proposals::default();
+            for (place, key) in sites.iter().zip([MOVING, OTHER]) {
+                offers.add(Proposal {
+                    site: place.clone(),
+                    rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                    subjects: vec![key],
+                    unit: vec![],
+                });
+            }
+            offers.tie(&sites);
+            let mut p = Projection {
+                ladders: offers.reduce(|_, _| Base { rank: u32::MAX, start: false }),
+                ..Projection::default()
+            };
+            assert!(p.base_only(&movers).is_empty());
+            p.pins.insert(pin);
+            p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new());
+            let held = p.base_only(&movers);
+            assert_eq!(held.len(), 1);
+            assert_eq!(&held[&sibling].site, at);
+            assert_eq!(held[&sibling].reason, "shared_write");
+            assert_eq!(held[&sibling].pin, Some(pin));
+        }
+    }
+
+    #[test]
     fn wp496_reselected_shared_write_releases_the_unpinned_member() {
         let movers = BTreeSet::from([MOVING, OTHER]);
         let opening = site(FILE, 10, 16);
