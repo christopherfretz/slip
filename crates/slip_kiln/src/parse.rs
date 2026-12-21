@@ -68,6 +68,14 @@ pub struct ParseOptions<'a> {
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
     pub written_refs: bool,
+    /// Record Kiln's discarded-only marks on substitution keys (Kiln
+    /// `FrontEndOptions::discard_marks`, Kiln `spec/ast.md` §18.14.14,
+    /// WP-5473). Always forwarded to Kiln as `Some(self.discard_marks)` —
+    /// never `None` — so a `-fkiln-discard-marks=` flag on the migrated
+    /// codebase's command line cannot decide. Off by default: passes that
+    /// read no discard marks leave this `false` (`Some(false)`); a pass
+    /// that reads them sets `true` (`Some(true)`).
+    pub discard_marks: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -1499,6 +1507,9 @@ fn fe_options(
     // digest writes a unit per committed partial-match key from them
     // (`spec/digest.md` §2.3).
     fe.written_ref_keys = fe.written_refs;
+    // Always explicit `Some(...)`, never `None` (WP-525 / Kiln WP-5473), so
+    // the migrated codebase's command line cannot flip discard marks.
+    fe.discard_marks = Some(options.discard_marks);
     fe.decl_extents = options.written;
     fe.odr_uses = options.odr_uses;
     fe.record_lookups = options.lookups;
@@ -2389,5 +2400,72 @@ mod tests {
         }
         println!("{table}");
         assert!(bad.is_empty(), "{bad:#?}\n{table}");
+    }
+
+    /// WP-525: `fe_options` always forwards `FrontEndOptions::discard_marks` as
+    /// explicit `Some(options.discard_marks)` — never `None` — so the migrated
+    /// codebase's command line cannot decide. Kills all three mapping mutants:
+    /// every pass off, every pass on, and `None` passed.
+    #[test]
+    fn wp525_fe_options_maps_discard_marks_explicitly_per_pass() {
+        use std::path::PathBuf;
+        let cwd = PathBuf::from("/workspace");
+        let off_passes: [(&str, ParseOptions<'_>); 6] = [
+            ("default", ParseOptions::default()),
+            ("toolchain_probe", ParseOptions { lookups: true, ..ParseOptions::default() }),
+            (
+                "digest_and_verify_plain",
+                ParseOptions { written_refs: true, ..ParseOptions::default() },
+            ),
+            (
+                "survey_and_discover",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    lookups: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "plan_round_and_judge",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    odr_uses: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "verify_relaxed",
+                ParseOptions { written: true, pp_record: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in off_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(false),
+                "pass {name} reads no discard marks and must pass Some(false), never None"
+            );
+        }
+
+        let on_passes: [(&str, ParseOptions<'_>); 2] = [
+            (
+                "opt_in_written",
+                ParseOptions { written: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+            (
+                "opt_in_written_refs",
+                ParseOptions { written_refs: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in on_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(true),
+                "pass {name} opted into discard marks and must pass Some(true), never None"
+            );
+        }
     }
 }
