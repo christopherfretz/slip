@@ -120,9 +120,9 @@ int main() { legacy::DynamicAPInt a{3}; a.m(); return 3L == a ? 0 : 1; }
     }
 }
 
-fn audited_openings(tag: &str, headers: &[(&str, &str)], source: &str, movers: u64) {
+fn audited_openings(tag: &str, files: &[(&str, &str)], source: &str, movers: u64) {
     let root = test_root(&format!("wp501-{tag}"));
-    let summary = run_with_options(&root, "10", source, "", headers, &["--site-ladders"]);
+    let summary = run_with_options(&root, "10", source, "", files, &["--site-ladders"]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     wp495_census::check(&summary, movers, 0, 100.0, &[]);
     let ladder = wp463_ladders::report(&summary);
@@ -133,20 +133,40 @@ fn audited_openings(tag: &str, headers: &[(&str, &str)], source: &str, movers: u
         Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
     // Each header has one opening. Check the applied interval and the
     // complete published bytes, including every separate redeclaration.
-    for &(name, text) in headers {
+    let mut tus = vec!["m.cpp"];
+    for &(name, text) in files {
         let path = root.join("src").join(name);
         let index = image.find(path.as_os_str().as_bytes()).unwrap();
         let file = &image.files[index];
+        let bytes = store.read_blob(&file.post.content).unwrap().unwrap();
+        if name == "Statistic.cpp" {
+            tus.push(name);
+            // Both the qualified friend and its definition need their own write.
+            let declarator = "legacy::PrintStatisticsJSON";
+            let sites: Vec<_> = text.match_indices(declarator).collect();
+            assert_eq!(sites.len(), 2);
+            for (at, _) in sites {
+                let lo = at as u64;
+                assert!(
+                    file.spans
+                        .iter()
+                        .any(|s| (s.pre_lo, s.pre_hi) == (lo, lo + declarator.len() as u64))
+                );
+            }
+            let expected =
+                text.replace("legacy", "acme").replacen("(raw_ostream", "(::acme::raw_ostream", 1);
+            assert_eq!(bytes, expected.as_bytes());
+            continue;
+        }
         let [span] = file.spans.as_slice() else { panic!("{name}: {:?}", file.spans) };
         let lo = text.find("legacy").unwrap() as u64;
         assert_eq!((span.pre_lo, span.pre_hi), (lo, lo + 6));
         assert_eq!((span.post_lo, span.post_hi), (lo, lo + 4));
-        let bytes = store.read_blob(&file.post.content).unwrap().unwrap();
         assert_eq!(bytes, text.replacen("legacy", "acme", 1).as_bytes());
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+void acme::"), "{patch}");
-    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &tus, &patch);
 }
 
 #[test]
@@ -257,4 +277,53 @@ int main() { legacy::APInt a{}; a.m(); return 0; }
         source,
         2,
     );
+}
+
+#[test]
+fn wp501_friend_with_a_qualified_redeclaration_and_definition_in_another_reader() {
+    // Timer.h introduces the function in the reader defining Timer::start.
+    // Statistic.cpp sees the ordinary declaration first. Its qualified friend
+    // and definition cannot settle the outside observation in the first reader.
+    let files = [
+        (
+            "Statistic.h",
+            "#pragma once
+namespace legacy {
+struct raw_ostream {};
+void PrintStatisticsJSON(raw_ostream &OS);
+}
+",
+        ),
+        (
+            "Timer.h",
+            "#pragma once
+
+namespace legacy {
+struct raw_ostream;
+class Timer {
+    friend void PrintStatisticsJSON(raw_ostream &OS);
+public:
+    void start();
+};
+}
+",
+        ),
+        (
+            "Statistic.cpp",
+            r#"#include "Statistic.h"
+#include "Timer.h"
+using namespace legacy;
+class Statistics {
+    friend void legacy::PrintStatisticsJSON(raw_ostream &OS);
+};
+void legacy::PrintStatisticsJSON(raw_ostream &OS) {}
+"#,
+        ),
+    ];
+    let source = r#"#include "Timer.h"
+#include "Statistic.h"
+void legacy::Timer::start() {}
+int main() { legacy::raw_ostream os; legacy::PrintStatisticsJSON(os); }
+"#;
+    audited_openings("friend-qualified-in-another-reader", &files, source, 3);
 }
