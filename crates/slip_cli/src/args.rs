@@ -497,6 +497,7 @@ pub struct MigrateSurveyArgs {
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent harness switches")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
@@ -516,6 +517,7 @@ pub struct MigrateRunArgs {
     pub residue_budget: u64,
     /// Total post-image judge pass limit. Zero uses C-plan only.
     pub judge_rounds: u64,
+    pub site_ladders: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -549,6 +551,7 @@ pub struct WorkerArgs {
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
+    pub migrate_physical: bool,
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
@@ -644,6 +647,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--site-ladders",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1557,6 +1561,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-pins",
         "--residue-budget",
         "--judge-rounds",
+        "--site-ladders",
         "--patch",
         "--vfs",
         "--declared",
@@ -1595,7 +1600,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
-    let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
+    let site_ladders = values.flag("--site-ladders");
+    let judge_rounds = values
+        .number("--judge-rounds", u64::from(site_ladders))?
+        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1618,6 +1626,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_pins,
         residue_budget,
         judge_rounds,
+        site_ladders,
         patch,
         vfs,
         declared,
@@ -1703,11 +1712,18 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-transform",
             "--migrate-sites-dir",
             "--migrate-judge-sites",
+            "--migrate-physical",
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites", "--migrate-census"],
+        &[
+            "--survey-cover-records",
+            "--closed-world",
+            "--migrate-judge-sites",
+            "--migrate-census",
+            "--migrate-physical",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1744,6 +1760,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
     }
+    let migrate_physical = values.flag("--migrate-physical");
+    if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-physical` requires the migration plan and sites directory");
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1765,6 +1785,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        migrate_physical,
         migrate_census,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
