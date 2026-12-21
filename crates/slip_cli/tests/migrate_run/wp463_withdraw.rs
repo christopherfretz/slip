@@ -110,6 +110,77 @@ int main(){return bad()+other::use()-legacy::unrelated();}
     assert!(!patch.contains("primary.h") && !patch.contains("value("), "{patch}");
 }
 
+const SPLIT_WRITER: &str = r#"namespace legacy { int fixed(){return 5;} }
+#include "lib.h"
+#include "inner.h"
+using namespace legacy;
+using namespace legacy::inner;
+namespace legacy { int both() { return 0; } }
+int bad() { return moving()+fixed(); }
+"#;
+const SPLIT_INPUTS: [(&str, &str); 5] = [
+    ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
+    (
+        "inner.h",
+        "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
+                 namespace legacy { namespace inner { inline int moving(){return 4;} } }\n",
+    ),
+    ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
+    ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
+    (
+        "c.cpp",
+        "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
+                 namespace legacy {int spare(){return 42;}}\n",
+    ),
+];
+
+#[test]
+fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
+    let root = test_root("wp500-withdraw-cascade");
+    let summary = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        &SPLIT_INPUTS,
+        &["--site-ladders"],
+    );
+    let [round] = rows(&summary, "rounds") else { panic!("one sweep") };
+    let ladder = round.get("site_ladders").unwrap();
+    let [first, second] = rows(ladder.get("withdrawal").unwrap(), "events") else {
+        panic!("two withdrawals")
+    };
+    let readers = rows(&summary, "units");
+    assert_eq!(readers.len(), 3);
+    for reader in readers {
+        assert_eq!(reader.get("frozen"), Some(&Value::Bool(true)));
+        assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
+        let id = reader.get("observer").unwrap();
+        let writer = get_str(reader, "main_path").unwrap().ends_with("m.cpp");
+        assert_eq!(rows(first, "rejected_readers").contains(id), writer);
+        assert_eq!(rows(second, "rejected_readers").contains(id), !writer);
+        let event = if writer { first } else { second };
+        let judgement = rows(ladder, "blame")
+            .iter()
+            .find(|b| b.get("verify_round") == event.get("verify_round"))
+            .unwrap();
+        assert!(
+            rows(judgement, "refutations")
+                .iter()
+                .any(|r| r.get("reader") == Some(id) && get_str(r, "reason") == Some("diagnostic"))
+        );
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(
+        get_u64(
+            summary.get("stayer_census").unwrap().get("by_rule").unwrap(),
+            "S8:verify_rejected"
+        ),
+        Some(6)
+    );
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
 /// The macro opening holds a static assertion. Its namespace survives
 /// even though every named member of inner moves. A one-sided directive
 /// loses that opening and rejects m.cpp. Withdrawing m.cpp then resets
@@ -119,29 +190,8 @@ int main(){return bad()+other::use()-legacy::unrelated();}
 #[test]
 fn wp500_split_nomination_keeps_three_readers_on_the_same_image() {
     let root = test_root("wp500-cascade");
-    let src = r#"namespace legacy { int fixed(){return 5;} }
-#include "lib.h"
-#include "inner.h"
-using namespace legacy;
-using namespace legacy::inner;
-namespace legacy { int both() { return 0; } }
-int bad() { return moving()+fixed(); }
-"#;
-    let mut files = [
-        ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
-        (
-            "inner.h",
-            "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
-                 namespace legacy { namespace inner { inline int moving(){return 4;} } }\n",
-        ),
-        ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
-        ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
-        (
-            "c.cpp",
-            "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
-                 namespace legacy {int spare(){return 42;}}\n",
-        ),
-    ];
+    let src = SPLIT_WRITER;
+    let mut files = SPLIT_INPUTS;
     let run = |files: &[(&str, &str)]| {
         run_with_options(&root, "10", src, "stay legacy::fixed\n", files, &["--site-ladders"])
     };
