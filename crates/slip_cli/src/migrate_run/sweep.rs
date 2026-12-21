@@ -774,9 +774,11 @@ impl Projection {
         round: u64,
         limit: bool,
         context: Option<Context<'_>>,
+        movers: &BTreeSet<Digest>,
     ) -> (bool, BTreeSet<Site>) {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
+        let mut advanced = Vec::new();
         for (at, &why) in failures {
             if !self.trace.ledger.audit.eligible(round, &Source::Site(at.clone()), &self.ladders) {
                 continue;
@@ -815,12 +817,23 @@ impl Projection {
                 if !self.ladders.advance(at) {
                     continue;
                 }
+                advanced.push(at);
                 self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(original);
                 changed = true;
                 if let Some(prior) = prior {
                     self.trace.record_step(at, prior, round, parents);
                 }
             }
+        }
+        // Use the whole projected image for identity, once for the batch.
+        // Do not stop at the original bytes after the final refuted write.
+        if !advanced.is_empty()
+            && let Some(cx) = context
+        {
+            self.skip_known(cx.table, movers, advanced.iter().copied());
+            repairs.extend(
+                advanced.into_iter().filter(|at| self.ladders.sites[*at].number() == 0).cloned(),
+            );
         }
         (changed, repairs)
     }
@@ -894,7 +907,7 @@ impl Projection {
         if !limit && let Some(cx) = context {
             self.remember_pairs(cx, movers, round);
         }
-        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context);
+        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context, movers);
         if !limit && let Some(cx) = context {
             changed |= self.routed_pairs(&mut repairs, round, cx, movers);
         }

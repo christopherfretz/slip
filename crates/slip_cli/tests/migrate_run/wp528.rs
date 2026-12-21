@@ -197,3 +197,65 @@ fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
     assert_eq!(passes[12].get("overlay"), passes[9].get("overlay"));
     assert_eq!(rows(&passes[13], "trial_elements").len(), 2);
 }
+
+// Two overload keys with identical rendered text. The noncalling bridge
+// makes Name a prerequisite of a macro step, even though neither of the
+// readers that loses the edit includes name.h.
+#[test]
+fn wp528_exhausted_body_repairs_keep_the_unrelated_import() {
+    for (bridge, extra) in [(true, false), (true, true), (false, true)] {
+        let root = test_root("wp528-cursor");
+        let body = "void fail(const char *);\n#define EXPECT(x) ((x) ? (void)0 : fail(#x))\n\
+                    #define OUTER(x) EXPECT(legacy::detail::f(x))\n";
+        let mut files = vec![
+            (
+                "def.h",
+                "namespace legacy { namespace detail { inline int f(long n){return n;} inline int f(long long n){return n;} } }\nnamespace legacy { inline int anchor(){return 4;} }\n",
+            ),
+            ("use.h", body),
+            ("name.h", "namespace legacy { inline int Name(int n){return n;} }\n"),
+            ("gen.inc", "int value=legacy::Name(42);\n"),
+            ("b.cpp", "#include \"def.h\"\n#include \"use.h\"\nvoid other(){OUTER(1LL);}\n"),
+            ("g.cpp", "#include \"def.h\"\n#include \"name.h\"\n#include \"gen.inc\"\n"),
+        ];
+        if extra {
+            files.extend([
+                ("c.cpp", "#include \"def.h\"\n#include \"use.h\"\nvoid third(){OUTER(1LL);}\n"),
+                ("d.cpp", "#include \"def.h\"\n#include \"use.h\"\nvoid fourth(){OUTER(1L);}\n"),
+                ("bad.h", "namespace acme { int Bad(int) = delete; }\nnamespace legacy { inline int Bad(long n){return n;} }\n"),
+                ("h.cpp", "#include \"name.h\"\n#include \"def.h\"\n#include \"bad.h\"\n#define TRY() legacy::Bad(1)\nint v = TRY();\n"),
+            ]);
+        }
+        files.push((
+            "bridge.cpp",
+            if bridge {
+                "#include \"def.h\"\n#include \"name.h\"\n#include \"use.h\"\n"
+            } else {
+                "#include \"def.h\"\n#include \"use.h\"\n"
+            },
+        ));
+        let summary = wp438_judge::run_with_options(
+            &root,
+            "40",
+            "#include \"def.h\"\n#define acme(...) nope\n#include \"use.h\"\nvoid test(){OUTER(1L);}\n",
+            "stay legacy::anchor\n",
+            &files,
+            &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+        );
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert_eq!(get_u64(&summary, "alias_count"), Some(1));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert_eq!(patch.matches("using ::acme::Name;").count(), 1);
+        assert!(!patch.contains("using ::acme::Bad;"));
+        let ladder = report(&summary);
+        let passes = rows(ladder, "blame");
+        let offset = body.find("legacy::detail").unwrap() as u64;
+        let repair =
+            rows(ladder, "repairs").iter().find(|r| get_u64(r, "lo") == Some(offset)).unwrap();
+        assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
+        if !extra {
+            assert_eq!(repair.get("verify_round"), passes[0].get("verify_round"));
+            assert_eq!(passes.len(), 2);
+        }
+    }
+}

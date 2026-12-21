@@ -169,12 +169,8 @@ impl Transition {
         context: Context<'_>,
         movers: &BTreeSet<Digest>,
     ) -> bool {
-        let snapshot = (!batch.units.is_empty()
-            || batch.failures.keys().any(|at| {
-                let l = &p.ladders.sites[at];
-                l.unit.is_some() || l.number() == 0
-            }))
-        .then(|| Before {
+        // A failed last write can now contribute a pin on this turn.
+        let snapshot = (!batch.units.is_empty() || !batch.failures.is_empty()).then(|| Before {
             ladders: p.ladders.clone(),
             pins: p.pins.clone(),
             shared_writes: p.shared_writes.clone(),
