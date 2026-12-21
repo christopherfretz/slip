@@ -314,4 +314,87 @@ mod tests {
         assert!(check(&[(d(2), Witness::Unknown(vec![]))]).is_empty());
         assert!(check(&[]).is_empty());
     }
+
+    #[test]
+    fn wp515_matching_empty_sets_are_not_evidence_of_supply() {
+        let mut u = use_of_choose();
+        u.supplied.clear();
+        assert_eq!(compare(&u, &u, &image(), &[]), Err("supplied entity differs"));
+        u.selected = None;
+        assert_eq!(compare(&u, &u, &image(), &[]), Ok(None));
+        u.found.clear();
+        assert_eq!(compare(&u, &u, &image(), &[]), Err("definition candidates differ"));
+    }
+
+    #[test]
+    fn wp515_candidate_change_needs_a_new_using_on_this_route() {
+        let mut a = use_of_choose();
+        a.routes.insert(alias(2));
+        let mut b = a.clone();
+        // The old using is still present, shifted by the insertion.
+        b.routes = BTreeSet::from([alias(22)]);
+        assert_eq!(compare(&a, &b, &image(), &[]), Ok(None));
+        let added = d(14);
+        b.found.insert(d(15));
+        assert_eq!(
+            compare(&a, &b, &image(), &[added]),
+            Err("changed candidates without an advertised using")
+        );
+        b.routes.insert((added, alias(2).1));
+        assert_eq!(compare(&a, &b, &image(), &[added]), Ok(Some(added)));
+        // Even the advertised introduction cannot replace an old route.
+        b.routes.remove(&alias(22));
+        assert_eq!(compare(&a, &b, &image(), &[added]), Err("using declaration disappeared"));
+    }
+
+    #[test]
+    fn wp515_the_directive_and_use_must_both_map_through_kept_bytes() {
+        let a = [occurrence(vec![use_of_choose()])];
+        let mut b = a.clone();
+        let mut overlay = image();
+        overlay.files[0].path = a[0].site.file.clone();
+        let refusal = same(&a, &b, &overlay, &[]).unwrap_err();
+        assert_eq!(refusal, "witness /s/a.cpp@1..22 (directive changed)");
+        let directive = &mut b[0].evidence.as_mut().unwrap().directive;
+        directive.lo += 20;
+        directive.hi += 20;
+        assert_eq!(same(&a, &b, &overlay, &[]).unwrap()[0].witnesses, 1);
+
+        // One replaced byte inside the token, preserving both offsets.
+        let file = &mut overlay.files[0];
+        file.path = b"/s/gen.inc".to_vec();
+        file.post.size = file.pre.size;
+        file.spans[0] = OverlaySpan { pre_lo: 12, pre_hi: 13, post_lo: 12, post_hi: 13 };
+        overlay.validate().unwrap();
+        assert_eq!(
+            same(&a, &a, &overlay, &[]).unwrap_err(),
+            "witness /s/gen.inc@10..16 (edited use)"
+        );
+    }
+
+    #[test]
+    fn wp515_one_missing_or_inexact_route_refuses_the_whole_pair() {
+        let u = use_of_choose();
+        let mut before = [occurrence(vec![u.clone()]), occurrence(vec![u.clone()])];
+        let second = &mut before[1];
+        second.site.line = 2;
+        let directive = &mut second.evidence.as_mut().unwrap().directive;
+        directive.lo += 24;
+        directive.hi += 24;
+        let mut after = before.clone();
+        let check = |a: &[_], b: &[_]| same(a, b, &image(), &[]).unwrap_err();
+        assert_eq!(same(&before, &after, &image(), &[]).unwrap().len(), 2);
+        after[1].evidence = None;
+        assert_eq!(check(&after, &before), "witness at /s/a.cpp:2:1 (route unavailable)");
+        after[1].gap = Some(u.site.clone());
+        assert_eq!(check(&before, &after), "witness /s/gen.inc@10..16 (route unavailable)");
+        after = before.clone();
+        after[1].evidence.as_mut().unwrap().uses = Err(Some(u.site));
+        assert_eq!(check(&after, &before), "witness /s/gen.inc@10..16 (inexact pre-image route)");
+        assert_eq!(check(&before, &after), "witness /s/gen.inc@10..16 (inexact post-image route)");
+        // Kiln can report an inexact route without a locatable lookup.
+        after[1].evidence.as_mut().unwrap().uses = Err(None);
+        assert_eq!(check(&after, &before), "witness /s/a.cpp@25..46 (inexact pre-image route)");
+        assert_eq!(check(&before, &after), "witness /s/a.cpp@25..46 (inexact post-image route)");
+    }
 }
