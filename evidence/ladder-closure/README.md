@@ -24,10 +24,11 @@ relative to the corpus source root.
   - `rejected_readers`: each reader refuted in `blame[-1]`, with its
     refutation count and first diagnostic. The first diagnostic is the one
     marked `first`, else the first in table order, with blame and caret
-    location. A reader is named by its translation unit (`tu`) where it is
-    known. Otherwise it appears only as a 12-digit digest, and
-    `tu_inferred` holds the most-cited source file among its diagnostics'
-    sites when one is a source file (an inference, not a record).
+    location. Each reader is named by its translation unit (`tu`), read from
+    the run's plan, which records each reader's digest just before its
+    compile command. Only if a digest is not found there, `tu_inferred`
+    holds the most-cited source file among its diagnostics' sites (an
+    inference, not a record).
 - `elements`: every element whose state differs across the passes in the
   file, or that is born after the first of them, or whose record names
   ErrorTest, Path.cpp or Error.h. For each: id, kind, state by pass, text,

@@ -35,7 +35,7 @@
     },
     {
      "reader": "c65d95ecafbf",
-     "tu": "llvm/lib/Support/Path.cpp",
+     "tu": "llvm/unittests/Support/Path.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
@@ -71,7 +71,7 @@
     },
     {
      "reader": "3f6f1a092e91",
-     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "tu": "llvm/unittests/Support/HashBuilderTest.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "finding",
@@ -81,7 +81,7 @@
     },
     {
      "reader": "4ab5b4d1aa82",
-     "tu": null,
+     "tu": "llvm/lib/Support/YAMLTraits.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "expected namespace name",
@@ -90,8 +90,7 @@
        "path": "llvm/lib/Support/YAMLTraits.cpp",
        "lo": 1084
       }
-     },
-     "tu_inferred": "llvm/lib/Support/YAMLTraits.cpp"
+     }
     },
     {
      "reader": "4ddd0c320f92",
@@ -223,168 +222,153 @@
     },
     {
      "reader": "324660f9e40d",
-     "tu": null,
+     "tu": "llvm/lib/TableGen/StringMatcher.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "52af35629c23",
-     "tu": null,
+     "tu": "llvm/lib/Support/raw_os_ostream.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "5e77011a2403",
-     "tu": null,
+     "tu": "llvm/lib/Support/ConvertEBCDIC.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "60d890d0e871",
-     "tu": null,
+     "tu": "llvm/lib/Support/SystemUtils.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "65016ee0b47a",
-     "tu": null,
+     "tu": "llvm/lib/Support/InstructionCost.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "7b350f3f2fcd",
-     "tu": null,
+     "tu": "llvm/lib/Support/FormattedStream.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "7ea981e30692",
-     "tu": null,
+     "tu": "llvm/lib/Support/SmallVector.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "8d4dbeb5232a",
-     "tu": null,
+     "tu": "llvm/lib/BinaryFormat/ELF.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "9322c962f0bd",
-     "tu": null,
+     "tu": "llvm/lib/TargetParser/ARMTargetParserCommon.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "a42eca255cd9",
-     "tu": null,
+     "tu": "llvm/lib/Support/KnownBits.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "a6d9bbe0bf07",
-     "tu": null,
+     "tu": "llvm/lib/Support/Signposts.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "c4e82a860d5e",
-     "tu": null,
+     "tu": "llvm/lib/Support/PrettyStackTrace.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "db971050cae7",
-     "tu": null,
+     "tu": "llvm/lib/Support/circular_raw_ostream.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "e40bb21c02c8",
-     "tu": null,
+     "tu": "llvm/lib/Support/Regex.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "fb092f2c3e98",
-     "tu": null,
+     "tu": "llvm/lib/Support/BlockFrequency.cpp",
      "refutations": 2,
      "first_diagnostic": {
       "message": "finding",
       "blame": "edited",
       "at": null
-     },
-     "tu_inferred": null
+     }
     },
     {
      "reader": "2bf6bf1269f6",
@@ -401,7 +385,7 @@
     },
     {
      "reader": "3f6f1a092e91",
-     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "tu": "llvm/unittests/Support/HashBuilderTest.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "no member named 'StringRef' in namespace 'llvm'",
@@ -414,7 +398,7 @@
     },
     {
      "reader": "4ab5b4d1aa82",
-     "tu": null,
+     "tu": "llvm/lib/Support/YAMLTraits.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "expected namespace name",
@@ -423,8 +407,7 @@
        "path": "llvm/lib/Support/YAMLTraits.cpp",
        "lo": 1084
       }
-     },
-     "tu_inferred": "llvm/lib/Support/YAMLTraits.cpp"
+     }
     },
     {
      "reader": "7fd2f22cc424",
@@ -591,7 +574,7 @@
     },
     {
      "reader": "3f6f1a092e91",
-     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "tu": "llvm/unittests/Support/HashBuilderTest.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "no member named 'StringRef' in namespace 'llvm'",
@@ -604,7 +587,7 @@
     },
     {
      "reader": "4ab5b4d1aa82",
-     "tu": null,
+     "tu": "llvm/lib/Support/YAMLTraits.cpp",
      "refutations": 1,
      "first_diagnostic": {
       "message": "expected namespace name",
@@ -613,8 +596,7 @@
        "path": "llvm/lib/Support/YAMLTraits.cpp",
        "lo": 1084
       }
-     },
-     "tu_inferred": "llvm/lib/Support/YAMLTraits.cpp"
+     }
     },
     {
      "reader": "4ddd0c320f92",
@@ -824,7 +806,7 @@
    "helped_readers": [
     {
      "reader": "8d4dbeb5232a",
-     "tu": null
+     "tu": "llvm/lib/BinaryFormat/ELF.cpp"
     }
    ],
    "harmed": 0,
@@ -931,7 +913,7 @@
    "helped_readers": [
     {
      "reader": "fb092f2c3e98",
-     "tu": null
+     "tu": "llvm/lib/Support/BlockFrequency.cpp"
     }
    ],
    "harmed": 0,
@@ -958,7 +940,7 @@
    "helped_readers": [
     {
      "reader": "5e77011a2403",
-     "tu": null
+     "tu": "llvm/lib/Support/ConvertEBCDIC.cpp"
     }
    ],
    "harmed": 0,
@@ -985,7 +967,7 @@
    "helped_readers": [
     {
      "reader": "7b350f3f2fcd",
-     "tu": null
+     "tu": "llvm/lib/Support/FormattedStream.cpp"
     }
    ],
    "harmed": 0,
@@ -1012,7 +994,7 @@
    "helped_readers": [
     {
      "reader": "65016ee0b47a",
-     "tu": null
+     "tu": "llvm/lib/Support/InstructionCost.cpp"
     }
    ],
    "harmed": 0,
@@ -1039,7 +1021,7 @@
    "helped_readers": [
     {
      "reader": "a42eca255cd9",
-     "tu": null
+     "tu": "llvm/lib/Support/KnownBits.cpp"
     }
    ],
    "harmed": 0,
@@ -1066,7 +1048,7 @@
    "helped_readers": [
     {
      "reader": "c4e82a860d5e",
-     "tu": null
+     "tu": "llvm/lib/Support/PrettyStackTrace.cpp"
     }
    ],
    "harmed": 0,
@@ -1093,7 +1075,7 @@
    "helped_readers": [
     {
      "reader": "e40bb21c02c8",
-     "tu": null
+     "tu": "llvm/lib/Support/Regex.cpp"
     }
    ],
    "harmed": 0,
@@ -1120,7 +1102,7 @@
    "helped_readers": [
     {
      "reader": "a6d9bbe0bf07",
-     "tu": null
+     "tu": "llvm/lib/Support/Signposts.cpp"
     }
    ],
    "harmed": 0,
@@ -1147,7 +1129,7 @@
    "helped_readers": [
     {
      "reader": "7ea981e30692",
-     "tu": null
+     "tu": "llvm/lib/Support/SmallVector.cpp"
     }
    ],
    "harmed": 0,
@@ -1174,7 +1156,7 @@
    "helped_readers": [
     {
      "reader": "60d890d0e871",
-     "tu": null
+     "tu": "llvm/lib/Support/SystemUtils.cpp"
     }
    ],
    "harmed": 0,
@@ -1201,7 +1183,7 @@
    "helped_readers": [
     {
      "reader": "db971050cae7",
-     "tu": null
+     "tu": "llvm/lib/Support/circular_raw_ostream.cpp"
     }
    ],
    "harmed": 0,
@@ -1228,7 +1210,7 @@
    "helped_readers": [
     {
      "reader": "52af35629c23",
-     "tu": null
+     "tu": "llvm/lib/Support/raw_os_ostream.cpp"
     }
    ],
    "harmed": 0,
@@ -1255,7 +1237,7 @@
    "helped_readers": [
     {
      "reader": "324660f9e40d",
-     "tu": null
+     "tu": "llvm/lib/TableGen/StringMatcher.cpp"
     }
    ],
    "harmed": 0,
@@ -1282,7 +1264,7 @@
    "helped_readers": [
     {
      "reader": "9322c962f0bd",
-     "tu": null
+     "tu": "llvm/lib/TargetParser/ARMTargetParserCommon.cpp"
     }
    ],
    "harmed": 0,
@@ -1309,7 +1291,7 @@
    "helped_readers": [
     {
      "reader": "3f6f1a092e91",
-     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp"
+     "tu": "llvm/unittests/Support/HashBuilderTest.cpp"
     }
    ],
    "harmed": 0,
@@ -1376,7 +1358,7 @@
    "helped_readers": [
     {
      "reader": "4ab5b4d1aa82",
-     "tu": null
+     "tu": "llvm/lib/Support/YAMLTraits.cpp"
     }
    ],
    "harmed": 0,
@@ -1402,7 +1384,7 @@
    "helped_readers": [
     {
      "reader": "3f6f1a092e91",
-     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp"
+     "tu": "llvm/unittests/Support/HashBuilderTest.cpp"
     }
    ],
    "harmed": 0,
