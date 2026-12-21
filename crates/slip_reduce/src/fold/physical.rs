@@ -414,7 +414,7 @@ impl Physical {
                     .or_default()
                     .entry(reader)
                     .or_default()
-                    .insert(Nominee { token_end, skip, inline, members, expansion });
+                    .insert(Nominee { token_end, skip, inline, expansion, members });
             }
         }
         if d.remaining() != 0 {

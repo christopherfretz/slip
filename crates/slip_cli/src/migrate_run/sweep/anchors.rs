@@ -48,7 +48,7 @@ impl Request {
 
 impl Projection {
     pub(super) fn after_nomination(&mut self, at: &Site, cx: Context<'_>, round: u64) -> bool {
-        let Some((evidence, readers)) = self.trace.ledger.audit.nomination_evidence(at) else {
+        let Some((evidence, readers)) = self.trace.ledger.audit.nomination_evidence(at,round) else {
             return false;
         };
         let mut request = Request { round: evidence, readers, ..Request::default() };
@@ -97,6 +97,7 @@ impl Projection {
         let mut keys = BTreeSet::new();
         for id in &request.readers {
             for row in rows.get(id).ok_or("opening_unknown")? {
+                if row.skip=="uneditable" {return Err("uneditable");}
                 keys.extend(row.members.as_ref().ok_or("opening_unknown")?);
             }
         }

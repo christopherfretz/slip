@@ -1,5 +1,5 @@
 //! Per-reader opening membership for a rejected using-directive.
-use super::*;
+use super::{Unit,FileId,BTreeMap,DeclId,Digest,DeclKind};
 use slip_kiln::kiln::ast::decl::NamespaceData;
 use slip_kiln::kiln::directive_witnesses::{
     UsingDirectiveOpeningError, UsingDirectiveOpeningIndex,
@@ -16,7 +16,7 @@ pub(super) fn write(
 ) {
     let ast = unit.ast();
     let sm = unit.sm();
-    let index = unit.pp_record().map(|pp| UsingDirectiveOpeningIndex::new(ast, sm, pp));
+    let mut index = None;
     let mut rows = BTreeSet::new();
     for (d, terminal) in super::super::requalify::udir::directive_targets(unit) {
         let Some(target) = ast.using_target(d) else { continue };
@@ -46,7 +46,7 @@ pub(super) fn write(
             _ => "block_scope",
         };
         let mut inline = Vec::new();
-        let keys = match index.as_ref().map(|i| i.query(terminal)) {
+        let keys = match unit.pp_record().map(|pp|index.get_or_insert_with(||UsingDirectiveOpeningIndex::new(ast,sm,pp)).query(terminal)) {
             Some(Ok(site)) => {
                 if !site.aliases.is_empty() {
                     skip = "namespace_alias";
@@ -73,19 +73,19 @@ pub(super) fn write(
                 // using token and a macro nominee. Diagnostics can name the
                 // spelling in the definition, independently of expansion.
                 let written = sm.spelling_loc(ast.written_refs.get(terminal).range.lo);
-                if let Some((file, lo)) = sm.offset_of(written)
+                if let Some((file, spelling_lo)) = sm.offset_of(written)
                     && let Some((end, hi)) = unit.token_end(written).and_then(|p| sm.offset_of(p))
                     && file == end
                 {
                     rows.insert((
                         path_of(file),
-                        lo,
+                        spelling_lo,
                         hi,
                         hi,
                         "uneditable",
                         Vec::new(),
                         None,
-                        Some((path.clone(), sm.offset_of(begin).unwrap().1)),
+                        Some((path.clone(), lo)),
                     ));
                 }
                 skip = "uneditable";
