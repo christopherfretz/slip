@@ -2520,6 +2520,8 @@ mod wp495_census;
 mod wp500_opening;
 #[path = "migrate_run/wp501_census.rs"]
 mod wp501_census;
+#[path = "migrate_run/wp506_recheck.rs"]
+mod wp506_recheck;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
