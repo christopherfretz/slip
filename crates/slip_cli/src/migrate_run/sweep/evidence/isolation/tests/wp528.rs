@@ -219,14 +219,14 @@ fn wp528_a_second_request_cannot_recreate_a_parked_import_at_a_new_rank() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table: &run.table, rule: &rule };
     let live = BTreeSet::from([key]);
-    assert!(!q.try_fresh(&mut run.p, &blame, cx, &live));
+    assert!(!q.try_fresh(&mut run.p, &mut blame, cx, &live));
     assert_eq!(run.p.trace.ledger.audit.elements.len(), 1);
     assert_eq!(run.p.ladders.sites[&alias].number(), 0);
     assert!(run.p.pins.is_empty());
     // The reservation is the only obstacle. Without the owner, this is
     // a real second alias request at the same location with a new rank.
     run.p.trace.decisions.schedule.waiting.clear();
-    assert!(q.try_fresh(&mut run.p, &blame, cx, &live));
+    assert!(q.try_fresh(&mut run.p, &mut blame, cx, &live));
     let [first, second] = run.elements() else { panic!("expected two aliases") };
     assert_eq!(second.kind, "old_spelling_alias");
     assert_eq!(first.text, second.text);
@@ -267,7 +267,7 @@ fn wp528_context_is_part_of_the_vote_for_the_best_candidate() {
     let live = BTreeSet::from([KEY]);
     let p = &mut run.p;
     p.trace.ledger.audit.present.insert(0);
-    let old = p.trace.predecessors[&at].0.clone();
+    let old = p.trace.predecessors[&at][0].rung.clone();
     let plain =
         ledger::Identities::new(&p.ladders, &run.table, &live).choice(&p.ladders, &at, &old);
     let exact = ledger::Identities::new(&p.ladders, &run.table, &live)
@@ -293,7 +293,7 @@ fn wp528_context_is_part_of_the_vote_for_the_best_candidate() {
 #[test]
 fn wp528_loss_of_an_accepted_parent_restores_the_previous_choice_before_judgment() {
     let (mut run, alias, at, pair) = pair_trial();
-    let original = run.p.trace.predecessors[&at].0.clone();
+    let original = run.p.trace.predecessors[&at][0].rung.clone();
     assert!(!run.judge(&[]).1);
     assert_eq!(run.elements()[1].state, "accepted");
     run.p.ladders.undo(&alias);
@@ -417,6 +417,146 @@ fn wp534_withdrawal_reports_lost_parent_and_reader_on_both_paths() {
 }
 
 #[test]
+fn wp528_two_refutations_withdraw_only_steps_that_lost_a_parent() {
+    for (isolated, together) in [(false, false), (false, true), (true, false)] {
+        let (mut run, alias, route, _) = opening();
+        // This third site is seen through the original reader. Its first
+        // comparison reads the alias. Its second also reads the new pair.
+        let at = site(b"/reader", 30, 34);
+        let first = Rung::replace(vec![Piece::Literal(b"::acme::Name".to_vec())]);
+        let second = Rung::replace(vec![Piece::Literal(b"acme::Name".to_vec())]);
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(1, first.clone()), (2, second.clone())],
+            subjects: vec![KEY],
+            unit: vec![],
+        });
+        run.p
+            .ladders
+            .sites
+            .extend(offers.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let live = BTreeSet::from([KEY]);
+        let refute = |run: &mut Run, parents: BTreeSet<usize>| {
+            let (blame, isolated) = run.judge_at(&[], Some(at.clone()));
+            assert!(!isolated && blame.context_missing.is_empty());
+            assert_eq!(blame.failures.get(&at), Some(&"binding"));
+            let p = &mut run.p;
+            assert_eq!(p.trace.context[&at], parents);
+            let vote = ledger::Identities::new(&p.ladders, &run.table, &live)
+                .with_context(&p.trace.context)
+                .choice(&p.ladders, &at, p.ladders.sites[&at].chosen());
+            assert!(p.trace.ledger.refuted.contains_key(&vote));
+            let cx = Context { table: &run.table, rule: &rule };
+            assert!(p.step(&blame.failures, run.round, false, &live, Some(cx)));
+            assert_eq!(p.trace.required[&at], parents);
+        };
+        assert_eq!(run.writes()[&at], first);
+        refute(&mut run, BTreeSet::from([0]));
+        assert_eq!(run.writes()[&at], second);
+        let earlier = (run.round, 1, "binding");
+        let p = &mut run.p;
+        let split = p.splits[&route].first().unwrap();
+        let pair = split.try_pair(&route, &mut p.ladders, &rule).unwrap();
+        p.trace.ledger.audit.nomination(
+            run.round,
+            &route,
+            &pair,
+            "directive_pair",
+            &run.table,
+            &p.ladders,
+        );
+        p.paired.insert(pair.clone());
+        let later = (run.round + 1, 2, "binding");
+        if isolated {
+            // The failed bundle parks the second step. Its control still
+            // has the first step, then the retry must carry both.
+            assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+            assert_eq!(run.writes()[&at], second);
+            assert_eq!(run.p.trace.required[&at], BTreeSet::from([0]));
+            assert!(run.judge(&[]).1);
+            assert_eq!(run.p.trace.required[&at], BTreeSet::from([0, 1]));
+            assert!(!run.judge(&[]).1);
+        } else {
+            refute(&mut run, BTreeSet::from([0, 1]));
+        }
+        assert_eq!(run.p.ladders.sites[&at].chosen(), &Rung::Base);
+        assert_eq!(run.p.history[&at], [earlier, later]);
+
+        run.p.ladders.undo(&pair);
+        if !together {
+            assert!(run.p.withdraw_orphans(&run.pins));
+            assert_eq!(run.p.history[&at], [earlier]);
+            assert_eq!(run.writes()[&at], second);
+            assert_eq!(run.p.trace.required[&at], BTreeSet::from([0]));
+            assert_eq!(run.p.trace.context[&at], BTreeSet::from([0]));
+            assert!(run.p.can_pin(&at, &run.table, &live));
+            assert!(!run.p.withdraw_orphans(&run.pins));
+        }
+        run.p.ladders.undo(&alias);
+        assert!(run.p.withdraw_orphans(&run.pins));
+        assert_eq!(run.writes()[&at], first);
+        assert!(run.p.history[&at].is_empty());
+        assert!(!run.p.trace.required.contains_key(&at));
+        assert!(!run.p.trace.context.contains_key(&at));
+        assert!(!run.p.trace.predecessors.contains_key(&at));
+        assert!(!run.p.withdraw_orphans(&run.pins));
+    }
+}
+
+fn check_schedule(faults: u64) {
+    let (mut run, alias, at, _) = opening();
+    let unrelated = site(b"/elsewhere", 8, 12);
+    let original = run.p.ladders.sites[&at].clone();
+    run.p.ladders.sites.insert(unrelated.clone(), original.clone());
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    assert!(run.judge(&[]).1);
+    let pair = run.elements()[1].change.clone().unwrap();
+    let scheduled = run.writes();
+    assert!(scheduled.contains_key(&alias) && scheduled.contains_key(&pair));
+    let before = run.p.trace.ledger.refuted.len();
+    for attempt in 1..=faults {
+        // Below the scheduler, before the driver's admission of the verdict.
+        run.p.ladders.undo(&alias);
+        let (blame, again) = run.judge_at(&[THIRD], Some(at.clone()));
+        assert!(again && blame.failures.is_empty());
+        assert_eq!(run.p.trace.ledger.previous.as_ref().unwrap().verify_round, 3);
+        assert_eq!(run.p.trace.ledger.refuted.len(), before);
+        assert_eq!(run.p.trace.ledger.audit.spent(), json_u64(0));
+        let checkpoint = run.p.report(run.round, None);
+        assert_eq!(checkpoint.get("scheduled_without_context"), Some(&json_u64(attempt)));
+        let pass = checkpoint.get("blame").unwrap().as_array().unwrap().last().unwrap();
+        assert_eq!(pass.get("verify_round"), Some(&json_u64(run.round)));
+        assert_eq!(pass.get("scheduled_without_context"), Some(&Value::Bool(true)));
+        let rows = pass.get("context_missing").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.get("missing") == Some(&ids(&[0]))));
+        assert!(rows.iter().any(|r| r.get("site") == Some(&blame::location(&at))));
+        assert!(rows.iter().any(|r| r.get("element") == Some(&json_u64(1))));
+        if attempt == 1 {
+            assert_eq!(run.writes(), scheduled);
+        }
+    }
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.round, 4 + faults);
+    assert_eq!(run.writes().get(&unrelated), Some(original.chosen()));
+    assert!(run.p.pins.is_empty());
+    let summary = run.p.report(run.round, None);
+    assert_eq!(summary.get("scheduled_without_context"), Some(&json_u64(faults)));
+    if faults == 1 {
+        assert_eq!(run.writes(), scheduled);
+        assert!(run.elements().iter().all(|e| e.state == "accepted"));
+    } else {
+        assert_eq!(run.elements()[0].state, "unavailable");
+        assert_eq!(run.elements()[1].state, "withdrawn");
+        assert_eq!(run.writes().get(&at), Some(original.chosen()));
+        assert!(!run.writes().contains_key(&pair));
+        assert!(!run.writes().contains_key(&alias));
+    }
+}
+
+#[test]
 fn wp534_a_rejected_reader_of_a_directive_is_not_a_vote_on_that_directive() {
     let (run, _, _, slot) = pair_trial();
     let mut verdict = publication::Verdict::default();
@@ -434,4 +574,14 @@ fn wp534_a_rejected_reader_of_a_directive_is_not_a_vote_on_that_directive() {
         assert_eq!(undo.contains(&slot), !already_rejected);
         assert_eq!(blame.failures.contains_key(&slot), !already_rejected);
     }
+}
+
+#[test]
+fn wp528_driver_rechecks_the_exact_scheduled_pair_after_a_missing_opening() {
+    check_schedule(1);
+}
+
+#[test]
+fn wp528_driver_retires_a_permanently_missing_opening_after_one_recheck() {
+    check_schedule(2);
 }

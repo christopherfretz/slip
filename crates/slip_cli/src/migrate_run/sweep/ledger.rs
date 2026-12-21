@@ -535,6 +535,9 @@ impl Projection {
             ledger.record(choice, round, quality);
         }
         *ledger.would_skip.entry(map).or_default() += repeats;
+        // Missing comparisons and cut-short diagnostics both leave the
+        // reader without a verdict. Use the same set for the checkpoint.
+        blame.no_verdict.extend(&verdict.missing);
         let rejected: BTreeSet<_> = verdict.rejected.keys().copied().collect();
         let accepted = checked
             .observers
@@ -543,14 +546,12 @@ impl Projection {
             .filter(|id| {
                 !rejected.contains(id)
                     && !blame.no_verdict.contains(id)
-                    && !verdict.missing.contains(id)
                     && !verdict.no_pre_image.contains(id)
             })
             .collect();
         let pins: BTreeSet<_> = pins.iter().chain(&self.pins).copied().collect();
-        let uncertain: BTreeSet<_> = verdict.missing.union(&blame.no_verdict).copied().collect();
         let score = (
-            rejected.union(&uncertain).count(),
+            rejected.union(&blame.no_verdict).count(),
             refuted.len() + blame.units.len(),
             pins.len(),
             round,
@@ -591,7 +592,7 @@ impl Projection {
         }
         ledger.audit.refuted_trials(failed, &self.ladders, round);
         ledger.audit.spent_in(blame, round);
-        ledger.complete = uncertain.is_empty() && blame.context_missing.is_empty();
+        ledger.complete = blame.no_verdict.is_empty() && blame.context_missing.is_empty();
         ledger.previous = Some(current);
     }
 }

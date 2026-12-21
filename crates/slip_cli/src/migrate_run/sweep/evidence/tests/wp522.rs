@@ -40,7 +40,7 @@ fn judge(
     );
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table, rule: &rule };
-    p.isolate(&mut blame, &pins.iter().copied().collect(), cx, &live, true)
+    p.isolate(&mut blame, &pins.iter().copied().collect(), cx, &live, &[], true)
 }
 
 fn project(p: &mut Projection, table: &Physical, pins: &[Digest]) {
@@ -160,8 +160,8 @@ fn wp522_nested_splits_preserve_fifo_and_a_fresh_turn_after_two_batches() {
     schedule.observed(); // J9
     let report = schedule.report(9, false).unwrap();
     let waiting = report.as_array().unwrap();
-    assert_eq!(waiting[0].get("latest_pass"), Some(&json_u64(10)));
-    assert_eq!(waiting[1].get("latest_pass"), Some(&json_u64(12)));
+    assert_eq!(waiting[0].get("latest_pass"), Some(&json_u64(11)));
+    assert_eq!(waiting[1].get("latest_pass"), Some(&json_u64(13)));
     for id in [0, 1] {
         assert!(schedule.due());
         let group = schedule.pop().unwrap();
@@ -218,6 +218,7 @@ fn wp522_spent_wrap_cannot_introduce_a_forwarder_during_an_isolated_trial() {
     );
     previous.step_before_replan(&mut blame, 1, cx, &live);
     assert_eq!(previous.trials.active_writes().next(), Some((&at, "wrap")));
+    let before = previous.ladders.sites.clone();
     previous.trace.cursor.spend(&at, "wrap");
     previous.remember_writes();
     let (mut queued, _) = split();
@@ -227,11 +228,138 @@ fn wp522_spent_wrap_cannot_introduce_a_forwarder_during_an_isolated_trial() {
     retry.resume(queued.trace);
     retry.read_ledger(&table, &live, None, None, 4).unwrap();
     retry.replay_writes(cx, &live);
-    assert!(retry.trials.active_writes().next().is_none());
+    assert_eq!(retry.trials.active_writes().collect::<Vec<_>>(), [(&at, "wrap"); 2]);
+    assert_eq!(retry.ladders.sites, before);
     assert_eq!(retry.trace.ledger.audit.pending, [1]);
     // The next fresh comparison can now request the forwarder.
     retry.trace.decisions.schedule.observed();
-    let failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+    let mut failures = BTreeMap::from([(at.clone(), "diagnostic")]);
+    assert!(retry.trials.rejected_trials(&mut retry.ladders, &mut failures, &mut retry.pins,));
     assert!(retry.step(&failures, 4, false, &live, Some(cx)));
     assert_eq!(retry.trials.active_writes().next(), Some((&at, "forwarder")));
+}
+
+fn deferred_solo() -> Projection {
+    let (table, ladders) = fixture();
+    let mut p = Projection { ladders, ..Projection::default() };
+    let audit = &mut p.trace.ledger.audit;
+    let mut before = image(1, &[HELD]);
+    before.accepted.extend([FIRST, SECOND]);
+    let mut after = image(2, &[HELD, A, PEER, B]);
+    after.rejected.extend([FIRST, SECOND]);
+    propose(audit, &table, &p.ladders, 1, at(1), A);
+    propose(audit, &table, &p.ladders, 1, at(2), B);
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    // Both readers have a link. Even one uncharged rejection would
+    // enter WP-523 isolation instead of the ordinary deferred queue.
+    blame.first.insert(SECOND, blame::Target::Unedited(at(3)));
+    blame.finding_keys.insert(SECOND, BTreeSet::from([PEER]));
+    audit.measure(Some(&before), &after, &mut blame, &p.ladders, &table);
+    let released = audit.decide(&mut p.trace.decisions, &after.pins, &blame, &p.ladders).unwrap();
+    assert_eq!(released, BTreeSet::from([HELD, B]));
+    // No WP-522 group: the retry comes from the WP-510 deferred set.
+    assert!(p.trace.decisions.schedule(2, false).is_none());
+    p.trace.replacement = audit.next_batch(&mut p.trace.decisions, &released);
+    assert!(p.trace.replacement.is_some());
+    assert_eq!(audit.pending, [0]);
+    p
+}
+
+#[test]
+fn wp522_ordinary_solo_retry_cannot_introduce_a_forwarder() {
+    let (mut previous, table, at, live) = physical_tests::wrap_and_forwarder();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), true);
+    previous.observe_judgment(
+        1,
+        &table,
+        &[],
+        &live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([7; 32]),
+    );
+    previous.step_before_replan(&mut blame, 1, cx, &live);
+    assert_eq!(previous.trials.active_writes().next(), Some((&at, "wrap")));
+    let before = previous.ladders.sites.clone();
+    previous.trace.cursor.spend(&at, "wrap");
+    previous.remember_writes();
+    let mut queued = deferred_solo();
+    queued.trace.cursor = previous.trace.cursor;
+    queued.trace.ledger.refuted = previous.trace.ledger.refuted;
+    let (mut retry, _, _, _) = physical_tests::wrap_and_forwarder();
+    retry.resume(queued.trace);
+    retry.read_ledger(&table, &live, None, None, 3).unwrap();
+    retry.replay_writes(cx, &live);
+    let writes: Vec<_> = retry.trials.active_writes().map(|(_, k)| k).collect();
+    assert_eq!(writes, ["wrap"; 2]);
+    assert_eq!(retry.ladders.sites, before);
+    assert_eq!(retry.trace.ledger.audit.pending, [0]);
+}
+
+// WP-523 cancels reservations on an incomplete control (see
+// isolation/tests/incomplete.rs). An isolated costly singleton is
+// refuted immediately. Its sibling retains the original deadline.
+#[test]
+fn wp523_costly_solo_is_refuted_before_its_sibling() {
+    let (mut p, table) = split();
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(site(b"/reader", 7, 8)));
+    assert!(judge(&mut p, &table, 4, &[HELD, B], &[FIRST], blame));
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.elements[1].state, "reverted");
+    assert_eq!(audit.elements[1].harmed, BTreeSet::from([FIRST]));
+    assert_eq!(audit.pending, [0]);
+    let schedule = p.trace.decisions.schedule(4, false).unwrap();
+    let [sibling] = schedule.as_array().unwrap() else { panic!() };
+    assert_eq!(sibling.get("split_pass"), Some(&json_u64(2)));
+    assert_eq!(sibling.get("latest_pass"), Some(&json_u64(6)));
+}
+
+#[test]
+fn wp522_unselected_pair_waits_for_the_fresh_turn() {
+    use slip_reduce::ladder::{Piece, Proposal};
+    let (mut p, table) = split();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let at = site(b"/directive", 16, 22);
+    let live = BTreeSet::new();
+    let mut proposals = Proposals::default();
+    proposals.add(Proposal {
+        site: at.clone(),
+        rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+        subjects: vec![HELD],
+        unit: vec![],
+    });
+    p.ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+    let ids = ledger::Identities::new(&p.ladders, &table, &live);
+    let choice = ids.choice(&p.ladders, &at, p.ladders.sites[&at].chosen());
+    p.trace
+        .ledger
+        .refuted
+        .insert(choice, ledger::Refutation { verify_round: 3, quality: ledger::Quality::Vote });
+    p.splits.entry(at.clone()).or_default().insert(blame::directives::Split {
+        end: 23,
+        key: HELD,
+        path: rule.from.clone(),
+    });
+    p.remember_pairs(cx, &live, 3);
+    p.skip_known(&table, &live, std::iter::once(&at));
+    assert!(p.trace.decisions.isolated());
+    let next_map = p.ladders.clone();
+    p.replay_writes(cx, &live);
+    assert!(p.paired.is_empty());
+    assert_eq!(p.trace.ledger.audit.pending, [1]);
+    assert!(
+        p.ladders.sites.iter().all(|(at, l)| !matches!(at, Site::Insert(_)) || l.number() == 0)
+    );
+    p.trace.decisions.schedule.observed();
+    p.ladders = next_map;
+    p.replay_writes(cx, &live);
+    assert_eq!(p.paired.len(), 1);
 }

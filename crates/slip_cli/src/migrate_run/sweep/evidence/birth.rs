@@ -10,6 +10,46 @@ pub(in super::super) fn ids(parents: &Parents) -> Value {
     Value::Array(parents.iter().map(|&id| json_u64(id as u64)).collect())
 }
 
+impl Trace {
+    // The current requirements also index ledger identities. Keep earlier
+    // sets with their exact steps so losing a later parent can reveal them.
+    pub(in super::super) fn record_step(
+        &mut self,
+        at: &Site,
+        rung: Rung,
+        round: u64,
+        parents: Parents,
+    ) {
+        self.required.insert(at.clone(), parents.clone());
+        self.predecessors.entry(at.clone()).or_default().push(Predecessor { rung, round, parents });
+    }
+
+    fn pop_step(&mut self, at: &Site) -> Option<Predecessor> {
+        let removed = self.predecessors.get_mut(at).and_then(Vec::pop);
+        if let Some(prior) = self.predecessors.get(at).and_then(|steps| steps.last()) {
+            self.required.insert(at.clone(), prior.parents.clone());
+            self.context.insert(at.clone(), prior.parents.clone());
+        } else {
+            self.predecessors.remove(at);
+            self.required.remove(at);
+            self.context.remove(at);
+        }
+        removed
+    }
+
+    pub(super) fn retire_step(&mut self, at: &Site, round: u64) {
+        // A restored control may already have discarded the parked step.
+        if self
+            .predecessors
+            .get(at)
+            .and_then(|steps| steps.last())
+            .is_some_and(|s| s.round == round)
+        {
+            self.pop_step(at);
+        }
+    }
+}
+
 impl Element {
     pub(super) fn slots(&self, trials: &Trials) -> BTreeSet<Site> {
         if let Some(at) = &self.change {
@@ -196,6 +236,7 @@ impl Projection {
         for (at, required) in &self.trace.required {
             if !required.is_subset(&audit.present) {
                 let missing = required.difference(&audit.present).copied().collect();
+                blame.absent_parents.extend(&missing);
                 blame.context_missing.push(json_obj(vec![
                     ("site", blame::location(at)),
                     ("missing", ids(&missing)),
@@ -204,14 +245,14 @@ impl Projection {
             }
         }
         for &id in &audit.pending {
-            let e = &mut audit.elements[id];
+            let e = &audit.elements[id];
             if !e.birth.is_subset(&audit.present) {
                 let missing = e.birth.difference(&audit.present).copied().collect();
+                blame.absent_parents.extend(&missing);
                 blame.context_missing.push(json_obj(vec![
                     ("element", json_u64(id as u64)),
                     ("missing", ids(&missing)),
                 ]));
-                e.state = "context_missing";
                 excluded.extend(e.slots(&self.trials));
                 for origin in e.requesters.keys() {
                     match origin {
@@ -227,7 +268,6 @@ impl Projection {
                 }
             }
         }
-        audit.pending.retain(|&id| audit.elements[id].state != "context_missing");
         blame.exclude_sites(&excluded);
         for at in excluded {
             if self.ladders.sites.contains_key(&at) {
@@ -419,19 +459,27 @@ impl Projection {
                 self.trace.replacement = Some(pins.difference(&reset).copied().collect());
             }
         }
-        self.trace.required.retain(|at, parents| {
-            if parents.is_subset(&present) {
-                return true;
-            }
-            if let Some((rung, round)) = self.trace.predecessors.remove(at) {
-                self.ladders.retry(at, &rung);
-                if let Some(history) = self.history.get_mut(at) {
-                    history.retain(|&(r, _, _)| r != round);
+        // Each new comparison inherits the preceding requirements. Only
+        // a suffix can have lost a parent, and the newest rung goes first.
+        let lost: Vec<_> = self
+            .trace
+            .required
+            .iter()
+            .filter(|(_, parents)| !parents.is_subset(&present))
+            .map(|(at, _)| at.clone())
+            .collect();
+        for at in lost {
+            changed = true;
+            while self.trace.required.get(&at).is_some_and(|p| !p.is_subset(&present)) {
+                let Some(step) = self.trace.pop_step(&at) else { break };
+                self.ladders.retry(&at, &step.rung);
+                if let Some(history) = self.history.get_mut(&at)
+                    && let Some(i) = history.iter().rposition(|row| row.0 == step.round)
+                {
+                    history.remove(i);
                 }
             }
-            changed = true;
-            false
-        });
+        }
         changed
     }
 }

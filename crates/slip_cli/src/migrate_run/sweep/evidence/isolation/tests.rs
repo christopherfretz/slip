@@ -5,6 +5,8 @@ mod wp528;
 mod wp534;
 use slip_model::migrate::MigrateRule;
 
+mod incomplete;
+
 const THIRD: Digest = Digest([31; 32]);
 const OTHER: Digest = Digest([32; 32]);
 const KEY: Digest = Digest([33; 32]);
@@ -25,7 +27,7 @@ fn checked(reverse: bool) -> MigrationReport {
 }
 
 struct Run {
-    tracks: Vec<crate::migrate_run::UnitTrack>,
+    tracks: Vec<UnitTrack>,
     p: Projection,
     table: Physical,
     pins: BTreeSet<Digest>,
@@ -72,7 +74,26 @@ impl Run {
         rejected: &[Digest],
         failure: Option<Site>,
         diagnostics: &[&str],
+        blame: blame::Round,
+    ) -> (blame::Round, bool) {
+        self.compare(rejected, failure, diagnostics, blame, &[])
+    }
+    fn judge_rows_missing(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        missing: &[Digest],
+    ) -> (blame::Round, bool) {
+        self.compare(rejected, failure, diagnostics, blame::Round::default(), missing)
+    }
+    fn compare(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
         mut blame: blame::Round,
+        missing: &[Digest],
     ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
@@ -96,11 +117,17 @@ impl Run {
             blame.unlocated.insert((THIRD, ordinal), row);
         }
         if let Some(at) = failure {
-            blame.binding(at, false);
+            blame.binding(at.clone(), false);
+            for t in &self.tracks {
+                if t.inputs.contains(coordinates(&at).0) {
+                    blame.sites.entry(at.clone()).or_default().readers.insert(t.observer);
+                }
+            }
         }
         let report = checked(self.reverse);
         let mut verdict =
             publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
+        verdict.missing.extend(missing);
         for &reader in rejected {
             verdict.rejected.entry(reader).or_default();
         }
@@ -111,21 +138,31 @@ impl Run {
         if !self.tracks.is_empty() {
             live.insert(KEY);
         }
-        if !self.tracks.is_empty() {
-            p.capture_birth(self.round, &self.tracks, &self.table, &self.pins, &mut blame);
-        }
-        p.observe_judgment(
-            1,
-            &self.table,
-            &self.pins.iter().copied().collect::<Vec<_>>(),
-            &live,
-            &report,
-            &verdict,
-            &BTreeSet::new(),
-            &mut blame,
-            Digest([self.round as u8; 32]),
-        );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
+        let comparison = Scheduled {
+            map: 1,
+            tracks: &self.tracks,
+            context: cx,
+            pins: &self.pins,
+            planned: &self.pins.iter().copied().collect::<Vec<_>>(),
+            live: &live,
+            checked: &report,
+            verdict: &verdict,
+            base_readers: &BTreeSet::new(),
+            overlay: Digest([self.round as u8; 32]),
+            report: &publication_tests::report(),
+            pass: self.round,
+            choosing: true,
+            budget: true,
+        };
+        let more = match p.scheduled_comparison(&comparison, &mut blame) {
+            Admission::Reschedule => {
+                p.skip_unavailable(&self.pins, &self.table, &live);
+                p.withdraw_orphans(&self.pins);
+                return (blame, true);
+            }
+            Admission::Isolating => true,
+            Admission::Judged => false,
+        };
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             if let Some(ladders) = self.next_map.take() {
@@ -134,8 +171,11 @@ impl Run {
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
-        if !more && rejected.is_empty() {
-            assert!(publishable(&report, &verdict, 1, 2));
+        if !more {
+            assert_eq!(
+                publishable(&report, &verdict, 1, 2),
+                rejected.is_empty() && missing.is_empty()
+            );
         }
         (blame, more)
     }
@@ -568,3 +608,4 @@ fn wp534_repeated_diagnostic_requires_an_additional_occurrence() {
         assert_eq!(run.elements()[0].state, if extra { "unattributed" } else { "accepted" });
     }
 }
+mod rollback;

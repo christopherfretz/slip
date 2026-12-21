@@ -212,6 +212,12 @@ impl Projection {
                 continue;
             }
             if let Some(slot) = pair.try_pair(at, &mut self.ladders, cx.rule) {
+                // A fresh pin can rebuild this map before the queued
+                // pair's turn. Do not create a second trial for it.
+                if self.awaiting_step(&slot) {
+                    self.ladders.undo(&slot);
+                    continue;
+                }
                 let write = ids.choice(&self.ladders, &slot, self.ladders.sites[&slot].chosen());
                 if self.trace.decisions.isolated() {
                     // Replay an existing insertion only. A new pair

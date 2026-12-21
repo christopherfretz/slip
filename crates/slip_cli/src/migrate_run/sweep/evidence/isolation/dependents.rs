@@ -35,6 +35,8 @@ impl Isolation {
             return;
         }
         let before = Frame::capture(p);
+        // The parked step is absent from the rollback and cannot be stripped a second time.
+        let independent = std::mem::take(&mut p.trace.ledger.audit.stepping);
         let start = p.trace.ledger.audit.pending.len();
         let paired = p.paired.clone();
         p.step_before_replan(&mut held, self.round, cx, live);
@@ -65,6 +67,7 @@ impl Isolation {
             }
         }
         before.restore(p);
+        p.trace.ledger.audit.stepping = independent;
         p.paired = paired;
     }
 
@@ -103,8 +106,7 @@ impl Isolation {
                 continue;
             }
             p.paired.extend(d.after.paired.intersection(&slots).cloned());
-            p.trace.predecessors.entry(d.site.clone()).or_insert((d.before.clone(), d.round));
-            p.trace.required.insert(d.site.clone(), d.parents.clone());
+            p.trace.record_step(&d.site, d.before.clone(), d.round, d.parents.clone());
             let audit = &mut p.trace.ledger.audit;
             for &id in &d.proposals {
                 audit.elements[id].state = "trial";
@@ -168,8 +170,8 @@ impl Isolation {
     }
 
     pub(super) fn retire_dependents(&mut self, p: &mut Projection, advanced: bool) {
-        let audit = &mut p.trace.ledger.audit;
         self.dependents.retain_mut(|d| {
+            let audit = &mut p.trace.ledger.audit;
             let missing: birth::Parents = d
                 .parents
                 .iter()
@@ -196,8 +198,9 @@ impl Isolation {
                         }
                     }
                 }
-                p.trace.predecessors.remove(&d.site);
-                p.trace.required.remove(&d.site);
+                if d.applied {
+                    p.trace.retire_step(&d.site, d.round);
+                }
                 d.applied = false;
             }
             if gone && let Some(history) = p.history.get_mut(&d.site) {
