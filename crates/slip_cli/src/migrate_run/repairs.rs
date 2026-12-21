@@ -84,7 +84,8 @@ impl Trials {
     }
 
     fn applied<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
-        set.insertions.edits.iter().filter(|_| !self.created.is_empty()).filter_map(|edit| {
+        let edits = if self.created.is_empty() { &[][..] } else { &set.insertions.edits };
+        edits.iter().filter_map(|edit| {
             let site = Site::Insert(Insertion {
                 path: set.files[edit.file as usize].path.clone(),
                 at: edit.at,
@@ -306,8 +307,6 @@ impl Trials {
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
         let mut keys = subjects;
-        let mut added = Vec::new();
-        let mut spelling = String::new();
         let mut import = None;
         let mut skipped = Vec::new();
         let mut attempt = |name, missing: &str| {
@@ -354,21 +353,14 @@ impl Trials {
                 }
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
-                && let Some(Import { key, slot, created, alias }) =
+                && let Some(proposal) =
                     forwarder(cx, r, &stays, ladders, direct_base.then_some(&keys))
-                && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
-                    || ladders.insert_repair(std::slice::from_ref(&slot), key))
+                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
+                    == Some(&proposal.created)
+                    || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
             {
-                spelling = String::from_utf8_lossy(&slot.2).into_owned();
-                let s = Site::Insert(slot.0);
-                self.origins.entry(s.clone()).or_default().insert(at.clone());
-                if let Some(entity) = alias {
-                    self.aliases.insert(s.clone(), (entity, spelling.clone()));
-                    import = Some((entity, s.clone()));
-                }
-                self.created.insert(s, created);
-                added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
-                kind = if alias.is_some() { "old_spelling_alias" } else { "forwarder" };
+                kind = if proposal.alias.is_some() { "old_spelling_alias" } else { "forwarder" };
+                import = Some(proposal);
                 keys.clear();
             } else if attempt("co_location", "no_split_lookup_or_name_family")
                 && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
@@ -409,15 +401,34 @@ impl Trials {
             ("lo", json_u64(lo)),
             ("hi", json_u64(hi)),
             ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
-            ("created", Value::Array(added)),
-            ("text", Value::Str(spelling)),
         ];
-        if let Some((entity, slot)) = import {
-            record.push(("entity", Value::Str(entity.to_string())));
-            record.push(("insertion", super::blame::location(&slot)));
-        }
+        self.record_import(at, import, &mut record);
         self.records.push(json_obj(record));
         Choice { kind, keys, trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias") }
+    }
+
+    fn record_import(
+        &mut self,
+        at: &Site,
+        import: Option<Import>,
+        record: &mut Vec<(&'static str, Value)>,
+    ) {
+        let mut added = Vec::new();
+        let mut spelling = String::new();
+        if let Some(Import { slot, created, alias, .. }) = import {
+            spelling = String::from_utf8_lossy(&slot.2).into_owned();
+            let site = Site::Insert(slot.0);
+            self.origins.entry(site.clone()).or_default().insert(at.clone());
+            if let Some(entity) = alias {
+                self.aliases.insert(site.clone(), (entity, spelling.clone()));
+                record.push(("entity", Value::Str(entity.to_string())));
+                record.push(("insertion", super::blame::location(&site)));
+            }
+            self.created.insert(site, created);
+            added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
+        }
+        record.push(("created", Value::Array(added)));
+        record.push(("text", Value::Str(spelling)));
     }
 }
 
@@ -595,10 +606,12 @@ fn alias_anchor<'a>(
     unit: Digest,
     r: &Range,
 ) -> Option<(&'a Vec<u8>, (u64, u64))> {
-    table.roots.iter().find_map(|(file, roots)| {
+    // Pick the same declaration for every requester, including when
+    // the unit is redeclared in more than one file.
+    let anchor = table.roots.iter().find_map(|(file, roots)| {
         let closes = table.root_closes.get(file)?;
         roots.iter().find_map(|root| {
-            if !root.units.contains(&unit) || (*file == r.path && root.end > r.lo) {
+            if !root.units.contains(&unit) {
                 return None;
             }
             let pair = *closes.get(&root.open)?;
@@ -612,5 +625,6 @@ fn alias_anchor<'a>(
                 })
                 .then_some((file, pair))
         })
-    })
+    });
+    anchor.filter(|(file, (_, hi))| **file != r.path || *hi <= r.lo)
 }

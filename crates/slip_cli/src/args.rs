@@ -1604,12 +1604,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let judge_rounds = values
         .number("--judge-rounds", u64::from(site_ladders))?
         .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
-    let patch = values.one("--patch").map(PathBuf::from);
-    let vfs = values.one("--vfs").map(PathBuf::from);
-    let declared = values.one("--declared").map(PathBuf::from);
-    let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
-    let summary = values.one("--summary").map(PathBuf::from);
-    let relative_to = values.one("--relative-to").map(PathBuf::from);
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1630,12 +1624,12 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         no_old_spelling_aliases,
-        patch,
-        vfs,
-        declared,
-        rounds_dir,
-        summary,
-        relative_to,
+        patch: values.one("--patch").map(PathBuf::from),
+        vfs: values.one("--vfs").map(PathBuf::from),
+        declared: values.one("--declared").map(PathBuf::from),
+        rounds_dir: values.one("--rounds-dir").map(PathBuf::from),
+        summary: values.one("--summary").map(PathBuf::from),
+        relative_to: values.one("--relative-to").map(PathBuf::from),
         run: values.run()?,
     }))
 }
