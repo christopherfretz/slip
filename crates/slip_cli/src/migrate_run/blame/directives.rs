@@ -136,7 +136,8 @@ impl Round {
                 // findings and actual route votes still count independently.
                 if verdict.rejected.contains_key(&t.observer)
                     && t.inputs.contains(path)
-                    && previous.is_none_or(|old| !old.contains(&t.observer))
+                    && (previous.is_none_or(|old| !old.contains(&t.observer))
+                        || self.routes.get(&at).is_some_and(|uses| uses.contains_key(&t.observer)))
                 {
                     self.add(
                         Some(t.observer),

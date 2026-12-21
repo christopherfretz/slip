@@ -143,6 +143,7 @@ pub(super) struct Audit {
     measured: Vec<usize>,
     solo: bool,
     judged: u64,
+    pub(super) dependencies: withdraw::Dependencies,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
     pub(super) replay: Option<u64>,

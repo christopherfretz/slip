@@ -388,3 +388,50 @@ fn wp528_a_base_only_diagnosis_without_its_parent_cannot_vote_for_a_later_pin() 
     assert_eq!(pin.evidence_round, 3);
     assert_eq!(pin.birth, BTreeSet::from([0]));
 }
+
+#[test]
+fn wp534_withdrawal_reports_lost_parent_and_reader_on_both_paths() {
+    for rollback in [false, true] {
+        let (mut run, alias, _, _) = pair_trial();
+        if rollback {
+            assert!(run.judge(&[THIRD]).1);
+        } else {
+            assert!(!run.judge(&[]).1);
+            run.p.ladders.undo(&alias);
+            assert!(run.p.withdraw_orphans(&run.pins));
+        }
+        assert_eq!(run.elements()[1].state, "withdrawn");
+        assert!(!run.p.withdrawal.active());
+        let evidence = run.p.withdrawal.json(&run.p.trace.ledger.audit.dependencies);
+        let readers = keys(&BTreeSet::from([THIRD]));
+        assert_eq!(evidence.get("readers"), Some(&readers));
+        let [event] = evidence.get("events").unwrap().as_array().unwrap() else {
+            panic!("{evidence:?}")
+        };
+        assert_eq!(event.get("cause").and_then(Value::as_str), Some("missing_parent"));
+        assert_eq!(event.get("readers"), Some(&readers));
+        assert_eq!(event.get("verify_round"), Some(&json_u64(run.round)));
+        assert_eq!(event.get("parents"), Some(&ids(&[0])));
+        assert_eq!(event.get("element"), Some(&json_u64(1)));
+    }
+}
+
+#[test]
+fn wp534_a_rejected_reader_of_a_directive_is_not_a_vote_on_that_directive() {
+    let (run, _, _, slot) = pair_trial();
+    let mut verdict = publication::Verdict::default();
+    verdict.rejected.entry(THIRD).or_default();
+    for already_rejected in [true, false] {
+        let mut blame = blame::Round::default();
+        let previous = if already_rejected { BTreeSet::from([THIRD]) } else { BTreeSet::new() };
+        let undo = blame.rejected_pairs(
+            BTreeSet::from([slot.clone()]),
+            &run.tracks,
+            &verdict,
+            &run.p.ladders,
+            Some(&previous),
+        );
+        assert_eq!(undo.contains(&slot), !already_rejected);
+        assert_eq!(blame.failures.contains_key(&slot), !already_rejected);
+    }
+}
