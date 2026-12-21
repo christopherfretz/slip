@@ -195,7 +195,7 @@ mod tests {
         let mut overlay = image();
         let file = &mut overlay.files[0];
         file.spans.clear();
-        file.post = file.pre.clone();
+        file.post = file.pre;
         assert_eq!(compare(&before, &before, &overlay, &[]), Ok(None));
         overlay.files[0].post.content = d(3);
         assert_eq!(compare(&before, &before, &overlay, &[]), Err("using declaration was edited"));

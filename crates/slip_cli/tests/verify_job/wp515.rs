@@ -114,6 +114,10 @@ fn overlay_case(
         t.verify_with(&observer, &params).unwrap()
     };
     let strict = verify(vec![]);
+    verify(created_keys(&strict))
+}
+
+fn created_keys(strict: &Shard) -> Vec<Digest> {
     let mut keys: Vec<_> = strict
         .verdict
         .as_ref()
@@ -128,7 +132,7 @@ fn overlay_case(
         .collect();
     keys.sort_unstable();
     assert_eq!(keys.len(), 3, "{:?}", strict.verdict);
-    verify(keys)
+    keys
 }
 
 #[test]
