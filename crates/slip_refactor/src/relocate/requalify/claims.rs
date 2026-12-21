@@ -1573,6 +1573,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if let Some(mut c) =
                 combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
             {
+                // The combined claim keeps its first anchor. Preserve the other
+                // lookups at this same extent before discarding their anchors.
+                if builder.site_ladders {
+                    for landing in landings.iter().skip(1) {
+                        record_old_name(
+                            unit,
+                            keys,
+                            &mut ns_cache,
+                            (&c, landing.anchor),
+                            &rows,
+                            subject_path,
+                            builder,
+                        );
+                    }
+                }
                 if stage != Stage::T1 && builder.site_ladders {
                     if let Some(code) = body_trials.get(site).and_then(|why| why.admit_cause()) {
                         notes.push((
@@ -1812,7 +1827,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Keep the qualifier evidence before a refusal merges unrelated
         // pins at the same extent. In particular, class X has no SiteProposal.
         if builder.site_ladders {
-            record_old_name(unit, keys, &mut ns_cache, &c, &rows, subject_path, builder);
+            record_old_name(
+                unit,
+                keys,
+                &mut ns_cache,
+                (&c, c.anchor),
+                &rows,
+                subject_path,
+                builder,
+            );
         }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
@@ -2613,7 +2636,7 @@ fn record_old_name(
     input: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
-    claim: &Claim,
+    (claim, anchor): (&Claim, WrittenRefId),
     rows: &[Row],
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
@@ -2625,7 +2648,7 @@ fn record_old_name(
     }
     let ast = input.ast();
     let wr = &ast.written_refs;
-    let Some(chain) = components(ast, claim.anchor) else { return };
+    let Some(chain) = components(ast, anchor) else { return };
     record_directives(
         input,
         chain.iter().copied(),
@@ -2636,9 +2659,8 @@ fn record_old_name(
     let mut enumerator = None;
     // The writable anchor can be a qualifier of a declarator. Its
     // terminal, not the editable token's role, determines legality.
-    let terminal = rows
-        .binary_search_by_key(&claim.anchor, |r| r.id)
-        .map_or(claim.anchor, |i| rows[i].terminal);
+    let terminal =
+        rows.binary_search_by_key(&anchor, |r| r.id).map_or(anchor, |i| rows[i].terminal);
     let r = wr.get(terminal);
     let target = match r.role {
         RefRole::Redecl => Err("declarator_id"),

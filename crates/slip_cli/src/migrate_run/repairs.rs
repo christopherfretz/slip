@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
-use slip_model::designator::DesignatorHow;
+use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::edits::{Side, TokenRange};
 use slip_model::editset::EditSet;
 use slip_model::json::Value;
@@ -568,8 +568,7 @@ impl Trials {
         proposal: &Import,
         ladders: &mut Ladders,
     ) -> bool {
-        created.get(&Site::Insert(proposal.slot.0.clone())) == Some(&proposal.created)
-            || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key)
+        proposal.install(ladders, |slot| created.get(slot) == Some(&proposal.created))
     }
 
     /// Only try an import. A failed prediction must leave every other
@@ -705,7 +704,7 @@ impl Trials {
             } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
                 && let Ok(target) = alias
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some((target, cuts)))
-                && proposal.install_alias(ladders, |slot| {
+                && proposal.install(ladders, |slot| {
                     self.origins.contains_key(slot)
                         && self.aliases.contains_key(slot)
                         && self.created.get(slot).is_some_and(|current| {
@@ -910,20 +909,20 @@ struct Requested {
 
 pub(super) struct Import {
     key: Digest,
+    subjects: BTreeSet<Digest>,
     slot: Slot,
     created: Requested,
     alias: Option<(Digest, String)>,
 }
 
 impl Import {
-    fn install_alias(&self, ladders: &mut Ladders, shared: impl FnOnce(&Site) -> bool) -> bool {
+    fn install(&self, ladders: &mut Ladders, shared: impl FnOnce(&Site) -> bool) -> bool {
         let slot = Site::Insert(self.slot.0.clone());
-        if shared(&slot) {
-            ladders.sites.get_mut(&slot).unwrap().subjects.insert(self.key);
-            true
-        } else {
-            ladders.insert_repair(std::slice::from_ref(&self.slot), self.key)
+        if !shared(&slot) && !ladders.insert_repair(std::slice::from_ref(&self.slot), self.key) {
+            return false;
         }
+        ladders.sites.get_mut(&slot).unwrap().subjects.extend(&self.subjects);
+        true
     }
 }
 
@@ -957,15 +956,27 @@ impl AliasCuts {
     }
 }
 
-/// The exact refuted claim must name a single moving entity. Importing
-/// a homonym into a split overload set would change the old view.
+type Members = BTreeSet<(Digest, Digest)>;
+
+fn member_name(
+    table: &Physical,
+    entity: Digest,
+    unit: Digest,
+) -> Option<(&[Vec<u8>], &Designator)> {
+    let (path, owner) = table.names.get(&unit)?;
+    let name = if entity == unit { owner } else { table.enumerators.get(&entity)? };
+    Some((path, name))
+}
+
+/// A using-declaration imports one name. Every member observed at the
+/// refuted extent must be a moving subject of that same qualified name.
 fn alias_target<'a>(
     cx: Context<'a>,
     r: &Range,
     direct: bool,
     subjects: &BTreeSet<Digest>,
     stays: &dyn Fn(&Digest) -> bool,
-) -> Result<(Digest, Digest), &'a str> {
+) -> Result<&'a Members, &'a str> {
     if cx.table.aliases_disabled {
         return Err("disabled");
     }
@@ -985,45 +996,39 @@ fn alias_target<'a>(
     let Some(rows) = cx.table.old_names.get(&r.path).and_then(|rows| rows.get(&extent)) else {
         return Err("no_old_name_evidence");
     };
-    if rows.len() != 1 {
-        return Err("multiple_targets");
+    let &(entity, unit) = rows.first().ok_or("no_old_name_evidence")?;
+    let (path, name) = member_name(cx.table, entity, unit).ok_or("not_nameable")?;
+    for &(found, owner) in rows {
+        let (ns, d) = member_name(cx.table, found, owner).ok_or("not_nameable")?;
+        if d.how != DesignatorHow::Declared
+            || d.spelling.is_empty()
+            || d.scope.iter().any(|s| s.unnamed)
+            || ns.iter().any(Vec::is_empty)
+        {
+            return Err("not_nameable");
+        }
+        if ns != path || d.scope != name.scope || d.name != name.name {
+            return Err("multiple_targets");
+        }
     }
-    let &(entity, unit) = rows.first().unwrap();
-    if stays(&unit) || !subjects.contains(&unit) {
+    if rows.iter().any(|(_, key)| stays(key) || !subjects.contains(key)) {
         return Err("not_moving_subject");
-    }
-    let (path, owner) = cx.table.names.get(&unit).ok_or("not_nameable")?;
-    let name = if entity == unit {
-        owner
-    } else {
-        cx.table.enumerators.get(&entity).ok_or("not_nameable")?
-    };
-    if name.how != DesignatorHow::Declared
-        || name.spelling.is_empty()
-        || name.scope.iter().any(|s| s.unnamed)
-        || path.iter().any(Vec::is_empty)
-    {
-        return Err("not_nameable");
     }
     if cx.table.names.iter().any(|(key, (ns, d))| {
         ns == path && d.scope == name.scope && d.name == name.name && stays(key)
     }) {
         return Err("same_name_stays");
     }
-    Ok((entity, unit))
+    Ok(rows)
 }
 
-// Propose one named import after a declaration in its own file. Both
-// namespace paths and the spelling come from structured front-end facts.
-fn forwarder(
-    cx: Context<'_>,
+fn forwarder_routes(
+    table: &Physical,
     r: &Range,
     stays: &dyn Fn(&Digest) -> bool,
-    ladders: &Ladders,
-    alias: Option<((Digest, Digest), &AliasCuts)>,
-) -> Option<Import> {
+) -> BTreeSet<(Digest, Digest)> {
     let mut candidates = BTreeSet::new();
-    for row in cx.table.broken(&r.path, r.lo, r.hi, stays) {
+    for row in table.broken(&r.path, r.lo, r.hi, stays) {
         for route in &row.routes {
             let UnitRef::Keyed(found) = route.found else { continue };
             let holders = match &route.kind {
@@ -1039,19 +1044,27 @@ fn forwarder(
             }
         }
     }
+    candidates
+}
+
+// Propose one named import after a declaration in its own file. Both
+// namespace paths and the spelling come from structured front-end facts.
+fn forwarder(
+    cx: Context<'_>,
+    r: &Range,
+    stays: &dyn Fn(&Digest) -> bool,
+    ladders: &Ladders,
+    alias: Option<(&Members, &AliasCuts)>,
+) -> Option<Import> {
+    let candidates = forwarder_routes(cx.table, r, stays);
     let routes = candidates.into_iter().map(|(found, holder)| (found, found, Some(holder)));
-    let aliases = alias.into_iter().map(|((entity, unit), _)| (entity, unit, None));
+    let aliases = alias.into_iter().flat_map(|(rows, _)| rows.iter().map(|&(e, u)| (e, u, None)));
+    let mut proposal: Option<Import> = None;
     for (found, unit, holder) in routes.filter(|_| alias.is_none()).chain(aliases) {
-        let Some((from, owner)) = cx.table.names.get(&unit) else { continue };
-        let designator = if found == unit {
-            owner
-        } else {
-            let Some(name) = cx.table.enumerators.get(&found) else { continue };
-            name
-        };
+        let (from, designator) = member_name(cx.table, found, unit)?;
         let (into, destination_old, source_old) = if let Some(key) = holder {
-            let Some((path, _)) = cx.table.names.get(&key) else { continue };
-            (path, stays(&key), stays(&found))
+            let (path, _) = cx.table.names.get(&key)?;
+            (path.as_slice(), stays(&key), stays(&found))
         } else {
             (from, true, false)
         };
@@ -1062,15 +1075,15 @@ fn forwarder(
             || !into.starts_with(&cx.rule.from)
             || into.iter().any(Vec::is_empty)
         {
-            continue;
+            return None;
         }
         let side = |path: &[Vec<u8>], old| {
             let mut result = if old { cx.rule.from.clone() } else { cx.rule.to.clone() };
             result.extend_from_slice(&path[cx.rule.from.len()..]);
             MigrateRule::format_path(&result)
         };
-        let Parent::Unit(source) = namespace_parent(from) else { continue };
-        let Parent::Unit(parent) = namespace_parent(into) else { continue };
+        let Parent::Unit(source) = namespace_parent(from) else { return None };
+        let Parent::Unit(parent) = namespace_parent(into) else { return None };
         let target = holder.filter(|_| source_old).unwrap_or(unit);
         let anchor = if holder.is_none() {
             alias_anchor(cx.table, ladders, unit, r)
@@ -1083,7 +1096,7 @@ fn forwarder(
                 })
             })
         };
-        let Some((file, (lo, hi))) = anchor else { continue };
+        let (file, (lo, hi)) = anchor?;
         let mut text = format!(
             " namespace {} {{ using ::{}::",
             side(into, destination_old),
@@ -1105,8 +1118,9 @@ fn forwarder(
             (file, (lo, hi))
         };
         let slot = import_slot(file, hi, &text, ladders)?;
-        return Some(Import {
+        let mut member = Import {
             key: target,
+            subjects: BTreeSet::from([target]),
             created: Requested {
                 literal: text.clone(),
                 provisional: created,
@@ -1114,9 +1128,26 @@ fn forwarder(
             },
             slot: (slot, TokenRange { lo, hi }, text),
             alias: holder.is_none().then(|| (found, MigrateRule::format_path(into))),
-        });
+        };
+        if let Some(mut prior) = proposal {
+            // The declaration key identifies both namespaces and the structured
+            // name. Opposite migration directions cannot share an insertion.
+            if prior.created.provisional[0] != member.created.provisional[0]
+                || prior.slot.2 != member.slot.2
+            {
+                return None;
+            }
+            if prior.slot.0 < member.slot.0 {
+                std::mem::swap(&mut prior, &mut member);
+            }
+            prior.created.targets.extend(member.created.targets);
+            prior.subjects.extend(member.subjects);
+            proposal = Some(prior);
+        } else {
+            proposal = Some(member);
+        }
     }
-    None
+    proposal
 }
 
 fn import_slot(file: &[u8], hi: u64, text: &[u8], ladders: &Ladders) -> Option<Insertion> {
