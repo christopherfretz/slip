@@ -486,6 +486,40 @@ impl Projection {
         self.explain.push_str(&line);
     }
 
+    fn record_adoption(
+        &mut self,
+        key: Digest,
+        cause: PinCause<'_>,
+        element: Option<usize>,
+        direct: bool,
+    ) {
+        // The identity closure is part of the same atomic repair.
+        // Only direct subjects own the diagnostic.
+        let round = cause.round;
+        let (mut record, line) = if cause.kind == "hard_pin" && !direct {
+            (
+                json_obj(vec![
+                    ("key", Value::Str(key.to_string())),
+                    ("verify_round", json_u64(round)),
+                    ("reason", Value::Str("same_side".into())),
+                    ("unit", Value::Bool(true)),
+                ]),
+                format!("adopted\t{key}\tjudge\t{round}\tsame_side\tunit\n"),
+            )
+        } else {
+            cause.record(key, self.class_json(cause.at))
+        };
+        if let Some(id) = element {
+            self.trace.ledger.audit.pin(id, key, &mut record);
+        }
+        if cause.kind == "wrap" {
+            self.trials.pending.insert(key, (record, line));
+        } else {
+            self.evidence.push(record);
+            self.explain.push_str(&line);
+        }
+    }
+
     // A withdrawal or abandoned pass resets the opening itself, without
     // choosing a new repair at a refuted site.
     fn settle_reset(&mut self, round: u64, kind: &str, reason: &str) -> usize {
@@ -716,35 +750,7 @@ impl Projection {
                 let added = self.pins.insert(key);
                 if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
                     adopted.insert(key, cause);
-                    if kind == "wrap" {
-                        let (mut record, line) = cause.record(key, self.class_json(at));
-                        if let Some(id) = element {
-                            self.trace.ledger.audit.pin(id, key, &mut record);
-                        }
-                        self.trials.pending.insert(key, (record, line));
-                    } else {
-                        // The identity closure is part of the same atomic
-                        // repair. Only direct subjects own the diagnostic.
-                        if kind == "hard_pin" && !direct.contains(&key) {
-                            let _ = writeln!(
-                                self.explain,
-                                "adopted\t{key}\tjudge\t{round}\tsame_side\tunit"
-                            );
-                            self.evidence.push(json_obj(vec![
-                                ("key", Value::Str(key.to_string())),
-                                ("verify_round", json_u64(round)),
-                                ("reason", Value::Str("same_side".into())),
-                                ("unit", Value::Bool(true)),
-                            ]));
-                        } else {
-                            let (record, line) = cause.record(key, self.class_json(at));
-                            self.evidence.push(record);
-                            self.explain.push_str(&line);
-                        }
-                        if let (Some(id), Some(row)) = (element, self.evidence.last_mut()) {
-                            self.trace.ledger.audit.pin(id, key, row);
-                        }
-                    }
+                    self.record_adoption(key, cause, element, direct.contains(&key));
                     changed |= added;
                 }
             }
@@ -790,11 +796,22 @@ impl Projection {
         round: Option<u64>,
     ) -> bool {
         let (RecheckFailure::Unit(key), Some(round)) = (failure, round) else { return false };
-        if !live.contains(&key)
-            || !self.pin_related(&BTreeMap::from([(key, "definition_recheck")]), round)
-        {
+        if !live.contains(&key) || self.pins.contains(&key) {
             return false;
         }
+        let direct = BTreeSet::from([key]);
+        let keys = table.close([key]).intersection(live).copied().collect();
+        self.trace.ledger.audit.propose(
+            round,
+            &Source::Unit(key),
+            "definition_recheck",
+            &direct,
+            &keys,
+            &Value::Null,
+            table,
+            &self.ladders,
+        );
+        self.pin_related(&BTreeMap::from([(key, "definition_recheck")]), round);
         self.hold_ties(table, live, round);
         true
     }
@@ -834,6 +851,7 @@ impl Projection {
                     ("reason", Value::Str(reason.into())),
                     ("unit", Value::Bool(true)),
                 ]));
+                self.trace.ledger.audit.related(key, self.evidence.last_mut().unwrap());
             }
         }
         changed
@@ -873,6 +891,10 @@ impl Projection {
         }
         self.trace.replans.push(json_obj(vec![
             ("map_round", json_u64(map_round)),
+            (
+                "ledger_would_skip",
+                json_u64(self.trace.ledger.would_skip.get(&map_round).copied().unwrap_or(0)),
+            ),
             ("basis_id", Value::Str(basis_id.to_string())),
             ("verify_round", json_u64(round)),
             ("counts", map_to_json(&counts)),
@@ -1009,6 +1031,10 @@ impl Projection {
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
+            (
+                "pending_pins",
+                Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
+            ),
             ("blame", Value::Array(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
             ("withdrawal", self.withdrawal.json()),
@@ -1913,6 +1939,10 @@ mod tests {
         assert_eq!(p.evidence.len(), 2);
         assert_eq!(p.evidence[0].get("reason"), Some(&Value::Str("definition_recheck".into())));
         assert_eq!(p.evidence[1].get("reason"), Some(&Value::Str("same_side".into())));
+        assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
+        assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
+        assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 
     #[test]

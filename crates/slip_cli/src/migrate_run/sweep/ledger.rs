@@ -377,6 +377,8 @@ impl Projection {
             score,
         };
         ledger.audit.measure(ledger.previous.as_ref(), &current, blame, &self.ladders, table);
+        let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
+        ledger.audit.refuted_trials(failed, &self.ladders);
         if uncertain.is_empty() && ledger.best.as_ref().is_none_or(|b| score < b.score) {
             ledger.best = Some(current.clone());
         }
@@ -441,6 +443,40 @@ mod tests {
             )));
         }
         assert_eq!(trace.ledger.refuted.len(), 2);
+    }
+
+    #[test]
+    fn wp509_context_tracks_the_opening_and_ignores_unrelated_movers() {
+        let mut table = Physical::default();
+        table.roots.insert(
+            b"/a".to_vec(),
+            vec![slip_reduce::fold::DeclarationRoot {
+                open: 1,
+                end: 50,
+                sites: BTreeSet::from([(2, 5)]),
+                units: BTreeSet::new(),
+            }],
+        );
+        let mut proposals = Proposals::default();
+        let opening = site(b"/a", 2, 5);
+        let nested = site(b"/a", 7, 9);
+        for at in [&opening, &nested] {
+            proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, write(b"new"))],
+                subjects: vec![],
+                unit: vec![],
+            });
+        }
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let context = |ladders: &Ladders, live: &BTreeSet<Digest>| {
+            Identities::new(ladders, &table, live).choice(ladders, &nested, &write(b"new")).ctx
+        };
+        let live = BTreeSet::new();
+        let renamed = context(&ladders, &live);
+        assert_eq!(renamed, context(&ladders, &BTreeSet::from([Digest([3; 32])])));
+        ladders.undo(&opening);
+        assert_ne!(renamed, context(&ladders, &live));
     }
 
     #[test]

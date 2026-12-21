@@ -27,6 +27,7 @@ struct Element {
     round: u64,
     origin: Origin,
     source: Value,
+    evidence_round: u64,
     kind: &'static str,
     keys: BTreeSet<Digest>,
     edges: BTreeMap<Digest, (Digest, &'static str)>,
@@ -60,6 +61,7 @@ impl Element {
             ("id", json_u64(self.id as u64)),
             ("verify_round", json_u64(self.round)),
             ("origin", self.source.clone()),
+            ("evidence_round", json_u64(self.evidence_round)),
             ("kind", Value::Str(self.kind.into())),
             ("keys", keys(&self.keys)),
             ("text", self.text.clone()),
@@ -117,6 +119,7 @@ impl Audit {
             round,
             origin,
             source: source.json(),
+            evidence_round,
             kind,
             keys: keys.clone(),
             edges: table.closure_edges(direct),
@@ -138,11 +141,31 @@ impl Audit {
         self.elements[id].pin(key, row);
     }
 
+    pub(super) fn related(&self, key: Digest, row: &mut Value) {
+        if let Some(element) = self.elements.iter().rev().find(|e| e.keys.contains(&key)) {
+            element.pin(key, row);
+        }
+    }
+
     pub(super) fn settled(&self, key: Digest, row: &mut Value) {
         if let Some(element) =
             self.elements.iter().rev().find(|e| e.keys.contains(&key) && e.kind == "wrap")
         {
             element.pin(key, row);
+        }
+    }
+
+    pub(super) fn refuted_trials(&mut self, failed: BTreeSet<Site>, ladders: &Ladders) {
+        for at in failed {
+            let origin = Origin::of(&Source::Site(at), ladders);
+            if let Some(element) = self
+                .elements
+                .iter_mut()
+                .rev()
+                .find(|e| e.origin == origin && matches!(e.kind, "wrap" | "forwarder"))
+            {
+                element.state = "refuted";
+            }
         }
     }
 
@@ -184,6 +207,9 @@ impl Audit {
             self.signals.insert((round, Origin::Unit(unit)), signals.clone());
         }
         let Some(previous) = previous else { return };
+        // Several repairs may name the same already-staying family.
+        // Only movement introduced in this transition can harm a reader.
+        let adopted: BTreeSet<_> = current.pins.difference(&previous.pins).copied().collect();
         for &reader in current.rejected.intersection(&previous.accepted) {
             let first = blame.first.get(&reader);
             let (target, participants) = match first {
@@ -196,7 +222,7 @@ impl Audit {
             let mut links = Vec::new();
             for &id in &trial {
                 let e = &mut self.elements[id];
-                if !participants.is_disjoint(&e.keys) {
+                if participants.intersection(&e.keys).any(|key| adopted.contains(key)) {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
                     if let Some(source) = &target {

@@ -1046,6 +1046,29 @@ mod tests {
     }
 
     #[test]
+    fn wp509_root_is_the_first_emitted_diagnostic_in_any_reader() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "z".into();
+        let later = diag(&[(Kind::Frame, 7)]);
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, later.clone()], ..UnitEvidence::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Follow);
+        assert!(round.sites[&range(4)].helped.is_empty());
+        unit.diagnostics = vec![later];
+        let other = Digest([17; 32]);
+        round.diagnostics(other, &unit, &index);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
+    }
+
+    #[test]
     fn wp465_order_and_multiplicity_do_not_change_blame_or_coverage() {
         let (survey, image, ladders, movers) = fixture();
         let index = Index::new(&survey, &image, &ladders, &movers);

@@ -2240,15 +2240,13 @@ fn fold_from_summary(
             |_, _| Some(true),
             |file| incomplete_observers.is_empty() && !unvouched.contains(file),
         );
+        table.record_links(&entities, &primary_to_dependents, &shared_text, &physical_friends);
         for (key, at) in table.record(
             options,
             &writable,
             &blocks_by_file,
             &file_readings,
             &entities,
-            &primary_to_dependents,
-            &shared_text,
-            &physical_friends,
             &all_lookup_holds,
         ) {
             stay_set.entry(key).or_default().insert(StayReason::S1gGenerated);

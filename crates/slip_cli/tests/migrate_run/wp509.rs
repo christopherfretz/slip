@@ -211,7 +211,7 @@ fn wp509_stopped_after_first_judgment_has_a_complete_checkpoint() {
     let start = Instant::now();
     while !path.is_file()
         && child.try_wait().unwrap().is_none()
-        && start.elapsed() < Duration::from_secs(60)
+        && start.elapsed() < Duration::from_mins(1)
     {
         std::thread::sleep(Duration::from_millis(2));
     }
