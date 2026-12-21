@@ -1080,9 +1080,27 @@ impl Projection {
         })
     }
 
+    fn refutations_at(&self, at: &Site) -> Value {
+        Value::Array(
+            self.history
+                .get(at)
+                .into_iter()
+                .flatten()
+                .map(|(round, rung, why)| {
+                    json_obj(vec![
+                        ("verify_round", json_u64(*round)),
+                        ("rung", json_u64(*rung as u64)),
+                        ("reason", Value::Str((*why).into())),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
+        let mut unoffered = 0;
         let mut hard = BTreeMap::new();
         let rows = self
             .ladders
@@ -1093,6 +1111,9 @@ impl Projection {
                 let answer = self.comparison_label(at);
                 let classes = self.classes(at);
                 if l.rungs().len() == 1 {
+                    // Count the physical site once even when several
+                    // readers or refusal reasons contributed to it.
+                    unoffered += u64::from(!l.reasons.is_empty());
                     for &class in &classes {
                         *no_candidate.entry(class.to_owned()).or_default() += 1;
                         if self.trials.hard.contains(at) {
@@ -1103,19 +1124,6 @@ impl Projection {
                 for c in &classes {
                     *counts.entry((*c).to_owned()).or_default() += 1;
                 }
-                let records = self
-                    .history
-                    .get(at)
-                    .into_iter()
-                    .flatten()
-                    .map(|(round, rung, why)| {
-                        json_obj(vec![
-                            ("verify_round", json_u64(*round)),
-                            ("rung", json_u64(*rung as u64)),
-                            ("reason", Value::Str((*why).into())),
-                        ])
-                    })
-                    .collect();
                 json_obj(vec![
                     ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
                     ("lo", json_u64(lo)),
@@ -1140,7 +1148,7 @@ impl Projection {
                                 .collect(),
                         ),
                     ),
-                    ("refutations", Value::Array(records)),
+                    ("refutations", self.refutations_at(at)),
                 ])
             })
             .collect();
@@ -1170,6 +1178,7 @@ impl Projection {
             ("replans", Value::Array(self.trace.replans.clone())),
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
+            ("unoffered", json_u64(unoffered)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
             ("sites", Value::Array(rows)),

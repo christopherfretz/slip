@@ -1099,15 +1099,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     body_trials.insert(site, why);
                                 }
                             }
-                            if collect {
-                                offer = if matches!(
-                                    planned,
-                                    Err(Why::Spell(SpellRejected::AnchorUnnamed))
-                                ) && let Some((expected, replacement, rooted)) =
+                            // A dependent call can lack a single anchor but still
+                            // have a closed definition set. Use only the recorded
+                            // argument copies. Stringized text keeps its own path.
+                            let unnamed_argument = read_argument
+                                && file_cache.class(file) == FileClass::Owned
+                                && site_reads
+                                    .get(&site)
+                                    .is_some_and(|f| f.guard.is_none() && !f.stringized());
+                            if (collect || unnamed_argument)
+                                && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+                                && let Some((expected, replacement, rooted)) =
                                     spell::judge_unnamed_reroot(&ask, keys)
+                            {
+                                offer = Offer::unnamed_reroot(expected, &replacement, rooted);
+                                if unnamed_argument && let Some(candidate) = offer.take() {
+                                    argument_offers.insert(row.id, candidate);
+                                }
+                            }
+                            if collect {
+                                if offer.is_none()
+                                    && let Some(expected) = spell::judge_binding(&ask, keys)
                                 {
-                                    Offer::unnamed_reroot(expected, &replacement, rooted)
-                                } else if let Some(expected) = spell::judge_binding(&ask, keys) {
                                     let spellings = spell::judge_spellings(
                                         &ask,
                                         keys,
@@ -1115,10 +1128,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         judge_target,
                                         Some(expected),
                                     );
-                                    Offer::from_edit(spellings, expected)
-                                } else {
-                                    None
-                                };
+                                    offer = Offer::from_edit(spellings, expected);
+                                }
                                 if builder.site_ladders
                                     && let Err(why) = &planned
                                     && let Some(more) =

@@ -510,7 +510,7 @@ pub(super) fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     if !dependent && row.flags & INCOMPLETE_BINDING != 0 {
         return None;
     }
-    let definition = if dependent { Some(dependent_binding(ask)?) } else { None };
+    let definition = if dependent { Some(dependent_binding(ask, Tier::File)?) } else { None };
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     let anchor = anchor_piece(ask, keys, dependent).ok()?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
@@ -679,10 +679,13 @@ pub(super) fn judge_unnamed_reroot(
     keys: &mut Keys<'_>,
 ) -> Option<(ExpectedBinding, Replacement, Option<Replacement>)> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
-    if !provisional_site(ask) || row.found.or(row.entity).is_some() {
+    if !matches!(ask.tier, Tier::File | Tier::MacroArgument)
+        || !provisional_name(ask)
+        || row.found.or(row.entity).is_some()
+    {
         return None;
     }
-    let expected = dependent_binding(ask)?;
+    let expected = dependent_binding(ask, ask.tier)?;
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     if components.len() != ask.qualifiers.len() + 1 {
         return None;
@@ -708,13 +711,13 @@ pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str
     Some((parts(&rule.from)?, parts(&rule.to)?))
 }
 
-fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+fn dependent_binding(ask: &Ask<'_>, tier: Tier) -> Option<ExpectedBinding> {
     if ask.terminal != ask.anchor {
         return None;
     }
     let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal)?;
     let range = file_range_of_span_in(&ask.unit.tokens(), span)?;
-    if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
+    if range.tier != tier || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
     let key = if ask.world.whole_namespace_renamed() {
@@ -760,9 +763,12 @@ fn spliced(ask: &Ask<'_>, replacement: &Replacement) -> bool {
 /// Plain typed names may be considered for post-parse lookup. Head, macro
 /// and declarator claims have separate placement or landing proof obligations.
 fn provisional_site(ask: &Ask<'_>) -> bool {
+    ask.tier == Tier::File && provisional_name(ask)
+}
+
+fn provisional_name(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    ask.tier == Tier::File
-        && !ask.head
+    !ask.head
         && !ask.split_reference
         && !ask.refuse_wrapped_retained
         && ask.retained.is_none()
