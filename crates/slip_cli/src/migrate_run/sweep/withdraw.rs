@@ -107,7 +107,7 @@ pub(super) fn retain_original_base_readers(
 
 /// Refuted slots are attributed even when their candidate-only obligation
 /// does not make any one observer a publication rejection.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Refuted {
     pub(super) keys: BTreeSet<Digest>,
     pub(super) readers: BTreeSet<Digest>,

@@ -592,6 +592,8 @@ pub(super) struct Round {
     pub rejection_rows: Rows,
     // Stable diagnostic identities include normalized spans and preserve repeats.
     pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
+    /// Sites already identified by the judge for a stable diagnostic row.
+    pub diagnostic_sites: BTreeMap<(Digest, Digest), BTreeSet<Site>>,
     pub unlocated: BTreeMap<(Digest, usize), Digest>,
     pub unedited_diagnostics: BTreeMap<(Digest, usize), (Digest, Site)>,
     pub new_unlocated: BTreeSet<Digest>,
@@ -821,6 +823,10 @@ impl Round {
                 if hits.len() > 1 {
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
+                    self.diagnostic_sites
+                        .entry((id, row))
+                        .or_default()
+                        .extend(hits.iter().cloned());
                     for at in hits {
                         let signals = self.sites.entry(at.clone()).or_default();
                         signals.vote = true;
@@ -842,6 +848,9 @@ impl Round {
                     self.written.insert(slot.clone());
                 }
                 self.first.insert(id, target.clone());
+            }
+            if let Target::Edited(at) | Target::Unedited(at) = &target {
+                self.diagnostic_sites.entry((id, row)).or_default().insert(at.clone());
             }
             if let Some(signals) = self.signals(&target) {
                 *signals.counts.entry((id, Vote::Diagnostic)).or_default() += 1;

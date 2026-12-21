@@ -27,6 +27,7 @@ pub(super) mod anchors;
 mod baseline;
 mod body_trials;
 mod census;
+mod control;
 mod cursor;
 mod directives;
 mod evidence;
@@ -1400,6 +1401,11 @@ impl Projection {
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
+        if basis.args.judged_control {
+            return control::run(
+                self, basis, first_id, offers, plan, context, &declare, driver, err,
+            );
+        }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);

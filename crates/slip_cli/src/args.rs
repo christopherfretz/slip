@@ -522,6 +522,7 @@ pub struct MigrateRunArgs {
     pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
+    pub judged_control: bool,
     pub ladder_ledger: Option<PathBuf>,
     pub no_old_spelling_aliases: bool,
     pub no_namespace_anchors: bool,
@@ -658,6 +659,7 @@ const FLAGS: &[&str] = &[
     "--closed-world",
     "--placement-assumptions",
     "--site-ladders",
+    "--judged-control",
     "--no-old-spelling-aliases",
     "--no-namespace-anchors",
     "--assert-flatten-i4",
@@ -1572,7 +1574,7 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
 }
 
 fn ladder_options(values: &Values) -> Result<(bool, Option<PathBuf>, u64, u64), UsageError> {
-    let site_ladders = values.flag("--site-ladders");
+    let site_ladders = values.flag("--site-ladders") || values.flag("--judged-control");
     let ladder_ledger = values.one("--ladder-ledger").map(PathBuf::from);
     if ladder_ledger.is_some() && !site_ladders {
         return usage("`--ladder-ledger` requires `--site-ladders`");
@@ -1581,9 +1583,15 @@ fn ladder_options(values: &Values) -> Result<(bool, Option<PathBuf>, u64, u64), 
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
     }
-    let judge_rounds = values
-        .number("--judge-rounds", u64::from(site_ladders))?
-        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
+    let judge_rounds = values.number("--judge-rounds", u64::from(site_ladders))?.unwrap_or(
+        if values.flag("--judged-control") {
+            40
+        } else if site_ladders {
+            3
+        } else {
+            DEFAULT_MIGRATE_JUDGE_ROUNDS
+        },
+    );
     Ok((site_ladders, ladder_ledger, passes.unwrap_or(1), judge_rounds))
 }
 
@@ -1609,6 +1617,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--passes",
         "--judge-rounds",
         "--site-ladders",
+        "--judged-control",
         "--ladder-ledger",
         "--no-old-spelling-aliases",
         "--no-namespace-anchors",
@@ -1678,6 +1687,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         passes,
         judge_rounds,
         site_ladders,
+        judged_control: values.flag("--judged-control"),
         ladder_ledger,
         no_old_spelling_aliases,
         no_namespace_anchors,
