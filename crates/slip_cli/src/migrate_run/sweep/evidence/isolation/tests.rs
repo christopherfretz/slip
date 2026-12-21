@@ -27,6 +27,7 @@ struct Run {
     table: Physical,
     pins: BTreeSet<Digest>,
     reverse: bool,
+    next_map: Option<Ladders>,
     round: u64,
 }
 
@@ -35,7 +36,7 @@ impl Run {
         let mut before = super::super::tests::image(1, &[]);
         before.accepted.extend([THIRD, OTHER]);
         p.trace.ledger.previous = Some(before);
-        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1 }
+        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1, next_map: None }
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
@@ -97,6 +98,9 @@ impl Run {
         let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
+            if let Some(ladders) = self.next_map.take() {
+                p.ladders = ladders;
+            }
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
@@ -427,4 +431,61 @@ fn wp523_rejected_reader_charges_only_additional_evidence() {
         assert_eq!(run.elements()[0].state, if harm { "refuted" } else { "accepted" });
         assert_eq!(run.elements()[0].harmed.contains(&THIRD), harm);
     }
+}
+
+#[test]
+fn wp523_accepted_retarget_cannot_restore_an_old_map_over_a_conflicting_pin() {
+    use slip_reduce::ladder::{Piece, Proposal};
+    let place = site(b"/reader", 10, 16);
+    let arg = site(b"/reader", 40, 45);
+    let base = |with_pin: bool| {
+        let mut proposals = Proposals::default();
+        let mut offer = |at: &Site, text: &[u8], key| {
+            proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(1, Rung::replace(vec![Piece::Literal(text.to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        };
+        offer(&place, if with_pin { b"::legacy" } else { b"::acme" }, OTHER);
+        if with_pin {
+            proposals.observe(arg.clone(), &[KEY], Reason::None);
+        } else {
+            offer(&arg, b"::acme::Value", KEY);
+        }
+        proposals.reduce(|_, _| Base { rank: u32::MAX, start: false })
+    };
+    let mut p = Projection { ladders: base(false), ..Projection::default() };
+    let Site::Range(r) = &place else { unreachable!() };
+    p.ladders.nominations.insert(r.clone(), THIRD);
+    let table = Physical::default();
+    let audit = &mut p.trace.ledger.audit;
+    audit.nomination(1, &place, &place, "directive_retarget", &table, &p.ladders);
+    audit.propose(
+        1,
+        &Source::Site(arg.clone()),
+        "hard_pin",
+        &BTreeSet::from([KEY]),
+        &BTreeSet::from([KEY]),
+        &Value::Null,
+        &table,
+        &p.ladders,
+    );
+    let mut run = Run::new(p, table);
+    run.pins.insert(KEY);
+    assert!(run.judge(&[THIRD]).1);
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert_eq!(run.p.ladders.nominations.get(r), Some(&THIRD));
+    assert_eq!(run.p.ladders.sites[&place].number(), 1);
+    // The next pin's map now owns the nominee and has no write for
+    // the argument. The driver reduces this map before skip_unavailable.
+    let planned = base(true);
+    run.next_map = Some(planned.clone());
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.elements()[0].state, "accepted");
+    assert_eq!(run.elements()[1].state, "unavailable");
+    assert_eq!(run.p.trace.replacement, Some(BTreeSet::new()));
+    assert_eq!(run.p.ladders, planned);
 }

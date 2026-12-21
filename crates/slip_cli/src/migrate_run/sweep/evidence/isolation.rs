@@ -61,6 +61,10 @@ impl Frame {
 
     fn restore(&self, p: &mut Projection) {
         p.ladders.clone_from(&self.projected);
+        self.restore_repairs(p);
+    }
+
+    fn restore_repairs(&self, p: &mut Projection) {
         let history = std::mem::take(&mut p.trials.records);
         p.trials.clone_from(&self.trials);
         p.trials.records = history;
@@ -219,9 +223,7 @@ impl Frame {
     // spellings at their judged cursors, and carry exact judge-created slots
     // separately. Do not ask the repair chooser for a new proposal.
     fn onto_map(&self, p: &mut Projection, changes: &BTreeSet<Digest>) -> bool {
-        let planned = std::mem::take(&mut p.ladders);
-        self.restore(p);
-        p.ladders = planned;
+        self.restore_repairs(p);
         for (at, l) in &self.projected.sites {
             if let Site::Range(r) = at
                 && let Some(&reader) = self.projected.nominations.get(r)
@@ -267,7 +269,12 @@ impl Isolation {
     fn project(&mut self, p: &mut Projection, pins: &BTreeSet<Digest>, replan: bool) {
         let control = self.control.as_ref().unwrap();
         let changes = self.pins();
-        let valid = if replan && pins != &control.pins {
+        // The first reduction of a map precedes skip_unavailable. Keep
+        // this map's actual offers until the replay is known to fit. A
+        // control from a different pin set can contain writes for which
+        // this map has no claim at all.
+        let planned = (replan && pins != &control.pins).then(|| p.ladders.clone());
+        let valid = if planned.is_some() {
             control.frame.onto_map(p, &changes)
         } else {
             control.frame.restore(p);
@@ -287,7 +294,12 @@ impl Isolation {
             }
         }
         if !self.unavailable.is_empty() {
-            control.frame.restore(p);
+            if let Some(planned) = planned {
+                p.ladders = planned;
+                control.frame.restore_repairs(p);
+            } else {
+                control.frame.restore(p);
+            }
         }
     }
 
@@ -379,7 +391,10 @@ impl Isolation {
         }
         p.trace.ledger.audit.pending.clone_from(&self.active);
         p.trace.ledger.audit.solo = self.active.len() == 1;
-        if *pins == target {
+        // Equal targets after dropping an unavailable sibling do not
+        // make the control's map current. Rebuild that subset on its
+        // own map rather than restoring the control's range choices.
+        if *pins == target && *pins == control.pins {
             self.project(p, pins, false);
         } else {
             p.trace.replacement = Some(target);
