@@ -6121,3 +6121,6 @@ struct PostOnlyTrait {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "verify_job/wp493.rs"]
+mod wp493;

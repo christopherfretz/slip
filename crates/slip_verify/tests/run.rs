@@ -2427,6 +2427,7 @@ fn wp287_blame(
     all.dedup();
     let at = |n: &str| all.iter().position(|m| m == n).unwrap() as u64;
     Blame {
+        attempts: Vec::new(),
         fields: fields
             .iter()
             .map(|&(finding, name)| FindingName { finding, name: at(names[name as usize]) })
@@ -2472,6 +2473,35 @@ fn wp287_a_group_carries_the_field_and_reason_of_the_finding_it_shows() {
     assert_eq!(groups[0].get("field"), Some(&Value::Str("A".into())));
     assert_eq!(groups[0].get("reason"), Some(&Value::Str("X".into())));
     assert!(r.to_text().contains("\n  field A\n  reason X\n"), "{}", r.to_text());
+}
+
+/// A blocker belongs to the displayed finding, including when a later
+/// shard replaces an unnamed finding. No key survives that replacement.
+#[test]
+fn wp493_attempt_keys_follow_the_shown_finding_in_json_and_text() {
+    use slip_model::verdict::AttemptBlame;
+    for (word, reason, holder, outer) in [
+        ("holder", "holder/differs", Some(d(7)), None),
+        ("outer", "outer/unproven", None, Some(d(7))),
+    ] {
+        let mut r = Report::new(header(vec![], 2), &Declared::none());
+        let mut one = mismatch(1, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "")]);
+        let mut b = wp287_blame(&["A"], &[(0, 0)], &[(0, reason)], &[("derived_changed X", 1)]);
+        b.attempts.push(AttemptBlame { finding: 0, holder, outer });
+        one.blame = Some(b);
+        let one = Shard::from_bytes(&one.to_bytes()).unwrap();
+        r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), Some(&Value::Str(d(7).to_string())));
+        assert!(r.to_text().contains(&format!("  reason {reason}\n  {word} {}\n", d(7))));
+        let two = mismatch(2, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "replacement")]);
+        r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), None);
+        assert!(!r.to_text().contains(&format!("  {word} ")));
+    }
 }
 
 /// §7.1 `classes`: per class, the observers whose section has it and the
