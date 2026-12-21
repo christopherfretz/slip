@@ -583,6 +583,9 @@ impl Projection {
             }
         }
         ledger.diagnostics = std::mem::take(&mut blame.diagnostic_rows);
+        if let Some(q) = &self.trace.isolation {
+            q.withdrawn_sites(&self.ladders, blame);
+        }
         ledger.audit.measure(comparison, &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
         for (at, kind) in self.trials.active_writes() {

@@ -585,3 +585,4 @@ fn wp528_driver_rechecks_the_exact_scheduled_pair_after_a_missing_opening() {
 fn wp528_driver_retires_a_permanently_missing_opening_after_one_recheck() {
     check_schedule(2);
 }
+mod child;

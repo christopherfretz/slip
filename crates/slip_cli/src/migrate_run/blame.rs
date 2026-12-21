@@ -582,6 +582,7 @@ pub(super) struct Round {
     pub sites: BTreeMap<Site, Signals>,
     pub declarations: BTreeMap<Digest, Signals>,
     pub first: BTreeMap<Digest, Target>,
+    pub withdrawn_sites: BTreeSet<Site>,
     pub written: BTreeSet<Site>,
     pub finding_keys: BTreeMap<Digest, BTreeSet<Digest>>,
     // Ordinary spelling slot -> observer -> actual binding, from this

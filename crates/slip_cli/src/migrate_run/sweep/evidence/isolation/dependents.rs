@@ -120,13 +120,76 @@ impl Isolation {
         changed
     }
 
+    // A bare cursor step can remove the only write in a file. Its
+    // prerequisite made the step replayable, not necessarily harmful.
+    pub(in super::super::super) fn withdrawn_sites(
+        &self,
+        ladders: &Ladders,
+        blame: &mut blame::Round,
+    ) {
+        for d in &self.dependents {
+            if d.applied
+                && d.proposals.is_empty()
+                && d.before != Rung::Base
+                && ladders.sites.get(&d.site).is_some_and(|l| l.number() == 0)
+            {
+                blame.withdrawn_sites.insert(d.site.clone());
+            }
+        }
+    }
+
+    fn restore_cursors(
+        &mut self,
+        p: &mut Projection,
+        blame: &blame::Round,
+        tracks: &[UnitTrack],
+    ) -> bool {
+        let Some(control) = &self.control else { return false };
+        let current = p.trace.ledger.previous.as_ref().unwrap();
+        let hurt = current
+            .rejected
+            .intersection(&control.judged.accepted)
+            .chain(&blame.new_unlocated)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if hurt.is_empty() {
+            return false;
+        }
+        let sole = p.trace.ledger.audit.groups(&self.active).len() == 1;
+        let mut removed = false;
+        self.dependents.retain(|d| {
+            if !d.applied || !d.proposals.is_empty() {
+                return true;
+            }
+            let direct = blame.withdrawn_sites.contains(&d.site)
+                && hurt.iter().any(|r| matches!(blame.first.get(r), Some(blame::Target::Unedited(at)) if at == &d.site));
+            // With no direct location, input membership selects a comparison,
+            // never a vote. Keep all writes of the active set in that probe.
+            let probe = sole && tracks.iter().any(|t| hurt.contains(&t.observer)
+                && t.inputs.contains(coordinates(&d.site).0));
+            if !(direct || probe)
+                || !p.ladders.retry(&d.site, &d.before)
+            {
+                return true;
+            }
+            p.trace.retire_step(&d.site, d.round);
+            if let Some(votes) = p.history.get_mut(&d.site) {
+                votes.retain(|&(round, _, _)| round != d.round);
+            }
+            removed = true;
+            false
+        });
+        removed
+    }
+
     pub(super) fn remove_failed_children(
         &mut self,
         p: &mut Projection,
         blame: &blame::Round,
+        tracks: &[UnitTrack],
     ) -> bool {
-        let audit = &mut p.trace.ledger.audit;
         let mut removed = false;
+        let audit = &mut p.trace.ledger.audit;
         self.dependents.retain(|d| {
             if !d.applied
                 || !d.proposals.iter().any(|&id| {
@@ -153,7 +216,11 @@ impl Isolation {
             removed = true;
             false
         });
-        if removed {
+        // If a named child failed, remove it first. A cursor probe must
+        // differ from its preceding judgment only in the restored steps.
+        if removed || self.restore_cursors(p, blame, tracks) {
+            removed = true;
+            let audit = &mut p.trace.ledger.audit;
             audit.pending.clone_from(&self.active);
             for d in self.dependents.iter().filter(|d| d.applied) {
                 audit.pending.extend(&d.proposals);

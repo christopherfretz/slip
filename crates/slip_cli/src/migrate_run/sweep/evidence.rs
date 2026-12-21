@@ -651,8 +651,13 @@ impl Audit {
                 Some(blame::Target::Unit(k)) => (Some(Source::Unit(*k)), BTreeSet::from([*k])),
                 _ => (None, BTreeSet::new()),
             };
+            let withdrawn =
+                matches!(&target, Some(Source::Site(at)) if blame.withdrawn_sites.contains(at));
             let mut links = Vec::new();
             for &id in &trial {
+                if withdrawn {
+                    break;
+                }
                 let e = &mut self.elements[id];
                 let diagnostic = participants.intersection(&e.keys).any(changed);
                 let finding = findings.is_some_and(|keys| keys.intersection(&e.keys).any(changed));
@@ -676,6 +681,7 @@ impl Audit {
             blame.newly_rejected.push(json_obj(vec![
                 ("reader", Value::Str(reader.to_string())),
                 ("first", target.as_ref().map_or(Value::Null, Source::json)),
+                ("withdrawn_site", Value::Bool(withdrawn)),
                 ("elements", Value::Array(links)),
             ]));
         }

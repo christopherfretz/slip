@@ -1006,7 +1006,7 @@ impl Projection {
             blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
             return false;
         }
-        if !fresh && q.remove_failed_children(self, blame) {
+        if !fresh && q.remove_failed_children(self, blame, tracks) {
             // This trial did not judge the image after undoing the child.
             // Compare that image before accepting a new control.
             blame.isolation = Some(q.row(self, "dependent_refuted", &BTreeSet::new()));
