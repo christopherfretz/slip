@@ -3598,3 +3598,6 @@ fn s6_5_ownership_rebuilt_readonly_and_dependent_forwarded() {
     }
     assert!(w3.log().is_empty());
 }
+
+#[path = "corpus_rename/zz_review376.rs"]
+mod zz_review376;
