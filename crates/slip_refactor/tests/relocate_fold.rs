@@ -8622,3 +8622,63 @@ fn wp532_residents_follow_digest_scope_and_all_declaring_files() {
         assert_eq!(pair[1].file, headers[1]);
     }
 }
+
+// The declaration of hidden for C<int> is made entirely by instantiation.
+// Its ownership follows C, so there is no independent resident for hidden.
+#[test]
+fn wp532_instantiated_friend_follows_its_class_template() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-friend",
+        &[(
+            "m.cpp",
+            "namespace acme { template<class T> struct C { friend int hidden(C){return 1;} }; }\n\
+             int read(){return hidden(acme::C<int>{});}\n\
+             namespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let facts: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .collect();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].program_wide.len(), 1, "{facts:?}");
+    assert_eq!(facts[0].program_wide[0].kind, KeyKind::ClassTemplate);
+    assert!(facts[0].local.is_empty(), "{facts:?}");
+}
+
+// Some implicit entries are only read on demand. Preserve even the
+// unreferenced guide and the unresolved import's independent shadow.
+#[test]
+fn wp532_direct_implicit_candidates_keep_their_digest_kinds() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-implicit",
+        &[(
+            "m.cpp",
+            "namespace acme { static union { int i; long l; };\n\
+             template<class T> struct Box { Box(T); };\n\
+             using ::nothing_here [[clang::using_if_exists]]; }\n\
+             acme::Box b(1);\nnamespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let fact = fx.extracted[0]
+        .blobs
+        .values()
+        .find_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .unwrap();
+    let wide = |kind| fact.program_wide.iter().filter(|r| r.kind == kind).count();
+    assert_eq!(wide(KeyKind::Field), 2);
+    assert_eq!(wide(KeyKind::FunctionTemplate), 2);
+    assert_eq!(wide(KeyKind::UnresolvedIfExists), 1);
+    for kind in [KeyKind::Variable, KeyKind::UsingDeclaration, KeyKind::UsingShadow] {
+        assert_eq!(fact.local.iter().filter(|r| r.kind == kind).count(), 1, "{fact:?}");
+    }
+}

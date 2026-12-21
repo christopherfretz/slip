@@ -942,6 +942,20 @@ ExistingEntry := key:  digest
 
 At least one of `program_wide` or `local` must be non-empty.
 
+Use the individual resident candidates of [verify §2.1](verify.md) for
+every owned declaration under the destination (WP-532). Record the digest
+and kind of its determinate pre-image key. This includes an implicit
+declaration with its own key and a declaration keyed by content. For
+example, a using-declaration and each shadow that it introduces are
+separate candidates. Record a local key in each file that declares it.
+A change to its content or target must still pass the usual comparison.
+
+Only a non-namespace entity keyed directly under a namespace can have
+an individual entry. Members keyed under a class and specializations
+keyed under a template follow that owner. An entity made entirely by
+instantiation follows the instantiating class as specified in verify
+§2.1. No opening is listed as a whole by this fact.
+
 #### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
 
 Legacy record of declared-only class member uses. Existing observers may
