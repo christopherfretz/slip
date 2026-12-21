@@ -255,9 +255,9 @@ impl Offers {
                 }
                 continue;
             }
-            let argument = claim.tiers == tiers::T1
-                && claim.stance == Stance::Refuse
-                && claim.notes.iter().any(|n| n.starts_with(b"stringized "));
+            // WP-513 supplies argument proposals for refused claims,
+            // including sites without a stringization note.
+            let argument = claim.tiers == tiers::T1 && claim.stance == Stance::Refuse;
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()
