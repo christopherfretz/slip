@@ -2263,8 +2263,16 @@ The observer is **verified** when there is no finding.
      candidate without instantiating the default or diagnosing an error.
      Clang evaluates the condition with that default. Kiln then reports
      `(None, set)` even though Clang needed the value. Equal pending pairs
-     describe only Kiln's recorded outcomes in this case. The WP-508
-     `enable_if` fixture pins the fallback selection and the pair.
+     describe only Kiln's recorded outcomes in this case. The same gap
+     reaches strict verification. Kiln can select the fallback in both
+     images and Slip can report `verified` with no finding, even when a
+     rename changes which overload Clang selects. This can happen without
+     an operand unit. The landing check for Kiln's fix to deferred
+     defaults in `enable_if` conditions must cover the rename that adds
+     `::fresh(int)` to argument-dependent lookup in the deferred default
+     `sizeof(fresh(T{}))`. That change in selection must produce a mismatch
+     or refusal. The same pin update must revise the WP-508 digest fixture
+     that currently pins the fallback selection and the pending pair.
    - **Inheritance.** A merged declaration that writes no default can
      inherit a deferred one. For an explicit specialisation of a function
      or member, read the pair on its first declaration. Later declarations,

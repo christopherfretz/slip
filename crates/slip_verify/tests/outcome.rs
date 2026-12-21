@@ -1007,6 +1007,22 @@ fn wp508_only_the_matched_owner_can_account_for_an_operand() {
 }
 
 #[test]
+fn wp508_derived_owner_keeps_both_unwaived_census_rows() {
+    let mut c = with_operand(d(1));
+    let owner = c.findings.iter_mut().find(|f| f.key == Some(d(1))).unwrap();
+    owner.kind = FindingKind::DerivedIndeterminate;
+
+    // R1 rejects this owner even though its pending positions match.
+    // Its operand still needs a separate R2 entry in the census.
+    assert_eq!(c.run(), Err(Refused::Finding(FindingKind::DerivedIndeterminate)));
+    let pending = "unaccounted ParamData/flags-default-arg-pending";
+    assert_eq!(
+        c.not_waived(),
+        [nw("r1", pending, "derived_indeterminate", 1), nw("r2", pending, "operands", 1)]
+    );
+}
+
+#[test]
 fn wp508_equal_units_need_the_owners_pending_pair_and_its_finding() {
     for pre in [true, false] {
         let mut c = with_operand(d(1));
