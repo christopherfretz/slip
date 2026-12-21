@@ -463,3 +463,6 @@ namespace acme { int hook(int); }
 
 #[path = "wp507_ladders.rs"]
 mod wp507_ladders;
+
+#[path = "zz_wp507r2_probes.rs"]
+mod zz_wp507r2_probes;
