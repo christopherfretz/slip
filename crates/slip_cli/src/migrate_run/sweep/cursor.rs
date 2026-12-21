@@ -12,7 +12,7 @@ pub(super) struct Memory {
     imported: BTreeMap<Digest, Quality>,
     // Use the *judged* context, before a tentative wrap changes which
     // subjects move. Never transfer insertion ranks or source offsets.
-    bases: BTreeMap<Site, Digest>,
+    pub(super) bases: BTreeMap<Site, Digest>,
     writes: BTreeMap<Digest, &'static str>,
     // A split nomination has a generated successor, absent from the
     // planner's static rungs. Keep the evidence, never the old insertion.

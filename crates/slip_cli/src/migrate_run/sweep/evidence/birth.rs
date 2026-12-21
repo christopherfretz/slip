@@ -92,7 +92,10 @@ impl Projection {
         let present: Parents =
             audit.elements.iter().filter(|e| e.present(self, pins)).map(|e| e.id).collect();
         let mut edits: BTreeMap<&[u8], Parents> = BTreeMap::new();
-        for &id in &audit.pending {
+        // An accepted write is still part of the measured control. A
+        // later retry on that control must see the same participants as
+        // the trial that just advanced it.
+        for &id in &present {
             let e = &audit.elements[id];
             if e.is_pin() {
                 for (at, l) in &self.ladders.sites {
@@ -145,7 +148,14 @@ impl Projection {
                 parents.extend(prior);
             }
             if !parents.is_empty() {
-                self.trace.context.insert(at.clone(), parents.clone());
+                // A base-only spelling has no competing write. Its first
+                // diagnostic still belongs to that original candidate
+                // when an unrelated trial ends. The proposed repair has
+                // the full reader context of the producing judgment.
+                if self.ladders.sites[at].rungs().len() > 1 || self.trace.required.contains_key(at)
+                {
+                    self.trace.context.insert(at.clone(), parents.clone());
+                }
                 audit.contexts.insert((round, origin), parents);
             }
         }
