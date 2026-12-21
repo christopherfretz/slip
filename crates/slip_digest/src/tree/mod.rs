@@ -8,6 +8,7 @@ mod build;
 mod extents;
 mod locate;
 mod merkle;
+mod site;
 mod sl2;
 mod spine;
 mod verdict;
@@ -19,6 +20,9 @@ pub use merkle::{
     ByteRange, CopySource, EntityTree, ExprHoleInfo, Hole, MerkleT, NodeFlags, NodePath, RelExtent,
     Spine, SpineBody, SpineMerkle, SpineNode, TreeError, TreeIdent, TreeKind, TreeNode,
     ValueCategoryTag, auth_root, expr_hole_digest, hole_digest, spine_key,
+};
+pub use site::{
+    DeclaredSite, NoSide, PlaceRefusal, PostToPre, SiteSide, site_place, site_sides, site_verdict,
 };
 pub use sl2::Sl2;
 pub use spine::{
