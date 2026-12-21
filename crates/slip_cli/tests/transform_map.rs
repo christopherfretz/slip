@@ -1441,8 +1441,11 @@ fn wp291_wp288_widened_places_cannot_hide_either_overload_change() {
             assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
             if !widened {
                 assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
-            } else if name == "more" {
-                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 2, "{file}");
+            } else {
+                // The adjacent width encloses two independent writes. One
+                // invalid place makes the entire declaration unmappable.
+                assert_eq!(counter(shard, "verify.sites.refused.unmappable_place"), 1, "{file}");
+                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 0, "{file}");
             }
         }
     };
@@ -1479,7 +1482,26 @@ fn check_with_set(t: &Tree, set: &EditSet) -> Out {
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
     let plan = set.plan.to_string();
     let id = id.to_string();
-    t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
+    // The combined reader has 13 direct and 13 derived findings.
+    // Localise both sets so the named refusal checks still reach each.
+    t.slip(
+        &[
+            "check",
+            "--plan",
+            &plan,
+            "--round",
+            "1",
+            "--edits",
+            &id,
+            "--store",
+            "store",
+            "--locate",
+            "64",
+            "--findings",
+            "64",
+        ],
+        &[],
+    )
 }
 
 /// A tree whose `src/lib.h` declares `lib::foo` and `lib::bar` (two `int`
@@ -1915,4 +1937,36 @@ int ua() { head<int> x{1}; return lib::k() + x.field; }
     let check = check_with_places(&t, &s, |p| p.lo += 1);
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
     assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
+}
+
+const RENAME_K: &str = "  for (slip::info e : slip::lookup(\"lib::k\"))\n    \
+                        for (slip::info d : slip::declarations_of(e))\n      \
+                        slip::replace(slip::name_range_of(d), slip::identifier(\"h\"));";
+
+/// Only the swap writes inside `foo(a, b) + h(1L)`. Renaming k(long)
+/// outside the widened place changes which overload h(1L) selects.
+#[test]
+fn wp291_widened_place_hides_a_selection_changed_from_outside() {
+    let lib = "int h(int);\nint k(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + h(1L); }, g);\n}\n";
+    let t = site_tree("wp291-r3-widen-out", "c++17", lib, PARALLEL_USE);
+    let x = site_transform(&t, "rk", RENAME_K);
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 2);
+    let text = t.read("src/lib.h");
+    let lo = text.find("foo(a, b) + h(1L)").unwrap() as u64;
+    let hi = lo + "foo(a, b) + h(1L)".len() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        p.lo = lo;
+        p.hi = hi;
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "unaligned"), 2);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }

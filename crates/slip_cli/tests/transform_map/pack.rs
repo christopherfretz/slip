@@ -147,14 +147,14 @@ fn wp291_wp288_pack_free_sites_are_accepted_and_listed() {
     controls_listed(&t, site_observer(&shards, &t, "src/lib.h"));
     assert_observer_sites(
         site_observer(&shards, &t, "src/parallel.h"),
-        1,
-        &[("src/parallel.h:9:46", 1)],
+        2,
+        &[("src/parallel.h:9:46", 2)],
         "lib::each",
     );
     assert_observer_sites(
         site_observer(&shards, &t, "src/moves.h"),
-        1,
-        &[("src/moves.h:20:17", 1)],
+        2,
+        &[("src/moves.h:20:17", 2)],
         "moves::each",
     );
     assert!(
@@ -173,34 +173,52 @@ fn wp291_wp288_pack_free_sites_are_accepted_and_listed() {
 }
 
 fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
+    // Each of the thirteen direct holders also has a specialisation.
+    // The two sites in twice share that pair of keys.
     let sites = [
-        ("src/lib.h:5:48", 1),
-        ("src/lib.h:6:61", 1),
-        ("src/lib.h:8:28", 1),
-        ("src/lib.h:14:46", 1),
-        ("src/lib.h:17:38", 1),
-        ("src/lib.h:22:37", 1),
-        ("src/lib.h:27:37", 1),
-        ("src/lib.h:32:37", 1),
-        ("src/lib.h:42:62", 1),
-        ("src/lib.h:45:46", 1),
-        ("src/lib.h:45:58", 1),
-        ("src/lib.h:48:42", 1),
-        ("src/lib.h:51:55", 1),
-        ("src/lib.h:54:43", 1),
+        ("src/lib.h:5:48", 2),
+        ("src/lib.h:6:61", 2),
+        ("src/lib.h:8:28", 2),
+        ("src/lib.h:14:46", 2),
+        ("src/lib.h:17:38", 2),
+        ("src/lib.h:22:37", 2),
+        ("src/lib.h:27:37", 2),
+        ("src/lib.h:32:37", 2),
+        ("src/lib.h:42:62", 2),
+        ("src/lib.h:45:46", 2),
+        ("src/lib.h:45:58", 2),
+        ("src/lib.h:48:42", 2),
+        ("src/lib.h:51:55", 2),
+        ("src/lib.h:54:43", 2),
     ];
-    assert_observer_sites(shard, 13, &sites, "lib::head");
+    assert_observer_sites(shard, 26, &sites, "lib::head");
     let section = shard.by_outcome.as_ref().unwrap();
-    for name in [
-        "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested", "twice",
-        "kept", "member", "argument",
-    ] {
-        let prefix = format!("lib::{name}");
-        assert!(
-            section.templates.iter().any(|x| x.name.starts_with(&prefix)),
-            "{prefix}: {section:?}"
-        );
-    }
+    // The four member names each combine two keys. The other nine
+    // direct names and their specialisations occupy separate rows.
+    // The sixteen-row limit omits both rows of local, nested and twice.
+    // All their site locations and counts are checked above.
+    assert_eq!(section.templates_more, 6);
+    assert_eq!(
+        section.templates.iter().map(|r| (r.name.as_str(), r.keys)).collect::<Vec<_>>(),
+        [
+            ("lib::alias::each(int)", 2),
+            ("lib::box::each(int)", 2),
+            ("lib::member::get()", 2),
+            ("lib::sibling::each(int)", 2),
+            ("lib::argument", 1),
+            ("lib::argument(type-parameter-0-0)", 1),
+            ("lib::binding", 1),
+            ("lib::binding(type-parameter-0-0)", 1),
+            ("lib::fragment", 1),
+            ("lib::fragment(int)", 1),
+            ("lib::generic", 1),
+            ("lib::generic(type-parameter-0-0)", 1),
+            ("lib::head", 1),
+            ("lib::head(int)", 1),
+            ("lib::kept", 1),
+            ("lib::kept(type-parameter-0-0)", 1),
+        ]
+    );
     assert_eq!(t.read("src/lib.h").matches("bar(").count(), sites.len() + 1);
 }
 
@@ -220,7 +238,7 @@ fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
     });
     assert!(check.has_line("state not_verified"), "{check:?}");
     let shards = verify_shards(t);
-    for (file, name, count) in [("src/lib.h", "generic", 12), ("src/parallel.h", "each", 0)] {
+    for (file, name, count) in [("src/lib.h", "generic", 24), ("src/parallel.h", "each", 0)] {
         let shard = site_observer(&shards, t, file);
         assert!(
             check.has_line(&format!("finding derived_changed lib::{name}<")),
@@ -228,12 +246,12 @@ fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
             check.stdout
         );
         assert_eq!(counter(shard, "verify.sites.accepted"), count);
-        assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1);
+        assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 2);
     }
     assert_observer_sites(
         site_observer(&shards, t, "src/moves.h"),
-        1,
-        &[("src/moves.h:20:17", 1)],
+        2,
+        &[("src/moves.h:20:17", 2)],
         "moves::each",
     );
 }
