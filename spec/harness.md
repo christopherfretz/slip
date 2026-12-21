@@ -7,11 +7,10 @@ re-implementable definition of "passes".
 `xtask` is a workspace member run through the alias `cargo xtask`. It is
 `#![forbid(unsafe_code)]`, links none of the crates that link Kiln, and
 reaches `slip` only as a built executable. Its only dependencies are the
-workspace crates `slip_model`, `slip_exec`, `slip_verify` and `slip_cdb` (path
-dependencies through `[workspace.dependencies]`; `slip_verify` and `slip_cdb`
-link no Kiln and depend on Kiln-free workspace crates only, giving the transform
-runner the one rule of whether a result permits writing, §6.3, and the corpus
-harness Slip's own compilation-database language check), and through
+workspace crates `slip_model`, `slip_exec` and `slip_verify` (path
+dependencies through `[workspace.dependencies]`; `slip_verify` links no Kiln
+and depends on Kiln-free workspace crates only, giving the transform runner
+the one rule of whether a result permits writing, §6.3), and through
 `slip_exec` `signal-hook`, which §3.1 allows.
 
 M0 defines the gate (§2), the lints (§3), the work-package table (§4), the
@@ -2426,10 +2425,13 @@ in `verified_by_outcome`.
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
     Closure units with no database entry are printed and recorded. Until Kiln's
     preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`),
-    the slice and closure database filters leave out entries of languages Slip
-    does not parse (`spec/cdb.md` §6), log every left-out path, and append
-    `db_entries_left_out=<n>(<language>)` to the result line (zero entries left
-    out produces no output). When placement assumptions are requested, result
+    the slice and closure database filters run `slip plan` on the unfiltered
+    compilation database and leave out only the entries that `slip plan`
+    excludes with `not_a_compile` or `unsupported_language` (matched by entry
+    index), log every left-out path, and append
+    `db_entries_left_out=<n>(<reason>)` to the result line (zero entries left
+    out produces no output); every entry `slip plan` keeps (or excludes for any
+    other reason) is retained. When placement assumptions are requested, result
     lines also carry `assumptions=on` or
     `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or

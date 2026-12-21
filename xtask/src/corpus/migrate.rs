@@ -815,7 +815,8 @@ pub fn run_recorded(
     let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
         let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
         let (filtered, left_out) =
-            super::targets::filter_database_paths_with_report(&db, &opts.only).map_err(e)?;
+            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
+                .map_err(e)?;
         super::targets::log_left_out(out, &left_out);
         effective_opts = opts.clone();
         effective_opts.database = Database::Filtered(filtered);

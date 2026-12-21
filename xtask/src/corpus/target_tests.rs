@@ -1541,8 +1541,9 @@ pub fn run(
     }
     let db = fs::read(shared.database())
         .map_err(|e| Failure::Error(format!("cannot read {}: {e}", shared.database().display())))?;
+    let slip = env.find_slip(repo, o.slip.as_deref()).map_err(Failure::Error)?;
     let targets::FilteredDatabase { database, missing, left_out } =
-        targets::filter_database_with_report(&db, &shared.src, &selected)
+        targets::filter_database_with_plan(&slip, &db, &shared.src, &selected, &run.work)
             .map_err(Failure::Error)?;
     say(
         &mut main_out,

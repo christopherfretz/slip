@@ -426,6 +426,31 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
     );
 
     let (set_id, res_id) = records(&f.path("records"));
+    let filter_plan_id = {
+        let st = Store::open(&f.path("records"), Access::Exclusive).unwrap();
+        let plan = slip_model::Plan {
+            tool_slip: "0.1.0".into(),
+            tool_kiln: "kiln-test".into(),
+            closed_world: false,
+            configurations: vec![slip_model::Configuration {
+                name: "default".into(),
+                database: slip_model::FileRef {
+                    path: b"/db".to_vec(),
+                    size: 2,
+                    content: content_digest(b"[]"),
+                },
+            }],
+            observers: Vec::new(),
+            excluded: vec![slip_model::Excluded {
+                configuration: 0,
+                entry: 1,
+                file: asm.display().to_string().into_bytes(),
+                reason: slip_model::Reason::NotACompile,
+                detail: "input `fast_asm.S` is not a source file".into(),
+            }],
+        };
+        st.publish_plan(&plan.to_bytes()).unwrap()
+    };
     let slip = f.path("bin/slip");
     common::make_script(
         &slip,
@@ -436,7 +461,7 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
              \"round 1\" ;;\n  reduce) echo \"edits {set_id}\" ;;\n  check) echo \"state \
              verified_with_residue\"; echo \"result {res_id}\" ;;\n  *) exit 99 ;;\nesac\n",
             records = f.path("records").display(),
-            plan = d(1),
+            plan = filter_plan_id,
         ),
     );
     fs::write(f.path("transform.cpp"), "// transform\n").unwrap();
@@ -470,7 +495,7 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
             .unwrap_or_else(|e| panic!("{label}: {e:?}\n{}", String::from_utf8_lossy(&out)));
         let text = String::from_utf8(out).unwrap();
         assert!(
-            text.contains("database filter: db_entries_left_out=1(.S)")
+            text.contains("database filter: db_entries_left_out=1(not_a_compile)")
                 && text.contains("fast_asm.S"),
             "{label}: expected left-out log for fast_asm.S:\n{text}"
         );
