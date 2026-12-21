@@ -218,6 +218,12 @@ fn wp530_replay_discards_the_second_pass_forwarder() {
     delayed_forwarder(true);
 }
 
+const OVERLOADS: &str = "struct Base {};\n\
+                         namespace legacy { struct T : Base {}; }\n\
+                         int operator+(Base,Base){return 4;}\n\
+                         namespace legacy { inline int operator+(T,T) { return 3; } }\n";
+const CALL: &str = "int sum() { legacy::T t; return t + t; }\n";
+
 // Pass 1 needs ADL to keep the exact T overload visible. Moving its new
 // using-declaration in pass 2 still compiles, but t + t would call the
 // Base overload (4 instead of 3). The judge must see the reader change.
@@ -225,17 +231,13 @@ fn wp530_replay_discards_the_second_pass_forwarder() {
 fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
     let root = test_root("wp530-wrong");
     let declared = root.join("declared");
-    let source = "struct Base {};\n\
-                  namespace legacy { struct T : Base {}; }\n\
-                  int operator+(Base,Base){return 4;}\n\
-                  namespace legacy { inline int operator+(T,T) { return 3; } }\n\
-                  int sum() { legacy::T t; return t + t; }\n";
+    let source = format!("{OVERLOADS}{CALL}");
     let summary = run_with_options(
         &root,
         "3",
         WRAP,
         "stay legacy::T\n",
-        &[("b.cpp", source)],
+        &[("b.cpp", &source)],
         &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
@@ -338,4 +340,66 @@ fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
         assert_eq!(patch.matches(import).count(), 1, "{patch}");
     }
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp", "early.cpp"], IMPORT);
+}
+
+// The unchanged reader b.cpp sorts before defs.h. Adding its retained
+// spelling to the flat overlay shifts both changed files' indices.
+#[test]
+fn wp530_header_forwarder_keeps_spelling_indices_when_a_reader_is_added() {
+    let root = test_root("wp530-header");
+    let declared = root.join("declared");
+    let summary = run_with_options(
+        &root,
+        "3",
+        WRAP,
+        "stay legacy::T\n",
+        &[("b.cpp", &format!("#include \"defs.h\"\n{CALL}")), ("defs.h", OVERLOADS)],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let keys = creation(&rounds_of(&summary)[0], IMPORT);
+    provenance(&summary, &[(1, &keys)]);
+    let passes = rows(&summary, "passes");
+    assert_eq!(passes.len(), 2);
+    for pass in passes {
+        let image = bank(&store, pass, &keys);
+        import_offset(&store, &image, &root.join("src/defs.h"), IMPORT);
+        let raw = store.read_object(Object::Overlay, &image.overlay).unwrap().unwrap();
+        let overlay = Overlay::from_bytes(&raw).unwrap();
+        let mut expected = vec![
+            ("b.cpp", "legacy::T", Some("legacy::T")),
+            ("defs.h", "Base", Some("Base")),
+            ("defs.h", "Base", Some("Base")),
+            ("defs.h", "Base", Some("Base")),
+            ("defs.h", "T", None),
+            ("defs.h", "T", None),
+            ("m.cpp", "other", None),
+        ];
+        if image.pass == 2 {
+            expected.insert(4, ("defs.h", "::legacy::T", Some("T")));
+            expected.insert(6, ("defs.h", "::legacy::T", Some("T")));
+            expected.insert(8, ("m.cpp", "acme::other", Some("legacy::other")));
+        }
+        assert_eq!(overlay.spellings.len(), expected.len());
+        for (i, (path, post, pre)) in expected.into_iter().enumerate() {
+            let spelling = overlay.spellings[i];
+            let file = &overlay.files[spelling.file as usize];
+            assert_eq!(file.path, root.join("src").join(path).as_os_str().as_bytes());
+            let bytes = store.read_blob(&file.post.content).unwrap().unwrap();
+            assert_eq!(&bytes[spelling.lo as usize..spelling.hi as usize], post.as_bytes());
+            let mut roles = overlay.spelling_roles.iter().filter(|r| r.spelling == i as u64);
+            if let Some(pre) = pre {
+                let role = roles.next().unwrap();
+                let bytes = fs::read(root.join("src").join(path)).unwrap();
+                assert_eq!(&bytes[role.pre_lo as usize..role.pre_hi as usize], pre.as_bytes());
+                let reader = if path == "m.cpp" { "m.cpp" } else { "b.cpp" };
+                assert!(rows(&summary, "units").iter().any(|u| {
+                    id(u, "observer") == role.observer
+                        && get_str(u, "main_path") == root.join("src").join(reader).to_str()
+                }));
+            }
+            assert!(roles.next().is_none());
+        }
+    }
+    publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
 }
