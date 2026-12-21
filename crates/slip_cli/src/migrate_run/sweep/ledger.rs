@@ -382,6 +382,11 @@ impl Projection {
         };
         ledger.audit.measure(ledger.previous.as_ref(), &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
+        for (at, kind) in self.trials.active_writes() {
+            if failed.contains(at) {
+                self.trace.cursor.spend(at, kind);
+            }
+        }
         ledger.audit.refuted_trials(failed, &self.ladders, round);
         ledger.audit.spent_in(blame, round);
         ledger.complete = uncertain.is_empty();

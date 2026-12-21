@@ -4,7 +4,7 @@ use super::*;
 use crate::verify_diagnostics::{Route, Site as Point, UnitEvidence};
 
 impl Index<'_> {
-    fn route_change(&self, change: &Point) -> Option<Site> {
+    pub(super) fn route_change(&self, change: &Point) -> Option<Site> {
         let path = &change.file.path;
         let content = self.content(path, true)?;
         if content.content != change.file.content || content.size != change.file.size {

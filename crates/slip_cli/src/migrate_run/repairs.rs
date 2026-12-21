@@ -66,6 +66,7 @@ pub(super) struct Choice {
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
+    pub introduction: Option<Site>,
 }
 
 type Slot = (Insertion, TokenRange, Vec<u8>);
@@ -77,6 +78,10 @@ pub(super) struct Context<'a> {
 }
 
 impl Trials {
+    pub fn skip(&mut self, at: &Site, kind: &'static str) {
+        self.attempted.insert((at.clone(), kind));
+    }
+
     /// Carry the rejected prefix of the repair order across a rollback.
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
         for name in REPAIR_ORDER {
@@ -266,12 +271,6 @@ impl Trials {
         }
     }
 
-    pub fn introduction(&self, at: &Site) -> Option<&Site> {
-        self.origins.iter().find_map(|(slot, requests)| {
-            (requests.contains(at) && self.created.contains_key(slot)).then_some(slot)
-        })
-    }
-
     pub fn charge_created(&self, ladders: &Ladders, blame: &mut super::blame::Round) {
         for (slot, owner) in &self.creators {
             if ladders.sites[slot].number() == 0 {
@@ -292,7 +291,7 @@ impl Trials {
                 }
             }
             if let Some(vote) = blame.sites.get(slot)
-                && (vote.vote || vote.first == Some(true))
+                && (vote.vote || (vote.first == Some(true) && blame.written.contains(slot)))
             {
                 for site in origins {
                     if let Some(f) = blame.sites.get(site).filter(|s| s.vote) {
@@ -484,6 +483,7 @@ impl Trials {
                 keys: BTreeSet::new(),
                 direct: keys,
                 trial: false,
+                introduction: None,
             };
         }
         self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import)
@@ -508,13 +508,14 @@ impl Trials {
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { direct, kind, keys, trial: false };
+                return Choice { direct, kind, keys, trial: false, introduction: None };
             }
         }
         let choice = Choice {
             direct,
             kind,
             keys,
+            introduction: import.as_ref().map(|i| Site::Insert(i.slot.0.clone())),
             trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
         };
         self.record_choice(at, round, &choice, skipped, import);
