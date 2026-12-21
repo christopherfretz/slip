@@ -29,7 +29,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::keyless::{Holder, unit_holding};
+use super::holder::{Holder, HolderCache, unit_holding};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 /// Collects `SignaturesFact` (kind 16) per owned file and `AdlUsesFact` (kind 17)
@@ -42,7 +42,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (BTreeMap<Vec<u8>, SignaturesFact>, BTreeMap<Vec<u8>, AdlUsesFact>) {
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params = HolderCache::default();
     let sigs = collect_signatures(unit, rule, keys, &mut params, ns_cache, file_cache);
     let adl = collect_adl_uses(unit, all_refs, rule, keys, &mut params, ns_cache, file_cache);
     (sigs, adl)
@@ -52,7 +52,7 @@ fn collect_signatures(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, SignaturesFact> {
@@ -172,7 +172,7 @@ fn holding_key(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     file_cache: &mut FileCache<'_>,
     d: DeclId,
     is_hidden_friend: bool,
@@ -201,7 +201,7 @@ fn collect_adl_uses(
     all_refs: &[DetailedRef],
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, AdlUsesFact> {
@@ -252,7 +252,7 @@ fn collect_adl_refs_and_ops(
     all_refs: &[DetailedRef],
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
@@ -389,7 +389,7 @@ fn record_operator_use(
     r: &DetailedRef,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     expr_operands_by_loc: &OpExprOperandsMap,
@@ -486,7 +486,7 @@ fn eval_operands_assoc(
     kiln_adl: Option<&AssocSet>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     op_assoc_cache: &mut HashMap<Vec<TypeId>, CachedOpAssoc>,
@@ -548,7 +548,7 @@ fn collect_adl_specs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
@@ -736,7 +736,7 @@ fn spec_row_assoc(
     kset: Option<&AssocSet>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> AssocFields {
@@ -800,7 +800,7 @@ fn assoc_from_param_types(
     sm: &SourceManager,
     param_types: &[QualType],
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>) {
@@ -880,7 +880,7 @@ fn param_type_assoc(ast: &Ast, ty: QualType) -> Option<ParamAssoc> {
 fn unit_holding_decl(
     ast: &Ast,
     keys: &Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     d: DeclId,
 ) -> Option<DeclId> {
     match unit_holding(ast, keys, params, d) {
@@ -902,7 +902,7 @@ fn encode_assoc_set(
     set: &AssocSet,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (Vec<Digest>, Vec<Vec<Vec<u8>>>, bool) {
@@ -955,7 +955,7 @@ fn collect_assoc_items(
     sm: &SourceManager,
     set: &ParamAssoc,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     (ent_keys, ns_paths): AssocOut<'_>,
