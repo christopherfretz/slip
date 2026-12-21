@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) struct Saved {
     required: BTreeMap<Site, evidence::birth::Parents>,
-    predecessors: BTreeMap<Site, (Rung, u64)>,
+    predecessors: BTreeMap<Site, Vec<Predecessor>>,
     round: u64,
     map_pins: BTreeSet<Digest>,
     projected: Ladders,

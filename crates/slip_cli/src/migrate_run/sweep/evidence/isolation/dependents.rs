@@ -106,8 +106,7 @@ impl Isolation {
                 continue;
             }
             p.paired.extend(d.after.paired.intersection(&slots).cloned());
-            p.trace.predecessors.entry(d.site.clone()).or_insert((d.before.clone(), d.round));
-            p.trace.required.insert(d.site.clone(), d.parents.clone());
+            p.trace.record_step(&d.site, d.before.clone(), d.round, d.parents.clone());
             let audit = &mut p.trace.ledger.audit;
             for &id in &d.proposals {
                 audit.elements[id].state = "trial";
@@ -171,8 +170,8 @@ impl Isolation {
     }
 
     pub(super) fn retire_dependents(&mut self, p: &mut Projection, advanced: bool) {
-        let audit = &mut p.trace.ledger.audit;
         self.dependents.retain_mut(|d| {
+            let audit = &mut p.trace.ledger.audit;
             let gone = d.parents.iter().any(|&id| {
                 matches!(
                     audit.elements[id].state,
@@ -189,8 +188,9 @@ impl Isolation {
                         e.state = if gone { "withdrawn" } else { "parked" };
                     }
                 }
-                p.trace.predecessors.remove(&d.site);
-                p.trace.required.remove(&d.site);
+                if d.applied {
+                    p.trace.retire_step(&d.site, d.round);
+                }
                 d.applied = false;
             }
             if gone && let Some(history) = p.history.get_mut(&d.site) {

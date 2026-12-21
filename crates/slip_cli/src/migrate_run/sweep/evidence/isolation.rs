@@ -36,7 +36,7 @@ struct Frame {
     // A failed subset can change a sibling's apparent base context.
     // Restore the control's request identities before the next trial.
     bases: BTreeMap<Site, Digest>,
-    predecessors: BTreeMap<Site, (Rung, u64)>,
+    predecessors: BTreeMap<Site, Vec<Predecessor>>,
     required: BTreeMap<Site, birth::Parents>,
     projected: Ladders,
     trials: Trials,

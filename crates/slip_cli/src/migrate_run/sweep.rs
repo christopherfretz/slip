@@ -327,11 +327,18 @@ pub(super) struct Replan {
     pub trace: Trace,
 }
 
+#[derive(Clone)]
+struct Predecessor {
+    rung: Rung,
+    round: u64,
+    parents: evidence::birth::Parents,
+}
+
 #[derive(Default)]
 pub(super) struct Trace {
     context: BTreeMap<Site, evidence::birth::Parents>,
     required: BTreeMap<Site, evidence::birth::Parents>,
-    predecessors: BTreeMap<Site, (Rung, u64)>,
+    predecessors: BTreeMap<Site, Vec<Predecessor>>,
     pub ledger: ledger::Ledger,
     cursor: cursor::Memory,
     decisions: evidence::Decisions,
@@ -738,8 +745,7 @@ impl Projection {
             self.history.entry(at.clone()).or_default().push((round, number, why));
             if self.step_nomination(at, number, limit, context, round) {
                 if let Some(prior) = prior {
-                    self.trace.predecessors.entry(at.clone()).or_insert((prior, round));
-                    self.trace.required.insert(at.clone(), parents);
+                    self.trace.record_step(at, prior, round, parents);
                 }
                 changed = true;
                 continue;
@@ -759,8 +765,7 @@ impl Projection {
                 self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(original);
                 changed = true;
                 if let Some(prior) = prior {
-                    self.trace.predecessors.entry(at.clone()).or_insert((prior, round));
-                    self.trace.required.insert(at.clone(), parents);
+                    self.trace.record_step(at, prior, round, parents);
                 }
             }
         }
