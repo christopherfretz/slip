@@ -464,7 +464,15 @@ impl Projection {
             changed = true;
             while self.trace.required.get(&at).is_some_and(|p| !p.is_subset(&present)) {
                 let Some(step) = self.trace.pop_step(&at) else { break };
-                self.ladders.retry(&at, &step.rung);
+                // Pop the lost step even when the terminal check has
+                // already reset its site. The reserved withdrawal cannot
+                // put an edit back on that site.
+                if self.trace.end.checks.is_none()
+                    || !self.withdrawal.active()
+                    || self.ladders.sites.get(&at).is_some_and(|site| site.number() != 0)
+                {
+                    self.ladders.retry(&at, &step.rung);
+                }
                 if let Some(history) = self.history.get_mut(&at)
                     && let Some(i) = history.iter().rposition(|row| row.0 == step.round)
                 {

@@ -583,3 +583,72 @@ fn wp528_driver_rechecks_the_exact_scheduled_pair_after_a_missing_opening() {
 fn wp528_driver_retires_a_permanently_missing_opening_after_one_recheck() {
     check_schedule(2);
 }
+
+// Withdrawal can remove a dependency outside the orphan's own file.
+// The terminal comparison may have already reset the orphan to base.
+fn orphan_after_reset(reset: bool) {
+    let (mut run, alias, _, key) = opening();
+    let at = site(b"/reader", 30, 34);
+    let prior = Rung::replace(vec![Piece::Literal(b"::acme::h".to_vec())]);
+    let next = Rung::replace(vec![Piece::Literal(b"acme::h".to_vec())]);
+    let mut offers = Proposals::default();
+    offers.add(Proposal {
+        site: at.clone(),
+        rungs: vec![(1, prior.clone()), (2, next.clone())],
+        subjects: vec![KEY],
+        unit: vec![],
+    });
+    run.p.ladders.sites.extend(offers.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+    // Both readers read the source file. Only THIRD reads the import.
+    let mut other = run.tracks[0].clone();
+    other.observer = OTHER;
+    other.inputs.remove(coordinates(&alias).0);
+    run.tracks.push(other);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let live = BTreeSet::from([KEY, key]);
+    let (blame, isolated) = run.judge_at(&[], Some(at.clone()));
+    let cx = Context { table: &run.table, rule: &rule };
+    assert!(!isolated);
+    assert!(run.p.step(&blame.failures, run.round, false, &live, Some(cx)));
+    assert_eq!(run.p.trace.required[&at], BTreeSet::from([0]));
+    assert_eq!(run.writes()[&at], next);
+    let (control, isolated) = run.judge_at(&[], reset.then(|| at.clone()));
+    assert!(!isolated);
+    let p = &mut run.p;
+    p.save_best(&run.pins, &control, &run.table, &live);
+    assert!(p.select_best(&run.pins));
+    p.trace.end.checks = Some(1);
+    let expected = if reset { &Rung::Base } else { &next };
+    assert_eq!(p.ladders.sites[&at].chosen(), expected);
+    let terminal = publication::Verdict {
+        checked: true,
+        verify_round: run.round + 1,
+        rejected: BTreeMap::from([(THIRD, publication::Rejection::default())]),
+        ..Default::default()
+    };
+    assert!(p.propose_withdrawal(
+        &run.tracks,
+        &terminal,
+        &run.table,
+        &live,
+        1,
+        withdraw::Refuted::default(),
+    ));
+    assert_eq!(p.ladders.sites[&alias].chosen(), &Rung::Base);
+    assert_eq!(p.ladders.sites[&at].chosen(), expected);
+    assert!(p.withdraw_orphans(&run.pins));
+    assert!(!p.trace.required.contains_key(&at));
+    assert!(!p.trace.predecessors.contains_key(&at));
+    assert!(p.history[&at].is_empty());
+    assert_eq!(p.ladders.sites[&at].chosen(), if reset { &Rung::Base } else { &prior });
+}
+
+#[test]
+fn wp543_withdrawal_does_not_revive_a_terminal_reset() {
+    orphan_after_reset(true);
+}
+
+#[test]
+fn wp543_withdrawal_can_still_restore_a_live_orphan() {
+    orphan_after_reset(false);
+}
