@@ -406,6 +406,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             kept: Vec::new(),
             named: Vec::new(),
             named_more: [0; 3],
+            imports: Vec::new(),
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
             namespace_openings: Vec::new(),
@@ -688,6 +689,7 @@ fn fold_results(
             }),
             binding: Some(Binding { declared: decl_id, pre: 0, overlay: Some(overlay_id) }),
             rule_use: (!decl.rules().is_empty()).then(|| RuleUse {
+                created: Vec::new(),
                 rules: rules_id,
                 uses: res.post_out.rule_use.clone(),
                 kept: vec![],

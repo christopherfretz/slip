@@ -1107,6 +1107,7 @@ fn s9_3_rule_use_without_rules_even_empty() {
     let run = Run::new(vec![], None);
     let mut s = run.verified(0xa0);
     s.rule_use = Some(RuleUse {
+        created: Vec::new(),
         rules: run.declared.rules().id(),
         uses: vec![],
         kept: vec![],
@@ -1175,6 +1176,7 @@ fn s9_3_refused_shard_says_why() {
     let none = Run::new(vec![], None);
     let mut s = verified(&none);
     s.rule_use = Some(RuleUse {
+        created: Vec::new(),
         rules: d(0x33),
         uses: vec![],
         kept: vec![],

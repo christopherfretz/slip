@@ -895,6 +895,7 @@ fn synthetic_shard_with(
         binding: Some(Binding { overlay: None, declared, pre: 0 }),
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         rule_use: Some(RuleUse {
+            created: Vec::new(),
             rules,
             uses: Vec::new(),
             kept: Vec::new(),
