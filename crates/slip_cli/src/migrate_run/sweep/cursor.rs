@@ -499,7 +499,6 @@ impl Projection {
             if !self.ladders.retry(at, rung) {
                 continue;
             }
-            self.trace.ledger.audit.retrying_spelling = true;
             if rung != &Rung::Base
                 && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
                 && !self.trace.ledger.audit.nomination(

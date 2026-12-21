@@ -289,7 +289,11 @@ impl Audit {
         source: &Source,
         ladders: &Ladders,
     ) -> bool {
-        let key = (self.replay.unwrap_or(round), Origin::of(source, ladders));
+        self.eligible_at(self.replay.unwrap_or(round), Origin::of(source, ladders))
+    }
+
+    pub(super) fn eligible_at(&self, round: u64, origin: Origin) -> bool {
+        let key = (round, origin);
         !self.excluded.contains(&key)
             && self.contexts.get(&key).is_none_or(|parents| self.admissible(parents))
     }

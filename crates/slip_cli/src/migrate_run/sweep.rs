@@ -381,6 +381,7 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    budget_open: Vec<Value>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
@@ -525,6 +526,8 @@ pub(super) struct Projection {
     impacts: Vec<Impact>,
     exhausted_units: BTreeSet<Digest>,
     waiting_for_pins: bool,
+    deferred_units: BTreeMap<Digest, (u64, &'static str)>,
+    deferred_sites: BTreeMap<Site, DeferredSite>,
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
@@ -549,6 +552,14 @@ struct Adoptions<'a> {
     pins: Vec<StagedPin<'a>>,
     keys: BTreeMap<Digest, PinCause<'a>>,
     units: BTreeMap<Digest, PinCause<'a>>,
+}
+
+struct DeferredSite {
+    target: Site,
+    rung: usize,
+    reason: String,
+    evidence: u64,
+    pin: HardPin,
 }
 
 struct StagedPin<'a> {
@@ -790,11 +801,9 @@ impl Projection {
         round: u64,
         limit: bool,
         context: Option<Context<'_>>,
-        movers: &BTreeSet<Digest>,
-    ) -> (bool, BTreeSet<Site>, BTreeSet<Site>) {
+    ) -> (bool, BTreeSet<Site>) {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
-        let mut advanced = Vec::new();
         for (at, &why) in failures {
             if !self.trace.ledger.audit.eligible(round, &Source::Site(at.clone()), &self.ladders) {
                 continue;
@@ -833,7 +842,6 @@ impl Projection {
                 if !self.ladders.advance(at) {
                     continue;
                 }
-                advanced.push(at);
                 self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(original);
                 changed = true;
                 if let Some(prior) = prior {
@@ -841,26 +849,7 @@ impl Projection {
                 }
             }
         }
-        // Look up the whole image once. No hard pin is justified until
-        // the original spelling has failed in a judged image of its own.
-        let mut exhausted = BTreeSet::new();
-        if !advanced.is_empty()
-            && let Some(cx) = context
-        {
-            self.skip_known(cx.table, movers, advanced.iter().copied());
-            exhausted.extend(
-                advanced.into_iter().filter(|at| self.ladders.sites[*at].number() == 0).cloned(),
-            );
-            repairs.extend(
-                exhausted
-                    .iter()
-                    .filter(|at| {
-                        !self.trace.ledger.audit.follow_diagnostic(round, at, &self.ladders)
-                    })
-                    .cloned(),
-            );
-        }
-        (changed, repairs, exhausted)
+        (changed, repairs)
     }
 
     fn alias_cuts(
@@ -986,7 +975,22 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         adopted: &mut Adoptions<'_>,
     ) -> bool {
-        if adopted.pins.is_empty() || self.defer_pins() {
+        if adopted.pins.is_empty() {
+            return false;
+        }
+        if self.defer_pins() {
+            for StagedPin { target, cause, pin, request } in std::mem::take(&mut adopted.pins) {
+                self.deferred_sites.insert(
+                    cause.at.clone(),
+                    DeferredSite {
+                        target,
+                        rung: cause.rung,
+                        reason: cause.reason.to_owned(),
+                        pin,
+                        evidence: request.or(self.trace.ledger.audit.replay).unwrap_or(cause.round),
+                    },
+                );
+            }
             return false;
         }
         let mut changed = false;
@@ -1017,12 +1021,15 @@ impl Projection {
         if !limit && let Some(cx) = context {
             self.remember_pairs(cx, movers, round);
         }
-        let (mut changed, mut repairs, reached_base) =
-            self.step_sites(failures, round, limit, context, movers);
+        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context);
         if !limit && let Some(cx) = context {
             changed |= self.routed_pairs(&mut repairs, round, cx, movers);
         }
+        let delayed = std::mem::take(&mut self.deferred_sites);
         let mut adopted = Adoptions::default();
+        if let Some(cx) = context {
+            adopted.pins = self.resume_sites(&delayed, failures, &repairs, round, cx, movers);
+        }
         let mut diagnosed = BTreeSet::new();
         let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
@@ -1049,7 +1056,6 @@ impl Projection {
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
                 let allow_pin = !exhausted
-                    && !reached_base.contains(at)
                     && !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers)
                     && self.failed_base(at, round, request);
@@ -1447,6 +1453,7 @@ impl Projection {
             ("sites", Value::Array(rows)),
             ("macro_definitions", Value::Array(self.definitions.clone())),
         ];
+        fields.extend(self.trace.budget_report());
         if let Some(schedule) =
             self.trace.decisions.schedule(passes + self.trace.reused, self.trace.terminal.is_some())
         {
@@ -1481,6 +1488,9 @@ impl Projection {
             c.overlay,
         );
         self.trace.decisions.pass = c.pass;
+        if c.choosing && !c.budget && !blame.failures.is_empty() {
+            self.trace.budget_open = self.open_votes(c, blame);
+        }
         if c.choosing
             && self.isolate(blame, c.pins, c.context, c.live, (c.tracks, c.files), c.budget)
         {

@@ -120,7 +120,7 @@ fn wp542_queued_import_blocks_a_fresh_pin_until_it_settles() {
 }
 
 #[test]
-fn wp542_co_location_waits_for_an_unrelated_spelling_vote() {
+fn wp542_ordinary_spelling_step_does_not_delay_co_location() {
     let (mut p, mut table, at, live) = physical_tests::wrap_and_forwarder();
     table.anchors.clear();
     table.lookups.clear();
@@ -134,10 +134,6 @@ fn wp542_co_location_waits_for_an_unrelated_spelling_vote() {
     let mut transition = Transition::default();
     assert!(transition.apply(&mut p, &batch, 1, cx, &live));
     assert_eq!(p.ladders.sites[&other].number(), 0);
-    assert!(p.pins.is_empty() && p.trace.ledger.audit.pending.is_empty());
-    batch.failures.remove(&other);
-    judge(&mut p, cx, &live, 2, &batch);
-    assert!(transition.apply(&mut p, &batch, 2, cx, &live));
     let audit = &p.trace.ledger.audit;
     assert_eq!(audit.pending, [0]);
     assert_eq!(audit.elements[0].kind, "co_location");
@@ -237,7 +233,7 @@ fn fresh_pin_replan(route: bool) {
 }
 
 #[test]
-fn wp542_retried_spelling_precedes_a_declaration_pin() {
+fn wp542_spelling_retry_does_not_delay_a_declaration_pin() {
     let (mut p, table, _, mut live) = physical_tests::wrap_and_forwarder();
     let at = site(b"/src/n.cpp", 120, 126);
     p.ladders.undo(&at);
@@ -257,10 +253,7 @@ fn wp542_retried_spelling_precedes_a_declaration_pin() {
     batch.failures = blame.failures;
     assert!(batch.failures.is_empty());
     let mut transition = Transition::default();
-    assert!(!transition.apply(&mut p, &batch, 1, cx, &live));
-    assert!(p.pins.is_empty());
-    judge(&mut p, cx, &live, 2, &batch);
-    assert!(transition.apply(&mut p, &batch, 2, cx, &live));
+    assert!(transition.apply(&mut p, &batch, 1, cx, &live));
     assert_eq!(p.pins, BTreeSet::from([UNIT_KEY]));
 }
 
@@ -293,4 +286,90 @@ fn wp542_pin_replay_requires_the_accepted_import_and_its_requester() {
         Side::After => Side::Before,
     };
     assert!(!audit.accepted_alias(&at, &slot, &text));
+}
+
+#[test]
+fn wp542_deferred_site_and_unit_survive_an_unrelated_accepted_write() {
+    let (mut p, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    live.extend([SITE_KEY, UNIT_KEY]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut mixed = add_pin(&mut p, b"/pin");
+    mixed.units.insert(UNIT_KEY, "diagnostic");
+    mixed.failures.insert(at, "diagnostic");
+    let mut transition = Transition::default();
+    judge(&mut p, cx, &live, 1, &mixed);
+    assert!(transition.apply(&mut p, &mixed, 1, cx, &live));
+    assert!(p.pins.is_empty());
+    // This fresh turn is still needed for another reader, even though
+    // the two first-reader diagnostics are no longer emitted.
+    let empty = Batch::default();
+    judge(&mut p, cx, &live, 2, &empty);
+    assert!(transition.apply(&mut p, &empty, 2, cx, &live));
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.elements[0].state, "accepted");
+    assert_eq!(p.pins, BTreeSet::from([SITE_KEY, UNIT_KEY]));
+    assert_eq!(audit.pending.len(), 2);
+    for &id in &audit.pending {
+        let e = &audit.elements[id];
+        assert_eq!((e.kind, e.round, e.evidence_round), ("hard_pin", 2, 1));
+    }
+}
+
+#[test]
+fn wp542_confirmed_site_withdraws_only_its_own_deferred_vote() {
+    let (mut p, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    live.extend([SITE_KEY, UNIT_KEY]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut mixed = add_pin(&mut p, b"/pin");
+    let origin = mixed.failures.keys().next().unwrap().clone();
+    mixed.units.insert(UNIT_KEY, "diagnostic");
+    mixed.failures.insert(at, "diagnostic");
+    let mut transition = Transition::default();
+    judge(&mut p, cx, &live, 1, &mixed);
+    assert!(transition.apply(&mut p, &mixed, 1, cx, &live));
+    p.checked_slots.insert(origin, SiteAnswer::Confirmed);
+    let empty = Batch::default();
+    judge(&mut p, cx, &live, 2, &empty);
+    assert!(transition.apply(&mut p, &empty, 2, cx, &live));
+    assert_eq!(p.pins, BTreeSet::from([UNIT_KEY]));
+    assert_eq!(p.trace.ledger.audit.pending.len(), 1);
+}
+
+#[test]
+fn wp542_two_reader_votes_at_one_deferred_site_retain_their_evidence() {
+    let (mut p, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    live.insert(SITE_KEY);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut mixed = add_pin(&mut p, b"/pin");
+    let origin =
+        Origin::of(&Source::Site(mixed.failures.keys().next().unwrap().clone()), &p.ladders);
+    mixed.failures.insert(at, "diagnostic");
+    let mut transition = Transition::default();
+    judge(&mut p, cx, &live, 1, &mixed);
+    // Supply the two observers of the same binding at the audit boundary.
+    let readers = BTreeSet::from([Digest([31; 32]), Digest([32; 32])]);
+    let signals = p.trace.ledger.audit.signals.get_mut(&(1, origin.clone())).unwrap();
+    signals.readers.clone_from(&readers);
+    for &reader in &readers {
+        signals.counts.insert((reader, blame::Vote::Binding), 1);
+    }
+    assert!(transition.apply(&mut p, &mixed, 1, cx, &live));
+    assert!(p.pins.is_empty());
+    let next = Batch::default();
+    judge(&mut p, cx, &live, 2, &next);
+    assert!(transition.apply(&mut p, &next, 2, cx, &live));
+    let audit = &p.trace.ledger.audit;
+    let [id] = audit.pending.as_slice() else { panic!() };
+    let pin = &audit.elements[*id];
+    assert_eq!(pin.keys, BTreeSet::from([SITE_KEY]));
+    let request = &pin.requesters[&origin];
+    assert_eq!(request.round, 1);
+    assert_eq!(request.signals.readers, readers);
+    assert_eq!(request.signals.counts.len(), 2);
 }

@@ -93,8 +93,9 @@ impl Selection {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct HardPin {
-    kind: &'static str,
+    pub(super) kind: &'static str,
     direct: BTreeSet<Digest>,
     skipped: Vec<Value>,
 }
