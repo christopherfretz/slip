@@ -146,3 +146,54 @@ fn wp528_indirect_reader_requires_only_the_alias_in_its_input_closure() {
 fn wp528_forced_include_supplies_the_parent_opening() {
     check(Input::Forced);
 }
+
+// Four harmful imports split in halves and then singly. Two pins enter
+// the measured control before the last two imports are refuted. Those
+// pins are still there when the control is restored, so the last two
+// refutations must continue to spend their aliases.
+#[test]
+fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
+    let root = test_root("wp528-restore");
+    let mut header = String::from(
+        "struct Base {}; struct Child : Base {};\nnamespace legacy { inline int anchor(){return 4;} }\n",
+    );
+    let mut generated = String::new();
+    let mut third = String::from("#define THIRD\n#include \"def.h\"\nusing namespace legacy;\n");
+    for i in 0..4 {
+        writeln!(
+            header,
+            "#ifdef THIRD\nnamespace acme {{ constexpr int Name{i}(Child){{return 2;}} }}\n#endif\n\
+             namespace legacy {{ inline int Name{i}(int){{return 1;}} }}"
+        )
+        .unwrap();
+        writeln!(generated, "int value{i}=legacy::Name{i}(42);").unwrap();
+        writeln!(
+            third,
+            "constexpr int Name{i}(Base){{return 1;}}\nconstexpr int v{i}=Name{i}(Child{{}});\nstatic_assert(v{i}==1);"
+        )
+        .unwrap();
+    }
+    let result = run_configured(
+        &root,
+        "14",
+        "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
+        "stay legacy::anchor\n",
+        &[("def.h", &header), ("gen.inc", &generated), ("third.cpp", &third)],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+        |_| {},
+    );
+    let ladder = report(&result);
+    let aliases: Vec<_> = rows(ladder, "elements")
+        .iter()
+        .filter(|e| get_str(e, "kind") == Some("old_spelling_alias"))
+        .collect();
+    assert_eq!(aliases.len(), 4);
+    assert!(aliases.iter().all(|e| get_str(e, "state") == Some("refuted")));
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&result, "pins_added"), Some(4));
+    assert_eq!(get_u64(&rows(&result, "rounds")[0], "movers"), Some(1));
+    let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 14);
+    assert_eq!(passes[12].get("overlay"), passes[9].get("overlay"));
+    assert_eq!(rows(&passes[13], "trial_elements").len(), 2);
+}

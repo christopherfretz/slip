@@ -31,6 +31,9 @@ impl Evidence {
 
 #[derive(Clone)]
 struct Frame {
+    // A failed subset can change a sibling's apparent base context.
+    // Restore the control's request identities before the next trial.
+    bases: BTreeMap<Site, Digest>,
     predecessors: BTreeMap<Site, (Rung, u64)>,
     required: BTreeMap<Site, birth::Parents>,
     projected: Ladders,
@@ -44,6 +47,7 @@ struct Frame {
 impl Frame {
     fn capture(p: &Projection) -> Self {
         Self {
+            bases: p.trace.cursor.bases.clone(),
             predecessors: p.trace.predecessors.clone(),
             required: p.trace.required.clone(),
             projected: p.ladders.clone(),
@@ -72,6 +76,7 @@ impl Frame {
     }
 
     fn restore_repairs(&self, p: &mut Projection) {
+        p.trace.cursor.bases.clone_from(&self.bases);
         let history = std::mem::take(&mut p.trials.records);
         p.trials.clone_from(&self.trials);
         p.trials.records = history;
