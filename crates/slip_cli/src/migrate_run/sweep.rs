@@ -27,7 +27,7 @@ pub(super) mod anchors;
 mod baseline;
 mod body_trials;
 mod census;
-mod control;
+pub(super) mod control;
 mod cursor;
 mod directives;
 mod evidence;

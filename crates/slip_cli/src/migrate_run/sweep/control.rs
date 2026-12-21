@@ -7,6 +7,7 @@ use std::rc::Rc;
 mod compare;
 mod prepare;
 mod proposals;
+pub(in crate::migrate_run) mod retreat_report;
 use compare::Measured;
 use proposals::Change;
 type Control = protocol::Control<Prepared, Measured>;
@@ -123,6 +124,8 @@ struct Engine<'a, 'b> {
     driver: &'a mut Driver,
     err: &'a mut dyn Write,
     movers: BTreeSet<Digest>,
+    owned: BTreeSet<Digest>,
+    retreat_report: retreat_report::Report,
     counts: Counts,
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -179,14 +182,22 @@ impl protocol::Driver for Engine<'_, '_> {
         self.prepare(None)
     }
     fn retreat(&mut self, c: &Control) -> Result<Option<Prepared>> {
+        self.retreat_report.begin(c, &self.owned);
         let m = &c.judgment.evidence;
         if !m.verdict.missing.is_empty() || !m.verdict.no_pre_image.is_empty() {
             return Ok(None);
         }
         m.frame.restore(self.p);
+        // A binding failure can reject an otherwise clean reader. Use the
+        // protocol's full rejection set for this single file withdrawal.
+        let mut verdict = m.verdict.clone();
+        for id in c.rejected() {
+            verdict.rejected.entry(Digest(id)).or_default();
+        }
+        self.p.withdrawal.cost_files = Some(BTreeMap::new());
         if !self.p.withdraw(
             self.basis.tracks,
-            &m.verdict,
+            &verdict,
             self.context.table,
             &self.movers,
             self.basis.round,
@@ -194,6 +205,7 @@ impl protocol::Driver for Engine<'_, '_> {
         ) {
             return Ok(None);
         }
+        self.retreat_report.tier3(c, self.p, self.context.table, &self.movers);
         self.prepare(None)
     }
 }
@@ -211,7 +223,7 @@ pub(super) fn run(
     err: &mut dyn Write,
 ) -> Result<Outcome> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
-    let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
+    let owned: BTreeSet<_> = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = basis.selected.len() == basis.plan.observers.len()
         && basis
             .tracks
@@ -230,6 +242,8 @@ pub(super) fn run(
         driver,
         err,
         movers,
+        owned: owned.clone(),
+        retreat_report: retreat_report::Report::default(),
         counts,
         judges: 0,
         discovered: BTreeMap::new(),
@@ -259,8 +273,11 @@ pub(super) fn run(
         basis.args.judge_rounds,
         6,
     )?;
-    let report = protocol::report(&result);
-    let Engine { counts, judges, .. } = engine;
+    let mut report = protocol::report(&result);
+    let Engine { counts, judges, mut retreat_report, .. } = engine;
+    if let Some(c) = &result.control {
+        retreat_report.begin(c, &owned);
+    }
     let mut winner = None;
     let mut stop = result.stop.as_str();
     let mut gate = None;
@@ -294,6 +311,7 @@ pub(super) fn run(
     }
     let mut pass =
         p.finish(winner, stop, counts, None, gate, context.table, &owned, judges, 1, refutations);
+    retreat_report.finish(&mut report, &pass, &owned);
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), report));
     }

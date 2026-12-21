@@ -27,6 +27,9 @@ struct Search<'a, D: Driver> {
     compounds: Vec<Useful>,
     budget: u64,
     reserve: u64,
+    // Discovery may expand a declaration during verification. Keep the
+    // immutable input as well as the authoritative judged identity.
+    advertised: ImageId,
     out: Outcome<D::Image, D::Evidence>,
 }
 
@@ -54,7 +57,9 @@ pub fn run<D: Driver>(
         failure_readers: Readers::new(),
         withdrawal_trial: None,
     };
+    let advertised = driver.identity(&first);
     let mut search = Search {
+        advertised,
         driver,
         readers,
         budget,
@@ -65,13 +70,13 @@ pub fn run<D: Driver>(
         out,
     };
     if budget > 0 {
-        let id = search.driver.identity(&first);
-        let (id, judgment) = search.judgment(&first, id)?;
+        let (id, judgment) = search.judgment(&first, advertised)?;
         search.observe(&judgment);
         let mut control = Control { image: first, id, judgment, accepted: BTreeSet::new() };
-        if search.forward(&mut control)? {
-            search.retreat(&mut control)?;
-        }
+        search.forward(&mut control)?;
+        // A failed retry invalidates the trial, never the earlier whole
+        // judgment. Only that control can supply the retreat's input.
+        search.retreat(&mut control)?;
         search.out.control = Some(control);
     } else {
         search.out.failure_readers = search.readers;
@@ -113,7 +118,7 @@ impl<D: Driver> Search<'_, D> {
         self.budget - self.out.judgments <= self.reserve
     }
 
-    fn forward(&mut self, control: &mut Current<D>) -> Result<bool, D::Error> {
+    fn forward(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
         while !self.reserved() {
             self.out.states.push(State::Generation);
             let offered = self.driver.propose(control, &self.out.ledger)?;
@@ -133,6 +138,9 @@ impl<D: Driver> Search<'_, D> {
                 }
                 if !self.trial(control, &batch, &mut halves, &mut generation)? {
                     self.out.forward_stop = self.out.stop.as_str();
+                    for pending in &halves {
+                        self.out.ledger.decline(pending, self.out.forward_stop);
+                    }
                     break;
                 }
             }
@@ -145,10 +153,10 @@ impl<D: Driver> Search<'_, D> {
                 self.out.stop,
                 Stop::RegressionWithoutDifference | Stop::ReaderRetryDisagreed
             ) {
-                return Ok(false);
+                break;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     fn trial(
@@ -182,7 +190,8 @@ impl<D: Driver> Search<'_, D> {
             return decline("unchanged");
         }
         trial.reused = self.cache.contains_key(&id);
-        let (id, mut judgment) = self.judgment(&image, id)?;
+        let advertised = id;
+        let (id, mut judgment) = self.judgment(&image, advertised)?;
         trial.image = Some(id);
         if id == control.id {
             trial.declined = Some("unchanged");
@@ -212,6 +221,7 @@ impl<D: Driver> Search<'_, D> {
             self.out.states.push(State::Pass);
             generation.untargeted += self.observe(&judgment);
             self.out.ledger.commit(control, batch, &judgment, self.driver.files(&image));
+            self.advertised = advertised;
             replace(control, image, id, judgment);
         } else {
             self.out.states.push(State::Charge);
@@ -258,8 +268,8 @@ impl<D: Driver> Search<'_, D> {
             }
             self.out.stop = Stop::Rejected;
             let Some(image) = self.driver.retreat(control)? else { return Ok(()) };
-            let id = self.driver.identity(&image);
-            let (id, answer) = self.judgment(&image, id)?;
+            let advertised = self.driver.identity(&image);
+            let (id, answer) = self.judgment(&image, advertised)?;
             self.out.failure_readers =
                 answer.readers.iter().filter_map(|(&id, r)| (!r.accepted).then_some(id)).collect();
             self.out.withdrawal_trial = Some(super::WithdrawalTrial {
@@ -271,9 +281,18 @@ impl<D: Driver> Search<'_, D> {
             if !self.out.failure_readers.is_empty() {
                 return Ok(());
             }
+            if id.plan != control.id.plan
+                || self.driver.identity(&image) != advertised
+                || !self.driver.gate(&answer)
+            {
+                self.out.stop = Stop::GateRejected;
+                return Ok(());
+            }
+            self.advertised = advertised;
             replace(control, image, id, answer);
         }
-        if !self.driver.gate(&control.judgment) {
+        let actual = self.driver.identity(&control.image);
+        if actual != self.advertised || !self.driver.gate(&control.judgment) {
             self.out.stop = Stop::GateRejected;
             return Ok(());
         }

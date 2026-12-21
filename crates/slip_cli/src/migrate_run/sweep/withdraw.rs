@@ -13,6 +13,8 @@ pub(super) struct Withdrawal {
     pub(super) events: Vec<Value>,
     pub(super) file_event: Option<u64>,
     pub(super) last_files: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
+    /// Only the judged-control report requests the inputs of a reset.
+    pub(super) cost_files: Option<BTreeMap<Vec<u8>, BTreeSet<Digest>>>,
     pub(super) start: Option<u64>,
     initial_readers: BTreeSet<Digest>,
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
@@ -355,6 +357,16 @@ impl Projection {
         let (keys, removed, affected) = self.close_writes(files, table, movers, roots);
         if removed == 0 && keys.is_empty() {
             return false;
+        }
+        if let Some(cost) = &mut self.withdrawal.cost_files {
+            // An insertion may be outside its requesting file. Capture that
+            // input too, before settling an opening can retire the request.
+            let sources = self.trials.active_writes().map(|(at, _)| path(at));
+            for file in affected.iter().copied().chain(sources) {
+                if let Some(readers) = files.get(file) {
+                    cost.insert(file.to_vec(), readers.clone());
+                }
+            }
         }
         // Withdrawing a different key can return a shared opening to base.
         // Settle its trial before the next projection and count both halves.

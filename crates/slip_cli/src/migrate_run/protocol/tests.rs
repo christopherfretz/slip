@@ -50,6 +50,7 @@ struct Lab {
     refused: bool,
     retry_answer: Option<Retry<u32>>,
     gate_block: Option<u32>,
+    changed_after: Option<ImageId>,
     compounds: Option<Unit>,
     seen: Vec<(u32, Answers, BTreeSet<UnitId>)>,
     judged: Vec<ImageId>,
@@ -66,6 +67,7 @@ impl Lab {
             refused: false,
             retry_answer: None,
             gate_block: None,
+            changed_after: None,
             compounds: None,
             seen: vec![],
             judged: vec![],
@@ -92,6 +94,11 @@ impl Driver for Lab {
     type Evidence = u32;
     type Error = Infallible;
     fn identity(&self, i: &Image) -> ImageId {
+        if self.judged.contains(&i.id)
+            && let Some(id) = self.changed_after
+        {
+            return id;
+        }
         i.id
     }
     fn files<'a>(&self, i: &'a Image) -> &'a Files {
@@ -306,11 +313,12 @@ fn wp550_unexplained_regression_reruns_that_reader_once_or_stops() {
         assert_eq!(out.reader_retries, 1);
         assert_eq!(out.judgments, 2);
         assert_eq!(lab.judged.len(), 2);
+        assert_eq!(out.stop, Stop::Published);
         assert_eq!(
-            out.stop,
-            if fixed { Stop::Published } else { Stop::RegressionWithoutDifference }
+            out.forward_stop,
+            if fixed { "nothing_to_propose" } else { "regression_without_difference" }
         );
-        assert_eq!(out.failure_readers.is_empty(), fixed);
+        assert!(out.failure_readers.is_empty());
         assert_eq!(out.control.unwrap().image.bits, if fixed { 2 } else { 0 });
     }
 }
@@ -746,22 +754,22 @@ fn wp550_discovery_updates_trial_control_and_retreat_trace() {
 }
 
 #[test]
-fn wp550_contradictory_retry_or_changed_declaration_stops_at_original_control() {
+fn wp551_contradictory_retry_or_changed_declaration_keeps_the_verified_original_control() {
     for reply in
         [Retry::Disagreed, Retry::Reconciled { reader: reader(true, 2, 0), evidence: u32::MAX }]
     {
         let mut lab = Lab::new(|bits| one(reader(bits == 0, 2, 0)), vec![vec![unit(1)]]);
         lab.retry_answer = Some(reply);
         let out = lab.go();
-        assert_eq!(out.stop, Stop::ReaderRetryDisagreed);
+        assert_eq!(out.stop, Stop::Published);
         assert_eq!(out.forward_stop, "reader_retry_disagreed");
         assert_eq!(out.reader_retries, 1);
         assert_eq!(out.judgments, 2);
         assert_eq!(lab.judged.len(), 2);
-        assert_eq!(out.failure_readers, Readers::from([digest(0)]));
+        assert!(out.failure_readers.is_empty());
         assert_eq!(out.control.as_ref().unwrap().id, lab.judged[0]);
-        assert!(!out.states.contains(&State::Publish));
-        assert_eq!(out.states.last(), Some(&State::Stopped));
+        assert!(out.states.contains(&State::Retreat));
+        assert_eq!(out.states.last(), Some(&State::Publish));
     }
 }
 
@@ -797,4 +805,86 @@ fn wp550_withdrawal_cannot_publish_with_a_failed_global_gate() {
     assert!(out.failure_readers.is_empty());
     assert!(!out.states.contains(&State::Publish));
     assert_eq!(out.states.last(), Some(&State::Stopped));
+}
+
+#[test]
+fn wp551_every_forward_stop_tries_the_control_minus_its_rejected_readers() {
+    for (answer, reason) in [
+        (None, "nothing_to_propose"),
+        (Some(Retry::Rejected), "regression_without_difference"),
+        (Some(Retry::Disagreed), "reader_retry_disagreed"),
+    ] {
+        let offers = if answer.is_none() { vec![] } else { vec![vec![unit(1)]] };
+        let mut lab = Lab::new(
+            |bits| {
+                BTreeMap::from([
+                    // Only the failed trial breaks the first reader. Its
+                    // failure is not a reason to withdraw that reader.
+                    (digest(0), reader(bits != 2, 2, 0)),
+                    (digest(1), reader(bits == 4, 0, bits)),
+                ])
+            },
+            offers,
+        );
+        lab.retry_answer = answer;
+        lab.retreat = Some(4);
+        let out = lab.go();
+        assert_eq!(out.forward_stop, reason);
+        assert_eq!(out.stop, Stop::Published);
+        assert!(out.failure_readers.is_empty());
+        let trial = out.withdrawal_trial.unwrap();
+        assert_eq!(trial.control, lab.judged[0]);
+        assert_eq!(trial.before, Readers::from([digest(1)]));
+        assert!(trial.after.is_empty());
+        assert_eq!(trial.image, *lab.judged.last().unwrap());
+        assert_eq!(out.control.unwrap().id, trial.image);
+    }
+}
+
+#[test]
+fn wp551_reserve_inside_a_split_withdraws_both_readers_in_one_judgment() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits != 3, 0, bits)),
+                (digest(1), reader(bits == 4, 0, bits)),
+                (digest(2), reader(bits == 4, 0, bits)),
+            ])
+        },
+        vec![vec![unit(0), unit(1)]],
+    );
+    lab.retreat = Some(4);
+    let first = lab.image(0);
+    let out = run(&mut lab, first, Readers::from([digest(0), digest(1), digest(2)]), 3, 1).unwrap();
+    assert!(out.states.contains(&State::Bisect));
+    assert_eq!(out.forward_stop, "reserve");
+    assert_eq!(out.judgments, 3);
+    assert_eq!(out.stop, Stop::Published);
+    let trial = out.withdrawal_trial.unwrap();
+    assert_eq!(trial.before, Readers::from([digest(1), digest(2)]));
+    assert_eq!(trial.control, lab.judged[0]);
+    assert_eq!(trial.image, lab.judged[2]);
+    assert_eq!(out.control.unwrap().image.bits, 4);
+}
+
+#[test]
+fn wp551_publication_rechecks_plan_overlay_and_declaration_after_judgment() {
+    for withdraw in [false, true] {
+        for field in 0..3 {
+            let mut lab =
+                Lab::new(move |bits| one(reader(!withdraw || bits == 1, 0, bits)), vec![]);
+            lab.retreat = Some(1);
+            let mut altered = lab.image(u32::from(withdraw)).id;
+            match field {
+                0 => altered.plan = digest(11),
+                1 => altered.overlay = digest(12),
+                _ => altered.declared = digest(13),
+            }
+            lab.changed_after = Some(altered);
+            let out = lab.go();
+            assert_eq!(out.stop, Stop::GateRejected);
+            assert!(!out.states.contains(&State::Publish));
+            assert_eq!(out.control.unwrap().id, lab.judged[0]);
+        }
+    }
 }
