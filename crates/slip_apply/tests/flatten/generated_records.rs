@@ -1,5 +1,5 @@
 //! R5 relationships that independent per-pass sampling would rarely hit.
-//! Each trial generates all four histories without filtering any input.
+//! Each trial generates all histories without filtering any input.
 use super::*;
 use crate::record_controls::{refusal, residue, seen};
 
@@ -9,6 +9,8 @@ pub(crate) fn exercise(trial: u64) {
     file_holes(trial);
     point_claim(trial);
     disjoint_files(trial);
+    cross_file_records(trial);
+    reversed_cancellations(trial);
     cancellations(trial);
 }
 
@@ -215,4 +217,89 @@ fn disjoint_files(trial: u64) {
     let flat = stage(&files, None, &pass, 1);
     let claims: Vec<_> = flat.changed.iter().map(|c| (c.place, c.in_force)).collect();
     assert_eq!(claims, [(place, overlaps), (later, true)]);
+}
+
+// Two otherwise identical claims name different files. In the next pass
+// only /a covers the offsets of an unadmitted instance in /b.
+fn cross_file_records(trial: u64) {
+    let lo = 2 + trial;
+    let hi = lo + 1 + trial % 4;
+    let end = hi + 3;
+    let bytes = vec![b'a'; end as usize];
+    let files = MemFiles::from_pairs(&[(b"/a", &bytes), (b"/b", &bytes)]);
+    let later = |file, byte| make_edit(file, hi + 1, end, vec![Piece::Literal(vec![byte; 2])]);
+    let mut first = make_set(
+        1,
+        vec![files.file_ref(b"/a"), files.file_ref(b"/b")],
+        vec![later(0, b'x'), later(1, b'x')],
+        vec![],
+    );
+    for file in 0..2 {
+        first.changed.push(Exempt {
+            key: d(4),
+            place: Place { file, lo, hi },
+            reason: b"changed".to_vec(),
+            in_force: false,
+            observers: 1,
+            first: vec![d(4)],
+        });
+    }
+    let base = stage(&files, None, &first, 1);
+    assert_eq!(base.files, first.files);
+    assert_eq!(base.changed, first.changed);
+    let mut second = make_set(
+        2,
+        post_file_refs(&base, &files).unwrap(),
+        vec![make_edit(0, 0, end, vec![Piece::Literal(vec![b'y'])]), later(1, b'z')],
+        vec![],
+    );
+    second.refusals.push(refusal(1, lo, hi));
+    second.instances.push(seen(7, Place { file: 1, lo, hi }));
+    let flat = stage(&files, Some(&base), &second, 2);
+    assert!(flat.refusals.is_empty());
+    assert!(flat.instances.is_empty());
+    let mut expected = first.changed;
+    expected[0].in_force = true;
+    assert_eq!(flat.changed, expected);
+}
+
+// Erase two complete insertions. The first file has the higher offset,
+// so ordering the new cancellation rows by offset alone reverses them.
+fn reversed_cancellations(trial: u64) {
+    let offsets = [8 + 2 * trial, 2 + 2 * (trial % 3)];
+    let bytes = b"a ".repeat((trial + 6) as usize);
+    let files = MemFiles::from_pairs(&[(b"/a", &bytes), (b"/b", &bytes)]);
+    let first = make_set(
+        1,
+        vec![files.file_ref(b"/a"), files.file_ref(b"/b")],
+        vec![],
+        vec![
+            insertion(0, offsets[0], Piece::Literal(b"x;".to_vec())),
+            insertion(1, offsets[1], Piece::Literal(b"y;".to_vec())),
+        ],
+    );
+    let base = stage(&files, None, &first, 1);
+    let refs = post_file_refs(&base, &files).unwrap();
+    let ends = [0, 1].map(|i| offsets[i] + refs[i].size - bytes.len() as u64);
+    let second = make_set(
+        2,
+        refs,
+        vec![make_edit(0, offsets[0], ends[0], vec![]), make_edit(1, offsets[1], ends[1], vec![])],
+        vec![],
+    );
+    let flat = stage(&files, Some(&base), &second, 2);
+    assert_eq!(flat.files, first.files);
+    assert!(flat.edits.is_empty());
+    let rows = &flat.flat.as_ref().unwrap().cancelled;
+    assert_eq!(rows.len(), 2);
+    for (i, row) in rows.iter().enumerate() {
+        let file = i as u64;
+        let at = offsets[i];
+        let origins: Vec<_> = row
+            .origins
+            .iter()
+            .map(|o| (o.pass, o.file, o.lo, o.hi, o.insertion.is_some()))
+            .collect();
+        assert_eq!(origins, [(1, file, at, at, true), (2, file, at, ends[i], false)]);
+    }
 }
