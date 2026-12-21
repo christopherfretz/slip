@@ -116,6 +116,43 @@ fn pin(reason: &str) {
                 *src = format!("int pick(int);\n{}", src.replace("moving()", "test()"));
             }
         }
+        "namespace" => {
+            shared = shared
+                .replace("using namespace legacy;", "namespace outer { using namespace legacy; }");
+            let enclose = |src: &str| {
+                let (prefix, function) = src.trim_end().rsplit_once('\n').unwrap();
+                format!("{prefix}\nnamespace outer {{ {function} }}\n")
+            };
+            main = enclose(&main);
+            second = enclose(&second);
+            third = enclose(&third);
+        }
+        "linkage" => {
+            shared = shared
+                .replace("using namespace legacy;", r#"extern "C++" { using namespace legacy; }"#);
+        }
+        "different_openings" => {
+            // Both paths have an inline component, so both readers agree
+            // the directive cannot be guarded. They disagree on detail.
+            shared = "#ifdef MAKE_INLINE\n\
+                namespace legacy { inline namespace v1 { inline namespace detail { inline int moving(){return 4;} } } }\n\
+                #else\n\
+                namespace legacy { inline namespace v1 { namespace detail { inline int moving(){return 4;} } } }\n\
+                #endif\nusing namespace legacy::v1::detail;\n".into();
+            // Kiln omits inline parents from diagnostic names. The nested
+            // v1 gives both requesters an acme::v1::detail retarget to try.
+            let destination = "namespace acme { inline namespace v1 { namespace v1 { namespace detail {int keep();} } } }\n";
+            main = format!("{destination}{}", MAIN.replace("moving()", "1"));
+            second =
+                format!("{destination}#define MAKE_INLINE\n{}", SECOND.replace("moving()", "1"));
+            dep =
+                "namespace legacy { inline namespace v1 { namespace detail { int anchor(); } } }\n"
+                    .into();
+            third = THIRD.replace(
+                "namespace acme { int pick(int); }",
+                "namespace acme { inline namespace v1 { namespace detail { int pick(int); } } }",
+            );
+        }
         "refuted" => {
             // The third reader spells the nominee through an alias of
             // legacy. Reopening that alias is invalid in this reader.
@@ -134,8 +171,12 @@ fn pin(reason: &str) {
         &[("dep/anchor.h", &dep), ("shared.h", &shared), ("b.cpp", &second), ("c.cpp", &third)],
         &options,
     );
-    let patch = published(&root, &result, 1);
-    let ladder = report(&result);
+    check_pin(&root, &result, reason);
+}
+
+fn check_pin(root: &Path, result: &Value, reason: &str) {
+    let patch = published(root, result, 1);
+    let ladder = report(result);
     let pin = trial(ladder, "hard_pin");
     assert_eq!(rows(pin, "keys").len(), 1);
     let retarget = trial(ladder, "directive_retarget");
@@ -148,7 +189,7 @@ fn pin(reason: &str) {
         assert_eq!(request.get(field), original.get(field));
     }
     assert_eq!(get_str(pin, "state"), Some("accepted"));
-    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    assert_eq!(get_u64(result, "namespace_anchor_count"), Some(0));
     assert!(patch.contains("+namespace acme { inline int unrelated()"), "{patch}");
     assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
     assert!(!patch.contains("+namespace acme { inline int moving()"));
@@ -168,7 +209,14 @@ fn pin(reason: &str) {
                 .any(|e| get_str(e, "kind") == Some("namespace_anchor"))
         );
         let [skip] = rows(pin, "skipped") else { panic!("{pin:?}") };
-        assert_eq!(get_str(skip, "reason"), Some(reason));
+        let expected = match reason {
+            "namespace" | "linkage" => "enclosing_scope",
+            _ => reason,
+        };
+        assert_eq!(get_str(skip, "reason"), Some(expected));
+        if reason == "different_openings" {
+            assert_eq!(rows(request, "readers").len(), 2);
+        }
     }
 }
 
@@ -301,4 +349,19 @@ fn wp518_a_live_alias_in_another_reader_cannot_save_the_directive() {
     assert_eq!(get_u64(&result, "alias_count"), Some(1));
     assert!(patch.contains("using ::acme::named;"));
     assert!(!patch.contains("+namespace acme { inline int moving()"));
+}
+
+#[test]
+fn wp518_namespace_scope_directive_skips_the_anchor_and_pins() {
+    pin("namespace");
+}
+
+#[test]
+fn wp518_linkage_block_directive_skips_the_anchor_and_pins() {
+    pin("linkage");
+}
+
+#[test]
+fn wp518_different_openings_skip_the_anchor_and_pin() {
+    pin("different_openings");
 }
