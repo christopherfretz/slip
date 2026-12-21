@@ -1,0 +1,326 @@
+//! These verdicts deliberately omit route links. Judge the writes actually
+//! present in each projection, independently of the audit's claimed subset.
+use super::*;
+use slip_model::migrate::MigrateRule;
+
+const THIRD: Digest = Digest([31; 32]);
+const OTHER: Digest = Digest([32; 32]);
+const KEY: Digest = Digest([33; 32]);
+
+fn checked(reverse: bool) -> MigrationReport {
+    let mut report = publication_tests::checked();
+    report.observers.clear();
+    for key in [THIRD, OTHER] {
+        let mut reader = publication_tests::checked().observers.remove(0);
+        reader.observer = key;
+        report.observers.push(reader);
+        report.parsed_readers.insert(key);
+    }
+    if reverse {
+        report.observers.reverse();
+    }
+    report
+}
+
+struct Run {
+    p: Projection,
+    table: Physical,
+    pins: BTreeSet<Digest>,
+    reverse: bool,
+    round: u64,
+}
+
+impl Run {
+    fn new(mut p: Projection, table: Physical) -> Self {
+        let mut before = super::super::tests::image(1, &[]);
+        before.accepted.extend([THIRD, OTHER]);
+        p.trace.ledger.previous = Some(before);
+        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1 }
+    }
+
+    fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
+        self.round += 1;
+        let p = &mut self.p;
+        p.last_round = self.round;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &self.table, rule: &rule };
+        let mut blame = blame::Round::default();
+        let report = checked(self.reverse);
+        let mut verdict =
+            publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
+        for &reader in rejected {
+            verdict.rejected.entry(reader).or_default();
+        }
+        if self.pins.contains(&KEY) && rejected.contains(&OTHER) {
+            blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
+        }
+        let live = BTreeSet::new();
+        p.observe_judgment(
+            1,
+            &self.table,
+            &self.pins.iter().copied().collect::<Vec<_>>(),
+            &live,
+            &report,
+            &verdict,
+            &BTreeSet::new(),
+            &mut blame,
+            Digest([self.round as u8; 32]),
+        );
+        let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
+        if let Some(next) = p.trace.replacement.take() {
+            self.pins = next;
+            p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
+        }
+        p.skip_unavailable(&self.pins, &self.table, &live);
+        if !more && rejected.is_empty() {
+            assert!(publishable(&report, &verdict, 1, 2));
+        }
+        (blame, more)
+    }
+
+    fn writes(&self) -> BTreeMap<Site, Rung> {
+        self.p
+            .ladders
+            .sites
+            .iter()
+            .filter(|(_, l)| l.number() != 0)
+            .map(|(at, l)| (at.clone(), l.chosen().clone()))
+            .collect()
+    }
+
+    fn elements(&self) -> &[Element] {
+        &self.p.trace.ledger.audit.elements
+    }
+}
+
+pub(in crate::migrate_run::sweep) fn twin(
+    p: Projection,
+    table: Physical,
+    kind: &str,
+    slots: usize,
+    harm: bool,
+) {
+    let mut run = Run::new(p, table);
+    let original = run.writes();
+    let [e] = run.elements() else {
+        panic!("expected exactly one {kind}");
+    };
+    assert_eq!(e.kind, kind);
+    let (failed, more) = run.judge(&[THIRD]);
+    assert!(more);
+    assert_eq!(failed.uncharged, BTreeSet::from([THIRD]));
+    assert_eq!(run.elements()[0].state, "unattributed");
+    let control = run.writes();
+    assert_eq!(original.len(), control.len() + slots);
+    let (rollback, more) = run.judge(if harm { &[] } else { &[THIRD] });
+    assert!(more);
+    let evidence = rollback.isolation.unwrap();
+    assert_eq!(
+        evidence.get("not_caused"),
+        Some(&keys(&if harm { BTreeSet::new() } else { BTreeSet::from([THIRD]) }))
+    );
+    assert_eq!(run.writes(), original);
+    let (solo, more) = run.judge(&[THIRD]);
+    assert_eq!(more, harm);
+    let trial = &run.elements()[0];
+    assert_eq!(trial.reapplied, 1);
+    assert_eq!(trial.isolation.as_ref().unwrap().control, Some((3, Digest([3; 32]))));
+    assert!(solo.uncharged.is_empty());
+    if harm {
+        assert_eq!(trial.state, "refuted");
+        assert_eq!(trial.harmed, BTreeSet::from([THIRD]));
+        assert_eq!(run.writes(), control);
+        assert!(!run.judge(&[]).1);
+    } else {
+        assert_eq!(trial.state, "accepted");
+        assert!(trial.harmed.is_empty());
+        assert_eq!(run.writes(), original);
+    }
+}
+
+fn pairs(n: usize, pin: bool) -> (Run, Vec<Site>) {
+    let mut sweep = Sweep::default();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let table = Physical::default();
+    let origin = |i: usize| site(b"/reader", 10 * i as u64, 10 * i as u64 + 1);
+    for i in 0..=n {
+        sweep.proposals.observe(origin(i), &[Digest([i as u8; 32])], Reason::None);
+    }
+    let mut p = sweep.finish(&Offers::default(), &ContestTally::default());
+    if pin {
+        p.trace.ledger.audit.propose(
+            1,
+            &Source::Site(origin(n)),
+            "hard_pin",
+            &BTreeSet::from([KEY]),
+            &BTreeSet::from([KEY]),
+            &Value::Null,
+            &table,
+            &p.ladders,
+        );
+    }
+    let mut slots = Vec::new();
+    for i in 0..n {
+        let at = origin(i);
+        let pair = blame::directives::Split {
+            end: 10 * i as u64 + 3,
+            key: Digest([i as u8; 32]),
+            path: rule.from.clone(),
+        };
+        let slot = pair.try_pair(&at, &mut p.ladders, &rule).unwrap();
+        p.trace.ledger.audit.nomination(1, &at, &slot, "directive_pair", &table, &p.ladders);
+        p.paired.insert(slot.clone());
+        slots.push(slot);
+    }
+    let mut run = Run::new(p, table);
+    if pin {
+        run.pins.insert(KEY);
+    }
+    (run, slots)
+}
+
+#[test]
+fn wp523_directive_twins_replay_the_exact_pair() {
+    for harm in [false, true] {
+        let (run, _) = pairs(1, false);
+        twin(run.p, run.table, "directive_pair", 1, harm);
+    }
+}
+
+#[test]
+fn wp523_five_elements_one_or_two_harmful_and_linked_excess() {
+    for (pin, bad, expected) in [(false, vec![4], 7), (false, vec![0, 4], 9), (true, vec![3], 5)] {
+        for reverse in [false, true] {
+            let (mut run, slots) = pairs(5 - usize::from(pin), pin);
+            run.reverse = reverse;
+            let mut comparisons = 0;
+            for step in 0..16 {
+                let writes = run.writes();
+                let mut rejected = vec![];
+                if bad.iter().any(|&idx| writes.contains_key(&slots[idx])) {
+                    rejected.push(THIRD);
+                }
+                if run.pins.contains(&KEY) {
+                    rejected.push(OTHER);
+                }
+                let (pass, more) = run.judge(&rejected);
+                let stage = pass.isolation.unwrap();
+                if step == 0 {
+                    assert_eq!(pass.uncharged, BTreeSet::from([THIRD]));
+                    assert!(run.elements().iter().all(|e| e.state != "accepted"));
+                } else if stage.get("stage").unwrap().as_str() != Some("restored") {
+                    comparisons += 1;
+                }
+                if !more {
+                    break;
+                }
+            }
+            assert!(run.p.trace.isolation.is_none());
+            assert_eq!(comparisons, expected);
+            assert!(run.pins.is_empty());
+            if pin {
+                let linked = &run.elements()[0];
+                assert_eq!(linked.state, "reverted");
+                assert_eq!(linked.harmed, BTreeSet::from([OTHER]));
+                assert_eq!(linked.reapplied, 0);
+            }
+            for (i, slot) in slots.iter().enumerate() {
+                let e = &run.elements()[i + usize::from(pin)];
+                assert_eq!(run.writes().contains_key(slot), !bad.contains(&i));
+                if bad.contains(&i) {
+                    assert_eq!(e.state, "refuted");
+                    assert_eq!(e.harmed, BTreeSet::from([THIRD]));
+                } else {
+                    assert_eq!(e.state, "accepted");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wp523_interaction_advances_control_and_publishes_only_first() {
+    for reverse in [false, true] {
+        let (mut run, slots) = pairs(2, false);
+        run.reverse = reverse;
+        let original = run.writes();
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let writes = run.writes();
+            let present = [writes.contains_key(&slots[0]), writes.contains_key(&slots[1])];
+            seen.push(present);
+            let failed = present == [true, true];
+            if !run.judge(if failed { &[THIRD] } else { &[] }).1 {
+                break;
+            }
+        }
+        assert_eq!(
+            seen,
+            [[true, true], [false, false], [true, false], [true, true], [true, false]]
+        );
+        assert_eq!(run.writes(), BTreeMap::from([(slots[0].clone(), original[&slots[0]].clone())]));
+        assert_eq!(run.elements()[0].state, "accepted");
+        let second = &run.elements()[1];
+        assert_eq!(second.state, "refuted");
+        assert_eq!(second.isolation.as_ref().unwrap().since, [0]);
+        assert_eq!(second.harmed, BTreeSet::from([THIRD]));
+    }
+}
+
+#[test]
+fn wp523_pin_twins_require_the_original_planned_choices() {
+    for changed in [false, true] {
+        let (mut run, _) = pairs(0, true);
+        let at = site(b"/reader", 0, 1);
+        run.p.ladders.sites.get_mut(&at).unwrap().subjects.insert(KEY);
+        assert!(run.judge(&[THIRD]).1);
+        assert!(run.pins.is_empty());
+        // Simulate a plan which no longer offers the affected slot on
+        // reapplication. No other key can supply the missing write.
+        if changed {
+            run.p.ladders.sites.remove(&at);
+        }
+        assert!(run.judge(&[]).1);
+        if changed {
+            let e = &run.elements()[0];
+            assert_eq!(e.state, "unavailable");
+            assert_eq!(e.isolation.as_ref().unwrap().state, "projection_changed");
+            assert_eq!(run.p.trace.replacement, Some(BTreeSet::new()));
+        } else {
+            assert_eq!(run.pins, BTreeSet::from([KEY]));
+            assert!(!run.judge(&[]).1);
+            assert_eq!(run.elements()[0].state, "accepted");
+        }
+    }
+}
+
+#[test]
+fn wp523_solo_restores_control_before_the_next_write() {
+    let (mut run, slots) = pairs(2, false);
+    let original = run.writes();
+    assert!(run.judge(&[THIRD]).1);
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.writes(), BTreeMap::from([(slots[0].clone(), original[&slots[0]].clone())]));
+    // The rejected first trial must not be carried as an extra edit
+    // into the second solo, even on the same map.
+    assert!(run.judge(&[THIRD]).1);
+    assert_eq!(run.writes(), BTreeMap::from([(slots[1].clone(), original[&slots[1]].clone())]));
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.elements()[0].state, "refuted");
+    assert_eq!(run.elements()[1].state, "accepted");
+}
+
+#[test]
+fn wp523_stale_slot_does_not_discard_its_sibling() {
+    let (mut run, slots) = pairs(4, false);
+    assert!(run.judge(&[THIRD]).1);
+    run.p.ladders.sites.get_mut(&slots[0]).unwrap().subjects.insert(KEY);
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.elements()[0].state, "unavailable");
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    assert_eq!(run.writes().keys().collect::<Vec<_>>(), [&slots[1]]);
+    assert!(run.judge(&[]).1);
+    assert!(!run.judge(&[]).1);
+    assert!(run.elements()[1..].iter().all(|e| e.state == "accepted"));
+}

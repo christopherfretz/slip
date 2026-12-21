@@ -16,6 +16,7 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 use super::{json_obj, json_u64};
 
 mod imports;
+mod isolation;
 
 pub(super) const REPAIR_ORDER: [&str; 4] =
     ["wrap", "forwarder", "old_spelling_alias", "co_location"];

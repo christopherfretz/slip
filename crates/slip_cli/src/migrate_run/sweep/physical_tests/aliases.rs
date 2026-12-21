@@ -309,3 +309,24 @@ fn wp521_replan_regenerates_proven_requests_once_and_only_in_the_named_file() {
     );
     assert!(next.pins.is_empty());
 }
+
+#[test]
+fn wp523_third_reader_without_route_refutes_alias_and_restores_publishable_control() {
+    for harm in [false, true] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias");
+        evidence::isolation::tests::twin(p, table, "old_spelling_alias", 1, harm);
+    }
+}
+
+#[test]
+fn wp523_forwarder_twins_replay_the_same_import() {
+    for harm in [false, true] {
+        let mut p = plan(Reason::None);
+        let mut table = repairs_at_origin();
+        table.anchors.clear();
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "forwarder");
+        evidence::isolation::tests::twin(p, table, "forwarder", 1, harm);
+    }
+}

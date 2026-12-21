@@ -61,13 +61,19 @@ fn checkpoint(root: &Path, pass: &Value) -> Value {
     json::parse(&fs::read(path).unwrap()).unwrap().get("site_ladders").unwrap().clone()
 }
 
-fn schedule(snapshot: &Value) -> Vec<(u64, u64, u64, u64, &str)> {
+fn schedule(snapshot: &Value) -> Vec<(Vec<u64>, u64, u64, u64, &str)> {
     rows(snapshot, "pin_schedule")
         .iter()
         .map(|entry| {
-            let [Value::Int(id)] = rows(entry, "elements") else { panic!("{entry:?}") };
+            let ids = rows(entry, "elements")
+                .iter()
+                .map(|v| {
+                    let Value::Int(id) = v else { panic!() };
+                    u64::try_from(*id).unwrap()
+                })
+                .collect();
             (
-                u64::try_from(*id).unwrap(),
+                ids,
                 get_u64(entry, "split_pass").unwrap(),
                 get_u64(entry, "scheduled_pass").unwrap(),
                 get_u64(entry, "latest_pass").unwrap(),
@@ -90,12 +96,18 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
         assert_eq!(get_u64(&result, "pins_added"), Some(4));
         assert!(rows(&result, "frozen_observers").is_empty());
         assert_eq!(rows(&passes[1], "newly_rejected").len(), 1);
-        // Each isolated trial retains the already judged alias and
-        // paired directive. No other repair shares either judgment.
+        // WP-523 includes the alias in the second half. The first
+        // half still lacks that name. Both keep the independent pair.
+        let alias = &rows(ladder, "elements")[3];
+        assert_eq!(get_str(alias, "kind"), Some("old_spelling_alias"));
+        assert_eq!(get_str(alias, "state"), Some("accepted"));
         for (i, name) in ["T0", "T1"].into_iter().enumerate() {
             let pass = &passes[i + 3];
-            let [trial] = rows(pass, "trial_elements") else { panic!("{pass:?}") };
-            assert_eq!(get_u64(trial, "element"), Some(i as u64));
+            let ids: Vec<_> = rows(pass, "trial_elements")
+                .iter()
+                .map(|trial| get_u64(trial, "element").unwrap())
+                .collect();
+            assert_eq!(ids, if i == 0 { vec![0] } else { vec![1, 3] });
             let pin = &rows(ladder, "elements")[i];
             assert_eq!(get_str(pin, "state"), Some("accepted"));
             assert_eq!(get_u64(pin, "reapplied"), Some(1));
@@ -103,7 +115,7 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
                 get_u64(pin.get("origin").unwrap(), "lo"),
                 Some(GENERATED.find(name).unwrap() as u64)
             );
-            assert_eq!(rows(pass, "refutations").len(), 3 - i);
+            assert_eq!(rows(pass, "refutations").len(), [5, 2][i]);
             assert!(rows(pass, "refutations").iter().all(|r| get_u64(
                 r.get("target").unwrap(),
                 "lo"
@@ -124,13 +136,16 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
         }
         assert_eq!(
             schedule(&checkpoint(&root, &passes[1])),
-            [(0, 2, 4, 4, "split"), (1, 2, 5, 6, "split")]
+            [(vec![0], 2, 4, 4, "split"), (vec![1, 3], 2, 5, 6, "split")]
         );
         assert_eq!(
             schedule(&checkpoint(&root, &passes[2])),
-            [(0, 2, 4, 4, "rollback"), (1, 2, 5, 6, "rollback")]
+            [(vec![0], 2, 4, 4, "rollback"), (vec![1, 3], 2, 5, 6, "rollback")]
         );
-        assert_eq!(schedule(&checkpoint(&root, &passes[3])), [(1, 2, 5, 6, "isolated_trial")]);
+        assert_eq!(
+            schedule(&checkpoint(&root, &passes[3])),
+            [(vec![1, 3], 2, 5, 6, "isolated_trial")]
+        );
         assert!(checkpoint(&root, &passes[4]).get("pin_schedule").is_none());
         assert!(rows(passes.last().unwrap(), "refutations").is_empty());
         patches.push(fs::read(root.join("final.patch")).unwrap());
@@ -145,12 +160,12 @@ fn wp522_budget_stops_before_the_second_half() {
     let ladder = report(&result);
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     let last = checkpoint(&root, &rows(ladder, "blame")[3]);
-    assert_eq!(schedule(&last), [(1, 2, 5, 6, "judge_budget")]);
+    assert_eq!(schedule(&last), [(vec![1, 3], 2, 5, 6, "judge_budget")]);
     assert_eq!(get_u64(&rows(&last, "elements")[1], "reapplied"), Some(0));
 }
 
 #[test]
-fn wp522_without_a_split_keeps_the_original_patch_and_pass_count() {
+fn wp523_single_alias_gets_its_own_retry_and_keeps_the_original_patch() {
     let root = test_root("wp522-no-split");
     let result = run_configured(
         &root,
@@ -168,10 +183,11 @@ fn wp522_without_a_split_keeps_the_original_patch_and_pass_count() {
         |_| {},
     );
     let ladder = report(&result);
-    assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
-    for pass in rows(ladder, "blame") {
-        assert!(checkpoint(&root, pass).get("pin_schedule").is_none());
-    }
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
+    let passes = rows(ladder, "blame");
+    assert_eq!(schedule(&checkpoint(&root, &passes[1])), [(vec![0], 2, 4, 4, "split")]);
+    assert_eq!(schedule(&checkpoint(&root, &passes[2])), [(vec![0], 2, 4, 4, "rollback")]);
+    assert!(checkpoint(&root, &passes[3]).get("pin_schedule").is_none());
     let patch = concat!(
         "--- b.cpp\n+++ b.cpp\n@@ -1,3 +1,3 @@\n #include \"def.h\"\n-using namespace legacy;\n",
         "+using namespace legacy; using namespace ::acme;\n Other obj;\n",
