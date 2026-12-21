@@ -2,6 +2,8 @@
 //! against the last clean control, never against the preceding failed probe.
 use super::*;
 use std::sync::Arc;
+mod rollback;
+use crate::migrate_run::UnitTrack;
 
 fn ids(group: &[usize]) -> Value {
     Value::Array(group.iter().map(|&id| json_u64(id as u64)).collect())
@@ -90,6 +92,8 @@ pub(in super::super) struct Isolation {
     frozen: BTreeMap<usize, Frozen>,
     uncharged: BTreeSet<Digest>,
     original_rows: blame::Rows,
+    steps: BTreeMap<Site, Rung>,
+    stripped: bool,
     added: BTreeSet<Digest>,
     control: Option<Control>,
     unavailable: BTreeSet<usize>,
@@ -97,6 +101,8 @@ pub(in super::super) struct Isolation {
 
 #[derive(Default)]
 struct Frozen {
+    prior: Option<Rung>,
+    context: Option<Arc<rollback::ContextBeforeStrip>>,
     slots: BTreeSet<Site>,
     pins: BTreeSet<Digest>,
     choices: BTreeSet<ledger::Choice>,
@@ -281,8 +287,7 @@ impl Isolation {
         }
         for id in &self.active {
             let f = &self.frozen[id];
-            if f.pins.is_empty() && (f.slots.is_empty() || !install(&f.slots, &self.sources[id], p))
-            {
+            if f.pins.is_empty() && !f.replay(&self.sources[id], p) {
                 self.unavailable.insert(*id);
             }
         }
@@ -322,7 +327,7 @@ impl Isolation {
     fn try_fresh(
         &mut self,
         p: &mut Projection,
-        blame: &blame::Round,
+        blame: &mut blame::Round,
         cx: Context<'_>,
         live: &BTreeSet<Digest>,
     ) -> bool {
@@ -349,6 +354,7 @@ impl Isolation {
                 batch.failures.remove(at);
             }
         }
+        self.defer_missing(p, blame, &mut batch);
         if batch.failures.is_empty() && batch.units.is_empty() {
             return false;
         }
@@ -446,6 +452,8 @@ impl Projection {
             frozen: BTreeMap::new(),
             uncharged: blame.uncharged.clone(),
             original_rows: std::mem::take(&mut blame.rejection_rows),
+            steps: std::mem::take(&mut self.trace.ledger.audit.stepped),
+            stripped: false,
             added: BTreeSet::new(),
             control: None,
             unavailable: BTreeSet::new(),
@@ -511,8 +519,6 @@ impl Projection {
         self.trials.park(&parked, &mut self.pins);
         self.trace.decisions.removed += pins.difference(&target).count();
         q.active.clone_from(&ids);
-        self.trace.decisions.schedule.rollback();
-        self.trace.decisions.schedule.split(self.trace.decisions.pass, &candidates);
         // WP-517's independent advances belong to the rollback. They are
         // never recomputed or advanced while testing an isolated subset.
         for at in missing {
@@ -522,6 +528,14 @@ impl Projection {
         }
         blame.failures = independent;
         self.step_before_replan(blame, self.last_round, cx, live);
+        let audit = &self.trace.ledger.audit;
+        let retained =
+            !q.steps.is_empty() || !audit.stepping.is_empty() || !audit.pending.is_empty();
+        self.trace.decisions.schedule.split_rollback(
+            self.trace.decisions.pass,
+            &candidates,
+            retained,
+        );
         if &target != pins {
             self.trace.replacement = Some(target);
         }
@@ -584,6 +598,14 @@ impl Projection {
         changed
     }
 
+    fn cancel_incomplete_trials(&mut self, remaining: &[usize]) {
+        let schedule = &mut self.trace.decisions.schedule;
+        for &id in remaining.iter().chain(schedule.waiting.iter().flat_map(|g| &g.ids)) {
+            self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state = "incomplete";
+        }
+        schedule.waiting.clear();
+    }
+
     // A successful probe becomes the reference image. On failure the
     // remaining ids keep the last measured control and go to the FIFO tail.
     fn judge_subset(
@@ -629,6 +651,8 @@ impl Projection {
                     "fresh_turn"
                 } else if advance {
                     "accepted"
+                } else if !self.trace.ledger.complete {
+                    "incomplete"
                 } else {
                     "harm"
                 },
@@ -645,7 +669,7 @@ impl Projection {
                 if self.trace.ledger.complete {
                     self.trace.decisions.schedule.split(self.trace.decisions.pass, &remaining);
                 } else {
-                    self.trace.decisions.schedule.waiting.clear();
+                    self.cancel_incomplete_trials(&remaining);
                 }
                 for id in reject {
                     self.spend_isolated(id);
@@ -688,51 +712,77 @@ impl Projection {
         advance
     }
 
+    fn finish_reservation(&mut self, pins: &BTreeSet<Digest>, budget: bool) {
+        if !budget {
+            for e in &mut self.trace.ledger.audit.elements {
+                if e.state == "unattributed"
+                    && let Some(iso) = e.isolation.as_mut()
+                {
+                    iso.state = "judge_budget";
+                }
+            }
+            self.trace.isolation = None;
+            self.trace.replacement = None;
+            self.select_best(pins);
+        }
+    }
+
+    fn needs_isolation(&self, ongoing: Option<&Isolation>, blame: &blame::Round) -> bool {
+        let audit = &self.trace.ledger.audit;
+        let fresh_failed = ongoing.is_some_and(|q| q.fresh)
+            && (ongoing.is_some_and(|q| !q.added.is_empty())
+                || !blame.newly_rejected.is_empty()
+                || audit
+                    .measured
+                    .iter()
+                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
+        !audit.measured.is_empty()
+            && (fresh_failed || (ongoing.is_none() && !blame.uncharged.is_empty()))
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
         pins: &BTreeSet<Digest>,
         cx: Context<'_>,
         live: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
         budget: bool,
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
+        if !self.trace.ledger.complete
+            && let Some(q) = &ongoing
+            && q.active.is_empty()
+            && !q.fresh
+        {
+            // A partial rollback cannot establish a comparison baseline
+            // or discharge an uncharged reader. Leave any retry to the
+            // ordinary no-verdict path, with no subset reserved against it.
+            self.trace.ledger.audit.measured.clear();
+            self.cancel_incomplete_trials(&[]);
+            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+            return false;
+        }
         if let Some(q) = ongoing.as_mut() {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
-        let audit = &self.trace.ledger.audit;
-        let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
-            && (ongoing.as_ref().is_some_and(|q| !q.added.is_empty())
-                || !blame.newly_rejected.is_empty()
-                || audit
-                    .measured
-                    .iter()
-                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
-        if !audit.measured.is_empty()
-            && (fresh_failed || (ongoing.is_none() && !blame.uncharged.is_empty()))
-        {
+        if self.needs_isolation(ongoing.as_deref(), blame) {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.
             self.trace.isolation = ongoing.take();
             self.begin_isolation(blame, pins, cx, live);
-            if !budget {
-                for e in &mut self.trace.ledger.audit.elements {
-                    if e.state == "unattributed"
-                        && let Some(iso) = e.isolation.as_mut()
-                    {
-                        iso.state = "judge_budget";
-                    }
-                }
-                self.trace.isolation = None;
-                self.trace.replacement = None;
-                self.select_best(pins);
-            }
+            self.finish_reservation(pins, budget);
             return true;
         }
         let Some(mut q) = ongoing else {
             return false;
         };
+        if q.strip(self, blame, cx.table, live, tracks) {
+            self.trace.isolation = Some(q);
+            self.finish_reservation(pins, budget);
+            return true;
+        }
         let fresh = std::mem::take(&mut q.fresh);
         if fresh {
             q.active = std::mem::take(&mut self.trace.ledger.audit.measured);

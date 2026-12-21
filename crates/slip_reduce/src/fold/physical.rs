@@ -103,20 +103,42 @@ impl Physical {
                 let pair = super::unordered_link(a, b);
                 let how =
                     |key| entities.get(key).and_then(|e| e.designator.as_ref()).map(|d| d.how);
+                let kind_of = |key| entities.get(key).map(|e| e.kind);
                 let kind = if friends.contains(&pair) {
                     "friend_first"
                 } else if shared.contains(&pair) {
                     "shared_text"
-                } else if entities.get(&b).is_some_and(|e| e.kind == KeyKind::DeductionGuide) {
+                } else if kind_of(&b) == Some(KeyKind::DeductionGuide) {
                     "guide"
                 } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::BlockFirst)) {
                     "block_scope"
                 } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::FriendFirst)) {
                     "friend_first"
-                } else {
+                } else if kind_of(&b) == Some(KeyKind::ExplicitInstantiation)
+                    || (kind_of(&a) == Some(KeyKind::PartialSpecialisation)
+                        && matches!(
+                            kind_of(&b),
+                            Some(KeyKind::ClassTemplate | KeyKind::VariableTemplate)
+                        ))
+                {
+                    // An explicit instantiation is its primary's unit. When
+                    // Kiln also records the partial it came from, that link
+                    // runs from the partial back to the primary.
+                    "explicit_instantiation"
+                } else if matches!(
+                    kind_of(&b),
+                    Some(KeyKind::Specialisation | KeyKind::PartialSpecialisation)
+                ) {
                     "primary_specialization"
+                } else {
+                    "other"
                 };
-                self.edge_kinds.insert(pair, kind);
+                // The forward specialization and reverse instantiation
+                // share a pair. Preserve the more specific cause in either
+                // digest order.
+                if self.edge_kinds.get(&pair) != Some(&"explicit_instantiation") {
+                    self.edge_kinds.insert(pair, kind);
+                }
             }
         }
     }
@@ -262,7 +284,7 @@ impl Physical {
                         .edge_kinds
                         .get(&super::unordered_link(from, to))
                         .copied()
-                        .unwrap_or("primary_specialization");
+                        .unwrap_or("other");
                     edges.insert(to, (from, kind));
                     todo.push_back(to);
                 }

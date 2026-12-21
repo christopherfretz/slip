@@ -3,6 +3,8 @@
 use super::*;
 use slip_model::migrate::MigrateRule;
 
+mod incomplete;
+
 const THIRD: Digest = Digest([31; 32]);
 const OTHER: Digest = Digest([32; 32]);
 const KEY: Digest = Digest([33; 32]);
@@ -27,6 +29,7 @@ struct Run {
     table: Physical,
     pins: BTreeSet<Digest>,
     reverse: bool,
+    tracks: Vec<UnitTrack>,
     round: u64,
 }
 
@@ -35,7 +38,7 @@ impl Run {
         let mut before = super::super::tests::image(1, &[]);
         before.accepted.extend([THIRD, OTHER]);
         p.trace.ledger.previous = Some(before);
-        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1 }
+        Self { p, table, pins: BTreeSet::new(), reverse: false, tracks: vec![], round: 1 }
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
@@ -49,6 +52,15 @@ impl Run {
         rejected: &[Digest],
         failure: Option<Site>,
         diagnostics: &[&str],
+    ) -> (blame::Round, bool) {
+        self.judge_rows_missing(rejected, failure, diagnostics, &[])
+    }
+    fn judge_rows_missing(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        missing: &[Digest],
     ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
@@ -71,11 +83,17 @@ impl Run {
             blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
         }
         if let Some(at) = failure {
-            blame.binding(at, false);
+            blame.binding(at.clone(), false);
+            for t in &self.tracks {
+                if t.inputs.contains(coordinates(&at).0) {
+                    blame.sites.entry(at.clone()).or_default().readers.insert(t.observer);
+                }
+            }
         }
         let report = checked(self.reverse);
         let mut verdict =
             publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
+        verdict.missing.extend(missing);
         for &reader in rejected {
             verdict.rejected.entry(reader).or_default();
         }
@@ -94,14 +112,17 @@ impl Run {
             &mut blame,
             Digest([self.round as u8; 32]),
         );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
+        let more = p.isolate(&mut blame, &self.pins, cx, &live, &self.tracks, true);
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
-        if !more && rejected.is_empty() {
-            assert!(publishable(&report, &verdict, 1, 2));
+        if !more {
+            assert_eq!(
+                publishable(&report, &verdict, 1, 2),
+                rejected.is_empty() && missing.is_empty()
+            );
         }
         (blame, more)
     }
@@ -428,3 +449,5 @@ fn wp523_rejected_reader_charges_only_additional_evidence() {
         assert_eq!(run.elements()[0].harmed.contains(&THIRD), harm);
     }
 }
+
+mod rollback;

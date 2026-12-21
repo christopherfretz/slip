@@ -273,57 +273,149 @@ fn wp513_paste_in_another_reader_excludes_the_new_argument_offer_in_both_orders(
     }
 }
 
+fn paste_diagnostic<'a>(pass: &'a Value, bad: &Value, site: &Value, post: &str) -> &'a Value {
+    let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+    assert_eq!(failure.get("reader"), bad.get("observer"));
+    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+    assert_eq!(get_u64(pass, "units_refuted"), Some(0));
+    let evidence = failure.get("evidence").unwrap();
+    assert!(get_str(evidence, "message").unwrap().contains("pasting formed 'prefix_::'"));
+    assert_eq!(evidence.get("first"), Some(&Value::Bool(true)));
+    let [caret, expansion] = rows(evidence, "sites") else { panic!("{evidence:?}") };
+    assert_eq!(get_str(caret, "kind"), Some("Caret"));
+    assert_eq!(caret.get("path"), site.get("path"));
+    assert_eq!(get_u64(caret, "lo"), Some(post.find("## x").unwrap() as u64));
+    assert_eq!(caret.get("hi"), caret.get("lo"));
+    assert_eq!(get_str(expansion, "kind"), Some("Expansion"));
+    assert_eq!(expansion.get("path"), site.get("path"));
+    assert_eq!(get_u64(expansion, "lo"), Some(post.rfind("EXPECT_EQ(").unwrap() as u64));
+    assert_eq!(get_u64(expansion, "hi"), Some(post.rfind(");}").unwrap() as u64));
+    failure
+}
+
 #[test]
-fn wp513_existing_file_offer_reaches_an_unattributed_paste_diagnostic() {
-    // In the first reader these same bytes are an ordinary function argument.
-    // Its existing tier-zero write must still reach the judge. The diagnostic
-    // in the other reader points to ## in the definition, outside the edit.
+fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
+    // The first reader's ordinary file offer still reaches the judge.
+    // The caret is on ## in the definition, but the recorded invocation
+    // contains exactly one edited argument in the pasting reader.
     let run = shared_paste("wp513-file-paste", "inline void EXPECT_EQ(int,int){}\n", false);
     let [site] = run.stringized()[..] else { panic!() };
     assert_eq!(get_u64(site, "candidates"), Some(2));
-    assert!(rows(site, "refutations").is_empty());
     let ladder = report(&run.summary);
-    // WP-510 compares the terminal projection before withdrawal.
-    let [pass, terminal, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
-    assert_eq!(terminal.get("refutations"), pass.get("refutations"));
-    assert_eq!(ladder.get("terminal_baseline"), pass.get("verify_round"));
-    let counts = pass.get("counts").unwrap();
-    assert_eq!(get_u64(counts, "unattributed"), Some(1));
-    assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
-    assert_eq!(get_u64(pass, "units_refuted"), Some(0));
-    let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+    let [first, second, base, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
     let bad = rows(&run.summary, "units")
         .iter()
         .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
         .unwrap();
-    assert_eq!(failure.get("reader"), bad.get("observer"));
-    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+    let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+    let post = source
+        .replace("namespace legacy", "namespace acme")
+        .replace("EXPECT_EQ(KnownBits", "EXPECT_EQ(::acme::KnownBits");
+    let ledger = rows(ladder.get("ledger").unwrap(), "refuted");
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    let origin = pin.get("origin").unwrap();
+    for field in ["path", "lo", "hi", "slot"] {
+        assert_eq!(origin.get(field), site.get(field));
+    }
+    let final_site = rows(ladder, "sites")
+        .iter()
+        .find(|s| s.get("lo") == site.get("lo") && s.get("path") == site.get("path"))
+        .unwrap();
+    let [one, two, zero] = rows(final_site, "refutations") else { panic!("{final_site:?}") };
+    assert_eq!(rows(site, "refutations"), std::slice::from_ref(one));
+    for (pass, vote, rung) in [(first, one, 1), (second, two, 2)] {
+        let counts = pass.get("counts").unwrap();
+        assert_eq!(get_u64(counts, "edited"), Some(1));
+        assert_eq!(get_u64(counts, "unattributed"), Some(0));
+        assert_eq!(get_u64(pass, "sites_refuted"), Some(1));
+        let failure = paste_diagnostic(pass, bad, site, &post);
+        assert_eq!(get_str(failure, "blame"), Some("edited"));
+        assert_eq!(failure.get("target"), Some(origin));
+        assert_eq!(get_str(failure.get("evidence").unwrap(), "via"), Some("expansion"));
+        assert_eq!(get_u64(vote, "rung"), Some(rung));
+        assert_eq!(vote.get("verify_round"), pass.get("verify_round"));
+        let entry = ledger
+            .iter()
+            .find(|e| {
+                e.get("site") == Some(origin) && e.get("verify_round") == pass.get("verify_round")
+            })
+            .unwrap();
+        assert_eq!(get_str(entry, "quality"), Some("root"));
+    }
+    assert_eq!(get_u64(zero, "rung"), Some(0));
+    assert_eq!(zero.get("verify_round"), base.get("verify_round"));
+    assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+    assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
+    assert_eq!(pin.get("verify_round"), base.get("verify_round"));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    // The argument was read at base after withdrawal. WP-514 retains
+    // the keep reading even when this reader supplied no candidate.
+    assert!(matches!(recheck.get("run_wide"), None | Some(Value::Null)));
+    assert_eq!(get_str(site, "comparison"), Some("reader"));
+    assert_eq!(get_str(final_site, "comparison"), Some("confirmed"));
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+    assert!(get_str(&run.summary, "overlay").is_some());
+    assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
+    assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp513_paste_with_only_a_delivered_body_write_stays_unattributed() {
+    // Kiln WP-5496. Neither the caret nor the recorded invocation covers
+    // the edit to ARG's definition. Delivery alone cannot assign blame.
+    let macros = r#"#ifdef BAD
+#define DISCARD(...)
+#define TRY_PASTE(x) DISCARD(prefix_ ## x)
+#define EXPECT_EQ(x,y) ((TRY_PASTE(x) x)==(y)?(void)0:fail(true ? #x : "error"))
+#else
+inline void EXPECT_EQ(int,int){}
+#endif
+"#;
+    let run = Run::map(
+        "wp513-body-paste",
+        "#define ARG KnownBits\n",
+        macros,
+        &CALL.replace("KnownBits", "ARG"),
+        Some("#define BAD\n#include \"foo.h\"\n"),
+    );
+    let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+    let offset = source.find("ARG KnownBits").unwrap() + "ARG ".len();
+    let site = rows(run.first_map(), "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(offset as u64))
+        .unwrap();
+    assert_eq!(get_u64(site, "candidates"), Some(1));
+    assert!(rows(site, "refutations").is_empty());
+    let ladder = report(&run.summary);
+    let [pass, terminal, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    // WP-510 judges the terminal baseline before withdrawing the reader.
+    assert_eq!(ladder.get("terminal_baseline"), pass.get("verify_round"));
+    assert_eq!(ladder.get("terminal_verify_round"), terminal.get("verify_round"));
+    assert_eq!(terminal.get("overlay"), pass.get("overlay"));
+    assert_eq!(rows(terminal, "refutations"), rows(pass, "refutations"));
+    assert_eq!(get_u64(pass.get("counts").unwrap(), "unattributed"), Some(1));
+    assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+    let bad = rows(&run.summary, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
+        .unwrap();
+    let post = source
+        .replace("namespace legacy", "namespace acme")
+        .replace("ARG KnownBits", "ARG ::acme::KnownBits");
+    let failure = paste_diagnostic(pass, bad, site, &post);
     assert_eq!(get_str(failure, "blame"), Some("unattributed"));
     assert_eq!(failure.get("target"), Some(&Value::Null));
-    let evidence = failure.get("evidence").unwrap();
-    assert!(get_str(evidence, "message").unwrap().contains("pasting formed 'prefix_::'"));
-    let [caret] = rows(evidence, "sites") else { panic!("{evidence:?}") };
-    assert_eq!(get_str(caret, "kind"), Some("Caret"));
-    assert_eq!(caret.get("path"), site.get("path"));
-    let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
-    let post = source.replace("namespace legacy", "namespace acme");
-    assert_eq!(get_u64(caret, "lo"), Some(post.find("## x").unwrap() as u64));
-    assert_eq!(caret.get("hi"), caret.get("lo"));
+    assert!(failure.get("evidence").unwrap().get("via").is_none());
     assert!(rows(ladder, "pins").is_empty());
     let withdrawal = ladder.get("withdrawal").unwrap();
     assert_eq!(rows(withdrawal, "readers"), std::slice::from_ref(bad.get("observer").unwrap()));
     let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
     assert_eq!(get_u64(event, "writes"), Some(2));
-    // WP-514 records the delivered keep spelling on the withdrawn
-    // image. The original invalid-paste diagnostic is still unattributed.
-    assert!(matches!(recheck.get("run_wide"), None | Some(Value::Null)));
-    let kept = rows(ladder, "sites")
-        .iter()
-        .find(|s| s.get("path") == site.get("path") && s.get("lo") == site.get("lo"))
-        .unwrap();
-    assert_eq!(get_str(kept, "comparison"), Some("confirmed"));
+    assert_eq!(
+        rows(withdrawal, "recheck_rounds"),
+        std::slice::from_ref(recheck.get("verify_round").unwrap())
+    );
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
-    assert!(get_str(&run.summary, "overlay").is_some());
     assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
 }
@@ -340,6 +432,70 @@ fn wp513_a_paste_only_reader_has_no_delivered_name_to_claim() {
     run.no_offer();
     let counts = run.first_map().get("no_candidate_by_class").unwrap();
     assert_eq!(get_u64(counts, "pasted"), Some(1));
+}
+
+#[test]
+fn wp513_identical_text_for_different_overloads_is_not_consensus() {
+    let functions =
+        "namespace legacy { inline int fn(int x){return x;} inline int fn(double){return 0;} }\n";
+    let call = "inline void test(){ EXPECT_EQ(fn, 2); }\n";
+    // Each overload alone asks for exactly the same bytes at the same site.
+    for (left, right, agrees) in [("1", "1", true), ("1.", "1.", true), ("1", "1.", false)] {
+        let macros = EXPECT.replace("(x)==", &format!("(x({left}) + x({right}))=="));
+        let run = Run::map("wp513-overloads", functions, &macros, call, None);
+        let [site] = run.stringized()[..] else { panic!() };
+        assert_eq!(get_u64(site, "candidates"), Some(u64::from(agrees)), "{site:?}");
+        let causes = run.first_map().get("no_candidate_by_class").unwrap();
+        let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+        assert_eq!(patch.contains("EXPECT_EQ(::acme::fn, 2)"), agrees);
+        if agrees {
+            assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+            assert!(causes.get("uses_disagree").is_none());
+        } else {
+            assert_eq!(get_u64(causes, "uses_disagree"), Some(1));
+            assert_eq!(get_u64(site, "rung"), Some(0));
+        }
+    }
+}
+
+#[test]
+fn wp513_paste_on_the_last_argument_token_in_another_reader_excludes_the_offer() {
+    // The independent file spelling of legacy::KnownBits already has a
+    // mapped edit. Use global lookup through the old namespace instead.
+    let macros = r#"#ifdef BAD
+#define DROP(...)
+#define EXPECT_EQ(x,y) DROP(x ## _t)
+#else
+#define EXPECT_EQ(x,y) ((x::shl(1,2))==(y)?(void)0:fail(true ? #x : "error"))
+#endif
+"#;
+    let call = "inline void test(){EXPECT_EQ(::KnownBits,2);}\n";
+    let single = Run::map("wp513-last-control", "", macros, call, None);
+    let [site] = single.stringized()[..] else { panic!() };
+    assert_eq!(get_u64(site, "candidates"), Some(1));
+    assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+    for reverse in [false, true] {
+        let run = Run::ordered(
+            "wp513-last-paste",
+            "",
+            macros,
+            call,
+            Some("#define BAD\n#include \"foo.h\"\n"),
+            reverse,
+        );
+        run.no_offer();
+        let [site] = run.stringized()[..] else { panic!() };
+        let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+        let lo = source.find("::KnownBits,2").unwrap() as u64;
+        assert_eq!(get_u64(site, "lo"), Some(lo));
+        assert_eq!(get_u64(site, "hi"), Some(lo + 11));
+        assert_eq!(
+            get_u64(run.first_map().get("no_candidate_by_class").unwrap(), "pasted"),
+            Some(1)
+        );
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+        assert!(fs::read(run.root.join("final.patch")).unwrap().is_empty());
+    }
 }
 
 // WP-514. The uneditable copy and the write-proposing copy are
