@@ -1017,7 +1017,13 @@ mod tests {
         lost(read(good(), Binding { overlay: None, ..binding }));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
         lost(read(vec![evicted, job(observer, Some(id))], binding));
+        // An interrupted parse never ran the opening walk. Reject a
+        // contradictory record, but retain its diagnostic sites when
+        // the opening list is correctly empty.
         unit.cut_short = true;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
+        unit.openings.clear();
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         assert_eq!(read(good(), binding), unit);
         unit.diagnostics[0].sites[0].hi = 9;
