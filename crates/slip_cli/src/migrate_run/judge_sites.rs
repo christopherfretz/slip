@@ -175,6 +175,13 @@ pub(super) struct Offers {
 }
 
 impl Offers {
+    /// Comparison inventory for the harness. The map shard ids are
+    /// provenance, and change with the map round. Include every offered
+    /// obligation and the complete reader population instead.
+    pub(super) fn inventory(&self, ladders:&slip_reduce::ladder::Ladders) -> String {
+        format!("{ladders:?}\n{:?}\n{:?}\n",self.readers,self.by_site)
+    }
+
     pub fn add_readers(&mut self, observers: &[super::UnitTrack]) {
         for observer in observers {
             for path in &observer.inputs {

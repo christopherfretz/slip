@@ -218,3 +218,99 @@ impl Projection {
         extra || !retry.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::ledger::Refutation;
+    use slip_reduce::ladder::{Piece,Proposal};
+
+    fn proposal(count:u8, key:Digest)->Projection {
+        let mut sweep=Sweep::default();
+        sweep.proposals.add(Proposal {
+            site:site(b"/a",0,1),
+            rungs:(0..count).map(|i|(u32::from(i),Rung::replace(vec![Piece::Literal(vec![b'a'+i])]))).collect(),
+            subjects:vec![key],unit:vec![],
+        });
+        sweep.finish(&Offers::default(),&ContestTally::default())
+    }
+
+    #[test]
+    fn wp510_only_equal_context_retires_the_first_write() {
+        let key=Digest([7;32]);
+        let table=Physical::default();
+        let at=site(b"/a",0,1);
+        let live=BTreeSet::from([key]);
+        let mut map=proposal(2,key);
+        let top=map.ladders.sites[&at].chosen().clone();
+        let vote=Identities::new(&map.ladders,&table,&live).choice(&map.ladders,&at,&top);
+        map.trace.ledger.refuted.insert(vote,Refutation {verify_round:1,quality:Quality::Vote});
+        map.read_ledger(&table,&live,None,None,2).unwrap();
+        assert_eq!(map.ladders.sites[&at].number(),2);
+        assert_eq!(map.skipped_sites(),Value::Array(vec![blame::location(&at)]));
+        let mut stayed=proposal(2,key);
+        stayed.resume(map.trace);
+        stayed.read_ledger(&table,&BTreeSet::new(),None,None,3).unwrap();
+        assert_eq!(stayed.ladders.sites[&at].chosen(),&top);
+        assert_eq!(stayed.skipped_sites(),Value::Array(vec![]));
+    }
+
+    #[test]
+    fn wp510_follow_is_retried_once_and_cannot_earn_a_pin() {
+        let key=Digest([8;32]);
+        let live=BTreeSet::from([key]);
+        let table=Physical::default();
+        let at=site(b"/a",0,1);
+        let mut p=proposal(1,key);
+        let top=p.ladders.sites[&at].chosen().clone();
+        let c=Identities::new(&p.ladders,&table,&live).choice(&p.ladders,&at,&top);
+        for (round,q,retry,can_pin) in [(1,Quality::Follow,true,false),(2,Quality::Follow,false,false),(3,Quality::Root,false,true)] {
+            p.ladders.undo(&at);
+            p.trace.ledger.refuted.insert(c.clone(),Refutation {verify_round:round,quality:q});
+            let mut blame=blame::Round::default();
+            blame.failures.insert(at.clone(),"diagnostic");
+            assert_eq!(p.prepare_retries(&mut blame,&table,&live),retry);
+            assert_eq!(blame.failures.contains_key(&at),can_pin);
+            assert_eq!(p.ladders.sites[&at].chosen()==&top,retry);
+        }
+    }
+
+    #[test]
+    fn wp510_random_tables_consume_each_choice_once_per_context() {
+        let mut seed=0xcab005e5u32;
+        let mut draw=|| {seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);seed>>16};
+        let at=site(b"/a",0,1);
+        let table=Physical::default();
+        let key=Digest([11;32]);
+        for _ in 0..256 {
+            let n=1+(draw()%7) as u8;
+            let batches=draw()%6;
+            let mut trace=Trace::default();
+            let mut passes=0;
+            let mut compared=BTreeSet::new();
+            for batch in 0..=batches {
+                let live=if batch%2==0 {BTreeSet::from([key])} else {BTreeSet::new()};
+                let mut p=proposal(n,key);
+                p.resume(trace);
+                p.read_ledger(&table,&live,None,None,u64::from(batch)).unwrap();
+                let ids=Identities::new(&p.ladders,&table,&live);
+                while p.ladders.sites[&at].number()!=0 {
+                    let c=ids.choice(&p.ladders,&at,p.ladders.sites[&at].chosen());
+                    passes+=1;
+                    assert!(compared.insert(c.clone()),"retried a definitive refutation");
+                    let provisional=draw()%3==0;
+                    p.trace.ledger.refuted.insert(c.clone(),Refutation {
+                        verify_round:passes,quality:if provisional {Quality::Follow} else {Quality::Root}
+                    });
+                    assert!(p.ladders.advance(&at));
+                }
+                let mut blame=blame::Round::default();
+                blame.failures.insert(at.clone(),"diagnostic");
+                passes+=1+u64::from(p.prepare_retries(&mut blame,&table,&live));
+                trace=p.trace;
+            }
+            let longest=u64::from(n)+1;
+            assert!(passes+1 <= (longest+2)*(1+u64::from(batches))+1);
+        }
+    }
+}
