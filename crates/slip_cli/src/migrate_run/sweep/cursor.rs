@@ -15,6 +15,9 @@ pub(super) struct Memory {
     bases: BTreeMap<Site, Digest>,
     writes: BTreeMap<Digest, &'static str>,
     retried: BTreeSet<Choice>,
+    // A pin in the same batch can replan before this retry is judged.
+    // Keep its exact identity eligible across that map boundary.
+    pub(super) pending_retries: BTreeSet<Choice>,
     retried_units: BTreeSet<Digest>,
     pub(super) provisional: BTreeSet<Site>,
     pub(super) skipped: BTreeSet<Site>,
@@ -240,8 +243,10 @@ impl Projection {
                 .iter()
                 .skip_while(|(_, r)| r != l.chosen())
                 .take_while(|(_, r)| {
+                    let choice = ids.choice(&self.ladders, at, r);
                     *r != Rung::Base
-                        && self.trace.quality(&ids.choice(&self.ladders, at, r)).is_some()
+                        && !self.trace.cursor.pending_retries.contains(&choice)
+                        && self.trace.quality(&choice).is_some()
                 })
                 .count();
             if count > 0 {
@@ -299,7 +304,8 @@ impl Projection {
                 match self.trace.quality(&choice) {
                     Some(Quality::Vote | Quality::Root) => continue,
                     Some(Quality::Follow) => {
-                        if self.trace.cursor.retried.insert(choice) {
+                        if self.trace.cursor.retried.insert(choice.clone()) {
+                            self.trace.cursor.pending_retries.insert(choice);
                             retry.push((at.clone(), rung.clone()));
                         }
                     }
@@ -456,6 +462,7 @@ mod tests {
             let batches = draw() % 6;
             let mut trace = Trace::default();
             let mut compared = BTreeSet::new();
+            let mut retried = BTreeSet::new();
             for batch in 0..=batches {
                 let live = if batch % 2 == 0 { BTreeSet::from([key]) } else { BTreeSet::new() };
                 let mut p = proposal(n, key);
@@ -464,16 +471,35 @@ mod tests {
                 let ids = Identities::new(&p.ladders, &table, &live);
                 while p.ladders.sites[&at].number() != 0 {
                     let c = ids.choice(&p.ladders, &at, p.ladders.sites[&at].chosen());
-                    assert!(compared.insert(c.clone()), "retried a definitive refutation");
+                    if p.trace.cursor.pending_retries.contains(&c) {
+                        assert!(compared.contains(&c));
+                        assert_eq!(p.trace.quality(&c), Some(Quality::Follow));
+                        assert!(retried.insert(c.clone()), "retried a follow twice");
+                    } else {
+                        assert!(compared.insert(c.clone()), "retried a definitive refutation");
+                    }
                     let provisional = draw() % 3 == 0;
-                    p.trace.ledger.refuted.insert(
-                        c.clone(),
-                        Refutation {
-                            verify_round: compared.len() as u64,
-                            quality: if provisional { Quality::Follow } else { Quality::Root },
+                    let mut observation = blame::Round::default();
+                    observation.failures.insert(at.clone(), "diagnostic");
+                    observation.sites.entry(at.clone()).or_default().first = Some(!provisional);
+                    p.observe_judgment(
+                        u64::from(batch),
+                        &table,
+                        &[],
+                        &live,
+                        &publication_tests::checked(),
+                        &publication::Verdict {
+                            verify_round: (compared.len() + retried.len()) as u64,
+                            checked: true,
+                            ..Default::default()
                         },
+                        &BTreeSet::new(),
+                        &mut observation,
+                        key,
                     );
+                    assert!(!p.trace.cursor.pending_retries.contains(&c));
                     assert!(p.ladders.advance(&at));
+                    p.skip_known(&table, &live, std::iter::once(&at));
                 }
                 let mut blame = blame::Round::default();
                 blame.failures.insert(at.clone(), "diagnostic");
