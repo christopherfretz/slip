@@ -1930,6 +1930,8 @@ int ua() { head<int> x{1}; return lib::k() + x.field; }
 
 #[path = "transform_map/nested.rs"]
 mod nested;
+#[path = "transform_map/zz_review478r2.rs"]
+mod zz_review478r2;
 
 #[test]
 fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
