@@ -51,19 +51,25 @@ fn generated_names(reverse: bool) {
     assert!(rows(ladder, "pins").is_empty());
     assert_eq!(rows(ladder, "aliases").len(), 3);
     let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 5);
+    assert_eq!(passes.len(), 7);
     let [chain] = rows(ladder, "provisional_advances") else {
         panic!("missing provisional reader")
     };
-    assert_eq!(get_u64(chain, "count"), Some(1));
-    let [step] = rows(chain, "steps") else { panic!() };
-    assert_eq!(step.get("verify_round"), passes[3].get("verify_round"));
+    assert_eq!(get_u64(chain, "count"), Some(2));
+    let [first, step] = rows(chain, "steps") else { panic!() };
+    assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("dependent_refuted"));
+    assert_eq!(
+        get_u64(first.get("site").unwrap(), "lo"),
+        Some(generated.find("AttributeSet").unwrap() as u64)
+    );
+    assert_eq!(first.get("verify_round"), passes[4].get("verify_round"));
+    assert_eq!(step.get("verify_round"), passes[5].get("verify_round"));
     assert_eq!(
         get_u64(step.get("site").unwrap(), "lo"),
         Some(generated.find("Attribute{}").unwrap() as u64)
     );
     assert!(rows(chain, "pending").is_empty());
-    let trial = &passes[3];
+    let trial = &passes[4];
     assert_eq!(get_str(trial.get("isolation").unwrap(), "stage"), Some("accepted"));
     assert_eq!(rows(trial.get("isolation").unwrap(), "added_evidence").len(), 1);
     let vote = &rows(trial, "trial_elements")[0];
@@ -72,8 +78,8 @@ fn generated_names(reverse: bool) {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     for (token, name, pass) in [
         ("legacy::StringLiteral", "StringLiteral", 0),
-        ("AttributeSet", "AttributeSet", 1),
-        ("Attribute{}", "Attribute", 3),
+        ("AttributeSet", "AttributeSet", 4),
+        ("Attribute{}", "Attribute", 5),
     ] {
         let offset = generated.find(token).unwrap() as u64;
         let repair =
@@ -83,8 +89,8 @@ fn generated_names(reverse: bool) {
         assert_eq!(patch.matches(&format!("using ::acme::{name};")).count(), 1);
     }
     assert!(!patch.contains("+++ gen.inc"));
-    assert!(rows(&passes[4], "refutations").is_empty());
-    assert_eq!(passes[4].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[6], "refutations").is_empty());
+    assert_eq!(passes[6].get("overlay"), result.get("overlay"));
     wp343_compile_image(
         "wp534",
         &root.join("src"),
