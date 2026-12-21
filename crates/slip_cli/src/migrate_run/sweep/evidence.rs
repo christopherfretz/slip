@@ -826,3 +826,44 @@ impl Element {
 
 #[cfg(test)]
 mod tests;
+
+impl Audit {
+    // A restored base may repeat the comparison that requested the pair.
+    // Let only its requesting sites continue with the next repair.
+    pub(super) fn retry_requesters(&self, slot: &Site, progress: &mut Progress) {
+        if let Some(&id) = self.directives.get(slot) {
+            let element = &self.elements[id];
+            progress.rungs.retain(|(at, _, _)| {
+                let Site::Range(r) = at else { return true };
+                let origin = Origin::Site(SiteId::Range(r.clone()));
+                origin == element.origin || !element.requesters.contains_key(&origin)
+            });
+        }
+    }
+
+    pub(super) fn route_request(
+        &mut self,
+        slot: &Site,
+        at: &Site,
+        readers: BTreeSet<Digest>,
+        round: u64,
+        ladders: &Ladders,
+    ) {
+        let id = self.directives[slot];
+        let source = Source::Site(at.clone());
+        let origin = Origin::of(&source, ladders);
+        let mut signals = self.signals.get(&(round, origin.clone())).cloned().unwrap_or_default();
+        signals.readers = readers;
+        signals.helped.retain(|id| signals.readers.contains(id));
+        let e = &mut self.elements[id];
+        if e.requesters.get(&e.origin).is_some_and(|r| r.signals.readers.is_empty()) {
+            e.requesters.remove(&e.origin);
+        }
+        e.signals.readers.extend(&signals.readers);
+        e.signals.helped.extend(&signals.helped);
+        if let Some(parents) = self.contexts.get(&(round, origin.clone())) {
+            e.birth.extend(parents.iter().filter(|&&parent| parent != id));
+        }
+        e.requesters.insert(origin, Request { site: source.json(), round, signals, spent: None });
+    }
+}

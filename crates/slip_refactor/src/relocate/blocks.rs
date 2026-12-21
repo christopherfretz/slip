@@ -138,6 +138,16 @@ pub struct MigratePlan {
     pub judge_sites: Vec<JudgeSite>,
     /// Pre-image lookup evidence at uneditable claim sites for ladder repair.
     pub old_names: BTreeSet<OldName>,
+    pub directive_routes: BTreeSet<DirectiveRoute>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct DirectiveRoute {
+    pub path: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+    pub directive: Vec<u8>,
+    pub start: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -194,6 +204,7 @@ pub struct MigrateClaimBuilder {
     /// D-1 spelling offers, collected only on explicit request by the driver.
     pub(super) site_ladders: bool,
     pub(super) old_names: BTreeSet<OldName>,
+    pub(super) directive_routes: BTreeSet<DirectiveRoute>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
@@ -224,6 +235,7 @@ impl MigrateClaimBuilder {
             retained_spellings: BTreeMap::new(),
             site_ladders: false,
             old_names: BTreeSet::new(),
+            directive_routes: BTreeSet::new(),
             judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),
@@ -1660,9 +1672,10 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
 ) -> MigratePlan {
     let judge_sites = builder.take_judge_sites();
     let old_names = std::mem::take(&mut builder.old_names);
+    let directive_routes = std::mem::take(&mut builder.directive_routes);
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    MigratePlan { edits, pins, consulted, counters, judge_sites, old_names }
+    MigratePlan { edits, pins, consulted, counters, judge_sites, old_names, directive_routes }
 }
 
 // ---------------------------------------------------------------------------

@@ -308,3 +308,73 @@ impl Projection {
             .collect()
     }
 }
+
+// A use left at its original spelling may still be repaired at the
+// directive which supplied it. Collect by written directive before adding
+// slots, so the order of readers and diagnostics cannot multiply the edit.
+impl Projection {
+    pub(super) fn routed_pairs(
+        &mut self,
+        repairs: &mut BTreeSet<Site>,
+        round: u64,
+        cx: Context<'_>,
+        movers: &BTreeSet<Digest>,
+    ) -> bool {
+        let mut groups = BTreeMap::<(Vec<u8>, u64), BTreeMap<Site, BTreeSet<Digest>>>::new();
+        for at in repairs.iter() {
+            let Site::Range(r) = at else { continue };
+            let l = &self.ladders.sites[at];
+            if l.number() != 0 || l.unit.is_some() || self.repair_subjects(at, movers).is_empty() {
+                continue;
+            }
+            let Some(routes) = cx.table.directive_routes.get(r) else { continue };
+            let Some(readers) = self.trace.ledger.audit.rejecting_readers(at, round) else {
+                continue;
+            };
+            for reader in readers {
+                for loc in routes.get(reader).into_iter().flatten() {
+                    groups
+                        .entry(loc.clone())
+                        .or_default()
+                        .entry(at.clone())
+                        .or_default()
+                        .insert(*reader);
+                }
+            }
+        }
+        let mut changed = false;
+        for ((path, start), requests) in groups {
+            let Some(rows) = cx.table.directives.get(&path) else { continue };
+            let Some((&(lo, end), owners)) = rows.range((start, 0)..).next() else { continue };
+            if lo != start || owners.len() != 1 {
+                continue;
+            }
+            let &(a, b, key, _) = owners.first().unwrap();
+            let Some(names) =
+                self.survey.directives.get(&(path.clone(), lo)).filter(|n| n.len() == 1)
+            else {
+                continue;
+            };
+            let at = site(&path, a, b);
+            if self.ladders.sites.get(&at).is_some_and(|l| l.number() != 0 || l.unit.is_some()) {
+                continue;
+            }
+            let pair = blame::directives::Split { end, key, path: names.first().unwrap().clone() };
+            let Some(slot) = pair.try_pair(&at, &mut self.ladders, cx.rule) else { continue };
+            if !self.ladders.sites.contains_key(&at) {
+                let mut offer = Proposals::default();
+                offer.observe(at.clone(), &[key], Reason::None);
+                self.ladders.sites.extend(offer.reduce(|_, _| Base { rank: 0, start: true }).sites);
+            }
+            let audit = &mut self.trace.ledger.audit;
+            audit.nomination(round, &at, &slot, "directive_pair", cx.table, &self.ladders);
+            for (request, readers) in requests {
+                audit.route_request(&slot, &request, readers, round, &self.ladders);
+                repairs.remove(&request);
+            }
+            self.paired.insert(slot);
+            changed = true;
+        }
+        changed
+    }
+}

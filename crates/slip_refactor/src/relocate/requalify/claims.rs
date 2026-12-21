@@ -2465,12 +2465,35 @@ fn record_old_name(
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
-    if !matches!(claim.stance, Stance::Refuse { .. }) {
-        return;
-    }
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
+    // A written qualifier has its own route. Never use a different
+    // reference at the same location or reconstruct a lexical lookup.
+    for &id in &chain {
+        if !wr.routes_complete(id) {
+            continue;
+        }
+        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
+            for &d in wr.route_udirs(route) {
+                let Some(extent) = ast.decl_extents.get(d) else { continue };
+                if extent.full.lo.is_macro() {
+                    continue;
+                }
+                let Some((file, start)) = input.sm().offset_of(extent.full.lo) else { continue };
+                builder.directive_routes.insert(crate::relocate::blocks::DirectiveRoute {
+                    path: path(claim.at.file),
+                    lo: claim.at.lo,
+                    hi: claim.at.hi,
+                    directive: path(file),
+                    start: u64::from(start),
+                });
+            }
+        }
+    }
+    if !matches!(claim.stance, Stance::Refuse { .. }) {
+        return;
+    }
     let mut enumerator = None;
     let target = old_lookup(ast, ns, &chain).and_then(|d| {
         let owner = namespace_scope_unit(ast, keys, d);

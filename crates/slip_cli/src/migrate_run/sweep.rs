@@ -776,7 +776,10 @@ impl Projection {
         if !limit && let Some(cx) = context {
             self.remember_pairs(cx, movers, round);
         }
-        let (mut changed, repairs) = self.step_sites(failures, round, limit, context);
+        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context);
+        if !limit && let Some(cx) = context {
+            changed |= self.routed_pairs(&mut repairs, round, cx, movers);
+        }
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
         for at in &repairs {
@@ -1696,6 +1699,7 @@ impl Projection {
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
                 let mut pins = BTreeMap::new();
                 for at in undo {
+                    self.trace.ledger.audit.retry_requesters(&at, &mut progress);
                     self.history.entry(at.clone()).or_default().push((
                         round,
                         self.ladders.sites[&at].number(),

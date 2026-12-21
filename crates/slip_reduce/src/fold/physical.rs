@@ -44,6 +44,8 @@ pub struct Physical {
     pub tags: ByExtent<BTreeSet<Digest>>,
     /// Each using-directive extent maps to its nomination and content key.
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
+    /// Pre-image lookup paths by physical use and observing reader.
+    pub directive_routes: BTreeMap<Range, BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     /// Namespace lookups by exact pre-image claim extent. The name
@@ -444,6 +446,17 @@ impl Physical {
                     .entry(extent)
                     .or_default()
                     .insert((entity, unit));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let at = Range { path: d.bytes()?.to_vec(), lo: d.uv()?, hi: d.uv()? };
+                self.directive_routes
+                    .entry(at)
+                    .or_default()
+                    .entry(reader)
+                    .or_default()
+                    .insert((d.bytes()?.to_vec(), d.uv()?));
             }
         }
         d.finish()
