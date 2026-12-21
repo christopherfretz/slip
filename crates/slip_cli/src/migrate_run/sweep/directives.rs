@@ -359,15 +359,26 @@ impl Projection {
             if self.ladders.sites.get(&at).is_some_and(|l| l.number() != 0 || l.unit.is_some()) {
                 continue;
             }
-            let pair = blame::directives::Split { end, key, path: names.first().unwrap().clone() };
-            let Some(slot) = pair.try_pair(&at, &mut self.ladders, cx.rule) else { continue };
-            if !self.ladders.sites.contains_key(&at) {
-                let mut offer = Proposals::default();
-                offer.observe(at.clone(), &[key], Reason::None);
-                self.ladders.sites.extend(offer.reduce(|_, _| Base { rank: 0, start: true }).sites);
-            }
             let audit = &mut self.trace.ledger.audit;
-            audit.nomination(round, &at, &slot, "directive_pair", cx.table, &self.ladders);
+            if audit.pair_spent(&at) {
+                continue;
+            }
+            let slot = if let Some(slot) = audit.pair_trial(&at, round) {
+                slot
+            } else {
+                let pair =
+                    blame::directives::Split { end, key, path: names.first().unwrap().clone() };
+                let Some(slot) = pair.try_pair(&at, &mut self.ladders, cx.rule) else { continue };
+                if !self.ladders.sites.contains_key(&at) {
+                    let mut offer = Proposals::default();
+                    offer.observe(at.clone(), &[key], Reason::None);
+                    self.ladders
+                        .sites
+                        .extend(offer.reduce(|_, _| Base { rank: 0, start: true }).sites);
+                }
+                audit.nomination(round, &at, &slot, "directive_pair", cx.table, &self.ladders);
+                slot
+            };
             for (request, readers) in requests {
                 audit.route_request(&slot, &request, readers, round, &self.ladders);
                 repairs.remove(&request);

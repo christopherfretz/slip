@@ -369,6 +369,7 @@ pub(super) struct ResultOfPass {
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
     pub report: Value,
+    pub routed_report: String,
     pub explain: String,
     pub gate: Option<publication::Verdict>,
     pub refutations: Vec<super::issues::Issue>,
@@ -2032,6 +2033,7 @@ impl Projection {
             ));
         }
         ResultOfPass {
+            routed_report: self.trace.ledger.audit.routed_report(),
             census,
             shared_writes: self.shared_writes,
             judges,
