@@ -434,3 +434,37 @@ fn wp489_wrap_census_requires_both_original_cuts_in_the_winning_image() {
         assert!(held(&s, &i).is_empty(), "{why}");
     }
 }
+
+/// The pending class and the out-of-line definition share a subject, but
+/// the cut in the class file can only cover diagnostics in that file.
+#[test]
+fn wp489_same_round_wrap_cannot_cover_a_member_in_another_file() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    for (path, expected) in [(FILE, "no_subject"), (b"/src/m.cpp", "hard_pin")] {
+        let (mut p, table) = wrapped();
+        // The first diagnostic at 42..43 installed the cut at 28..50.
+        // Change only the path of the second diagnostic inside those offsets.
+        let result = p.trials.choose(
+            Context { table: &table, rule: &rule },
+            &mut p.ladders,
+            &site(path, 44, 45),
+            BTreeSet::from([MOVING]),
+            &movers,
+            &p.pins,
+            1,
+        );
+        assert_eq!(result.kind, expected, "{path:?}");
+        let row = &p.trials.records[1];
+        assert_eq!(row.get("verify_round"), Some(&json_u64(1)));
+        let skipped = row.get("skipped").unwrap().as_array().unwrap();
+        let reason = skipped[0].get("reason").unwrap().as_str();
+        if path == FILE {
+            assert!(result.keys.is_empty());
+            assert_eq!(reason, Some("covered_by_same_round_wrap"));
+        } else {
+            assert_eq!(result.keys, BTreeSet::from([MOVING]));
+            assert_eq!(reason, Some("no_single_moving_declaration_or_free_cut"));
+        }
+    }
+}
