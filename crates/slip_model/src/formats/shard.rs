@@ -54,7 +54,7 @@ const MADE_BY: u64 = made_by::ID;
 const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
-const ATTEMPT_BLAME: u64 = 69;
+const ATTEMPT_BLAME: u64 = 70;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 
@@ -477,7 +477,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
-        (BLAME, section(s.blame.as_ref(), blame::encode)),
+        (BLAME, section(s.blame.as_ref().filter(|b| blame::has_finding_data(b)), blame::encode)),
         (ONE_SIDED_DERIVED, section(s.one_sided_derived.as_ref(), one_sided_derived::encode)),
         (
             ATTEMPT_BLAME,
@@ -882,9 +882,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
     };
     if let Some(mut d) = attempt_blame_sec {
         let at = d.offset();
-        let (Some(b), Some(o)) = (blame.as_mut(), blame_at.as_mut()) else {
-            return Err(malformed(at, "attempt_blame without blame"));
-        };
+        if blame.as_ref().is_some_and(|b| !blame::has_finding_data(b)) {
+            return Err(malformed(at, "empty blame section"));
+        }
+        let b = blame.get_or_insert_default();
+        let o = blame_at.get_or_insert_default();
         blame::decode_attempts(&mut d, b, o)?;
         d.finish()?;
         if b.attempts.is_empty() {
@@ -1228,7 +1230,7 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.causes {
         sections.push(("causes", causes::render(x)));
     }
-    if let Some(x) = &s.blame {
+    if let Some(x) = s.blame.as_ref().filter(|b| blame::has_finding_data(b)) {
         sections.push(("blame", blame::render(x)));
     }
     if let Some(x) = &s.one_sided_derived {
@@ -1391,9 +1393,10 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let mut blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
     if let Some(v) = attempt_blame_sec {
         let at = sections.key("attempt_blame");
-        let Some(b) = blame.as_mut() else {
-            return Err(at.error("attempt_blame without blame"));
-        };
+        if blame.as_ref().is_some_and(|b| !blame::has_finding_data(b)) {
+            return Err(sections.key("blame").error("empty blame section"));
+        }
+        let b = blame.get_or_insert_default();
         b.attempts = blame::read_attempts(v, &at)?;
         if b.attempts.is_empty() {
             return Err(at.error("empty attempt_blame section"));

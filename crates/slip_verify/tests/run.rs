@@ -2471,33 +2471,102 @@ fn wp287_a_group_carries_the_field_and_reason_of_the_finding_it_shows() {
     assert!(r.to_text().contains("\n  field A\n  reason X\n"), "{}", r.to_text());
 }
 
-/// A blocker belongs to the displayed finding, including when a later
-/// shard replaces an unnamed finding. No key survives that replacement.
-#[test]
-fn wp493_attempt_keys_follow_the_shown_finding_in_json_and_text() {
-    use slip_model::verdict::AttemptBlame;
-    for (word, reason, holder, outer) in [
-        ("holder", "holder/differs", Some(d(7)), None),
-        ("outer", "outer/unproven", None, Some(d(7))),
-    ] {
-        let mut r = Report::new(header(vec![], 2), &Declared::none());
-        let mut one = mismatch(1, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "")]);
-        let mut b = wp287_blame(&["A"], &[(0, 0)], &[(0, reason)], &[("derived_changed X", 1)]);
-        b.attempts.push(AttemptBlame { finding: 0, holder, outer });
-        one.blame = Some(b);
-        let one = Shard::from_bytes(&one.to_bytes()).unwrap();
-        r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
-        let j = r.to_json();
-        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
-        assert_eq!(g.get(word), Some(&Value::Str(d(7).to_string())));
-        assert!(r.to_text().contains(&format!("  reason {reason}\n  {word} {}\n", d(7))));
-        let two = mismatch(2, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "replacement")]);
-        r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
-        let j = r.to_json();
-        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
-        assert_eq!(g.get(word), None);
-        assert!(!r.to_text().contains(&format!("  {word} ")));
+fn attempt_record(key: u8, pre: bool, reason: Option<&str>) -> slip_model::verdict::AttemptBlame {
+    slip_model::verdict::AttemptBlame {
+        key: d(key),
+        pre,
+        kind: "PartialMatch".into(),
+        unplaced: reason.map(str::to_owned),
+        places: vec!["a.h:2:5".into(), "outer X".into()],
+        failure: Some(if pre { "Constraint" } else { "NoViableCallee" }.into()),
+        diagnostic: (!pre).then(|| "sema_no_viable_function".into()),
     }
+}
+
+#[test]
+fn wp494_attempts_report_both_classes_all_owners_and_absence() {
+    let mut h = header(vec![], 2);
+    h.limit = 0;
+    let mut r = Report::new(h, &Declared::none());
+    let mut one = verified(1);
+    let mut two = verified(2);
+    one.blame = Some(Blame {
+        attempts: vec![
+            attempt_record(9, false, None),
+            attempt_record(8, false, None),
+            attempt_record(8, true, None),
+        ],
+        ..Blame::default()
+    });
+    let mut different_kind = attempt_record(6, true, Some("unrecorded-selection"));
+    different_kind.kind = "Class".into();
+    two.blame = Some(Blame {
+        attempts: vec![
+            different_kind,
+            attempt_record(4, true, Some("unrecorded-selection")),
+            attempt_record(5, false, Some("unrecorded-selection")),
+            attempt_record(7, true, Some("unrecorded-selection")),
+            attempt_record(9, true, Some("unresolved")),
+        ],
+        ..Blame::default()
+    });
+    for (pos, s) in [(1, two), (0, one)] {
+        let shard = Shard::from_bytes(&s.to_bytes()).unwrap();
+        r.add_at(pos, &s.observer, b"/same.cpp", Some(&shard), MAP_OK);
+    }
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    let doc = r.to_json();
+    assert_eq!(doc.get("findings").unwrap().get("total").unwrap().as_u64(), Some(0));
+    let [a, b] = doc.get("substitution_attempts").unwrap().as_array().unwrap() else { panic!() };
+    assert_eq!(a.get("observer"), Some(&Value::Str(d(1).to_string())));
+    assert_eq!(b.get("observer"), Some(&Value::Str(d(2).to_string())));
+    assert_eq!(a.get("total").unwrap().as_u64(), Some(3));
+    let [pre, post, added] = a.get("listed").unwrap().as_array().unwrap() else { panic!() };
+    for (row, side, why) in [(pre, true, "Constraint"), (post, false, "NoViableCallee")] {
+        assert_eq!(row.get("key"), Some(&Value::Str(d(8).to_string())));
+        assert_eq!(row.get("pre"), Some(&Value::Bool(side)));
+        assert_eq!(row.get("failure").unwrap().as_str(), Some(why));
+        assert_eq!(
+            row.get("places").unwrap().as_array().unwrap(),
+            &[Value::Str("a.h:2:5".into()), Value::Str("outer X".into())]
+        );
+    }
+    assert_eq!(post.get("diagnostic").unwrap().as_str(), Some("sema_no_viable_function"));
+    assert_eq!(pre.get("diagnostic"), Some(&Value::Null));
+    assert_eq!(added.get("pre"), Some(&Value::Bool(false)));
+    assert_eq!(added.get("key"), Some(&Value::Str(d(9).to_string())));
+    assert_eq!(b.get("total").unwrap().as_u64(), Some(0));
+    let [class, partial, other] = b.get("unplaced").unwrap().as_array().unwrap() else { panic!() };
+    assert_eq!(class.get("kind").unwrap().as_str(), Some("Class"));
+    assert_eq!(class.get("pre").unwrap().as_u64(), Some(1));
+    assert_eq!(class.get("post").unwrap().as_u64(), Some(0));
+    assert_eq!(partial.get("kind").unwrap().as_str(), Some("PartialMatch"));
+    assert_eq!(partial.get("pre").unwrap().as_u64(), Some(2));
+    assert_eq!(partial.get("post").unwrap().as_u64(), Some(1));
+    assert_eq!(other.get("reason").unwrap().as_str(), Some("unresolved"));
+    let text = r.to_text();
+    assert!(text.contains(&format!("attempt pre PartialMatch {} failure Constraint", d(8))));
+    assert!(text.contains("failure NoViableCallee diagnostic sema_no_viable_function"));
+    assert_eq!(text.matches(" at a.h:2:5 at outer X").count(), 3);
+    assert!(text.contains("unplaced PartialMatch unrecorded-selection pre 2 post 1"));
+    assert!(text.contains("unplaced Class unrecorded-selection pre 1 post 0"));
+}
+
+#[test]
+fn wp494_attempts_are_per_observer_even_when_findings_share_a_group() {
+    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    for obs in [1, 2] {
+        let mut shard =
+            mismatch(obs, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "same")]);
+        let mut b = wp287_blame(&["A"], &[(0, 0)], &[], &[("derived_changed A", 1)]);
+        b.attempts.push(attempt_record(obs, false, None));
+        shard.blame = Some(b);
+        report.add(&d(obs), b"/a.cpp", Some(&shard), MAP_OK);
+    }
+    let j = report.to_json();
+    assert_eq!(j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(j.get("substitution_attempts").unwrap().as_array().unwrap().len(), 2);
+    assert_eq!(report.to_text().matches("substitution attempts 1 observer").count(), 2);
 }
 
 /// §7.1 `classes`: per class, the observers whose section has it and the

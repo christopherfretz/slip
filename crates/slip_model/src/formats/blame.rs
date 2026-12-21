@@ -25,8 +25,8 @@ use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Shard, Status};
 
 use super::common::{
-    JResult, Result, dec_list, dec_opt, json_digest, json_opt, json_uv, object, read_digest,
-    read_list, read_opt, read_record, read_str, read_uv,
+    JResult, Result, dec_list, dec_opt, json_digest, json_opt, json_uv, object, read_bool,
+    read_digest, read_list, read_opt, read_record, read_str, read_uv,
 };
 use super::{At, MESSAGE_MAX};
 
@@ -58,6 +58,11 @@ impl Loc {
     }
 }
 
+/// With no findings a shard may carry only section 70.
+pub(super) fn has_finding_data(b: &Blame) -> bool {
+    !b.names.is_empty() || !b.fields.is_empty() || !b.reasons.is_empty() || !b.classes.is_empty()
+}
+
 /// The first violation, in order: phase `verify`; status `ok`; a
 /// `mismatch` verdict; `classes` not empty; `names` strictly ascending,
 /// each 1 to 4096 bytes; `fields` strictly ascending, each a determinate
@@ -71,6 +76,14 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     }
     if s.outcome.status != Status::Ok {
         return Some((Loc::Section, "a blame section in a shard whose status is not ok"));
+    }
+    for (i, a) in b.attempts.iter().enumerate() {
+        if a.kind.is_empty() || a.unplaced.as_ref().is_some_and(String::is_empty) {
+            return Some((Loc::Attempt(i), "empty substitution kind or unplaced reason"));
+        }
+    }
+    if !b.attempts.is_empty() && !has_finding_data(b) {
+        return None;
     }
     let Some(v) = s.verdict.as_ref().filter(|v| v.kind == VerdictKind::Mismatch) else {
         return Some((Loc::Section, "a blame section without a mismatch verdict"));
@@ -114,17 +127,6 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         }
         if i > 0 && b.classes[i - 1].class >= c.class {
             return Some((Loc::Class(i), "classes are not strictly ascending"));
-        }
-    }
-    for (i, a) in b.attempts.iter().enumerate() {
-        if i > 0 && b.attempts[i - 1].finding >= a.finding {
-            return Some((Loc::Attempt(i), "not strictly ascending by finding"));
-        }
-        if b.reasons.binary_search_by_key(&a.finding, |r| r.finding).is_err() {
-            return Some((Loc::Attempt(i), "no blame reason for this finding"));
-        }
-        if a.holder.is_some() == a.outer.is_some() {
-            return Some((Loc::Attempt(i), "expected exactly one holder or outer key"));
         }
     }
     None
@@ -262,42 +264,58 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Blame> {
     })
 }
 
-// Section 69 is the optional key detail of section 67. Keeping it separate
-// preserves the original blame payload for both old shards and old readers.
+// Section 70 carries whole-command records. Section 69 was indexed by
+// listed finding and remains ignorable for stores that still contain it.
 pub(super) fn encode_attempts(e: &mut Encoder, b: &Blame) {
     e.count(b.attempts.len());
     for a in &b.attempts {
-        e.uv(a.finding);
-        for key in [a.holder, a.outer] {
-            if let Some(k) = key {
-                e.u8(1).digest(&k);
-            } else {
-                e.u8(0);
+        e.digest(&a.key).str(&a.kind).bool(a.pre);
+        for value in [&a.unplaced, &a.failure, &a.diagnostic] {
+            e.bool(value.is_some());
+            if let Some(s) = value {
+                e.str(s);
             }
+        }
+        e.count(a.places.len());
+        for p in &a.places {
+            e.str(p);
         }
     }
 }
 
 pub(super) fn decode_attempts(d: &mut Decoder<'_>, b: &mut Blame, o: &mut Offsets) -> Result<()> {
+    if !has_finding_data(b) {
+        o.section = d.offset();
+    }
+    let string = |d: &mut Decoder<'_>| Ok(d.str()?.to_owned());
     b.attempts = dec_list(d, Some(&mut o.attempts), |d| {
         Ok(AttemptBlame {
-            finding: d.uv()?,
-            holder: dec_opt(d, Decoder::digest)?,
-            outer: dec_opt(d, Decoder::digest)?,
+            key: d.digest()?,
+            kind: string(d)?,
+            pre: d.bool()?,
+            unplaced: dec_opt(d, string)?,
+            failure: dec_opt(d, string)?,
+            diagnostic: dec_opt(d, string)?,
+            places: dec_list(d, None, string)?,
         })
     })?;
     Ok(())
 }
 
 pub(super) fn render_attempts(b: &Blame) -> Value {
+    let string = |s: &String| Value::Str(s.clone());
     Value::Array(
         b.attempts
             .iter()
             .map(|a| {
                 object(vec![
-                    ("finding", json_uv(a.finding)),
-                    ("holder", json_opt(a.holder.as_ref(), json_digest)),
-                    ("outer", json_opt(a.outer.as_ref(), json_digest)),
+                    ("key", json_digest(&a.key)),
+                    ("kind", string(&a.kind)),
+                    ("pre", Value::Bool(a.pre)),
+                    ("unplaced", json_opt(a.unplaced.as_ref(), string)),
+                    ("failure", json_opt(a.failure.as_ref(), string)),
+                    ("diagnostic", json_opt(a.diagnostic.as_ref(), string)),
+                    ("places", Value::Array(a.places.iter().map(string).collect())),
                 ])
             })
             .collect(),
@@ -305,12 +323,21 @@ pub(super) fn render_attempts(b: &Blame) -> Value {
 }
 
 pub(super) fn read_attempts(v: &Value, at: &At<'_>) -> JResult<Vec<AttemptBlame>> {
+    let string = |v: &Value, at: &At<'_>| Ok(read_str(v, at)?.to_owned());
     read_list(v, at, |v, at| {
-        let [finding, holder, outer] = read_record(v, at, ["finding", "holder", "outer"])?;
+        let [key, kind, pre, unplaced, failure, diagnostic, places] = read_record(
+            v,
+            at,
+            ["key", "kind", "pre", "unplaced", "failure", "diagnostic", "places"],
+        )?;
         Ok(AttemptBlame {
-            finding: read_uv(finding, &at.key("finding"))?,
-            holder: read_opt(holder, &at.key("holder"), read_digest)?,
-            outer: read_opt(outer, &at.key("outer"), read_digest)?,
+            key: read_digest(key, &at.key("key"))?,
+            kind: string(kind, &at.key("kind"))?,
+            pre: read_bool(pre, &at.key("pre"))?,
+            unplaced: read_opt(unplaced, &at.key("unplaced"), string)?,
+            failure: read_opt(failure, &at.key("failure"), string)?,
+            diagnostic: read_opt(diagnostic, &at.key("diagnostic"), string)?,
+            places: read_list(places, &at.key("places"), string)?,
         })
     })
 }

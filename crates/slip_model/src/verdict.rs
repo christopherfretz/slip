@@ -183,16 +183,13 @@ impl Causes {
     pub const RULES: [&'static str; 6] = ["inputs", "r1", "r2", "r3", "r4", "r5"];
 }
 
-/// Section 67 (`blame`, ignorable) of a verify shard (`spec/verify.md`
-/// §4 step 5 "Blame", §7.1; `spec/model.md` §8; WP-287): for each listed
-/// determinate finding the first field of its unit's stream where the two
-/// images differ, for each listed attempt the rule of §4 step 3 left the
-/// reason, and the classes of all the verdict's determinate findings.
-/// Informational: no verdict and no state reads it.
+/// Informational sections of an ok verify shard. Section 67 records
+/// fields and classes of determinate findings. Section 70 records
+/// substitution evidence for the command, including on verified images.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Blame {
-    /// Section 69, separate on the wire so older readers still read
-    /// section 67. Strictly ascending by finding, a subset of reasons.
+    /// Section 70, independent of section 67 and the findings limit.
+    /// The other vectors are empty when this is the only section.
     pub attempts: Vec<AttemptBlame>,
     /// The fields and reasons `fields` and `reasons` name, strictly
     /// ascending, each 1 to 4096 bytes and named by some entry.
@@ -200,23 +197,33 @@ pub struct Blame {
     /// One entry per listed determinate finding with a key, strictly
     /// ascending by `finding`: its field.
     pub fields: Vec<FindingName>,
-    /// One entry per listed `derived_changed` finding that is a failed
-    /// attempt the rule of §4 step 3 did not prove, strictly ascending by
-    /// `finding`: why.
+    /// Legacy attempt reasons in section 67, strictly ascending by
+    /// `finding`. New writers leave this empty.
     pub reasons: Vec<FindingName>,
     /// Per class (`<kind> <reason or field>`), how many of the verdict's
     /// determinate findings, listed or not, have it. Strictly ascending by
-    /// `class`; not empty.
+    /// `class`. Nonempty when section 67 is present.
     pub classes: Vec<BlameClass>,
 }
 
-/// The first failed holder or outer check of a listed attempt (WP-493).
-/// Exactly one key is present. Place and feed errors have no such row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One side of a differing attempt, or a committed key whose membership
+/// Kiln could not place. Unplaced keys are compared like outcome keys.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AttemptBlame {
-    pub finding: u64,
-    pub holder: Option<Digest>,
-    pub outer: Option<Digest>,
+    /// The substitution key under the run's correspondence.
+    pub key: Digest,
+    /// The substitution kind.
+    pub kind: String,
+    /// True for the pre-image, false for the post-image.
+    pub pre: bool,
+    /// Kiln's reason for an unplaced key, absent for evidence alone.
+    pub unplaced: Option<String>,
+    /// All source or outer places of this key on this side.
+    pub places: Vec<String>,
+    /// Kiln's failure class, when the attempt failed.
+    pub failure: Option<String>,
+    /// The exact diagnostic id, when present.
+    pub diagnostic: Option<String>,
 }
 
 /// One listed finding and a name ([`Blame::fields`], [`Blame::reasons`]).
@@ -231,8 +238,8 @@ pub struct FindingName {
 /// How many determinate findings have one class ([`Blame::classes`]).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BlameClass {
-    /// The finding kind, a space, and the reason if the finding is an
-    /// attempt left unproven, else the field; 1 to 4096 bytes.
+    /// The finding kind, a space, and the field or legacy reason.
+    /// The class has 1 to 4096 bytes.
     pub class: String,
     /// Not 0.
     pub keys: u64,

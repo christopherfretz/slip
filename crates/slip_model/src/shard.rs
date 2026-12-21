@@ -201,12 +201,10 @@ pub struct Shard {
     /// `Mismatch` verdict, and not empty. Informational (does not affect
     /// the verdict).
     pub causes: Option<crate::verdict::Causes>,
-    /// Section 67 (ignorable): the first differing field of each listed
-    /// determinate finding, the reason of each listed unproven attempt and
-    /// the classes of all determinate findings (`spec/verify.md` §4 step 5
-    /// "Blame", §7.1; WP-287); only for phase `Verify`, status `Ok` and a
-    /// `Mismatch` verdict, and not empty. Informational (does not affect
-    /// the verdict).
+    /// Ignorable verify records. Section 67 gives differing fields and
+    /// classes on a mismatch. Section 70 gives substitution evidence and
+    /// unplaced keys independently of findings and verdicts. An ok verify
+    /// shard may contain either section or both.
     pub blame: Option<crate::verdict::Blame>,
     /// Section 68 (ignorable): listed unmarked one-sided derived keys counted
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,

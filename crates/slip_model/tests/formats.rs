@@ -868,9 +868,9 @@ fn unknown_ignorable_section() {
     for (kind, mut sections, plain, unknown_id) in [
         (*b"PLAN", raw_plan_sections(&sample_plan()), sample_plan().to_bytes(), 64u64),
         // Sections 64 (`read_only_cuts`), 65 (`made_by`), 66 (`causes`), 67
-        // (`blame`), 68 (`one_sided_derived`) and 69 (`attempt_blame`) are known. 70 is
+        // (`blame`), 68 (`one_sided_derived`) and 70 (`attempt_blame`) are known. Retired 69 is
         // the first unknown ignorable id.
-        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 70u64),
+        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 69u64),
     ] {
         sections.push((unknown_id, b"\x00\xffhello".to_vec()));
         sections.push((1000, Vec::new()));
@@ -923,7 +923,7 @@ fn golden_plan() {
 #[test]
 fn golden_shard() {
     let mut sections = raw_shard_sections(&sample_shard());
-    sections.push((70, vec![1, 2, 3]));
+    sections.push((69, vec![1, 2, 3]));
     let bytes = sealed(*b"SHRD", &sections);
     let text = dump(&bytes).unwrap();
     golden("shard.json", &text);
@@ -1477,10 +1477,10 @@ fn json_member_order() {
     let mut v = sample_shard().to_json();
     let m = members(&mut v, &["sections"]);
     m.push(("#80".to_owned(), parse(r#"{"hex": ""}"#)));
-    m.push(("#70".to_owned(), parse(r#"{"hex": ""}"#)));
-    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.#70");
+    m.push(("#69".to_owned(), parse(r#"{"hex": ""}"#)));
+    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.#69");
     let mut v = sample_shard().to_json();
-    members(&mut v, &["sections"]).insert(0, ("#70".to_owned(), parse(r#"{"hex": ""}"#)));
+    members(&mut v, &["sections"]).insert(0, ("#69".to_owned(), parse(r#"{"hex": ""}"#)));
     assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.header");
 }
 

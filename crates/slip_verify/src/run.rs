@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
-    OneSidedSide, Site, Verdict, VerdictKind, Where,
+    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
+    Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -47,7 +47,6 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
-#[cfg(test)]
 mod attempts;
 pub mod migration;
 
@@ -231,13 +230,6 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
-    if let Some(a) = g.attempt {
-        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
-            if let Some(k) = key {
-                let _ = writeln!(out, "  {word} {k}");
-            }
-        }
-    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -247,7 +239,6 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
-    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
@@ -268,11 +259,6 @@ fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'
                         slot.field = Some(name.as_str());
                     }
                 }
-            }
-        }
-        for a in &b.attempts {
-            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
-                slot.attempt = Some(*a);
             }
         }
     }
@@ -647,7 +633,6 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
-    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -1245,6 +1230,8 @@ pub struct Report {
     /// Per class of a determinate finding (WP-287), its observers and
     /// findings, from the `blame` sections.
     class_rows: BTreeMap<String, ClassRow>,
+    /// Kiln substitution evidence in plan order, independent of findings.
+    attempts: BTreeMap<u64, attempts::Command>,
     /// Per state (by [`State::index`]), the observers whose graded image
     /// read a file of the overlay and those whose did not (WP-287); in a
     /// run with an overlay only.
@@ -1433,6 +1420,7 @@ impl Report {
             accepted: BTreeMap::new(),
             cause_rows: BTreeMap::new(),
             class_rows: BTreeMap::new(),
+            attempts: BTreeMap::new(),
             overlay_read: [(0, 0); 7],
             not_waived: BTreeMap::new(),
             used,
@@ -2466,6 +2454,12 @@ impl Report {
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
+            if let Some(blame) =
+                ours.and_then(|s| s.blame.as_ref()).filter(|b| !b.attempts.is_empty())
+            {
+                self.attempts
+                    .insert(index, attempts::Command::new(*observer, main, &blame.attempts));
+            }
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
                     if let Some(n) = self.used.get_mut(k) {
@@ -3213,7 +3207,6 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
-                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3235,7 +3228,6 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
-                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3526,14 +3518,7 @@ impl Report {
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
                 }
-                if let Some(a) = g.attempt {
-                    if let Some(k) = a.holder {
-                        members.push(("holder", digest(&k)));
-                    }
-                    if let Some(k) = a.outer {
-                        members.push(("outer", digest(&k)));
-                    }
-                }
+
                 obj(members)
             })
             .collect();
@@ -3544,6 +3529,24 @@ impl Report {
             ("listed", uv(self.listed)),
             ("groups", Value::Array(groups)),
         ])
+    }
+
+    fn comparison_details_json(&self, members: &mut Vec<(&'static str, Value)>) {
+        if !self.cause_rows.is_empty() {
+            members.push(("causes", self.causes_json()));
+        }
+        if !self.not_waived.is_empty() {
+            members.push(("not_waived", self.not_waived_json()));
+        }
+        if !self.class_rows.is_empty() {
+            members.push(("classes", self.classes_json()));
+        }
+        if !self.attempts.is_empty() {
+            members.push((
+                "substitution_attempts",
+                Value::Array(self.attempts.values().map(attempts::Command::json).collect()),
+            ));
+        }
     }
 
     /// The JSON document of §7.1.
@@ -3591,15 +3594,7 @@ impl Report {
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
-        if !self.cause_rows.is_empty() {
-            members.push(("causes", self.causes_json()));
-        }
-        if !self.not_waived.is_empty() {
-            members.push(("not_waived", self.not_waived_json()));
-        }
-        if !self.class_rows.is_empty() {
-            members.push(("classes", self.classes_json()));
-        }
+        self.comparison_details_json(&mut members);
         if self.overlay.is_some() {
             members.push(("overlay_read", self.overlay_read_json()));
         }
@@ -4601,6 +4596,9 @@ impl Report {
         );
         self.causes_text(&mut out);
         self.blame_text(&mut out);
+        for command in self.attempts.values() {
+            command.write(&mut out);
+        }
         self.exemptions_text(&mut out);
         self.by_outcome_text(&mut out, &outcome);
         self.names_text(&mut out);

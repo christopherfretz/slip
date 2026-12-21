@@ -315,86 +315,91 @@ fn blame_invariants() {
     );
 }
 
+fn attempt() -> slip_model::verdict::AttemptBlame {
+    slip_model::verdict::AttemptBlame {
+        key: d(3),
+        kind: "Deduction".into(),
+        pre: true,
+        unplaced: None,
+        places: vec!["foo.h:2:5".into(), "outer key".into()],
+        failure: Some("NoViableCallee".into()),
+        diagnostic: Some("err_no_matching_function".into()),
+    }
+}
+
 #[test]
-fn wp493_attempt_blame_round_trips_without_changing_section_67() {
-    use slip_model::verdict::AttemptBlame;
-    for (reason, holder, outer) in [
-        ("holder/differs", Some(d(3)), None),
-        ("holder/indeterminate", Some(d(4)), None),
-        ("outer/unproven", None, Some(d(5))),
-    ] {
-        let mut b = sample();
-        b.names[1] = reason.into();
-        b.attempts.push(AttemptBlame { finding: 1, holder, outer });
-        let s = verify_shard(Some(b.clone()));
+fn wp494_attempts_round_trip_with_or_without_a_finding() {
+    for mismatch in [false, true] {
+        let mut b = if mismatch { sample() } else { Blame::default() };
+        let mut post = attempt();
+        post.pre = false;
+        post.unplaced = Some("unrecorded-selection".into());
+        post.places.clear();
+        post.failure = None;
+        post.diagnostic = None;
+        b.attempts = vec![attempt(), post];
+        let mut s = verify_shard(Some(b.clone()));
+        if !mismatch {
+            s.verdict = Some(verdict(VerdictKind::Verified, 0));
+            s.counters[0].value = 0;
+        }
         let bytes = s.to_bytes();
         let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-        assert_eq!(r.section(67).unwrap(), encode(&b));
-        let mut expected = Encoder::new();
-        expected.count(1).uv(1);
-        for key in [holder, outer] {
-            if let Some(key) = key {
-                expected.u8(1).digest(&key);
-            } else {
-                expected.u8(0);
-            }
-        }
-        assert_eq!(r.section(69).unwrap(), expected.into_bytes());
+        assert_eq!(r.section(67), mismatch.then(|| encode(&b)).as_deref());
+        assert!(r.section(69).is_none());
+        let mut e = Encoder::new();
+        e.count(2)
+            .digest(&d(3))
+            .str("Deduction")
+            .bool(true)
+            .u8(0)
+            .u8(1)
+            .str("NoViableCallee")
+            .u8(1)
+            .str("err_no_matching_function")
+            .count(2)
+            .str("foo.h:2:5")
+            .str("outer key");
+        e.digest(&d(3))
+            .str("Deduction")
+            .bool(false)
+            .u8(1)
+            .str("unrecorded-selection")
+            .u8(0)
+            .u8(0)
+            .count(0);
+        assert_eq!(r.section(70).unwrap(), e.into_bytes());
         assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
         let value = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
         let detail =
-            &value.get("sections").unwrap().get("attempt_blame").unwrap().as_array().unwrap()[0];
-        for (name, key) in [("holder", holder), ("outer", outer)] {
-            assert_eq!(
-                detail.get(name),
-                Some(&key.map_or(Value::Null, |k| Value::Str(k.to_string())))
-            );
-        }
+            value.get("sections").unwrap().get("attempt_blame").unwrap().as_array().unwrap();
+        assert_eq!(detail.len(), 2);
+        assert_eq!(detail[0].get("pre"), Some(&Value::Bool(true)));
+        assert_eq!(detail[1].get("unplaced").unwrap().as_str(), Some("unrecorded-selection"));
         assert_eq!(undump(&value).unwrap(), bytes);
         assert_eq!(Shard::from_json(&value).unwrap(), s);
     }
 }
 
 #[test]
-fn wp493_attempt_blame_requires_a_listed_reason_and_one_key() {
-    use slip_model::verdict::AttemptBlame;
-    let one = AttemptBlame { finding: 1, holder: Some(d(3)), outer: None };
-    let base = verify_shard(Some(sample()));
-    let bytes = base.to_bytes();
-    let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    assert!(reader.section(69).is_none());
-    for (rows, what) in [
-        (vec![], "empty attempt_blame"),
-        (vec![AttemptBlame { finding: 0, ..one }], "no blame reason"),
-        (vec![one, one], "not strictly ascending"),
-        (vec![AttemptBlame { holder: None, ..one }], "expected exactly one"),
-        (vec![AttemptBlame { outer: Some(d(4)), ..one }], "expected exactly one"),
-    ] {
-        let mut wire = Writer::new(Shard::KIND, Shard::VERSION);
-        for id in reader.ids() {
-            wire.section(id, reader.section(id).unwrap());
+fn wp494_attempt_section_requires_records_and_named_kinds_and_reasons() {
+    let mut s = verify_shard(None);
+    let bytes = s.to_bytes();
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in r.ids() {
+        w.section(id, r.section(id).unwrap());
+    }
+    w.section(70, &[0]);
+    assert!(Shard::from_bytes(&w.finish()).unwrap_err().what.contains("empty attempt_blame"));
+    for empty_kind in [false, true] {
+        let mut a = attempt();
+        if empty_kind {
+            a.kind.clear();
+        } else {
+            a.unplaced = Some(String::new());
         }
-        let mut e = Encoder::new();
-        e.count(rows.len());
-        for a in &rows {
-            e.uv(a.finding);
-            for key in [a.holder, a.outer] {
-                if let Some(k) = key {
-                    e.u8(1).digest(&k);
-                } else {
-                    e.u8(0);
-                }
-            }
-        }
-        let payload = e.into_bytes();
-        wire.section(69, &payload);
-        let bad = wire.finish();
-        let err = Shard::from_bytes(&bad).unwrap_err();
-        assert!(err.what.contains(what), "{err:?}");
-        if !rows.is_empty() {
-            let mut s = base.clone();
-            s.blame.as_mut().unwrap().attempts = rows;
-            assert!(s.validate().unwrap_err().contains(what));
-        }
+        s.blame = Some(Blame { attempts: vec![a], ..Blame::default() });
+        assert!(s.validate().unwrap_err().contains("sections.attempt_blame[0]"));
     }
 }
