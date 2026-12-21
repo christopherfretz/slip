@@ -4250,7 +4250,7 @@ fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
 }
 
 // ===========================================================================
-// WP-289: a holder accepted through a string site discharges a failed attempt
+// WP-289, WP-494: a string site justifies a holder while its attempts stay visible
 // ===========================================================================
 
 /// The stream kit of the `ASSERT_NO_ERROR` shape: a stream class derived from
@@ -4274,8 +4274,9 @@ namespace legacy { int f(); }
 /// becomes `ASSERT_NO_ERROR(acme::f())`. The template `operator<<` fails
 /// with `T = char[12]` before and `char[10]` after: two one-sided attempt
 /// keys, held by `check()`, which step 2r accepts through its string site
-/// (the literal decays into `StringRef`). The attempts are discharged and
-/// the observer verifies (`spec/verify.md` §4 step 3, WP-289). The refused
+/// (the literal decays into `StringRef`). Both keys have places. Their
+/// strict findings remain visible and the observer verifies by outcome
+/// (`spec/verify.md` §4 steps 3 and 5, WP-289 and WP-494). The refused
 /// twin adds a template enabled for `N == 10` only: after the rename it is
 /// selected, the literal binds to the reference and is no string site,
 /// and `check()` is `changed`.
@@ -4289,7 +4290,31 @@ fn wp289_assert_no_error_attempt_discharged_under_a_namespace_rule() {
     };
     let src = format!("{WP289_STREAM}void check() {{ ASSERT_NO_ERROR(legacy::f()); }}\n");
     let shard = run_apply_pair("wp289-assert-attempt", &src, &["legacy::f()"], edits());
-    assert_verified_with_strings("wp289-assert-attempt", &shard);
+    let verdict = shard.verdict.as_ref().unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch);
+    assert_eq!(verdict.total, 2);
+    assert_eq!(verdict.findings.len(), 2);
+    let tier = shard.by_outcome.as_ref().unwrap();
+    assert_eq!(tier.keys, 2);
+    let [waiver] = tier.waived.as_slice() else { panic!("{tier:?}") };
+    assert_eq!(waiver.cause, "substitution/attempts");
+    assert_eq!(waiver.kind, "deduction");
+    assert_eq!(waiver.keys, 2);
+    let [holder] = shard.relaxed.as_deref().unwrap() else { panic!("expected one holder") };
+    assert_eq!(holder.name, "check()");
+    assert_eq!(holder.strings, 1);
+    let attempts = &shard.blame.as_ref().unwrap().attempts;
+    assert_eq!(attempts.len(), 2);
+    for pre in [true, false] {
+        let attempt = attempts.iter().find(|a| a.pre == pre).unwrap();
+        assert_eq!(attempt.kind, "Deduction");
+        assert!(attempt.unplaced.is_none() && !attempt.place_refused);
+        assert!(!attempt.places.is_empty() && attempt.failure.is_some());
+        let finding = verdict.findings.iter().find(|f| f.key == Some(attempt.key)).unwrap();
+        assert_eq!(finding.kind, FindingKind::DerivedChanged);
+        assert_eq!(finding.pre.is_some(), pre);
+        assert_eq!(finding.post.is_some(), !pre);
+    }
 
     let src = format!(
         "{WP289_STREAM}template <class T, int N>
@@ -4298,4 +4323,5 @@ void check() {{ ASSERT_NO_ERROR(legacy::f()); }}\n"
     );
     let shard = run_apply_pair("wp289-assert-bound-selects", &src, &["legacy::f()"], edits());
     assert_mismatch_changed("wp289-assert-bound-selects", &shard);
+    assert!(shard.by_outcome.is_none());
 }
