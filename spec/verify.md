@@ -2281,9 +2281,8 @@ The observer is **verified** when there is no finding.
 
    **Blame** (WP-287). Every determinate finding (any kind but
    `indeterminate` and `derived_indeterminate`) of a `mismatch` names a
-   *class*: its kind, a space and either the reason step 3 names for a
-   kept attempt ("Why an attempt is unproven") or its *field*, the
-   first place where its two units differ:
+   *class* consisting of its kind, a space and its *field*. The field
+   names the first place where its units differ, with the following cases.
    - `no_pair`: the finding is not a `changed` or `derived_changed` with
      a unit on each side (one side only, a name, a removal);
    - `untraced`: no trace of the key's unit on one side (§6.1, the
@@ -2303,9 +2302,10 @@ The observer is **verified** when there is no finding.
    `blame` section (`model.md` §8, id 67) has the classes of every
    determinate finding (how many findings of each), and, for the listed
    findings (the verdict's first `limit`), the field of each determinate
-   finding with a key and the reason of each kept attempt (a
-   `derived_changed` finding).
-   It is informational: no rule, state or verdict reads it.
+   finding with a key. Older stores may include a reason with a
+   `derived_changed` finding. New writers leave the reasons list empty.
+   [Section 70](landed/model/WP-494.md) carries substitution evidence
+   independently of this list. Neither section affects any verdict.
 
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
@@ -4158,6 +4158,7 @@ only when it applies.
   "not_waived": [ { "rule": <str>, "cause": <str>, "kind": <str>,
                     "observers": <n>, "keys": <n> }, … ],              only when not empty (WP-279)
   "classes": [ { "class": <str>, "observers": <n>, "keys": <n> }, … ],  only when not empty (WP-287)
+  "substitution_attempts": [ <CommandAttempts>, … ],                    only with records (WP-494)
   "overlay_read": [ { "state": <state>, "read": <n>, "not_read": <n> }, … ],  only with an overlay (WP-287)
   "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
                  "verify.unchanged.walks_differ": <n>,                the first two is not 0
@@ -4247,8 +4248,8 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   verdict.
 - `field`, `reason`, `classes` and `overlay_read` (WP-287, §4 step 5
   "Blame"): a group has `field` and `reason` when the `blame` section of
-  the shard of its shown finding names them for that finding (`reason`
-  for a kept attempt only). `classes` has one row per class of the
+  the shard of its shown finding names them for that finding. Only
+  legacy shards supply `reason`. `classes` has one row per class of the
   `blame` sections, by class: `observers` counts the observers whose
   section has it, `keys` adds their findings of it (listed or not); a
   `not_verified` entry has its own shard's classes. `overlay_read` says,
@@ -4263,6 +4264,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `not_verified` entry has the observer's own `overlay_read`. Present
   only in a run with an overlay. None of them reaches a state, a count or
   the verdict.
+- [`substitution_attempts`](landed/verify/WP-494.md) reports differing
+  evidence and counts unplaced keys per command. The finding limit
+  does not restrict these records.
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
   number of observers whose verdict has the key in `used`. A verdict's
@@ -4400,7 +4404,6 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
-| `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with
