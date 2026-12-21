@@ -177,31 +177,67 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     if class == "found_split" {
         assert_eq!(replans.len(), pins.len());
         let [first, second] = pins else { panic!("{pins:?}") };
+        assert_eq!(first.get("verify_round"), blame[0].get("verify_round"));
         assert_eq!(first.get("unit"), Some(&Value::Bool(true)));
         assert_eq!(get_str(second, "reason"), Some("finding"));
         assert_eq!(get_u64(second, "lo"), Some(source.find("legacy::f(t)").unwrap() as u64));
         assert_eq!(second.get("verify_round"), blame[1].get("verify_round"));
         assert_eq!(rows(sides, "movers").len(), 1);
     } else {
-        let [pin] = pins else { panic!("{pins:?}") };
-        // The paste hides the second diagnostic's subject. WP-534 measures
-        // the rollback before the budget restores the last terminal pin.
-        let [trial, rollback, restored] = replans else { panic!() };
-        assert_eq!(rows(trial, "pins"), rows(restored, "pins"));
-        assert_eq!(rows(trial, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+        // The paste hides the second diagnostic's subject. The pin is
+        // still a trial when the reserve starts after the rollback. The
+        // selected control gets a file withdrawal, never an untried pin.
+        assert!(pins.is_empty());
+        let [trial, rollback] = replans else { panic!() };
+        let pin = &rows(result, "elements")[0];
+        assert_eq!(get_str(pin, "kind"), Some("hard_pin"));
+        assert_eq!(get_str(pin.get("isolation").unwrap(), "state"), Some("judge_budget"));
+        assert_eq!(rows(trial, "pins"), rows(pin, "keys"));
+        assert_eq!(rows(trial, "pins").len(), 1);
         assert!(rows(rollback, "pins").is_empty());
         for (i, stage) in [(1, "unattributed"), (2, "control")] {
             assert_eq!(get_str(blame[i].get("isolation").unwrap(), "stage"), Some(stage));
         }
-        assert_eq!(get_str(pin, "reason"), Some("terminal"));
-        assert_eq!(get_str(pin, "refuted_by"), Some("diagnostic"));
-        assert_eq!(get_u64(pin, "rung"), Some(0));
-        assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
+        assert_eq!(pin.get("verify_round"), blame[0].get("verify_round"));
+        assert_eq!(pin.get("first_diagnostic"), Some(&Value::Bool(true)));
+        assert_eq!(
+            get_u64(pin.get("origin").unwrap(), "lo"),
+            Some(source.find("legacy::k").unwrap() as u64)
+        );
+        assert_eq!(blame.len(), 5);
+        assert_eq!(result.get("terminal_baseline"), blame[0].get("verify_round"));
+        assert_eq!(result.get("terminal_verify_round"), blame[3].get("verify_round"));
+        let withdrawal = result.get("withdrawal").unwrap();
+        assert_eq!(
+            rows(withdrawal, "recheck_rounds"),
+            std::slice::from_ref(blame[4].get("verify_round").unwrap())
+        );
+        assert_eq!(rows(withdrawal, "entities").len(), 2);
+        assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
+        assert_eq!(summary.get("overlay"), blame[4].get("overlay"));
         assert_eq!(get_u64(&blame[0], "sites_refuted"), Some(1));
         assert_eq!(get_u64(&blame[0], "units_refuted"), Some(0));
         assert!(rows(sides, "movers").is_empty());
     }
-    assert_eq!(pins[0].get("verify_round"), blame[0].get("verify_round"));
+}
+
+const PASTED: &str = "#define PV(e) ((e) + e##v)
+namespace legacy { inline int k = 1; inline int kv = 2; }
+int main() { return PV(legacy::k) - 3; }";
+
+#[test]
+fn wp543_pasted_pin_at_three_has_no_withdrawal_judgment_left() {
+    let root = test_root("wp543-pasted");
+    let summary = run_with_options(&root, "3", &format!("{PASTED}\n"), "", &[], PIN_OPTIONS);
+    let ladder = report(&summary);
+    let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 3);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
+    assert_eq!(ladder.get("terminal_verify_round"), passes[2].get("verify_round"));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "recheck_rounds").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]
@@ -235,9 +271,7 @@ namespace other { namespace legacy = ::legacy::inner; }
 #define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }
 BOTH(legacy::v)
 int main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }", ""),
-        ("pasted", "#define PV(e) ((e) + e##v)
-namespace legacy { inline int k = 1; inline int kv = 2; }
-int main() { return PV(legacy::k) - 3; }", ""),
+        ("pasted", PASTED, ""),
         ("found_split", "namespace legacy {
 inline int f(int) { return 1; }
 inline int f(long) { return 2; }
@@ -251,8 +285,9 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
     ];
     for (class, source, policy) in cases {
         let root = test_root(&format!("wp463-{class}"));
+        let limit = if class == "pasted" { "5" } else { "3" };
         let summary =
-            run_with_options(&root, "3", &format!("{source}\n"), policy, &[], PIN_OPTIONS);
+            run_with_options(&root, limit, &format!("{source}\n"), policy, &[], PIN_OPTIONS);
         let result = report(&summary);
         let sites = rows(result, "sites");
         assert!(!sites.is_empty(), "{class} {summary:?}");
