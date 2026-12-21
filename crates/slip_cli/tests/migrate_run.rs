@@ -2528,6 +2528,8 @@ mod wp509;
 mod wp510_cascade;
 #[path = "migrate_run/wp511_alias.rs"]
 mod wp511_alias;
+#[path = "migrate_run/wp511_overloads.rs"]
+mod wp511_overloads;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
 #[path = "migrate_run/wp513.rs"]
@@ -3241,6 +3243,8 @@ mod wp463_withdraw;
 mod wp469_using_overload_set;
 #[path = "migrate_run/wp476_passes.rs"]
 mod wp476_passes;
+#[path = "migrate_run/wp530_forwarders.rs"]
+mod wp530_forwarders;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

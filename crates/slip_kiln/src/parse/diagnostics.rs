@@ -5,6 +5,8 @@ use kiln_diag::{DiagRecord, NoteKind, PrimaryRange, Subject, SubjectRole, TokenS
 use slip_model::{FileRef, MigrationDiagnostic};
 
 use super::DiagnosticInputs;
+mod expansion;
+pub(super) use expansion::Expansions;
 
 mod routes;
 pub use routes::{Route, changed_routes};
@@ -64,6 +66,8 @@ pub enum Kind {
     Frame,
     Range,
     Note,
+    Expansion,
+    StringizedToken,
 }
 
 impl UnitEvidence {
@@ -138,6 +142,12 @@ impl DiagnosticInputs {
                 }
                 _ => {}
             }
+        }
+        if let Some(at) = expansion::invocation(&record.caret)
+            && let Some((index, path)) = self.by_buffer.get(&at.file)
+            && at.path == *path
+        {
+            self.expansions.append(record, at, &inputs[*index], &mut sites);
         }
         sites
     }
