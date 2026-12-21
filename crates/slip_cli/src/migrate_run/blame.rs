@@ -553,7 +553,6 @@ pub(super) enum Vote {
     Diagnostic,
     Finding(Digest),
     Binding,
-    Repair,
 }
 
 #[derive(Clone, Default)]
@@ -590,6 +589,11 @@ pub(super) struct Round {
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub rejection_rows: Rows,
+    // Stable diagnostic identities include normalized spans and preserve repeats.
+    pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
+    pub unlocated: BTreeMap<(Digest, usize), Digest>,
+    pub unedited_diagnostics: BTreeMap<(Digest, usize), (Digest, Site)>,
+    pub new_unlocated: BTreeSet<Digest>,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
     pub reused_from: Option<u64>,
@@ -649,9 +653,8 @@ impl Round {
         let row = self.sites.entry(at.clone()).or_default();
         row.vote = true;
         row.readers.extend(readers);
-        for &reader in readers {
-            row.counts.entry((reader, Vote::Repair)).or_insert(1);
-        }
+        // This projects an existing rejection to the responsible repair.
+        // Its diagnostic or finding already counts at the observed site.
         row.helped.extend(readers);
         self.failures.entry(at.clone()).or_insert("repair");
     }
@@ -800,7 +803,8 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            self.rejection_rows.diagnostic(id, d, index.image);
+            let row = self.rejection_rows.diagnostic(id, d, index.image);
+            *self.diagnostic_rows.entry((id, row)).or_default() += 1;
             let mut target = index.diagnostic(d);
             let first = ordinal == 0;
             let mut detail = diagnostic_detail(d);
@@ -843,6 +847,17 @@ impl Round {
                 signals.first = Some(first || signals.first == Some(true));
                 if first {
                     signals.helped.insert(id);
+                }
+            }
+            if !unit.cut_short {
+                match &target {
+                    Target::Unattributed => {
+                        self.unlocated.insert((id, ordinal), row);
+                    }
+                    Target::Unedited(at) => {
+                        self.unedited_diagnostics.insert((id, ordinal), (row, at.clone()));
+                    }
+                    _ => {}
                 }
             }
             self.add(Some(id), "diagnostic", target, detail);
@@ -1077,19 +1092,6 @@ mod tests {
     }
 
     #[test]
-    fn wp534_diagnostic_words_cannot_supply_a_missing_site() {
-        let (survey, image, ladders, movers) = fixture();
-        let index = Index::new(&survey, &image, &ladders, &movers);
-        let mut error = diag(&[(Kind::Caret, 12)]);
-        error.message = "/src/pattern.h:1:1: no member named 'a'".into();
-        assert_eq!(index.diagnostic(&error), Target::Unattributed);
-        error.sites.clear();
-        assert_eq!(index.diagnostic(&error), Target::Unattributed);
-        error.sites = diag(&[(Kind::Caret, 5)]).sites;
-        assert_eq!(index.diagnostic(&error), Target::Unedited(range(2)));
-    }
-
-    #[test]
     fn wp514_old_components_track_only_kept_tokens_of_an_unedited_claim() {
         let (mut survey, image, ladders, movers) = fixture();
         let Site::Range(original) = range(2) else { unreachable!() };
@@ -1124,6 +1126,19 @@ mod tests {
         let index = Index::new(&survey, &image, &ladders, &movers);
         assert_eq!(index.diagnostic(&note), Target::Edited(slot));
         assert_eq!(index.diagnostic(&diag(&[(Kind::Declaration, 1)])), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp534_diagnostic_words_cannot_supply_a_missing_site() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut error = diag(&[(Kind::Caret, 12)]);
+        error.message = "/src/pattern.h:1:1: no member named 'a'".into();
+        assert_eq!(index.diagnostic(&error), Target::Unattributed);
+        error.sites.clear();
+        assert_eq!(index.diagnostic(&error), Target::Unattributed);
+        error.sites = diag(&[(Kind::Caret, 5)]).sites;
+        assert_eq!(index.diagnostic(&error), Target::Unedited(range(2)));
     }
 
     #[test]
@@ -1251,6 +1266,51 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp537_original_route_needs_the_readers_exact_first_subject() {
+        let (survey, image, _, _) = fixture();
+        let mut table = slip_reduce::fold::Physical::default();
+        let Site::Range(r) = range(2) else { unreachable!() };
+        let path = PATH.to_vec();
+        let slot =
+            Site::Insert(Insertion { path: path.clone(), at: 9, side: Side::After, rank: 2 });
+        table
+            .directives
+            .entry(path.clone())
+            .or_default()
+            .entry((1, 9))
+            .or_default()
+            .insert((2, 3, KEY, false));
+        table.directive_routes.entry(r).or_default().entry(READER).or_default().insert((path, 1));
+        let observe = |id, diagnostics| {
+            let unit = UnitEvidence { diagnostics, ..UnitEvidence::default() };
+            let mut round = Round::default();
+            round.unlocated.insert((id, 0), KEY);
+            round.original_routes(
+                &survey,
+                &image,
+                &table,
+                &BTreeSet::from([slot.clone()]),
+                &Evidence::from([(id, unit)]),
+            );
+            assert_eq!(round.unlocated.is_empty(), !round.routes.is_empty());
+            round.routes
+        };
+        let mut exact = diag(&[(Kind::Subject, 5)]);
+        exact.sites[0].hi = 6;
+        assert_eq!(
+            observe(READER, vec![exact.clone()])[&slot][&READER],
+            BTreeSet::from([range(2)])
+        );
+        assert!(observe(KEY, vec![exact.clone()]).is_empty());
+        assert!(observe(READER, vec![diag(&[(Kind::Caret, 10)]), exact.clone()]).is_empty());
+        let mut wider = exact.clone();
+        wider.sites[0].hi = 7;
+        assert!(observe(READER, vec![wider]).is_empty());
+        exact.sites[0].file.content = KEY;
+        assert!(observe(READER, vec![exact]).is_empty());
     }
 
     #[test]

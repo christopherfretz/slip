@@ -11,6 +11,12 @@ const POLICY: &str = "stay legacy::Intrinsic::old\n";
 
 #[test]
 fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
+    for reverse in [false, true] {
+        generated_names(reverse);
+    }
+}
+
+fn generated_names(reverse: bool) {
     let root = test_root("wp534-generated");
     let generated = "int z=Intrinsic::old();\n\
                      using Result=decltype((legacy::StringLiteral{},AttributeSet{},Attribute{}));\n";
@@ -22,13 +28,22 @@ fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
     let extra =
         "namespace legacy { struct StringLiteral {}; }\nnamespace legacy { struct Spare {}; }\n";
     let other = "#include \"extra.h\"\nusing namespace legacy;\nSpare y;\n";
-    let result = run_with_options(
+    let result = wp438_judge::run_configured(
         &root,
         "18",
         &format!("#include \"extra.h\"\n{MAIN}"),
         POLICY,
         &[("extra.h", extra), ("def.h", &def), ("d.cpp", other), ("gen.inc", generated)],
         &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+        |db| {
+            if reverse {
+                write_cdb(
+                    db.parent().unwrap(),
+                    oracle::oracle().as_command_word(),
+                    &["d.cpp", "m.cpp"],
+                );
+            }
+        },
     );
     let ladder = report(&result);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
@@ -37,6 +52,17 @@ fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
     assert_eq!(rows(ladder, "aliases").len(), 3);
     let passes = rows(ladder, "blame");
     assert_eq!(passes.len(), 5);
+    let [chain] = rows(ladder, "provisional_advances") else {
+        panic!("missing provisional reader")
+    };
+    assert_eq!(get_u64(chain, "count"), Some(1));
+    let [step] = rows(chain, "steps") else { panic!() };
+    assert_eq!(step.get("verify_round"), passes[3].get("verify_round"));
+    assert_eq!(
+        get_u64(step.get("site").unwrap(), "lo"),
+        Some(generated.find("Attribute{}").unwrap() as u64)
+    );
+    assert!(rows(chain, "pending").is_empty());
     let trial = &passes[3];
     assert_eq!(get_str(trial.get("isolation").unwrap(), "stage"), Some("accepted"));
     assert_eq!(rows(trial.get("isolation").unwrap(), "added_evidence").len(), 1);
@@ -93,13 +119,16 @@ fn wp534_out_of_line_definition_reports_the_unrouted_parameters_and_body() {
     );
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 4);
-    assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
+    assert_eq!(passes.len(), 6);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     assert_eq!(get_str(&result, "stop_reason"), Some("incomplete_verification"));
     assert_eq!(rows(ladder, "aliases").len(), 0);
     assert_eq!(rows(&result, "frozen_observers").len(), 1);
-    assert_eq!(get_str(&rows(ladder, "elements")[0], "state"), Some("accepted"));
-    let remaining = &passes[1];
+    let elements = rows(ladder, "elements");
+    assert_eq!(get_str(&elements[0], "kind"), Some("directive_pair"));
+    assert_eq!(get_str(&elements[0], "state"), Some("reverted"));
+    assert_eq!(get_str(&elements[1], "state"), Some("accepted"));
+    let remaining = &passes[3];
     assert_eq!(remaining.get("unattributed_only"), Some(&Value::Bool(true)));
     let counts = remaining.get("unattributed_by_cause").unwrap();
     let absent = counts.get("no_unique_preimage_site").unwrap();
@@ -149,9 +178,13 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    // Both original directives need openings on the rollback. The
-    // first pin loses that context and is offered again on the new map.
-    assert_eq!(passes.len(), 6);
+    // WP-537 adds the new nominee locally after restoring both openings.
+    assert_eq!(passes.len(), 7);
+    assert!(rows(ladder, "pins").is_empty());
+    assert!(
+        rows(ladder, "elements").iter().any(|e| get_str(e, "kind") == Some("directive_pair")
+            && get_str(e, "state") == Some("accepted"))
+    );
     assert_eq!(get_str(passes[2].get("isolation").unwrap(), "stage"), Some("control"));
     let call = rows(&passes[1], "refutations")
         .iter()
@@ -181,8 +214,8 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::First;"));
     assert!(!patch.contains("using ::acme::Name;"));
-    assert!(rows(&passes[5], "refutations").is_empty());
-    assert_eq!(passes[5].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[6], "refutations").is_empty());
+    assert_eq!(passes[6].get("overlay"), result.get("overlay"));
     wp343_compile_image(
         "wp534-ambiguity",
         &root.join("src"),
@@ -215,7 +248,7 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    assert_eq!(passes.len(), 6);
+    assert_eq!(passes.len(), 8);
     let missing = |pass: usize, spelling: &str| {
         rows(&passes[pass], "refutations").iter().any(|r| {
             let site = r.get("target").unwrap();
@@ -223,28 +256,88 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
                 && get_u64(site, "lo") == Some(generated.find(spelling).unwrap() as u64)
         })
     };
-    for pass in [0, 2] {
-        assert!(missing(pass, "legacy::First"));
-        assert!(missing(pass + 1, "legacy::Name"));
-    }
+    assert!(missing(0, "legacy::First"));
+    assert!(missing(1, "legacy::Name"));
+    assert!(missing(2, "legacy::First"));
+    assert!(missing(3, "legacy::First"));
+    assert!(missing(5, "legacy::Name"));
+    // Only the retarget in third.cpp owns the ambiguous call. The
+    // independent m.cpp retarget gets the first isolated trial.
+    let [retarget] = rows(&passes[3], "trial_elements") else { panic!() };
+    let owner = &rows(ladder, "elements")[get_u64(retarget, "element").unwrap() as usize];
+    assert_eq!(get_str(owner, "kind"), Some("directive_retarget"));
+    assert!(get_str(owner.get("origin").unwrap(), "path").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_u64(retarget, "harmed"), Some(0));
+    assert_eq!(get_str(passes[4].get("isolation").unwrap(), "stage"), Some("dependent_refuted"));
+    assert_eq!(get_str(passes[5].get("isolation").unwrap(), "stage"), Some("accepted"));
     let attempts: Vec<_> = rows(ladder, "elements")
         .iter()
         .filter(|e| get_str(e, "text").is_some_and(|s| s.contains("using ::acme::Name;")))
         .collect();
-    let [parked, wrong] = attempts.as_slice() else { panic!("{attempts:?}") };
-    assert_eq!(get_str(parked, "state"), Some("withdrawn"));
-    assert_eq!(get_str(wrong, "state"), Some("refuted"));
-    let report = ladder.get("withdrawal").unwrap();
-    let [event] = rows(report, "events") else { panic!("{report:?}") };
-    assert_eq!(get_str(event, "cause"), Some("missing_parent"));
-    assert_eq!(event.get("element"), parked.get("id"));
-    assert_eq!(event.get("verify_round"), passes[1].get("verify_round"));
-    assert!(!rows(event, "parents").is_empty());
-    assert!(!rows(event, "readers").is_empty());
-    assert_eq!(rows(event, "readers"), rows(report, "readers"));
+    let [dependent, retry] = attempts.as_slice() else { panic!("{attempts:?}") };
+    assert_eq!(get_str(dependent, "state"), Some("refuted"));
+    assert_eq!(get_str(retry, "state"), Some("refuted"));
+    assert!(rows(dependent, "birth_context").contains(owner.get("id").unwrap()));
+    assert!(!rows(retry, "birth_context").contains(owner.get("id").unwrap()));
+    assert_eq!(dependent.get("verify_round"), passes[1].get("verify_round"));
+    assert_eq!(retry.get("verify_round"), passes[5].get("verify_round"));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
     assert_eq!(rows(ladder, "pins").len(), 1);
     assert_eq!(rows(ladder, "aliases").len(), 1);
-    assert!(rows(&passes[5], "refutations").is_empty());
-    assert_eq!(passes[5].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[7], "refutations").is_empty());
+    assert_eq!(passes[7].get("overlay"), result.get("overlay"));
     assert!(rows(&result, "frozen_observers").is_empty());
+}
+
+#[test]
+fn wp534_same_nominee_at_equal_offsets_has_two_distinct_requesters() {
+    // A bad import forces the two retargets into a shared isolated trial.
+    // The generated reader remains rejected. Neither retarget owns the
+    // other reader's diagnostic, even at the same offset and content key.
+    let root = test_root("wp534-two-directives");
+    let header = "struct Base {}; struct Child : Base {};\n\
+                  namespace legacy { inline int anchor(){return 4;} }\n\
+                  #ifdef THIRD\nnamespace acme { constexpr int Name0(Child){return 2;} }\n#endif\n\
+                  namespace legacy { inline int Name0(int){return 1;} }\n\
+                  namespace legacy { inline int Name1(int){return 1;} }\n";
+    let generated = "int value0=legacy::Name0(42);\nint value1=legacy::Name1(42);\n";
+    let third = "#define THIRD\n#include \"def.h\"\nusing namespace legacy;\n\
+                 constexpr int Name0(Base){return 1;}\nconstexpr int v0=Name0(Child{});\n\
+                 static_assert(v0==1);\n";
+    let first = "namespace legacy { inline int moving0(){return 4;} }\n\
+                 using namespace legacy;\nint x0(){return moving0();}\n";
+    let result = run_with_options(
+        &root,
+        "20",
+        "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
+        "stay legacy::anchor\n",
+        &[
+            ("def.h", header),
+            ("gen.inc", generated),
+            ("third.cpp", third),
+            ("d.cpp", first),
+            ("e.cpp", &first.replace('0', "1")),
+        ],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let ladder = report(&result);
+    let isolated = &rows(ladder, "blame")[3];
+    assert_eq!(get_str(isolated.get("isolation").unwrap(), "stage"), Some("accepted"));
+    assert_eq!(rows(isolated, "trial_elements").len(), 2);
+    for name in ["/d.cpp", "/e.cpp"] {
+        let reader = unit(&result, name).get("observer").unwrap();
+        let (vote, retarget) = rows(isolated, "trial_elements")
+            .iter()
+            .find_map(|v| {
+                let element = &rows(ladder, "elements")[get_u64(v, "element")? as usize];
+                get_str(element.get("origin")?, "path")?.ends_with(name).then_some((v, element))
+            })
+            .unwrap();
+        assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+        assert_eq!(rows(retarget, "readers"), std::slice::from_ref(reader));
+        assert_eq!(rows(retarget, "helped_readers"), std::slice::from_ref(reader));
+        assert_eq!(get_u64(vote, "helped"), Some(1));
+        assert_eq!(get_u64(vote, "harmed"), Some(0));
+    }
 }

@@ -21,6 +21,8 @@ enum Origin {
 impl Origin {
     fn of(source: &Source, ladders: &Ladders) -> Self {
         match source {
+            // A route may name a read-only use with no ladder of its own.
+            Source::Site(Site::Range(r)) => Self::Site(SiteId::Range(r.clone())),
             Source::Site(at) => Self::Site(SiteId::new(ladders, at, ladders.sites[at].chosen())),
             Source::Unit(k) => Self::Unit(*k),
         }
@@ -89,7 +91,7 @@ impl Element {
         ]);
     }
 
-    fn json(&self) -> Value {
+    fn json(&self, provisional: bool) -> Value {
         let mut value = json_obj(vec![
             ("id", json_u64(self.id as u64)),
             ("birth_context", birth::ids(&self.birth)),
@@ -118,7 +120,17 @@ impl Element {
             ("first_diagnostic", self.signals.first.map_or(Value::Null, Value::Bool)),
             ("readers", keys(&self.signals.readers)),
             ("skipped", self.skipped.clone()),
-            ("state", Value::Str(self.state.into())),
+            (
+                "state",
+                Value::Str(
+                    if provisional && self.state == "accepted" {
+                        "provisional"
+                    } else {
+                        self.state
+                    }
+                    .into(),
+                ),
+            ),
             ("deferred", Value::Bool(self.deferred)),
             ("reapplied", json_u64(self.reapplied as u64)),
             ("isolation", self.isolation.as_ref().map_or(Value::Null, isolation::Evidence::json)),
@@ -140,6 +152,7 @@ impl Element {
 
 #[derive(Default)]
 pub(super) struct Audit {
+    advances: advance::Advances,
     contexts: BTreeMap<(u64, Origin), birth::Parents>,
     context_readers: BTreeMap<(u64, Origin), BTreeSet<Digest>>,
     excluded: BTreeSet<(u64, Origin)>,
@@ -230,7 +243,7 @@ impl Audit {
     }
 
     pub(super) fn json(&self) -> Value {
-        Value::Array(self.elements.iter().map(Element::json).collect())
+        Value::Array(self.elements.iter().map(|e| e.json(self.provisional(e.id))).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -658,7 +671,7 @@ impl Audit {
         if !previous.rejected.is_disjoint(&current.rejected) {
             blame.report_unplaced();
         }
-        self.compare_sites(&trial, previous, current, ladders, table);
+        self.compare_sites(&trial, previous, current, ladders, table, blame);
         self.measured.clone_from(&trial);
         self.settle_trials(trial, current, blame);
     }
@@ -694,6 +707,7 @@ impl Audit {
     }
 }
 
+mod advance;
 mod own;
 mod schedule;
 

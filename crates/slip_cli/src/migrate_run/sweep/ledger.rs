@@ -232,6 +232,7 @@ pub(crate) struct Baseline {
 #[derive(Default)]
 pub(crate) struct Ledger {
     pub(super) audit: evidence::Audit,
+    diagnostics: BTreeMap<(Digest, Digest), usize>,
     withdrawal: Option<Box<WithdrawalTrial>>,
     pub(super) retry: Option<WiderWithdrawal>,
     pub(super) restored_withdrawal: bool,
@@ -459,6 +460,24 @@ impl Ledger {
 }
 
 impl Projection {
+    fn unlinked_uses(&self, blame: &mut blame::Round, live: &BTreeSet<Digest>) {
+        // A located use is still unlinked when it has neither a
+        // moving subject of its own nor a route through a trial write.
+        // A newly ambiguous resident, for instance, has no winner.
+        for (key, (row, at)) in std::mem::take(&mut blame.unedited_diagnostics) {
+            if self.ladders.sites.get(&at).is_none_or(|l| l.number() == 0)
+                && (!self.ladders.sites.contains_key(&at)
+                    || self.repair_subjects(&at, live).is_empty())
+                && !blame
+                    .routes
+                    .values()
+                    .any(|uses| uses.get(&key.0).is_some_and(|sites| sites.contains(&at)))
+            {
+                blame.unlocated.insert(key, row);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_judgment(
         &mut self,
@@ -472,6 +491,7 @@ impl Projection {
         blame: &mut blame::Round,
         overlay: Digest,
     ) {
+        self.unlinked_uses(blame, live);
         let ledger = &mut self.trace.ledger;
         let round = verdict.verify_round;
         let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);
@@ -540,6 +560,19 @@ impl Projection {
         };
         let comparison =
             self.trace.isolation.as_ref().and_then(|q| q.control()).or(ledger.previous.as_ref());
+        if self.trace.isolation.is_none()
+            && let Some(last) = comparison
+        {
+            for (&(reader, _), &row) in &blame.unlocated {
+                let key = (reader, row);
+                if last.rejected.contains(&reader)
+                    && blame.diagnostic_rows.get(&key) > ledger.diagnostics.get(&key)
+                {
+                    blame.new_unlocated.insert(reader);
+                }
+            }
+        }
+        ledger.diagnostics = std::mem::take(&mut blame.diagnostic_rows);
         ledger.audit.measure(comparison, &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
         for (at, kind) in self.trials.active_writes() {

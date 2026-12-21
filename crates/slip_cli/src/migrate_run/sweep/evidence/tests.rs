@@ -453,3 +453,50 @@ fn wp509_only_the_newly_pinned_participant_harms_the_reader() {
         assert_eq!(new.get("harmed_readers"), Some(&keys(&BTreeSet::from([reader]))));
     }
 }
+
+#[test]
+fn wp537_existing_pair_keeps_both_nomination_and_routed_request() {
+    let (mut table, ladders) = fixture();
+    let mut p = Projection { ladders, ..Projection::default() };
+    let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+    let name = at(1);
+    let request = neighbour();
+    let path = b"/source".to_vec();
+    let Site::Range(r) = &request else { unreachable!() };
+    table
+        .directive_routes
+        .entry(r.clone())
+        .or_default()
+        .entry(SECOND)
+        .or_default()
+        .insert((path.clone(), 0));
+    table
+        .directives
+        .entry(path.clone())
+        .or_default()
+        .entry((0, 4))
+        .or_default()
+        .insert((1, 2, A, false));
+    p.survey.directives.entry((path, 0)).or_default().insert(rule.from.clone());
+    let audit = &mut p.trace.ledger.audit;
+    for (site, reader) in [(&name, FIRST), (&request, SECOND)] {
+        let origin = Origin::of(&Source::Site(site.clone()), &p.ladders);
+        audit.signals.entry((1, origin)).or_default().readers.insert(reader);
+    }
+    let split = blame::directives::Split { end: 4, key: A, path: rule.from.clone() };
+    let slot = split.try_pair(&name, &mut p.ladders, &rule).unwrap();
+    audit.nomination(1, &name, &slot, "directive_pair", &table, &p.ladders);
+    p.paired.insert(slot.clone());
+    let mut pending = BTreeSet::from([request]);
+    let cx = Context { table: &table, rule: &rule };
+    assert!(p.routed_pairs(&mut pending, 1, cx, &BTreeSet::from([PEER])));
+    assert!(pending.is_empty());
+    assert_eq!(p.paired, BTreeSet::from([slot]));
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.pending, [0]);
+    let [pair] = &audit.elements[..] else { panic!() };
+    assert_eq!(pair.requesters.len(), 2);
+    assert_eq!(pair.signals.readers, BTreeSet::from([FIRST, SECOND]));
+    assert!(audit.routed_report().contains("requesters=2"));
+    assert!(audit.routed_report().contains("requested by /reader:1..2"));
+}

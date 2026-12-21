@@ -1242,6 +1242,7 @@ impl Projection {
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
             ("spent_repairs", self.trace.ledger.audit.spent()),
+            ("provisional_advances", self.trace.ledger.audit.advances()),
             ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
