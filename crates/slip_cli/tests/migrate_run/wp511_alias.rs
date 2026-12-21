@@ -11,7 +11,7 @@ const CALL: &str = "int value = legacy::Name(42);";
 const FN: &str = "namespace legacy { inline int Name(int){return 1;} }\n";
 const RESIDENT: &str = "namespace acme { int Name(double); }\n";
 
-fn run(
+pub(super) fn run(
     root: &Path,
     definitions: &str,
     generated: &str,
@@ -57,7 +57,7 @@ fn run(
     result
 }
 
-fn declared_keys(root: &Path) -> BTreeSet<String> {
+pub(super) fn declared_keys(root: &Path) -> BTreeSet<String> {
     Declared::from_bytes(&fs::read(root.join("declared")).unwrap())
         .unwrap()
         .created()
@@ -67,7 +67,7 @@ fn declared_keys(root: &Path) -> BTreeSet<String> {
 }
 
 // Read both comparison shards bound to the published image.
-fn verified_readers(root: &Path, result: &Value) {
+pub(super) fn verified_readers(root: &Path, result: &Value) {
     let id = |row: &Value, key: &str| Digest::from_hex(get_str(row, key).unwrap()).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan = id(result, "plan");

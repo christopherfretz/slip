@@ -2526,6 +2526,8 @@ mod wp509;
 mod wp510_cascade;
 #[path = "migrate_run/wp511_alias.rs"]
 mod wp511_alias;
+#[path = "migrate_run/wp511_overloads.rs"]
+mod wp511_overloads;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
 #[path = "migrate_run/wp513.rs"]

@@ -31,7 +31,7 @@ fn targets(header: &str) -> BTreeSet<String> {
     .unwrap()
 }
 
-fn check_trial(header: &str, attempt: &Value, count: usize) {
+pub(super) fn check_trial(header: &str, attempt: &Value, count: usize) {
     let shadows = rows(attempt, "shadows");
     assert_eq!(shadows.len(), count, "{attempt:?}");
     let keys = rows(attempt, "created");
