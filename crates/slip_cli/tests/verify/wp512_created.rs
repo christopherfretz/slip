@@ -191,3 +191,63 @@ fn wp512_selected_enumerator_moves_with_its_enum() {
     assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
     assert_verdict(&out, &report, "verified");
 }
+
+#[test]
+fn wp512_unselected_specialization_candidate_keeps_both_created_names_stale() {
+    for (arg, selected) in [("1.5", false), ("1", true)] {
+        let f = Fixture::new("wp512-dependent");
+        let body = format!(
+            "namespace legacy {{ inline int f(double) {{ return 2; }} }}
+             template<class T> int call(T x) {{ return legacy::f(x); }}
+             int g() {{ return call({arg}); }}"
+        );
+        f.write(
+            "s/m.cpp",
+            &format!("namespace legacy {{ inline int f(int) {{ return 1; }} }}\n{body}"),
+        );
+        f.write(
+            "post/m.cpp",
+            &format!(
+                "namespace acme {{ inline int f(int) {{ return 1; }} }}
+             namespace legacy {{ using ::acme::f; }}
+             {body}"
+            ),
+        );
+        f.db(&["m.cpp"]);
+        let plan = f.parse();
+        f.write(
+            "move.txt",
+            "relocate legacy => :: acme\nkept legacy::f(double)\n\
+             created legacy::<using ::acme::f>\ncreated legacy::<shadow acme::f(int)>\n",
+        );
+        let mut dirs = Vec::new();
+        let mut args = image(&f, &mut dirs);
+        let mut options = args.clone();
+        options.extend(["--owned", "s"]);
+        let declared = declare(&f, &plan, "move.txt", &options);
+        assert_eq!(declared.code(), Some(0), "{declared:?}");
+        args.extend(["--declared", "d.decl"]);
+        let (out, report) = f.verify_report(&plan, &args);
+        assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+        assert_eq!(u64_at(&report, "findings.total"), 0);
+        let created: Vec<_> = get(&report, "exemptions")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| str_at(x, "list") == "created")
+            .collect();
+        assert_eq!(created.len(), 2);
+        assert!(created.iter().all(|x| u64_at(x, "observers") == 1));
+        if selected {
+            assert!(get(&report, "agreement.stale").as_array().unwrap().is_empty());
+            assert_verdict(&out, &report, "verified");
+        } else {
+            stale(&out, &report, "legacy::f", 2);
+            let row = &get(&report, "agreement.stale").as_array().unwrap()[0];
+            let names = get(row, "entities").as_array().unwrap();
+            for key in created {
+                assert!(names.iter().any(|n| str_at(n, "key") == str_at(key, "key")));
+            }
+        }
+    }
+}

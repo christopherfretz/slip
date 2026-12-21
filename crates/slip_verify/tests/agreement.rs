@@ -2175,6 +2175,44 @@ fn wp512_import_needs_both_consumed_additions_and_an_accepted_reader() {
     }
 }
 
+fn rejected_import(kind: KeyKind, with_use: bool, reason: &str) {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+
+    let keys = [common::named_key(How::Direct, 0, 0), common::named_key(How::Direct, 0, 1)];
+    let mut run = Run::new(vec![], None);
+    run.plan_observers = 1;
+    run.declared =
+        Declared::new(vec![rule(kind, "f", "g")], vec![], keys.to_vec(), vec![]).unwrap();
+    let mut image = run.verified(1);
+    let usage = image.rule_use.as_mut().unwrap();
+    if with_use {
+        usage.uses.push(used(0, 1, 2));
+    }
+    usage.created.push(CreatedImport {
+        rule: 0,
+        declaration: keys[0],
+        shadow: keys[1],
+        resolved: true,
+    });
+    image.verdict.as_mut().unwrap().used = keys.to_vec();
+    let mut report = run.report();
+    add(&mut report, &image);
+    assert_eq!(count(&report, State::Failed), 1, "{}", report.to_text());
+    assert!(report.error_lines().contains(reason), "{}", report.error_lines());
+    assert_ne!(report.verdict(), RunVerdict::Verified);
+}
+
+#[test]
+fn wp512_created_import_under_a_function_rule_fails_the_observer() {
+    rejected_import(KeyKind::Function, true, "created import without a namespace rule");
+}
+
+#[test]
+fn wp512_created_import_without_rule_use_fails_the_observer() {
+    rejected_import(KeyKind::Namespace, false, "created import with no rule use");
+}
+
 #[test]
 fn wp512_late_use_removes_only_its_provisional_read_only_note() {
     use slip_model::agreement::CreatedImport;

@@ -521,17 +521,13 @@ fn a_deep_stop_counts_the_same_in_every_order() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-#[test]
-fn wp512_only_the_selected_overload_supplies_a_lookup() {
+fn check_import(source: &str, resolved: bool) {
     use slip_model::migrate::MigrateRule;
     common::on_walk_stack(|| {
         let rules =
             RuleTable::new(vec![MigrateRule::parse("acme", "legacy").unwrap().to_key_rule()])
                 .unwrap();
-        let files = [(
-            "main.cpp",
-            "namespace acme { void f(int); } namespace legacy { using ::acme::f; void f(double); } void g() { legacy::f(1.5); }",
-        )];
+        let files = [("main.cpp", source)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,
             main: "main.cpp",
@@ -552,10 +548,31 @@ fn wp512_only_the_selected_overload_supplies_a_lookup() {
                 };
                 let on = walk(&input, &rules, true);
                 assert_eq!(on.imports.len(), 1);
-                assert!(!on.imports[0].resolved);
+                assert_eq!(on.imports[0].resolved, resolved, "{source}");
                 same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
             },
         )
         .unwrap();
     });
+}
+
+#[test]
+fn wp512_only_the_selected_overload_supplies_a_lookup() {
+    check_import(
+        "namespace acme { void f(int); } namespace legacy { using ::acme::f; void f(double); } void g() { legacy::f(1.5); }",
+        false,
+    );
+}
+
+#[test]
+fn wp512_qualified_dependent_call_uses_only_the_selected_route() {
+    for (arg, resolved) in [("1.5", false), ("1", true)] {
+        let source = format!(
+            "namespace acme {{ inline int f(int) {{ return 1; }} }}
+             namespace legacy {{ using ::acme::f; inline int f(double) {{ return 2; }}
+             template<class T> int call(T x) {{ return legacy::f(x); }} }}
+             int g() {{ return legacy::call({arg}); }}"
+        );
+        check_import(&source, resolved);
+    }
 }
