@@ -21,7 +21,6 @@ fn fixture(tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
 }
 
 #[test]
-#[ignore = "WP-501: A macro-list delivery is missing from the census"]
 fn wp468_yaml() {
     let header = r"namespace legacy { namespace yaml { template<class T> struct Traits {}; } struct A {}; }
 #define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
