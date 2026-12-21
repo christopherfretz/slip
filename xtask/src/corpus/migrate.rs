@@ -3060,6 +3060,7 @@ fn check_waived_findings(entry: &Value, item: &Value) -> Option<()> {
     }
     let mut witnessed = BTreeSet::new();
     let mut marked = BTreeSet::new();
+    let mut unmarked = BTreeSet::new();
     let mut pairs = BTreeSet::new();
     let mut keys = BTreeSet::new();
     for site in members(sites)? {
@@ -3081,14 +3082,24 @@ fn check_waived_findings(entry: &Value, item: &Value) -> Option<()> {
             {
                 return None;
             }
-        } else if n != 0 || get_field(site, "witnessed_same").is_some() {
-            return None;
+        } else {
+            if n != 0
+                || ["witnessed_same", "candidates_widened", "aliases"]
+                    .iter()
+                    .any(|f| get_field(site, f).is_some())
+            {
+                return None;
+            }
+            unmarked.insert((removed, added));
         }
         if pairs.insert((removed, added)) && !(keys.insert(removed) && keys.insert(added)) {
             return None;
         }
     }
-    (keys.len() as u64 == direct && marked == witnessed && 2 * witnessed.len() as u64 == same)
+    (keys.len() as u64 == direct
+        && marked.is_disjoint(&unmarked)
+        && marked == witnessed
+        && 2 * witnessed.len() as u64 == same)
         .then_some(())
 }
 

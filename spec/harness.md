@@ -2294,10 +2294,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     once, subject to the agreement and migration verdicts), and the final
     map completed without freezing the observer. A mismatch may include
     indeterminate findings and the exact removed and added findings of
-    cleared directive pairs (WP-492). Count a repeated pair once across
-    its written sites. Each site must have zero witnesses, each key must
-    belong to one pair and the number of keys must equal `nominations`,
-    `nominations_clear` and `findings - indeterminate` in `not_verified`.
+    clear or witnessed directive pairs (WP-492 and WP-515). Count a
+    repeated pair once across its written sites. Each key belongs to
+    one pair. The number of keys equals `nominations`, the sum of
+    `nominations_clear` and `witnessed_same`, and `findings - indeterminate`
+    in `not_verified`. A clear site has zero witnesses. Every site of a
+    witnessed pair carries the marker and one alias key per changed set,
+    at most one per matched use. At least one site of the pair must
+    have a positive witness count.
     For every waived mismatch, `keys` must equal `findings`. A count
     alone supplies no waiver. The separate pattern-only waiver still
     needs the matching residue and effective closed-world premise. Counted

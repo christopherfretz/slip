@@ -2881,7 +2881,8 @@ is *rejected* when its post-image does not parse, or when it has a `changed`,
 indeterminate findings and residue remain report evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
 even when every reader accepts independently. Verify accepts a dropped
-pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside
+pair by outcome only under `verify.md` §4 step 5 R1 (WP-492 and WP-515).
+An exact witnessed pair must preserve each lookup and its outcome. Outside
 that tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
 separate the planner's designed dropped nomination (WP-361's directive kept
 without its pair) from one that changes a lookup. A dropped nomination is
