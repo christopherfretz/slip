@@ -223,6 +223,7 @@ impl Projection {
         for (at, required) in &self.trace.required {
             if !required.is_subset(&audit.present) {
                 let missing = required.difference(&audit.present).copied().collect();
+                blame.absent_parents.extend(&missing);
                 blame.context_missing.push(json_obj(vec![
                     ("site", blame::location(at)),
                     ("missing", ids(&missing)),
@@ -231,14 +232,14 @@ impl Projection {
             }
         }
         for &id in &audit.pending {
-            let e = &mut audit.elements[id];
+            let e = &audit.elements[id];
             if !e.birth.is_subset(&audit.present) {
                 let missing = e.birth.difference(&audit.present).copied().collect();
+                blame.absent_parents.extend(&missing);
                 blame.context_missing.push(json_obj(vec![
                     ("element", json_u64(id as u64)),
                     ("missing", ids(&missing)),
                 ]));
-                e.state = "context_missing";
                 excluded.extend(e.slots(&self.trials));
                 for origin in e.requesters.keys() {
                     match origin {
@@ -254,7 +255,6 @@ impl Projection {
                 }
             }
         }
-        audit.pending.retain(|&id| audit.elements[id].state != "context_missing");
         blame.exclude_sites(&excluded);
         for at in excluded {
             if self.ladders.sites.contains_key(&at) {

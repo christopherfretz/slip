@@ -570,6 +570,7 @@ impl Signals {
 #[derive(Default)]
 pub(super) struct Round {
     pub context_missing: Vec<Value>,
+    pub absent_parents: BTreeSet<usize>,
     pub sites: BTreeMap<Site, Signals>,
     pub declarations: BTreeMap<Digest, Signals>,
     pub first: BTreeMap<Digest, Target>,
@@ -843,6 +844,7 @@ impl Round {
             ("isolation", self.isolation.take().unwrap_or(Value::Null)),
             ("traced_sites", Value::Array(std::mem::take(&mut self.traced_sites))),
             ("trial_elements", Value::Array(std::mem::take(&mut self.elements))),
+            ("scheduled_without_context", Value::Bool(!self.context_missing.is_empty())),
             ("context_missing", Value::Array(std::mem::take(&mut self.context_missing))),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),

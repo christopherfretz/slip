@@ -484,15 +484,7 @@ impl Projection {
         ids
     }
 
-    fn begin_isolation(
-        &mut self,
-        blame: &mut blame::Round,
-        pins: &BTreeSet<Digest>,
-        cx: Context<'_>,
-        live: &BTreeSet<Digest>,
-    ) {
-        let ids = self.take_trial_ids();
-        let original = Arc::new(Frame::capture(self));
+    fn next_isolation(&mut self, blame: &mut blame::Round) -> Isolation {
         let mut q = Isolation {
             dependents: Vec::new(),
             round: self.last_round,
@@ -517,6 +509,19 @@ impl Projection {
             q.accepted = old.accepted;
             q.added = old.added;
         }
+        q
+    }
+
+    fn begin_isolation(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) {
+        let ids = self.take_trial_ids();
+        let original = Arc::new(Frame::capture(self));
+        let mut q = self.next_isolation(blame);
         let identity = ledger::Identities::new(&self.ladders, cx.table, live);
         let mut candidates = Vec::new();
         let mut target = pins.clone();
@@ -612,6 +617,28 @@ impl Projection {
                 }
             }
         }
+    }
+
+    // Reinstall only missing writes of this very reservation, once. An
+    // absent pin or failed replay needs the ordinary unavailable path.
+    // Outside isolation the orphan sweep restores the prior cursors.
+    pub(in super::super) fn restore_context(
+        &mut self,
+        missing: &birth::Parents,
+        recheck: bool,
+    ) -> bool {
+        let Some(mut q) = self.trace.isolation.take() else { return false };
+        let mut restored = false;
+        for id in q.active.iter().filter(|id| missing.contains(id)) {
+            let f = &q.frozen[id];
+            if !recheck && f.pins.is_empty() && f.replay(&q.sources[id], self) {
+                restored = true;
+            } else {
+                q.unavailable.insert(*id);
+            }
+        }
+        self.trace.isolation = Some(q);
+        restored
     }
 
     // A different planned slot is not evidence about the parked write.

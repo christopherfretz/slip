@@ -111,21 +111,31 @@ impl Run {
             blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
         }
         let live = if self.tracks.is_empty() { BTreeSet::new() } else { BTreeSet::from([KEY]) };
-        if !self.tracks.is_empty() {
-            p.capture_birth(self.round, &self.tracks, &self.table, &self.pins, &mut blame);
-        }
-        p.observe_judgment(
-            1,
-            &self.table,
-            &self.pins.iter().copied().collect::<Vec<_>>(),
-            &live,
-            &report,
-            &verdict,
-            &BTreeSet::new(),
-            &mut blame,
-            Digest([self.round as u8; 32]),
-        );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, &self.tracks, true);
+        let comparison = Scheduled {
+            map: 1,
+            tracks: &self.tracks,
+            context: cx,
+            pins: &self.pins,
+            planned: &self.pins.iter().copied().collect::<Vec<_>>(),
+            live: &live,
+            checked: &report,
+            verdict: &verdict,
+            base_readers: &BTreeSet::new(),
+            overlay: Digest([self.round as u8; 32]),
+            report: &publication_tests::report(),
+            pass: self.round,
+            choosing: true,
+            budget: true,
+        };
+        let more = match p.scheduled_comparison(&comparison, &mut blame) {
+            Admission::Reschedule => {
+                p.skip_unavailable(&self.pins, &self.table, &live);
+                p.withdraw_orphans(&self.pins);
+                return (blame, true);
+            }
+            Admission::Isolating => true,
+            Admission::Judged => false,
+        };
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             if let Some(ladders) = self.next_map.take() {

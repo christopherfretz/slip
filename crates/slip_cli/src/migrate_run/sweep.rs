@@ -337,6 +337,8 @@ struct Predecessor {
 #[derive(Default)]
 pub(super) struct Trace {
     context: BTreeMap<Site, evidence::birth::Parents>,
+    rechecking_context: bool,
+    scheduled_without_context: u64,
     required: BTreeMap<Site, evidence::birth::Parents>,
     predecessors: BTreeMap<Site, Vec<Predecessor>>,
     pub ledger: ledger::Ledger,
@@ -357,6 +359,29 @@ pub(super) struct Trace {
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
     steps: u64,
     explain: String,
+}
+
+enum Admission {
+    Reschedule,
+    Isolating,
+    Judged,
+}
+
+struct Scheduled<'a> {
+    map: u64,
+    tracks: &'a [super::UnitTrack],
+    context: Context<'a>,
+    pins: &'a BTreeSet<Digest>,
+    planned: &'a [Digest],
+    live: &'a BTreeSet<Digest>,
+    checked: &'a MigrationReport,
+    verdict: &'a publication::Verdict,
+    base_readers: &'a BTreeSet<Digest>,
+    overlay: Digest,
+    report: &'a slip_verify::run::Report,
+    pass: u64,
+    choosing: bool,
+    budget: bool,
 }
 
 pub(super) struct ResultOfPass {
@@ -1197,6 +1222,7 @@ impl Projection {
                 "pending_pins",
                 Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
             ),
+            ("scheduled_without_context", json_u64(self.trace.scheduled_without_context)),
             ("blame", Value::Array(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
             ("withdrawal", self.withdrawal.json()),
@@ -1214,6 +1240,39 @@ impl Projection {
             fields.push(("pin_schedule", schedule));
         }
         json_obj(fields)
+    }
+
+    // Route every completed comparison through the same decision before
+    // recording a single vote. A scheduler defect consumes a comparison
+    // but cannot supply a control, refutation or publication verdict.
+    fn scheduled_comparison(&mut self, c: &Scheduled<'_>, blame: &mut blame::Round) -> Admission {
+        let round = c.verdict.verify_round;
+        self.capture_birth(round, c.tracks, c.context.table, c.pins, blame);
+        let recheck = std::mem::take(&mut self.trace.rechecking_context);
+        if !blame.context_missing.is_empty() {
+            self.trace.scheduled_without_context += 1;
+            self.blame.push(blame.json(round, &c.overlay, c.checked, c.report));
+            self.trace.rechecking_context = self.restore_context(&blame.absent_parents, recheck);
+            return Admission::Reschedule;
+        }
+        self.last_round = round;
+        self.observe_judgment(
+            c.map,
+            c.context.table,
+            c.planned,
+            c.live,
+            c.checked,
+            c.verdict,
+            c.base_readers,
+            blame,
+            c.overlay,
+        );
+        self.trace.decisions.pass = c.pass;
+        if c.choosing && self.isolate(blame, c.pins, c.context, c.live, c.tracks, c.budget) {
+            Admission::Isolating
+        } else {
+            Admission::Judged
+        }
     }
 
     // Commit after the decisions for this comparison and before any
@@ -1609,47 +1668,41 @@ impl Projection {
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
-            self.capture_birth(round, basis.tracks, context.table, &map_pins, &mut blame);
-            if !blame.context_missing.is_empty() {
-                // A scheduler invariant failed. Preserve the evidence and
-                // never feed this comparison to a chooser or publication.
-                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
-                record(&mut counts, &checked, round, cpu, overlay_id, &blame);
-                gate = Some(verdict);
-                break;
-            }
             let clean = blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
-            self.last_round = round;
-            self.observe_judgment(
-                basis.round,
-                context.table,
-                &plan.pins.pins,
-                &live,
-                &checked,
-                &verdict,
-                &base_readers,
-                &mut blame,
-                overlay_id,
-            );
-            self.trace.decisions.pass = pass + 1;
-            if choosing
-                && self.isolate(
-                    &mut blame,
-                    &map_pins,
-                    context,
-                    &live,
-                    basis.tracks,
-                    pass + 1 < budget,
-                )
-            {
-                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
-                refutations.append(&mut blame.refutations);
-                record(&mut counts, &checked, round, cpu, overlay_id, &blame);
-                gate = Some(verdict);
-                transition = Transition::default();
-                progress = Progress::default();
-                continue;
+            let comparison = Scheduled {
+                map: basis.round,
+                tracks: basis.tracks,
+                context,
+                pins: &map_pins,
+                planned: &plan.pins.pins,
+                live: &live,
+                checked: &checked,
+                verdict: &verdict,
+                base_readers: &base_readers,
+                overlay: overlay_id,
+                report: &report,
+                pass: pass + 1,
+                choosing,
+                budget: pass + 1 < budget,
+            };
+            match self.scheduled_comparison(&comparison, &mut blame) {
+                Admission::Reschedule => {
+                    if choosing {
+                        record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    }
+                    continue;
+                }
+                Admission::Isolating => {
+                    self.blame.push(blame.json(round, &overlay_id, &checked, &report));
+                    refutations.append(&mut blame.refutations);
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    gate = Some(verdict);
+                    transition = Transition::default();
+                    progress = Progress::default();
+                    continue;
+                }
+                Admission::Judged => {}
             }
             if choosing {
                 self.trace.replacement = self.trace.ledger.audit.decide(

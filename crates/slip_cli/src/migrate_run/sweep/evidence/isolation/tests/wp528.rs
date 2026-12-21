@@ -477,3 +477,64 @@ fn wp528_two_refutations_withdraw_only_steps_that_lost_a_parent() {
         assert!(!run.p.withdraw_orphans(&run.pins));
     }
 }
+
+fn check_schedule(faults: u64) {
+    let (mut run, alias, at, _) = opening();
+    let unrelated = site(b"/elsewhere", 8, 12);
+    let original = run.p.ladders.sites[&at].clone();
+    run.p.ladders.sites.insert(unrelated.clone(), original.clone());
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    assert!(run.judge(&[]).1);
+    let pair = run.elements()[1].change.clone().unwrap();
+    let scheduled = run.writes();
+    assert!(scheduled.contains_key(&alias) && scheduled.contains_key(&pair));
+    let before = run.p.trace.ledger.refuted.len();
+    for attempt in 1..=faults {
+        // Below the scheduler, before the driver's admission of the verdict.
+        run.p.ladders.undo(&alias);
+        let (blame, again) = run.judge_at(&[THIRD], Some(at.clone()));
+        assert!(again && blame.failures.is_empty());
+        assert_eq!(run.p.trace.ledger.previous.as_ref().unwrap().verify_round, 3);
+        assert_eq!(run.p.trace.ledger.refuted.len(), before);
+        assert_eq!(run.p.trace.ledger.audit.spent(), json_u64(0));
+        let checkpoint = run.p.report(run.round, None);
+        assert_eq!(checkpoint.get("scheduled_without_context"), Some(&json_u64(attempt)));
+        let pass = checkpoint.get("blame").unwrap().as_array().unwrap().last().unwrap();
+        assert_eq!(pass.get("verify_round"), Some(&json_u64(run.round)));
+        assert_eq!(pass.get("scheduled_without_context"), Some(&Value::Bool(true)));
+        let rows = pass.get("context_missing").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.get("missing") == Some(&ids(&[0]))));
+        assert!(rows.iter().any(|r| r.get("site") == Some(&blame::location(&at))));
+        assert!(rows.iter().any(|r| r.get("element") == Some(&json_u64(1))));
+        if attempt == 1 {
+            assert_eq!(run.writes(), scheduled);
+        }
+    }
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.round, 4 + faults);
+    assert_eq!(run.writes().get(&unrelated), Some(original.chosen()));
+    assert!(run.p.pins.is_empty());
+    let summary = run.p.report(run.round, None);
+    assert_eq!(summary.get("scheduled_without_context"), Some(&json_u64(faults)));
+    if faults == 1 {
+        assert_eq!(run.writes(), scheduled);
+        assert!(run.elements().iter().all(|e| e.state == "accepted"));
+    } else {
+        assert_eq!(run.elements()[0].state, "unavailable");
+        assert_eq!(run.elements()[1].state, "withdrawn");
+        assert_eq!(run.writes().get(&at), Some(original.chosen()));
+        assert!(!run.writes().contains_key(&pair));
+        assert!(!run.writes().contains_key(&alias));
+    }
+}
+
+#[test]
+fn wp528_driver_rechecks_the_exact_scheduled_pair_after_a_missing_opening() {
+    check_schedule(1);
+}
+
+#[test]
+fn wp528_driver_retires_a_permanently_missing_opening_after_one_recheck() {
+    check_schedule(2);
+}
