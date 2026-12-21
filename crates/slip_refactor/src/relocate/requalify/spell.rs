@@ -529,18 +529,8 @@ pub(super) fn argument_offer(
     view: DeclId,
     why: Why,
 ) -> Option<super::judge::Offer> {
-    let refs = &ask.unit.ast().written_refs;
-    if [ask.anchor, ask.terminal]
-        .iter()
-        .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)
-    {
-        return None;
-    }
     let expected = exact_binding(ask, keys)?;
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
-    if components.len() != ask.qualifiers.len() + 1 {
-        return None;
-    }
     let anchor = anchor_piece(ask, keys, false).ok()?;
     let form = Form::from(rung);
     let (lead, path) = if rung == Rung::Reroot {

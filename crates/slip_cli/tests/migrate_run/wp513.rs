@@ -323,3 +323,67 @@ fn wp513_a_paste_only_reader_has_no_delivered_name_to_claim() {
     let counts = run.first_map().get("no_candidate_by_class").unwrap();
     assert_eq!(get_u64(counts, "pasted"), Some(1));
 }
+
+#[test]
+fn wp513_identical_text_for_different_overloads_is_not_consensus() {
+    let functions =
+        "namespace legacy { inline int fn(int x){return x;} inline int fn(double){return 0;} }\n";
+    let call = "inline void test(){ EXPECT_EQ(fn, 2); }\n";
+    // Each overload alone asks for exactly the same bytes at the same site.
+    for (left, right, agrees) in [("1", "1", true), ("1.", "1.", true), ("1", "1.", false)] {
+        let macros = EXPECT.replace("(x)==", &format!("(x({left}) + x({right}))=="));
+        let run = Run::map("wp513-overloads", functions, &macros, call, None);
+        let [site] = run.stringized()[..] else { panic!() };
+        assert_eq!(get_u64(site, "candidates"), Some(u64::from(agrees)), "{site:?}");
+        let causes = run.first_map().get("no_candidate_by_class").unwrap();
+        let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+        assert_eq!(patch.contains("EXPECT_EQ(::acme::fn, 2)"), agrees);
+        if agrees {
+            assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+            assert!(causes.get("uses_disagree").is_none());
+        } else {
+            assert_eq!(get_u64(causes, "uses_disagree"), Some(1));
+            assert_eq!(get_u64(site, "rung"), Some(0));
+        }
+    }
+}
+
+#[test]
+fn wp513_paste_on_the_last_argument_token_in_another_reader_excludes_the_offer() {
+    // The independent file spelling of legacy::KnownBits already has a
+    // mapped edit. Use global lookup through the old namespace instead.
+    let macros = r#"#ifdef BAD
+#define DROP(...)
+#define EXPECT_EQ(x,y) DROP(x ## _t)
+#else
+#define EXPECT_EQ(x,y) ((x::shl(1,2))==(y)?(void)0:fail(true ? #x : "error"))
+#endif
+"#;
+    let call = "inline void test(){EXPECT_EQ(::KnownBits,2);}\n";
+    let single = Run::map("wp513-last-control", "", macros, call, None);
+    let [site] = single.stringized()[..] else { panic!() };
+    assert_eq!(get_u64(site, "candidates"), Some(1));
+    assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+    for reverse in [false, true] {
+        let run = Run::ordered(
+            "wp513-last-paste",
+            "",
+            macros,
+            call,
+            Some("#define BAD\n#include \"foo.h\"\n"),
+            reverse,
+        );
+        run.no_offer();
+        let [site] = run.stringized()[..] else { panic!() };
+        let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+        let lo = source.find("::KnownBits,2").unwrap() as u64;
+        assert_eq!(get_u64(site, "lo"), Some(lo));
+        assert_eq!(get_u64(site, "hi"), Some(lo + 11));
+        assert_eq!(
+            get_u64(run.first_map().get("no_candidate_by_class").unwrap(), "pasted"),
+            Some(1)
+        );
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+        assert!(fs::read(run.root.join("final.patch")).unwrap().is_empty());
+    }
+}
