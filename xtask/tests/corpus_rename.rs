@@ -1980,6 +1980,47 @@ fn wp538_assembly_is_listed_and_counted_before_later_checks() {
 }
 
 #[test]
+fn wp538_assembly_outside_src_is_listed_by_absolute_path_and_counted() {
+    let f = Fixture::empty("rename-assembly-outside-src");
+    let src = f.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let st = Store::open(&f.path("store"), Access::Exclusive).unwrap();
+    let o = one_observer(&src, "a.cpp", 1);
+    let obj = f.path("build/lib/fast.S");
+    let excluded = vec![Excluded {
+        configuration: 0,
+        entry: 7,
+        file: obj.display().to_string().into_bytes(),
+        reason: PlanReason::NotACompile,
+        detail: "input is not a source file".into(),
+    }];
+    let plan = st.publish_plan(&hand_plan(vec![o.clone()], excluded).to_bytes()).unwrap();
+    let sh = ok_shard(o.id, 0).to_bytes();
+    let sid = id(&sh);
+    st.publish_shard(&plan, Phase::Map, 1, &o.id, &sh).unwrap();
+    let job = Job {
+        observer: o.id,
+        attempt: 1,
+        end: End::Completed,
+        shard: Some(sid),
+        verify: None,
+        queued_ns: 0,
+        wall_ns: 1,
+        cpu_ns: 1,
+        peak_rss: 1,
+        estimate: 1,
+    };
+    let run_path = st
+        .publish_run(&plan, Phase::Map, 1, STARTED, &hand_run(plan, vec![job]).to_bytes())
+        .unwrap();
+    drop(st);
+    let loaded = xtask::perf::load(&run_path).unwrap();
+    let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
+    assert_eq!(outcome, rename::Outcome::Ok("1 of 1 observer ok, 1 not_a_compile".into()));
+    assert_eq!(lines, [format!("  excluded {}: not_a_compile", obj.display())]);
+}
+
+#[test]
 fn wp538_source_only_has_a_zero_count_and_no_listing() {
     let (ok, out, detail) = coverage_fixture("rename-source", &[], false, "");
     assert!(ok, "{out}");
@@ -1995,6 +2036,8 @@ fn wp538_other_exclusions_still_stop_coverage() {
     for (file, reason, name) in [
         ("solver.f90", PlanReason::UnsupportedLanguage, "unsupported_language"),
         ("fast.S", PlanReason::UnsupportedCompiler, "unsupported_compiler"),
+        ("gen.cpp", PlanReason::MissingFile, "missing_file"),
+        ("odd.cpp", PlanReason::UnsupportedFlag, "unsupported_flag"),
     ] {
         let (ok, out, detail) = coverage_fixture(name, &[(file, reason)], false, "");
         assert!(!ok, "{out}");
