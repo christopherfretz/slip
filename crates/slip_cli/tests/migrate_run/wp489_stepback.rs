@@ -340,7 +340,14 @@ int main() { return XX(legacy::f()); }
 namespace legacy { int spare() { return 42; } }
 ";
     let run = |policy| {
-        let summary = run_with_options(&root, "2", source, policy, &[], &["--site-ladders"]);
+        let summary = run_with_options(
+            &root,
+            "2",
+            source,
+            policy,
+            &[],
+            &["--site-ladders", "--no-old-spelling-aliases"],
+        );
         capture(&root, summary, &[])
     };
     let after = run("");
