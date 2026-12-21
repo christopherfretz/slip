@@ -3,6 +3,8 @@
 use super::*;
 use slip_model::migrate::MigrateRule;
 
+mod incomplete;
+
 const THIRD: Digest = Digest([31; 32]);
 const OTHER: Digest = Digest([32; 32]);
 const KEY: Digest = Digest([33; 32]);
@@ -50,6 +52,15 @@ impl Run {
         failure: Option<Site>,
         diagnostics: &[&str],
     ) -> (blame::Round, bool) {
+        self.judge_rows_missing(rejected, failure, diagnostics, &[])
+    }
+    fn judge_rows_missing(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        missing: &[Digest],
+    ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
@@ -76,6 +87,7 @@ impl Run {
         let report = checked(self.reverse);
         let mut verdict =
             publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
+        verdict.missing.extend(missing);
         for &reader in rejected {
             verdict.rejected.entry(reader).or_default();
         }
@@ -101,7 +113,7 @@ impl Run {
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
         if !more && rejected.is_empty() {
-            assert!(publishable(&report, &verdict, 1, 2));
+            assert_eq!(publishable(&report, &verdict, 1, 2), missing.is_empty());
         }
         (blame, more)
     }

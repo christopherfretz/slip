@@ -1446,7 +1446,6 @@ impl Projection {
                 // any choice from the partial comparison.
                 self.last_round = round;
                 self.checked_slots.clear();
-                blame.no_verdict.clone_from(&verdict.missing);
                 self.observe_judgment(
                     basis.round,
                     context.table,

@@ -589,6 +589,14 @@ impl Projection {
         changed
     }
 
+    fn cancel_incomplete_trials(&mut self, remaining: &[usize]) {
+        let schedule = &mut self.trace.decisions.schedule;
+        for &id in remaining.iter().chain(schedule.waiting.iter().flat_map(|g| &g.ids)) {
+            self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state = "incomplete";
+        }
+        schedule.waiting.clear();
+    }
+
     // A successful probe becomes the reference image. On failure the
     // remaining ids keep the last measured control and go to the FIFO tail.
     fn judge_subset(
@@ -634,6 +642,8 @@ impl Projection {
                     "fresh_turn"
                 } else if advance {
                     "accepted"
+                } else if !self.trace.ledger.complete {
+                    "incomplete"
                 } else {
                     "harm"
                 },
@@ -650,7 +660,7 @@ impl Projection {
                 if self.trace.ledger.complete {
                     self.trace.decisions.schedule.split(self.trace.decisions.pass, &remaining);
                 } else {
-                    self.trace.decisions.schedule.waiting.clear();
+                    self.cancel_incomplete_trials(&remaining);
                 }
                 for id in reject {
                     self.spend_isolated(id);
@@ -703,6 +713,19 @@ impl Projection {
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
+        if !self.trace.ledger.complete
+            && let Some(q) = &ongoing
+            && q.active.is_empty()
+            && !q.fresh
+        {
+            // A partial rollback cannot establish a comparison baseline
+            // or discharge an uncharged reader. Leave any retry to the
+            // ordinary no-verdict path, with no subset reserved against it.
+            self.trace.ledger.audit.measured.clear();
+            self.cancel_incomplete_trials(&[]);
+            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+            return false;
+        }
         if let Some(q) = ongoing.as_mut() {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
