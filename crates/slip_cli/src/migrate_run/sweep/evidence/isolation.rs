@@ -360,10 +360,10 @@ impl Isolation {
         }
         p.trace.ledger.audit.pending.clone_from(&self.active);
         p.trace.ledger.audit.solo = self.active.len() == 1;
-        if *pins != target {
-            p.trace.replacement = Some(target);
-        } else {
+        if *pins == target {
             self.project(p, pins, false);
+        } else {
+            p.trace.replacement = Some(target);
         }
     }
 }
@@ -545,63 +545,17 @@ impl Projection {
         changed
     }
 
-    pub(in super::super) fn isolate(
+    // A successful probe becomes the reference image. On failure the
+    // remaining ids keep the last measured control and go to the FIFO tail.
+    fn judge_subset(
         &mut self,
+        q: &mut Isolation,
         blame: &mut blame::Round,
         pins: &BTreeSet<Digest>,
         cx: Context<'_>,
         live: &BTreeSet<Digest>,
-        budget: bool,
+        fresh: bool,
     ) -> bool {
-        self.trace.decisions.schedule.observed();
-        let mut ongoing = self.trace.isolation.take();
-        if ongoing.as_ref().is_some_and(|q| q.fresh)
-            && !blame.uncharged.is_empty()
-            && !self.trace.ledger.audit.measured.is_empty()
-        {
-            self.trace.isolation = ongoing.take();
-        }
-        let Some(mut q) = ongoing else {
-            if blame.uncharged.is_empty() || self.trace.ledger.audit.measured.is_empty() {
-                return false;
-            }
-            self.begin_isolation(blame, pins, cx, live);
-            if !budget {
-                for e in &mut self.trace.ledger.audit.elements {
-                    if e.state == "unattributed"
-                        && let Some(iso) = e.isolation.as_mut()
-                    {
-                        iso.state = "judge_budget";
-                    }
-                }
-                self.trace.isolation = None;
-                self.trace.replacement = None;
-                self.select_best(pins);
-            }
-            return true;
-        };
-        let fresh = std::mem::take(&mut q.fresh);
-        if fresh {
-            q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
-            for &id in &q.active {
-                self.trace.ledger.audit.elements[id].isolation = Some(Evidence {
-                    round: self.last_round,
-                    uncharged: BTreeSet::new(),
-                    state: "fresh_turn",
-                    control: q.control().map(|c| (c.verify_round, c.overlay)),
-                    since: q.accepted.clone(),
-                });
-            }
-        }
-        self.trace.ledger.audit.measured.clear();
-        if q.control.is_some()
-            && q.active.is_empty()
-            && !fresh
-            && self.trace.decisions.schedule.waiting.is_empty()
-        {
-            blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
-            return false;
-        }
         let current = self.trace.ledger.previous.as_ref().unwrap().clone();
         let mut advance = true;
         if let Some(control) = &q.control
@@ -610,12 +564,6 @@ impl Projection {
             let harm: BTreeSet<_> =
                 current.rejected.intersection(&control.judged.accepted).copied().collect();
             let active = &q.active;
-            if fresh && !harm.is_empty() && !active.is_empty() {
-                self.trace.ledger.audit.measured.clone_from(active);
-                self.trace.isolation = Some(q);
-                self.begin_isolation(blame, pins, cx, live);
-                return true;
-            }
             let mut remaining = Vec::new();
             let mut reject = Vec::new();
             for &id in active {
@@ -651,10 +599,10 @@ impl Projection {
             if advance {
                 q.accepted.extend(&remaining);
             } else {
-                if !self.trace.ledger.complete {
-                    self.trace.decisions.schedule.waiting.clear();
-                } else {
+                if self.trace.ledger.complete {
                     self.trace.decisions.schedule.split(self.trace.decisions.pass, &remaining);
+                } else {
+                    self.trace.decisions.schedule.waiting.clear();
                 }
                 for id in reject {
                     self.spend_isolated(id);
@@ -685,6 +633,73 @@ impl Projection {
                 blame.isolation = Some(q.row(self, "control", &independent));
             }
         }
+        advance
+    }
+
+    pub(in super::super) fn isolate(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+        budget: bool,
+    ) -> bool {
+        self.trace.decisions.schedule.observed();
+        let mut ongoing = self.trace.isolation.take();
+        let audit = &self.trace.ledger.audit;
+        let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
+            && (!blame.newly_rejected.is_empty()
+                || audit
+                    .measured
+                    .iter()
+                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
+        if !audit.measured.is_empty()
+            && (fresh_failed || (ongoing.is_none() && !blame.uncharged.is_empty()))
+        {
+            // The fresh turn made its own changes. Freeze those, too,
+            // without overtaking reservations from the earlier split.
+            self.trace.isolation = ongoing.take();
+            self.begin_isolation(blame, pins, cx, live);
+            if !budget {
+                for e in &mut self.trace.ledger.audit.elements {
+                    if e.state == "unattributed"
+                        && let Some(iso) = e.isolation.as_mut()
+                    {
+                        iso.state = "judge_budget";
+                    }
+                }
+                self.trace.isolation = None;
+                self.trace.replacement = None;
+                self.select_best(pins);
+            }
+            return true;
+        }
+        let Some(mut q) = ongoing else {
+            return false;
+        };
+        let fresh = std::mem::take(&mut q.fresh);
+        if fresh {
+            q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
+            for &id in &q.active {
+                self.trace.ledger.audit.elements[id].isolation = Some(Evidence {
+                    round: self.last_round,
+                    uncharged: BTreeSet::new(),
+                    state: "fresh_turn",
+                    control: q.control().map(|c| (c.verify_round, c.overlay)),
+                    since: q.accepted.clone(),
+                });
+            }
+        }
+        self.trace.ledger.audit.measured.clear();
+        if q.control.is_some()
+            && q.active.is_empty()
+            && !fresh
+            && self.trace.decisions.schedule.waiting.is_empty()
+        {
+            blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
+            return false;
+        }
+        let advance = self.judge_subset(&mut q, blame, pins, cx, live, fresh);
         if !budget {
             for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {
                 self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state =

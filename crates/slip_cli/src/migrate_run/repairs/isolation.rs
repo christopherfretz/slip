@@ -1,5 +1,5 @@
 //! Keep the provenance of a parked repair together with its exact slots.
-use super::*;
+use super::{BTreeSet, Digest, Site, Trials};
 
 impl Trials {
     pub fn live_slots(&self) -> impl Iterator<Item = &Site> {
