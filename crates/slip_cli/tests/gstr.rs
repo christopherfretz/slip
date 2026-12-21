@@ -9,6 +9,8 @@
 mod common;
 #[path = "gstr/wp536.rs"]
 mod wp536;
+#[path = "gstr/zz_review374.rs"]
+mod zz_review374;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
