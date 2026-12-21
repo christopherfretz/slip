@@ -273,3 +273,112 @@ fn wp494_reused_signature_attempt_before_use() {
 fn wp494_reused_signature_use_before_attempt() {
     reused_signature("wp494_use_before_attempt", "int r2 = h(2); int r1 = g(1);");
 }
+
+// Both helper overloads return int, so the base remains Tag<int>.
+// Only the binding within the base-clause changes. The failed q<int>
+// attempt completes D<int> before a later reader needs those bases.
+fn reused_base(name: &str, reader: &str) {
+    let v = migrate(
+        name,
+        "struct Base {};
+namespace old_root { int helper(const Base &); }
+int helper(...);",
+        &format!(
+            "{}
+namespace @ {{ template<class> struct X : Base {{}}; }}
+template<class> struct Tag {{}};
+template<class T> struct D : Tag<decltype(helper(@::X<T>{{}}))> {{}};
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class T, class = enable_if_t<sizeof(D<T>) == 0>> int q(T);
+int q(...);
+int attempt = q(1);
+D<int>* p = nullptr;
+{reader}
+",
+            super::ENABLE
+        ),
+    );
+    if reader.is_empty() {
+        // Only the failed substitution used D. The independent operand
+        // comparison may still refuse, so check the base rows themselves.
+        let records = evidence(&v);
+        for pre in [false, true] {
+            assert!(records.iter().any(|r| r.pre == pre && r.kind == "BaseClause"));
+        }
+        assert!(
+            !v.verdict
+                .as_ref()
+                .unwrap()
+                .findings
+                .iter()
+                .any(|f| f.name == "bindings in the base-clause of D<int>")
+        );
+        return;
+    }
+    refused(&v);
+    let base = row(&v, DerivedChanged, "bindings in the base-clause of D<int>", "slots");
+    assert!(
+        !v.blame
+            .as_ref()
+            .unwrap()
+            .attempts
+            .iter()
+            .any(|r| Some(r.key) == base.key && r.unplaced.is_none())
+    );
+}
+
+#[test]
+fn wp494_reused_base_conversion() {
+    reused_base("wp494_conversion", "Tag<int>* converted = p;");
+}
+
+#[test]
+fn wp494_reused_base_deduction() {
+    // Qualify the call so ADL cannot be a second reader of the bases.
+    reused_base("wp494_deduction", "template<class T> int read(Tag<T>*); int use = ::read(p);");
+}
+
+#[test]
+fn wp494_reused_base_completion() {
+    reused_base("wp494_completion", "D<int> complete;");
+}
+
+#[test]
+fn wp494_reused_base_attempt_only() {
+    reused_base("wp494_attempt_only", "");
+}
+
+#[test]
+fn wp494_bare_variable_use_is_compared() {
+    let v = migrate(
+        "wp494_bare",
+        "",
+        "namespace @ { struct B {}; }
+struct A {};
+template<class U, class V> struct is_base { static constexpr bool value = __is_base_of(U,V); };
+static_assert(!is_base<A, @::B>::value);
+",
+    );
+    accepted(&v);
+    let rows = &v.blame.as_ref().unwrap().attempts;
+    for pre in [false, true] {
+        assert!(rows.iter().any(|r| r.pre == pre
+            && r.kind == "VarInit"
+            && r.unplaced.as_deref() == Some("UnsweptHook")));
+    }
+}
+
+#[test]
+fn wp494_reused_base_return() {
+    reused_base("wp494_return", "Tag<int>* convert(D<int>* x) { return x; }");
+}
+
+#[test]
+fn wp494_reused_base_reference() {
+    reused_base("wp494_reference", "void bind(D<int>& x) { Tag<int>& ref = x; }");
+}
+
+#[test]
+fn wp494_reused_base_static_cast() {
+    reused_base("wp494_cast", "Tag<int>* converted = static_cast<Tag<int>*>(p);");
+}
