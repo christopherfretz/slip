@@ -159,6 +159,7 @@ fn job(observer: Digest, attempt: u64, end: End, shard: Option<Digest>) -> Job {
         attempt,
         end,
         shard,
+        verify: None,
         queued_ns: 0,
         wall_ns: 1_000,
         cpu_ns: 1_000,

@@ -1198,9 +1198,8 @@ pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
 pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
     operator_using(ast, row)
         || body
-            && row.role == RefRole::UsingDecl
             && matches!(row.qualifier.link(), QualLink::Entry(_))
-            && row.enclosing.is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Using)
+            && super::super::holder::using_decl_of_row(ast, row).is_some()
             && row
                 .found
                 .or(row.entity)
@@ -1337,12 +1336,9 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
 /// members of its set). A using-declaration of one class, variable or
 /// enumerator, a `using enum` and a using-directive are not one.
 fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
-    let Some(using) = row.enclosing.filter(|_| row.role == RefRole::UsingDecl) else {
+    let Some(using) = super::super::holder::using_decl_of_row(ast, row) else {
         return false;
     };
-    if ast.decls.get(using).kind() != DeclKind::Using {
-        return false;
-    }
     let mut targets = ast.using_named(using);
     targets.len() > 1
         || targets.any(|named| {
