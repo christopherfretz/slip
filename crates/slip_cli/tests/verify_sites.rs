@@ -337,3 +337,8 @@ fn wp291_checks_the_pack_guard_on_each_image() {
 
 #[path = "verify_sites/pack_routes.rs"]
 mod pack_routes;
+
+#[path = "verify_sites/zz_review_291_r5.rs"]
+mod zz_review_291_r5;
+#[path = "verify_sites/zz_review_291_r6.rs"]
+mod zz_review_291_r6;

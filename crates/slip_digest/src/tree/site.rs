@@ -562,3 +562,7 @@ pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
 
 #[cfg(test)]
 mod pack_tests;
+
+#[cfg(test)]
+#[path = "site/zz_review_291_r6.rs"]
+mod zz_review_291_r6;
