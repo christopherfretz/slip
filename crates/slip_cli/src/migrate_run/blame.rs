@@ -1,6 +1,7 @@
 //! WP-465. Join each piece of judge evidence independently against the exact
 //! image the worker read. No tokenization or lookup is done here.
 
+pub(super) mod directives;
 mod issues;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +28,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub directives: BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>,
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
@@ -49,6 +51,16 @@ impl Survey {
             let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
             let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
             let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_DIRECTIVES) {
+                let fact =
+                    slip_model::migrate::DirectivesFact::from_bytes(row).map_err(malformed)?;
+                for d in fact.entries {
+                    self.directives
+                        .entry((blob.file.clone(), d.file_offset))
+                        .or_default()
+                        .insert(d.nominated);
+                }
+            }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
@@ -398,6 +410,7 @@ fn run_wide(
 
 #[derive(Default)]
 pub(super) struct Round {
+    pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
     pub unattributed: BTreeSet<Digest>,
@@ -467,8 +480,16 @@ impl Round {
             if let Some(unit) = evidence.get(&id) {
                 self.diagnostics(id, unit, &index);
             }
-            for f in report.ladder_findings(&id) {
-                self.add(Some(id), "finding", index.finding(f), finding_detail(f));
+            let findings = report.ladder_findings(&id);
+            let pairs = index.split_pairs(findings);
+            for (i, f) in findings.iter().enumerate() {
+                let target = if let Some((at, pair)) = pairs.get(&i) {
+                    self.splits.entry(at.clone()).or_default().insert(pair.clone());
+                    Target::Edited(at.clone())
+                } else {
+                    index.finding(f)
+                };
+                self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
@@ -701,9 +722,11 @@ mod tests {
             file: PATH.to_vec(),
             line: 99,
             column: 999,
-            source: column
-                .checked_sub(1)
-                .map(|offset| SourcePoint { offset, buffer: content(bytes) }),
+            source: column.checked_sub(1).map(|offset| SourcePoint {
+                offset,
+                buffer: content(bytes),
+                directive: None,
+            }),
             ..Mark::default()
         };
         Finding {

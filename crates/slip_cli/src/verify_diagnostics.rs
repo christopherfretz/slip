@@ -186,6 +186,10 @@ fn write_sources(
             e.bool(mark.source.is_some());
             if let Some(p) = mark.source {
                 e.uv(p.offset).uv(p.buffer.size).digest(&p.buffer.content);
+                e.bool(p.directive.is_some());
+                if let Some((end, split)) = p.directive {
+                    e.uv(end).bool(split);
+                }
             }
         }
     }
@@ -223,7 +227,16 @@ pub(crate) fn restore_sources(
                 if offset >= buffer.size || mark.file.is_empty() {
                     return None;
                 }
-                points.push((mark, SourcePoint { offset, buffer }));
+                let directive = if d.bool().ok()? {
+                    let end = d.uv().ok()?;
+                    if end <= offset || end > buffer.size {
+                        return None;
+                    }
+                    Some((end, d.bool().ok()?))
+                } else {
+                    None
+                };
+                points.push((mark, SourcePoint { offset, buffer, directive }));
             }
         }
     }

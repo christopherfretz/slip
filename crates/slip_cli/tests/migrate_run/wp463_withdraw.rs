@@ -166,7 +166,19 @@ int bad() { return moving()+fixed(); }
     assert_eq!(last.get("overlay"), summary.get("overlay"));
     assert_eq!(last.get("verify_round"), gate.get("verify_round"));
     assert!(rows(last, "refutations").is_empty());
-    wp495_census::check(&summary, 6, 1, 85.7, &[("S3:policy", 1)]);
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(6));
+    assert_eq!(get_u64(census, "stayers"), Some(1));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "S3:policy"), Some(1));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 6);
+    let [first, _] = rows(ladder, "blame") else { panic!("exactly one repair") };
+    let [a, b] = rows(first, "refutations") else { panic!("missing directive pair") };
+    assert_eq!(a.get("target"), b.get("target"));
+    assert_eq!(get_str(a, "blame"), Some("edited"));
+    let end = src.find("legacy::inner;").unwrap() + "legacy::inner;".len();
+    assert!(rows(ladder, "sites").iter().any(|site| get_u64(site, "lo") == Some(end as u64)
+        && get_u64(site, "rung") == Some(1)
+        && get_str(site, "slot") == Some("After/2")));
 
     let vfs = root.join("vfs.json");
     assert_image_contains(&vfs, "m.cpp", "using namespace legacy::inner;");
@@ -177,6 +189,46 @@ int bad() { return moving()+fixed(); }
         "wp500-cascade",
         &root.join("src"),
         &vfs,
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp500_second_reader_cannot_name_the_staying_namespace() {
+    let root = test_root("wp500-missing");
+    let summary = run_with_options(
+        &root,
+        "10",
+        "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\nint x(){return moving();}\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", "#include \"shared.h\"\nint f(){return moving();}\n"),
+            ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let rejected = rows(&rows(ladder, "blame")[1], "refutations");
+    let diagnostic = rejected.iter().find(|r| get_str(r, "reason") == Some("diagnostic")).unwrap();
+    assert!(get_str(diagnostic.get("evidence").unwrap(), "message").unwrap().contains("legacy"));
+    let trial = rejected.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
+    assert_eq!(diagnostic.get("reader"), trial.get("reader"));
+    let slot =
+        rows(ladder, "sites").iter().find(|r| get_str(r, "slot") == Some("After/2")).unwrap();
+    assert_eq!(get_u64(slot, "rung"), Some(0));
+    assert_eq!(get_str(&rows(slot, "refutations")[0], "reason"), Some("directive_pair"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("using namespace ::acme"));
+    assert!(patch.contains("namespace acme {int spare()"));
+    wp343_compile_image(
+        "wp500-missing",
+        &root.join("src"),
+        &root.join("vfs.json"),
         &["m.cpp", "b.cpp", "c.cpp"],
         &patch,
     );

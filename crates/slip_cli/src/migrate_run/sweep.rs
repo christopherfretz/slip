@@ -380,6 +380,8 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
+    paired: BTreeSet<Site>,
     shared_writes: BTreeSet<Digest>,
     declarations: census::Declarators,
     trace: Trace,
@@ -608,6 +610,13 @@ impl Projection {
                 repairs.insert(at.clone());
             } else if limit {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
+                self.ladders.undo(at);
+                changed = true;
+            } else if let Some(pair) = self.splits.get(at).filter(|p| p.len() == 1)
+                && let Some(cx) = context
+                && let Some(slot) = pair.first().unwrap().try_pair(at, &mut self.ladders, cx.rule)
+            {
+                self.paired.insert(slot);
                 self.ladders.undo(at);
                 changed = true;
             } else {
@@ -1231,6 +1240,13 @@ impl Projection {
                 &report,
                 &evidence,
             );
+            self.splits = std::mem::take(&mut blame.splits);
+            let undo = blame.rejected_pairs(
+                std::mem::take(&mut self.paired),
+                basis.tracks,
+                &verdict,
+                &self.ladders,
+            );
             self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
@@ -1240,6 +1256,23 @@ impl Projection {
             self.last_round = round;
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
+                for at in undo {
+                    self.history.entry(at.clone()).or_default().push((
+                        round,
+                        self.ladders.sites[&at].number(),
+                        "directive_pair",
+                    ));
+                    self.ladders.undo(&at);
+                }
+                self.steps += 1;
+                gate = Some(verdict);
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                }
+                self.summarize(self.evidence.len(), self.trials.records.len());
+                continue;
+            }
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);

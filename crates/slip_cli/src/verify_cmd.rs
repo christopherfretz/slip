@@ -905,6 +905,7 @@ mod tests {
             line: 1,
             column: 99,
             source: Some(SourcePoint {
+                directive: Some((12, true)),
                 offset,
                 buffer: Content { size: 50, content: Digest([byte; 32]) },
             }),
