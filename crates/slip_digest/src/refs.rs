@@ -143,8 +143,7 @@ impl Walk<'_> {
                     s.uv(REF_LOCAL).uv(n);
                     return;
                 }
-                s.uv(REF_NONE);
-                s.indeterminate(cause.unwrap_or(Cause::Unaccounted("ref/no-key")));
+                s.uv(REF_NONE).indeterminate(cause.unwrap_or(Cause::Unaccounted("ref/no-key")));
             }
         }
     }

@@ -1782,6 +1782,19 @@ mod tests {
         });
     }
 
+    // Digest §4.3. Neither kind of local acquires a standalone key
+    // when the declaration is assigned an ordinal in this stream.
+    #[test]
+    fn wp540_declaring_a_variable_or_alias_does_not_create_a_key() {
+        with_walk("void f() { typedef int A; A v; }", |w| {
+            for (name, kind) in [("A", DeclKind::Typedef), ("v", DeclKind::Var)] {
+                let d = named(w, name, kind)[0];
+                assert_eq!(write(w, d).cause(), None);
+                assert_eq!(w.key(d), KeyRes::None(Some(crate::keys::LOCAL_ENTITY)));
+            }
+        });
+    }
+
     // A member of a local class is written in place too. Its own key
     // takes precedence over any ordinal in the enclosing stream.
     #[test]
