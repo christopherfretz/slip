@@ -13,6 +13,7 @@ const ADL: &str = "namespace legacy { struct T {}; }\n\
                    namespace legacy { int operator+(T,T) { return 3; } }\n\
                    int sum() { legacy::T t; return t + t; }\n";
 const IMPORT: &str = "namespace legacy { using ::acme::operator+; }";
+const IMPORT_F: &str = "namespace legacy { using ::acme::f; }";
 
 fn id(row: &Value, field: &str) -> Digest {
     Digest::from_hex(get_str(row, field).unwrap()).unwrap()
@@ -20,9 +21,13 @@ fn id(row: &Value, field: &str) -> Digest {
 
 fn creation(round: &Value, import: &str) -> Vec<Digest> {
     let ladder = round.get("site_ladders").unwrap();
-    let forwarder =
-        rows(ladder, "repairs").iter().find(|r| get_str(r, "kind") == Some("forwarder")).unwrap();
-    assert_eq!(get_str(forwarder, "text").unwrap().trim(), import);
+    let forwarder = rows(ladder, "repairs")
+        .iter()
+        .find(|r| {
+            get_str(r, "kind") == Some("forwarder")
+                && get_str(r, "text").map(str::trim) == Some(import)
+        })
+        .unwrap();
     let mut keys: Vec<_> =
         strs(forwarder, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
     keys.sort_unstable();
@@ -32,19 +37,20 @@ fn creation(round: &Value, import: &str) -> Vec<Digest> {
     keys
 }
 
-fn provenance(summary: &Value, pass: u64, keys: &[Digest]) {
+fn provenance(summary: &Value, origins: &[(u64, &[Digest])]) {
     let entries = summary.get("created_units").map_or(&[][..], |v| v.as_array().unwrap());
-    assert_eq!(entries.len(), keys.len(), "published created_units");
+    let expected: BTreeSet<_> =
+        origins.iter().flat_map(|&(pass, keys)| keys.iter().map(move |&key| (pass, key))).collect();
+    assert_eq!(entries.len(), expected.len(), "published created_units");
     let listed: BTreeSet<_> = entries
         .iter()
         .map(|r| {
-            assert_eq!(get_u64(r, "pass"), Some(pass));
             assert_eq!(get_str(r, "repair"), Some("forwarder"));
             assert_ne!(id(r, "unit"), Digest([0; 32]));
-            id(r, "key")
+            (get_u64(r, "pass").unwrap(), id(r, "key"))
         })
         .collect();
-    assert_eq!(listed.into_iter().collect::<Vec<_>>(), keys);
+    assert_eq!(listed, expected);
 }
 
 // Check each stored image before inspecting the final publication.
@@ -114,7 +120,7 @@ fn check(tag: &str, main: &str, extra: &[(&str, &str)], limit: &str, tus: &[&str
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let keys = creation(&rounds_of(&result)[0], IMPORT);
-    provenance(&result, 1, &keys);
+    provenance(&result, &[(1, &keys)]);
     let file = root.join("src").join(tus.last().unwrap());
     let mut offsets = Vec::new();
     let mut base = None;
@@ -142,23 +148,23 @@ fn wp530_three_banks_move_the_forwarder_offset_in_the_same_file() {
     assert!(offsets[0] < offsets[1] && offsets[1] < offsets[2], "{offsets:?}");
 }
 
+fn shared_reader(shadow: &str) -> String {
+    format!(
+        "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
+         namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+    )
+}
+
 // The shared macro pins f while the two readers disagree on h. Pass 1
 // repairs h. Pass 2 can then move f, and the ADL call needs a forwarder.
 // Adding the wrap reader makes the final gate drop the pass-2 suffix.
 fn delayed_forwarder(replay: bool) {
-    const IMPORT_F: &str = "namespace legacy { using ::acme::f; }";
     let root = test_root(if replay { "wp530-drop" } else { "wp530-delayed" });
     let declared = root.join("declared");
-    let reader = |shadow: &str| {
-        format!(
-            "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
-         namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
-        )
-    };
-    let main = reader("")
+    let main = shared_reader("")
         + "namespace legacy { struct Arg {}; }\n\
                              int foo() { legacy::Arg a; return f(&a); }\n";
-    let second = reader("int h();");
+    let second = shared_reader("int h();");
     let mut files = vec![
         ("b.cpp", second.as_str()),
         ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
@@ -198,7 +204,7 @@ fn delayed_forwarder(replay: bool) {
         assert!(rows(&result, "replays").is_empty());
         keys.as_slice()
     };
-    provenance(&result, 2, published);
+    provenance(&result, &[(2, published)]);
     publication(&root, &store, &result, published, &tus, IMPORT_F);
 }
 
@@ -234,7 +240,7 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let keys = creation(&rounds_of(&summary)[0], IMPORT);
-    provenance(&summary, 1, &keys);
+    provenance(&summary, &[(1, &keys)]);
     let file = root.join("src/b.cpp");
     let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
     for pass in [first, second] {
@@ -276,4 +282,60 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
             && rows(&summary, "created_units").iter().any(|u| id(u, "unit") == id(pin, "key"))
     }));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
+}
+
+// Each macro depends on the previous move. The two readers first agree
+// on h, then f, then g. The early reader needs its own unrelated import.
+#[test]
+fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
+    const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
+    let root = test_root("wp530-each");
+    let declared = root.join("declared");
+    let main = shared_reader("")
+        + "namespace legacy { struct Arg {}; }\n\
+           int foo() { legacy::Arg a; return g(&a); }\n\
+           int* bar() { legacy::Arg a; return f(&a); }\n";
+    let defs = "namespace legacy { template<class T> int* f(T*){return nullptr;} }\n\
+                namespace legacy { template<class T> int g(T*){return 0;} }\n";
+    let shared = "#define FUN ::legacy::f\nstatic int* use(){return FUN(legacy::h());}\n\
+                  #define LATE ::legacy::g\nstatic int two(){return LATE(legacy::f((int*)0));}\n";
+    let summary = run_with_options(
+        &root,
+        "7",
+        &main,
+        "stay legacy::Arg\nstay legacy::T\n",
+        &[
+            ("b.cpp", &shared_reader("int h(); int f(int*);")),
+            ("shared.h", shared),
+            ("defs.h", defs),
+            ("early.cpp", ADL),
+        ],
+        &["--site-ladders", "--passes", "3", "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    assert!(rows(&summary, "replays").is_empty());
+    let [first, second, third] = rounds_of(&summary) else { panic!("{summary:?}") };
+    let op = creation(first, IMPORT);
+    let f = creation(second, IMPORT_F);
+    let g = creation(third, IMPORT_G);
+    provenance(&summary, &[(1, &op), (2, &f), (3, &g)]);
+    let passes = rows(&summary, "passes");
+    assert_eq!(passes.len(), 3);
+    let mut keys = Vec::new();
+    let imports = [("early.cpp", IMPORT), ("defs.h", IMPORT_F), ("defs.h", IMPORT_G)];
+    for (i, new) in [op, f, g].into_iter().enumerate() {
+        keys.extend(new);
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), 2 * (i + 1));
+        let image = bank(&store, &passes[i], &keys);
+        for &(file, import) in &imports[..=i] {
+            import_offset(&store, &image, &root.join("src").join(file), import);
+        }
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    for import in [IMPORT_F, IMPORT_G] {
+        assert_eq!(patch.matches(import).count(), 1, "{patch}");
+    }
+    publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp", "early.cpp"], IMPORT);
 }
