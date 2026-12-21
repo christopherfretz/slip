@@ -6129,3 +6129,6 @@ mod default_argument_operands;
 
 #[path = "verify_job/default_argument_uses.rs"]
 mod default_argument_uses;
+
+#[path = "verify_job/zz_wp508_probes.rs"]
+mod zz_wp508_probes;
