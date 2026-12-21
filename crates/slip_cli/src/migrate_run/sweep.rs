@@ -795,6 +795,7 @@ impl Projection {
                     &self.pins,
                     round,
                     !self.trace.cursor.provisional.contains(at),
+                    self.trace.isolated_write(at),
                 );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
@@ -1145,7 +1146,7 @@ impl Projection {
             })
             .collect();
         let guards = self.live_guards();
-        json_obj(vec![
+        let mut fields = vec![
             ("ledger", self.trace.ledger.report()),
             ("ledger_skips", self.skipped_sites()),
             ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
@@ -1166,12 +1167,7 @@ impl Projection {
             ("blame", self.trace.widening.report(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
             ("withdrawal", self.withdrawal.json()),
-            (
-                "shared_writes",
-                Value::Array(
-                    self.shared_writes.iter().map(|k| Value::Str(k.to_string())).collect(),
-                ),
-            ),
+            ("shared_writes", evidence::keys(&self.shared_writes)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
@@ -1179,7 +1175,12 @@ impl Projection {
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
             ("sites", Value::Array(rows)),
             ("macro_definitions", Value::Array(self.definitions.clone())),
-        ])
+        ];
+        if let Some(schedule) = self.trace.decisions.schedule(passes, self.trace.terminal.is_some())
+        {
+            fields.push(("pin_schedule", schedule));
+        }
+        json_obj(fields)
     }
 
     // Commit after the decisions for this comparison and before any
@@ -1583,6 +1584,7 @@ impl Projection {
             if choosing {
                 self.trace.replacement = self.trace.ledger.audit.decide(
                     &mut self.trace.decisions,
+                    pass + 1,
                     &map_pins,
                     &blame,
                     &self.ladders,
@@ -1609,6 +1611,12 @@ impl Projection {
                 }
                 if self.trace.replacement.is_some() {
                     self.step_before_replan(&mut blame, round, context, &live);
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    gate = Some(verdict);
+                    continue;
+                }
+                if blame.no_verdict.is_empty() && self.reserve_half(&map_pins) {
+                    self.summarize(self.evidence.len(), self.trials.records.len());
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     gate = Some(verdict);
                     continue;
@@ -2583,6 +2591,15 @@ mod physical_tests {
         }
         pass.proposals.observe(site(FILE, 42, 43), &[MOVING], reason);
         pass.finish(&Offers::default(), &ContestTally::default())
+    }
+
+    pub(super) fn wrap_and_forwarder() -> (Projection, Physical, Site, BTreeSet<Digest>) {
+        (
+            plan(Reason::None),
+            repairs_at_origin(),
+            site(FILE, 42, 43),
+            BTreeSet::from([MOVING, OTHER]),
+        )
     }
 
     fn repairs_at_origin() -> Physical {
