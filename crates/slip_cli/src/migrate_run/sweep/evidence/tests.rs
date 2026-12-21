@@ -185,7 +185,8 @@ fn wp510_split_trials_keep_the_other_half_queued_ahead_of_one_deferred_retry() {
     let mut after = image(2, &[HELD, A, PEER, B]);
     after.rejected.extend([FIRST, SECOND, THIRD]);
     let mut blame = blame::Round::default();
-    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    // Neither element is implicated yet. Both still need a trial.
+    blame.first.insert(FIRST, blame::Target::Unedited(at(3)));
     audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
     let released = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
     assert_eq!(released, before.pins);
@@ -271,4 +272,98 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
     assert_eq!(decisions.removed, 0);
     assert_eq!(audit.elements[removed].state, "reverted");
     assert_eq!(audit.elements[kept].state, "accepted");
+}
+
+#[test]
+fn wp517_findings_charge_new_or_released_keys_once_and_only_in_their_reader() {
+    let (table, ladders) = fixture();
+    for releasing in [false, true] {
+        let mut audit = Audit::default();
+        let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+        let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+        let held = propose(&mut audit, &table, &ladders, 1, at(3), HELD);
+        let mut before = image(1, &[HELD]);
+        let mut after = image(2, &[HELD, B]);
+        if releasing {
+            before.pins.extend([A, PEER]);
+        } else {
+            after.pins.extend([A, PEER]);
+        }
+        before.accepted.extend([FIRST, SECOND]);
+        before.rejected.insert(THIRD);
+        after.rejected.extend([FIRST, SECOND, THIRD]);
+        let mut blame = blame::Round::default();
+        blame.finding_keys.insert(FIRST, BTreeSet::from([A, PEER, HELD]));
+        blame.finding_keys.insert(SECOND, BTreeSet::from([B]));
+        blame.finding_keys.insert(THIRD, BTreeSet::from([A, B]));
+        blame.first.insert(FIRST, blame::Target::Unedited(at(3)));
+        blame.first.insert(SECOND, blame::Target::Unit(B));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        assert_eq!(audit.elements[a].harmed, BTreeSet::from([FIRST]));
+        assert_eq!(audit.elements[b].harmed, BTreeSet::from([SECOND]));
+        assert!(audit.elements[held].harmed.is_empty());
+        assert_eq!(blame.newly_rejected.len(), 2);
+        for (row, id) in blame.newly_rejected.iter().zip([a, b]) {
+            assert_eq!(row.get("elements"), Some(&Value::Array(vec![json_u64(id as u64)])));
+        }
+        assert_eq!(audit.causes.len(), 1);
+        assert_eq!(audit.causes.get(&Origin::Unit(B)), Some(&b));
+    }
+}
+
+#[test]
+fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
+    let (table, ladders) = fixture();
+    for reverse in [false, true] {
+        let mut audit = Audit::default();
+        let mut inputs = [(at(1), A), (at(2), B)];
+        if reverse {
+            inputs.reverse();
+        }
+        let [mut a, mut b] =
+            inputs.map(|(origin, key)| propose(&mut audit, &table, &ladders, 1, origin, key));
+        if reverse {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let mut before = image(1, &[HELD]);
+        let mut after = image(2, &[HELD, A, PEER, B]);
+        before.accepted.extend([FIRST, SECOND, THIRD]);
+        after.rejected.extend([FIRST, SECOND, THIRD]);
+        let mut blame = blame::Round::default();
+        blame.finding_keys.insert(FIRST, BTreeSet::from([PEER]));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        let mut decisions = Decisions::default();
+        let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+        assert_eq!(pins, before.pins);
+        assert_eq!(audit.elements[a].state, "reverted");
+        assert_eq!(audit.elements[b].state, "split");
+        assert_eq!(audit.next_batch(&mut decisions, &pins), Some(BTreeSet::from([HELD, B])));
+        assert_eq!(audit.next_batch(&mut decisions, &pins), None);
+        assert_eq!(audit.elements[a].reapplied, 0);
+        assert!(!audit.elements[a].deferred);
+        assert_eq!(audit.pending, [b]);
+    }
+}
+
+#[test]
+fn wp517_split_preserves_a_trial_with_as_much_linked_help_as_harm() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+    audit.elements[a].signals.helped.insert(Digest([8; 32]));
+    let mut before = image(1, &[HELD]);
+    let mut after = image(2, &[HELD, A, PEER, B]);
+    before.accepted.extend([FIRST, SECOND, THIRD]);
+    after.rejected.extend([FIRST, SECOND, THIRD]);
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    let mut decisions = Decisions::default();
+    let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    assert_eq!(pins, BTreeSet::from([HELD, A, PEER]));
+    assert_eq!(audit.elements[a].state, "accepted");
+    assert_eq!(audit.next_batch(&mut decisions, &pins), Some(after.pins));
+    assert_eq!(audit.pending, [b]);
+    assert_eq!(audit.elements[a].reapplied, 0);
 }

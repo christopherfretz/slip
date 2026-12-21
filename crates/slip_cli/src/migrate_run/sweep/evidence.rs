@@ -123,6 +123,7 @@ pub(super) struct Audit {
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
     directives: BTreeMap<Site, usize>,
+    rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
     measured: Vec<usize>,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
@@ -239,6 +240,11 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
+    pub(super) fn rejected_placement(&self, at: &Site) -> Option<&BTreeSet<Digest>> {
+        let Site::Range(r) = at else { return None };
+        self.rejected_placements.get(r)
+    }
+
     // A co-location changes the placement of the declaration, not the
     // spelling of its triggering lookup. Judge the body by its surveyed
     // extent even when the new plan no longer offers that lookup.
@@ -256,24 +262,27 @@ impl Audit {
             }
             let Origin::Site(SiteId::Range(source)) = &e.origin else { continue };
             let mut readers = BTreeSet::new();
+            let mut placed = BTreeSet::new();
             for (at, signal) in &blame.sites {
                 if signal.quality() == ledger::Quality::Follow {
                     continue;
                 }
                 let Site::Range(r) = at else { continue };
-                if table
+                for d in table
                     .declarations
                     .get(&r.path)
                     .into_iter()
                     .flatten()
-                    .any(|d| d.lo <= r.lo && r.hi <= d.hi && !d.keys.is_disjoint(&e.keys))
+                    .filter(|d| d.lo <= r.lo && r.hi <= d.hi && !d.keys.is_disjoint(&e.keys))
                 {
+                    placed.extend(d.keys.intersection(&e.keys).copied());
                     readers.extend(&signal.helped);
                 }
             }
             if readers.is_empty() {
                 continue;
             }
+            self.rejected_placements.insert(source.clone(), placed);
             let at = Site::Range(source.clone());
             if ladders.sites.contains_key(&at) {
                 blame.repair_vote(&at, &readers);
@@ -411,6 +420,8 @@ impl Audit {
         }
         for &reader in current.rejected.intersection(&previous.accepted) {
             let first = blame.first.get(&reader);
+            let findings = blame.finding_keys.get(&reader);
+            let changed = |key: &Digest| previous.pins.contains(key) != current.pins.contains(key);
             let (target, participants) = match first {
                 Some(blame::Target::Edited(at) | blame::Target::Unedited(at)) => {
                     (Some(Source::Site(at.clone())), transition::participants(ladders, table, at))
@@ -421,10 +432,13 @@ impl Audit {
             let mut links = Vec::new();
             for &id in &trial {
                 let e = &mut self.elements[id];
-                if participants.intersection(&e.keys).any(|key| adopted.contains(key)) {
+                let diagnostic = participants.intersection(&e.keys).any(changed);
+                let finding = findings.is_some_and(|keys| keys.intersection(&e.keys).any(changed));
+                if diagnostic || finding {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
-                    if let Some(source) = &target {
+                    // An independent finding cannot explain an unrelated first diagnostic.
+                    if diagnostic && let Some(source) = &target {
                         self.causes.entry(Origin::of(source, ladders)).or_insert(id);
                     }
                 }
@@ -508,11 +522,12 @@ impl Audit {
                 };
             let prior = decisions.retry.contains(&id);
             decisions.decided.insert((e.origin.clone(), e.kind));
-            e.state = if halve {
-                "split"
-            } else if direct {
+            let costly = e.harmed.len() > e.signals.helped.len();
+            e.state = if direct || (halve && costly) {
                 "reverted"
-            } else if !prior && e.harmed.len() > e.signals.helped.len() {
+            } else if halve && e.harmed.is_empty() {
+                "split"
+            } else if !prior && costly {
                 e.deferred = true;
                 decisions.deferred.insert((e.harmed.len(), id));
                 "deferred"
@@ -536,9 +551,12 @@ impl Audit {
         }
         decisions.removed += pins.difference(&remaining).count();
         if halve {
+            // Only unlinked trials still need an isolated judgment.
+            batch.retain(|&id| self.elements[id].state == "split");
             let (left, right) = batch.split_at(batch.len() / 2);
-            decisions.halves.push_front(right.to_vec());
-            decisions.halves.push_front(left.to_vec());
+            for half in [right, left].into_iter().filter(|h| !h.is_empty()) {
+                decisions.halves.push_front(half.to_vec());
+            }
         }
         (remaining != *pins).then_some(remaining)
     }

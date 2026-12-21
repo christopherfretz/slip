@@ -352,8 +352,13 @@ fn directive(harm: bool) {
     let first = rows(&passes[0], "refutations");
     assert_eq!(first.len(), if harm { 2 } else { 3 });
     assert!(first.iter().all(|r| r.get("target") == trial.get("origin")));
-    let patch = remainder(&root, &result, &["m.cpp", "b.cpp", "c.cpp"]);
     if harm {
+        // WP-518 extends the exhausted directive ladder. Today withdrawal
+        // reaches the base after the two original readers reject again.
+        assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+        assert!(passes.len() <= 8 && !rows(&result, "frozen_observers").is_empty());
+        assert!(rows(passes.last().unwrap(), "refutations").is_empty());
+        assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
         let bad = unit(&result, "/c.cpp").get("observer").unwrap();
         assert_eq!(get_str(trial, "state"), Some("reverted"));
         assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
@@ -366,8 +371,9 @@ fn directive(harm: bool) {
         }
         assert!(rows(&passes[1], "refutations").iter().any(|r| r.get("reader") == Some(bad) && get_str(r, "reason") == Some("diagnostic")));
         assert_eq!(rows(trial, "spent_repairs").len(), 1);
-        assert!(!patch.contains("+using namespace ::acme;"));
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
     } else {
+        let patch = remainder(&root, &result, &["m.cpp", "b.cpp", "c.cpp"]);
         assert_eq!(get_str(trial, "state"), Some("accepted"));
         assert_eq!(get_u64(trial, "harmed"), Some(0));
         assert!(rows(trial, "spent_repairs").is_empty());

@@ -178,7 +178,7 @@ impl Projection {
     ) -> bool {
         if number == 0 {
             if limit
-                || !self.nominations.get(at).is_some_and(|choices| choices.len() == 1)
+                || self.nominations.get(at).is_none_or(|choices| choices.len() != 1)
                 || !self.ladders.advance(at)
             {
                 return false;

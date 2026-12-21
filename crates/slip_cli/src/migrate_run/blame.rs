@@ -615,7 +615,10 @@ impl Round {
             }
             let pairs = index.split_pairs(findings);
             for (i, f) in findings.iter().enumerate() {
-                if let Some(key) = f.key {
+                use slip_model::verdict::FindingKind::{Added, Changed, Removed};
+                if matches!(f.kind, Changed | Added | Removed)
+                    && let Some(key) = f.key
+                {
                     let keys = self.finding_keys.entry(id).or_default();
                     keys.insert(key);
                     keys.extend(survey.unit(key));
