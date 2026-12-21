@@ -42,7 +42,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
+       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
@@ -865,6 +865,8 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub site_ladders: bool,
+    pub judge_rounds: Option<u64>,
     pub no_tests: bool,
     pub keep: bool,
     pub jobs: Option<usize>,
@@ -898,6 +900,10 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--site-ladders" if !o.site_ladders => o.site_ladders = true,
+            "--judge-rounds" if o.judge_rounds.is_none() => {
+                o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
+            }
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
             "--keep" if !o.keep => o.keep = true,
@@ -916,8 +922,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            "--site-ladders" | "--judge-rounds" | "--plan-only" | "--no-tests" | "--keep"
+            | "-j" | "--slip" | "--verify-timeout" | "--history-dir" | "--test-timeout"
+            | "--fresh-baseline" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -925,6 +932,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             a => return Err(format!("unexpected argument `{a}`")),
         }
     }
+    migrate::check_judge_limit(o.site_ladders, o.judge_rounds)?;
     if o.target.is_empty() {
         return Err("missing target".to_owned());
     }
@@ -1068,6 +1076,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
+        site_ladders: o.site_ladders,
+        judge_rounds: o.judge_rounds,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
@@ -1229,6 +1239,24 @@ pub fn witnesses(t: &Target) -> Vec<Witness> {
     w
 }
 
+fn movement_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let share = |row| migrate::movement(row).map(|(m, s)| migrate::moved_text(m, s));
+    put("moved_owned", share(point));
+    if let Some(written) = point.get("written_declarations") {
+        put("moved_written", share(written));
+    }
+}
+
+fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    if let Some(Value::Bool(enabled)) = point.get("site_ladders") {
+        put("site_ladders", Some(enabled.to_string()));
+        put(
+            "judge_rounds",
+            point.get("judge_rounds").and_then(Value::as_u64).map(|n| n.to_string()),
+        );
+    }
+}
+
 /// The text line of a run (`spec/harness.md` §6.6.1), from its history
 /// point and its result file.
 pub fn line(point: &Value, result: Option<&Value>) -> String {
@@ -1269,12 +1297,11 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     put("status", text(point, "status"));
     put("stop_reason", text(point, "stop_reason"));
     put("rounds", num(point, "rounds").map(|n| n.to_string()));
+    ladder_fields(point, &mut put);
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
-    // WP-404: completeness, the last round's movers over its movers and stayers.
-    let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
-    put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    movement_fields(point, &mut put);
     if let Some(count) = num(point, "unobserved_count") {
         put("unobserved", Some(count.to_string()));
     }
@@ -1468,7 +1495,7 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
         let moved = p.moved_pct().map_or_else(|| "-".to_owned(), |m| format!("{m:.1}"));
         let _ = writeln!(
             s,
-            "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8.0}",
+            "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8.0}{}",
             name,
             points.len(),
             p.commit.chars().take(10).collect::<String>(),
@@ -1477,7 +1504,8 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
             p.totals.wrong,
             moved,
             p.rounds,
-            p.wall_secs()
+            p.wall_secs(),
+            p.judge_label()
         );
     }
     s
@@ -1487,6 +1515,16 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
 const COLORS: [&str; 8] =
     ["#2563eb", "#16a34a", "#d97706", "#9333ea", "#0891b2", "#be123c", "#4d7c0f", "#475569"];
 
+fn movement_panels(census: bool, step: f64) -> Vec<(&'static str, f64)> {
+    let mut panels =
+        vec![("verified + verified_by_outcome %", 0.0), ("moved % (movers final / round 1)", step)];
+    if census {
+        panels.push(("moved % (owned entities)", 2.0 * step));
+        panels.push(("moved % (written declarations)", 3.0 * step));
+    }
+    panels
+}
+
 /// The SVG of `target plot`: per target, verified + vbo % and moved % by
 /// run, and a red ring on each run with `wrong` above 0.
 #[allow(clippy::cast_precision_loss, reason = "plot coordinates")]
@@ -1495,18 +1533,16 @@ pub fn render_svg(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
     let plot_w = width - left - 220.0;
     let runs = histories.values().map(Vec::len).max().unwrap_or(0).max(2);
     let x = |i: usize| left + plot_w * (i as f64) / ((runs - 1) as f64);
-    let height = top + 2.0 * panel_h + gap + 40.0;
+    let census = histories.values().flatten().any(|p| p.written.is_some());
+    let height =
+        top + 2.0 * panel_h + gap + 40.0 + if census { 2.0 * (panel_h + gap) } else { 0.0 };
     let mut s = String::new();
     let _ = writeln!(
         s,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="12">"#
     );
     let _ = writeln!(s, r#"<rect width="100%" height="100%" fill="white"/>"#);
-    let panels = [
-        ("verified + verified_by_outcome %", 0.0),
-        ("moved % (movers final / round 1)", panel_h + gap),
-    ];
-    for (title, off) in panels {
+    for (title, off) in movement_panels(census, panel_h + gap) {
         let y0 = top + off;
         let _ = writeln!(
             s,
@@ -1563,6 +1599,12 @@ pub fn render_svg(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
             (!p.plan_only).then(|| p.pct(p.totals.verified + p.totals.verified_by_outcome))
         });
         series(panel_h + gap, &HistoryPoint::moved_pct);
+        if census {
+            series(2.0 * (panel_h + gap), &|p| p.owned.and_then(|(m, s)| migrate::moved_pct(m, s)));
+            series(3.0 * (panel_h + gap), &|p| {
+                p.written.and_then(|(m, s)| migrate::moved_pct(m, s))
+            });
+        }
         let ly = top + 14.0 * (k as f64) + 4.0;
         let _ = writeln!(
             s,
