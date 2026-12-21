@@ -3,6 +3,7 @@
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::*;
+use std::collections::BTreeSet;
 
 fn central_type(friend: bool) -> Value {
     let root = test_root("wp541-central");
@@ -51,6 +52,27 @@ fn wp541_central_type_has_one_pin_and_terminates() {
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(8));
     assert_eq!(get_str(pins[0], "state"), Some("accepted"));
     assert_eq!(get_u64(pins[0], "reapplied"), Some(1));
+    assert_eq!(pins[0].get("deferred"), Some(&Value::Bool(true)));
+    // The two pin comparisons are the initial trial and its one
+    // scheduled cost retry on an advanced control. A repeated proposal
+    // under another id would have a separate element in this list.
+    let element = get_u64(pins[0], "id").unwrap();
+    let mut tried = BTreeSet::new();
+    let mut pin_rounds = Vec::new();
+    let judgments = rows(ladder, "blame");
+    assert_eq!(judgments.len(), 8);
+    for (i, pair) in judgments.windows(2).enumerate() {
+        let control = get_str(&pair[0], "overlay").unwrap();
+        for trial in rows(&pair[1], "trial_elements") {
+            let id = get_u64(trial, "element").unwrap();
+            assert!(tried.insert((id, control)), "duplicate trial {id} on {control}");
+            if id == element {
+                pin_rounds.push(i + 2);
+            }
+        }
+    }
+    assert_eq!(pin_rounds, [4, 7]);
+    assert_eq!(tried.len(), 4);
     let forwarders: Vec<_> = rows(ladder, "elements")
         .iter()
         .filter(|e| get_str(e, "kind") == Some("forwarder"))
@@ -78,4 +100,9 @@ fn wp541_hidden_friend_publishes_in_four_judgments() {
         .collect();
     assert_eq!(pins.len(), 1);
     assert_eq!(get_u64(pins[0], "harmed"), Some(0));
+    assert_eq!(get_u64(pins[0], "reapplied"), Some(0));
+    assert!(!rows(ladder, "elements").iter().any(|e| get_str(e, "kind") == Some("forwarder")));
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty() && rows(gate, "missing").is_empty());
 }

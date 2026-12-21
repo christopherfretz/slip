@@ -95,9 +95,15 @@ fn wp541_same_text_two_anchors_and_changed_reader_only_once() {
     assert_eq!(request(&mut audit, &alias, 3), 0);
     assert_eq!(audit.pending, [0]);
     assert!(audit.adoptable(0));
-    audit.pending.clear();
-    audit.elements[0].state = "refuted";
-    audit.elements[0].harmed.insert(FIRST);
+    let mut previous = image(3, &[]);
+    previous.accepted.insert(FIRST);
+    let mut rejected = image(4, &[]);
+    rejected.rejected.insert(FIRST);
+    rejected.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
+    audit.solo = true;
+    audit.measure(Some(&previous), &rejected, &mut blame::Round::default(), &ladders, &table);
+    assert_eq!(audit.elements[0].state, "refuted");
+    assert_eq!(audit.elements[0].harmed, BTreeSet::from([FIRST]));
     audit.control_inputs(&tracks, &[]);
     assert_eq!(request(&mut audit, &alias, 4), 0);
     assert!(!audit.adoptable(0));

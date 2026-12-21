@@ -43,7 +43,14 @@ impl Identity {
 // Each judged control shares one small input signature per reader with
 // all proposals tried against it. Files absent from the overlay and files
 // present with their original bytes have the same effect.
-pub(super) type Inputs = Arc<BTreeMap<Digest, Digest>>;
+type Inputs = Arc<BTreeMap<Digest, Digest>>;
+
+// Only a new proposal after a verdict spends this retry. Isolation and
+// cost deferral are comparisons of an outstanding proposal.
+pub(super) struct Memory {
+    against: Inputs,
+    pub(super) retried: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Owners {
@@ -53,16 +60,20 @@ pub(super) struct Owners {
 }
 
 impl Owners {
-    pub(super) fn control(&self) -> Inputs {
-        self.control.clone()
+    pub(super) fn memory(&self) -> Memory {
+        Memory { against: self.control.clone(), retried: false }
+    }
+
+    pub(super) fn compare(&self, e: &mut Element) {
+        e.memory.against = self.control.clone();
     }
 
     pub(super) fn eligible(&self, e: &Element) -> bool {
         !e.is_pin()
             && matches!(e.state, "refuted" | "withdrawn" | "reverted")
-            && !e.retried
+            && !e.memory.retried
             && e.harmed.iter().any(|reader| {
-                matches!((e.against.get(reader), self.control.get(reader)),
+                matches!((e.memory.against.get(reader), self.control.get(reader)),
                     (Some(old), Some(now)) if old != now)
             })
     }

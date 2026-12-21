@@ -73,10 +73,7 @@ struct Element {
     progress: bool,
     deferred: bool,
     reapplied: usize,
-    // The unique owner of this content also owns its refutation memory.
-    // Isolation replays and cost deferrals do not spend the changed-input retry.
-    against: identity::Inputs,
-    retried: bool,
+    memory: identity::Memory,
     isolation: Option<isolation::Evidence>,
 }
 
@@ -222,8 +219,7 @@ impl Audit {
             progress: false,
             deferred: false,
             reapplied: 0,
-            against: self.owners.control(),
-            retried: false,
+            memory: self.owners.memory(),
         });
         self.pending.push(id);
         id
@@ -332,8 +328,7 @@ impl Audit {
                     e.state = "trial";
                     self.pending.push(owner);
                 } else if self.owners.eligible(e) {
-                    e.retried = true;
-                    e.against = self.owners.control();
+                    e.memory.retried = true;
                     e.state = "trial";
                     e.round = round;
                     e.evidence_round = evidence_round;
@@ -394,8 +389,7 @@ impl Audit {
             progress: false,
             deferred: false,
             reapplied: 0,
-            against: self.owners.control(),
-            retried: false,
+            memory: self.owners.memory(),
             isolation: None,
         });
         if state == "trial" {
@@ -679,7 +673,7 @@ impl Audit {
         // Earlier subsets can change the control while this proposal waits.
         // Its verdict is evidence about the control it actually faced.
         for &id in &trial {
-            self.elements[id].against = self.owners.control();
+            self.owners.compare(&mut self.elements[id]);
         }
         let solo = std::mem::take(&mut self.solo) && trial.len() == 1;
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));

@@ -904,6 +904,13 @@ impl Projection {
         false
     }
 
+    fn restore_attempts(&mut self, target: &Site, replay: bool) {
+        self.trace.cursor.apply_spent(target, &mut self.trials);
+        if !replay {
+            self.trace.ledger.audit.reopen(target, &mut self.trials);
+        }
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -942,16 +949,13 @@ impl Projection {
                 .map_or_else(|| self.repair_subjects(at, movers), |req| req.pin_subjects(movers));
             let direct = subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
-                self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
                 let allow_pin = !exhausted
                     && !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers);
                 let replay = self.trace.isolated_write(at);
-                if replay.is_none() {
-                    self.trace.ledger.audit.reopen(&target, &mut self.trials);
-                }
+                self.restore_attempts(&target, replay.is_some());
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,

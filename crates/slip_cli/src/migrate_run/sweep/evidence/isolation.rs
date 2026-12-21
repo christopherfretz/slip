@@ -944,6 +944,12 @@ impl Projection {
         true
     }
 
+    fn cancel_incomplete_control(&mut self, q: &Isolation, blame: &mut blame::Round) {
+        self.trace.ledger.audit.measured.clear();
+        self.cancel_incomplete_trials(&[]);
+        blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
@@ -960,9 +966,7 @@ impl Projection {
             && q.active.is_empty()
             && !q.fresh
         {
-            self.trace.ledger.audit.measured.clear();
-            self.cancel_incomplete_trials(&[]);
-            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+            self.cancel_incomplete_control(q, blame);
             return false;
         }
         if let Some(q) = ongoing.as_mut() {
@@ -974,11 +978,10 @@ impl Projection {
         // Its isolated replay may surface the same request for the first time.
         let keep = ongoing.is_none() && !self.requires_split(blame, false, false);
         let ledger = &mut self.trace.ledger;
-        let current = ledger.previous.as_ref();
         let mut steps = Some(steps);
         if keep
             && blame.uncharged.is_empty()
-            && let Some(current) = current
+            && let Some(current) = ledger.previous.as_ref()
         {
             ledger.audit.advance_readers(current, steps.take().unwrap(), blame);
         }
