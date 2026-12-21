@@ -788,6 +788,7 @@ impl MigrateFixture {
                         || verify_observers.contains(&observer.id.to_string())
                 })
                 .map(|observer| Job {
+                    spelling_work: None,
                     observer: observer.id,
                     attempt: 1,
                     end: End::Completed,
@@ -4470,6 +4471,7 @@ int main(int argc, char **argv) {
         .iter()
         .enumerate()
         .map(|(i, id)| Job {
+            spelling_work: None,
             observer: Digest::from_hex(id.as_str().unwrap()).unwrap(),
             attempt: 1,
             end: End::Completed,

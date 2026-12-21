@@ -193,6 +193,7 @@ fn loaded_of(plan: Plan, shards_list: Vec<Shard>, extra_jobs: Vec<Job>) -> Loade
     let mut jobs: Vec<Job> = shards_list
         .iter()
         .map(|s| Job {
+            spelling_work: None,
             observer: s.observer,
             attempt: 1,
             end: End::Completed,
@@ -395,6 +396,7 @@ fn s9_5_unparsed_clean_and_not_ok_statuses() {
     let p = plan_of(&["/src/noshard.cpp"]);
     let ids: Vec<Digest> = p.observers.iter().map(|o| o.id).collect();
     let no_shard_job = Job {
+        spelling_work: None,
         observer: ids[0],
         attempt: 1,
         end: End::Crashed,
@@ -415,6 +417,7 @@ fn s9_5_unparsed_clean_and_not_ok_statuses() {
     let p = plan_of(&["/src/absent.cpp"]);
     let ids: Vec<Digest> = p.observers.iter().map(|o| o.id).collect();
     let absent_job = Job {
+        spelling_work: None,
         observer: ids[0],
         attempt: 1,
         end: End::Completed,
@@ -657,6 +660,7 @@ impl World {
             let sid = formats::content_id(&bytes).unwrap();
             st.publish_shard(&plan_id, Phase::Map, 0, &s.observer, &bytes).unwrap();
             jobs.push(Job {
+                spelling_work: None,
                 observer: s.observer,
                 attempt: 1,
                 end: End::Completed,
@@ -844,6 +848,7 @@ fn s9_5_reuse_invalidation_rules() {
             let sid = formats::content_id(&bytes).unwrap();
             st.publish_shard(&plan_b_id, Phase::Map, 0, &s.observer, &bytes).unwrap();
             jobs.push(Job {
+                spelling_work: None,
                 observer: s.observer,
                 attempt: 1,
                 end: End::Completed,
@@ -919,6 +924,7 @@ fn s9_5_reuse_invalidation_rules() {
         let jobs: Vec<Job> = shards[..2]
             .iter()
             .map(|s| Job {
+                spelling_work: None,
                 observer: s.observer,
                 attempt: 1,
                 end: End::Completed,
@@ -1000,6 +1006,7 @@ fn s9_5_reuse_invalidation_rules() {
             let sid = formats::content_id(&bytes).unwrap();
             st.publish_shard(&w.plan_id, Phase::Map, 1, &o.id, &bytes).unwrap();
             jobs.push(Job {
+                spelling_work: None,
                 observer: o.id,
                 attempt: 1,
                 end: End::Completed,
@@ -1174,6 +1181,7 @@ fn s9_5_reuse_rejects_foreign_newer_run() {
             let sid = formats::content_id(&bytes).unwrap();
             st.publish_shard(&w.plan_id, Phase::Map, 0, &o.id, &bytes).unwrap();
             jobs.push(Job {
+                spelling_work: None,
                 observer: o.id,
                 attempt: 1,
                 end: End::Completed,

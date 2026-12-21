@@ -1029,6 +1029,7 @@ impl World {
 
 fn job(s: &Shard, rss: u64) -> Job {
     Job {
+        spelling_work: None,
         observer: s.observer,
         attempt: 1,
         end: End::Completed,

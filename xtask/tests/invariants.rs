@@ -156,6 +156,7 @@ fn id_of(s: &Shard) -> Digest {
 
 fn job(observer: Digest, attempt: u64, end: End, shard: Option<Digest>) -> Job {
     Job {
+        spelling_work: None,
         observer,
         attempt,
         end,

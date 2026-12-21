@@ -653,6 +653,7 @@ impl World {
                         let sh_id = id(&sh_bytes);
                         st.publish_shard(&plan, Phase::Map, 1, &o.id, &sh_bytes).unwrap();
                         Job {
+                            spelling_work: None,
                             observer: o.id,
                             attempt: 1,
                             end: End::Completed,
@@ -667,6 +668,7 @@ impl World {
                     .collect()
             } else {
                 vec![Job {
+                    spelling_work: None,
                     observer: plan_obj.observers[0].id,
                     attempt: 1,
                     end: End::Completed,
@@ -831,6 +833,7 @@ impl World {
             let sid = id(&bytes);
             st.publish_shard(&plan_id, Phase::Map, 0, &o.id, &bytes).unwrap();
             jobs.push(Job {
+                spelling_work: None,
                 observer: o.id,
                 attempt: 1,
                 end: End::Completed,
@@ -2103,6 +2106,7 @@ fn s6_5_coverage_lists_at_most_ten() {
         let sid = id(&bytes);
         st.publish_shard(&plan, Phase::Map, 1, &o.id, &bytes).unwrap();
         jobs.push(Job {
+            spelling_work: None,
             observer: o.id,
             attempt: 1,
             end: End::Completed,
@@ -2581,6 +2585,7 @@ fn s6_5_coverage_excluded() {
     let sid = id(&sh_bytes);
     st.publish_shard(&plan, Phase::Map, 1, &o.id, &sh_bytes).unwrap();
     let job = Job {
+        spelling_work: None,
         observer: o.id,
         attempt: 1,
         end: End::Completed,
@@ -2641,6 +2646,7 @@ fn s6_5_coverage_store_failure_paths() {
     let sh_ok = ok_shard(o.id, 0).to_bytes();
     let sh_ok_id = id(&sh_ok);
     let job_with = |end, shard| Job {
+        spelling_work: None,
         observer: o.id,
         attempt: 1,
         end,

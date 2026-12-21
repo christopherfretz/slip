@@ -141,6 +141,7 @@ fn shard(observer: Digest, round: u64, status: Status, counters: &[(&str, u64)])
 
 fn job(observer: Digest, attempt: u64, end: End, cpu_ns: u64, peak_rss: u64) -> Job {
     Job {
+        spelling_work: None,
         observer,
         attempt,
         end,
