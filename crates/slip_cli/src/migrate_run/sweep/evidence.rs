@@ -177,16 +177,16 @@ impl Audit {
         id
     }
 
-    pub(super) fn decide_withdrawal(&mut self, id: usize) -> bool {
+    pub(super) fn decide_withdrawal(&mut self, id: usize) -> Option<BTreeSet<Digest>> {
         let e = &mut self.elements[id];
         if e.harmed.is_empty() {
-            return false;
+            return None;
         }
         e.state = "reverted";
         for request in e.requesters.values_mut() {
             request.spent = Some(self.judged);
         }
-        true
+        Some(e.harmed.clone())
     }
 
     pub(super) fn spent(&self) -> Value {
