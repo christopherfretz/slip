@@ -365,3 +365,121 @@ fn wp518_linkage_block_directive_skips_the_anchor_and_pins() {
 fn wp518_different_openings_skip_the_anchor_and_pin() {
     pin("different_openings");
 }
+
+fn published_keys(result: &Value, anchor: &Value, nested: bool, shared: bool) -> Vec<Digest> {
+    let mut components = Vec::new();
+    let mut expected = Vec::new();
+    for part in if nested { &["legacy", "detail"][..] } else { &["legacy"][..] } {
+        components.push(part.as_bytes().to_vec());
+        let slip_model::keys::Parent::Unit(key) =
+            slip_model::migrate::namespace_parent(&components)
+        else {
+            panic!()
+        };
+        expected.push(key);
+    }
+    expected.sort_unstable();
+    let advertised: Vec<_> =
+        strs(anchor, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
+    assert_eq!(advertised, expected);
+    let creations = rows(result, "created_units");
+    assert_eq!(creations.len(), expected.len() + if shared { 2 } else { 0 });
+    let mut keys = Vec::new();
+    for source in creations {
+        let key = Digest::from_hex(get_str(source, "key").unwrap()).unwrap();
+        if expected.contains(&key) {
+            assert_eq!(get_str(source, "repair"), Some("namespace_anchor"));
+            assert_eq!(source.get("key"), source.get("unit"));
+        } else {
+            assert_eq!(get_str(source, "repair"), Some("old_spelling_alias"));
+        }
+        assert_eq!(get_u64(source, "pass"), Some(1));
+        assert_eq!(source.get("insertion"), anchor.get("insertion"));
+        keys.push(key);
+    }
+    keys.sort_unstable();
+    assert!(expected.iter().all(|key| keys.contains(key)));
+    keys
+}
+
+fn bank_anchor(shared: bool, nested: bool, limit: &str) {
+    let root = test_root(if shared { "wp518-bank-alias" } else { "wp518-bank" });
+    let generated = root.join("src/gen.inc");
+    let declared = root.join("declared");
+    let mut args =
+        vec!["--site-ladders", "--passes", limit, "--declared", declared.to_str().unwrap()];
+    let (dep, header, third) = if nested {
+        let nest = |src: &str| {
+            src.replace("legacy {", "legacy { namespace detail {")
+                .replace(" }\n", " } }\n")
+                .replace("namespace legacy;", "namespace legacy::detail;")
+        };
+        (
+            nest(DEP),
+            nest(SHARED),
+            THIRD.replace(
+                "namespace acme { int pick(int); }",
+                "namespace acme { namespace detail { int pick(int); } }",
+            ),
+        )
+    } else {
+        (DEP.to_owned(), SHARED.to_owned(), THIRD.to_owned())
+    };
+    let mut files = vec![("dep/anchor.h", dep.as_str()), ("shared.h", &header), ("c.cpp", &third)];
+    let independent = SECOND.replace("moving()", "1");
+    let main = if shared {
+        files.extend([("b.cpp", SECOND), ("gen.inc", "int x(){return moving();}\n")]);
+        args.extend(["--rebuilt", generated.to_str().unwrap()]);
+        format!("#include \"shared.h\"\n#include \"gen.inc\"\n{EXTRA}")
+    } else {
+        files.push(("b.cpp", &independent));
+        format!("{}{EXTRA}", MAIN.replace("moving()", "1"))
+    };
+    let result = run_with_options(&root, "8", &main, "", &files, &args);
+    let passes = rows(&result, "passes");
+    assert_eq!(get_str(&passes[0], "state"), Some("banked"), "{passes:?}");
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let residue = rows(&result, "namespace_anchor_residue");
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(residue.len() as u64));
+    let anchor = &residue[0];
+    assert_eq!(
+        get_str(anchor, "namespace"),
+        Some(if nested { "legacy::detail" } else { "legacy" })
+    );
+    let keys = published_keys(&result, anchor, nested, shared);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    wp530_forwarders::bank(&store, &passes[0], &keys);
+    let bytes = fs::read(declared).unwrap();
+    assert_eq!(Declared::from_bytes(&bytes).unwrap().created(), keys);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let text = if shared {
+        "namespace legacy { using ::acme::moving; }"
+    } else if nested {
+        "namespace legacy { namespace detail {} }"
+    } else {
+        "namespace legacy {}"
+    };
+    assert_eq!(patch.matches(text).count(), residue.len(), "{patch}");
+    wp343_compile_image(
+        "wp518-bank",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp518_banks_the_namespace_anchor_insertion() {
+    bank_anchor(false, false, "2");
+}
+
+#[test]
+fn wp518_banks_the_namespace_anchor_at_its_shared_alias_slot() {
+    bank_anchor(true, false, "2");
+}
+
+#[test]
+fn wp518_banks_every_component_of_a_nested_nominee() {
+    bank_anchor(false, true, "2");
+}

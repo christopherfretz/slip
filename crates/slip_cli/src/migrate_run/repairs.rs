@@ -112,6 +112,11 @@ impl Trials {
         self.created
             .iter()
             .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+            .chain(self.anchors.iter().flat_map(|(at, anchor)| {
+                // A shared opening belongs to the surviving alias insertion.
+                let site = self.shared_anchors.get(at).unwrap_or(at);
+                anchor.created.iter().map(move |&key| (site, "namespace_anchor", key))
+            }))
     }
 
     /// Only an applied insertion can authorize created keys. A suppressed
