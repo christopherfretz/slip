@@ -383,3 +383,91 @@ impl Projection {
         ledger.previous = Some(current);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_reduce::ladder::{Insertion, Piece, Proposal};
+
+    fn write(text: &[u8]) -> Rung {
+        Rung::replace(vec![Piece::Literal(text.to_vec())])
+    }
+
+    #[test]
+    fn wp509_reordered_rungs_match_by_content_and_context_across_maps() {
+        let table = Physical::default();
+        let key = Digest([1; 32]);
+        let live = BTreeSet::from([key]);
+        let place = site(b"/a", 1, 3);
+        let mut trace = Trace::default();
+        for (round, texts, expected) in
+            [(1, [b"a", b"b"], 0), (2, [b"b", b"a"], 0), (3, [b"a", b"b"], 1)]
+        {
+            let mut sweep = Sweep::default();
+            sweep.proposals.add(Proposal {
+                site: place.clone(),
+                rungs: vec![(0, write(texts[0])), (1, write(texts[1]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+            let mut projection = sweep.finish(&Offers::default(), &ContestTally::default());
+            projection.resume(trace);
+            assert_eq!(projection.ladders.sites[&place].number(), 1);
+            let mut blame = blame::Round::default();
+            blame.binding(place.clone(), true);
+            projection.observe_judgment(
+                round,
+                &table,
+                &[],
+                &live,
+                &publication_tests::checked(),
+                &publication::Verdict {
+                    verify_round: round,
+                    checked: true,
+                    ..publication::Verdict::default()
+                },
+                &BTreeSet::new(),
+                &mut blame,
+                key,
+            );
+            trace = projection.trace;
+            assert_eq!(trace.ledger.would_skip[&round], expected);
+            let changed = BTreeSet::new();
+            let ids = Identities::new(&projection.ladders, &table, &changed);
+            assert!(!trace.ledger.refuted.contains_key(&ids.choice(
+                &projection.ladders,
+                &place,
+                &write(texts[0])
+            )));
+        }
+        assert_eq!(trace.ledger.refuted.len(), 2);
+    }
+
+    #[test]
+    fn wp509_insertion_rank_and_unit_allocation_are_local_but_text_and_token_are_not() {
+        let table = Physical::default();
+        let live = BTreeSet::new();
+        let map = |rank, text: &[u8], lo| {
+            let mut proposals = Proposals::default();
+            let at =
+                Site::Insert(Insertion { path: b"/a".to_vec(), at: 10, side: Side::Before, rank });
+            let rung = Rung::Write {
+                pieces: vec![Piece::Literal(text.to_vec())],
+                token: Some(slip_model::edits::TokenRange { lo, hi: 24 }),
+            };
+            proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, rung.clone())],
+                subjects: vec![],
+                unit: vec![at.clone()],
+            });
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            Identities::new(&ladders, &table, &live).choice(&ladders, &at, &rung)
+        };
+        let original = map(1, b"xyz", 20);
+        assert_eq!(original, map(7, b"xyz", 20));
+        assert_ne!(original.site, map(1, b"zyx", 20).site);
+        assert_ne!(original.write, map(1, b"xyz", 21).write);
+        assert_ne!(original.unit, map(1, b"xyz", 21).unit);
+    }
+}
