@@ -35,6 +35,11 @@ fn verify_shard(store: &Store, plan: Digest, observer: Digest, pass: &Value) -> 
 }
 
 fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    published(root, summary, direct)
+}
+
+fn published(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan_id = id(&summary, "plan");
     let raw = store.read_plan(&plan_id).unwrap().unwrap();
@@ -44,7 +49,6 @@ fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
     let round = &rows(&summary, "rounds")[0];
     let last = rows(ladder, "blame").last().unwrap();
     let gate = round.get("publication").unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(summary.get("overlay"), last.get("overlay"));
@@ -133,6 +137,60 @@ fn compare(after: &Image, before: &Image) {
     normalized.edits = before.overlay.edits;
     assert_eq!(normalized, before.overlay);
     assert_eq!(content_id(&normalized.to_bytes()).unwrap(), id(&before.summary, "overlay"));
+}
+
+/// Replay the same fixture with its exact judged keys held from the start.
+/// Use the full digest even for a template and its specialisation. A name
+/// could select more or fewer declarations than the pins under test.
+pub(crate) fn pre_pinned_twin(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    initial: &str,
+    result: &Value,
+) {
+    use std::fmt::Write;
+    let stop = get_str(result, "stop_reason").unwrap();
+    assert!(matches!(stop, "base_verified" | "refusal_free"));
+    let ladder = report(result);
+    let [replan] = rows(ladder, "replans") else { panic!("{ladder:?}") };
+    let mut keys: Vec<_> = rows(ladder, "pins").iter().map(|pin| id(pin, "key")).collect();
+    keys.sort_unstable();
+    assert!(!keys.is_empty());
+    assert_eq!(
+        rows(replan, "pins"),
+        keys.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>()
+    );
+    let mut policy = initial.to_owned();
+    for key in &keys {
+        writeln!(policy, "stay @{key}").unwrap();
+    }
+    let after = published(root, result.clone(), &[]);
+    assert_eq!(after.edits.round, 2);
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    fs::rename(root.join("final.patch"), root.join("after.patch")).unwrap();
+    let summary = run_with_options(root, limit, source, &policy, files, &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some(stop));
+    assert!(rows(report(&summary), "pins").is_empty());
+    assert!(rows(report(&summary), "replans").is_empty());
+    let before = published(root, summary, &[]);
+    assert_eq!(before.edits.round, 1);
+    compare(&after, &before);
+    let sides = before.summary.get("sides").unwrap();
+    for key in &keys {
+        assert!(rows(sides, "stayers").contains(&Value::Str(key.to_string())));
+    }
+    assert_eq!(after.patch.is_empty(), stop == "base_verified");
+    assert_eq!(rows(sides, "movers").len(), usize::from(stop == "refusal_free"));
+    assert_eq!(
+        before.tiers.values().copied().collect::<Vec<_>>(),
+        [(VerdictKind::Verified, false)]
+    );
+    eprintln!(
+        "pre-pinned twin stop={stop} pins={keys:?} bytes={} sides={sides:?}",
+        before.patch.len()
+    );
 }
 
 fn pair(

@@ -1478,7 +1478,7 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
 }
 
 #[path = "wp489_stepback.rs"]
-mod wp489_stepback;
+pub(super) mod wp489_stepback;
 
 const MACRO_SPECIALIZATION: &str = r"namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits; } }
 namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits<T*> {}; } }

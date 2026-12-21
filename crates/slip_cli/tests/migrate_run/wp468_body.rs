@@ -4,8 +4,11 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 
 fn fixture(tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
-    let root = test_root(tag);
-    let summary = run_with_options(&root, "5", src, "", extra, &["--site-ladders"]);
+    fixture_at(&test_root(tag), tag, src, extra)
+}
+
+fn fixture_at(root: &Path, tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
+    let summary = run_with_options(root, "5", src, "", extra, &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let mut files = vec!["m.cpp"];
     files.extend(extra.iter().filter_map(|(f, _)| {
@@ -496,9 +499,9 @@ fn wp468_begin_end_pair_is_not_a_definition_write() {
 
 #[test]
 fn wp468_yaml_specialisation_collision_refutes_the_definition() {
-    let (s, patch) = fixture(
-        "wp468-yaml-collision",
-        r"namespace acme { namespace yaml {
+    let tag = "wp468-yaml-collision";
+    let root = test_root(tag);
+    let source = r"namespace acme { namespace yaml {
 template<class T> struct Traits;
 template<> struct Traits<int> {};
 } }
@@ -506,9 +509,8 @@ namespace legacy { namespace yaml { template<class T> struct Traits {}; } }
 #define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
 #define SPEC(T) IMPL(T)
 SPEC(int)
-",
-        &[],
-    );
+";
+    let (s, patch) = fixture_at(&root, tag, source, &[]);
     let result = report(&s);
     let def = &rows(result, "macro_definitions")[0];
     // The proposal lives on map zero. Replanning with the whole
@@ -537,6 +539,7 @@ SPEC(int)
         assert_eq!(rows(pin, "classes")[0].as_str(), Some("proposed"));
         assert_eq!(pin.get("verify_round"), trial.get("verify_round"));
     }
+    wp463_ladders::wp489_stepback::pre_pinned_twin(&root, "5", source, &[], "", &s);
 }
 
 #[test]

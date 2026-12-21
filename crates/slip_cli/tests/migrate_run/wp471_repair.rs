@@ -50,6 +50,9 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     assert_eq!(rows(last, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    if kinds.last() == Some(&"co_location") {
+        wp463_ladders::wp489_stepback::pre_pinned_twin(&root, "10", source, &[], policy, &summary);
+    }
     (summary, patch)
 }
 
