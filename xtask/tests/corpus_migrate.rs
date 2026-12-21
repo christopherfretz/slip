@@ -855,6 +855,23 @@ case "$cmd" in
     cat "$STAGE/toolchain.json"
     exit 0
     ;;
+  plan)
+    store=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --store) store="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    mkdir -p "$store"
+    cp -R "$STAGE/store/." "$store/"
+    if [ -f "$STAGE/filter-plan-id" ]; then
+      echo "plan $(cat "$STAGE/filter-plan-id")"
+    else
+      echo "plan {plan_id}"
+    fi
+    exit 0
+    ;;
   migrate)
     sub="$1"
     shift
@@ -7231,6 +7248,147 @@ fn wp287_verify_blame_lines_and_json() {
     }
 }
 
+fn stage_filter_plan_with_excluded(
+    stage: &Path,
+    entry_idx: u64,
+    file: &Path,
+    reason: Reason,
+    detail: &str,
+) {
+    let store = Store::open(&stage.join("store"), Access::Exclusive).unwrap();
+    let plan = Plan {
+        tool_slip: "0.1.0".into(),
+        tool_kiln: "kiln-test".into(),
+        closed_world: false,
+        configurations: vec![Configuration {
+            name: "default".into(),
+            database: FileRef { path: b"/db".to_vec(), size: 2, content: content_digest(b"[]") },
+        }],
+        observers: Vec::new(),
+        excluded: vec![Excluded {
+            configuration: 0,
+            entry: entry_idx,
+            file: file.display().to_string().into_bytes(),
+            reason,
+            detail: detail.to_owned(),
+        }],
+    };
+    let id = store.publish_plan(&plan.to_bytes()).unwrap();
+    fs::write(stage.join("filter-plan-id"), id.to_string()).unwrap();
+}
+
+#[test]
+fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    // Append a `.S` assembly entry to the corpus's compile_commands.json.
+    let asm_path = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm_path, ".text\n.globl f\nf:\n  ret\n").unwrap();
+    let db_path = fx.layout.database();
+    let mut entries = match read_json(&db_path) {
+        Value::Array(arr) => arr,
+        other => panic!("expected array: {other:?}"),
+    };
+    let asm_idx = entries.len() as u64;
+    let asm_str = asm_path.display().to_string();
+    entries.push(object(&[
+        ("directory", Value::Str(fx.layout.build.display().to_string())),
+        ("file", Value::Str(asm_str.clone())),
+        (
+            "arguments",
+            Value::Array(vec![
+                Value::Str(fx.clangxx.display().to_string()),
+                Value::Str("-c".into()),
+                Value::Str(asm_str),
+            ]),
+        ),
+    ]));
+    write_json(&db_path, &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm_path,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
+
+    // Mark assumptions enabled on the staged closed-world summary (as `slip`
+    // sees once the `.S` entry is left out).
+    let mut summary = read_json(&fx.stage.join("summary.json"));
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(true)),
+                ("disabled_by", Value::Array(Vec::new())),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+
+    // Run as a closed-world slice target selecting `src/`.
+    fs::write(
+        fx.repo.join(targets::REGISTRY),
+        "[mini-slice]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+         tier = \"manual\"\nstate = \"bring-up\"\nonly = [\"src/\"]\n\
+         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
+    )
+    .unwrap();
+    let mut opts = targets::migrate_options(
+        &fx.repo,
+        &targets::load(&fx.repo).unwrap()[0],
+        &RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-slice") },
+    );
+    opts.closed_world = true;
+    let mut buf = Vec::new();
+    let env = fx.env();
+    let rec = migrate::Record::ResultOnly(result_path(&fx.repo, "mini", "legacy", "acme"));
+    let migrated = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf).unwrap();
+    let out = String::from_utf8(buf).unwrap();
+    assert!(migrated.passed, "{out}");
+    // Verify the filtered database handed to `slip` left out `fast_asm.S` and kept C++ entries.
+    let (work_dir, _) = migrated.kept.as_ref().expect("keep=true");
+    let handed_db = fs::read_to_string(work_dir.join("compile_commands.json")).unwrap();
+    assert!(!handed_db.contains("fast_asm.S"), "filtered db must omit .S:\n{handed_db}");
+    assert!(handed_db.contains("ok_tu.cpp"), "filtered db must keep C++:\n{handed_db}");
+    assert!(
+        out.contains("db_entries_left_out=1(not_a_compile)") && out.contains("fast_asm.S"),
+        "expected left-out log and result label:\n{out}"
+    );
+    assert!(out.contains("assumptions=on"), "expected assumptions=on:\n{out}");
+    let target_line = targets::line(&migrated.point, None);
+    assert!(target_line.contains("db_entries_left_out=1(not_a_compile)"), "{target_line}");
+    assert!(target_line.contains("assumptions=on"), "{target_line}");
+
+    // Also verify `assumptions=off(...)` surfaces on result lines when disabled.
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(false)),
+                (
+                    "disabled_by",
+                    Value::Array(vec![object(&[
+                        ("kind", Value::Str("excluded".into())),
+                        ("path", Value::Str("src/fast_asm.S".into())),
+                        ("reason", Value::Str("unsupported_language: .S".into())),
+                    ])]),
+                ),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+    let mut buf2 = Vec::new();
+    let migrated2 = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf2).unwrap();
+    let out2 = String::from_utf8(buf2).unwrap();
+    assert!(out2.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{out2}");
+    let line2 = targets::line(&migrated2.point, None);
+    assert!(line2.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{line2}");
+}
+
 /// WP-463, §6.6 and §6.6.1. Seven is the requested limit, two is what
 /// the child spent. Neither is the number of plan rounds (one).
 #[test]
@@ -7394,6 +7552,186 @@ fn wp496_corpus_and_target_report_only_the_published_moves() {
         assert!(line.contains(" moved_owned=0.0%(0/42) "), "{line}");
         assert!(line.contains(" moved=0.0% "), "{line}");
     }
+}
+
+/// WP-481 F2 (M8): `targets::run` closure path (`--no-tests`) leaves out `.S`
+/// entries excluded by `slip plan` from the closure database, logs each
+/// left-out path, and reports `db_entries_left_out=1(assembler-with-cpp)` on
+/// the outcomes line, target line, and result JSON.
+#[test]
+fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
+    let fx = target_fixture();
+    let asm = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    let asm_idx = entries.len() as u64;
+    entries.push(Value::Object(vec![
+        ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
+        (
+            "arguments".to_owned(),
+            Value::Array(vec![
+                Value::Str("cc".to_owned()),
+                Value::Str("-c".to_owned()),
+                Value::Str(asm.display().to_string()),
+            ]),
+        ),
+        ("file".to_owned(), Value::Str(asm.display().to_string())),
+    ]));
+    write_json(&fx.layout.database(), &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
+
+    let unit = |name: &str| fx.layout.src.join(name).display().to_string();
+    let reply = fx.stage.join("file-api-reply");
+    write_file_api_reply(
+        &reply,
+        &[
+            ("t1#", "T1", &["a#"], vec![unit("ok_tu.cpp")]),
+            ("t2#", "T2", &["a#", "b#"], vec![unit("unchanged_tu.cpp")]),
+            (
+                "a#",
+                "A",
+                &[],
+                vec![unit("refused_tu.cpp"), unit("clang_rejected_tu.cpp"), unit("fast_asm.S")],
+            ),
+            (
+                "b#",
+                "B",
+                &[],
+                vec![unit("verify_rejected_tu.cpp"), unit("indeterminate_tu.cpp"), unit("gen.cpp")],
+            ),
+        ],
+    );
+    let bin = fx.stage.join("cmake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let cmake = bin.join("cmake");
+    fs::write(
+        &cmake,
+        format!(
+            "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
+            reply.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env = fx.env();
+    let mut path = OsString::from(&bin);
+    path.push(":");
+    path.push(env.path.clone().unwrap_or_default());
+    env.path = Some(path);
+
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T1\", \"T2\"]\n\
+             tier = \"manual\"\nstate = \"planned\"\n\
+             [[mini-tests.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n"
+        ),
+    )
+    .unwrap();
+    let opts = RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-tests") };
+    let mut out = Vec::new();
+    let passed = targets::run(&fx.repo, &opts, &env, &mut out);
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    assert!(passed.is_ok(), "{passed:?}\n{transcript}");
+    assert!(
+        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
+            && transcript.contains("left out (not_a_compile): fast_asm.S"),
+        "closure log must name left-out assembly entry:\n{transcript}"
+    );
+    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
+    assert!(
+        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
+        "outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
+    );
+    let tline = target_line(&out);
+    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target line: {tline}");
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    assert_eq!(
+        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
+        Some("db_entries_left_out=1(not_a_compile)"),
+        "{doc:?}"
+    );
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let migrate_line = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
+    let at = migrate_line.find(" --db ").unwrap() + " --db ".len();
+    let filtered_db = fs::read_to_string(migrate_line[at..].split(' ').next().unwrap()).unwrap();
+    assert!(!filtered_db.contains("fast_asm.S"), "filtered db must omit .S:\n{filtered_db}");
+}
+
+/// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries
+/// excluded by `slip plan`, logs each left-out path, and reports
+/// `db_entries_left_out=1(assembler-with-cpp)` on the outcomes line, target
+/// line, and result JSON.
+#[test]
+fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
+    let fx = target_fixture();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.expected_diff]]\ntest = \"T2:S.d\"\nwhy = \"T2\"\nuntil = \"u\"\n",
+    );
+    let asm = fx.layout.src.join("fast_asm.S");
+    fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    let asm_idx = entries.len() as u64;
+    entries.push(Value::Object(vec![
+        ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
+        (
+            "arguments".to_owned(),
+            Value::Array(vec![
+                Value::Str("cc".to_owned()),
+                Value::Str("-c".to_owned()),
+                Value::Str(asm.display().to_string()),
+            ]),
+        ),
+        ("file".to_owned(), Value::Str(asm.display().to_string())),
+    ]));
+    write_json(&fx.layout.database(), &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
+    let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    write_file_api_reply(
+        &fx.stage.join("file-api-reply"),
+        &[
+            ("t1#", "T1", &[], s(&["ok_tu.cpp", "unchanged_tu.cpp"])),
+            ("t2#", "T2", &["a#", "b#"], Vec::new()),
+            ("a#", "A", &[], s(&["refused_tu.cpp", "clang_rejected_tu.cpp", "fast_asm.S"])),
+            ("b#", "B", &[], s(&["verify_rejected_tu.cpp", "indeterminate_tu.cpp", "gen.cpp"])),
+        ],
+    );
+
+    let opts = target_options(&fx, "mini-tests");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    assert!(
+        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
+            && transcript.contains("left out (not_a_compile): fast_asm.S"),
+        "target_tests log must name left-out assembly entry:\n{transcript}"
+    );
+    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
+    assert!(
+        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
+        "target_tests outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    assert_eq!(
+        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
+        Some("db_entries_left_out=1(not_a_compile)"),
+        "{doc:?}"
+    );
+    let tline = target_line(transcript.as_bytes());
+    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target_tests line: {tline}");
 }
 
 /// WP-466. A written census cannot borrow the entity share, even when

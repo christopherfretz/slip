@@ -64,11 +64,11 @@ pub fn read_json(bytes: &[u8]) -> Result<Vec<Result<Entry, Defect>>, DatabaseErr
             detail: format!("the top level is {}, not an array", kind(&value)),
         });
     };
-    Ok(elements.iter().map(entry).collect())
+    Ok(elements.iter().map(parse_entry).collect())
 }
 
-/// One element of the top-level array.
-fn entry(value: &Value) -> Result<Entry, Defect> {
+/// Parses one element of the top-level JSON compilation database array (§2).
+pub fn parse_entry(value: &Value) -> Result<Entry, Defect> {
     let Value::Object(_) = value else {
         return Err(Defect {
             file: String::new(),

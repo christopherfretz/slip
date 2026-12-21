@@ -386,6 +386,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
+    let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
         let mut track = UnitTrack {
@@ -410,6 +411,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = shard.pending_sites;
+            if let Some(rows) = definitions.as_mut()
+                && !shard
+                    .made_by
+                    .as_ref()
+                    .and_then(|m| m.cover_records)
+                    .and_then(|id| store.read_blob(&id).ok().flatten())
+                    .is_some_and(|bytes| {
+                        crate::declare::cover_records::definitions(&bytes, rows).unwrap_or(false)
+                    })
+            {
+                definitions = None;
+            }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
                     track.inputs.insert(f.path.clone());
@@ -455,13 +468,25 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         return Ok(status::USAGE);
     }
 
-    let complete_placement_population = plan.closed_world
-        && plan.excluded.is_empty()
-        && !selected.is_empty()
-        && selected.len() == plan.observers.len()
-        && tracks.iter().all(|track| track.round0_status == Status::Ok);
-    let mut placement_report =
-        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let round0_statuses: Vec<(&[u8], Status)> =
+        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    let (excluded, peaks) = placement::excluded::survey(
+        &store,
+        &key,
+        &plan,
+        &ownership,
+        definitions.as_ref(),
+        &a.run,
+        err,
+    )?;
+    survey_peaks.max = survey_peaks.max.max(peaks.max);
+    survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
+    let population =
+        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |row| {
+            excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
+        });
+    let mut placement_report = placement::Report::new(a.placement_assumptions, population);
+    placement_report.write_disabled_notice(err);
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -2176,9 +2201,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
             if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
         });
+    let assumptions_suffix =
+        placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}{share}, {ownership_issues} ownership issues, {failed_spellings} failed spellings",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}{share}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{assumptions_suffix}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -2220,6 +2247,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
+    placement_report.write_excluded(out);
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 

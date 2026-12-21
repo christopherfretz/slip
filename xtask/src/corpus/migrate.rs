@@ -126,6 +126,9 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
+    /// Entries left out of the filtered database because Slip does not parse
+    /// their language (WP-481 interim harness filter).
+    pub db_entries_left_out: Vec<super::targets::LeftOutEntry>,
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
@@ -619,6 +622,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
+            db_entries_left_out: Vec::new(),
             closed_world: false,
             assert_flatten_i4,
             plan_only: false,
@@ -843,18 +847,21 @@ pub fn run_recorded(
     let run_tag = run_tag(&opts.from, &opts.to, std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
-    let sliced;
-    let database =
-        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
-            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
-            sliced = Database::Filtered(
-                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
-            );
-            &sliced
-        } else {
-            &opts.database
-        };
-    let database = match database {
+    let mut effective_opts;
+    let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+        let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+        let (filtered, left_out) =
+            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
+                .map_err(e)?;
+        super::targets::log_left_out(out, &left_out);
+        effective_opts = opts.clone();
+        effective_opts.database = Database::Filtered(filtered);
+        effective_opts.db_entries_left_out.extend(left_out);
+        &effective_opts
+    } else {
+        opts
+    };
+    let database = match &opts.database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = work_dir.join("compile_commands.json");
@@ -1735,29 +1742,37 @@ fn execute_run(
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
-    say(
-        out,
-        &format!(
-            "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
-             refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
-            totals.total,
-            summary.pins.moved_text(),
-            totals.wrong,
-            totals.broken,
-            totals.frozen,
-            totals.verified,
-            totals.verified_by_outcome,
-            totals.refused,
-            totals.verify_rejected,
-            totals.clang_rejected,
-            totals.unchanged,
-            totals.indeterminate,
-            summary.unobserved_files.len(),
-            summary.unread_owned_headers.len(),
-            premise_text(opts.closed_world, Some(selection)),
-        ),
+    let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
+    let left_out_tag = super::targets::db_entries_left_out_text(&opts.db_entries_left_out);
+    let mut outcomes_line = format!(
+        "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+         refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
+         clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
+        totals.total,
+        summary.pins.moved_text(),
+        totals.wrong,
+        totals.broken,
+        totals.frozen,
+        totals.verified,
+        totals.verified_by_outcome,
+        totals.refused,
+        totals.verify_rejected,
+        totals.clang_rejected,
+        totals.unchanged,
+        totals.indeterminate,
+        summary.unobserved_files.len(),
+        summary.unread_owned_headers.len(),
+        premise_text(opts.closed_world, Some(selection)),
     );
+    if let Some(tag) = &assumptions_status {
+        outcomes_line.push(' ');
+        outcomes_line.push_str(tag);
+    }
+    if let Some(tag) = &left_out_tag {
+        outcomes_line.push(' ');
+        outcomes_line.push_str(tag);
+    }
+    say(out, &outcomes_line);
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -1993,6 +2008,23 @@ fn execute_run(
         fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
+        if let Some(tag) = &left_out_tag {
+            fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
+            fields.push((
+                "db_entries_left_out_entries".to_owned(),
+                Value::Array(
+                    opts.db_entries_left_out
+                        .iter()
+                        .map(|entry| {
+                            obj(vec![
+                                ("path", Value::Str(strip_prefixes(&entry.path, &prefixes))),
+                                ("language", Value::Str(entry.language.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
     }
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
@@ -2049,6 +2081,12 @@ fn execute_run(
     }
     if let Some(b) = &verify_blame_totals {
         history.push(("verify_blame", verify_blame_json(b)));
+    }
+    if let Some(tag) = assumptions_status {
+        history.push(("assumptions_status", Value::Str(tag)));
+    }
+    if let Some(tag) = left_out_tag {
+        history.push(("db_entries_left_out", Value::Str(tag)));
     }
 
     if fold_failed {
@@ -2698,6 +2736,76 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
         }
     }
     premise
+}
+
+/// Formats the distinct file and macro counts or the disabling causes
+/// from a `summary.json` `assumptions` object when placement assumptions were
+/// requested (WP-481). Returns `None` when absent or not requested.
+pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
+    let assumptions = assumptions?;
+    if matches!(assumptions, Value::Null) {
+        return None;
+    }
+    let bool_field = |obj: &Value, key: &str| match get_field(obj, key) {
+        Some(Value::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let requested = bool_field(assumptions, "requested")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "requested")))?;
+    if !requested {
+        return None;
+    }
+    let enabled = bool_field(assumptions, "enabled")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
+        .unwrap_or(false);
+    if enabled {
+        let mut files = BTreeSet::new();
+        let mut macros = BTreeSet::new();
+        for row in assumptions.get("excluded").and_then(members).unwrap_or_default() {
+            if let Some(paths) = row.get("files").and_then(members) {
+                files.extend(paths.iter().filter_map(Value::as_str));
+            }
+            if let Some(defs) = row.get("macros").and_then(members) {
+                macros.extend(defs.iter().filter_map(|d| get_str(d, "name")));
+            }
+        }
+        return Some(format!(
+            "assumptions=on(withheld {} files, {} macros)",
+            files.len(),
+            macros.len(),
+        ));
+    }
+    let mut excluded = 0u64;
+    let mut unselected = 0u64;
+    let mut failed = 0u64;
+    let mut not_closed_world = false;
+    let mut no_observers = false;
+    if let Some(rows) = get_field(assumptions, "disabled_by").and_then(members) {
+        for row in rows {
+            match get_str(row, "kind").unwrap_or("") {
+                "excluded" => excluded += 1,
+                "unselected" => {
+                    let count = get_str(row, "reason")
+                        .and_then(|r| r.split_whitespace().next())
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(1);
+                    unselected += count;
+                }
+                "round0_failed" => failed += 1,
+                "not_closed_world" => not_closed_world = true,
+                "no_observers" => no_observers = true,
+                _ => {}
+            }
+        }
+    }
+    let mut detail = format!("{excluded} excluded, {unselected} unselected, {failed} failed");
+    if not_closed_world {
+        detail.push_str(", not_closed_world");
+    }
+    if no_observers {
+        detail.push_str(", no_observers");
+    }
+    Some(format!("assumptions=off({detail})"))
 }
 
 fn members(value: &Value) -> Option<&[Value]> {

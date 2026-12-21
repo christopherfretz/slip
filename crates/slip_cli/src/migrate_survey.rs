@@ -232,7 +232,7 @@ pub(crate) fn run_survey_map(
 }
 
 /// Runs the survey map pool over all selected observers.
-fn run_survey_pool(
+pub(crate) fn run_survey_pool(
     store: &Store,
     key: &Key,
     selected: &[Observer],

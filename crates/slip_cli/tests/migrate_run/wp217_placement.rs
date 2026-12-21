@@ -9,6 +9,19 @@ use super::{
     run_slip_env, test_root,
 };
 
+fn write_macro_headers(src: &Path) {
+    // The same literal include is live in one entry and skipped in another.
+    // Its resolved target was already read, so it needs no A6 waiver.
+    fs::write(
+        src.join("repeat.h"),
+        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
+    )
+    .unwrap();
+    fs::write(src.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
+    fs::write(src.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
+        .unwrap();
+}
+
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
     let root = test_root("placement-a5");
@@ -16,6 +29,8 @@ fn placement_a5_requires_neutrality_in_every_command() {
     fs::create_dir(&src).unwrap();
     let source = src.join("edit.cpp");
     let other = src.join("other.cpp");
+    let excluded = root.join("reader.S");
+    fs::write(&excluded, "#ifdef UINT64_MAX\n#endif\n").unwrap();
     let policy = root.join("policy");
     let db = root.join("compile_commands.json");
     fs::write(
@@ -34,20 +49,12 @@ fn placement_a5_requires_neutrality_in_every_command() {
          #ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
     )
     .unwrap();
-    // The same literal include is live in one entry and skipped in another.
-    // Its resolved target was already read, so it needs no A6 waiver.
-    fs::write(
-        src.join("repeat.h"),
-        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
-    )
-    .unwrap();
-    fs::write(src.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
-    fs::write(src.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
-        .unwrap();
+    write_macro_headers(&src);
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
     for (label, closed, requested, only, definition, expected) in [
         ("allowed", true, true, false, "-DUINT64_MAX=99", true),
+        ("excluded-test", true, true, false, "-DUINT64_MAX=99", false),
         ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
         ("active-include", true, true, false, "-DUINT64_MAX=99", false),
         ("open", false, true, false, "-DUINT64_MAX=99", false),
@@ -59,6 +66,8 @@ fn placement_a5_requires_neutrality_in_every_command() {
                 (label == "active-include")
                     .then_some((other.as_path(), Some("-DWP217_READ_CONFIG"))),
             );
+        let commands =
+            commands.chain((label == "excluded-test").then_some((excluded.as_path(), None)));
         write_commands(&src, &db, commands);
 
         let store = root.join(format!("{label}-store"));
@@ -96,6 +105,9 @@ fn placement_a5_requires_neutrality_in_every_command() {
         };
         let name = Value::Str("UINT64_MAX".to_owned());
         assert_eq!(allowed.contains(&name), expected, "{label}: {a5:?}");
+        if label == "excluded-test" {
+            assert!(stdout.contains("macro=UINT64_MAX@"), "{stdout}");
+        }
         if matches!(label, "foreign-definition" | "active-include") {
             let Some(Value::Array(refused)) = get_field(a5, "refused") else {
                 panic!("{a5:?}");
@@ -674,4 +686,253 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     let patch = fs::read_to_string(&patch).unwrap();
     assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
     assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
+}
+
+/// WP-481: placement assumptions are never dropped silently.
+/// Two-unit fixture with a macro-defined namespace guarded by `#ifdef A6_SCOPE`
+/// whose placement is refused without A6 and edited with it, under closed world
+/// and `--placement-assumptions`:
+/// (a) alone -> enabled, edited, both units accepted, `assumptions=on`, no stderr notice;
+/// (b) plus one incomplete `.S` entry -> disabled, stderr & `summary.json` name the `.S` entry
+///     and `unsupported_language: .S`, `assumptions=off(1 excluded, 0 unselected, 0 failed)`,
+///     wrong 0, refused site reported with its real cause;
+/// (c) plus an unparsable `.cpp` entry -> disabled, named as `round0_failed`;
+/// (d) `--only` leaving an observer unselected -> disabled, named as `unselected`;
+/// (e) assumptions not requested -> no stderr diagnostic and no `assumptions=` tag.
+#[test]
+#[allow(clippy::too_many_lines, reason = "runs all five WP-481 fixture subcases (a)-(e)")]
+fn wp481_placement_assumptions_never_dropped_silently() {
+    let root = test_root("wp481-assumptions");
+    let src = root.join("src");
+    let extra = root.join("extra");
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&extra).unwrap();
+    let header = src.join("ns_macro.h");
+    let first = src.join("first.cpp");
+    let second = src.join("second.cpp");
+    let asm_file = extra.join("fast_asm.S");
+    let broken_cpp = extra.join("broken.cpp");
+    let policy = root.join("policy");
+    let db = root.join("compile_commands.json");
+
+    fs::write(
+        &header,
+        "#ifdef A6_SCOPE\n\
+         #define WRAP namespace hidden {\n\
+         WRAP\n\
+         #undef WRAP\n\
+         #define WRAP }\n\
+         WRAP\n\
+         #endif\n\
+         namespace legacy {\n\
+         inline int move() { return 1; }\n\
+         namespace {\n\
+         int stay() { return 2; }\n\
+         int other() { return 3; }\n\
+         }\n\
+         }\n",
+    )
+    .unwrap();
+    for (name, path) in [("first", &first), ("second", &second)] {
+        fs::write(
+            path,
+            format!(
+                "#include \"ns_macro.h\"\n\
+                 int {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(&asm_file, "#error incomplete record\n.text\n.globl asm_stub\nasm_stub:\n  ret\n")
+        .unwrap();
+    fs::write(&broken_cpp, "this is not valid C++ @@@;\n").unwrap();
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let write_db = |entries: Vec<(&Path, Vec<&str>)>| {
+        let rows: Vec<Value> = entries
+            .into_iter()
+            .map(|(file, extra)| {
+                let mut argv = vec![Value::Str(compiler.clone())];
+                for f in extra {
+                    argv.push(Value::Str(f.to_owned()));
+                }
+                argv.extend([Value::Str("-c".to_owned()), Value::Str(file.display().to_string())]);
+                Value::Object(vec![
+                    ("directory".to_owned(), Value::Str(src.display().to_string())),
+                    ("file".to_owned(), Value::Str(file.display().to_string())),
+                    ("arguments".to_owned(), Value::Array(argv)),
+                ])
+            })
+            .collect();
+        fs::write(&db, json::write_pretty(&Value::Array(rows)).unwrap()).unwrap();
+    };
+    let check_post = |unit: &Path, vfs: &Path| {
+        let out = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only", "-UA6_SCOPE", "-ivfsoverlay"])
+            .arg(vfs)
+            .arg(unit)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "post-image must compile cleanly for {}: {}",
+            unit.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let run_case = |label: &str,
+                    requested: bool,
+                    only: Option<&str>,
+                    expect_code: i32,
+                    entries: Vec<(&Path, Vec<&str>)>| {
+        write_db(entries);
+        let store = root.join(format!("{label}-store"));
+        let summary = root.join(format!("{label}-summary.json"));
+        let patch = root.join(format!("{label}.patch"));
+        let vfs = root.join(format!("{label}-vfs.json"));
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+        ]);
+        if only.is_none() {
+            args.extend(["--owned".into(), src.as_os_str().to_owned()]);
+        } else {
+            args.extend(["--owned".into(), header.as_os_str().to_owned()]);
+            args.extend(["--owned".into(), first.as_os_str().to_owned()]);
+            args.extend(["--readonly".into(), second.as_os_str().to_owned()]);
+        }
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--policy", policy.as_path()),
+            ("--store", store.as_path()),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+            ("--vfs", vfs.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        if requested {
+            args.push("--placement-assumptions".into());
+        }
+        if let Some(sub) = only {
+            args.extend(os(&["--only", sub]));
+        }
+        let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, expect_code, "{label}: {stdout}\n{stderr}");
+        let doc = json::parse(&fs::read(&summary).unwrap()).unwrap();
+        let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+        (stdout, stderr, doc, patch_text, vfs)
+    };
+
+    let base_entries = || {
+        vec![
+            (first.as_path(), vec!["-std=c++20", "-UA6_SCOPE"]),
+            (second.as_path(), vec!["-std=c++20", "-UA6_SCOPE"]),
+        ]
+    };
+
+    // (a) Alone: assumptions enabled, site edited, both units accepted, no disabled stderr notice.
+    let (out_a, err_a, doc_a, patch_a, vfs_a) = run_case("a-alone", true, None, 0, base_entries());
+    assert!(out_a.contains("assumptions=on"), "{out_a}");
+    assert!(!err_a.contains("placement assumptions requested but disabled"), "{err_a}");
+    let asmp_a = get_field(&doc_a, "assumptions").unwrap();
+    assert_eq!(get_field(asmp_a, "requested"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(asmp_a, "enabled"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(asmp_a, "disabled_by"), Some(&Value::Array(Vec::new())));
+    assert!(patch_a.contains("acme::move()"), "expected A6-enabled edit:\n{patch_a}");
+    for unit in [&first, &second] {
+        check_post(unit, &vfs_a);
+    }
+
+    // (b) Plus one incomplete `.S` entry: disabled, stderr & summary.json name it, wrong 0.
+    let mut entries_b = base_entries();
+    entries_b.push((asm_file.as_path(), vec![]));
+    let (out_b, err_b, doc_b, patch_b, vfs_b) = run_case("b-asm", true, None, 0, entries_b);
+    assert!(out_b.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{out_b}");
+    assert!(
+        err_b.contains("placement assumptions requested but disabled")
+            && err_b.contains("fast_asm.S")
+            && err_b.contains("not_a_compile:"),
+        "stderr must name the excluded .S entry and reason:\n{err_b}"
+    );
+    let asmp_b = get_field(&doc_b, "assumptions").unwrap();
+    assert_eq!(get_field(asmp_b, "requested"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(asmp_b, "enabled"), Some(&Value::Bool(false)));
+    let disabled_b = get_field(asmp_b, "disabled_by").unwrap().as_array().unwrap();
+    assert_eq!(disabled_b.len(), 1, "{disabled_b:?}");
+    assert_eq!(get_str(&disabled_b[0], "kind"), Some("excluded"));
+    assert!(get_str(&disabled_b[0], "path").unwrap().ends_with("fast_asm.S"));
+    assert!(
+        get_str(&disabled_b[0], "reason").is_some_and(|r| r.starts_with("not_a_compile:")),
+        "{disabled_b:?}"
+    );
+    assert!(!patch_b.contains("acme::move()"), "without A6, site must stay refused:\n{patch_b}");
+    // Still sound (wrong 0) and refused site reported with a real cause.
+    for unit in [&first, &second] {
+        check_post(unit, &vfs_b);
+    }
+    let rounds_b = get_field(&doc_b, "rounds").unwrap().as_array().unwrap();
+    assert!(
+        rounds_b.iter().any(|r| get_field(r, "sites_by_reason")
+            .and_then(Value::as_object)
+            .is_some_and(|m| !m.is_empty())),
+        "refused site must be reported with its real cause: {rounds_b:?}"
+    );
+
+    // (c) Plus an unparsable `.cpp` entry: disabled, named as round0_failed.
+    let mut entries_c = base_entries();
+    entries_c.push((broken_cpp.as_path(), vec!["-std=c++20"]));
+    let (out_c, err_c, doc_c, _, _) = run_case("c-broken", true, None, 1, entries_c);
+    assert!(out_c.contains("assumptions=off(0 excluded, 0 unselected, 1 failed)"), "{out_c}");
+    assert!(
+        err_c.contains("placement assumptions requested but disabled")
+            && err_c.contains("broken.cpp")
+            && err_c.contains("round0_failed"),
+        "stderr must name the round-0 failure:\n{err_c}"
+    );
+    let disabled_c = get_field(get_field(&doc_c, "assumptions").unwrap(), "disabled_by")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(disabled_c.len(), 1, "{disabled_c:?}");
+    assert_eq!(get_str(&disabled_c[0], "kind"), Some("round0_failed"));
+    assert!(get_str(&disabled_c[0], "path").unwrap().ends_with("broken.cpp"));
+
+    // (d) `--only` leaving an observer unselected: disabled, named as unselected.
+    let (out_d, err_d, doc_d, _, _) =
+        run_case("d-only", true, Some("first.cpp"), 0, base_entries());
+    assert!(out_d.contains("assumptions=off(0 excluded, 1 unselected, 0 failed)"), "{out_d}");
+    assert!(
+        err_d.contains("placement assumptions requested but disabled")
+            && err_d.contains("unselected")
+            && err_d.contains("1 observer(s) not selected"),
+        "stderr must name unselected observers:\n{err_d}"
+    );
+    let disabled_d = get_field(get_field(&doc_d, "assumptions").unwrap(), "disabled_by")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(disabled_d.len(), 1, "{disabled_d:?}");
+    assert_eq!(get_str(&disabled_d[0], "kind"), Some("unselected"));
+
+    // (e) Assumptions not requested: no diagnostic even when `.S` is present.
+    let mut entries_e = base_entries();
+    entries_e.push((asm_file.as_path(), vec![]));
+    let (out_e, err_e, doc_e, _, _) = run_case("e-not-requested", false, None, 0, entries_e);
+    assert!(!out_e.contains("assumptions="), "{out_e}");
+    assert!(!err_e.contains("placement assumptions requested but disabled"), "{err_e}");
+    let asmp_e = get_field(&doc_e, "assumptions").unwrap();
+    assert_eq!(get_field(asmp_e, "requested"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(asmp_e, "enabled"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(asmp_e, "disabled_by"), Some(&Value::Array(Vec::new())));
 }

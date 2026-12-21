@@ -749,6 +749,22 @@ fn certify_session(
     segments: &[OpeningWrapSegment],
     additions: &[AddedUsingDirective<'_>],
 ) -> bool {
+    if (!session.split_cut_assumed_external_macros().is_none()
+        || !session.split_cut_assumed_observed_arms().is_none())
+        && segments
+            .iter()
+            .flat_map(|s| [s.start, s.end])
+            .flatten()
+            .any(|at| unit.placement_withheld(at))
+    {
+        return false;
+    }
+    if (!session.directive_assumed_external_macros().is_none()
+        || !session.directive_assumed_observed_arms().is_none())
+        && additions.iter().any(|d| unit.placement_withheld(d.at))
+    {
+        return false;
+    }
     let split_closed = unit.certify_placement(
         || {
             segments
@@ -935,6 +951,95 @@ pub(super) mod tests {
     use crate::relocate::blocks::{MigrateClaimBuilder, build_root_segments};
     use crate::relocate::requalify::udir::Applied;
     use crate::relocate::wrap::WrapRun;
+
+    #[test]
+    fn wp499_withheld_file_refuses_a5_split_and_directive_sessions() {
+        use slip_kiln::placement_checks::{Closed, Policy};
+
+        const SOURCE: &str = "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\n\
+            constexpr int size = PATH_MAX;\nnamespace legacy {\nint move();\nint stay();\n}\n";
+        let scratch = Scratch::in_test_root_or_temp("wp499-session").unwrap();
+        let tree = Tree::new(&scratch, "case", &[("main.cpp", SOURCE.as_bytes())]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &[]);
+        let placement = PlacementOptions::with_a5_allowlist(["PATH_MAX"]);
+        for withheld in [false, true] {
+            let mut closed = Closed::default();
+            if withheld {
+                closed.withheld_files.insert(observer.main.path.clone());
+            }
+            let policy = Policy::Checked(&closed);
+            let mut opts = ParseOptions::default();
+            opts.written = true;
+            opts.pp_record = true;
+            opts.placement = Some(&placement);
+            opts.placement_checks = Some(&policy);
+            let (_, result) = tree
+                .parse(&observer, &opts, |unit| {
+                    let ast = unit.ast();
+                    let sm = unit.sm();
+                    let pp = unit.pp_record().unwrap();
+                    let opening = ast.namespace_defs().next().unwrap().decl;
+                    let acme = ast.symbols().intern("acme");
+                    let at = |decl| {
+                        sm.loc(
+                            unit.main_file().unwrap(),
+                            u32::try_from(SOURCE.find(decl).unwrap()).unwrap(),
+                        )
+                    };
+                    let cut = at("int stay");
+                    let segments = [
+                        OpeningWrapSegment {
+                            opening,
+                            start: None,
+                            end: Some(cut),
+                            side: SplitSide::Moved,
+                        },
+                        OpeningWrapSegment {
+                            opening,
+                            start: Some(cut),
+                            end: None,
+                            side: SplitSide::Retained,
+                        },
+                    ];
+                    let split = RequalSession::with_split_segments_options(
+                        ast,
+                        sm,
+                        pp,
+                        &[opening],
+                        &segments,
+                        acme,
+                        &[],
+                        &placement,
+                    )
+                    .unwrap();
+                    assert!(!split.split_cut_assumed_external_macros().is_none());
+                    assert_eq!(certify_session(unit, &split, &segments, &[]), !withheld);
+
+                    // No split here, so the directive must independently check its file.
+                    let additions = [AddedUsingDirective {
+                        at: at("int move"),
+                        written: &[acme],
+                        rooted: true,
+                        target: &[acme],
+                        at_boundary: None,
+                    }];
+                    let directive = RequalSession::with_retained_openings_options(
+                        ast,
+                        sm,
+                        pp,
+                        &[opening],
+                        acme,
+                        &additions,
+                        &placement,
+                    )
+                    .unwrap();
+                    assert!(!directive.directive_assumed_external_macros().is_none());
+                    assert_eq!(certify_session(unit, &directive, &[], &additions), !withheld);
+                })
+                .unwrap();
+            result.unwrap();
+        }
+    }
 
     #[test]
     fn wp426_rule_m_projects_an_empty_retained_header() {

@@ -835,6 +835,9 @@ fn map_shard_survey(
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
+    if let Some((dir, placement::Pass::Preprocess)) = placement {
+        return placement::excluded::job(store, dir, observer, round);
+    }
     if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
@@ -910,7 +913,10 @@ fn survey_walk(
         )?;
         let records = if cover_records {
             let records = slip_digest::records::cover_records(input)?;
-            Some(crate::declare::cover_records::encode(&records))
+            Some(crate::declare::cover_records::encode_survey(
+                &records,
+                slip_kiln::preprocess::owned_definitions(unit, ownership),
+            ))
         } else {
             None
         };
