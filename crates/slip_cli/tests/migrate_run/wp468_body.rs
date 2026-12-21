@@ -160,9 +160,70 @@ namespace legacy { struct Independent {}; }
     assert!(!rows(at, "refutations").is_empty(), "{report:?}");
     assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
     assert_eq!(rows(report, "pins").len(), 2);
+    let first = &rows(report, "blame")[0];
+    let [hit] = rows(first, "refutations") else { panic!("{first:?}") };
+    assert_eq!(get_str(hit, "blame"), Some("edited"));
+    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+    for key in ["path", "lo", "hi"] {
+        assert_eq!(hit.get("target").unwrap().get(key), at.get(key));
+    }
+    assert!(
+        rows(report, "pins")
+            .iter()
+            .all(|pin| get_u64(pin, "rung") == Some(1)
+                && get_str(pin, "repair") == Some("macro_body"))
+    );
     assert_eq!(get_str(&rows(at, "refutations")[0], "reason"), Some("diagnostic"));
     assert!(rows(&rows(report, "blame")[1], "refutations").is_empty());
     assert_eq!(get_u64(report, "judge_rounds"), Some(2));
+}
+
+// Same argument name and collision across commands. An ordinary
+// declaration outside DECL has no connection to the definition write.
+#[test]
+fn wp502_declaration_delivery_or_bare_unit_in_both_observer_orders() {
+    let main = "#include \"decl.h\"\nDECL(Fine)\nnamespace legacy { struct Independent {}; }\n";
+    let header = "#define DECL(T) namespace legacy { struct T {}; }\n";
+    for delivered in [true, false] {
+        let declaration =
+            if delivered { "DECL(Conflict)" } else { "namespace legacy { struct Conflict {}; }" };
+        let other = format!(
+            "#include \"decl.h\"\nnamespace acme {{ struct Conflict {{}}; }}\n{declaration}\n"
+        );
+        let mut first_patch = None;
+        for reverse in [false, true] {
+            let root = test_root("wp502-delivery");
+            let s = wp438_judge::run_configured(
+                &root,
+                "5",
+                main,
+                "",
+                &[("decl.h", header), ("b.cpp", &other)],
+                &["--site-ladders"],
+                |db| {
+                    if reverse {
+                        write_cdb(
+                            db.parent().unwrap(),
+                            oracle::oracle().as_command_word(),
+                            &["b.cpp", "m.cpp"],
+                        );
+                    }
+                },
+            );
+            let r = report(&s);
+            let [trial, last] = rows(r, "blame") else { panic!("{r:?}") };
+            let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
+            let expected = if delivered { "edited" } else { "unit" };
+            assert_eq!(get_str(hit, "blame"), Some(expected));
+            assert_eq!(get_u64(trial, "units_refuted"), Some(u64::from(!delivered)));
+            assert_eq!(get_u64(trial, "sites_refuted"), Some(u64::from(delivered)));
+            assert!(rows(last, "refutations").is_empty());
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert_eq!(patch.contains("+#define DECL(T) namespace acme"), !delivered, "{patch}");
+            assert!(patch.contains("+namespace acme { struct Independent"), "{patch}");
+            assert_eq!(&patch, first_patch.get_or_insert_with(|| patch.clone()));
+        }
+    }
 }
 
 #[test]

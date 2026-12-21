@@ -156,8 +156,13 @@ impl Sweep {
                     continue;
                 }
                 if reason.is_none()
-                    && matches!(row.delivery, Delivery::Opening(_) | Delivery::Declarator(_))
+                    && let Delivery::Opening(keys) | Delivery::Declarator(keys) = &row.delivery
                 {
+                    self.survey
+                        .deliveries
+                        .entry(at.clone())
+                        .or_default()
+                        .extend(keys.iter().map(|&key| (row.invocation.clone(), row.offset, key)));
                     let (lo, hi) = row.replacement;
                     self.replacements
                         .insert((at.clone(), Range { path: range.path.clone(), lo, hi }));
