@@ -1139,7 +1139,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let pass_aliases = result
                 .winner
                 .as_ref()
-                .map(|winner| result.trials.live_aliases(&winner.set, &ownership))
+                .map(|winner| result.trials.live_aliases(&winner.set, &ownership, frames.len()))
                 .unwrap_or_default();
             if let Value::Object(fields) = &mut result.report {
                 fields.push(("aliases".into(), alias_rows(&pass_aliases)));
@@ -1994,6 +1994,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let published_creations =
         final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
     let mut overlay_id: Option<Digest> = None;
+    let mut served_sites = BTreeMap::new();
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
     let mut line_counts = slip_apply::LineCounts::default();
@@ -2054,6 +2055,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
+            served_sites = passes::alias_served_sites(&aliases, &frames, &built, &ownership);
             if a.assert_flatten_i4
                 && edit_set.state == SetState::Accepted
                 && edit_set.flat.is_none()
@@ -2200,6 +2202,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
             fields.push(("aliases".into(), alias_rows(&aliases)));
+            fields.push(("alias_served_site_count".into(), json_u64(served_sites.len() as u64)));
+            fields.push((
+                "alias_served_sites".into(),
+                Value::Array(
+                    served_sites
+                        .iter()
+                        .map(|(at, &(index, reason))| {
+                            json_obj(vec![
+                                ("site", blame::location(at)),
+                                ("alias", json_u64(index as u64)),
+                                ("reason", Value::Str(reason.into())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
             fields.push(("namespace_anchors".into(), Value::Bool(!a.no_namespace_anchors)));
             fields.push(("namespace_anchor_count".into(), json_u64(namespace_anchor_count)));
             fields.push((
@@ -2245,9 +2263,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         share = format!(
-            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} namespace_anchor_count={namespace_anchor_count} created_rechecks={repeats} widening_count={}",
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} namespace_anchor_count={namespace_anchor_count} created_rechecks={repeats} widening_count={} alias_served_site_count={}",
             !a.no_old_spelling_aliases,
-            widening.len()
+            widening.len(),
+            served_sites.len()
         );
         for (declaration, shadow, target) in &widening {
             let _ =
@@ -2288,6 +2307,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let (path, lo, hi, _) = sweep::coordinates(site);
             let _ = writeln!(out, "  requested by {}:{lo}..{hi}", String::from_utf8_lossy(path));
         }
+    }
+    for (site, (alias, reason)) in &served_sites {
+        let (path, lo, hi, _) = sweep::coordinates(site);
+        let _ = writeln!(
+            out,
+            "  alias[{alias}] serves {}:{lo}..{hi} reason={reason}",
+            String::from_utf8_lossy(path)
+        );
     }
     for (slot, anchor) in &namespace_anchors {
         let (path, lo, _, _) = sweep::coordinates(slot);

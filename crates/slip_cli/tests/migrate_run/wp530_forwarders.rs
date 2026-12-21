@@ -341,8 +341,23 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
         }
         assert_eq!(creation(first, IMPORT_F), import_keys(first, IMPORT_F, "old_spelling_alias"));
         alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], replay);
+        // The earlier order reached ::acme::f in pass 2. Accepting
+        // the import now ends retries. Rewriting this reachable old
+        // spelling belongs to the later contract pass.
+        assert_eq!(get_u64(&result, "alias_served_site_count"), Some(1));
+        let [served] = rows(&result, "alias_served_sites") else { panic!() };
+        assert_eq!(get_u64(served, "alias"), Some(0));
+        assert_eq!(get_str(served, "reason"), Some("verified_with_alias"));
+        let site = served.get("site").unwrap();
+        assert_eq!(get_str(site, "path"), root.join("src/shared.h").to_str());
+        assert_eq!((get_u64(site, "lo"), get_u64(site, "hi")), (Some(12), Some(23)));
+        assert_eq!(rows(&rows(&result, "aliases")[0], "sites"), std::slice::from_ref(site));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains(" #define FUN ::legacy::f\n"));
         return;
     }
+    assert_eq!(get_u64(&result, "alias_served_site_count"), Some(0));
+    assert!(rows(&result, "alias_served_sites").is_empty());
     assert_eq!(get_u64(&result, "alias_count"), Some(0));
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let [before, after] = rounds_of(&result) else { panic!("{result:?}") };

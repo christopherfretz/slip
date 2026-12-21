@@ -383,6 +383,58 @@ fn original_range(f: &slip_model::overlay::OverlayFile, lo: u64, hi: u64) -> Opt
     Some((prev.pre_hi.checked_add(lo - prev.post_hi)?, prev.pre_hi.checked_add(hi - prev.post_hi)?))
 }
 
+// Alias requests name the input to their own pass. Report an original
+// spelling only if the final, replayed image still keeps that range.
+// The round's alias list continues to describe its local comparison.
+pub(super) fn alias_served_sites(
+    aliases: &BTreeMap<Vec<Digest>, super::repairs::Alias>,
+    frames: &[Frame],
+    published: &Overlay,
+    ownership: &super::Ownership,
+) -> BTreeMap<Site, (usize, &'static str)> {
+    use slip_model::transform::FileClass;
+    let mut sites = BTreeMap::new();
+    for (index, alias) in aliases.values().enumerate() {
+        let prior = frames.get(alias.frame).and_then(|f| f.base.as_ref());
+        for at in &alias.sites {
+            let Site::Range(r) = at else { continue };
+            let before = prior.and_then(|b| b.overlay.find(&r.path).map(|i| &b.overlay.files[i]));
+            let after = published.find(&r.path).map(|i| &published.files[i]);
+            if let Some(site) = kept_request(r, before, after) {
+                let reason = match ownership.class_of(&r.path).0 {
+                    FileClass::Owned => "verified_with_alias",
+                    FileClass::Rebuilt => "rebuilt",
+                    FileClass::ReadOnly => "read_only",
+                };
+                sites.entry(site).or_insert((index, reason));
+            }
+        }
+    }
+    sites
+}
+
+fn kept_request(
+    r: &Range,
+    before: Option<&slip_model::overlay::OverlayFile>,
+    after: Option<&slip_model::overlay::OverlayFile>,
+) -> Option<Site> {
+    let (lo, hi) = if let Some(file) = before {
+        let (lo, hi) = original_range(file, r.lo, r.hi)?;
+        // A write made in an earlier pass can map back to its whole
+        // replaced range. That range is not an unchanged old spelling.
+        if file.kept_post_range(lo, hi)? != (r.lo, r.hi) {
+            return None;
+        }
+        (lo, hi)
+    } else {
+        (r.lo, r.hi)
+    };
+    if let Some(file) = after {
+        file.kept_post_range(lo, hi)?;
+    }
+    Some(sweep::site(&r.path, lo, hi))
+}
+
 fn carry_obligations(
     bank: &Bank,
     next: &Overlay,
@@ -932,6 +984,26 @@ mod tests {
 
     fn at(lo: u64) -> Site {
         Site::Range(Range { path: b"/source.h".to_vec(), lo, hi: lo + 1 })
+    }
+
+    #[test]
+    fn wp542_count_only_old_spellings_that_survive_the_published_image() {
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        // A previous pass inserted two bytes before this request.
+        let request = Range { path: b"/source.h".to_vec(), lo: 6, hi: 7 };
+        let mut file = OverlayFile {
+            path: request.path.clone(),
+            pre: Content { size: 8, content: F },
+            post: Content { size: 10, content: G },
+            spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 1, post_lo: 1, post_hi: 3 }],
+        };
+        assert_eq!(kept_request(&request, Some(&file), Some(&file)), Some(at(4)));
+        let prior = file.clone();
+        // The alias remains, but this requester was rewritten later.
+        file.spans.push(OverlaySpan { pre_lo: 4, pre_hi: 5, post_lo: 6, post_hi: 7 });
+        assert_eq!(kept_request(&request, Some(&prior), Some(&file)), None);
+        assert_eq!(kept_request(&request, Some(&file), None), None);
+        assert_eq!(kept_request(&request, None, None), Some(at(6)));
     }
 
     fn frame() -> Frame {

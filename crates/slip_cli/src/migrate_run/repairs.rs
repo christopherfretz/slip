@@ -24,6 +24,8 @@ pub(super) struct Alias {
     pub text: String,
     pub editable: usize,
     pub sites: BTreeSet<Site>,
+    // Reporting only. Requester coordinates are relative to this pass's input.
+    pub frame: usize,
 }
 
 pub(super) const REPAIR_ORDER: [&str; 4] =
@@ -300,6 +302,7 @@ impl Trials {
         &self,
         set: &EditSet,
         ownership: &Ownership,
+        frame: usize,
     ) -> BTreeMap<Vec<Digest>, Alias> {
         self.applied(set)
             .filter_map(|slot| {
@@ -324,7 +327,7 @@ impl Trials {
                     ("sites", Value::Array(sites.iter().map(super::blame::location).collect())),
                     ("editable_requesters", json_u64(editable as u64)),
                 ]);
-                Some((keys, Alias { row, text: text.clone(), editable, sites }))
+                Some((keys, Alias { row, text: text.clone(), editable, sites, frame }))
             })
             .collect()
     }
