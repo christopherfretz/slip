@@ -21,6 +21,18 @@ fn run(
     policy: &str,
     extra: &[(&str, &str)],
 ) -> Value {
+    run_with_limit(root, "5", header, source, generated, policy, extra)
+}
+
+fn run_with_limit(
+    root: &Path,
+    limit: &str,
+    header: &str,
+    source: &str,
+    generated: &str,
+    policy: &str,
+    extra: &[(&str, &str)],
+) -> Value {
     let def = format!("{header}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut files = vec![("def.h", def.as_str()), ("gen.inc", generated)];
     files.extend_from_slice(extra);
@@ -30,7 +42,7 @@ fn run(
     if files.iter().any(|(path, _)| *path == "two.inc") {
         opts.extend(["--rebuilt", second.to_str().unwrap()]);
     }
-    run_with_options(root, "5", &format!("#include \"def.h\"\n{source}"), policy, &files, &opts)
+    run_with_options(root, limit, &format!("#include \"def.h\"\n{source}"), policy, &files, &opts)
 }
 
 fn accepted(root: &Path, result: &Value, count: usize) {
@@ -441,10 +453,21 @@ fn wp549_one_extent_selecting_from_two_namespaces_keeps_multiple_targets() {
     let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
     let policy = format!("{STAY}stay legacy::Alpha::keep\nstay legacy::Beta::keep\n");
     let root = test_root("wp549-two-namespaces");
-    let result = run(&root, &header, &source, &generated, &policy, &[("second.cpp", &other)]);
+    // Leave room for a refuted co-location and both reserved controls
+    // before the two hard pins are allowed to run.
+    let result = run_with_limit(
+        &root,
+        "12",
+        &header,
+        &source,
+        &generated,
+        &policy,
+        &[("second.cpp", &other)],
+    );
     let ladder = report(&result);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(rows(ladder, "pins").len(), 2);
     let repair = &rows(ladder, "repairs")[0];
     let lo = get_u64(repair, "lo").unwrap() as usize;
     let hi = get_u64(repair, "hi").unwrap() as usize;

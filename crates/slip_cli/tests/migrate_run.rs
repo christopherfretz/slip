@@ -2564,6 +2564,8 @@ mod wp537;
 mod wp543;
 #[path = "migrate_run/wp544.rs"]
 mod wp544;
+#[path = "migrate_run/wp549.rs"]
+mod wp549;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

@@ -180,3 +180,10 @@ fn wp549_multiple_deliveries_of_one_call_must_agree_in_count() {
     let post = moved(&pre).replace("«»", "«; check(#v, v)»");
     failure(run(&pre, &post, INT), "different count");
 }
+
+#[test]
+fn wp549_a_stringised_only_expansion_cannot_hide_behind_a_resolved_call() {
+    let pre =
+        calls("void use() { CALL(1);\n#undef CHECK\n#define CHECK(v) check(#v, 0)\nCALL(1L); }");
+    failure(run(&pre, &moved(&pre), INT), "missing or unresolved selection");
+}
