@@ -326,14 +326,14 @@ impl Audit {
                         && blame
                             .sites
                             .get(at)
-                            .is_none_or(|s| s.quality() != ledger::Quality::Follow)
+                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
                 }),
                 Origin::Unit(key) => {
                     blame.units.contains_key(key)
                         && blame
                             .declarations
                             .get(key)
-                            .is_none_or(|s| s.quality() != ledger::Quality::Follow)
+                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
                 }
             };
             let prior = decisions.retry.contains(&id);
@@ -445,3 +445,6 @@ impl Element {
         !self.keys.is_empty() && !matches!(self.kind, "wrap" | "forwarder" | "no_subject")
     }
 }
+
+#[cfg(test)]
+mod tests;

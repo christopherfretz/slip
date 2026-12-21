@@ -83,7 +83,7 @@ fn wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin() {
     assert_eq!(audit.unrepaired(), Value::Array(vec![blame::location(&at(1))]));
     assert_eq!(audit.next_batch(&mut decisions, &pins), None);
     let mut trials = Trials::default();
-    audit.restore_decisions(&decisions, &ladders, &mut trials, &mut BTreeSet::new());
+    Audit::restore_decisions(&decisions, &ladders, &mut trials, &mut BTreeSet::new());
     assert_eq!(trials.exhausted, BTreeSet::from([at(1)]));
 }
 

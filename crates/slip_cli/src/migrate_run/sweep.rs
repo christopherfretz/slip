@@ -383,8 +383,8 @@ mod publication_tests;
 /// Compare reader identities: one may clear while another starts failing.
 #[derive(Default)]
 struct Progress {
-    rungs: BTreeSet<(Site, usize)>,
-    units: BTreeSet<Digest>,
+    rungs: BTreeSet<(Site, usize, ledger::Quality)>,
+    units: BTreeSet<(Digest, ledger::Quality)>,
     rejected: BTreeSet<Digest>,
     retried: BTreeSet<Digest>,
 }
@@ -397,8 +397,17 @@ impl Progress {
         verdict: &publication::Verdict,
     ) -> bool {
         let before = (self.rungs.len(), self.units.len(), self.retried.len());
-        self.rungs.extend(blame.failures.keys().map(|s| (s.clone(), ladders.sites[s].number())));
-        self.units.extend(blame.units.keys().copied());
+        // A provisional retry can turn a follow into direct evidence
+        // without changing either the site or its rung.
+        let quality =
+            |s: Option<&blame::Signals>| s.map_or(ledger::Quality::Follow, blame::Signals::quality);
+        self.rungs.extend(
+            blame
+                .failures
+                .keys()
+                .map(|s| (s.clone(), ladders.sites[s].number(), quality(blame.sites.get(s)))),
+        );
+        self.units.extend(blame.units.keys().map(|k| (*k, quality(blame.declarations.get(k)))));
         // A cut-short reader must get a retry, but the same missing
         // evidence on an unchanged image cannot spend the entire budget.
         self.retried.extend(&blame.no_verdict);
@@ -965,8 +974,10 @@ impl Projection {
                 else {
                     return true;
                 };
-                (active.is_none_or(|set| set.contains(&key)) || self.pins.contains(&key))
-                    && seen.insert(key)
+                self.trace.replacement.as_ref().map_or_else(
+                    || active.is_none_or(|set| set.contains(&key)) || self.pins.contains(&key),
+                    |target| target.contains(&key),
+                ) && seen.insert(key)
             })
             .cloned()
             .collect();
