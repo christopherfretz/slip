@@ -440,6 +440,7 @@ impl Progress {
 pub(super) struct Projection {
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
+    missing_view:BTreeMap<Site,Site>,
     requests: BTreeMap<Site, anchors::Request>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
     anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
@@ -1604,6 +1605,7 @@ impl Projection {
                 }
             }
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
+                let mut pins=BTreeMap::new();
                 for at in undo {
                     self.history.entry(at.clone()).or_default().push((
                         round,
@@ -1611,7 +1613,15 @@ impl Projection {
                         "directive_pair",
                     ));
                     self.ladders.undo(&at);
+                    let origin=match &at {
+                        Site::Insert(_)=>self.missing_view.remove(&at),
+                        Site::Range(_)=>Some(at),
+                    };
+                    if let Some(origin)=origin && !self.after_nomination(&origin,context,round) {
+                        pins.insert(origin,"directive_pair");
+                    }
                 }
+                if !pins.is_empty(){self.step(&pins,round,false,&movers,Some(context));}
                 self.steps += 1;
                 gate = Some(verdict);
                 if choosing {

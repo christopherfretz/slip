@@ -48,6 +48,7 @@ impl Projection {
         evidence: &Diagnostics,
     ) {
         self.nominations.clear();
+        self.missing_view.clear();
         self.survey.directive_sites.clear();
         let mut readers = BTreeMap::new();
         for &id in verdict.rejected.keys() {
@@ -118,6 +119,19 @@ impl Projection {
                     }
                     let &(a, b, key, guard) = owners.first().unwrap();
                     let at = site(path, a, b);
+                    // An inserted pair can expose a missing original view
+                    // in another reader. Attribute that unchanged target
+                    // independently of any harm by the second directive.
+                    if let Some(pair)=self.paired.iter().find(|s| matches!(s,Site::Insert(i) if &i.path==path && i.at==hi)) {
+                        if !self.ladders.sites.contains_key(&at) {
+                            let mut offers=Proposals::default();
+                            offers.observe(at.clone(),&[key],Reason::None);
+                            self.ladders.sites.extend(offers.reduce(|_,_|Base{rank:0,start:true}).sites);
+                        }
+                        self.survey.directive_sites.insert((path.clone(),offset),at.clone());
+                        self.missing_view.insert(pair.clone(),at);
+                        continue;
+                    }
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
                         || self.ladders.sites.get(&at).is_some_and(|l| {
                             l.number() != 0 || l.unit.is_some() || l.rungs().len() > 1
@@ -203,7 +217,7 @@ impl Projection {
         round: u64,
     ) -> bool {
         if number == 0 {
-            if limit
+            if self.requests.contains_key(at) || limit
                 || self.nominations.get(at).is_none_or(|choices| choices.len() != 1)
                 || !self.ladders.advance(at)
             {
