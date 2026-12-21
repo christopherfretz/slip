@@ -2516,10 +2516,10 @@ mod wp471_convergence;
 mod wp471_repair;
 #[path = "migrate_run/wp495_census.rs"]
 mod wp495_census;
-#[path = "migrate_run/wp501_census.rs"]
-mod wp501_census;
 #[path = "migrate_run/wp500_opening.rs"]
 mod wp500_opening;
+#[path = "migrate_run/wp501_census.rs"]
+mod wp501_census;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
