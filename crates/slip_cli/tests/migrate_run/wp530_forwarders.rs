@@ -1,0 +1,213 @@
+//! A forwarder belongs to the image that created it. Later passes can
+//! move its byte offset without giving it an original declaration.
+use super::wp438_judge::run_with_options;
+use super::wp463_ladders::rows;
+use super::*;
+use slip_model::{ImageObject, Shard};
+use std::collections::BTreeSet;
+
+const WRAP: &str = "namespace acme { using S=int; }\n\
+                    namespace legacy { struct S; int other(){return 0;} }\n\
+                    int main(){return legacy::other();}\n";
+const ADL: &str = "namespace legacy { struct T {}; }\n\
+                   namespace legacy { int operator+(T,T) { return 3; } }\n\
+                   int sum() { legacy::T t; return t + t; }\n";
+const IMPORT: &str = "namespace legacy { using ::acme::operator+; }";
+
+fn id(row: &Value, field: &str) -> Digest {
+    Digest::from_hex(get_str(row, field).unwrap()).unwrap()
+}
+
+fn creation(round: &Value, import: &str) -> Vec<Digest> {
+    let ladder = round.get("site_ladders").unwrap();
+    let forwarder =
+        rows(ladder, "repairs").iter().find(|r| get_str(r, "kind") == Some("forwarder")).unwrap();
+    assert_eq!(get_str(forwarder, "text").unwrap().trim(), import);
+    let mut keys: Vec<_> =
+        strs(forwarder, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
+    keys.sort_unstable();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
+
+    keys
+}
+
+fn provenance(summary: &Value, pass: u64, keys: &[Digest]) {
+    let entries = summary.get("created_units").map_or(&[][..], |v| v.as_array().unwrap());
+    assert_eq!(entries.len(), keys.len(), "published created_units");
+    let listed: BTreeSet<_> = entries
+        .iter()
+        .map(|r| {
+            assert_eq!(get_u64(r, "pass"), Some(pass));
+            assert_eq!(get_str(r, "repair"), Some("forwarder"));
+            assert_ne!(id(r, "unit"), Digest([0; 32]));
+            id(r, "key")
+        })
+        .collect();
+    assert_eq!(listed.into_iter().collect::<Vec<_>>(), keys);
+}
+
+// Check each stored image before inspecting the final publication.
+// Replay can otherwise hide an incorrect intermediate declaration.
+fn bank(store: &Store, pass: &Value, keys: &[Digest]) -> ImageObject {
+    assert_eq!(get_str(pass, "state"), Some("banked"), "{pass:?}");
+    let raw = store.read_object(Object::Image, &id(pass, "image")).unwrap().unwrap();
+    let bank = ImageObject::from_bytes(&raw).unwrap();
+    assert_eq!(Some(bank.pass), get_u64(pass, "pass"));
+    let declared = store.read_declared(&bank.declared).unwrap().unwrap();
+    assert_eq!(Declared::from_bytes(&declared).unwrap().created(), keys);
+    bank
+}
+
+fn import_offset(store: &Store, bank: &ImageObject, file: &Path, import: &str) -> usize {
+    let raw = store.read_object(Object::Overlay, &bank.overlay).unwrap().unwrap();
+    let overlay = Overlay::from_bytes(&raw).unwrap();
+    let f = &overlay.files[overlay.find(file.as_os_str().as_bytes()).unwrap()];
+    let text = String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
+    assert_eq!(text.matches(import).count(), 1, "{text}");
+    text.find(import).unwrap()
+}
+
+fn publication(
+    root: &Path,
+    store: &Store,
+    summary: &Value,
+    keys: &[Digest],
+    tus: &[&str],
+    import: &str,
+) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    let gate = rounds_of(summary).last().unwrap().get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    for field in ["rejected", "missing", "no_pre_image"] {
+        assert!(rows(gate, field).is_empty());
+    }
+    let declared = fs::read(root.join("declared")).unwrap();
+    assert_eq!(Declared::from_bytes(&declared).unwrap().created(), keys);
+    let plan = id(summary, "plan");
+    let round = get_u64(gate, "verify_round").unwrap();
+    assert_eq!(rows(summary, "units").len(), tus.len());
+    for reader in rows(summary, "units") {
+        let observer = id(reader, "observer");
+        let raw = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+        let shard = Shard::from_bytes(&raw).unwrap();
+        let binding = shard.binding.unwrap();
+        assert_eq!(binding.overlay, Some(id(summary, "overlay")));
+        assert_eq!(binding.declared, slip_model::formats::content_id(&declared).unwrap());
+        assert_eq!(shard.outcome.errors, 0);
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches(import).count(), usize::from(!keys.is_empty()), "{patch}");
+    wp343_compile_image("wp530", &root.join("src"), &root.join("vfs.json"), tus, &patch);
+}
+
+fn check(tag: &str, main: &str, extra: &[(&str, &str)], limit: &str, tus: &[&str]) -> Vec<usize> {
+    let root = test_root(tag);
+    let declared = root.join("declared");
+    let result = run_with_options(
+        &root,
+        "3",
+        main,
+        "stay legacy::T\n",
+        extra,
+        &["--site-ladders", "--passes", limit, "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let keys = creation(&rounds_of(&result)[0], IMPORT);
+    provenance(&result, 1, &keys);
+    let file = root.join("src").join(tus.last().unwrap());
+    let mut offsets = Vec::new();
+    let mut base = None;
+    for pass in rows(&result, "passes") {
+        let image = bank(&store, pass, &keys);
+        assert_eq!(image.base, base);
+        base = Some(id(pass, "image"));
+        offsets.push(import_offset(&store, &image, &file, IMPORT));
+    }
+    publication(&root, &store, &result, &keys, tus, IMPORT);
+    offsets
+}
+
+#[test]
+fn wp530_second_pass_carries_a_forwarder_from_another_reader() {
+    let offsets = check("wp530-bank", WRAP, &[("b.cpp", ADL)], "2", &["m.cpp", "b.cpp"]);
+    assert_eq!(offsets.len(), 2);
+    assert_eq!(offsets[0], offsets[1]);
+}
+
+#[test]
+fn wp530_three_banks_move_the_forwarder_offset_in_the_same_file() {
+    let offsets = check("wp530-shift", &format!("{WRAP}{ADL}"), &[], "3", &["m.cpp"]);
+    assert_eq!(offsets.len(), 3);
+    assert!(offsets[0] < offsets[1] && offsets[1] < offsets[2], "{offsets:?}");
+}
+
+// The shared macro pins f while the two readers disagree on h. Pass 1
+// repairs h. Pass 2 can then move f, and the ADL call needs a forwarder.
+// Adding the wrap reader makes the final gate drop the pass-2 suffix.
+fn delayed_forwarder(replay: bool) {
+    const IMPORT_F: &str = "namespace legacy { using ::acme::f; }";
+    let root = test_root(if replay { "wp530-drop" } else { "wp530-delayed" });
+    let declared = root.join("declared");
+    let reader = |shadow: &str| {
+        format!(
+            "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
+         namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    let main = reader("")
+        + "namespace legacy { struct Arg {}; }\n\
+                             int foo() { legacy::Arg a; return f(&a); }\n";
+    let second = reader("int h();");
+    let mut files = vec![
+        ("b.cpp", second.as_str()),
+        ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
+        ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+    ];
+    let mut tus = vec!["m.cpp", "b.cpp"];
+    if replay {
+        files.push(("replay.cpp", WRAP));
+        tus.push("replay.cpp");
+    }
+    let result = run_with_options(
+        &root,
+        "5",
+        &main,
+        "stay legacy::Arg\n",
+        &files,
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
+    let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
+    let keys = creation(after, IMPORT_F);
+    assert_eq!(creation(before, IMPORT_F), keys);
+    bank(&store, first, &[]);
+    let image = bank(&store, second, &keys);
+    import_offset(&store, &image, &root.join("src/defs.h"), IMPORT_F);
+    let published = if replay {
+        let [step] = rows(&result, "replays") else { panic!("{result:?}") };
+        assert!(rows(step, "dropped").iter().any(|row| {
+            let at = row.get("site").unwrap();
+            get_u64(row, "pass") == Some(2)
+                && get_str(at, "slot") == Some("After/2")
+                && get_str(at, "path").unwrap().ends_with("/defs.h")
+        }));
+        &[][..]
+    } else {
+        assert!(rows(&result, "replays").is_empty());
+        keys.as_slice()
+    };
+    provenance(&result, 2, published);
+    publication(&root, &store, &result, published, &tus, IMPORT_F);
+}
+
+#[test]
+fn wp530_forwarder_origin_is_the_banked_pass_after_a_failed_attempt() {
+    delayed_forwarder(false);
+}
+
+#[test]
+fn wp530_replay_discards_the_second_pass_forwarder() {
+    delayed_forwarder(true);
+}
