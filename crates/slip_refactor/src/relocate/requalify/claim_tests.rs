@@ -102,7 +102,7 @@ fn claim<'a>(plan: &'a MigratePlan, path: &str, lo: u64) -> &'a slip_model::edit
 }
 
 #[test]
-fn wp514_only_refusals_record_alias_evidence() {
+fn wp535_refusals_and_editable_replacements_record_alias_evidence() {
     let src = "namespace legacy { int v; int k=v; }\nint value=legacy::v;\n#include \"gen.inc\"\n";
     let body = "int q = legacy::v;";
     for ladders in [true, false] {
@@ -118,7 +118,7 @@ fn wp514_only_refusals_record_alias_evidence() {
             assert!(result.old_names.is_empty());
             continue;
         }
-        let [name] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+        let [name, editable] = result.old_names.iter().collect::<Vec<_>>()[..] else {
             panic!("{:?}", result.old_names)
         };
         assert!(name.path.ends_with(b"/gen.inc"));
@@ -127,6 +127,9 @@ fn wp514_only_refusals_record_alias_evidence() {
         assert_eq!(name.components, [(v, v + 1)]);
         let site = result.judge_sites.iter().find(|s| u64::from(s.lo) == write).unwrap();
         let key = site.candidates[0].expected.key;
+        assert!(editable.path.ends_with(b"/m.cpp"));
+        assert_eq!(editable.lo, write);
+        assert_eq!(editable.target, Ok((key, key)));
         assert_eq!(name.target, Ok((key, key)));
         assert!(name.enumerator.is_none());
     }
@@ -144,7 +147,7 @@ int a=legacy::fn(1.);
 "#;
     let body = "int q = legacy::fn(1.); int e = legacy::choice;";
     let result = plan(src, body, true);
-    let [call, choice] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+    let [call, choice, editable] = result.old_names.iter().collect::<Vec<_>>()[..] else {
         panic!("{:?}", result.old_names)
     };
     let key = result
@@ -155,6 +158,7 @@ int a=legacy::fn(1.);
         .candidates[0]
         .expected
         .key;
+    assert_eq!(editable.target, Ok((key, key)));
     assert_eq!(call.target, Ok((key, key)));
     let (entity, owner) = choice.target.unwrap();
     assert_ne!(entity, owner);
@@ -316,6 +320,7 @@ fn wp514_missing_file_key_cannot_name_a_local_target() {
             &mut keys,
             &mut NsCache::new(&rule),
             &Claim::one(id, at, stance, true),
+            &[],
             &path,
             &mut builder,
         );
@@ -323,6 +328,51 @@ fn wp514_missing_file_key_cannot_name_a_local_target() {
             panic!("{:?}", builder.old_names)
         };
         assert_eq!(name.target, Err("not_nameable"));
+    })
+    .unwrap();
+}
+
+#[test]
+fn wp535_definition_and_friend_cannot_request_an_import() {
+    // Rebuilt definitions normally force the existing opening stay.
+    // Exercise their written roles independently of that earlier stay.
+    let text = "namespace legacy { int f(); }\n\
+                int legacy::f(){ return 1; }\n\
+                struct S { friend int legacy::f(); };";
+    let snippet = Snippet { files: &[("m.cpp", text)], main: "m.cpp", include: &[], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let path = |f| p.unit().real_path(f).unwrap_or_default().to_vec();
+        let input = unit_plan_input(p.unit(), &path);
+        let mut keys = Keys::new(&input);
+        let mut builder = MigrateClaimBuilder::new();
+        for (id, row) in p.ast.written_refs.iter() {
+            let QualLink::Entry(qualifier) = row.qualifier.link() else { continue };
+            let leader = p.ast.written_refs.get(qualifier);
+            let (file, lo, hi) = p.sm.editable_file_range(leader.range).unwrap();
+            let at = At {
+                file,
+                lo: u64::from(lo),
+                hi: u64::from(hi),
+                tier: tiers::T0,
+                macro_site: None,
+            };
+            let stance = Stance::Refuse { reason: Reason::Rebuilt.into(), pins: Pins::default() };
+            record_old_name(
+                p.unit(),
+                &mut keys,
+                &mut NsCache::new(&rule),
+                &Claim::one(id, at, stance, true),
+                &[],
+                &path,
+                &mut builder,
+            );
+        }
+        assert_eq!(
+            builder.old_names.iter().map(|r| r.target).collect::<Vec<_>>(),
+            [Err("declarator_id"), Err("friend_declaration")]
+        );
     })
     .unwrap();
 }

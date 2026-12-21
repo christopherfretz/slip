@@ -10,6 +10,7 @@ use slip_model::json::Value;
 use slip_model::keys::Parent;
 use slip_model::migrate::{MigrateRule, RouteKind, UnitRef, namespace_parent};
 use slip_model::overlay::Overlay;
+use slip_model::transform::{FileClass, Ownership};
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -17,6 +18,13 @@ use super::{json_obj, json_u64};
 
 mod imports;
 mod isolation;
+
+pub(super) struct Alias {
+    pub row: Value,
+    pub text: String,
+    pub editable: usize,
+    pub sites: BTreeSet<Site>,
+}
 
 pub(super) const REPAIR_ORDER: [&str; 4] =
     ["wrap", "forwarder", "old_spelling_alias", "co_location"];
@@ -256,35 +264,35 @@ impl Trials {
 
     /// Only a chosen, applied import has a published effect. Its repair
     /// attempts remain per origin, including those later withdrawn.
-    pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<Vec<Digest>, Value> {
+    pub fn live_aliases(
+        &self,
+        set: &EditSet,
+        ownership: &Ownership,
+    ) -> BTreeMap<Vec<Digest>, Alias> {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text, _) = self.aliases.get(&slot)?;
                 let keys = self.keys(&slot);
-                Some((
-                    keys.clone(),
-                    json_obj(vec![
-                        ("shadows", self.shadows(&slot)),
-                        ("entity", Value::Str(entity.to_string())),
-                        ("insertion", super::blame::location(&slot)),
-                        ("text", Value::Str(text.clone())),
-                        (
-                            "created",
-                            Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect()),
-                        ),
-                        (
-                            "sites",
-                            Value::Array(
-                                self.origins
-                                    .get(&slot)
-                                    .into_iter()
-                                    .flatten()
-                                    .map(super::blame::location)
-                                    .collect(),
-                            ),
-                        ),
-                    ]),
-                ))
+                let sites = self.origins[&slot].clone();
+                let editable = sites
+                    .iter()
+                    .filter(|at| {
+                        ownership.class_of(super::sweep::coordinates(at).0).0 == FileClass::Owned
+                    })
+                    .count();
+                let row = json_obj(vec![
+                    ("shadows", self.shadows(&slot)),
+                    ("entity", Value::Str(entity.to_string())),
+                    ("insertion", super::blame::location(&slot)),
+                    ("text", Value::Str(text.clone())),
+                    (
+                        "created",
+                        Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect()),
+                    ),
+                    ("sites", Value::Array(sites.iter().map(super::blame::location).collect())),
+                    ("editable_requesters", json_u64(editable as u64)),
+                ]);
+                Some((keys, Alias { row, text: text.clone(), editable, sites }))
             })
             .collect()
     }
@@ -554,10 +562,23 @@ impl Trials {
                 return false;
             }
             let fresh = self.attempted.insert((at.clone(), name));
-            skipped.push(json_obj(vec![
-                ("kind", Value::Str(name.into())),
-                ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),
-            ]));
+            let reason = if fresh { missing } else { "already_tried" };
+            let mut fields = vec![("kind", Value::Str(name.into()))];
+            let language = matches!(
+                reason,
+                "declarator_id"
+                    | "specialization_target"
+                    | "friend_declaration"
+                    | "elaborated_type"
+            );
+            let reason = if language {
+                fields.push(("cause", Value::Str(reason.into())));
+                "no_uneditable_old_name"
+            } else {
+                reason
+            };
+            fields.push(("reason", Value::Str(reason.into())));
+            skipped.push(json_obj(fields));
             fresh
         };
         if let Site::Range(r) = at
@@ -850,7 +871,7 @@ fn alias_target<'a>(
         return Err(reason);
     }
     let Some(rows) = cx.table.old_names.get(&r.path).and_then(|rows| rows.get(&extent)) else {
-        return Err("no_uneditable_old_name");
+        return Err("no_old_name_evidence");
     };
     if rows.len() != 1 {
         return Err("multiple_targets");

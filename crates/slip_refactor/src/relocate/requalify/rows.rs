@@ -3220,7 +3220,7 @@ fn is_local(ast: &Ast, d: DeclId) -> bool {
 /// friendship)"), whereas `class X;` is held by the tag it declares, a
 /// declaration of the row's own entity. (A non-friend `class X;` inside a class
 /// declares a member, found in class scope: class L before this is asked.)
-fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
+pub(super) fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
     r.enclosing.is_some_and(|h| {
         let n = ast.decls.get(h);
         let held_by_class = matches!(

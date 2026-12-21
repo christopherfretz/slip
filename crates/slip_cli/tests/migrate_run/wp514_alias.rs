@@ -142,6 +142,7 @@ fn wp514_captured_body_gets_an_alias_but_editable_text_and_a_moving_using_do_not
         let root = test_root(&format!("wp514-{tag}"));
         let result = run(&root, SPLIT, &source, generated, STAY, &[]);
         assert!(rows(report(&result), "repairs").is_empty());
+        assert_eq!(get_u64(&result, "alias_count"), Some(0));
         assert!(rows(report(&result), "aliases").is_empty());
         assert!(fs::read_to_string(root.join("final.patch")).unwrap().contains(want));
     }

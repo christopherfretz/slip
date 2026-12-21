@@ -363,7 +363,6 @@ pub(super) struct ResultOfPass {
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
-    pub aliases: BTreeSet<Vec<Digest>>,
     pub created_units: BTreeSet<(Digest, Digest)>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
     pub stop: String,
@@ -2014,13 +2013,11 @@ impl Projection {
         census.report(&mut report);
         let anchors: BTreeMap<_, _> =
             winner.as_ref().into_iter().flat_map(|w| self.trials.live_anchors(&w.set)).collect();
-        let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
         if let Value::Object(fields) = &mut report {
             fields.push((
                 "namespace_anchor_residue".into(),
                 Value::Array(anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect()),
             ));
-            fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
         }
         ResultOfPass {
             census,
@@ -2028,7 +2025,6 @@ impl Projection {
             judges,
             withdrawal_bound,
             anchors,
-            aliases: aliases.into_keys().collect(),
             created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,

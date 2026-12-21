@@ -121,6 +121,7 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
         assert_eq!(keys, declared_keys(&root));
         verified_readers(&root, &result);
         assert_eq!(rows(alias, "sites").len(), 2);
+        assert_eq!(get_u64(alias, "editable_requesters"), Some(1));
         for suffix in ["/b.cpp", "/gen.inc"] {
             let matches = |v: &&Value| get_str(v, "path").unwrap().ends_with(suffix);
             let origin = rows(alias, "sites").iter().find(matches).unwrap();

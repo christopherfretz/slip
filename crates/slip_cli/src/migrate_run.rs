@@ -567,7 +567,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut sweep_created = BTreeSet::new();
-    let mut aliases = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
     let mut namespace_anchors = BTreeMap::new();
     let mut widening = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
@@ -1109,6 +1109,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             // Match the exact pass-local insertions before composition
             // replaces the winner's set and the frame takes its trials.
+            let pass_aliases = result
+                .winner
+                .as_ref()
+                .map(|winner| result.trials.live_aliases(&winner.set, &ownership))
+                .unwrap_or_default();
+            if let Value::Object(fields) = &mut result.report {
+                fields.push(("aliases".into(), alias_rows(&pass_aliases)));
+            }
             let pass_widening =
                 result.winner.as_ref().map(|winner| result.trials.widening(&winner.set));
             let mut advance = false;
@@ -1283,7 +1291,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
-            aliases.extend(result.aliases);
+            aliases.extend(pass_aliases);
             namespace_anchors.extend(result.anchors);
             if let Some(rows) = pass_widening {
                 widening.extend(rows);
@@ -2121,12 +2129,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     );
     if overlay_id.is_none() {
         namespace_anchors.clear();
-    }
-    let namespace_anchor_count = namespace_anchors.len() as u64;
-    let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
-    if overlay_id.is_none() {
+        aliases.clear();
         widening.clear();
     }
+    let namespace_anchor_count = namespace_anchors.len() as u64;
+    let alias_count = aliases.len() as u64;
     let repeats = judge_driver.import_rechecks.len() as u64;
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
@@ -2165,6 +2172,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
+            fields.push(("aliases".into(), alias_rows(&aliases)));
             fields.push(("namespace_anchors".into(), Value::Bool(!a.no_namespace_anchors)));
             fields.push(("namespace_anchor_count".into(), json_u64(namespace_anchor_count)));
             fields.push((
@@ -2239,6 +2247,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    for alias in aliases.values() {
+        let _ = writeln!(
+            out,
+            "old spelling alias {} requesters={} editable_requesters={}",
+            alias.text.trim(),
+            alias.sites.len(),
+            alias.editable
+        );
+        for site in &alias.sites {
+            let (path, lo, hi, _) = sweep::coordinates(site);
+            let _ = writeln!(out, "  requested by {}:{lo}..{hi}", String::from_utf8_lossy(path));
+        }
+    }
     for (slot, anchor) in &namespace_anchors {
         let (path, lo, _, _) = sweep::coordinates(slot);
         let _ = writeln!(
@@ -2276,10 +2297,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 
+fn alias_rows(aliases: &BTreeMap<Vec<Digest>, repairs::Alias>) -> Value {
+    Value::Array(aliases.values().map(|alias| alias.row.clone()).collect())
+}
+
 // A replay may discard a previously banked insertion. Count only
 // imports in the declaration of the published image.
-fn retain_published_aliases(
-    aliases: &mut BTreeSet<Vec<Digest>>,
+fn retain_published_aliases<T>(
+    aliases: &mut BTreeMap<Vec<Digest>, T>,
     widening: &mut BTreeSet<(Digest, Digest, Digest)>,
     final_declared: Option<&Declared>,
     sweep_created: &BTreeSet<Digest>,
@@ -2290,7 +2315,7 @@ fn retain_published_aliases(
             |decl| decl.created().binary_search(k).is_ok(),
         )
     };
-    aliases.retain(|keys| keys.iter().all(published));
+    aliases.retain(|keys, _| keys.iter().all(published));
     widening.retain(|(declaration, shadow, _)| published(declaration) && published(shadow));
 }
 
@@ -4315,8 +4340,8 @@ mod tests {
         };
         let carried = import(b"Carried");
         let dropped = import(b"Dropped");
-        let banked = BTreeSet::from([carried.to_vec(), dropped.to_vec()]);
-        let created = banked.iter().flatten().copied().collect();
+        let banked = BTreeMap::from([(carried.to_vec(), "A"), (dropped.to_vec(), "B")]);
+        let created = banked.keys().flatten().copied().collect();
         let mut aliases = banked.clone();
         retain_published_aliases(&mut aliases, &mut BTreeSet::new(), None, &created);
         assert_eq!(aliases, banked);
@@ -4334,7 +4359,7 @@ mod tests {
                 Some(&published),
                 &created,
             );
-            assert_eq!(aliases, BTreeSet::from([carried.to_vec()]));
+            assert_eq!(aliases, BTreeMap::from([(carried.to_vec(), "A")]));
         }
     }
 

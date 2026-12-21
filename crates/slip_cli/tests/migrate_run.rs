@@ -3251,6 +3251,8 @@ mod wp469_using_overload_set;
 mod wp476_passes;
 #[path = "migrate_run/wp530_forwarders.rs"]
 mod wp530_forwarders;
+#[path = "migrate_run/wp535.rs"]
+mod wp535;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

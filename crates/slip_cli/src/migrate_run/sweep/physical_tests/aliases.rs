@@ -62,7 +62,7 @@ fn wp511_alias_follows_wrap_and_precedes_co_location_and_pin() {
     table.old_names.clear();
     table.names.remove(&HELD);
     assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
-    assert_eq!(alias_skip(&p), "no_uneditable_old_name");
+    assert_eq!(alias_skip(&p), "no_old_name_evidence");
 }
 
 #[test]
@@ -410,4 +410,23 @@ fn wp514_a_refuted_atomic_write_is_not_a_refuted_base() {
     assert_ne!(p.ladders.sites[&pair[0]].number(), 0);
     assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
     assert_eq!(alias_skip(&p), "not_direct_base");
+}
+
+#[test]
+fn wp535_a_declarative_use_cannot_share_an_otherwise_available_import() {
+    for cause in ["declarator_id", "elaborated_type", "friend_declaration", "specialization_target"]
+    {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        table
+            .alias_skips
+            .entry(FILE.to_vec())
+            .or_default()
+            .insert((42, 43), BTreeSet::from([cause.into()]));
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+        assert_eq!(alias_skip(&p), "no_uneditable_old_name");
+        let skipped = p.trials.records[0].get("skipped").unwrap().as_array().unwrap();
+        assert_eq!(skipped[2].get("cause").unwrap().as_str(), Some(cause));
+        assert!(p.trials.alias_slots().is_empty());
+    }
 }

@@ -1698,7 +1698,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Keep the qualifier evidence before a refusal merges unrelated
         // pins at the same extent. In particular, class X has no SiteProposal.
         if builder.site_ladders {
-            record_old_name(unit, keys, &mut ns_cache, &c, subject_path, builder);
+            record_old_name(unit, keys, &mut ns_cache, &c, &rows, subject_path, builder);
         }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
@@ -2454,17 +2454,33 @@ fn record_old_name(
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
     claim: &Claim,
+    rows: &[Row],
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
-    if !matches!(claim.stance, Stance::Refuse { .. }) {
+    // A proposed write can be refuted down to its old spelling. Retain
+    // its original lookup now. Only a failed judgment at base can use it.
+    if !matches!(claim.stance, Stance::Refuse { .. } | Stance::Replace { .. }) {
         return;
     }
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
     let mut enumerator = None;
-    let target = old_lookup(ast, ns, &chain).and_then(|d| {
+    // The writable anchor can be a qualifier of a declarator. Its
+    // terminal, not the editable token's role, determines legality.
+    let terminal = rows
+        .binary_search_by_key(&claim.anchor, |r| r.id)
+        .map_or(claim.anchor, |i| rows[i].terminal);
+    let r = wr.get(terminal);
+    let target = match r.role {
+        RefRole::Redecl => Err("declarator_id"),
+        RefRole::SpecTarget => Err("specialization_target"),
+        RefRole::Elaborated if rows::is_friend_declarator(ast, r) => Err("friend_declaration"),
+        RefRole::Elaborated => Err("elaborated_type"),
+        _ => old_lookup(ast, ns, &chain),
+    }
+    .and_then(|d| {
         let owner = namespace_scope_unit(ast, keys, d);
         let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else {
             return Err("not_nameable");
