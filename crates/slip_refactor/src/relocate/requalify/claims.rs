@@ -1081,6 +1081,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if let Err(why) = planned
                                 && why.is_admit_lookup_refused()
                                 && let Some(&member) = delivered.get(&row.id)
+                                // Defence-in-depth: `rows.rs::body_site` / `argument_site` already require Owned.
                                 && file_cache.class(file) == FileClass::Owned
                                 && site_reads.get(&site).is_some_and(|f| f.guard.is_none())
                             {
@@ -1323,6 +1324,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 let planned = match planned {
                                     Err(why)
                                         if body.is_some()
+                                            // Defence-in-depth: `rows.rs::body_site` already requires Owned.
                                             && file_cache.class(file) == FileClass::Owned
                                             && site_reads
                                                 .get(&site)

@@ -4607,4 +4607,104 @@ mod tests {
         assert_eq!(empty.get(&a), Some(&(false, true)));
         assert_eq!(empty.get(&ab), Some(&(false, true)));
     }
+
+    #[test]
+    fn wp520_body_site_and_argument_site_refuse_readonly_files() {
+        use std::collections::{HashMap, HashSet};
+
+        use slip_kiln::kiln::source::FileId;
+        use slip_kiln::{ParseOptions, tree::Tree};
+        use slip_model::transform::Ownership;
+
+        use super::{Classifier, FileCache, MigrateRule};
+        use crate::case_scratch::Scratch;
+
+        // Include both an identifier (`foo`) and an operator (`+`), whose
+        // `DeclName::as_ident()` is `None` so `body_site` (rows.rs:2085) and
+        // `argument_site` (rows.rs:2161) are the sole owned-file gates.
+        let body_hdr = "\
+#define CALL_ID() foo()
+#define CALL_OP(x) ((x) + (x))
+#define PASS(expr) (expr)
+";
+        let arg_hdr = "\
+inline int use_arg_id() { return PASS(foo()); }
+inline int use_arg_op(S s) { return PASS(s + s); }
+";
+        let main_cpp = "\
+namespace legacy {
+struct S {};
+int foo();
+int operator+(S, S);
+}
+using namespace legacy;
+#include \"dep/body.h\"
+#include \"dep/arg.h\"
+int use_body_id() { return CALL_ID(); }
+int use_body_op(S s) { return CALL_OP(s); }
+";
+        let scratch = Scratch::in_test_root_or_temp("wp520-rows-readonly").unwrap();
+        let tree = Tree::new(
+            &scratch,
+            "case",
+            &[
+                ("dep/body.h", body_hdr.as_bytes()),
+                ("dep/arg.h", arg_hdr.as_bytes()),
+                ("m.cpp", main_cpp.as_bytes()),
+            ],
+        )
+        .unwrap();
+        let root = tree.root().to_string_lossy().into_owned();
+        let owned =
+            Ownership { owned: vec![root.as_bytes().to_vec()], readonly: vec![], rebuilt: vec![] };
+        let readonly = Ownership {
+            owned: vec![root.as_bytes().to_vec()],
+            readonly: vec![format!("{root}/dep").into_bytes()],
+            rebuilt: vec![],
+        };
+        let rule = MigrateRule { from: vec![b"legacy".to_vec()], to: vec![b"acme".to_vec()] };
+        let inc = format!("-I{root}");
+        let obs = tree.observer("m.cpp", "c++20", &[&inc]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.pp_record = true;
+        tree.parse(&obs, &opts, |unit| {
+            let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+            let classifier = Classifier::with_after_image(
+                unit,
+                &rule,
+                HashMap::new(),
+                HashSet::new(),
+                Vec::new(),
+                HashSet::new(),
+                HashSet::new(),
+            );
+            let (mut owned_cache, mut ro_cache) =
+                (FileCache::new(&owned, &sp), FileCache::new(&readonly, &sp));
+            let ast = unit.ast();
+            let (mut body_hits, mut arg_hits) = ([0usize; 2], [0usize; 2]);
+            for (id, r) in ast.written_refs.iter() {
+                let is_op = r
+                    .found
+                    .or(r.entity)
+                    .is_some_and(|d| ast.decls.get(d).name().as_ident().is_none());
+                let slot = usize::from(is_op);
+                if let Some(((file, _, _), _)) = classifier.body_site(id, r, &mut owned_cache)
+                    && sp(file).ends_with(b"/dep/body.h")
+                {
+                    body_hits[slot] += 1;
+                    assert_eq!(classifier.body_site(id, r, &mut ro_cache), None);
+                }
+                if let Some((file, _, _)) = classifier.argument_site(id, r, &mut owned_cache)
+                    && sp(file).ends_with(b"/dep/arg.h")
+                {
+                    arg_hits[slot] += 1;
+                    assert_eq!(classifier.argument_site(id, r, &mut ro_cache), None);
+                }
+            }
+            assert!(body_hits[0] > 0 && body_hits[1] > 0, "owned body_site: {body_hits:?}");
+            assert!(arg_hits[0] > 0 && arg_hits[1] > 0, "owned argument_site: {arg_hits:?}");
+        })
+        .unwrap();
+    }
 }

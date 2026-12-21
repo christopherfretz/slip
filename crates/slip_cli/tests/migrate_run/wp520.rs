@@ -203,8 +203,12 @@ fn wp520_two_expansions_in_one_reader_can_disagree() {
     assert!(!patch.contains("+#define CASE"));
 }
 
+// Upstream `rows.rs::body_site` / `sites.rs::body_token` keep read-only
+// `dep/body.h` out of `site_ladders` before any body trial is reached;
+// `rows.rs::wp520_body_site_and_argument_site_refuse_readonly_files` pins
+// those upstream owned-file gates directly.
 #[test]
-fn wp520_readonly_both_readers_moving_never_gets_a_body_trial_or_edit() {
+fn wp520_readonly_both_readers_moving_keeps_dep_body_out_of_ladders() {
     let root = test_root("wp520-readonly-both-movers");
     let dir = root.join("rounds");
     let a = "#include \"a.hpp\"\n#include \"dep/body.h\"\nnamespace legacy { int spare; }\nint f(int x){switch(x){CASE(first) return 1;} return 0;}\n";
