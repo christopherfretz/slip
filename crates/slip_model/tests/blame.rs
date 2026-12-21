@@ -52,6 +52,7 @@ fn verdict(kind: VerdictKind, total: u64) -> Verdict {
 /// `place/unswept`; four determinate findings in all.
 fn sample() -> Blame {
     Blame {
+        attempts: Vec::new(),
         names: vec!["CallExpr".into(), "place/unswept".into(), "rows".into()],
         fields: vec![FindingName { finding: 0, name: 0 }, FindingName { finding: 1, name: 2 }],
         reasons: vec![FindingName { finding: 1, name: 1 }],
@@ -313,4 +314,88 @@ fn blame_invariants() {
         "sections.blame.classes[1]",
         "classes are not strictly ascending",
     );
+}
+
+#[test]
+fn wp493_attempt_blame_round_trips_without_changing_section_67() {
+    use slip_model::verdict::AttemptBlame;
+    for (reason, holder, outer) in [
+        ("holder/differs", Some(d(3)), None),
+        ("holder/indeterminate", Some(d(4)), None),
+        ("outer/unproven", None, Some(d(5))),
+    ] {
+        let mut b = sample();
+        b.names[1] = reason.into();
+        b.attempts.push(AttemptBlame { finding: 1, holder, outer });
+        let s = verify_shard(Some(b.clone()));
+        let bytes = s.to_bytes();
+        let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+        assert_eq!(r.section(67).unwrap(), encode(&b));
+        let mut expected = Encoder::new();
+        expected.count(1).uv(1);
+        for key in [holder, outer] {
+            if let Some(key) = key {
+                expected.u8(1).digest(&key);
+            } else {
+                expected.u8(0);
+            }
+        }
+        assert_eq!(r.section(69).unwrap(), expected.into_bytes());
+        assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+        let value = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
+        let detail =
+            &value.get("sections").unwrap().get("attempt_blame").unwrap().as_array().unwrap()[0];
+        for (name, key) in [("holder", holder), ("outer", outer)] {
+            assert_eq!(
+                detail.get(name),
+                Some(&key.map_or(Value::Null, |k| Value::Str(k.to_string())))
+            );
+        }
+        assert_eq!(undump(&value).unwrap(), bytes);
+        assert_eq!(Shard::from_json(&value).unwrap(), s);
+    }
+}
+
+#[test]
+fn wp493_attempt_blame_requires_a_listed_reason_and_one_key() {
+    use slip_model::verdict::AttemptBlame;
+    let one = AttemptBlame { finding: 1, holder: Some(d(3)), outer: None };
+    let base = verify_shard(Some(sample()));
+    let bytes = base.to_bytes();
+    let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    assert!(reader.section(69).is_none());
+    for (rows, what) in [
+        (vec![], "empty attempt_blame"),
+        (vec![AttemptBlame { finding: 0, ..one }], "no blame reason"),
+        (vec![one, one], "not strictly ascending"),
+        (vec![AttemptBlame { holder: None, ..one }], "expected exactly one"),
+        (vec![AttemptBlame { outer: Some(d(4)), ..one }], "expected exactly one"),
+    ] {
+        let mut wire = Writer::new(Shard::KIND, Shard::VERSION);
+        for id in reader.ids() {
+            wire.section(id, reader.section(id).unwrap());
+        }
+        let mut e = Encoder::new();
+        e.count(rows.len());
+        for a in &rows {
+            e.uv(a.finding);
+            for key in [a.holder, a.outer] {
+                if let Some(k) = key {
+                    e.u8(1).digest(&k);
+                } else {
+                    e.u8(0);
+                }
+            }
+        }
+        let payload = e.into_bytes();
+        wire.section(69, &payload);
+        let bad = wire.finish();
+        let err = Shard::from_bytes(&bad).unwrap_err();
+        assert!(err.what.contains(what), "{err:?}");
+        if !rows.is_empty() {
+            let mut s = base.clone();
+            s.blame.as_mut().unwrap().attempts = rows;
+            assert!(s.validate().unwrap_err().contains(what));
+        }
+    }
 }
