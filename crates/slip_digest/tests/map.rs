@@ -10,6 +10,8 @@
 //! so that the digest's part is tested on its own.
 
 mod common;
+#[path = "map/wp504_ctor_errors.rs"]
+mod wp504_ctor_errors;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
