@@ -167,7 +167,11 @@ fn zz_wp525_trials_log_on_line_writes_nothing() {
         parse_observer_with(&obs, Phase::Map, 1, opts, |unit| unit.ast().written_refs.subst_discard_marked_len())
             .expect("parse_observer_with");
     eprintln!("status={:?} msg={} marks={seen:?}", shard.outcome.status, shard.outcome.message);
+    // Kiln opens the relative log path against the process's directory, not the
+    // observer's: check both.
+    let cwd_log = std::env::current_dir().unwrap().join("trials.log");
     assert!(!log.exists(), "a Slip parse wrote the line's trial log");
+    assert!(!cwd_log.exists(), "a Slip parse wrote the line's trial log in the process directory");
 }
 
 /// Check: does the PR's own fixture (wp525_discard_marks_overrides_command_line_and_keeps_keys_identical)
