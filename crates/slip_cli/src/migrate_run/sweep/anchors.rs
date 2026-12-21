@@ -143,7 +143,7 @@ impl Projection {
         }
     }
 
-    fn anchor(
+    pub(super) fn anchor(
         &mut self,
         at: &Site,
         cx: Context<'_>,

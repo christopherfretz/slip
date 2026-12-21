@@ -10,6 +10,7 @@ type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
 pub(super) enum Change {
     Step(Site, Rung, Rung),
     Pair(Site, Split),
+    Anchor(Site, BTreeSet<Digest>),
     Soft { at: Site, kind: &'static str, cuts: Rc<AliasCuts>, predicted: bool },
 }
 
@@ -42,6 +43,14 @@ impl Engine<'_, '_> {
     fn install(&mut self, change: &Change, round: u64) -> Option<Delta> {
         let p = &mut *self.p;
         let (slots, kind) = match change {
+            Change::Anchor(at, readers) => {
+                let mut request = anchors::Request::default();
+                request.readers.clone_from(readers);
+                request.round = round;
+                let (slot, anchor) = p.anchor(at, self.context, &mut request).ok()?;
+                p.trials.anchors.insert(slot.clone(), anchor);
+                (BTreeSet::from([slot]), "namespace_anchor")
+            }
             Change::Pair(at, pair) => {
                 let slot = pair.try_pair(at, &mut p.ladders, self.context.rule)?;
                 p.paired.insert(slot.clone());
@@ -105,6 +114,15 @@ impl Engine<'_, '_> {
                 }
                 Some(Change::Soft { at, kind: "wrap", .. }) => {
                     slots.extend(p.trials.wrap_slots(at));
+                }
+                Some(Change::Anchor(at, _)) => {
+                    let Some((slot, _)) = p.trials.anchors.iter().find(|(_, a)| &a.origin == at)
+                    else {
+                        return false;
+                    };
+                    let slot = slot.clone();
+                    p.trials.anchors.remove(&slot);
+                    slots.insert(slot);
                 }
                 Some(Change::Soft { .. } | Change::Pair(..)) => {
                     let Delta::Insert { kind, .. } = d else { return false };
@@ -249,6 +267,25 @@ impl Engine<'_, '_> {
                     continue;
                 }
             }
+            // A missing view on a shared directive can survive a rejected
+            // retarget. Only that directive's measured readers may request
+            // the empty reopening. It never adopts the opening's members.
+            if matches!(at,Site::Range(r) if self.p.ladders.nominations.contains_key(r))
+                && !requests.is_empty()
+            {
+                let change =
+                    Change::Anchor(at.clone(), requests.keys().copied().map(Digest).collect());
+                if let Some(d) = self.install(&change, round).filter(|d| ledger.available(d)) {
+                    self.changes.insert(d.clone(), change);
+                    let mut unit = Unit::one(d);
+                    if !base {
+                        unit.deltas.insert(self.remember_step(at, Rung::Base));
+                    }
+                    unit.requesters = requests;
+                    units.push(unit);
+                    continue;
+                }
+            }
             for kind in ["wrap", "forwarder", "old_spelling_alias"] {
                 let change =
                     Change::Soft { at: at.clone(), kind, cuts: cuts.clone(), predicted: false };
@@ -286,6 +323,17 @@ impl Engine<'_, '_> {
                 break;
             }
         }
+        self.predictions(m, ledger, widen, units, &cuts);
+    }
+    fn predictions(
+        &mut self,
+        m: &Measured,
+        ledger: &protocol::Ledger,
+        widen: BTreeMap<Vec<u8>, Requests>,
+        units: &mut Vec<Unit>,
+        cuts: &Rc<AliasCuts>,
+    ) {
+        let round = m.verdict.verify_round;
         for (path, requests) in widen {
             for (&(lo, hi), readers) in &self.context.table.old_readers[&path] {
                 let at = site(&path, lo, hi);

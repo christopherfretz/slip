@@ -67,3 +67,118 @@ fn wp550_twenty_six_imports_take_two_judgments() {
 fn wp550_one_of_twenty_six_harms_a_reader() {
     imports(26, true);
 }
+
+#[test]
+fn wp550_directive_pair_is_refuted_only_when_the_second_reader_regresses() {
+    for harm in [true, false] {
+        let root = test_root("wp550-pair");
+        let header = "namespace acme { int x; }\nnamespace legacy { int spare(){return 2;} }\nnamespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }\nusing namespace legacy;\n";
+        let other =
+            if harm { "#include \"def.h\"\nint x; int y=x;\n" } else { "#include \"def.h\"\n" };
+        let summary = run_with_options(
+            &root,
+            "40",
+            "#include \"def.h\"\n#include \"gen.inc\"\nusing namespace acme;\n",
+            "stay legacy::spare\n",
+            &[
+                ("def.h", header),
+                ("b.cpp", other),
+                (
+                    "gen.inc",
+                    "static A g(C &c) { return A(); }\nB sub::f(C &c) { A a; return B(); }\n",
+                ),
+            ],
+            &["--judged-control", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+        );
+        let control = report(&summary).get("judged_control").unwrap();
+        let pair = rows(control, "units")
+            .iter()
+            .find(|u| {
+                rows(u, "deltas").iter().any(|d| get_str(d, "repair") == Some("directive_pair"))
+            })
+            .unwrap();
+        let trial = &rows(&rows(control, "generations")[0], "trials")[0];
+        assert_eq!(get_str(pair, "state"), Some(if harm { "refuted" } else { "accepted" }));
+        if harm {
+            let b = rows(&summary, "units")
+                .iter()
+                .find(|u| get_str(u, "main_path").unwrap().ends_with("b.cpp"))
+                .unwrap();
+            assert_eq!(rows(trial, "regressed"), std::slice::from_ref(b.get("observer").unwrap()));
+            assert_eq!(get_str(control, "stop"), Some("rejected"));
+            assert_eq!(summary.get("overlay"), Some(&Value::Null));
+        } else {
+            assert!(rows(trial, "regressed").is_empty());
+            assert_eq!(get_str(control, "stop"), Some("published"));
+            assert_eq!(get_u64(control, "judgments"), Some(2));
+        }
+    }
+}
+
+#[test]
+fn wp550_rejected_retarget_can_keep_the_original_view_with_an_anchor() {
+    let root = test_root("wp550-anchor");
+    let summary = run_with_options(
+        &root,
+        "40",
+        "#include \"shared.h\"\nint x(){return 1;}\nnamespace legacy { int spare(){return 4;} }\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n",
+            ),
+            ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
+            ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
+            (
+                "c.cpp",
+                "#include \"dep/anchor.h\"\nnamespace acme { int pick(int); }\nint pick(int);\n#include \"shared.h\"\nint c(){return pick(1);}\n",
+            ),
+        ],
+        &["--judged-control"],
+    );
+    let control = report(&summary).get("judged_control").unwrap();
+    assert_eq!(get_str(control, "stop"), Some("published"));
+    assert_eq!(get_u64(control, "judgments"), Some(3));
+    assert!(rows(control, "units").iter().any(|u| get_str(u, "state") == Some("accepted")
+        && rows(u, "deltas").iter().any(|d| get_str(d, "repair") == Some("namespace_anchor"))));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+}
+
+#[test]
+fn wp550_wrap_remains_one_unit_and_a_pin_only_site_goes_to_withdrawal() {
+    let wrap = test_root("wp550-wrap");
+    let summary = run_with_options(
+        &wrap,
+        "40",
+        "namespace acme { using S=int; }\nnamespace legacy { struct S { int v; int get() const { return v; } }; int other(){return 0;} }\nint main(){return legacy::other();}\n",
+        "",
+        &[],
+        &["--judged-control"],
+    );
+    let control = report(&summary).get("judged_control").unwrap();
+    let [unit] = rows(control, "units") else { panic!("{control:?}") };
+    assert_eq!(get_str(&rows(unit, "deltas")[0], "repair"), Some("wrap"));
+    assert_eq!(get_str(unit, "state"), Some("accepted"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    assert!(
+        fs::read_to_string(wrap.join("final.patch"))
+            .unwrap()
+            .contains("} namespace legacy {  struct S")
+    );
+    let root = test_root("wp550-pin");
+    let summary = run_with_options(
+        &root,
+        "40",
+        "namespace legacy { int f() { return 0; } }\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)\nint main() { return XX(legacy::f()); }\nnamespace legacy { struct S {}; int other(S) { return 1; } }\n",
+        "",
+        &[],
+        &["--judged-control", "--no-old-spelling-aliases"],
+    );
+    let control = report(&summary).get("judged_control").unwrap();
+    assert!(rows(control, "units").is_empty());
+    assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"));
+    assert_eq!(get_u64(control, "judgments"), Some(2));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+}
