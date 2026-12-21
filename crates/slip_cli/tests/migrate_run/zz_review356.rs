@@ -16,8 +16,8 @@ fn kinds(ladder: &Value) -> Vec<(String, String)> {
 }
 
 /// Attack 1: a directive inside an enclosing namespace or a linkage block.
-/// An anchor written there would open a different namespace (outer::legacy)
-/// or sit in a block; the rung must be skipped (enclosing_scope) and the
+/// An anchor written there would open a different namespace (`outer::legacy`)
+/// or sit in a block; the rung must be skipped (`enclosing_scope`) and the
 /// pin must follow, publishing a compiling image.
 fn enclosing(shape: &str) {
     let root = test_root(&format!("zz-review356-{shape}"));
