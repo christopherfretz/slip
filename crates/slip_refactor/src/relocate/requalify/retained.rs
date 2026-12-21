@@ -945,20 +945,34 @@ pub(super) mod tests {
 
     #[test]
     fn wp499_withheld_file_refuses_a5_split_and_directive_sessions() {
+        check_withheld_sessions(
+            "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\nconstexpr int size = PATH_MAX;\n",
+            PlacementOptions::with_a5_allowlist(["PATH_MAX"]),
+            false,
+        );
+    }
+
+    #[test]
+    fn wp499_withheld_file_refuses_a6_split_and_directive_sessions() {
+        check_withheld_sessions(
+            "#include \"before.h\"\n",
+            PlacementOptions::default().with_a6_observed_configurations(true),
+            true,
+        );
+    }
+
+    fn check_withheld_sessions(prefix: &str, placement: PlacementOptions, a6: bool) {
         use slip_kiln::placement_checks::{Closed, Policy};
 
-        const SOURCE: &str = "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\n\
-            constexpr int size = PATH_MAX;\nnamespace legacy {\nint move();\nint stay();\n}\n";
+        let source = format!("{prefix}namespace legacy {{\nint move();\nint stay();\n}}\n");
+        let header = b"#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+            #define WRAP }\nWRAP\n#undef WRAP\n#endif\n";
         let scratch = Scratch::in_test_root_or_temp("wp499-session").unwrap();
-        let tree = Tree::new(&scratch, "case", &[("main.cpp", SOURCE.as_bytes())]).unwrap();
+        let tree =
+            Tree::new(&scratch, "case", &[("main.cpp", source.as_bytes()), ("before.h", header)])
+                .unwrap();
         let observer = tree.observer("main.cpp", "c++20", &[]);
-        let placement = PlacementOptions::with_a5_allowlist(["PATH_MAX"]);
-        for withheld in [false, true] {
-            let mut closed = Closed::default();
-            if withheld {
-                closed.withheld_files.insert(observer.main.path.clone());
-            }
-            let policy = Policy::Checked(&closed);
+        let query = |policy: Policy<'_>, expected: bool| {
             let mut opts = ParseOptions::default();
             opts.written = true;
             opts.pp_record = true;
@@ -974,7 +988,7 @@ pub(super) mod tests {
                     let at = |decl| {
                         sm.loc(
                             unit.main_file().unwrap(),
-                            u32::try_from(SOURCE.find(decl).unwrap()).unwrap(),
+                            u32::try_from(source.find(decl).unwrap()).unwrap(),
                         )
                     };
                     let cut = at("int stay");
@@ -1003,8 +1017,9 @@ pub(super) mod tests {
                         &placement,
                     )
                     .unwrap();
-                    assert!(!split.split_cut_assumed_external_macros().is_none());
-                    assert_eq!(certify_session(unit, &split, &segments, &[]), !withheld);
+                    assert_eq!(split.split_cut_assumed_external_macros().is_none(), a6);
+                    assert_eq!(split.split_cut_assumed_observed_arms().is_none(), !a6);
+                    assert_eq!(certify_session(unit, &split, &segments, &[]), expected);
 
                     // No split here, so the directive must independently check its file.
                     let additions = [AddedUsingDirective {
@@ -1024,12 +1039,29 @@ pub(super) mod tests {
                         &placement,
                     )
                     .unwrap();
-                    assert!(!directive.directive_assumed_external_macros().is_none());
-                    assert_eq!(certify_session(unit, &directive, &[], &additions), !withheld);
+                    assert_eq!(directive.directive_assumed_external_macros().is_none(), a6);
+                    assert_eq!(directive.directive_assumed_observed_arms().is_none(), !a6);
+                    assert_eq!(certify_session(unit, &directive, &[], &additions), expected);
+                    unit.take_placement_discovery().checks
                 })
                 .unwrap();
-            result.unwrap();
+            result.unwrap()
+        };
+        let mut closed = Closed::default();
+        if a6 {
+            // Close only arms from the earlier header. The excluded reader
+            // ties the cut's own file, leaving all these waivers available.
+            let checks = query(Policy::Discover, true);
+            assert!(!checks.is_empty());
+            for (key, check) in checks {
+                assert!(check.names.is_empty() && !check.arms.is_empty());
+                assert!(check.arms.iter().all(|arm| arm.file.ends_with("/before.h")));
+                closed.arms.insert(key, check.arms);
+            }
         }
+        query(Policy::Checked(&closed), true);
+        closed.withheld_files.insert(observer.main.path.clone());
+        query(Policy::Checked(&closed), false);
     }
 
     #[test]

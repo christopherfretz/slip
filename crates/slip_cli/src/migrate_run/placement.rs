@@ -1862,6 +1862,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wp499_withheld_macro_name_leaves_a5_allowlist() {
+        let ob = dummy_observer(1);
+        let mut proof = Evidence::default();
+        proof.names.insert("PATH_MAX".to_owned());
+        let readers = [ob.clone()];
+        let names = proof.names.clone();
+        let evidence = BTreeMap::from([(ob.id, proof)]);
+        for withheld in [false, true] {
+            let mut population = PopulationCheck { complete: true, ..PopulationCheck::default() };
+            if withheld {
+                population.withheld_macros.insert("PATH_MAX".to_owned());
+            }
+            let mut report = Report::new(true, population);
+            assert_eq!(report.close_names(&evidence, &readers, &names).is_empty(), withheld);
+        }
+    }
+
     /// One A8 candidate cut, two commands. `admitted[i]` is the witness
     /// command `i` admitted the cut with in discovery, `liveness[i]` its
     /// Kiln liveness answer in the check pass (`None`: no check shard).

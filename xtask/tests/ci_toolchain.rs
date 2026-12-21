@@ -3518,58 +3518,62 @@ fn wp283_judge_refuses_kiln_selecting_another_llvm() {
     );
 }
 
-fn selection_db_json(build: &Path, entries: &[(&[&str], &Path)]) -> Vec<u8> {
-    use std::fmt::Write as _;
-    let mut out = String::from("[\n");
-    for (i, (args, file)) in entries.iter().enumerate() {
-        if i > 0 {
-            out.push_str(",\n");
-        }
-        let argv =
-            args.iter().map(|a| format!("\"{}\"", json_escape(a))).collect::<Vec<_>>().join(",");
-        let _ = write!(
-            out,
-            "  {{\"directory\":\"{}\",\"arguments\":[{argv}],\"file\":\"{}\"}}",
-            json_escape(&build.display().to_string()),
-            json_escape(&file.display().to_string()),
-        );
-    }
-    out.push_str("\n]\n");
-    out.into_bytes()
-}
-
-/// Selection is by path alone. The survey needs every command, including
-/// multiple commands for one path and commands the C++ planner will exclude.
+/// Selection is by path alone. Preserve the former language-filter cases
+/// through both routes, including duplicate commands and malformed arguments.
 #[test]
 fn wp499_closure_and_slice_preserve_selected_commands_in_order() {
+    use std::fmt::Write as _;
     use xtask::corpus::targets::{filter_database, filter_database_paths};
+
     let f = Fixture::empty("wp499-selection");
     let src = f.path("src");
     std::fs::create_dir_all(&src).unwrap();
-    let a = src.join("a.cpp");
-    let asm = src.join("b.S");
-    std::fs::write(&a, "").unwrap();
-    std::fs::write(&asm, "").unwrap();
-    let db = selection_db_json(
-        &src,
-        &[
-            (&["c++", "-x", "none", "-c", "a.cpp"], &a),
-            (&["cc", "-c", "b.S"], &asm),
-            (&["c++", "-x", "c++-module", "-c", "a.cpp"], &a),
-            (&["cc", "-x", "assembler-with-cpp", "-c", "a.cpp"], &a),
-            (&["cc", "-E", "a.cpp"], &a),
-            (&["c++", "-x", "c++", "-c", "b.S"], &asm),
-            (&["c++", "-x", "unsupported", "-c", "a.cpp"], &a),
-        ],
-    );
-    let units = ["a.cpp", "b.S", "missing.cpp"].into_iter().map(str::to_owned).collect();
-    let (closure, missing) = filter_database(&db, &src, &units).unwrap();
-    assert_eq!(missing, ["missing.cpp"]);
-    let slice = filter_database_paths(&db, &[src.display().to_string()]).unwrap();
-    for selected in [closure, slice] {
-        assert_eq!(
-            slip_model::json::parse(&selected).unwrap(),
-            slip_model::json::parse(&db).unwrap()
-        );
+    let mut units = std::collections::BTreeSet::new();
+    let mut input = String::from("[\n");
+    let mut add = |name: &str, argv: &[&str]| {
+        if !units.is_empty() {
+            input.push_str(",\n");
+        }
+        units.insert(name.to_owned());
+        if name != "missing.cpp" {
+            std::fs::write(src.join(name), "").unwrap();
+        }
+        let args =
+            argv.iter().map(|a| format!("\"{}\"", json_escape(a))).collect::<Vec<_>>().join(",");
+        write!(
+            input,
+            r#"{{"directory":"{}","arguments":[{args}],"file":"{name}"}}"#,
+            json_escape(&src.display().to_string())
+        )
+        .unwrap();
+    };
+    add("a.cpp", &["c++", "-c", "a.cpp"]);
+    add("b.cpp", &["c++", "-x", "none", "-c", "b.cpp"]);
+    for ext in ["h", "hh", "hpp", "hxx", "H", "inc", "i"] {
+        let file = format!("header.{ext}");
+        add(&file, &["c++", "-c", &file]);
     }
+    for x in ["c++-module", "c++-user-header", "c++-system-header", "c++-header-unit-header"] {
+        add("a.cpp", &["c++", "-x", x, "-c", "a.cpp"]);
+    }
+    add("a.c", &["cc", "-c", "a.c"]);
+    add("override.txt", &["c++", "-x", "c++", "-c", "override.txt"]);
+    add("trailing.cpp", &["c++", "-c", "trailing.cpp", "-x", "assembler-with-cpp"]);
+    add("xclang.cpp", &["c++", "-Xclang", "-x", "-Xclang", "c++", "-c", "xclang.cpp"]);
+    add("cl_tu.cpp", &["cl", "/c", "cl_tu.cpp"]);
+    add("missing.cpp", &["c++", "-c", "missing.cpp"]);
+    add("mismatch.cpp", &["c++", "-c", "a.cpp"]);
+    add("b.S", &["cc", "-c", "b.S"]);
+    add("b.S", &["c++", "-x", "c++", "-c", "b.S"]);
+    add("explicit.c", &["cc", "-x", "assembler-with-cpp", "-c", "explicit.c"]);
+    add("preproc.cpp", &["c++", "-E", "preproc.cpp"]);
+    add("precompiled.o", &["cc", "-c", "precompiled.o"]);
+    add("a.cpp", &["c++", "-x", "unsupported", "-c", "a.cpp"]);
+    input.push_str("\n]\n");
+    let db = input.as_bytes();
+    units.insert("no-command.cpp".to_owned());
+    let (closure, missing) = filter_database(db, &src, &units).unwrap();
+    assert_eq!(missing, ["no-command.cpp"]);
+    assert_eq!(closure, db);
+    assert_eq!(filter_database_paths(db, &[src.display().to_string()]).unwrap(), db);
 }

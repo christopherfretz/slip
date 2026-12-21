@@ -17,9 +17,7 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
     fs::write(src.join("asm_only.h"), "#define ASMONLY 1\n").unwrap();
     // Independent splits. Without an excluded reader, both require and get
     // placement assumptions, including the edit to CALL's replacement list.
-    fs::write(src.join("free.h"),
-        "#ifdef FREE_SCOPE\n#define OTHER namespace hidden {\nOTHER\n#undef OTHER\n#define OTHER }\nOTHER\n#endif\n\
-         namespace legacy {\ninline int free_move() { return 1; }\nnamespace {\nint free_stay() { return 2; }\nint free_other() { return 3; }\n}\n}\n").unwrap();
+    write_free_header(&src);
     fs::write(src.join("edit.h"),
         "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n\
          namespace legacy {\ninline int move() { return 1; }\nnamespace {\nint stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
@@ -32,6 +30,23 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
     )
     .unwrap();
     fs::write(root.join("policy"), "stay legacy::(anonymous namespace)::stay()\nstay legacy::(anonymous namespace)::free_stay()\n").unwrap();
+    run_cases(&root, &["src/main.cpp"], cases, label == "wp499-clear", check);
+}
+
+fn write_free_header(src: &std::path::Path) {
+    fs::write(src.join("free.h"),
+        "#ifdef FREE_SCOPE\n#define OTHER namespace hidden {\nOTHER\n#undef OTHER\n#define OTHER }\nOTHER\n#endif\n\
+         namespace legacy {\ninline int free_move() { return 1; }\nnamespace {\nint free_stay() { return 2; }\nint free_other() { return 3; }\n}\n}\n").unwrap();
+}
+
+fn run_cases(
+    root: &std::path::Path,
+    units: &[&str],
+    cases: &[Case<'_>],
+    compare_base: bool,
+    check: impl Fn(&Value, &str, &str),
+) {
+    let src = root.join("src");
     let entry = |file: &str, flags: &[&str]| {
         let mut argv = vec![Value::Str("clang".into())];
         argv.extend(flags.iter().map(|f| Value::Str((*f).to_owned())));
@@ -42,7 +57,8 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
             ("arguments".to_owned(), Value::Array(argv)),
         ])
     };
-    let mut commands = vec![entry("src/main.cpp", &["-std=c++20", "-UA6_SCOPE"])];
+    let mut commands: Vec<_> =
+        units.iter().map(|file| entry(file, &["-std=c++20", "-UA6_SCOPE"])).collect();
     for case in cases {
         fs::write(root.join(case.name), case.source).unwrap();
         commands.push(entry(case.name, case.flags));
@@ -87,8 +103,8 @@ fn run(label: &str, cases: &[Case<'_>], check: impl Fn(&Value, &str, &str)) {
         "{stdout}"
     );
     check(assumptions, &patch, &stdout);
-    if label == "wp499-clear" {
-        let (base, original, _) = invoke(&commands[..1], "base");
+    if compare_base {
+        let (base, original, _) = invoke(&commands[..units.len()], "base");
         assert_eq!(patch, original);
         assert!(patch.contains("acme::move()") && patch.contains("acme::free_move()"), "{patch}");
         assert!(patch.contains("+#define CALL ::acme::move()"), "{patch}");
@@ -344,4 +360,61 @@ fn driver_refusal_is_run_wide_and_cannot_be_inferred_from_extension() {
             assert!(out.contains("NotPreprocess"), "{out}");
         },
     );
+}
+
+#[test]
+fn a5_split_depends_on_a_name_tested_without_including_its_header() {
+    for (label, name, tied) in
+        [("wp499-a5-clear", "UNRELATED", false), ("wp499-a5-tied", "PATH_MAX", true)]
+    {
+        let root = test_root(label);
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        // A macro-opened root needs the fleet certificate. A plain opening
+        // could also move on an independently closed A8 witness.
+        fs::write(
+            src.join("edit.h"),
+            "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\nconstexpr int size = PATH_MAX;\n\
+             #define OPEN_LEGACY namespace legacy {\n#define CLOSE_LEGACY }\nOPEN_LEGACY\n\
+             int stay() { return 2; }\nint move() { return 1; }\nCLOSE_LEGACY\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("main.cpp"),
+            "#include \"edit.h\"\nint main() { return legacy::move() + legacy::stay(); }\n",
+        )
+        .unwrap();
+        write_free_header(&src);
+        fs::write(src.join("spare.cpp"), "#include \"free.h\"\nint spare() { return legacy::free_move() + legacy::free_stay() + legacy::free_other(); }\n").unwrap();
+        fs::write(
+            root.join("policy"),
+            "stay legacy::stay()\nstay legacy::(anonymous namespace)::free_stay()\n",
+        )
+        .unwrap();
+        run_cases(
+            &root,
+            &["src/main.cpp", "src/spare.cpp"],
+            &[Case { name: "probe.S", source: &format!("#ifdef {name}\n#endif\n"), flags: &[] }],
+            false,
+            |a, patch, out| {
+                let row = &rows(a)[0];
+                let a5 = get_field(a, "a5").unwrap();
+                let allowed = get_field(a5, "allowed").unwrap().as_array().unwrap();
+                assert_eq!(allowed.contains(&Value::Str("PATH_MAX".into())), !tied, "{a5:?}");
+                if tied {
+                    assert!(out.contains("assumptions=on(withheld 0 files, 1 macros)"), "{out}");
+                    assert_eq!(get_str(row, "class"), Some("touches_run"));
+                    assert_macro(row, "PATH_MAX", "/edit.h");
+                    assert_scoped_patch(patch);
+                } else {
+                    assert_eq!(get_str(row, "class"), Some("clear"));
+                    assert!(patch.contains("+} namespace acme { int move()"), "{patch}");
+                    assert!(
+                        patch.contains("acme::move()") && patch.contains("acme::free_move()"),
+                        "{patch}"
+                    );
+                }
+            },
+        );
+    }
 }
