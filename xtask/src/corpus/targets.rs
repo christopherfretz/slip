@@ -935,8 +935,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--site-ladders" | "--judge-rounds" | "--plan-only" | "--no-tests" | "--iteration"
             | "--reuse-store" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout"
-            | "--fresh-baseline" => {
+            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),

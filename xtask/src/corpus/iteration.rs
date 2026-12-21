@@ -300,6 +300,7 @@ pub fn read_tool_judge_report(
             .ok_or_else(|| format!("--iteration: observer {} missing from plan", obs.id))?;
         let verify_shard =
             read_verified_shard(&store, &plan_id, verify_round, obs.id, last_shards.get(&obs.id))?;
+        reject_diagnosed_shard(obs, verify_shard.as_ref())?;
         let needs_map = report.has_residue_paths()
             || verify_shard.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
@@ -338,6 +339,23 @@ pub fn read_tool_judge_report(
         ov_id,
     );
     Ok(doc)
+}
+
+fn reject_diagnosed_shard(obs: &Observer, verify_shard: Option<&Shard>) -> Result<(), String> {
+    if let Some(shard) = verify_shard
+        && shard.outcome.status == Status::Diagnosed
+        && shard.outcome.errors > 0
+    {
+        return Err(format!(
+            "--iteration: tool judge verify shard for {} ({}) is Diagnosed ({} error(s)), and \
+             migration diagnostic sidecars are not kept in the store after `slip migrate run` \
+             exits; rerun without `--iteration` for audited counts",
+            String::from_utf8_lossy(&obs.main.path),
+            obs.id,
+            shard.outcome.errors,
+        ));
+    }
+    Ok(())
 }
 
 fn finish_ownership_fold(

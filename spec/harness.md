@@ -2447,7 +2447,9 @@ in `verified_by_outcome`.
     + `slip verify` in a clean store) and instead reads per-command verify
     counts from the tool's own last judge verify pass in the migrate store
     (refused with an error if the driver produced none for the published
-    overlay). Every summary line, result line, and JSON record carries fixed
+    overlay, or if any selected verify shard of that judge pass is `Diagnosed`
+    with `errors > 0`, since migration diagnostic sidecars are not kept in the
+    store after `slip migrate run` exits). Every summary line, result line, and JSON record carries fixed
     fields `audit=skipped`, `verify_source=tool_judge`, and `met=false`
     regardless of the run's numbers; result JSON is written to an
     `*.iteration.json` / `*.iteration.tests.json` sibling so run-of-record

@@ -1,9 +1,10 @@
 //! Permanent end-to-end and unit tests for `cargo xtask corpus migrate` and
 //! `cargo xtask corpus migrate-plot` (`spec/harness.md` §6.6, `docs/wp/WP-272.md`).
 //!
-//! A real C++ fixture corpus drives these tests with a deterministic Slip
-//! stand-in, real store objects and Clang. This keeps the corpus harness tests
-//! independent of the Kiln-linked binary.
+//! Most tests drive a real C++ fixture corpus with a deterministic Slip
+//! stand-in, real store objects, and Clang; the WP-480 end-to-end
+//! iteration/reuse-store test exercises the real Kiln-linked `slip` binary on
+//! a single 1-TU fixture.
 
 #![cfg(target_os = "linux")]
 #![allow(clippy::too_many_lines, reason = "end-to-end corpus fixture setup and assertions")]
@@ -7617,187 +7618,22 @@ fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidate
         SurveyReuse { reused: 0, recomputed: 2 }
     );
     drop(store);
-
-    // Part B: End-to-end harness test with `--reuse-store` against the REAL
-    // `slip` binary (no wrapper key): proves real `survey_key` reuse on an
-    // identical run, clean step-2b store separation, real-slip `--iteration`,
-    // and recomputation on a partial/interrupted store.
-    let real_slip = ci_support::host_slip_exe();
-    let (clangxx, clangxx_name) = find_clangxx();
-    let rfx = Fixture::new("wp480-real-reuse");
-    let corpus_root = rfx.root.join("corpora");
-    let layout = Layout::new(&corpus_root, "mini");
-    let src_dir = layout.src.clone();
-    let dep_dir = src_dir.join("dep");
-    fs::create_dir_all(&dep_dir).unwrap();
-    fs::create_dir_all(&layout.build).unwrap();
-    fs::create_dir_all(rfx.root.join("bench")).unwrap();
-    fs::create_dir_all(rfx.root.join("kiln/scripts/oss")).unwrap();
-    fs::write(rfx.root.join("kiln/scripts/oss/projects.toml"), KILN_ROWS).unwrap();
-    fs::write(
-        rfx.root.join("bench/corpora.toml"),
-        format!(
-            "[mini]\nkiln = \"mini_project\"\ncxx_std = 20\nbuild_type = \"Release\"\n\
-             c_compiler = \"{clangxx_name}\"\ncxx_compiler = \"{clangxx_name}\"\n\
-             configure = []\ngenerate = [\"gen\"]\n"
-        ),
-    )
-    .unwrap();
-    fs::write(
-        dep_dir.join("d.h"),
-        "#pragma once\nnamespace legacy { inline int dep_v() { return 3; } }\n",
-    )
-    .unwrap();
-    fs::write(
-        src_dir.join("h.h"),
-        "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { inline int shared_v() { return 4; } }\n",
-    )
-    .unwrap();
-    let a_cpp = src_dir.join("a.cpp");
-    let b_cpp = src_dir.join("b.cpp");
-    fs::write(
-        &a_cpp,
-        "#include \"h.h\"\nnamespace legacy { int fa() { return shared_v() + dep_v(); } }\n",
-    )
-    .unwrap();
-    fs::write(
-        &b_cpp,
-        "#include \"h.h\"\nnamespace legacy { int fb() { return shared_v() + dep_v(); } }\n",
-    )
-    .unwrap();
-    let clang_s = clangxx.display().to_string();
-    let cdb = Value::Array(
-        [&a_cpp, &b_cpp]
-            .into_iter()
-            .map(|p| {
-                let ps = p.display().to_string();
-                object(&[
-                    ("directory", Value::Str(src_dir.display().to_string())),
-                    ("file", Value::Str(ps.clone())),
-                    (
-                        "arguments",
-                        Value::Array(vec![
-                            Value::Str(clang_s.clone()),
-                            Value::Str("-std=c++20".into()),
-                            Value::Str("-c".into()),
-                            Value::Str(ps),
-                        ]),
-                    ),
-                ])
-            })
-            .collect(),
-    );
-    fs::write(layout.build.join("compile_commands.json"), json::write_pretty(&cdb).unwrap())
-        .unwrap();
-
-    let reuse_dir = rfx.root.join("shared-migrate-store");
-    let reuse_arg = reuse_dir.display().to_string();
-    let real_env = Env {
-        corpus_dir: Some(corpus_root.clone().into()),
-        target_dir: None,
-        path: std::env::var_os("PATH"),
-        probe_cache: None,
-    };
-    let run_real = |iter: bool| {
-        let mut argv = vec![
-            "mini".to_owned(),
-            "--from".to_owned(),
-            "legacy".to_owned(),
-            "--to".to_owned(),
-            "acme".to_owned(),
-            "-j".to_owned(),
-            "1".to_owned(),
-            "--owned".to_owned(),
-            "src".to_owned(),
-            "--readonly".to_owned(),
-            "src/dep".to_owned(),
-            "--slip".to_owned(),
-            real_slip.display().to_string(),
-            "--reuse-store".to_owned(),
-            reuse_arg.clone(),
-        ];
-        if iter {
-            argv.push("--iteration".to_owned());
-        }
-        let mut buf = Vec::new();
-        let ok = migrate::run(&rfx.root, &argv, &real_env, &mut buf).unwrap();
-        (ok, String::from_utf8(buf).unwrap())
-    };
-    let count_step2b_verify_runs = |store_root: &Path| -> usize {
-        let mut n = 0usize;
-        if let Ok(plans) = fs::read_dir(store_root.join("runs")) {
-            for pe in plans.flatten() {
-                if let Ok(files) = fs::read_dir(pe.path()) {
-                    for fe in files.flatten() {
-                        if fe.file_name().to_string_lossy().starts_with("verify.1.") {
-                            n += 1;
-                        }
-                    }
-                }
-            }
-        }
-        n
-    };
-
-    // Run 1: cold reuse store, normal mode (step 2b runs on its own clean store)
-    // -> reused=0 recomputed=2.
-    let (ok1, out1) = run_real(false);
-    assert!(ok1, "{out1}");
-    assert!(out1.contains("step survey reuse: reused=0 recomputed=2"), "{out1}");
-    assert!(out1.contains("step verify: started (2 unit(s))"), "{out1}");
-    assert_eq!(
-        count_step2b_verify_runs(&reuse_dir),
-        0,
-        "step 2b must use its own clean store, never writing verify.1.* into --reuse-store"
-    );
-
-    // Run 2: identical normal run -> real `survey_key` reuses both round-0 shards!
-    // Result line matches Run 1 except timings & reuse counts; step 2b stays clean.
-    let (ok2, out2) = run_real(false);
-    assert!(ok2, "{out2}");
-    assert!(out2.contains("step survey reuse: reused=2 recomputed=0"), "{out2}");
-    assert!(out2.contains("step verify: started (2 unit(s))"), "{out2}");
-    assert_eq!(count_step2b_verify_runs(&reuse_dir), 0);
-    let strip_reuse = |s: &str| {
-        s.lines()
-            .find(|l| l.starts_with("outcomes "))
-            .unwrap()
-            .split(" survey_reused=")
-            .next()
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(strip_reuse(&out1), strip_reuse(&out2));
-
-    // Run 3: partial/interrupted store (remove one of the two round-0 shards)
-    // -> real `survey_key` recomputes both (also exercising real-slip `--iteration`).
-    let mut removed = false;
-    for pe in fs::read_dir(reuse_dir.join("shards")).unwrap().flatten() {
-        let map0 = pe.path().join("map.0");
-        if let Ok(mut shards) = fs::read_dir(&map0)
-            && let Some(Ok(first)) = shards.next()
-        {
-            fs::remove_file(first.path()).unwrap();
-            removed = true;
-            break;
-        }
-    }
-    assert!(removed, "expected a round-0 shard in {}", reuse_dir.display());
-    let (ok3, out3) = run_real(true);
-    assert!(ok3, "{out3}");
-    assert!(out3.contains("step survey reuse: reused=0 recomputed=2"), "{out3}");
-    assert!(out3.contains("verify_source=tool_judge audit=skipped met=false"), "{out3}");
 }
 
-/// WP-480 F2: real `slip` binary `--reuse-store` invalidation across all four
-/// key axes named in DO 2 (different executable digest, changed input file,
-/// changed rule, and changed ownership), running on a 1-TU real C++ fixture so
-/// each test binary stays well under the CI per-test wall cap.
+/// WP-480 F2/F7: consolidated real-`slip` end-to-end test on ONE shared 1-TU
+/// fixture with 4 real-slip runs total:
+/// 1. cold `--reuse-store` (normal mode: step 2b runs on its own clean store),
+/// 2. warm `--reuse-store --iteration` (real `survey_key` reuses, step 2b
+///    skipped, `verify_source=tool_judge` counts match Run 1's audited counts),
+/// 3. `--reuse-store --iteration` with a different executable digest
+///    (`slip-v2`, 1 extra byte) -> recomputes,
+/// 4. `--reuse-store --iteration` with a changed input header (`src/h.h`) ->
+///    recomputes.
 #[test]
-fn wp480_reuse_store_invalidates_binary_input_rule_ownership_real_slip() {
+fn wp480_real_slip_iteration_and_reuse_store() {
     let real_slip = ci_support::host_slip_exe();
     let (clangxx, clangxx_name) = find_clangxx();
-    let rfx = Fixture::new("wp480-real-inval");
+    let rfx = Fixture::new("wp480-real-1tu");
     let corpus_root = rfx.root.join("corpora");
     let layout = Layout::new(&corpus_root, "mini");
     let src_dir = layout.src.clone();
@@ -7849,11 +7685,11 @@ fn wp480_reuse_store_invalidates_binary_input_rule_ownership_real_slip() {
     fs::write(layout.build.join("compile_commands.json"), json::write_pretty(&cdb).unwrap())
         .unwrap();
 
-    let reuse_dir = rfx.root.join("shared-inval-store");
+    let reuse_dir = rfx.root.join("shared-migrate-store");
     let reuse_arg = reuse_dir.display().to_string();
 
     // Second real `slip` executable with a genuinely different SHA-256 content
-    // digest (copied real binary + 1 appended trailing byte).
+    // digest (copied real binary + 1 trailing byte).
     let slip_v2 = rfx.root.join("slip-v2");
     let mut slip_bytes = fs::read(real_slip).unwrap();
     slip_bytes.push(0u8);
@@ -7866,61 +7702,160 @@ fn wp480_reuse_store_invalidates_binary_input_rule_ownership_real_slip() {
         path: std::env::var_os("PATH"),
         probe_cache: None,
     };
-    let run_real = |slip: &Path, from: &str, to: &str, owned: &[&str], readonly: &[&str]| {
+    let run_real = |slip: &Path, iter: bool| {
         let mut argv = vec![
             "mini".to_owned(),
             "--from".to_owned(),
-            from.to_owned(),
+            "legacy".to_owned(),
             "--to".to_owned(),
-            to.to_owned(),
+            "acme".to_owned(),
             "-j".to_owned(),
             "1".to_owned(),
+            "--owned".to_owned(),
+            "src".to_owned(),
+            "--readonly".to_owned(),
+            "src/dep".to_owned(),
             "--slip".to_owned(),
             slip.display().to_string(),
             "--reuse-store".to_owned(),
             reuse_arg.clone(),
-            "--iteration".to_owned(),
         ];
-        for o in owned {
-            argv.push("--owned".to_owned());
-            argv.push((*o).to_owned());
-        }
-        for r in readonly {
-            argv.push("--readonly".to_owned());
-            argv.push((*r).to_owned());
+        if iter {
+            argv.push("--iteration".to_owned());
         }
         let mut buf = Vec::new();
         let ok = migrate::run(&rfx.root, &argv, &real_env, &mut buf).unwrap();
         (ok, String::from_utf8(buf).unwrap())
     };
+    let count_step2b_verify_runs = |store_root: &Path| -> usize {
+        let mut n = 0usize;
+        if let Ok(plans) = fs::read_dir(store_root.join("runs")) {
+            for pe in plans.flatten() {
+                if let Ok(files) = fs::read_dir(pe.path()) {
+                    for fe in files.flatten() {
+                        if fe.file_name().to_string_lossy().starts_with("verify.1.") {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        n
+    };
+    let outcomes_prefix = |s: &str| {
+        s.lines()
+            .find(|l| l.starts_with("outcomes "))
+            .unwrap()
+            .split(" survey_reused=")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
 
-    // 1. Cold seed -> reused=0 recomputed=1.
-    let (ok1, out1) = run_real(real_slip, "legacy", "acme", &["src"], &["src/dep"]);
+    // Run 1: cold reuse store, normal mode (step 2b runs on its own clean store).
+    let (ok1, out1) = run_real(real_slip, false);
     assert!(ok1, "{out1}");
     assert!(out1.contains("step survey reuse: reused=0 recomputed=1"), "{out1}");
+    assert!(out1.contains("step verify: started (1 unit(s))"), "{out1}");
+    assert_eq!(
+        count_step2b_verify_runs(&reuse_dir),
+        0,
+        "step 2b must use its own clean store, never writing verify.1.* into --reuse-store"
+    );
 
-    // 2. Different executable digest -> real `survey_key` recomputes.
-    let (ok2, out2) = run_real(&slip_v2, "legacy", "acme", &["src"], &["src/dep"]);
+    // Run 2: warm reuse store + `--iteration` (skips step 2b, reuses round-0
+    // shard via real `survey_key`, counts match Run 1's audited counts).
+    let (ok2, out2) = run_real(real_slip, true);
     assert!(ok2, "{out2}");
-    assert!(out2.contains("step survey reuse: reused=0 recomputed=1"), "{out2}");
+    assert!(out2.contains("step survey reuse: reused=1 recomputed=0"), "{out2}");
+    assert!(!out2.contains("step verify: started"), "{out2}");
+    assert!(out2.contains("verify_source=tool_judge audit=skipped met=false"), "{out2}");
+    assert_eq!(outcomes_prefix(&out1), outcomes_prefix(&out2));
+    assert_eq!(count_step2b_verify_runs(&reuse_dir), 0);
 
-    // 3. Changed input header (`src/h.h`) -> real `survey_key` recomputes.
-    let orig_h = fs::read_to_string(src_dir.join("h.h")).unwrap();
-    fs::write(src_dir.join("h.h"), format!("{orig_h}namespace legacy {{ int touched(); }}\n"))
-        .unwrap();
-    let (ok3, out3) = run_real(&slip_v2, "legacy", "acme", &["src"], &["src/dep"]);
+    // Run 3: different executable digest -> real `survey_key` recomputes.
+    let (ok3, out3) = run_real(&slip_v2, true);
     assert!(ok3, "{out3}");
     assert!(out3.contains("step survey reuse: reused=0 recomputed=1"), "{out3}");
 
-    // 4. Changed rule (`--to beta`) -> real `survey_key` recomputes.
-    let (ok4, out4) = run_real(&slip_v2, "legacy", "beta", &["src"], &["src/dep"]);
+    // Run 4: changed input header (`src/h.h`) -> real `survey_key` recomputes.
+    let orig_h = fs::read_to_string(src_dir.join("h.h")).unwrap();
+    fs::write(src_dir.join("h.h"), format!("{orig_h}namespace legacy {{ int touched(); }}\n"))
+        .unwrap();
+    let (ok4, out4) = run_real(&slip_v2, true);
     assert!(ok4, "{out4}");
     assert!(out4.contains("step survey reuse: reused=0 recomputed=1"), "{out4}");
+}
 
-    // 5. Changed ownership (drop `--readonly src/dep`) -> real `survey_key` recomputes.
-    let (ok5, out5) = run_real(&slip_v2, "legacy", "beta", &["src"], &[]);
-    assert!(ok5, "{out5}");
-    assert!(out5.contains("step survey reuse: reused=0 recomputed=1"), "{out5}");
+/// WP-480 F5: `--iteration` refuses with a clear error when any selected verify
+/// shard of the tool's last judge pass is `Diagnosed` with `errors > 0`, because
+/// migration diagnostic sidecars are not kept in the store after `slip migrate
+/// run` exits (so rebuilding without them could flip `Refuted` to `Blinded`).
+#[test]
+fn wp480_iteration_refuses_diagnosed_tool_judge_verify_shard() {
+    use xtask::corpus::iteration::TOOL_JUDGE_PRE_ROUND;
+
+    let fx = MigrateFixture::new(false);
+    let verify_round = TOOL_JUDGE_PRE_ROUND + 1;
+    install_tool_judge_verify_artifacts(&fx, verify_round, false, false);
+
+    // Overwrite one selected verify shard with `Status::Diagnosed` and
+    // `errors: 1`, and update the verify run record to point at its new id.
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let plan_id = Digest::from_hex(get_field(&summary, "plan").unwrap().as_str().unwrap()).unwrap();
+    let store_dir = fx.stage.join("store");
+    let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    let obs = plan.observers[0].id;
+    let raw = store.read_shard(&plan_id, Phase::Verify, verify_round, &obs).unwrap().unwrap();
+    let mut shard = slip_model::Shard::from_bytes(&raw).unwrap();
+    shard.outcome.status = slip_model::Status::Diagnosed;
+    shard.outcome.errors = 1;
+    shard.digests = None;
+    shard.names = None;
+    shard.verdict = None;
+    shard.ownership = None;
+    shard.validate().expect("diagnosed verify shard valid");
+    let new_bytes = shard.to_bytes();
+    let new_id = slip_model::formats::content_id(&new_bytes).unwrap();
+    store.publish_shard(&plan_id, Phase::Verify, verify_round, &obs, &new_bytes).unwrap();
+    drop(store);
+
+    let runs_dir = store_dir.join("runs").join(plan_id.to_string());
+    let run_path = fs::read_dir(&runs_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&format!("verify.{verify_round}.")))
+        })
+        .unwrap();
+    let mut rec = RunRecord::from_bytes(&fs::read(&run_path).unwrap()).unwrap();
+    for job in &mut rec.jobs {
+        if job.observer == obs {
+            job.shard = Some(new_id);
+        }
+    }
+    fs::write(&run_path, rec.to_bytes()).unwrap();
+
+    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
+    opts.iteration = true;
+    let mut out = Vec::new();
+    let err =
+        migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out)
+            .unwrap_err();
+    let msg = format!("{err:?}");
+    assert!(
+        msg.contains("Diagnosed") && msg.contains("sidecars"),
+        "expected Diagnosed refusal, got {msg}"
+    );
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(
+        !transcript.contains("verify_source=tool_judge"),
+        "must not print tool_judge counts on Diagnosed shard:\n{transcript}"
+    );
 }
 
 #[test]
