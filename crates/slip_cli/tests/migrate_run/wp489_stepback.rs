@@ -417,3 +417,16 @@ int main() { return XX(sizeof(legacy::A<char>)) + use(); }
     assert!(image.patch.contains("acme::next() + acme::Box<int>"), "{}", image.patch);
     assert!(image.patch.contains("+int other() { return acme::next()"), "{}", image.patch);
 }
+
+#[test]
+fn wp502_split_declaration_matches_the_pre_pinned_entity() {
+    let root = test_root("wp502-pre-pinned");
+    pair(
+        &root,
+        "5",
+        "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n",
+        &[],
+        "stay legacy::x\n",
+        "stay legacy::y\n",
+    );
+}

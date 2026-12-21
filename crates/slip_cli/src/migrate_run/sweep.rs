@@ -1245,6 +1245,17 @@ impl Projection {
                 &evidence,
             );
             self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
+            // A rejected spelling steps first. On exhaustion, keep the
+            // split entity together in the fresh plan. Missing readings
+            // and unkeyed stale counts never constitute a diagnosis.
+            for key in self.declarations.split_diagnostics(
+                context.table,
+                &overlay,
+                &self.ladders,
+                &blame.failures,
+            ) {
+                blame.units.entry(key).or_insert("diagnostic");
+            }
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
