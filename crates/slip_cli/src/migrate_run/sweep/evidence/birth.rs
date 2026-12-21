@@ -6,7 +6,7 @@ use crate::migrate_run::UnitTrack;
 
 pub(in super::super) type Parents = BTreeSet<usize>;
 
-pub(super) fn ids(parents: &Parents) -> Value {
+pub(in super::super) fn ids(parents: &Parents) -> Value {
     Value::Array(parents.iter().map(|&id| json_u64(id as u64)).collect())
 }
 
@@ -38,9 +38,30 @@ impl Element {
 }
 
 impl Audit {
+    pub(in super::super) fn admissible(&self, parents: &Parents) -> bool {
+        parents.is_subset(&self.present)
+    }
+
+    // A spent repair consumes a slot in the original request's order.
+    // Its successor still answers that request. A collateral change in
+    // the failed trial cannot replace the evidence that opened the order.
+    pub(super) fn request_round(&self, origin: &Origin, round: u64) -> u64 {
+        self.elements
+            .iter()
+            .rev()
+            .find_map(|e| {
+                let request = e.requesters.get(origin)?;
+                (request.spent == Some(round) && request.round < round).then_some(request.round)
+            })
+            .unwrap_or(round)
+    }
+
     pub(in super::super) fn parents(&self, at: &Site, ladders: &Ladders, round: u64) -> Parents {
         let origin = Origin::of(&Source::Site(at.clone()), ladders);
-        self.contexts.get(&(round, origin)).cloned().unwrap_or_default()
+        self.contexts
+            .get(&(self.request_round(&origin, round), origin))
+            .cloned()
+            .unwrap_or_default()
     }
 
     // An alternative replaces the failed write at its own site. It
@@ -108,7 +129,7 @@ impl Projection {
                 }
             }
         }
-        self.trace.context.clear();
+        self.trace.context.clone_from(&self.trace.required);
         let audit = &mut self.trace.ledger.audit;
         for at in blame.failures.keys().chain(blame.sites.keys()) {
             let origin = Origin::of(&Source::Site(at.clone()), &self.ladders);
@@ -143,10 +164,10 @@ impl Projection {
             }
         }
         audit.present = present;
-        self.exclude_missing(blame);
+        self.exclude_missing(round, blame);
     }
 
-    fn exclude_missing(&mut self, blame: &mut blame::Round) {
+    fn exclude_missing(&mut self, round: u64, blame: &mut blame::Round) {
         let audit = &mut self.trace.ledger.audit;
         let mut excluded = BTreeSet::new();
         for (at, required) in &self.trace.required {
@@ -175,6 +196,7 @@ impl Projection {
                             excluded.insert(Site::Range(r.clone()));
                         }
                         Origin::Unit(k) => {
+                            audit.excluded.insert((round, Origin::Unit(*k)));
                             blame.units.remove(k);
                         }
                         _ => {}
@@ -183,11 +205,167 @@ impl Projection {
             }
         }
         audit.pending.retain(|&id| audit.elements[id].state != "context_missing");
+        blame.exclude_sites(&excluded);
         for at in excluded {
-            blame.failures.remove(&at);
-            blame.sites.remove(&at);
+            if self.ladders.sites.contains_key(&at) {
+                audit
+                    .excluded
+                    .insert((round, Origin::of(&Source::Site(at.clone()), &self.ladders)));
+            }
+            self.trace.context.remove(&at);
             self.checked_slots.remove(&at);
             self.splits.remove(&at);
         }
+    }
+}
+
+impl Audit {
+    pub(in super::super) fn eligible(
+        &self,
+        round: u64,
+        source: &Source,
+        ladders: &Ladders,
+    ) -> bool {
+        let key = (self.replay.unwrap_or(round), Origin::of(source, ladders));
+        !self.excluded.contains(&key)
+            && self.contexts.get(&key).is_none_or(|parents| self.admissible(parents))
+    }
+
+    // The unit of isolation is a connected set of proposals that must be
+    // tried together. Work iteratively: dependency chains and cycles never
+    // recurse. Preserve the previous pin-size ordering for independent ids.
+    pub(super) fn groups(&self, ids: &[usize]) -> Vec<Vec<usize>> {
+        let members: Parents = ids.iter().copied().collect();
+        let mut edges: BTreeMap<usize, Parents> = BTreeMap::new();
+        for &id in ids {
+            for &parent in self.elements[id].birth.intersection(&members) {
+                edges.entry(parent).or_default().insert(id);
+                edges.entry(id).or_default().insert(parent);
+            }
+        }
+        let mut seen = Parents::new();
+        let mut groups = Vec::new();
+        for &id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let mut group = vec![id];
+            let mut next = 0;
+            while next < group.len() {
+                for &other in edges.get(&group[next]).into_iter().flatten() {
+                    if seen.insert(other) {
+                        group.push(other);
+                    }
+                }
+                next += 1;
+            }
+            group.sort_unstable();
+            groups.push(group);
+        }
+        groups
+    }
+
+    pub(super) fn split(&self, decisions: &mut Decisions, ids: &[usize]) {
+        let groups = self.groups(ids);
+        let (left, right) = groups.split_at(groups.len() / 2);
+        for half in [left, right].into_iter().filter(|half| !half.is_empty()) {
+            let batch: Vec<_> = half.iter().flatten().copied().collect();
+            decisions.schedule.enqueue(decisions.pass, &batch);
+        }
+    }
+}
+
+impl Projection {
+    // Every path into the repair chooser, including a replay after a new
+    // map, needs a vote for the preferred spelling in this exact context.
+    pub(in super::super) fn can_pin(
+        &self,
+        at: &Site,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+    ) -> bool {
+        let Some(parents) = self.trace.required.get(at) else { return true };
+        if !self.trace.ledger.audit.admissible(parents) {
+            return false;
+        }
+        let l = &self.ladders.sites[at];
+        let Some((_, best)) = l.rungs().first() else { return false };
+        let ids =
+            ledger::Identities::new(&self.ladders, table, live).with_context(&self.trace.required);
+        self.trace.quality(&ids.choice(&self.ladders, at, best)).is_some()
+    }
+
+    // An absent ancestor withdraws a whole chain. Start with physical
+    // membership so that a cycle that is fully present survives intact.
+    pub(in super::super) fn withdraw_orphans(&mut self, pins: &BTreeSet<Digest>) -> bool {
+        let audit = &self.trace.ledger.audit;
+        if self.trace.required.is_empty() && audit.elements.iter().all(|e| e.birth.is_empty()) {
+            return false;
+        }
+        let mut present: Parents =
+            audit.elements.iter().filter(|e| e.present(self, pins)).map(|e| e.id).collect();
+        loop {
+            let gone: Vec<_> = present
+                .iter()
+                .copied()
+                .filter(|&id| !audit.elements[id].birth.is_subset(&present))
+                .collect();
+            if gone.is_empty() {
+                break;
+            }
+            for id in gone {
+                present.remove(&id);
+            }
+        }
+        let audit = &mut self.trace.ledger.audit;
+        let mut slots = BTreeSet::new();
+        let mut reset = BTreeSet::new();
+        let mut changed = false;
+        for e in &mut audit.elements {
+            if !matches!(e.state, "trial" | "accepted") || e.birth.is_subset(&present) {
+                continue;
+            }
+            e.state = "withdrawn";
+            changed = true;
+            if e.is_pin() {
+                reset.extend(&e.keys);
+            } else {
+                slots.extend(e.slots(&self.trials));
+            }
+        }
+        audit.pending.retain(|&id| audit.elements[id].state != "withdrawn");
+        for slot in &slots {
+            self.ladders.undo(slot);
+            self.paired.remove(slot);
+            self.guards.remove(slot);
+        }
+        if !slots.is_empty() {
+            self.trials.park(&slots, &mut self.pins);
+        }
+        if !reset.is_empty() {
+            for e in &audit.elements {
+                if e.is_pin() && present.contains(&e.id) {
+                    reset.retain(|key| !e.keys.contains(key));
+                }
+            }
+            self.pins.retain(|k| !reset.contains(k));
+            if !pins.is_disjoint(&reset) {
+                self.trace.replacement = Some(pins.difference(&reset).copied().collect());
+            }
+        }
+        self.trace.required.retain(|at, parents| {
+            if parents.is_subset(&present) {
+                return true;
+            }
+            if let Some((rung, round)) = self.trace.predecessors.remove(at) {
+                self.ladders.retry(at, &rung);
+                if let Some(history) = self.history.get_mut(at) {
+                    history.retain(|&(r, _, _)| r != round);
+                }
+            }
+            changed = true;
+            false
+        });
+        changed
     }
 }

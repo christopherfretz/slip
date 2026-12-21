@@ -488,7 +488,8 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
     assert_eq!(rows(&passes[1], "refutations").len(), 2 * readers);
     assert_eq!(get_u64(ladder, "pins_reverted"), Some(pin_count as u64));
     // WP-523. The uncharged comparison cannot approve even the alias.
-    // Keep all independent steps fixed from the judged rollback onwards.
+    // WP-528. The directive pair depends on the alias in def.h. Until
+    // its half runs, the rollback and the first half keep the retarget.
     assert_eq!(get_u64(&passes[1], "uncharged_newly_rejected"), Some(readers as u64));
     assert_eq!(passes.len(), 5);
     for (pass, stage) in passes[1..].iter().zip(["unattributed", "control", "accepted", "accepted"])
@@ -521,9 +522,14 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
         for i in 0..readers {
             assert_eq!(
                 post(&format!("b{i}.cpp")).lines().nth(1),
-                Some("using namespace legacy; using namespace ::acme;")
+                Some(if idx == 2 {
+                    "using namespace legacy; using namespace ::acme;"
+                } else {
+                    "using namespace acme;"
+                })
             );
         }
+        assert!(rows(pass, "context_missing").is_empty());
     }
     assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));

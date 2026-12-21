@@ -535,6 +535,28 @@ pub(super) struct Round {
 }
 
 impl Round {
+    pub fn exclude_sites(&mut self, excluded: &BTreeSet<Site>) {
+        if excluded.is_empty() {
+            return;
+        }
+        for at in excluded {
+            self.failures.remove(at);
+            self.sites.remove(at);
+        }
+        let locations: Vec<_> = excluded.iter().map(location).collect();
+        self.rows.retain(|row| {
+            if row.get("target").is_some_and(|target| locations.contains(target)) {
+                if let Some(Value::Str(class)) = row.get("blame")
+                    && let Some(count) = self.counts.get_mut(class)
+                {
+                    *count -= 1;
+                }
+                return false;
+            }
+            true
+        });
+    }
+
     pub fn repair_vote(&mut self, at: &Site, readers: &BTreeSet<Digest>) {
         let row = self.sites.entry(at.clone()).or_default();
         row.vote = true;

@@ -130,6 +130,7 @@ impl Element {
 #[derive(Default)]
 pub(super) struct Audit {
     contexts: BTreeMap<(u64, Origin), birth::Parents>,
+    excluded: BTreeSet<(u64, Origin)>,
     present: birth::Parents,
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
@@ -244,7 +245,7 @@ impl Audit {
         introduction: Option<&Site>,
     ) -> usize {
         let origin = Origin::of(source, ladders);
-        let evidence_round = self.replay.unwrap_or(round);
+        let evidence_round = self.request_round(&origin, self.replay.unwrap_or(round));
         let signals =
             self.signals.get(&(evidence_round, origin.clone())).cloned().unwrap_or_default();
         let cause = self.causes.get(&origin).copied();
@@ -264,6 +265,9 @@ impl Audit {
                 && matches!(self.elements[owner].state, "trial" | "accepted")
             {
                 let e = &mut self.elements[owner];
+                if let Some(parents) = self.contexts.get(&(evidence_round, origin.clone())) {
+                    e.birth.extend(parents.iter().filter(|&&id| id != owner));
+                }
                 e.signals.readers.extend(signals.readers);
                 e.signals.helped.extend(signals.helped);
                 e.requesters.entry(origin).or_insert(request);

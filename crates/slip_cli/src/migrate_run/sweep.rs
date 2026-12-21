@@ -331,6 +331,7 @@ pub(super) struct Replan {
 pub(super) struct Trace {
     context: BTreeMap<Site, evidence::birth::Parents>,
     required: BTreeMap<Site, evidence::birth::Parents>,
+    predecessors: BTreeMap<Site, (Rung, u64)>,
     pub ledger: ledger::Ledger,
     cursor: cursor::Memory,
     decisions: evidence::Decisions,
@@ -715,6 +716,9 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
+            if !self.trace.ledger.audit.eligible(round, &Source::Site(at.clone()), &self.ladders) {
+                continue;
+            }
             if let Some(anchor) = self.trials.anchors.get(at) {
                 let origin = anchor.origin.clone();
                 self.ladders.undo(at);
@@ -723,8 +727,18 @@ impl Projection {
                 continue;
             }
             let number = self.ladders.sites[at].number();
+            let parents = self.trace.ledger.audit.parents(
+                at,
+                &self.ladders,
+                self.trace.ledger.audit.replay.unwrap_or(round),
+            );
+            let prior = (!parents.is_empty()).then(|| self.ladders.sites[at].chosen().clone());
             self.history.entry(at.clone()).or_default().push((round, number, why));
             if self.step_nomination(at, number, limit, context, round) {
+                if let Some(prior) = prior {
+                    self.trace.predecessors.entry(at.clone()).or_insert((prior, round));
+                    self.trace.required.insert(at.clone(), parents);
+                }
                 changed = true;
                 continue;
             }
@@ -735,8 +749,12 @@ impl Projection {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
                 self.ladders.undo(at);
                 changed = true;
-            } else {
-                changed |= self.ladders.advance(at);
+            } else if self.ladders.advance(at) {
+                changed = true;
+                if let Some(prior) = prior {
+                    self.trace.predecessors.entry(at.clone()).or_insert((prior, round));
+                    self.trace.required.insert(at.clone(), parents);
+                }
             }
         }
         (changed, repairs)
@@ -777,6 +795,8 @@ impl Projection {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
+                let allow_pin = !self.trace.cursor.provisional.contains(at)
+                    && self.can_pin(at, cx.table, movers);
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -786,7 +806,7 @@ impl Projection {
                     movers,
                     &self.pins,
                     round,
-                    !self.trace.cursor.provisional.contains(at),
+                    allow_pin,
                     self.trace.isolated_write(at),
                 );
                 changed |= choice.trial;
@@ -903,6 +923,8 @@ impl Projection {
     /// a rung number, and never undo a newly formed atomic group this way.
     pub fn resume(&mut self, trace: Trace) {
         self.trace = trace;
+        // An earlier trial's transient reader set is not part of this map.
+        self.trace.context.clone_from(&self.trace.required);
         self.blame = std::mem::take(&mut self.trace.blame);
         self.history = std::mem::take(&mut self.trace.history);
         self.explain = std::mem::take(&mut self.trace.explain);
@@ -1066,6 +1088,21 @@ impl Projection {
         })
     }
 
+    fn site_history(&self, at: &Site) -> Vec<Value> {
+        self.history
+            .get(at)
+            .into_iter()
+            .flatten()
+            .map(|(round, rung, why)| {
+                json_obj(vec![
+                    ("verify_round", json_u64(*round)),
+                    ("rung", json_u64(*rung as u64)),
+                    ("reason", Value::Str((*why).into())),
+                ])
+            })
+            .collect()
+    }
+
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
@@ -1089,19 +1126,7 @@ impl Projection {
                 for c in &classes {
                     *counts.entry((*c).to_owned()).or_default() += 1;
                 }
-                let records = self
-                    .history
-                    .get(at)
-                    .into_iter()
-                    .flatten()
-                    .map(|(round, rung, why)| {
-                        json_obj(vec![
-                            ("verify_round", json_u64(*round)),
-                            ("rung", json_u64(*rung as u64)),
-                            ("reason", Value::Str((*why).into())),
-                        ])
-                    })
-                    .collect();
+                let records = self.site_history(at);
                 json_obj(vec![
                     ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
                     ("lo", json_u64(lo)),
@@ -1114,6 +1139,13 @@ impl Projection {
                     ("candidates", json_u64((l.rungs().len() - 1) as u64)),
                     ("rung", json_u64(l.number() as u64)),
                     ("comparison", Value::Str(answer.to_owned())),
+                    (
+                        "birth_context",
+                        self.trace
+                            .required
+                            .get(at)
+                            .map_or_else(|| Value::Array(vec![]), evidence::birth::ids),
+                    ),
                     (
                         "base_readers",
                         Value::Array(
@@ -1233,6 +1265,9 @@ impl Projection {
             if self.trace.replacement.is_none()
                 && self.skip_unavailable(&map_pins, context.table, &movers)
             {
+                initial = None;
+            }
+            if self.trace.replacement.is_none() && self.withdraw_orphans(&map_pins) {
                 initial = None;
             }
             let pass = counts.passes.len() as u64;
@@ -1560,8 +1595,15 @@ impl Projection {
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
             self.capture_birth(round, basis.tracks, context.table, &map_pins, &mut blame);
-            let clean = blame.context_missing.is_empty()
-                && blame.can_accept()
+            if !blame.context_missing.is_empty() {
+                // A scheduler invariant failed. Preserve the evidence and
+                // never feed this comparison to a chooser or publication.
+                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
+                record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                gate = Some(verdict);
+                break;
+            }
+            let clean = blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
             self.observe_judgment(
@@ -1918,7 +1960,9 @@ impl Projection {
             }
         }
         for (&target, &reason) in units {
-            if self.exhausted_units.contains(&target) {
+            if self.exhausted_units.contains(&target)
+                || !self.trace.ledger.audit.eligible(round, &Source::Unit(target), &self.ladders)
+            {
                 continue;
             }
             let keys: BTreeSet<_> =
@@ -2556,7 +2600,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
-    mod aliases;
+    pub(super) mod aliases;
     mod rollback;
     mod wraps;
 

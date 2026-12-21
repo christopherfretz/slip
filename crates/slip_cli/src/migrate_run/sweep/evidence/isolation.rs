@@ -31,6 +31,7 @@ impl Evidence {
 
 #[derive(Clone)]
 struct Frame {
+    predecessors: BTreeMap<Site, (Rung, u64)>,
     required: BTreeMap<Site, birth::Parents>,
     projected: Ladders,
     trials: Trials,
@@ -43,6 +44,7 @@ struct Frame {
 impl Frame {
     fn capture(p: &Projection) -> Self {
         Self {
+            predecessors: p.trace.predecessors.clone(),
             required: p.trace.required.clone(),
             projected: p.ladders.clone(),
             trials: p.trials.clone(),
@@ -63,6 +65,7 @@ impl Frame {
     }
 
     fn restore(&self, p: &mut Projection) {
+        p.trace.predecessors.clone_from(&self.predecessors);
         p.trace.required.clone_from(&self.required);
         p.ladders.clone_from(&self.projected);
         self.restore_repairs(p);
@@ -196,7 +199,6 @@ fn install(slots: &BTreeSet<Site>, source: &Frame, p: &mut Projection) -> bool {
             if now.number() != 0 || now.rungs() != saved.rungs() || now.subjects != saved.subjects {
                 return false;
             }
-            p.ladders.sites.insert(at.clone(), saved.clone());
         } else {
             let Site::Insert(slot) = at else { return false };
             let Rung::Write { pieces, token: Some(token) } = saved.chosen() else { return false };
@@ -210,14 +212,21 @@ fn install(slots: &BTreeSet<Site>, source: &Frame, p: &mut Projection) -> bool {
             subject = Some(key);
             writes.push((slot.clone(), *token, text.clone()));
         }
-        if let Some(guard) = source.guards.get(at) {
-            p.guards.insert(at.clone(), guard.clone());
-        }
     }
     if let Some(key) = subject
         && (writes.len() != slots.len() || !p.ladders.insert_repair(&writes, key))
     {
         return false;
+    }
+    // Commit only after the entire group and every insertion have
+    // passed validation. A rejected sibling must not leak a guard.
+    for at in slots {
+        if subject.is_none() {
+            p.ladders.sites.insert(at.clone(), source.projected.sites[at].clone());
+        }
+        if let Some(guard) = source.guards.get(at) {
+            p.guards.insert(at.clone(), guard.clone());
+        }
     }
     p.trials.restore_slots(&source.trials, slots, &mut p.pins);
     true
@@ -551,7 +560,7 @@ impl Projection {
         self.trace.decisions.removed += pins.difference(&target).count();
         q.active.clone_from(&ids);
         self.trace.decisions.schedule.rollback();
-        self.trace.decisions.schedule.split(self.trace.decisions.pass, &candidates);
+        self.trace.ledger.audit.split(&mut self.trace.decisions, &candidates);
         // WP-517's independent advances belong to the rollback. They are
         // never recomputed or advanced while testing an isolated subset.
         for at in missing {
@@ -650,15 +659,16 @@ impl Projection {
                 .copied()
                 .collect();
             let active = &q.active;
+            let inseparable = self.trace.ledger.audit.groups(active).len() == 1;
             let mut remaining = Vec::new();
             let mut reject = Vec::new();
             for &id in active {
                 let e = &mut self.trace.ledger.audit.elements[id];
                 if e.direct_rejection(blame, &self.ladders)
                     || e.harmed.len() > e.signals.helped.len()
-                    || (active.len() == 1 && !harm.is_empty())
+                    || (inseparable && !harm.is_empty())
                 {
-                    let readers = if active.len() == 1 { harm.clone() } else { e.harmed.clone() };
+                    let readers = if inseparable { harm.clone() } else { e.harmed.clone() };
                     e.reject(current.verify_round, &readers, "refuted");
                     reject.push(id);
                 } else {
@@ -686,7 +696,7 @@ impl Projection {
                 q.accepted.extend(&remaining);
             } else {
                 if self.trace.ledger.complete {
-                    self.trace.decisions.schedule.split(self.trace.decisions.pass, &remaining);
+                    self.trace.ledger.audit.split(&mut self.trace.decisions, &remaining);
                 } else {
                     self.trace.decisions.schedule.waiting.clear();
                 }
@@ -703,7 +713,8 @@ impl Projection {
             // Isolated writes bypass the ordinary replay chooser. Carry
             // the base observation that nominated each retained write so
             // a later fresh pin can reproduce it on the next map.
-            let ids = ledger::Identities::new(&self.ladders, cx.table, live);
+            let ids = ledger::Identities::new(&self.ladders, cx.table, live)
+                .with_context(&self.trace.context);
             for (at, _) in self.trials.active_writes() {
                 if let Some(l) = self.ladders.sites.get(at) {
                     let choice = ids.choice(&self.ladders, at, l.chosen());
@@ -730,6 +741,19 @@ impl Projection {
             }
         }
         advance
+    }
+
+    fn stop_isolation(&mut self, pins: &BTreeSet<Digest>) {
+        for e in &mut self.trace.ledger.audit.elements {
+            if e.state == "unattributed"
+                && let Some(iso) = e.isolation.as_mut()
+            {
+                iso.state = "judge_budget";
+            }
+        }
+        self.trace.isolation = None;
+        self.trace.replacement = None;
+        self.select_best(pins);
     }
 
     pub(in super::super) fn isolate(
@@ -761,16 +785,7 @@ impl Projection {
             self.trace.isolation = ongoing.take();
             self.begin_isolation(blame, pins, cx, live);
             if !budget {
-                for e in &mut self.trace.ledger.audit.elements {
-                    if e.state == "unattributed"
-                        && let Some(iso) = e.isolation.as_mut()
-                    {
-                        iso.state = "judge_budget";
-                    }
-                }
-                self.trace.isolation = None;
-                self.trace.replacement = None;
-                self.select_best(pins);
+                self.stop_isolation(pins);
             }
             return true;
         }
@@ -798,6 +813,17 @@ impl Projection {
         {
             blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
             return false;
+        }
+        if !fresh && q.remove_failed_children(self, blame) {
+            // This trial did not judge the image after undoing the child.
+            // Compare that image before accepting a new control.
+            blame.isolation = Some(q.row(self, "dependent_refuted", &BTreeSet::new()));
+            if budget {
+                self.trace.isolation = Some(q);
+            } else {
+                self.select_best(pins);
+            }
+            return true;
         }
         let advance = self.judge_subset(&mut q, blame, pins, cx, live, fresh);
         if !budget {
