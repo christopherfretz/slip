@@ -329,6 +329,8 @@ pub(super) struct Replan {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    context: BTreeMap<Site, evidence::birth::Parents>,
+    required: BTreeMap<Site, evidence::birth::Parents>,
     pub ledger: ledger::Ledger,
     cursor: cursor::Memory,
     decisions: evidence::Decisions,
@@ -1557,7 +1559,9 @@ impl Projection {
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
-            let clean = blame.can_accept()
+            self.capture_birth(round, basis.tracks, context.table, &map_pins, &mut blame);
+            let clean = blame.context_missing.is_empty()
+                && blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
             self.observe_judgment(

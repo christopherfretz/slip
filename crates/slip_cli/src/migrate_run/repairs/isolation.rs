@@ -61,3 +61,35 @@ impl Trials {
         }
     }
 }
+
+// An insertion rank is local to a map. The same import proposed by a
+// different requester can get the next rank while the old slot is parked.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Reservation(Vec<u8>, u64, super::Side, [Digest; 2]);
+
+impl Trials {
+    pub fn reservation(&self, slot: &Site) -> Option<Reservation> {
+        let Site::Insert(i) = slot else { return None };
+        Some(Reservation(i.path.clone(), i.at, i.side, *self.created.get(slot)?))
+    }
+
+    pub fn reserved_import(
+        cx: super::Context<'_>,
+        at: &Site,
+        ladders: &super::Ladders,
+        subjects: &BTreeSet<Digest>,
+        live: &BTreeSet<Digest>,
+        reserved: &BTreeSet<Reservation>,
+    ) -> bool {
+        let Site::Range(r) = at else { return false };
+        let stays = |key: &Digest| !live.contains(key);
+        let alias = super::alias_target(cx, r, ladders.sites[at].number() == 0, subjects, &stays);
+        std::iter::once(None).chain(alias.ok().map(Some)).any(|target| {
+            let Some(import) = super::forwarder(cx, r, &stays, ladders, target) else {
+                return false;
+            };
+            let slot = import.slot.0;
+            reserved.contains(&Reservation(slot.path, slot.at, slot.side, import.created))
+        })
+    }
+}

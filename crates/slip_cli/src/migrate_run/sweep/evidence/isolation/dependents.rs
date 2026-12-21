@@ -1,0 +1,145 @@
+//! A rollback keeps the previously judged cursor. Freeze successors from
+//! the failed bundle separately and project them only with their parents.
+use super::*;
+
+pub(super) struct Dependent {
+    pub(super) site: Site,
+    parents: birth::Parents,
+    before: Rung,
+    after: Arc<Frame>,
+    proposals: Vec<usize>,
+    round: u64,
+    applied: bool,
+}
+
+impl Isolation {
+    pub(super) fn park_dependents(
+        &mut self,
+        p: &mut Projection,
+        failures: &mut BTreeMap<Site, &'static str>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) {
+        let mut held = blame::Round::default();
+        let mut links = BTreeMap::new();
+        failures.retain(|at, why| {
+            let parents = p.trace.ledger.audit.parents(at, &p.ladders, self.round);
+            if !parents.iter().any(|id| self.active.contains(id)) {
+                return true;
+            }
+            links.insert(at.clone(), parents);
+            held.failures.insert(at.clone(), *why);
+            false
+        });
+        if links.is_empty() {
+            return;
+        }
+        let before = Frame::capture(p);
+        let start = p.trace.ledger.audit.pending.len();
+        let paired = p.paired.clone();
+        p.step_before_replan(&mut held, self.round, cx, live);
+        let after = Arc::new(Frame::capture(p));
+        let audit = &mut p.trace.ledger.audit;
+        let proposed = audit.pending.split_off(start);
+        for &id in &proposed {
+            audit.elements[id].state = "parked";
+        }
+        for (site, parents) in links {
+            let origin = Origin::of(&Source::Site(site.clone()), &before.projected);
+            let proposals: Vec<_> = proposed
+                .iter()
+                .copied()
+                .filter(|&id| audit.elements[id].requesters.contains_key(&origin))
+                .collect();
+            let old = before.projected.sites[&site].chosen();
+            if old != p.ladders.sites[&site].chosen() || !proposals.is_empty() {
+                self.dependents.push(Dependent {
+                    site,
+                    parents,
+                    before: old.clone(),
+                    after: after.clone(),
+                    proposals,
+                    round: self.round,
+                    applied: false,
+                });
+            }
+        }
+        before.restore(p);
+        p.paired = paired;
+    }
+
+    pub(super) fn project_dependents(&mut self, p: &mut Projection) -> bool {
+        let mut changed = false;
+        for d in &mut self.dependents {
+            let audit = &mut p.trace.ledger.audit;
+            if d.applied
+                || !d
+                    .parents
+                    .iter()
+                    .all(|&id| self.active.contains(&id) || audit.elements[id].state == "accepted")
+            {
+                continue;
+            }
+            // A new map must still offer the exact predecessor. Never
+            // create a replacement choice from an unrelated map.
+            if p.ladders.sites.get(&d.site).is_none_or(|l| l.chosen() != &d.before)
+                || p.ladders.dropped.contains_key(&d.site)
+            {
+                continue;
+            }
+            let mut slots = BTreeSet::new();
+            for &id in &d.proposals {
+                slots.extend(audit.elements[id].slots(&d.after.trials));
+            }
+            slots.remove(&d.site);
+            if !slots.is_empty() && !install(&slots, &d.after, p) {
+                continue;
+            }
+            let next = d.after.projected.sites[&d.site].chosen();
+            if !p.ladders.retry(&d.site, next) {
+                continue;
+            }
+            p.paired.extend(d.after.paired.intersection(&slots).cloned());
+            p.trace.required.insert(d.site.clone(), d.parents.clone());
+            let audit = &mut p.trace.ledger.audit;
+            for &id in &d.proposals {
+                audit.elements[id].state = "trial";
+                if !audit.pending.contains(&id) {
+                    audit.pending.push(id);
+                }
+            }
+            d.applied = true;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(super) fn retire_dependents(&mut self, p: &mut Projection, advanced: bool) {
+        let audit = &mut p.trace.ledger.audit;
+        self.dependents.retain_mut(|d| {
+            let gone = d.parents.iter().any(|&id| {
+                matches!(
+                    audit.elements[id].state,
+                    "reverted" | "refuted" | "unavailable" | "withdrawn"
+                )
+            });
+            if !gone && d.applied && advanced {
+                return false;
+            }
+            if gone || d.applied {
+                for &id in &d.proposals {
+                    let e = &mut audit.elements[id];
+                    if e.state != "refuted" {
+                        e.state = if gone { "withdrawn" } else { "parked" };
+                    }
+                }
+                p.trace.required.remove(&d.site);
+                d.applied = false;
+            }
+            if gone && let Some(history) = p.history.get_mut(&d.site) {
+                history.retain(|&(round, _, _)| round != d.round);
+            }
+            !gone
+        });
+    }
+}
