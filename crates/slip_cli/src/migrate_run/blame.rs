@@ -518,6 +518,13 @@ pub(super) struct Signals {
 }
 
 impl Signals {
+    fn diagnostic(&mut self, reader: Digest, first: bool) {
+        self.first = Some(first || self.first == Some(true));
+        if first {
+            self.helped.insert(reader);
+        }
+    }
+
     pub fn quality(&self) -> super::sweep::ledger::Quality {
         use super::sweep::ledger::Quality;
         match (self.vote, self.first) {
@@ -666,14 +673,13 @@ impl Round {
             {
                 if let Value::Object(fields) = &mut detail {
                     fields.push(("via".into(), Value::Str(via.into())));
+                    fields.push(("hit_count".into(), json_u64(hits.len() as u64)));
                 }
                 if hits.len() > 1 {
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
                     for at in hits {
-                        let signals = self.sites.entry(at.clone()).or_default();
-                        signals.vote = true;
-                        signals.helped.insert(id);
+                        self.sites.entry(at.clone()).or_default().diagnostic(id, first);
                         self.add(Some(id), "diagnostic", Target::Edited(at), detail.clone());
                     }
                     continue;
@@ -691,10 +697,7 @@ impl Round {
                 Target::Unattributed => None,
             };
             if let Some(signals) = signals {
-                signals.first = Some(first || signals.first == Some(true));
-                if first {
-                    signals.helped.insert(id);
-                }
+                signals.diagnostic(id, first);
             }
             self.add(Some(id), "diagnostic", target, detail);
         }
@@ -1120,7 +1123,7 @@ mod tests {
     }
 
     #[test]
-    fn wp509_expansion_votes_require_live_writes_in_the_exact_buffer() {
+    fn wp509_expansion_roots_require_live_writes_in_the_exact_buffer() {
         use super::super::sweep::ledger::Quality;
         let (mut survey, image, ladders, movers) = fixture();
         survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
@@ -1137,8 +1140,9 @@ mod tests {
         assert_eq!(round.failures.len(), 2);
         assert!(!round.first.contains_key(&READER));
         for at in [range(0), range(4)] {
-            assert_eq!(round.sites[&at].quality(), Quality::Vote);
-            assert_eq!(round.sites[&at].first, None);
+            assert_eq!(round.sites[&at].quality(), Quality::Root);
+            assert_eq!(round.sites[&at].first, Some(true));
+            assert_eq!(round.sites[&at].helped, BTreeSet::from([READER]));
         }
         let mut exact = both.clone();
         exact.sites.extend(diag(&[(Kind::Caret, 7)]).sites);
@@ -1156,6 +1160,38 @@ mod tests {
             both.sites[0].hi = hi;
             assert!(judge(both.clone()).unattributed.contains(&READER));
         }
+    }
+
+    #[test]
+    fn wp509_multi_hit_follow_never_claims_help_or_downgrades_a_root() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "a".into();
+        let mut both = diag(&[(Kind::Expansion, 1)]);
+        both.sites[0].hi = 9;
+        both.message = "z".into();
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, both.clone()], ..Default::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER]));
+        let later = &round.sites[&range(4)];
+        assert_eq!(later.readers, BTreeSet::from([READER]));
+        assert_eq!(later.first, Some(false));
+        assert_eq!(later.quality(), Quality::Follow);
+        assert!(later.helped.is_empty());
+
+        let other = Digest([17; 32]);
+        unit.diagnostics = vec![both];
+        round.diagnostics(other, &unit, &index);
+        assert!(!round.first.contains_key(&other));
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER, other]));
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
     }
 
     #[test]

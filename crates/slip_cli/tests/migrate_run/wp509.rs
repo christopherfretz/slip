@@ -353,6 +353,15 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
             })
             .unwrap();
         assert_eq!(get_str(entry, "quality"), Some(quality));
+        assert_eq!(
+            error.get("evidence").unwrap().get("first"),
+            Some(&Value::Bool(quality == "root"))
+        );
+    }
+    for e in errors {
+        let detail = e.get("evidence").unwrap();
+        let count = errors.iter().filter(|r| r.get("evidence") == Some(detail)).count();
+        assert_eq!(get_u64(detail, "hit_count"), Some(count as u64));
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
@@ -383,13 +392,30 @@ CHECK(legacy::f(1),legacy::g(1));
 }
 
 #[test]
-fn wp509_two_stringized_writes_get_votes_without_a_unique_root() {
+fn wp509_first_diagnostic_is_root_at_both_stringized_writes() {
     let source = format!(
         r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) + sizeof(#y) == 26), "")
 CHECK(legacy::f(1),legacy::g(1));
 {MAIN}"#
     );
-    assertion(&source, "stringized_tokens", &[("legacy::f", "vote"), ("legacy::g", "vote")]);
+    assertion(&source, "stringized_tokens", &[("legacy::f", "root"), ("legacy::g", "root")]);
+}
+
+#[test]
+fn wp509_follow_with_two_hits_stays_follow() {
+    let source = format!(
+        r#"{F}{G}namespace legacy {{ constexpr int h(int x) {{ return x+3; }} }}
+#define ONE(x) static_assert(((void)(x), sizeof(#x) == 13), "")
+#define TWO(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) + sizeof(#y) == 26), "")
+ONE(legacy::f(1));
+TWO(legacy::g(1),legacy::h(1));
+{MAIN}"#
+    );
+    assertion(
+        &source,
+        "stringized_tokens",
+        &[("legacy::f", "root"), ("legacy::g", "follow"), ("legacy::h", "follow")],
+    );
 }
 
 #[test]
