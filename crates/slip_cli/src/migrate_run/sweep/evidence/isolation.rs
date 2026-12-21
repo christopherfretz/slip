@@ -133,6 +133,21 @@ fn affected(ladders: &Ladders, keys: &BTreeSet<Digest>) -> BTreeMap<Site, Rung> 
 }
 
 impl Isolation {
+    fn compare_rows(&mut self, current: &Baseline, blame: &blame::Round) {
+        if let Some(control) = &self.control {
+            self.added = current
+                .rejected
+                .intersection(&control.judged.rejected)
+                .filter(|id| blame.rejection_rows.adds(id, &control.rows))
+                .copied()
+                .collect();
+        }
+    }
+
+    pub(in super::super) fn trying_pair(&self, slot: &Site) -> bool {
+        self.fresh || self.active.iter().any(|id| self.frozen[id].slots.contains(slot))
+    }
+
     pub(in super::super) fn control(&self) -> Option<&Baseline> {
         self.control.as_ref().map(|c| &c.judged)
     }
@@ -398,13 +413,7 @@ impl Element {
 }
 
 impl Projection {
-    fn begin_isolation(
-        &mut self,
-        blame: &mut blame::Round,
-        pins: &BTreeSet<Digest>,
-        cx: Context<'_>,
-        live: &BTreeSet<Digest>,
-    ) {
+    fn take_trial_ids(&mut self) -> Vec<usize> {
         let mut ids = std::mem::take(&mut self.trace.ledger.audit.measured);
         ids.sort_unstable();
         let audit = &self.trace.ledger.audit;
@@ -415,6 +424,17 @@ impl Projection {
         {
             *dst = src;
         }
+        ids
+    }
+
+    fn begin_isolation(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+    ) {
+        let ids = self.take_trial_ids();
         let original = Arc::new(Frame::capture(self));
         let mut q = Isolation {
             round: self.last_round,
@@ -434,6 +454,7 @@ impl Projection {
             q.sources = old.sources;
             q.frozen = old.frozen;
             q.accepted = old.accepted;
+            q.added = old.added;
         }
         let identity = ledger::Identities::new(&self.ladders, cx.table, live);
         let mut candidates = Vec::new();
@@ -677,16 +698,8 @@ impl Projection {
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
-        if let Some(q) = ongoing.as_mut()
-            && let Some(control) = &q.control
-        {
-            let current = self.trace.ledger.previous.as_ref().unwrap();
-            q.added = current
-                .rejected
-                .intersection(&control.judged.rejected)
-                .filter(|id| blame.rejection_rows.adds(id, &control.rows))
-                .copied()
-                .collect();
+        if let Some(q) = ongoing.as_mut() {
+            q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
         let audit = &self.trace.ledger.audit;
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)

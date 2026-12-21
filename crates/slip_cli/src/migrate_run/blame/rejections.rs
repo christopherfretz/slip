@@ -8,7 +8,7 @@ use slip_model::wire::Encoder;
 pub(in crate::migrate_run) struct Rows(BTreeMap<Digest, BTreeMap<Digest, usize>>);
 
 impl Rows {
-    fn record(&mut self, reader: Digest, row: Encoder) {
+    fn record(&mut self, reader: Digest, row: &Encoder) {
         let id = tagged_digest("slip.ladder.rejection.v1", row.as_bytes());
         *self.0.entry(reader).or_default().entry(id).or_default() += 1;
     }
@@ -35,7 +35,7 @@ impl Rows {
             point(&mut row, image, &file.path, buffer, site.lo.into());
             point(&mut row, image, &file.path, buffer, site.hi.into());
         }
-        self.record(id, row);
+        self.record(id, &row);
     }
 
     pub(super) fn finding(&mut self, id: Digest, f: &Finding, image: &Overlay) {
@@ -61,7 +61,7 @@ impl Rows {
                 }
             }
         }
-        self.record(id, row);
+        self.record(id, &row);
     }
 }
 
