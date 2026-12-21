@@ -4,12 +4,12 @@ use super::*;
 use crate::migrate_run::UnitTrack;
 use slip_reduce::fold::{FrozenFile, FrozenMapFailure, FrozenObserver, Physical};
 
-#[derive(Default)]
+#[derive(Clone,Default)]
 pub(super) struct Withdrawal {
     pub(super) readers: BTreeMap<Digest, FrozenObserver>,
     pub(super) entities: BTreeSet<Digest>,
     pub(super) rechecks: Vec<u64>,
-    events: Vec<Value>,
+    pub(super) events: Vec<Value>,
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
 }
 

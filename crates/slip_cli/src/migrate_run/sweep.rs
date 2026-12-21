@@ -1558,6 +1558,14 @@ impl Projection {
             }
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if self.decide_withdrawal() {
+                gate=Some(verdict);
+                continue;
+            }
+            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+                gate=Some(verdict);
+                break;
+            }
             if choosing && blame.issue_stop().is_none() && !clean {
                 if pass + 1 >= budget && self.trace.saved.is_some() {
                     self.trace.replacement = None;
@@ -1698,7 +1706,7 @@ impl Projection {
             }
             // The default publication gate may freeze a reader. A subset
             // never inherits the old verdict, even in unshared files.
-            if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
+            if !self.propose_withdrawal(basis.tracks, decision, context.table, &movers, basis.round, refuted)
             {
                 if decision.issues.iter().any(super::issues::Issue::ownership) {
                     stop = "unresolved_ownership";
@@ -1717,6 +1725,7 @@ impl Projection {
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
         let withdrawal_bound = 1u64
+            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));

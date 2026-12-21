@@ -9,6 +9,7 @@ fn keys(ids: &BTreeSet<Digest>) -> Value {
 
 #[derive(Clone, PartialEq, Eq, Ord, PartialOrd)]
 enum Origin {
+    Reader(Digest),
     Site(SiteId),
     Unit(Digest),
 }
@@ -134,6 +135,36 @@ pub(super) struct Audit {
 }
 
 impl Audit {
+    /// A file reset can start at a reader whose error has no keyed
+    /// declaration or ladder site. Preserve the whole set of requesters.
+    pub(super) fn withdrawal(&mut self,round:u64,readers:&BTreeSet<Digest>,removed:BTreeSet<Digest>)->usize {
+        let id=self.elements.len();
+        let mut requesters=BTreeMap::new();
+        for &reader in readers {
+            let site=json_obj(vec![("reader",Value::Str(reader.to_string()))]);
+            let signals=blame::Signals{readers:BTreeSet::from([reader]), ..Default::default()};
+            requesters.insert(Origin::Reader(reader),Request{site,round,signals,spent:None});
+        }
+        self.elements.push(Element{
+            requesters, change:None,id,round,origin:Origin::Reader(*readers.first().unwrap()),
+            source:json_obj(vec![("readers",keys(readers))]),evidence_round:round,kind:"withdrawal",
+            keys:removed,edges:BTreeMap::new(),
+            signals:blame::Signals{readers:readers.clone(),..Default::default()},
+            skipped:Value::Array(vec![]),text:Value::Null,generation:0,cause:None,state:"trial",
+            harmed:BTreeSet::new(),deferred:false,reapplied:0,
+        });
+        self.pending.push(id);
+        id
+    }
+
+    pub(super) fn decide_withdrawal(&mut self,id:usize)->bool {
+        let e=&mut self.elements[id];
+        if e.harmed.is_empty(){return false;}
+        e.state="reverted";
+        for request in e.requesters.values_mut(){request.spent=Some(self.judged);}
+        true
+    }
+
     pub(super) fn spent(&self) -> Value {
         json_u64(
             self.elements
@@ -497,7 +528,10 @@ impl Audit {
                     blame.routes.get(slot).is_some_and(|uses| uses.contains_key(&reader))
                         || blame.sites.get(slot).is_some_and(|s| s.helped.contains(&reader))
                 });
-                if diagnostic || finding || routed {
+                // File withdrawal is judged in isolation. The only
+                // change since the previous comparison is this reset.
+                let withdrawal=e.kind=="withdrawal" && previous.overlay!=current.overlay;
+                if diagnostic || finding || routed || withdrawal {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
                     // An independent finding cannot explain an unrelated first diagnostic.
@@ -515,7 +549,11 @@ impl Audit {
         self.measured = trial.iter().copied().filter(|&i| self.elements[i].is_pin()).collect();
         for id in trial {
             let e = &mut self.elements[id];
+            if e.kind=="withdrawal"{
+                e.signals.helped=e.signals.readers.intersection(&current.accepted).copied().collect();
+            }
             let still_refuted = match &e.origin {
+                Origin::Reader(_) => !e.harmed.is_empty(),
                 Origin::Site(site) => current.refuted.contains(site),
                 Origin::Unit(k) => blame.units.contains_key(k),
             };
@@ -568,6 +606,7 @@ impl Audit {
             let e = &mut self.elements[id];
             let direct = e.requesters.values().any(|r| r.spent.is_some())
                 || match &e.origin {
+                    Origin::Reader(_) => false,
                     Origin::Site(site) => blame.failures.keys().any(|at| {
                         SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
                             && blame
@@ -697,7 +736,7 @@ impl Audit {
 impl Element {
     fn is_pin(&self) -> bool {
         !self.keys.is_empty()
-            && !matches!(self.kind, "wrap" | "forwarder" | "old_spelling_alias" | "no_subject")
+            && !matches!(self.kind, "withdrawal" | "wrap" | "forwarder" | "old_spelling_alias" | "no_subject")
     }
 }
 
