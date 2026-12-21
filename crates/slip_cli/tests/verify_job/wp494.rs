@@ -382,3 +382,78 @@ fn wp494_reused_base_reference() {
 fn wp494_reused_base_static_cast() {
     reused_base("wp494_cast", "Tag<int>* converted = static_cast<Tag<int>*>(p);");
 }
+
+// The selection still produces Tag<int>. Changing only the lookup of
+// helper inside D's base isolates whether the base reader was recorded.
+fn selective_base(name: &str, user: &str) -> super::Shard {
+    migrate(
+        name,
+        "struct Base {};
+namespace old_root { int helper(const Base &); }
+int helper(...);",
+        &format!(
+            "{}
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace @ {{ template<class> struct X : Base {{}}; }}
+struct A {{}};
+template<class T> struct Tag {{ int x = 0; }};
+template<class T, bool> struct SelTag {{ using type = Tag<T>; }};
+template<class T> struct D : SelTag<T, __is_base_of(A, decltype(helper(@::X<T>{{}})))>::type {{}};
+template<class T, class = enable_if_t<sizeof(D<T>) == 0>> int q(T);
+int q(...);
+{user}
+",
+            super::ENABLE
+        ),
+    )
+}
+
+#[test]
+fn wp494_member_pointer_cast_reads_the_base_in_either_order() {
+    for (spelling, ty) in [("direct", "int Tag<int>::*"), ("alias", "BaseMP")] {
+        let cast =
+            format!("int D<int>::* pm = nullptr; int Tag<int>::* bm = static_cast<{ty}>(pm);");
+        for (order, body) in
+            [("cold", format!("{cast} int r = q(1);")), ("warm", format!("int r = q(1); {cast}"))]
+        {
+            let v = selective_base(
+                &format!("wp494_mp_{spelling}_{order}"),
+                &format!("using BaseMP = int Tag<int>::*; void f() {{ {body} }}"),
+            );
+            refused(&v);
+            let base = row(&v, DerivedChanged, "bindings in the base-clause of D<int>", "slots");
+            let records = &v.blame.as_ref().unwrap().attempts;
+            assert!(!records.iter().any(|r| Some(r.key) == base.key && r.unplaced.is_none()));
+        }
+    }
+}
+
+#[test]
+fn wp494_failed_base_deduction_agrees_in_both_orders() {
+    let check = |name, body| {
+        let v = selective_base(
+            name,
+            &format!(
+                "namespace ns {{ template<class U> int tb(int, Tag<U>*); }}
+template<class T> concept CanTb = requires (T* dp) {{ ns::tb(\"bad\", dp); }};
+{body}"
+            ),
+        );
+        refused(&v);
+        let mut rows: Vec<_> =
+            v.verdict.as_ref().unwrap().findings.iter().map(|f| (f.name.clone(), f.kind)).collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(
+            rows.iter().any(|(name, kind)| name == "D<int>::<definition>::<operands>"
+                && *kind == DerivedChanged)
+        );
+        let records = evidence(&v);
+        for pre in [false, true] {
+            assert!(records.iter().any(|r| r.pre == pre && r.kind == "BaseClause"));
+        }
+        rows
+    };
+    let warm = check("wp494_tb_warm", "int r = q(1); static_assert(!CanTb<D<int>>);");
+    let cold = check("wp494_tb_cold", "static_assert(!CanTb<D<int>>); int r = q(1);");
+    assert_eq!(warm, cold);
+}
