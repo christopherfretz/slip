@@ -1,6 +1,6 @@
 //! WP-513. Exercise the first map. A replan can hide the refusal by
 //! leaving the declaration in place, at which point the old spelling works.
-use super::wp438_judge::run_with_options;
+use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::*;
 use slip_model::Shard;
@@ -30,6 +30,17 @@ struct Run {
 
 impl Run {
     fn map(tag: &str, extra: &str, macros: &str, call: &str, other: Option<&str>) -> Self {
+        Self::ordered(tag, extra, macros, call, other, false)
+    }
+
+    fn ordered(
+        tag: &str,
+        extra: &str,
+        macros: &str,
+        call: &str,
+        other: Option<&str>,
+        reverse: bool,
+    ) -> Self {
         let root = test_root(tag);
         let dir = root.join("rounds");
         let mut files = vec![("dep/lookup.h", LOOKUP)];
@@ -40,13 +51,22 @@ impl Run {
         } else {
             &src
         };
-        let summary = run_with_options(
+        let summary = run_configured(
             &root,
             "6",
             main,
             "",
             &files,
             &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+            |db| {
+                if reverse {
+                    write_cdb(
+                        db.parent().unwrap(),
+                        oracle::oracle().as_command_word(),
+                        &["b.cpp", "m.cpp"],
+                    );
+                }
+            },
         );
         let pass = &rows(report(&summary), "blame")[0];
         let round = get_u64(pass, "verify_round").unwrap();
@@ -203,4 +223,103 @@ void unused(){ EXPECT_EQ(KnownBits::shl(1,2),2); }
     let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
     assert!(patch.contains("+#define ARG ::acme::KnownBits"), "{patch}");
     assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("EXPECT_EQ(")));
+}
+
+fn shared_paste(tag: &str, plain: &str, reverse: bool) -> Run {
+    let macros = format!(
+        r#"#ifdef BAD
+#define DISCARD(...)
+#define EXPECT_EQ(x,y) ((DISCARD(prefix_ ## x) x)==(y)?(void)0:fail(true ? #x : "error"))
+#else
+{plain}#endif
+"#
+    );
+    Run::ordered(tag, "", &macros, CALL, Some("#define BAD\n#include \"foo.h\"\n"), reverse)
+}
+
+#[test]
+fn wp513_paste_in_another_reader_excludes_the_new_argument_offer_in_both_orders() {
+    for reverse in [false, true] {
+        let run = shared_paste("wp513-shared-paste", EXPECT, reverse);
+        run.no_offer();
+        let counts = run.first_map().get("no_candidate_by_class").unwrap();
+        assert_eq!(get_u64(counts, "pasted"), Some(1), "{counts:?}");
+        let [site] = run.stringized()[..] else { panic!() };
+        assert!(rows(site, "classes").iter().any(|c| c.as_str() == Some("pasted")));
+        let ladder = report(&run.summary);
+        let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+        assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+        assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
+        let origin = pin.get("origin").unwrap();
+        for field in ["path", "lo", "hi"] {
+            assert_eq!(origin.get(field), site.get(field));
+        }
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+        let gate = rows(&run.summary, "rounds")[0].get("publication").unwrap();
+        assert_eq!(get_u64(gate, "unverified"), Some(0));
+        assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
+        assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn wp513_existing_file_offer_reaches_an_unattributed_paste_diagnostic() {
+    // In the first reader these same bytes are an ordinary function argument.
+    // Its existing tier-zero write must still reach the judge. The diagnostic
+    // in the other reader points to ## in the definition, outside the edit.
+    let run = shared_paste("wp513-file-paste", "inline void EXPECT_EQ(int,int){}\n", false);
+    let [site] = run.stringized()[..] else { panic!() };
+    assert_eq!(get_u64(site, "candidates"), Some(2));
+    assert!(rows(site, "refutations").is_empty());
+    let ladder = report(&run.summary);
+    let [pass, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let counts = pass.get("counts").unwrap();
+    assert_eq!(get_u64(counts, "unattributed"), Some(1));
+    assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(pass, "units_refuted"), Some(0));
+    let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+    let bad = rows(&run.summary, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
+        .unwrap();
+    assert_eq!(failure.get("reader"), bad.get("observer"));
+    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+    assert_eq!(failure.get("target"), Some(&Value::Null));
+    let evidence = failure.get("evidence").unwrap();
+    assert!(get_str(evidence, "message").unwrap().contains("pasting formed 'prefix_::'"));
+    let [caret] = rows(evidence, "sites") else { panic!("{evidence:?}") };
+    assert_eq!(get_str(caret, "kind"), Some("Caret"));
+    assert_eq!(caret.get("path"), site.get("path"));
+    let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+    let post = source.replace("namespace legacy", "namespace acme");
+    assert_eq!(get_u64(caret, "lo"), Some(post.find("## x").unwrap() as u64));
+    assert_eq!(caret.get("hi"), caret.get("lo"));
+    assert!(rows(ladder, "pins").is_empty());
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    assert_eq!(rows(withdrawal, "readers"), std::slice::from_ref(bad.get("observer").unwrap()));
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(get_u64(event, "writes"), Some(2));
+    assert_eq!(
+        rows(recheck.get("run_wide").unwrap(), "reasons"),
+        [Value::Str("site_unobserved".into())]
+    );
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(run.summary.get("overlay"), Some(&Value::Null));
+    assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
+    assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp513_a_paste_only_reader_has_no_delivered_name_to_claim() {
+    // No expression, stringization or written reference to KnownBits
+    // survives in the second reader. Its paste still consumes the token.
+    let macros = format!(
+        "#ifdef BAD\n#define DROP(...)\n#define EXPECT_EQ(x,y) DROP(prefix_ ## x)\n#else\n{EXPECT}#endif\n"
+    );
+    let run =
+        Run::map("wp513-paste-only", "", &macros, CALL, Some("#define BAD\n#include \"foo.h\"\n"));
+    run.no_offer();
+    let counts = run.first_map().get("no_candidate_by_class").unwrap();
+    assert_eq!(get_u64(counts, "pasted"), Some(1));
 }
