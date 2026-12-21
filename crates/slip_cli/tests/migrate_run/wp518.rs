@@ -439,16 +439,18 @@ fn bank_anchor(shared: bool, nested: bool, limit: &str) {
     let passes = rows(&result, "passes");
     assert_eq!(get_str(&passes[0], "state"), Some("banked"), "{passes:?}");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    let residue = rows(&result, "namespace_anchor_residue");
-    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(residue.len() as u64));
-    let anchor = &residue[0];
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(1));
+    let [anchor] = rows(&result, "namespace_anchor_residue") else { panic!() };
     assert_eq!(
         get_str(anchor, "namespace"),
         Some(if nested { "legacy::detail" } else { "legacy" })
     );
     let keys = published_keys(&result, anchor, nested, shared);
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    wp530_forwarders::bank(&store, &passes[0], &keys);
+    let [first, second] = passes else { panic!("{passes:?}") };
+    wp530_forwarders::bank(&store, first, &keys);
+    assert_eq!(get_str(second, "state"), Some("no_advance"));
+    assert_eq!(second.get("image"), first.get("image"));
     let bytes = fs::read(declared).unwrap();
     assert_eq!(Declared::from_bytes(&bytes).unwrap().created(), keys);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -459,7 +461,7 @@ fn bank_anchor(shared: bool, nested: bool, limit: &str) {
     } else {
         "namespace legacy {}"
     };
-    assert_eq!(patch.matches(text).count(), residue.len(), "{patch}");
+    assert_eq!(patch.matches(text).count(), 1, "{patch}");
     wp343_compile_image(
         "wp518-bank",
         &root.join("src"),
@@ -471,7 +473,9 @@ fn bank_anchor(shared: bool, nested: bool, limit: &str) {
 
 #[test]
 fn wp518_banks_the_namespace_anchor_insertion() {
-    bank_anchor(false, false, "2");
+    for limit in ["2", "3"] {
+        bank_anchor(false, false, limit);
+    }
 }
 
 #[test]
@@ -481,5 +485,7 @@ fn wp518_banks_the_namespace_anchor_at_its_shared_alias_slot() {
 
 #[test]
 fn wp518_banks_every_component_of_a_nested_nominee() {
-    bank_anchor(false, true, "2");
+    for limit in ["2", "3"] {
+        bank_anchor(false, true, limit);
+    }
 }

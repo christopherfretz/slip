@@ -445,6 +445,7 @@ pub(super) struct Projection {
     missing_view: BTreeMap<Site, Site>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
     anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
+    pub banked_anchors: BTreeMap<Site, (u64, BTreeSet<Digest>)>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,

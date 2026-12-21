@@ -1014,6 +1014,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             // complete physical stay set for a shared definition.
             pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
+            if let (Some(frame), Some(prior)) = (frames.last(), &bank) {
+                projection.banked_anchors =
+                    frame.creations.anchor_slots(&prior.flat, &prior.overlay);
+            }
             projection.lookup_points(table);
             if let Some(dir) = &a.rounds_dir {
                 write_file_atomic(

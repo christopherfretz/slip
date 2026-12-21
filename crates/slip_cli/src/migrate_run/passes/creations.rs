@@ -48,6 +48,43 @@ impl Creations {
         Ok(self)
     }
 
+    /// Translate live anchor slots to the directive offsets in the next input.
+    /// A cancelled insertion, or text with mixed origins, proves no opening.
+    pub fn anchor_slots(
+        &self,
+        set: &EditSet,
+        overlay: &slip_model::Overlay,
+    ) -> BTreeMap<Site, (u64, BTreeSet<Digest>)> {
+        let mut slots = BTreeMap::new();
+        let Some(flat) = &set.flat else { return slots };
+        let mut sources = BTreeMap::<_, BTreeSet<_>>::new();
+        for (&key, source) in &self.0 {
+            if source.repair == "namespace_anchor" {
+                sources.entry((source.pass, source.site.clone())).or_default().insert(key);
+            }
+        }
+        if sources.is_empty() {
+            return slots;
+        }
+        for (edit, row) in set.edits.iter().zip(&flat.provenance) {
+            let [origin] = row.origins.as_slice() else { continue };
+            if edit.lo != edit.hi || origin.insertion.is_none() {
+                continue;
+            }
+            let site = physical(set, *origin);
+            let Some(keys) = sources.get(&(origin.pass, site.clone())) else { continue };
+            let Site::Insert(mut slot) = site else { continue };
+            let Some(i) = overlay.find(&slot.path) else { continue };
+            if let Some(span) =
+                overlay.files[i].spans.iter().find(|s| s.pre_lo == edit.lo && s.pre_hi == edit.hi)
+            {
+                slot.at = span.post_hi;
+                slots.insert(Site::Insert(slot), (span.post_lo, keys.clone()));
+            }
+        }
+        slots
+    }
+
     pub fn retain_live(&mut self, flat: &EditSet) {
         self.0.retain(|_, source| live(flat, source.pass, &source.site));
     }
