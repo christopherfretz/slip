@@ -7059,6 +7059,51 @@ fn wp496_corpus_and_target_report_only_the_published_moves() {
     }
 }
 
+/// A legacy summary names ok_fn as an attempted mover. With no overlay
+/// the same unit must fail a moved witness and satisfy a stayed witness.
+#[test]
+fn wp496_unpublished_attempted_mover_is_a_stayer_for_witnesses() {
+    for (asked, ok) in [("moved", false), ("stayed", true)] {
+        let fx = setup_target_fixture(MigrateFixture::with_options(
+            FixtureEdits::None,
+            "corpora",
+            false,
+            None,
+        ));
+        let registry = format!(
+            "{MINI_TARGETS}[mini-witness]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n\
+             {asked} = [\"legacy::ok_fn\"]\n"
+        );
+        fs::write(fx.repo.join("bench/targets.toml"), registry).unwrap();
+        let a = unit_id('a');
+        stage_asked(&fx, &[("legacy::ok_fn", &[&a])], &[&a], &[]);
+
+        let mut out = Vec::new();
+        let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+        assert_eq!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap(), ok);
+        let line = target_line(&out);
+        assert!(line.contains(" moved_owned=0.0%(0/42) "), "{line}");
+        if ok {
+            assert!(line.contains(" witnesses=1/0 ") && line.contains(" status=ok "), "{line}");
+        } else {
+            assert!(
+                line.contains(" witnesses=0/1 ") && line.contains(" status=vacuous "),
+                "{line}"
+            );
+            assert!(
+                String::from_utf8_lossy(&out)
+                    .contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer")
+            );
+        }
+
+        let result = read_json(&targets::result_path(&fx.repo, "mini-witness"));
+        let rows = result.get("witnesses").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("asked").and_then(Value::as_str), Some(asked));
+        assert_eq!(rows[0].get("ok"), Some(&Value::Bool(ok)));
+    }
+}
+
 /// WP-463, §6.6 and §6.6.1. Seven is the requested limit, two is what
 /// the child spent. Neither is the number of plan rounds (one).
 #[test]
