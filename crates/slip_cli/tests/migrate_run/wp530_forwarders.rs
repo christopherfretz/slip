@@ -444,7 +444,10 @@ fn each_pass(aliases: bool) {
     const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
     let root = test_root("wp530-each");
     let declared = root.join("declared");
-    let main = shared_reader("")
+    // In m.cpp the local h still returns a pointer. The first error is
+    // at g when its argument comes from the local f. In b.cpp the local
+    // h returns int, so that reader's first error is at f instead.
+    let main = shared_reader("int* h(int=0); int f(int*);")
         + "namespace legacy { struct Arg {}; }\n\
            int foo() { legacy::Arg a; return g(&a); }\n\
            int* bar() { legacy::Arg a; return f(&a); }\n";
@@ -458,7 +461,7 @@ fn each_pass(aliases: bool) {
         &main,
         "stay legacy::Arg\nstay legacy::T\n",
         &[
-            ("b.cpp", &shared_reader("int h(); int f(int*);")),
+            ("b.cpp", &shared_reader("int h();")),
             ("shared.h", shared),
             ("defs.h", defs),
             ("early.cpp", ADL),
@@ -575,7 +578,13 @@ fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
         "",
         &[
             ("b.cpp", &shared_reader("int h();")),
-            ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+            // Give the two readers' disagreement about h its own first
+            // diagnostic before the dependent call through the macro.
+            (
+                "shared.h",
+                "static int* head(){return legacy::h();}\n\
+                 #define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n",
+            ),
             ("defs.h", defs),
         ],
         &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
