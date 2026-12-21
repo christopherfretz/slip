@@ -273,3 +273,55 @@ pub(super) fn interrupt(root: &Path, dir: &Path, budget: usize, control: u64) ->
     assert!(!status.success() && !dir.join("summary.json").exists(), "{status:?}");
     json::parse(&fs::read(path).unwrap()).unwrap()
 }
+
+#[test]
+fn wp543_four_harmful_aliases_reserve_the_last_withdrawal_check() {
+    let root = test_root("wp543-harmful-aliases");
+    fixture(&root, 4);
+    let dir = root.join("on");
+    let output = command(&root, &dir, 11, true).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    let ladder = report(&summary);
+
+    // Two restored controls cost no judgments. The nine comparisons spent
+    // searching leave one for the reset and one for the m.cpp withdrawal.
+    let attempts = rows(ladder, "blame");
+    assert_eq!(attempts.len(), 13);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(9));
+    assert_eq!(get_u64(ladder, "terminal_verify_round"), Some(FIRST + 11));
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(event.get("verify_round"), ladder.get("terminal_verify_round"));
+    let last = &attempts[12];
+    assert_eq!(get_u64(last, "verify_round"), Some(FIRST + 12));
+    assert_eq!(
+        rows(withdrawal, "recheck_rounds"),
+        std::slice::from_ref(last.get("verify_round").unwrap())
+    );
+    let [trial] = rows(last, "trial_elements") else { panic!("{last:?}") };
+    assert_eq!(trial.get("element"), event.get("element"));
+    assert!(rows(last, "no_verdict").is_empty());
+    let overlay = Digest::from_hex(get_str(last, "overlay").unwrap()).unwrap();
+    let shards = wp515::shards(&dir, &summary, FIRST + 12);
+    assert_eq!(shards.len(), 2);
+    for shard in shards {
+        assert_eq!(shard.binding.unwrap().overlay, Some(overlay));
+    }
+
+    // The last comparison rejects m.cpp. No further withdrawal is tried.
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert!(rows(gate, "missing").is_empty());
+    let [reader] = rows(gate, "rejected") else { panic!("{gate:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/m.cpp"));
+    let end = ladder.get("end_state").unwrap();
+    assert_eq!(
+        rows(end, "rejected_readers"),
+        std::slice::from_ref(reader.get("observer").unwrap())
+    );
+    assert_eq!(end.get("published"), Some(&Value::Bool(false)));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(fs::read(dir.join("final.patch")).unwrap().is_empty());
+}
