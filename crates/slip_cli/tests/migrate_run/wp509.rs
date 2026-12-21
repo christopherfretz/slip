@@ -69,6 +69,9 @@ fn wp509_pasted_argument_is_refuted_at_the_write() {
         .unwrap();
     assert_eq!(get_u64(call, "rung"), Some(0));
     assert_eq!(get_u64(&rows(call, "refutations")[0], "rung"), Some(1));
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(pin.get("origin").unwrap(), "lo"), Some(at));
+    assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
     assert!(!fs::read_to_string(root.join("final.patch")).unwrap().contains("EXPECT_EQ(acme::f"));
     let passes = rows(ladder, "blame");
     assert!(passes.len() >= 2);

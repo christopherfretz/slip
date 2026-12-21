@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::spelling::Requirement;
-use slip_model::edits::{Piece, Place, Stance};
+use slip_model::edits::{Piece, Place, Stance, tiers};
 use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
 use slip_model::transform::is_file_path;
@@ -218,8 +218,13 @@ impl Offers {
             let at = edits.claims.partition_point(|c| (c.file, c.lo, c.hi) < range);
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
-            if !claims.next().is_some_and(|c| c.stance == offer.original && c.tiers == 1)
-                || claims.next().is_some()
+            if !claims.next().is_some_and(|c| {
+                c.stance == offer.original
+                    && (c.tiers == tiers::T0
+                        || (c.tiers == tiers::T1
+                            && c.stance == Stance::Refuse
+                            && c.notes.iter().any(|n| n.starts_with(b"stringized "))))
+            }) || claims.next().is_some()
             {
                 // A later claim with this site's coordinates won or added a
                 // second reading. Keep ordinary agreement for that site.
