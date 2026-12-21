@@ -4,6 +4,7 @@ use super::{
     Ledger, Outcome, Rc, Reader, Readers, State, Stop, Trial, Unit, UnitId,
 };
 
+type Judged<E> = (ImageId, Rc<Judgment<E>>);
 type Current<D> = Control<<D as Driver>::Image, <D as Driver>::Evidence>;
 type ResultOf<D> =
     Result<Outcome<<D as Driver>::Image, <D as Driver>::Evidence>, <D as Driver>::Error>;
@@ -64,7 +65,7 @@ pub fn run<D: Driver>(
     };
     if budget > 0 {
         let id = search.driver.identity(&first);
-        let judgment = search.judgment(&first, id)?;
+        let (id, judgment) = search.judgment(&first, id)?;
         search.observe(&judgment);
         let mut control = Control { image: first, id, judgment, accepted: BTreeSet::new() };
         if search.forward(&mut control)? {
@@ -81,24 +82,22 @@ pub fn run<D: Driver>(
 }
 
 impl<D: Driver> Search<'_, D> {
-    fn judgment(
-        &mut self,
-        image: &D::Image,
-        id: ImageId,
-    ) -> Result<Rc<Judgment<D::Evidence>>, D::Error> {
+    fn judgment(&mut self, image: &D::Image, id: ImageId) -> Result<Judged<D::Evidence>, D::Error> {
         if let Some(old) = self.cache.get(&id) {
             self.out.reuses += 1;
-            return Ok(Rc::clone(old));
+            return Ok((id, Rc::clone(old)));
         }
         let mut answer = self.driver.judge(image)?;
         answer.readers.retain(|id, _| self.readers.contains(id));
         for &reader in &self.readers {
             answer.readers.entry(reader).or_default();
         }
-        let answer = Rc::new(answer);
-        self.cache.insert(id, Rc::clone(&answer));
+        // Only the final declaration has a completed judgment. An earlier
+        // advertisement is never an alias for this cache entry.
+        let id = ImageId { declared: self.driver.judged_id(id, &answer).declared, ..id };
         self.out.judgments += 1;
-        Ok(answer)
+        let saved = self.cache.entry(id).or_insert_with(|| Rc::new(answer));
+        Ok((id, Rc::clone(saved)))
     }
 
     fn observe(&mut self, judgment: &Judgment<D::Evidence>) -> u64 {
@@ -180,7 +179,13 @@ impl<D: Driver> Search<'_, D> {
             return decline("unchanged");
         }
         trial.reused = self.cache.contains_key(&id);
-        let mut judgment = self.judgment(&image, id)?;
+        let (id, mut judgment) = self.judgment(&image, id)?;
+        trial.image = Some(id);
+        if id == control.id {
+            trial.declined = Some("unchanged");
+            self.out.ledger.decline(batch, "unchanged");
+            return Ok(true);
+        }
         let previous = self.driver.files(&control.image);
         let current = self.driver.files(&image);
         for (&reader, before) in &control.judgment.readers {
@@ -230,7 +235,7 @@ impl<D: Driver> Search<'_, D> {
             self.out.stop = Stop::Rejected;
             let Some(image) = self.driver.retreat(control)? else { return Ok(()) };
             let id = self.driver.identity(&image);
-            let answer = self.judgment(&image, id)?;
+            let (id, answer) = self.judgment(&image, id)?;
             self.out.failure_readers =
                 answer.readers.iter().filter_map(|(&id, r)| (!r.accepted).then_some(id)).collect();
             if !self.out.failure_readers.is_empty() {

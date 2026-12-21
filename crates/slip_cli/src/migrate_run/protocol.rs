@@ -99,6 +99,13 @@ pub trait Driver {
     fn identity(&self, image: &Self::Image) -> ImageId;
     fn files<'a>(&self, image: &'a Self::Image) -> &'a Files;
     fn judge(&mut self, image: &Self::Image) -> Result<Judgment<Self::Evidence>, Self::Error>;
+    /// Import discovery may repeat a comparison with a corrected declared
+    /// set. Only the returned declared digest is taken. Cache entries use
+    /// that digest exclusively. Subsequent projections must use the known
+    /// declaration in `identity` to avoid repeating discovery.
+    fn judged_id(&self, original: ImageId, _judgment: &Judgment<Self::Evidence>) -> ImageId {
+        original
+    }
     /// Re-run this one reader and update both its answer and the evidence.
     fn retry(
         &mut self,

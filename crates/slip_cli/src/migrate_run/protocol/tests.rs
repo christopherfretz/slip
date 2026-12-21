@@ -52,6 +52,7 @@ struct Lab {
     compounds: Option<Unit>,
     seen: Vec<(u32, Answers, BTreeSet<UnitId>)>,
     judged: Vec<ImageId>,
+    discovered: BTreeMap<usize, Digest>,
 }
 
 impl Lab {
@@ -66,6 +67,7 @@ impl Lab {
             compounds: None,
             seen: vec![],
             judged: vec![],
+            discovered: BTreeMap::new(),
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -94,9 +96,17 @@ impl Driver for Lab {
         &i.files
     }
     fn judge(&mut self, i: &Image) -> Result<Judgment<u32>, Infallible> {
-        assert!(!self.judged.contains(&i.id), "image judged twice");
-        self.judged.push(i.id);
+        let declared =
+            self.discovered.get(&(self.judged.len() + 1)).copied().unwrap_or(i.id.declared);
+        let actual = ImageId { declared, ..i.id };
+        assert!(!self.judged.contains(&actual), "image judged twice");
+        self.judged.push(actual);
         Ok(Judgment { evidence: i.bits, readers: (self.oracle)(i.bits) })
+    }
+    fn judged_id(&self, original: ImageId, _: &Judgment<u32>) -> ImageId {
+        let Some(&declared) = self.discovered.get(&self.judged.len()) else { return original };
+        // Only the declared set can change on a discovery comparison.
+        ImageId { plan: digest(99), overlay: digest(88), declared }
     }
     fn retry(
         &mut self,
@@ -108,7 +118,9 @@ impl Driver for Lab {
         Ok(())
     }
     fn propose(&mut self, c: &TestControl, _: &Ledger) -> Result<Vec<Unit>, Infallible> {
-        assert_eq!(c.image.id, c.id);
+        assert!(self.judged.contains(&c.id));
+        assert_eq!(c.image.id.overlay, c.id.overlay);
+        assert_eq!(c.image.id.plan, c.id.plan);
         assert_eq!(c.judgment.evidence, c.image.bits);
         self.seen.push((c.image.bits, c.judgment.readers.clone(), c.accepted.clone()));
         Ok(self.offers.get(self.seen.len() - 1).cloned().unwrap_or_default())
@@ -679,4 +691,35 @@ fn wp550_trace_generations_keep_their_own_accepted_set_and_row_count() {
         Some(&array(&entries[0], "deltas")[0])
     );
     assert_eq!(trace.get("stop").unwrap().as_str(), Some("rejected"));
+}
+
+#[test]
+fn wp550_e1_discovery_caches_only_the_declaration_actually_judged() {
+    for known in [false, true] {
+        let mut lab = Lab::new(|_| one(reader(false, 0, 7)), vec![]);
+        let mut first = lab.image(0);
+        first.id.declared = digest(u32::from(known));
+        lab.discovered.insert(1, digest(u32::from(!known)));
+        // The terminal projection uses declared 0. In one run this is the
+        // judged declaration, in its twin only the preliminary declaration.
+        lab.retreat = Some(0);
+        let out = run(&mut lab, first, Readers::from([digest(0)]), 40, 6).unwrap();
+        assert_eq!(out.reuses, u64::from(known));
+        assert_eq!(out.judgments, if known { 1 } else { 2 });
+        assert_eq!(out.control.unwrap().id, lab.judged[0]);
+    }
+}
+
+#[test]
+fn wp550_discovery_updates_trial_control_and_retreat_trace() {
+    let mut lab = Lab::new(|bits| one(reader(bits == 2, 0, bits)), vec![vec![unit(0)]]);
+    lab.discovered = BTreeMap::from([(1, digest(7)), (2, digest(8)), (3, digest(9))]);
+    lab.retreat = Some(2);
+    let out = lab.go();
+    let g = &out.generations[0];
+    assert_eq!(g.trials[0].control, Some(lab.judged[0]));
+    assert_eq!(g.trials[0].image, Some(lab.judged[1]));
+    assert_eq!(g.control, Some(lab.judged[1]));
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.control.unwrap().id, lab.judged[2]);
 }
