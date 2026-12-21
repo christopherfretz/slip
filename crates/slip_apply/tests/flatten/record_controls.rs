@@ -447,3 +447,19 @@ fn wp464_point_claim_inside_a_wider_edit_is_not_in_force() {
     );
     f3.validate().unwrap();
 }
+/// Pass 1 claims `/a` [2,4) and edits only `/b` [0,10).
+#[test]
+fn wp464_claim_is_not_in_force_through_an_edit_of_another_file() {
+    let (mut one, _, t0) = set(
+        &[("/a", b"abcdefgh"), ("/b", b"0123456789")],
+        vec![edit(0, 6, 7, vec![lit(b"g")]), edit(1, 0, 10, vec![lit(b"X")])],
+    );
+    one.edits.remove(0);
+    one.changed.push(exempt(4, Place { file: 0, lo: 2, hi: 4 }, false));
+    one.validate().unwrap();
+    let f1 = settle_to_flat(&one, 1, &t0).unwrap();
+    f1.validate().unwrap();
+    let a = f1.files.iter().position(|f| f.path == b"/a").unwrap() as u64;
+    let c: Vec<_> = f1.changed.iter().map(|c| (c.place, c.in_force)).collect();
+    assert_eq!(c, vec![(Place { file: a, lo: 2, hi: 4 }, false)], "settle_to_flat");
+}

@@ -1,5 +1,5 @@
 //! R5 relationships that independent per-pass sampling would rarely hit.
-//! Each trial generates all three histories without filtering any input.
+//! Each trial generates all four histories without filtering any input.
 use super::*;
 use crate::record_controls::{refusal, residue, seen};
 
@@ -8,6 +8,7 @@ pub(crate) fn exercise(trial: u64) {
     let trial = trial % 12;
     file_holes(trial);
     point_claim(trial);
+    disjoint_files(trial);
     cancellations(trial);
 }
 
@@ -176,4 +177,34 @@ fn cancellations(trial: u64) {
     (rep.lo, rep.hi) = (1, 2);
     empty.origins.sort();
     assert!(flat.validate().is_err(), "trial {trial} counted another pass's witness");
+}
+
+// A later file covers exactly the offsets of the claim. The first file
+// either has no edits, has an edit ending at the claim, or shares one byte.
+fn disjoint_files(trial: u64) {
+    let lo = trial + 2;
+    let hi = lo + 1 + trial % 4;
+    let bytes = vec![b'a'; hi as usize + 1];
+    let files = MemFiles::from_pairs(&[(b"/a", &bytes), (b"/b", &bytes)]);
+    let edit = |file, start, end| make_edit(file, start, end, vec![Piece::Literal(vec![b'X'])]);
+    let overlaps = trial % 3 == 2;
+    // make_set prunes files before claims are attached. Keep both
+    // file identities until the claim can take the first edit's place.
+    let edits = vec![edit(0, lo - 1, lo + u64::from(overlaps)), edit(1, lo, hi)];
+    let mut pass = make_set(1, vec![files.file_ref(b"/a"), files.file_ref(b"/b")], edits, vec![]);
+    if trial.is_multiple_of(3) {
+        pass.edits.remove(0);
+    }
+    let place = Place { file: 0, lo, hi };
+    pass.changed.push(Exempt {
+        key: d(4),
+        place,
+        reason: b"changed".to_vec(),
+        in_force: overlaps,
+        observers: 1,
+        first: vec![d(4)],
+    });
+    let flat = stage(&files, None, &pass, 1);
+    let [claim] = flat.changed.as_slice() else { panic!("expected one changed claim") };
+    assert_eq!((claim.place, claim.in_force), (place, overlaps));
 }
