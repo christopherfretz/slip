@@ -39,12 +39,19 @@ impl Run {
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
+        self.judge_at(rejected, None)
+    }
+    fn judge_at(&mut self, rejected: &[Digest], failure: Option<Site>) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
+        p.trace.decisions.pass = self.round;
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &self.table, rule: &rule };
         let mut blame = blame::Round::default();
+        if let Some(at) = failure {
+            blame.binding(at, false);
+        }
         let report = checked(self.reverse);
         let mut verdict =
             publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
@@ -322,5 +329,44 @@ fn wp523_stale_slot_does_not_discard_its_sibling() {
     assert_eq!(run.writes().keys().collect::<Vec<_>>(), [&slots[1]]);
     assert!(run.judge(&[]).1);
     assert!(!run.judge(&[]).1);
+    assert!(run.elements()[1..].iter().all(|e| e.state == "accepted"));
+}
+
+#[test]
+fn wp523_fresh_spelling_advances_the_control_before_the_next_solo() {
+    use slip_reduce::ladder::{Piece, Proposal};
+    let (mut run, slots) = pairs(4, false);
+    let at = site(b"/fresh", 5, 6);
+    let mut props = Proposals::default();
+    props.add(Proposal {
+        site: at.clone(),
+        rungs: [b'a', b'b']
+            .into_iter()
+            .map(|c| (0, Rung::replace(vec![Piece::Literal(vec![c])])))
+            .collect(),
+        subjects: vec![KEY],
+        unit: vec![],
+    });
+    run.p.ladders.sites.extend(props.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+    let initial = run.writes()[&at].clone();
+    assert!(run.judge(&[THIRD]).1); // rollback
+    assert!(run.judge(&[]).1); // [0,1]
+    assert!(run.judge(&[THIRD]).1); // split, try [2,3]
+    assert_eq!(run.p.trace.ledger.audit.pending, [2, 3]);
+    assert!(run.judge_at(&[], Some(at.clone())).1);
+    assert!(run.p.trace.ledger.audit.pending.is_empty());
+    let stepped = run.writes()[&at].clone();
+    assert_ne!(initial, stepped);
+    assert!(!run.writes().contains_key(&slots[0]));
+    let (turn, more) = run.judge(&[]);
+    assert!(more);
+    assert_eq!(turn.isolation.unwrap().get("stage").unwrap().as_str(), Some("fresh_turn"));
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert_eq!(run.writes()[&at], stepped);
+    assert!(run.judge(&[THIRD]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    assert_eq!(run.writes()[&at], stepped);
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.elements()[0].state, "refuted");
     assert!(run.elements()[1..].iter().all(|e| e.state == "accepted"));
 }
