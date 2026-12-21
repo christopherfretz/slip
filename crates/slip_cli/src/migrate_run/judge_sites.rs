@@ -192,6 +192,12 @@ pub(super) struct Offers {
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
 }
 
+fn argument_trial(tier: u64, stance: Stance, notes: &[Vec<u8>]) -> bool {
+    tier == tiers::T1
+        && stance == Stance::Refuse
+        && notes.iter().any(|n| n.starts_with(b"stringized ") || n == b"admit_argument_trial")
+}
+
 impl Offers {
     /// Comparison inventory for the harness. The map shard ids are
     /// provenance, and change with the map round. Include every offered
@@ -275,12 +281,7 @@ impl Offers {
                 }
                 continue;
             }
-            let argument = claim.tiers == tiers::T1
-                && claim.stance == Stance::Refuse
-                && claim
-                    .notes
-                    .iter()
-                    .any(|n| n.starts_with(b"stringized ") || n == b"admit_argument_trial");
+            let argument = argument_trial(claim.tiers, claim.stance, &claim.notes);
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()
@@ -958,6 +959,17 @@ mod tests {
             .unwrap();
         assert_eq!(missing, Some(RecheckFailure::Unavailable));
         check(&offers, next);
+    }
+
+    #[test]
+    fn wp527_argument_intake_needs_the_matching_tier_and_record() {
+        let proof = [b"admit_argument_trial".to_vec()];
+        assert!(argument_trial(tiers::T1, Stance::Refuse, &proof));
+        assert!(!argument_trial(tiers::T1, Stance::Refuse, &[]));
+        assert!(!argument_trial(tiers::T1, Stance::Keep, &proof));
+        for other in [tiers::T2, tiers::T1 | tiers::T2, tiers::T0] {
+            assert!(!argument_trial(other, Stance::Refuse, &proof));
+        }
     }
 
     #[test]

@@ -101,14 +101,15 @@ pub fn recheck_definitions(
             else {
                 continue;
             };
-            if range.tier != Tier::File {
+            if range.tier == Tier::MacroBody {
                 continue;
             }
             let at = ((input.subject_path)(range.file), range.lo, range.hi);
             if sites.contains(&at) {
                 let key =
                     definition_set_key_after_move(&movement, id).ok_or(Failure::Unavailable)?;
-                if result.insert(at, key).is_some() {
+                if result.insert(at, key).is_some_and(|old| range.tier == Tier::File || old != key)
+                {
                     return Err(Failure::Unavailable);
                 }
             }
@@ -124,6 +125,53 @@ mod tests {
     use crate::case_scratch::Scratch;
     use slip_kiln::kiln::definition_lookup::DeclIdentityMoveError as Error;
     use slip_kiln::{ParseOptions, tree::Tree};
+
+    #[test]
+    fn wp527_recheck_requires_one_key_for_the_argument() {
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        for (name, scope) in [("same", ""), ("changed", "namespace legacy = Other;")] {
+            let scratch = Scratch::in_test_root_or_temp("wp527-recheck").unwrap();
+            let source = format!(
+                "namespace legacy {{ template<class T> int pick(T); }}
+namespace Other {{ template<class T> int pick(T); }}
+#define BOTH(c) do {{ (void)(c); {{ {scope} return (c); }} }} while(false)
+template<class T> int call(T x) {{ BOTH(legacy::pick(x)); }}"
+            );
+            let tree = Tree::new(&scratch, name, &[("m.cpp", source.as_bytes())]).unwrap();
+            let observer = tree.observer("m.cpp", "c++20", &[]);
+            let mut options = ParseOptions::default();
+            options.written = true;
+            options.pp_record = true;
+            let (_, ran) = tree
+                .parse(&observer, &options, |unit| {
+                    let file = with_input(unit, &<[u8]>::to_vec, |input| {
+                        let range = unit
+                            .ast()
+                            .written_refs
+                            .iter()
+                            .find_map(|(id, row)| {
+                                let span = slip_kiln::written::expression_name_span(unit, id)?;
+                                let range = file_range_of_span_in(&unit.tokens(), span)?;
+                                (row.role == RefRole::Expr && range.tier == Tier::MacroArgument)
+                                    .then_some(range)
+                            })
+                            .unwrap();
+                        (input.subject_path)(range.file)
+                    })
+                    .unwrap();
+                    let lo = u32::try_from(source.rfind("legacy::pick").unwrap()).unwrap();
+                    let sites = BTreeSet::from([(file, lo, lo + 12)]);
+                    let keys = recheck_definitions(unit, &rule, &BTreeSet::new(), &sites);
+                    if scope.is_empty() {
+                        assert_eq!(keys.unwrap().len(), 1);
+                    } else {
+                        assert_eq!(keys, Err(Failure::Unavailable));
+                    }
+                })
+                .unwrap();
+            ran.unwrap();
+        }
+    }
 
     #[test]
     fn wp465_only_the_incoming_declaration_is_the_subject() {
