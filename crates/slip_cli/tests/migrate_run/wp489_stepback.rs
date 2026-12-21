@@ -430,3 +430,26 @@ fn wp502_split_declaration_matches_the_pre_pinned_entity() {
         "stay legacy::y\n",
     );
 }
+
+#[test]
+fn wp502_definition_repair_matches_the_pre_pinned_delivery() {
+    let root = test_root("wp502-pin-definition");
+    let source = "namespace acme { struct Conflict {}; }\n#define DECL(T) namespace legacy { struct Conflict { T field; }; }\nDECL(int)\nnamespace legacy { int spare; }\n";
+    pair(&root, "5", source, &[], "", "stay legacy::Conflict\n");
+}
+
+#[test]
+fn wp502_cross_file_repair_matches_both_pre_pinned_deliveries() {
+    let root = test_root("wp502-pin-deliveries");
+    let source = "#include \"decl.h\"\nDECL(Fine)\nnamespace legacy { struct Independent {}; }\n";
+    let header = "#define DECL(T) namespace legacy { struct T {}; }\n";
+    let second = "#include \"decl.h\"\nnamespace acme { struct Conflict {}; }\nDECL(Conflict)\n";
+    pair(
+        &root,
+        "5",
+        source,
+        &[("decl.h", header), ("b.cpp", second)],
+        "",
+        "stay legacy::Fine\nstay legacy::Conflict\n",
+    );
+}

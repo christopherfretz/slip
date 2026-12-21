@@ -675,12 +675,19 @@ mod tests {
     #[test]
     fn wp502_only_a_matching_live_delivery_explains_a_declaration() {
         let (mut survey, image, mut ladders, movers) = fixture();
+        // The declaration note is in the argument, one byte after the
+        // invocation start. The member start joins the delivery.
+        survey
+            .members
+            .insert(PATH.to_vec(), BTreeSet::from([MemberUnit { lo: 5, hi: 7, key: KEY }]));
         let note = diag(&[(Kind::Declaration, 10)]);
         let at = range(0);
-        let delivery = (PATH.to_vec(), 6, KEY);
+        let delivery = (PATH.to_vec(), 5, KEY);
         let other = Digest([22; 32]);
         let misses =
-            [(b"/other".to_vec(), 6, KEY), (PATH.to_vec(), 5, KEY), (PATH.to_vec(), 6, other)];
+            [(b"/other".to_vec(), 5, KEY), (PATH.to_vec(), 6, KEY), (PATH.to_vec(), 5, other)];
+        // An observed but unwritten site cannot explain the note.
+        survey.deliveries.entry(range(2)).or_default().insert(delivery.clone());
         survey.deliveries.entry(at.clone()).or_default().extend(misses);
         let index = Index::new(&survey, &image, &ladders, &movers);
         assert_eq!(index.diagnostic(&note), Target::Unit(KEY));
