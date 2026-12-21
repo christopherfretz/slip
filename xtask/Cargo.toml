@@ -12,12 +12,14 @@ default-run = "xtask"
 
 [dependencies]
 # Workspace crates only (spec/harness.md: xtask "may depend on slip_model,
-# slip_exec and slip_verify"): the container formats and JSON, the store and
-# the jobserver, and the rule that a result permits writing
-# (slip_verify::conclude::permits, Kiln-free).
+# slip_exec, slip_verify and slip_cdb"): the container formats and JSON, the
+# store and the jobserver, the rule that a result permits writing
+# (slip_verify::conclude::permits, Kiln-free), and compilation-database
+# command-line language classification (slip_cdb, Kiln-free).
 slip_model.workspace = true
 slip_exec.workspace = true
 slip_verify.workspace = true
+slip_cdb.workspace = true
 
 [lints]
 workspace = true
