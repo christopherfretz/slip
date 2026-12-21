@@ -677,6 +677,9 @@ fn exercise_wide(insertions: bool) {
     for trial in 0..trials {
         // Exercise empty copy expansions on an independent stream. Keep
         // the original three-file trial stream and admission counts fixed.
+        if trial.is_multiple_of(1024) {
+            set_records::exercise_records((trial / 1024) as u64);
+        }
         if insertions && trial.is_multiple_of(1024) {
             empty::exercise(trial / 1024);
         }

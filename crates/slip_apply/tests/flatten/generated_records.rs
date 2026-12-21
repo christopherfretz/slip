@@ -1,0 +1,179 @@
+//! R5 relationships that independent per-pass sampling would rarely hit.
+//! Each trial generates all three histories without filtering any input.
+use super::*;
+use crate::record_controls::{refusal, residue, seen};
+
+pub(crate) fn exercise(trial: u64) {
+    // Cycle all lengths and file counts without consuming the byte RNG.
+    let trial = trial % 12;
+    file_holes(trial);
+    point_claim(trial);
+    cancellations(trial);
+}
+
+fn stage(files: &MemFiles, base: Option<&EditSet>, next: &EditSet, pass: u64) -> EditSet {
+    next.validate().unwrap();
+    let flat = match base {
+        None => settle_to_flat(next, pass, files).unwrap(),
+        Some(prior) => flatten(prior, next, pass, files).unwrap(),
+    };
+    check(base, next, &flat).unwrap();
+    flat
+}
+
+// The first pass places two kinds of refusals and their pins in a live
+// file. The next introduces one to three files before it with only
+// unadmitted refusals. Renumber all the records when those files disappear.
+fn file_holes(trial: u64) {
+    let holes = 1 + trial % 3;
+    let n = 9 + trial;
+    let mut files = MemFiles::from_pairs(&[(b"/z", &vec![b'a'; n as usize])]);
+    let mut first = make_set(
+        10 + trial,
+        vec![files.file_ref(b"/z")],
+        vec![make_edit(0, 0, 1, vec![Piece::Literal(vec![b'b'])])],
+        vec![],
+    );
+    let at = 2 + trial % 4;
+    let place = Place { file: 0, lo: n - 2, hi: n };
+    let insert = InsertSite { file: 0, at, side: Side::Before, rank: 1 };
+    let mut range = refusal(0, place.lo, n);
+    range.cause = Cause::Contested;
+    range.reason = Reason::None;
+    range.other = Some(Place { file: 0, lo: 0, hi: 1 });
+    first.refusals.push(range);
+    first.insertions.refusals.push(InsertRefusal {
+        file: 0,
+        at,
+        side: insert.side,
+        rank: insert.rank,
+        cause: Cause::Contested,
+        reason: Reason::None,
+        subject: None,
+        display: None,
+        macro_site: None,
+        other: Some(place),
+        other_insert: None,
+        observers: 1,
+        first: vec![d(2)],
+    });
+    first.residue.push(residue(b"/z", at, at, "contested"));
+    first.residue.push(residue(b"/z", place.lo, n, "contested"));
+    first.pins.push(PinEntry { site: PinSite::Insert(insert), pins: vec![], reasons: vec![] });
+    first.pins.push(PinEntry { site: PinSite::Range(place), pins: vec![], reasons: vec![] });
+    first.pins.sort_by_key(|p| p.site);
+    decorate(&mut first, Place { file: 0, lo: 0, hi: 1 });
+    first.instances.push(seen(7, place));
+    first.instances.sort_by(|a, b| a.instance.cmp(&b.instance));
+    let base = stage(&files, None, &first, 1);
+    let mut second = make_set(
+        2,
+        post_file_refs(&base, &files).unwrap(),
+        vec![make_edit(0, 0, 1, vec![Piece::Literal(vec![b'c'])])],
+        vec![],
+    );
+    for i in 0..holes {
+        let path = format!("/{i}").into_bytes();
+        files.0.insert(path.clone(), b"x".to_vec());
+        second.files.insert(i as usize, files.file_ref(&path));
+        second.refusals.push(refusal(i, 0, 1));
+    }
+    second.edits[0].file = holes;
+    let edit = Place { file: holes, lo: 0, hi: 1 };
+    // Two passes independently tell us the same thing at the same home.
+    second.changed.clone_from(&first.changed);
+    second.changed[0].place = edit;
+    let mut earlier = second.changed[0].clone();
+    earlier.key = d(1);
+    second.changed.insert(0, earlier);
+    second.reports.clone_from(&first.reports);
+    second.reports[0].report.place = Some(edit);
+    let mut duplicate = first.instances.iter().find(|s| s.instance.place.lo == 0).unwrap().clone();
+    duplicate.instance.place = edit;
+    second.instances.push(duplicate);
+    second.refusals.push(refusal(holes, 1, 2));
+    second.instances.push(seen(9, Place { file: holes, lo: 1, hi: 2 }));
+    second.instances.sort_by(|a, b| a.instance.cmp(&b.instance));
+    let flat = stage(&files, Some(&base), &second, 2);
+    assert_eq!(flat.files.len(), 1);
+    assert_eq!(flat.round, first.round);
+    assert_eq!((flat.changed.len(), flat.reports.len(), flat.instances.len()), (2, 1, 2));
+}
+
+fn insertion(file: u64, at: u64, piece: Piece) -> InsertEdit {
+    make_insert(file, at, Side::Before, 0, TokenRange { lo: at, hi: at + 1 }, vec![piece])
+}
+
+// Generate the anchor strictly inside the last pass's replacement.
+// Projection collapses the claim before recomputing overlap.
+fn point_claim(trial: u64) {
+    let at = 2 + 2 * trial;
+    let bytes = b"a ".repeat((trial + 3) as usize);
+    let files = MemFiles::from_pairs(&[(b"/p", &bytes)]);
+    let first = make_set(
+        1,
+        vec![files.file_ref(b"/p")],
+        vec![],
+        vec![insertion(0, at, Piece::Literal(b"x;".to_vec()))],
+    );
+    let base = stage(&files, None, &first, 1);
+    let mut second = make_set(
+        2,
+        post_file_refs(&base, &files).unwrap(),
+        vec![make_edit(0, at, at + 1, vec![Piece::Literal(b"y".to_vec())])],
+        vec![],
+    );
+    decorate(&mut second, Place { file: 0, lo: at, hi: at + 1 });
+    let mid = stage(&files, Some(&base), &second, 2);
+    let refs = post_file_refs(&mid, &files).unwrap();
+    let len = refs[0].size;
+    let third =
+        make_set(3, refs, vec![make_edit(0, 0, len, vec![Piece::Literal(b"z".to_vec())])], vec![]);
+    let flat = stage(&files, Some(&mid), &third, 3);
+    assert_eq!(flat.changed[0].place, Place { file: 0, lo: at, hi: at });
+    assert!(!flat.changed[0].in_force);
+}
+
+// A previous insertion is erased in the last file. A new insertion
+// located in the first file copies two deleted pieces from the last.
+// The raw histories discover the cancelled rows in reverse file order.
+fn cancellations(trial: u64) {
+    let at = 8 + 2 * trial;
+    let bytes = b"a ".repeat((trial + 6) as usize);
+    let files = MemFiles::from_pairs(&[(b"/a", b" "), (b"/z", &bytes)]);
+    let first = make_set(
+        1,
+        vec![files.file_ref(b"/z")],
+        vec![make_edit(0, 0, 3, vec![Piece::Literal(b"b c".to_vec())])],
+        vec![insertion(0, at, Piece::Literal(b"q;".to_vec()))],
+    );
+    let base = stage(&files, None, &first, 1);
+    let mut refs = post_file_refs(&base, &files).unwrap();
+    let len = refs[0].size - bytes.len() as u64;
+    refs.insert(0, files.file_ref(b"/a"));
+    let from = 4 + trial;
+    let second = make_set(
+        2,
+        refs,
+        vec![
+            make_edit(1, from, from + 1, vec![]),
+            make_edit(1, from + 1, from + 2, vec![]),
+            make_edit(1, at - 1, at, vec![Piece::Literal(b" ".to_vec())]),
+            make_edit(1, at, at + len, vec![]),
+        ],
+        vec![insertion(0, 0, Piece::Copy(Place { file: 1, lo: from, hi: from + 2 }))],
+    );
+    let mut flat = stage(&files, Some(&base), &second, 2);
+    let [empty, erased] = flat.flat.as_mut().unwrap().cancelled.as_mut_slice() else {
+        panic!("trial {trial}: {:?}", flat.flat.as_ref().unwrap().cancelled)
+    };
+    assert_eq!((empty.origins[0].file, erased.origins[0].file), (0, 1));
+    // The touching replacement immediately to the left deleted no insertion byte.
+    assert!(!erased.origins.iter().any(|o| o.pass == 2 && o.hi == at));
+    // Move one cancellation witness inside a real replacement of pass 1.
+    // There must be no permission to use that range as a pass-2 witness.
+    let rep = empty.origins.iter_mut().find(|o| o.insertion.is_none()).unwrap();
+    (rep.lo, rep.hi) = (1, 2);
+    empty.origins.sort();
+    assert!(flat.validate().is_err(), "trial {trial} counted another pass's witness");
+}

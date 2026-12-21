@@ -1,6 +1,9 @@
 //! R5. Label each byte of the intermediate image with its original
 //! interval. A point asks the byte on its right, or EOF.
 use super::*;
+#[path = "generated_records.rs"]
+mod generated_records;
+pub(super) use generated_records::exercise as exercise_records;
 use slip_model::Counter;
 use slip_model::edits::{Instance, PinEntry, PinSite, Reason, Report, Role, Severity, Subject};
 use slip_model::editset::{Cause, Exempt, InsertRefusal, InsertSite, Refusal, Reported, Seen};
@@ -148,7 +151,23 @@ fn m4_reject_disagreement_in_identity_tables() {
     next.rules = base.rules.clone();
     base.validate().unwrap();
     next.validate().unwrap();
-    flatten(&base, &next, 2, &files).unwrap();
+    for source in ["both", "early", "late"] {
+        let mut early = base.clone();
+        let mut late = next.clone();
+        late.subjects.insert(0, subject(d(3)));
+        if source == "early" {
+            late.rules.clear();
+        }
+        if source == "late" {
+            early.rules.clear();
+        }
+        early.validate().unwrap();
+        late.validate().unwrap();
+        let flat = flatten(&early, &late, 2, &files).unwrap();
+        check(Some(&early), &late, &flat).unwrap();
+        assert_eq!(flat.rules, base.rules);
+        assert_eq!(flat.subjects, [subject(d(3)), subject(d(7))]);
+    }
     let mut accepted = Vec::new();
     for field in ["plan", "transform", "subject", "rules"] {
         let mut bad = next.clone();
@@ -399,6 +418,7 @@ pub(super) fn check(base: Option<&EditSet>, set: &EditSet, flat: &EditSet) -> Re
 #[test]
 fn m4_r5_generated_set_records() {
     for trial in 0..12 {
+        exercise_records(trial as u64);
         let (files, base, mut next) = sample(false);
         next.reports.clear();
         next.changed.clear();
@@ -413,7 +433,10 @@ fn m4_r5_generated_set_records() {
 fn order_records(expected: &mut EditSet, flat: &EditSet) {
     expected.subjects.sort_by_key(|s| s.id);
     expected.subjects.dedup_by_key(|s| s.id);
+    expected.changed.sort_by_key(|c| (c.key, c.place, c.reason.clone()));
+    expected.changed.dedup_by_key(|c| (c.key, c.place, c.reason.clone()));
     expected.reports.sort_by(|a, b| a.report.cmp(&b.report));
+    expected.reports.dedup_by(|a, b| a.report == b.report);
     expected.instances.retain(|row| {
         let p = row.instance.place;
         flat.edits.iter().any(|e| e.file == p.file && e.lo <= p.lo && p.hi <= e.hi)
@@ -423,6 +446,7 @@ fn order_records(expected: &mut EditSet, flat: &EditSet) {
                 .any(|r| r.file == Some(p.file) && (r.lo, r.hi) == (p.lo, p.hi))
     });
     expected.instances.sort_by(|a, b| a.instance.cmp(&b.instance));
+    expected.instances.dedup_by(|a, b| a.instance == b.instance);
     expected.refusals.sort_by(Refusal::cmp_key);
     expected.refusals.dedup_by(|a, b| a.cmp_key(b).is_eq());
     expected.insertions.refusals.sort_by(InsertRefusal::cmp_key);
@@ -483,4 +507,42 @@ fn m4_generator_makes_both_admission_classes_without_filtering_a_trial() {
         generate(&mut pass, trial, &previous);
         assert_eq!(pass.residue.is_empty(), (trial + 2).is_multiple_of(3));
     }
+}
+
+#[test]
+fn m4_flat_drops_raw_groups_and_disallows_unsettled_and_refused_sets() {
+    use slip_model::edits::GroupMember;
+    let files = MemFiles::from_pairs(&[(b"/g", b"a b c d")]);
+    let mut pass = make_set(
+        1,
+        vec![files.file_ref(b"/g")],
+        [0, 2, 4].map(|at| make_edit(0, at, at + 1, vec![Piece::Literal(b"x".to_vec())])).to_vec(),
+        vec![make_insert(
+            0,
+            6,
+            Side::Before,
+            0,
+            TokenRange { lo: 6, hi: 7 },
+            vec![Piece::Literal(b"+".to_vec())],
+        )],
+    );
+    pass.groups.push(vec![0, 1]);
+    pass.insertions.groups.push(vec![GroupMember::Replace(2), GroupMember::Insert(0)]);
+    pass.validate().unwrap();
+    let flat = settle_to_flat(&pass, 1, &files).unwrap();
+    check(None, &pass, &flat).unwrap();
+    assert!(flat.groups.is_empty() && flat.insertions.groups.is_empty());
+    // Put a section-5 marker on an otherwise valid, unsettled pass.
+    pass.flat = Some(FlatSet {
+        provenance: pass.edits.iter().map(|e| EditProvenance::from_edit(1, 0, e)).collect(),
+        cancelled: vec![],
+    });
+    assert!(pass.validate().is_err());
+    let mut refused = make_set(1, vec![], vec![], vec![]);
+    refused.files.push(files.file_ref(b"/g"));
+    refused.state = SetState::Refused;
+    refused.refusals.push(record_controls::refusal(0, 0, 1));
+    refused.validate().unwrap();
+    refused.flat = Some(FlatSet { provenance: vec![], cancelled: vec![] });
+    assert!(refused.validate().is_err());
 }

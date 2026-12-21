@@ -134,6 +134,9 @@ fn m4_an_empty_step_does_not_legalize_a_malformed_pass() {
     let composed = flatten(&base, &empty, 2, &t0).unwrap();
     assert_eq!(composed.edits, base.edits);
     assert_eq!(composed.flat, base.flat);
+    let mut with_metadata = empty.clone();
+    with_metadata.counters.push(slip_model::Counter { name: "counter".into(), value: 1 });
+    assert!(flatten(&base, &with_metadata, 2, &t0).is_err());
     empty.files.push(t0.file_ref(b"/a"));
     assert!(matches!(flatten(&base, &empty, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
 }
