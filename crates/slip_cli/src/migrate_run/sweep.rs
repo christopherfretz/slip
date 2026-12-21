@@ -707,6 +707,9 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         context: Option<Context<'_>>,
     ) -> bool {
+        if !limit && let Some(cx) = context {
+            self.remember_pairs(cx, movers, round);
+        }
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
@@ -1523,6 +1526,7 @@ impl Projection {
                     continue;
                 }
                 if self.trace.replacement.is_some() {
+                    self.step_before_replan(&mut blame, round, context, &live);
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     gate = Some(verdict);
                     continue;
