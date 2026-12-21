@@ -130,6 +130,34 @@ impl Projection {
             return;
         }
         let ids = Identities::new(&self.ladders, cx.table, live);
+        // A tag token enters the first map only at a diagnostic. Find
+        // that exact base observation in the new survey before asking
+        // for another cut. Unobserved tags never become ladder sites.
+        let mut tags = Proposals::default();
+        for (path, rows) in &cx.table.tags {
+            for (&(lo, hi), keys) in rows {
+                if keys.len() == 1 {
+                    let at = site(path, lo, hi);
+                    if !self.ladders.sites.contains_key(&at) {
+                        tags.observe(at, &[*keys.first().unwrap()], Reason::None);
+                    }
+                }
+            }
+        }
+        let mut tags = tags.reduce(|_, _| Base { rank: u32::MAX, start: true });
+        let retained: Vec<_> = tags
+            .sites
+            .keys()
+            .filter(|at| {
+                let key = ids.choice(&tags, at, &Rung::Base).fingerprint();
+                self.trace.cursor.writes.contains_key(&key)
+            })
+            .cloned()
+            .collect();
+        for at in retained {
+            let tag = tags.sites.remove(&at).unwrap();
+            self.ladders.sites.insert(at, tag);
+        }
         let mut failures = BTreeMap::new();
         for (at, l) in &self.ladders.sites {
             if l.number() != 0 || l.unit.is_some() || self.ladders.dropped.contains_key(at) {
@@ -187,9 +215,23 @@ impl Projection {
             return Ok(());
         }
 
+        let sites = self.ladders.sites.keys().cloned().collect::<Vec<_>>();
+        self.skip_known(table, live, sites.iter());
+        Ok(())
+    }
+
+    // A new offer may precede a previously rejected write. Only advance
+    // the failed sites, never the explicit provisional retry.
+    pub(super) fn skip_known<'a>(
+        &mut self,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+        sites: impl Iterator<Item = &'a Site>,
+    ) {
         let ids = Identities::new(&self.ladders, table, live);
         let mut skip = Vec::new();
-        for (at, l) in &self.ladders.sites {
+        for at in sites {
+            let l = &self.ladders.sites[at];
             if l.number() == 0 || self.ladders.dropped.contains_key(at) {
                 continue;
             }
@@ -216,7 +258,6 @@ impl Projection {
             }
             self.trace.cursor.skipped.insert(at);
         }
-        Ok(())
     }
 
     pub(super) fn skipped_sites(&self) -> Value {
@@ -335,6 +376,42 @@ mod tests {
         stayed.read_ledger(&table, &BTreeSet::new(), None, None, 3).unwrap();
         assert_eq!(stayed.ladders.sites[&at].chosen(), &top);
         assert_eq!(stayed.skipped_sites(), Value::Array(vec![]));
+    }
+
+    #[test]
+    fn wp510_new_first_offer_does_not_hide_a_refuted_second_offer() {
+        let key = Digest([17; 32]);
+        let table = Physical::default();
+        let at = site(b"/a", 0, 1);
+        let live = BTreeSet::from([key]);
+        let mut map = proposal(3, key);
+        let second = &map.ladders.sites[&at].rungs()[1].1;
+        let vote = Identities::new(&map.ladders, &table, &live).choice(&map.ladders, &at, second);
+        map.trace
+            .ledger
+            .refuted
+            .insert(vote, Refutation { verify_round: 1, quality: Quality::Vote });
+        map.read_ledger(&table, &live, None, None, 2).unwrap();
+        assert_eq!(map.ladders.sites[&at].number(), 1);
+        assert!(map.ladders.advance(&at));
+        map.skip_known(&table, &live, std::iter::once(&at));
+        assert_eq!(map.ladders.sites[&at].number(), 3);
+    }
+
+    #[test]
+    fn wp510_retry_at_the_same_rung_can_supply_the_first_direct_vote() {
+        let key = Digest([18; 32]);
+        let at = site(b"/a", 0, 1);
+        let map = proposal(1, key);
+        let mut progress = Progress::default();
+        let mut blame = blame::Round::default();
+        let verdict = publication::Verdict::default();
+        blame.failures.insert(at.clone(), "diagnostic");
+        assert!(progress.observe(&map.ladders, &blame, &verdict));
+        assert!(!progress.observe(&map.ladders, &blame, &verdict));
+        blame.binding(at, true);
+        assert!(progress.observe(&map.ladders, &blame, &verdict));
+        assert!(!progress.observe(&map.ladders, &blame, &verdict));
     }
 
     #[test]

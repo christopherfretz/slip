@@ -123,3 +123,30 @@ fn wp510_limit_rejects_the_later_trial_that_harmed_three_readers() {
     assert!(rows(gate, "missing").is_empty());
     assert!(root.join("final.patch").exists());
 }
+
+#[test]
+fn wp510_a_wrap_is_regenerated_beside_an_independent_pin() {
+    let root = test_root("wp510-cut-and-pin");
+    let src = "namespace acme { using S=int; }
+namespace legacy { struct S { int v; int get() const { return v; } }; int other(){return 0;} }
+int main(){return legacy::other();}
+";
+    let second = "namespace legacy { int f(){return 1;} }\n#define DROP(...)\n#define XX(x) DROP(prefix_ ## x) x\nint g(){return XX(legacy::f());}\n";
+    let dir = root.join("rounds");
+    let summary = run_with_options(
+        &root,
+        "3",
+        src,
+        "",
+        &[("b.cpp", second)],
+        &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+    );
+    let ledger = fs::read_to_string(dir.join("ladder-ledger-2.txt")).unwrap();
+    assert!(ledger.lines().any(|line| line.ends_with(" wrap")), "{ledger}");
+    let r = report(&summary);
+    assert_eq!(get_u64(r, "judge_rounds"), Some(2));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("return acme::other()"), "{patch}");
+    assert!(!patch.contains("int f()"), "{patch}");
+}

@@ -192,6 +192,14 @@ impl Transition {
         p.trace.ledger.audit.replay = Some(evidence_round);
         let unit = p.repair_units(&batch.units, round, context, movers);
         let site = p.step(&batch.failures, round, batch.limit, movers, Some(context));
+        if site && !batch.limit && !batch.failures.is_empty() {
+            let live = movers
+                .difference(&p.pins)
+                .filter(|k| !p.shared_writes.contains(k))
+                .copied()
+                .collect();
+            p.skip_known(context.table, &live, batch.failures.keys());
+        }
         p.trace.ledger.audit.replay = None;
         if let Some(history) = history {
             p.history = history;

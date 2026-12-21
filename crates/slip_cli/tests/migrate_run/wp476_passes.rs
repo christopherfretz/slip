@@ -266,7 +266,8 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     let [first, origin, failed, _, terminal, confirmed] = rows(ladder, "blame") else { panic!() };
     let [apply, undo] = rows(ladder, "replans") else { panic!() };
-    let [pin] = rows(ladder, "pins") else { panic!() };
+    assert!(rows(ladder, "pins").is_empty());
+    let [pin] = rows(origin, "pins") else { panic!() };
     let [element] = rows(ladder, "elements") else { panic!() };
     assert_eq!(get_u64(pin, "lo"), Some(12));
     assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
