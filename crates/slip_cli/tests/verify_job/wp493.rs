@@ -245,7 +245,40 @@ void t() { auto l = [] { CHECK(f()); }; l(); }
 }
 
 #[test]
+fn wp493_e_bitmask_in_inline_member_local() {
+    let source = "
+namespace @ {
+struct S {
+  enum Flags { HaveGV = 1, ReadOnly = 2, WriteOnly = 4 };
+  int bits = 0;
+  bool isValidAccessSpecifier() const {
+    unsigned BadAccessMask = ReadOnly | WriteOnly;
+    return (bits & BadAccessMask) != BadAccessMask;
+  }
+};
+}
+";
+    // Like ValueInfo in ModuleSummaryIndex.h, the operator occurs in a
+    // local initializer. The unused member has a unit, but the local
+    // leaves the failed deduction without a holder unit.
+    bitmask("e", source, "old_root::S::isValidAccessSpecifier() const", "CXXOperatorCallExpr");
+}
+
+#[test]
 fn wp493_e_bitmask_in_inline_member_default() {
+    // A separate holder shape with the same two failed attempts.
+    let source = "
+namespace @ {
+struct S {
+  enum Flags { A = 1, B = 2 };
+  int mask(int i = A | B) const { return i; }
+};
+}
+";
+    bitmask("e-default", source, "old_root::S::mask(int) const", "ImplicitCastExpr");
+}
+
+fn bitmask(name: &str, source: &str, member: &str, field: &str) {
     let stays = format!(
         "{ENABLE}
 namespace old_root {{
@@ -261,17 +294,7 @@ using Detail::operator|;
 }}
 "
     );
-    let source = "
-namespace @ {
-struct S {
-  enum Flags { A = 1, B = 2 };
-  int mask(int i = A | B) const { return i; }
-};
-}
-";
-    // A plain unused inline body has a unit and verifies. Its parameter
-    // default instead leaves this built-in selection without a holder.
-    let v = migrate("e", &stays, source);
+    let v = migrate(name, &stays, source);
     refused(&v, 2);
     let op = row(
         &v,
@@ -290,9 +313,10 @@ struct S {
     assert!(op.post.is_none() && partial.post.is_none());
     outer(&v, partial, op);
     // Enabling the operator selects it pre and the built-in post.
-    let w = migrate("ew", &stays, &source.replace("B = 2", "B = 2, LARGEST = 2"));
+    let twin = source.replace("enum Flags {", "enum Flags { LARGEST = 4,");
+    let w = migrate(&format!("{name}w"), &stays, &twin);
     refused(&w, 1);
-    row(&w, Changed, "old_root::S::mask(int) const", "ImplicitCastExpr", None);
+    row(&w, Changed, member, field, None);
     one_side(
         &w,
         OneSidedSide::Pre,
@@ -328,6 +352,13 @@ int use(Stream &s, @::X x) { return s << x; }
         Some("holder/differs"),
     );
     assert!(pick.post.is_none());
+    let op = &v.verdict.as_ref().unwrap().findings[1];
+    assert_eq!(op.kind, DerivedIndeterminate);
+    assert_eq!(
+        op.name,
+        "bindings in deduction of template <class> typename decltype(check(declval<T>()))::missing old_root::operator<<(Stream &, const type-parameter-0-0 &)<old_root::X>"
+    );
+    assert!(op.pre.is_some() && op.post.is_none());
     let holder = one_side(&v, OneSidedSide::Pre, "check<old_root::X>(const old_root::X &)");
     assert_eq!(
         v.blame.as_ref().unwrap().attempts,
