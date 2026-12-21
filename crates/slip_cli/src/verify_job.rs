@@ -3156,6 +3156,7 @@ use crate::case_scratch;
 
 #[cfg(test)]
 mod tests {
+    mod wp517;
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
 

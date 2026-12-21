@@ -975,6 +975,74 @@ mod tests {
     }
 
     #[test]
+    fn wp517_routes_require_an_intact_sidecar_and_one_complete_bound_reader() {
+        use crate::verify_diagnostics::{
+            Diagnostic, Evidence, Kind, Route, Site, UnitEvidence, write_ladder,
+        };
+        use slip_model::{Binding, FileRef};
+
+        let dir = case_scratch::Scratch::in_temp("wp517-routes").unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let binding = Binding { overlay: Some(Digest([2; 32])), declared: Digest([3; 32]), pre: 1 };
+        let file = FileRef { path: b"/s/a.cpp".to_vec(), size: 80, content: Digest([7; 32]) };
+        let mut diagnosed = Shard::from_bytes(&shard(observer, "ambiguous")).unwrap();
+        diagnosed.outcome.status = Status::Diagnosed;
+        diagnosed.outcome.errors = 1;
+        diagnosed.binding = Some(binding);
+        diagnosed.inputs = Some(vec![file.clone()]);
+        let id = content_id(&diagnosed.to_bytes()).unwrap();
+        let site = |lo, hi| Site { kind: Kind::Range, file: file.clone(), lo, hi };
+        let route = Route { lookup: site(40, 44), change: site(4, 27), directive: true };
+        let mut unit = UnitEvidence {
+            routes: vec![route.clone()],
+            diagnostics: vec![Diagnostic {
+                message: "ambiguous".into(),
+                sites: vec![site(40, 44)],
+            }],
+            ..UnitEvidence::default()
+        };
+        let read = |jobs, expected, plan| {
+            let run = record(jobs);
+            let sidecars = Sidecars::new(&dir, plan, &run);
+            let mut evidence = Evidence::new();
+            collect_ladder(
+                &mut evidence,
+                Some(&sidecars),
+                &last_shards(&run),
+                (observer, 0, expected),
+                Some(&mut diagnosed.clone()),
+            );
+            evidence.routes.remove(&observer)
+        };
+        let good = || vec![job(observer, Some(id))];
+        let matching = || read(good(), binding, plan);
+        let write = |u: &UnitEvidence| write_ladder(&dir, plan, &diagnosed, u).unwrap();
+        assert_eq!(matching(), None);
+        write(&unit);
+        assert_eq!(matching(), Some(vec![route.clone()]));
+        assert_eq!(
+            read(vec![job(observer, Some(id)), job(observer, Some(id))], binding, plan),
+            None
+        );
+        assert_eq!(read(good(), Binding { pre: 2, ..binding }, plan), None);
+        assert_eq!(read(good(), binding, Digest([0; 32])), None);
+        let path = dir.join(format!("{id}.routes"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.pop();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(matching(), None);
+        unit.routes[0].change.hi = 81;
+        write(&unit);
+        assert_eq!(matching(), None);
+        unit.routes = vec![route];
+        write(&unit);
+        unit.cut_short = true;
+        write(&unit);
+        assert_eq!(matching(), None);
+    }
+
+    #[test]
     fn wp465_ladder_sidecar_binds_the_image_attempt_and_each_input() {
         use crate::verify_diagnostics::{
             Diagnostic, Evidence, Kind, Site, UnitEvidence, write_ladder,

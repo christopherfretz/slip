@@ -12,7 +12,7 @@ use kiln_ast::{
     },
 };
 use kiln_source::Span;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A lookup and a changed introduction along its recorded path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,43 +80,52 @@ fn introductions(unit: &Unit<'_>, id: WrittenRefId) -> Option<Vec<DeclId>> {
 /// Keep the exact name ranges, including a terminal reached through a
 /// qualifier. Do not infer a route from another reference at the same
 /// location or from diagnostic candidates.
-pub fn changed_routes(unit: &Unit<'_>, changed: impl Fn(&Site) -> bool) -> Vec<Route> {
+pub fn changed_routes(unit: &Unit<'_>, edited: impl Fn(&Site) -> bool) -> Vec<Route> {
     let ast = unit.ast();
     let refs = &ast.written_refs;
+    let mut changed = BTreeMap::new();
+    for d in ast.decls.ids() {
+        let directive = match ast.decls.get(d).kind() {
+            DeclKind::UsingDirective => true,
+            DeclKind::Using => false,
+            _ => continue,
+        };
+        let Some(extent) = ast.decl_extents.get(d) else { continue };
+        let Some(change) = site(unit, extent.full, true) else { continue };
+        if edited(&change) {
+            changed.insert(d, (change, directive));
+        }
+    }
+    if changed.is_empty() {
+        return Vec::new();
+    }
     let mut rows = BTreeSet::new();
     for (id, r) in refs.iter() {
+        if r.flags & REF_INEXACT != 0 {
+            continue;
+        }
+        // Each Entry supplies its own complete routes. In particular a
+        // class member may be NotInScope even when its qualifier has a
+        // selected namespace route (WP-517 rule 9).
         let mut cur = id;
-        let mut depth = 0;
-        let mut changes = Vec::new();
-        loop {
-            let Some(steps) = introductions(unit, cur) else {
-                changes.clear();
-                break;
-            };
-            changes.extend(steps);
-            let QualLink::Entry(q) = refs.get(cur).qualifier.link() else { break };
-            depth += 1;
-            if depth > refs.len() {
-                changes.clear();
-                break;
+        let mut linked = Vec::new();
+        for _ in 0..refs.len() {
+            if let Some(steps) = introductions(unit, cur) {
+                linked.extend(steps.into_iter().filter_map(|d| changed.get(&d)));
             }
+            let QualLink::Entry(q) = refs.get(cur).qualifier.link() else { break };
             cur = q;
         }
-        if changes.is_empty() {
+        if linked.is_empty() {
             continue;
         }
         let Some(lookup) = site(unit, r.range, false) else { continue };
-        for d in changes {
-            let directive = match ast.decls.get(d).kind() {
-                DeclKind::UsingDirective => true,
-                DeclKind::Using => false,
-                _ => continue,
-            };
-            let Some(extent) = ast.decl_extents.get(d) else { continue };
-            let Some(change) = site(unit, extent.full, true) else { continue };
-            if changed(&change) {
-                rows.insert(Route { lookup: lookup.clone(), change, directive });
-            }
+        for (change, directive) in linked {
+            rows.insert(Route {
+                lookup: lookup.clone(),
+                change: change.clone(),
+                directive: *directive,
+            });
         }
     }
     rows.into_iter().collect()
