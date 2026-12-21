@@ -6124,5 +6124,8 @@ mod case_scratch;
 #[path = "verify_job/default_arguments.rs"]
 mod default_arguments;
 
+#[path = "verify_job/default_argument_operands.rs"]
+mod default_argument_operands;
+
 #[path = "verify_job/default_argument_uses.rs"]
 mod default_argument_uses;
