@@ -41,7 +41,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{AliasCuts, Choice, Context, Trials};
+use super::repairs::{AliasCuts, Choice, Context, Selection, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -362,6 +362,9 @@ struct Predecessor {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    // The latest rejected alternatives at a site waiting for a pin.
+    // No cursor or repair decision reads this reporting state.
+    unserved: BTreeMap<Site, Value>,
     differences: evidence::difference::History,
     context: BTreeMap<Site, evidence::birth::Parents>,
     rechecking_context: bool,
@@ -572,6 +575,27 @@ impl PinCause<'_> {
             ("slot", slot),
         ]);
         (record, line)
+    }
+}
+
+impl Trace {
+    fn record_selection(&mut self, at: &Site, round: u64, selection: Selection) -> Option<Choice> {
+        match selection {
+            Selection::Ready(choice) => {
+                self.unserved.remove(at);
+                Some(choice)
+            }
+            Selection::Deferred(skipped) => {
+                let row = json_obj(vec![
+                    ("site", blame::location(at)),
+                    ("verify_round", json_u64(round)),
+                    ("reason", Value::Str("pin_not_eligible".into())),
+                    ("skipped", Value::Array(skipped)),
+                ]);
+                self.unserved.insert(at.clone(), row);
+                None
+            }
+        }
     }
 }
 
@@ -925,7 +949,7 @@ impl Projection {
                 let allow_pin = !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers);
                 let replay = self.trace.isolated_write(at);
-                let choice = self.trials.choose(
+                let selection = self.trials.choose(
                     cx,
                     &mut self.ladders,
                     &target,
@@ -938,6 +962,9 @@ impl Projection {
                     allow_pin,
                     replay,
                 );
+                let Some(choice) = self.trace.record_selection(at, round, selection) else {
+                    continue;
+                };
                 changed |= choice.trial;
                 let element = if replay.is_none() {
                     self.record_choice(at, round, request, before, &choice, cx.table)
@@ -947,7 +974,7 @@ impl Projection {
                 if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
-                if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
+                if matches!(choice.kind, "forwarder" | "old_spelling_alias") {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -1289,9 +1316,12 @@ impl Projection {
             })
             .collect();
         let guards = self.live_guards();
+        let pending = self.trials.pending.values().map(|(row, _)| row.clone()).collect();
         let mut fields = vec![
             ("ledger", self.trace.ledger.report()),
             ("ledger_skips", self.skipped_sites()),
+            ("unserved_site_count", json_u64(self.trace.unserved.len() as u64)),
+            ("unserved_sites", Value::Array(self.trace.unserved.values().cloned().collect())),
             ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
@@ -1304,10 +1334,7 @@ impl Projection {
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", self.active_evidence()),
-            (
-                "pending_pins",
-                Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
-            ),
+            ("pending_pins", Value::Array(pending)),
             ("scheduled_without_context", json_u64(self.trace.scheduled_without_context)),
             ("blame", self.trace.widening.report(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),

@@ -285,20 +285,177 @@ fn wp514_one_unknown_route_vetoes_the_other_readers_complete_route() {
     assert_eq!(get_u64(first, "sites_refuted"), Some(2));
 }
 
+const OVERLOADS: &str = "namespace legacy { inline int choose(int){return 3;} }\n\
+    namespace legacy { inline int choose(long){return 4;} }\n";
+
+fn both_targets(root: &Path, result: &Value, declarations: &str, kind: &str) {
+    assert_eq!(get_str(result, "stop_reason"), Some("refusal_free"));
+    let ladder = report(result);
+    assert_eq!(get_u64(ladder, "unserved_site_count"), Some(0));
+    assert!(rows(ladder, "unserved_sites").is_empty());
+    assert!(rows(ladder, "pins").is_empty());
+    let [repair] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
+    assert_eq!(get_str(repair, "kind"), Some(kind));
+    let requested = rows(repair, "shadows").iter().map(|s| get_str(s, "target").unwrap()).collect();
+    // Check both distinct IDs against an independent parse of the declarations.
+    wp516::check_requested(declarations, repair, 2, &requested);
+    assert_eq!(get_u64(result, "widening_count"), Some(0));
+    let mut accepted = rows(ladder, "elements").iter().filter(|e| get_str(e, "kind") == Some(kind));
+    assert_eq!(get_str(accepted.next().unwrap(), "state"), Some("accepted"));
+    assert!(accepted.next().is_none());
+    if kind == "old_spelling_alias" {
+        let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
+        assert_eq!(rows(alias, "sites").len(), 1);
+        assert_eq!(alias.get("shadows"), repair.get("shadows"));
+        assert_eq!(alias.get("created"), repair.get("created"));
+    } else {
+        assert!(rows(ladder, "aliases").is_empty());
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("using ::acme::choose;").count(), 1, "{patch}");
+    assert!(!patch.contains("+++ gen.inc"));
+    let last = rows(ladder, "blame").last().unwrap();
+    assert!(rows(last, "refutations").is_empty());
+    assert_eq!(last.get("overlay"), result.get("overlay"));
+}
+
 #[test]
-fn wp514_one_extent_selecting_two_movers_cannot_import_either() {
-    let header = format!(
-        "{}namespace legacy {{ inline int choose(int){{return 3;}} }}\n\
-        namespace legacy {{ inline int choose(long){{return 4;}} }}\n",
-        whole()
-    );
+fn wp549_one_extent_selecting_two_movers_imports_the_overload_set() {
+    let header = format!("{}{OVERLOADS}", whole());
     let generated = format!("static {OLD}static int value=choose(ARG);\n");
     let source = format!("#define ARG 1\n{DIRECTIVE}using namespace acme;\n");
     let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
     let root = test_root("wp514-two-targets");
     let result = run(&root, &header, &source, &generated, STAY, &[("second.cpp", &other)]);
-    let repairs = hard_repairs(&result, &generated, "choose", 2, &["multiple_targets"]);
-    assert_eq!(rows(&repairs[0], "keys").len(), 2);
+    both_targets(&root, &result, OVERLOADS, "old_spelling_alias");
+    let [first, second, _] = rows(report(&result), "elements") else { panic!("{result:?}") };
+    for pair in [first, second] {
+        assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+        assert_eq!(get_str(pair, "state"), Some("reverted"));
+    }
+    wp511_alias::verified_readers(&root, &result);
+}
+
+#[test]
+fn wp549_one_macro_body_imports_every_overload_in_one_or_two_readers() {
+    // A replacement would capture the parameter. Both calls need the
+    // written qualifier and the import must follow the later declaration.
+    let body = "#define CALL(acme) legacy::choose(acme)\n";
+    let template =
+        OVERLOADS.replace("inline int choose(long)", "template<class T> inline int choose(T)");
+    for (tag, separate, declarations) in [
+        ("one", false, OVERLOADS),
+        ("two", true, OVERLOADS),
+        ("template", false, template.as_str()),
+    ] {
+        let root = test_root(&format!("wp549-body-{tag}"));
+        let mut source =
+            "#include \"call.h\"\nstatic int a=CALL(1);\n#include \"gen.inc\"\n".to_owned();
+        let mut extra = vec![("call.h", body)];
+        if separate {
+            extra.push((
+                "second.cpp",
+                "#include \"def.h\"\n#include \"call.h\"\nstatic int b=CALL(1L);\n",
+            ));
+        } else {
+            source.push_str("static int b=CALL(1L);\n");
+        }
+        let result = run(&root, declarations, &source, "", "", &extra);
+        both_targets(&root, &result, declarations, "old_spelling_alias");
+        let ladder = report(&result);
+        let request = &rows(ladder, "repairs")[0];
+        assert!(get_str(request, "path").unwrap().ends_with("/call.h"));
+        let lo = get_u64(request, "lo").unwrap() as usize;
+        let hi = get_u64(request, "hi").unwrap() as usize;
+        assert_eq!(&body[lo..hi], "legacy::choose");
+        assert_eq!(
+            get_u64(request.get("insertion").unwrap(), "lo"),
+            Some(declarations.trim_end().len() as u64)
+        );
+        assert!(!fs::read_to_string(root.join("final.patch")).unwrap().contains("+++ call.h"));
+        if separate {
+            wp511_alias::verified_readers(&root, &result);
+        }
+    }
+}
+
+#[test]
+fn wp549_one_macro_request_cannot_publish_a_partial_shadow_set() {
+    // Physical order picks b.h. Only the long overload is visible at that cut.
+    let root = test_root("wp549-partial");
+    let (a, b) = OVERLOADS.split_once('\n').unwrap();
+    let result = run(
+        &root,
+        "#include \"b.h\"\n#include \"a.h\"\n",
+        "#include \"call.h\"\nstatic int a=CALL(1);\n#include \"gen.inc\"\n",
+        "",
+        "",
+        &[
+            ("a.h", a),
+            ("b.h", b),
+            ("call.h", "#define CALL(acme) legacy::choose(acme)\n"),
+            ("second.cpp", "#include \"def.h\"\n#include \"call.h\"\nstatic int b=CALL(1L);\n"),
+        ],
+    );
+    let ladder = report(&result);
+    let [attempt] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
+    assert_eq!(get_str(attempt, "kind"), Some("old_spelling_alias"));
+    assert!(get_str(attempt.get("insertion").unwrap(), "path").unwrap().ends_with("/b.h"));
+    assert!(attempt.get("shadows").is_none());
+    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
+}
+
+#[test]
+fn wp549_one_adl_forwarder_requests_both_selected_overloads() {
+    let root = test_root("wp549-adl");
+    let header = "namespace legacy { struct Arg {}; }\n\
+                  namespace legacy { inline int choose(Arg,int){return 3;} }\n\
+                  namespace legacy { inline int choose(Arg,long){return 4;} }\n";
+    let result = run(
+        &root,
+        header,
+        "static legacy::Arg a;\n#define ARG 1\n#include \"gen.inc\"\n",
+        "static int value=choose(a,ARG);\n",
+        "stay legacy::Arg\n",
+        &[(
+            "second.cpp",
+            "#include \"def.h\"\nstatic legacy::Arg a;\n#define ARG 1L\n#include \"gen.inc\"\n",
+        )],
+    );
+    both_targets(&root, &result, header, "forwarder");
+    wp511_alias::verified_readers(&root, &result);
+}
+
+#[test]
+fn wp549_one_extent_selecting_from_two_namespaces_keeps_multiple_targets() {
+    let header = format!(
+        "{}namespace legacy {{ namespace Alpha {{ inline int choose(int){{return 3;}} }} }}\n\
+         namespace legacy {{ namespace Beta {{ inline int choose(long){{return 4;}} }} }}\n\
+         namespace legacy {{ namespace Alpha {{ inline int keep(){{return 2;}} }} }}\n\
+         namespace legacy {{ namespace Beta {{ inline int keep(){{return 1;}} }} }}\n",
+        whole()
+    );
+    let generated = format!(
+        "static {OLD}using namespace legacy::Alpha;\nusing namespace legacy::Beta;\nstatic int value=choose(ARG);\n"
+    );
+    let source = format!("#define ARG 1\n{DIRECTIVE}using namespace acme;\n");
+    let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
+    let policy = format!("{STAY}stay legacy::Alpha::keep\nstay legacy::Beta::keep\n");
+    let root = test_root("wp549-two-namespaces");
+    let result = run(&root, &header, &source, &generated, &policy, &[("second.cpp", &other)]);
+    let ladder = report(&result);
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(rows(ladder, "pins").len(), 2);
+    let repair = &rows(ladder, "repairs")[0];
+    let lo = get_u64(repair, "lo").unwrap() as usize;
+    let hi = get_u64(repair, "hi").unwrap() as usize;
+    assert_eq!(&generated[lo..hi], "choose");
+    let skipped = &rows(repair, "skipped")[2];
+    assert_eq!(get_str(skipped, "kind"), Some("old_spelling_alias"));
+    assert_eq!(get_str(skipped, "reason"), Some("multiple_targets"));
+    assert!(!fs::read_to_string(root.join("final.patch")).unwrap().contains("::choose;"));
 }
 
 #[test]

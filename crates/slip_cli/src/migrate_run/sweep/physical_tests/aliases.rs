@@ -566,3 +566,109 @@ fn wp535_a_declarative_use_cannot_share_an_otherwise_available_import() {
         assert!(p.trials.alias_slots().is_empty());
     }
 }
+
+#[test]
+fn wp549_every_member_must_be_a_moving_subject_of_the_same_name() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    for (case, reason) in [
+        ("matching", None),
+        ("name", Some("multiple_targets")),
+        ("namespace", Some("multiple_targets")),
+        ("scope", Some("multiple_targets")),
+        ("absent", Some("not_moving_subject")),
+        ("stays", Some("not_moving_subject")),
+        ("unnamed", Some("not_nameable")),
+    ] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        let at = site(FILE, 42, 43);
+        table.old_names.get_mut(FILE).unwrap().get_mut(&(42, 43)).unwrap().insert((OTHER, OTHER));
+        table.roots.get_mut(HEADER).unwrap()[0].units.insert(OTHER);
+        let (mut path, mut name) = table.names[&MOVING].clone();
+        match case {
+            "name" => name.name = table.names[&HELD].1.name.clone(),
+            "namespace" => path.push(b"nested".to_vec()),
+            "scope" => name.scope.push(ScopeSeg::named(b"nested".to_vec(), false)),
+            "unnamed" => name.spelling.clear(),
+            _ => {}
+        }
+        table.names.insert(OTHER, (path, name));
+        if case != "absent" {
+            p.ladders.sites.get_mut(&at).unwrap().subjects.insert(OTHER);
+        }
+        let mut live = BTreeSet::from([MOVING, OTHER]);
+        if case == "stays" {
+            live.remove(&OTHER);
+        }
+        p.step(
+            &BTreeMap::from([(at, "diagnostic")]),
+            1,
+            false,
+            &live,
+            Some(Context { table: &table, rule: &rule }),
+        );
+        let slots = p.trials.alias_slots();
+        if let Some(expected) = reason {
+            assert!(slots.is_empty(), "{case}");
+            assert_eq!(alias_skip(&p), expected, "{case}");
+        } else {
+            assert_eq!(slots.len(), 1);
+            assert_eq!(p.ladders.sites[slots.first().unwrap()].subjects, live);
+        }
+    }
+}
+
+#[test]
+fn wp549_a_forwarder_cannot_select_just_one_of_two_broken_names() {
+    for different in [false, true] {
+        let mut p = plan(Reason::None);
+        let mut table = repairs_at_origin();
+        table.anchors.clear();
+        let mut second = table.names[&HELD].clone();
+        if different {
+            second.1.name = table.names[&MOVING].1.name.clone();
+            second.1.spelling.clone_from(&table.names[&MOVING].1.spelling);
+        }
+        table.names.insert(OTHER, second);
+        let mut row = table.lookups[FILE][&42][0].clone();
+        row.routes[0].found = UnitRef::Keyed(OTHER);
+        table.lookups.get_mut(FILE).unwrap().get_mut(&42).unwrap().push(row);
+        table.declarations.get_mut(FILE).unwrap()[0].keys.insert(OTHER);
+        assert_eq!(trial(&mut p, &table, "diagnostic") == "forwarder", !different);
+    }
+}
+
+#[test]
+fn wp549_multiple_targets_survives_a_deferred_pin_without_spending_the_request() {
+    let (mut p, mut table) = fixture();
+    let at = site(FILE, 42, 43);
+    let live = BTreeSet::from([MOVING, HELD]);
+    p.ladders.sites.get_mut(&at).unwrap().subjects.clone_from(&live);
+    table.anchors.clear();
+    table.old_names.get_mut(FILE).unwrap().get_mut(&(42, 43)).unwrap().insert((HELD, HELD));
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), false);
+    // Before a replan the driver can offer imports, but only a vote on
+    // the rebuilt map can add a pin. Keep both rejected names visible.
+    p.step_before_replan(&mut blame, 1, cx, &live);
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    assert!(p.pins.is_empty() && p.trials.records.is_empty());
+    let report = p.report(1, None);
+    assert!(report.get("elements").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(report.get("unserved_site_count").and_then(Value::as_u64), Some(1));
+    let [row] = report.get("unserved_sites").unwrap().as_array().unwrap() else {
+        panic!("expected one exhausted site")
+    };
+    assert_eq!(row.get("site"), Some(&blame::location(&at)));
+    assert_eq!(row.get("verify_round").and_then(Value::as_u64), Some(1));
+    assert_eq!(row.get("reason").and_then(Value::as_str), Some("pin_not_eligible"));
+    let alias = &row.get("skipped").unwrap().as_array().unwrap()[2];
+    assert_eq!(alias.get("kind").and_then(Value::as_str), Some("old_spelling_alias"));
+    assert_eq!(alias.get("reason").and_then(Value::as_str), Some("multiple_targets"));
+    // Reporting the provisional request did not spend it.
+    assert!(p.step(&blame.failures, 2, false, &live, Some(cx)));
+    assert_eq!(p.pins, live);
+    assert!(p.trace.unserved.is_empty());
+}

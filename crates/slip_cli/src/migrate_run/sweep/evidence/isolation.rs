@@ -408,8 +408,8 @@ impl Isolation {
         }
     }
 
-    // Reserve only genuinely new sites. Parked requests must wait for
-    // their exact writes, including a pin's same-side closure.
+    // Parked requests reserve their exact writes. A spelling step reserves
+    // the replacement, not an independent repair of the judged base text.
     fn try_fresh(
         &mut self,
         p: &mut Projection,
@@ -429,6 +429,17 @@ impl Isolation {
         }
         for id in p.trace.decisions.schedule.waiting.iter().flat_map(|group| &group.ids) {
             let e = &p.trace.ledger.audit.elements[*id];
+            let frozen = &self.frozen[id];
+            // Only a plain range at base can ask for a repair without
+            // advancing the reserved cursor. Nominations and atomic units
+            // may replace that range themselves. Keep their reservation.
+            if e.kind == "spelling_step"
+                && let Some(at @ Site::Range(_)) = frozen.slots.first()
+                && p.ladders.sites.get(at).is_some_and(|l| l.unit.is_none() && l.number() == 0)
+                && !p.nominations.contains_key(at)
+            {
+                continue;
+            }
             for origin in e.requesters.keys().chain(std::iter::once(&e.origin)) {
                 match origin {
                     Origin::Site(SiteId::Range(r)) => {
@@ -440,7 +451,7 @@ impl Isolation {
                     _ => {}
                 }
             }
-            for at in &self.frozen[id].slots {
+            for at in &frozen.slots {
                 batch.failures.remove(at);
                 reserved.extend(self.sources[id].trials.reservation(at));
             }

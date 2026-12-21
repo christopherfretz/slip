@@ -11,6 +11,8 @@
 //! has (`spec/edits.md` §9.3).
 
 mod common;
+#[path = "spelling/expansion.rs"]
+mod expansion;
 
 use slip_digest::query::Keys;
 use slip_digest::spelling::{

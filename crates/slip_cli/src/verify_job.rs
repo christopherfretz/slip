@@ -16,6 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod expansions;
 mod witness;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
@@ -111,6 +112,7 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
 /// what it says of each indeterminate key.
 struct PreImage {
+    body_answers: expansions::Answers,
     directives: Directives,
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
@@ -308,7 +310,22 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
+        AtSums::Equal => {
+            if let Some(t) = through.as_mut().filter(|t| t.body.needs_pre()) {
+                post.reparsed += 1;
+                let Some(answers) =
+                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay())?
+                else {
+                    return unverifiable_now(
+                        post,
+                        shard,
+                        "pre-image: macro expansion inputs no longer match the map",
+                    );
+                };
+                t.body.apply(answers, t.loaded.overlay(), &mut post.spellings)?;
+            }
+            return Ok(post.finish(&mut shard, verified(pre.id, rules_id)));
+        }
         AtSums::Differing(g) => g,
     };
     if g.is_empty() {
@@ -348,6 +365,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
+        through.as_ref().map(|t| (&t.body, t.loaded.overlay())),
         &post
             .directives
             .values()
@@ -357,11 +375,18 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             .collect(),
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, pre_image) = match parsed {
+    let (comparison, pre_side, mut pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, shard, &reason),
     };
 
+    if let Some(t) = &mut through {
+        t.body.apply(
+            std::mem::take(&mut pre_image.body_answers),
+            t.loaded.overlay(),
+            &mut post.spellings,
+        )?;
+    }
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
     comparison.notes = notes;
@@ -861,6 +886,7 @@ fn step_1<'o>(
 /// What step 1's parse of an overlay image gives beside M1's: the blobs
 /// given, how the unit read each input (for guard O1) and section 26.
 struct Through<'o> {
+    body: expansions::BodyChecks,
     loaded: Loaded<'o>,
     read: Vec<Read>,
     spellings: Option<(Spellings, Vec<Counter>)>,
@@ -872,7 +898,8 @@ struct Through<'o> {
 
 /// The walk's result in the loading loop's last parse: the walk's output
 /// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
+type SlotAnswers = (Vec<Spelling>, Vec<u64>, expansions::BodyChecks);
+type Checked = (Output, Option<Result<SlotAnswers, String>>, Option<HashSet<u64>>);
 
 /// What the closure of one parse of the loading loop gives back: how each
 /// input was read, the overlay files to give next, and (in the last parse,
@@ -1034,9 +1061,21 @@ fn overlay_walk<'o>(
                         );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
+                        let body = if has_namespace_rule(&params.declared) {
+                            expansions::BodyChecks::capture(
+                                unit,
+                                input,
+                                &walk,
+                                &edits,
+                                &indices,
+                                &requirements,
+                            )
+                        } else {
+                            expansions::BodyChecks::default()
+                        };
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
-                        Ok((res, indices))
+                        Ok((res, indices, body))
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
                         .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
@@ -1098,13 +1137,16 @@ fn overlay_walk<'o>(
         let Some(lookups) = lookups else {
             return Err("the front end recorded no lookup log".to_owned());
         };
-        let spellings = checked
-            .map(|c| {
-                let (results, indices) = c?;
-                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
-            })
-            .transpose()?;
-        let through = Through { loaded, read, spellings, exact };
+        let (spellings, body) = match checked.transpose()? {
+            Some((results, indices, mut body)) => {
+                let section =
+                    spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)?;
+                body.remember(results, indices);
+                (Some(section), body)
+            }
+            None => (None, expansions::BodyChecks::default()),
+        };
+        let through = Through { body, loaded, read, spellings, exact };
         return Ok((shard, Some((output, lookups)), Some(through)));
     }
 }
@@ -1295,6 +1337,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    body: Option<(&expansions::BodyChecks, &Overlay)>,
     wanted: &BTreeSet<Digest>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
@@ -1410,8 +1453,11 @@ fn pre_image(
                         } else {
                             (HashSet::new(), 0)
                         };
+                        let body_answers = body
+                            .map(|(claims, overlay)| claims.compare(unit, input, overlay))
+                            .unwrap_or_default();
                         let claim_holds =
-                            |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                            |id: u64| expansions::holds(&body_answers, &pre_held, post_held, id);
                         let pre_alts =
                             out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
                         let rcx = RelaxedContext {
@@ -1462,6 +1508,7 @@ fn pre_image(
                             Err(_) => Vec::new(),
                         };
                         let image = PreImage {
+                            body_answers,
                             keys: key_facts(&out),
                             digests: out.digests,
                             nominations: out.nomination_keys,
