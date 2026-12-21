@@ -34,6 +34,9 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 /// The cause recorded for a reader the gate freezes.
 pub(super) const FROZEN_CAUSE: &str = "verify_rejected";
 
+/// The first rejection or slot failure came on a withdrawal recheck.
+pub(super) const WITHDRAWAL_CASCADE: &str = "withdrawal_cascade";
+
 /// The cause recorded for a reader frozen because verify has no pre-image to
 /// compare it with.
 pub(super) const NO_PRE_IMAGE_CAUSE: &str = "pre_image_unavailable";
@@ -42,7 +45,7 @@ pub(super) const NO_PRE_IMAGE_CAUSE: &str = "pre_image_unavailable";
 /// reads it as a failed map: it claims nothing. A reader frozen for a failed
 /// round map is mapped again, and a recovered map contributes claims.
 pub(super) fn withholds(cause: &str) -> bool {
-    cause == FROZEN_CAUSE || cause == NO_PRE_IMAGE_CAUSE
+    matches!(cause, FROZEN_CAUSE | WITHDRAWAL_CASCADE | NO_PRE_IMAGE_CAUSE)
 }
 
 /// What the gate does with an image.

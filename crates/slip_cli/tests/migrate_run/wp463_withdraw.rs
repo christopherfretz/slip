@@ -162,8 +162,11 @@ const SPLIT_INPUTS: [(&str, &str); 5] = [
     ),
 ];
 
+/// Known limit until WP-518 judges the withdrawal itself. With one
+/// choice, undoing the writer still breaks two previously clean readers.
+/// Keep their actual findings and identify the event that started it.
 #[test]
-fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
+fn wp500_known_limit_withdrawal_rejects_two_previously_clean_readers() {
     let root = test_root("wp500-withdraw-cascade");
     let summary = run_with_options(
         &root,
@@ -182,9 +185,20 @@ fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
     assert_eq!(readers.len(), 3);
     for reader in readers {
         assert_eq!(reader.get("frozen"), Some(&Value::Bool(true)));
-        assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
         let id = reader.get("observer").unwrap();
         let writer = get_str(reader, "main_path").unwrap().ends_with("m.cpp");
+        let cause = if writer { "verify_rejected" } else { "withdrawal_cascade" };
+        for field in ["refusal_reasons", "final_refusal_reasons"] {
+            assert_eq!(rows(reader, field), [Value::Str(cause.into())]);
+        }
+        let frozen = rows(&summary, "frozen_observers")
+            .iter()
+            .find(|r| r.get("observer") == Some(id))
+            .unwrap();
+        assert_eq!(get_str(frozen, "cause"), Some(cause));
+        let start = get_u64(first, "verify_round").unwrap();
+        assert_ne!(get_u64(second, "verify_round"), Some(start));
+        assert_eq!(get_u64(reader, "withdrawal_start_verify_round"), (!writer).then_some(start));
         assert_eq!(rows(first, "rejected_readers").contains(id), writer);
         assert_eq!(rows(second, "rejected_readers").contains(id), !writer);
         let event = if writer { first } else { second };
@@ -199,13 +213,9 @@ fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
         );
     }
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
-    assert_eq!(
-        get_u64(
-            summary.get("stayer_census").unwrap().get("by_rule").unwrap(),
-            "S8:verify_rejected"
-        ),
-        Some(6)
-    );
+    let rules = summary.get("stayer_census").unwrap().get("by_rule").unwrap();
+    assert_eq!(get_u64(rules, "S8:verify_rejected"), Some(3), "{rules:?}");
+    assert_eq!(get_u64(rules, "S8:withdrawal_cascade"), Some(3), "{rules:?}");
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 

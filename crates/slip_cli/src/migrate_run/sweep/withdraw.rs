@@ -10,6 +10,8 @@ pub(super) struct Withdrawal {
     pub(super) entities: BTreeSet<Digest>,
     pub(super) rechecks: Vec<u64>,
     events: Vec<Value>,
+    pub(super) start: Option<u64>,
+    initial_readers: BTreeSet<Digest>,
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
 }
 
@@ -136,6 +138,14 @@ impl Projection {
         plan_round: u64,
         mut slots: Refuted,
     ) -> bool {
+        // Rechecks only remove writes or retire readings. Compare against
+        // the image that started this sequence, including refuted slots
+        // deferred by a definite rejection or a live target withdrawal.
+        if !self.withdrawal.active() {
+            self.withdrawal.start = Some(verdict.verify_round);
+            self.withdrawal.initial_readers.extend(verdict.rejected.keys());
+            self.withdrawal.initial_readers.extend(&slots.readers);
+        }
         // Prefer the existing reader withdrawal when there is a definite
         // rejection. Recheck any other slot against the resulting image.
         if !verdict.rejected.is_empty() {
@@ -167,7 +177,12 @@ impl Projection {
                 failure: FrozenMapFailure {
                     main_file: track.main_path.clone(),
                     round: plan_round,
-                    cause: publication::FROZEN_CAUSE.into(),
+                    cause: if self.withdrawal.initial_readers.contains(&track.observer) {
+                        publication::FROZEN_CAUSE
+                    } else {
+                        publication::WITHDRAWAL_CASCADE
+                    }
+                    .into(),
                 },
                 files: vec![],
                 units: BTreeMap::new(),
@@ -504,6 +519,51 @@ mod tests {
         assert_eq!(p.ladders.sites[&independent].number(), 1);
     }
 
+    #[test]
+    fn wp500_deferred_slot_is_not_a_new_failure_on_the_recheck() {
+        let [writer, deferred, late] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let tracks = [
+            track(writer, b"/a".to_vec()),
+            track(deferred, b"/b".to_vec()),
+            track(late, b"/c".to_vec()),
+        ];
+        let mut pass = Sweep::default();
+        for t in &tracks {
+            pass.proposals.add(Proposal {
+                site: site(&t.main_path, 1, 2),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![t.observer],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let verdict = |verify_round, reader| publication::Verdict {
+            verify_round,
+            rejected: BTreeMap::from([(reader, publication::Rejection::default())]),
+            ..Default::default()
+        };
+        let table = Physical::default();
+        let movers = BTreeSet::from([writer, deferred, late]);
+        let slot = || Refuted { readers: BTreeSet::from([deferred]), ..Default::default() };
+        assert!(p.withdraw(&tracks, &verdict(17, writer), &table, &movers, 1, slot()));
+        assert!(p.withdraw(
+            &tracks,
+            &publication::Verdict { verify_round: 18, ..Default::default() },
+            &table,
+            &movers,
+            1,
+            slot()
+        ));
+        assert!(p.withdraw(&tracks, &verdict(19, late), &table, &movers, 1, Refuted::default()));
+        assert_eq!(p.withdrawal.start, Some(17));
+        for id in [writer, deferred] {
+            assert_eq!(p.withdrawal.readers[&id].failure.cause, publication::FROZEN_CAUSE);
+        }
+        let cause = &p.withdrawal.readers[&late].failure.cause;
+        assert_eq!(cause, publication::WITHDRAWAL_CASCADE);
+        assert!(publication::withholds(cause));
+    }
+
     // A well-formed run has a track for every reader. Drop the track at
     // this boundary, leaving a real refutation but no possible freeze.
     #[test]
@@ -573,7 +633,7 @@ mod tests {
         assert_eq!(p.ladders.sites[&local].number(), 1);
         // A further refutation of the already staying binding has no live key.
         assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, refuted()));
-        assert!(p.withdrawal.readers.contains_key(&reader));
+        assert_eq!(p.withdrawal.readers[&reader].failure.cause, publication::FROZEN_CAUSE);
         assert_eq!(p.withdrawal.entities, BTreeSet::from([target, other]));
         assert_eq!(p.ladders.sites[&local].number(), 0);
         assert_eq!(p.ladders.sites[&unrelated].number(), 1);

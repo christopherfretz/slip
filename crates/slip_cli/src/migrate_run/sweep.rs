@@ -320,6 +320,7 @@ pub(super) struct ResultOfPass {
     pub refutations: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub withdrawal_start: Option<u64>,
 }
 
 /// A confirmed slot answers only the corresponding binding. A kept
@@ -1459,6 +1460,7 @@ impl Projection {
             ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            withdrawal_start: self.withdrawal.start,
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
             refutations,
@@ -1621,6 +1623,12 @@ pub(super) fn record_sides(
 ) -> std::result::Result<(), String> {
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
+    let cascade: BTreeSet<_> = result
+        .frozen
+        .iter()
+        .filter(|reader| reader.failure.cause == publication::WITHDRAWAL_CASCADE)
+        .flat_map(|reader| reader.units.keys().copied())
+        .collect();
     let identity = result.stop == "base_verified";
     let moved = result.winner.is_some() && !identity;
     let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
@@ -1645,8 +1653,10 @@ pub(super) fn record_sides(
             },
             arm: if pinned {
                 "pin"
+            } else if cascade.contains(&key) {
+                publication::WITHDRAWAL_CASCADE
             } else if frozen {
-                "verify_rejected"
+                publication::FROZEN_CAUSE
             } else if result.shared_writes.contains(&key) {
                 "shared_write"
             } else if result.winner.is_none() {
