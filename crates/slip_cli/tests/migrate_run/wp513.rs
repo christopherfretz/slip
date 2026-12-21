@@ -262,50 +262,143 @@ fn wp513_paste_in_another_reader_excludes_the_new_argument_offer_in_both_orders(
     }
 }
 
+fn paste_diagnostic<'a>(pass: &'a Value, bad: &Value, site: &Value, post: &str) -> &'a Value {
+    let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+    assert_eq!(failure.get("reader"), bad.get("observer"));
+    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+    assert_eq!(get_u64(pass, "units_refuted"), Some(0));
+    let evidence = failure.get("evidence").unwrap();
+    assert!(get_str(evidence, "message").unwrap().contains("pasting formed 'prefix_::'"));
+    assert_eq!(evidence.get("first"), Some(&Value::Bool(true)));
+    let [caret, expansion] = rows(evidence, "sites") else { panic!("{evidence:?}") };
+    assert_eq!(get_str(caret, "kind"), Some("Caret"));
+    assert_eq!(caret.get("path"), site.get("path"));
+    assert_eq!(get_u64(caret, "lo"), Some(post.find("## x").unwrap() as u64));
+    assert_eq!(caret.get("hi"), caret.get("lo"));
+    assert_eq!(get_str(expansion, "kind"), Some("Expansion"));
+    assert_eq!(expansion.get("path"), site.get("path"));
+    assert_eq!(get_u64(expansion, "lo"), Some(post.rfind("EXPECT_EQ(").unwrap() as u64));
+    assert_eq!(get_u64(expansion, "hi"), Some(post.rfind(");}").unwrap() as u64));
+    failure
+}
+
 #[test]
-fn wp513_existing_file_offer_reaches_an_unattributed_paste_diagnostic() {
-    // In the first reader these same bytes are an ordinary function argument.
-    // Its existing tier-zero write must still reach the judge. The diagnostic
-    // in the other reader points to ## in the definition, outside the edit.
+fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
+    // The first reader's ordinary file offer still reaches the judge.
+    // The caret is on ## in the definition, but the recorded invocation
+    // contains exactly one edited argument in the pasting reader.
     let run = shared_paste("wp513-file-paste", "inline void EXPECT_EQ(int,int){}\n", false);
     let [site] = run.stringized()[..] else { panic!() };
     assert_eq!(get_u64(site, "candidates"), Some(2));
-    assert!(rows(site, "refutations").is_empty());
     let ladder = report(&run.summary);
-    let [pass, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
-    let counts = pass.get("counts").unwrap();
-    assert_eq!(get_u64(counts, "unattributed"), Some(1));
-    assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
-    assert_eq!(get_u64(pass, "units_refuted"), Some(0));
-    let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+    let [first, second, base, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
     let bad = rows(&run.summary, "units")
         .iter()
         .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
         .unwrap();
-    assert_eq!(failure.get("reader"), bad.get("observer"));
-    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
-    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
-    assert_eq!(failure.get("target"), Some(&Value::Null));
-    let evidence = failure.get("evidence").unwrap();
-    assert!(get_str(evidence, "message").unwrap().contains("pasting formed 'prefix_::'"));
-    let [caret] = rows(evidence, "sites") else { panic!("{evidence:?}") };
-    assert_eq!(get_str(caret, "kind"), Some("Caret"));
-    assert_eq!(caret.get("path"), site.get("path"));
     let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
-    let post = source.replace("namespace legacy", "namespace acme");
-    assert_eq!(get_u64(caret, "lo"), Some(post.find("## x").unwrap() as u64));
-    assert_eq!(caret.get("hi"), caret.get("lo"));
-    assert!(rows(ladder, "pins").is_empty());
-    let withdrawal = ladder.get("withdrawal").unwrap();
-    assert_eq!(rows(withdrawal, "readers"), std::slice::from_ref(bad.get("observer").unwrap()));
-    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
-    assert_eq!(get_u64(event, "writes"), Some(2));
+    let post = source
+        .replace("namespace legacy", "namespace acme")
+        .replace("EXPECT_EQ(KnownBits", "EXPECT_EQ(::acme::KnownBits");
+    let ledger = rows(ladder.get("ledger").unwrap(), "refuted");
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    let origin = pin.get("origin").unwrap();
+    for field in ["path", "lo", "hi", "slot"] {
+        assert_eq!(origin.get(field), site.get(field));
+    }
+    let final_site = rows(ladder, "sites")
+        .iter()
+        .find(|s| s.get("lo") == site.get("lo") && s.get("path") == site.get("path"))
+        .unwrap();
+    let [one, two, zero] = rows(final_site, "refutations") else { panic!("{final_site:?}") };
+    assert_eq!(rows(site, "refutations"), std::slice::from_ref(one));
+    for (pass, vote, rung) in [(first, one, 1), (second, two, 2)] {
+        let counts = pass.get("counts").unwrap();
+        assert_eq!(get_u64(counts, "edited"), Some(1));
+        assert_eq!(get_u64(counts, "unattributed"), Some(0));
+        assert_eq!(get_u64(pass, "sites_refuted"), Some(1));
+        let failure = paste_diagnostic(pass, bad, site, &post);
+        assert_eq!(get_str(failure, "blame"), Some("edited"));
+        assert_eq!(failure.get("target"), Some(origin));
+        assert_eq!(get_str(failure.get("evidence").unwrap(), "via"), Some("expansion"));
+        assert_eq!(get_u64(vote, "rung"), Some(rung));
+        assert_eq!(vote.get("verify_round"), pass.get("verify_round"));
+        let entry = ledger
+            .iter()
+            .find(|e| {
+                e.get("site") == Some(origin) && e.get("verify_round") == pass.get("verify_round")
+            })
+            .unwrap();
+        assert_eq!(get_str(entry, "quality"), Some("root"));
+    }
+    assert_eq!(get_u64(zero, "rung"), Some(0));
+    assert_eq!(zero.get("verify_round"), base.get("verify_round"));
+    assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+    assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
+    assert_eq!(pin.get("verify_round"), base.get("verify_round"));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
     assert_eq!(
         rows(recheck.get("run_wide").unwrap(), "reasons"),
         [Value::Str("site_unobserved".into())]
     );
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("verify_rejected"));
     assert_eq!(run.summary.get("overlay"), Some(&Value::Null));
+    assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
+    assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp513_paste_with_only_a_delivered_body_write_stays_unattributed() {
+    // Kiln WP-5496. Neither the caret nor the recorded invocation covers
+    // the edit to ARG's definition. Delivery alone cannot assign blame.
+    let macros = r#"#ifdef BAD
+#define DISCARD(...)
+#define TRY_PASTE(x) DISCARD(prefix_ ## x)
+#define EXPECT_EQ(x,y) ((TRY_PASTE(x) x)==(y)?(void)0:fail(true ? #x : "error"))
+#else
+inline void EXPECT_EQ(int,int){}
+#endif
+"#;
+    let run = Run::map(
+        "wp513-body-paste",
+        "#define ARG KnownBits\n",
+        macros,
+        &CALL.replace("KnownBits", "ARG"),
+        Some("#define BAD\n#include \"foo.h\"\n"),
+    );
+    let source = fs::read_to_string(run.root.join("src/foo.h")).unwrap();
+    let offset = source.find("ARG KnownBits").unwrap() + "ARG ".len();
+    let site = rows(run.first_map(), "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(offset as u64))
+        .unwrap();
+    assert_eq!(get_u64(site, "candidates"), Some(1));
+    assert!(rows(site, "refutations").is_empty());
+    let ladder = report(&run.summary);
+    let [pass, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(pass.get("counts").unwrap(), "unattributed"), Some(1));
+    assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+    let bad = rows(&run.summary, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
+        .unwrap();
+    let post = source
+        .replace("namespace legacy", "namespace acme")
+        .replace("ARG KnownBits", "ARG ::acme::KnownBits");
+    let failure = paste_diagnostic(pass, bad, site, &post);
+    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+    assert_eq!(failure.get("target"), Some(&Value::Null));
+    assert!(failure.get("evidence").unwrap().get("via").is_none());
+    assert!(rows(ladder, "pins").is_empty());
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    assert_eq!(rows(withdrawal, "readers"), std::slice::from_ref(bad.get("observer").unwrap()));
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(get_u64(event, "writes"), Some(2));
+    assert_eq!(
+        rows(withdrawal, "recheck_rounds"),
+        std::slice::from_ref(recheck.get("verify_round").unwrap())
+    );
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
     assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
 }
