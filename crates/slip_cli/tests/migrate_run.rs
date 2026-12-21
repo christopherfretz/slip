@@ -2520,6 +2520,8 @@ mod wp495_census;
 mod wp501_census;
 #[path = "migrate_run/zz_review_339.rs"]
 mod zz_review_339;
+#[path = "migrate_run/zz_review_339r2.rs"]
+mod zz_review_339r2;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
