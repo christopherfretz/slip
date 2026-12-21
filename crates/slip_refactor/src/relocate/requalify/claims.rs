@@ -1031,10 +1031,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 census_session = session_link(ast, ask.retained.or(retained));
                                 census_blocked = ask.missing_session.get();
                             }
-                            let lookup_deferred = matches!(
-                                planned,
-                                Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
-                            ) && spell::split_lookup_site(&ask);
+                            let lookup_deferred = spell::may_retry_split_lookup(&planned)
+                                && spell::split_lookup_site(&ask);
                             let declarator_deferred = matches!(
                                 planned,
                                 Err(Why::Other(Reason::DeclaratorPlacementUnknown))
@@ -1935,6 +1933,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         lo,
                         hi,
                         format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
+                    );
+                }
+                // Keep WP-404's class intact for the pin census. Only a ladder
+                // map records the finer cause of the failed admission.
+                if builder.site_ladders
+                    && let Some(cause) = why.admit_cause()
+                {
+                    builder.push_note(
+                        file,
+                        lo,
+                        hi,
+                        format!("admit_image_lookup_failed: {cause}").into_bytes(),
                     );
                 }
                 if let Some(note) = lookup_blocker_note(why, &c.lookup_blockers, taken) {

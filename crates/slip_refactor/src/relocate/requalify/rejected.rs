@@ -7,10 +7,11 @@
 //! from the edit set (`pins-explain.<round>`, `sites_by_reason`).
 //!
 //! Every emission names its code: the requalifier's refusal is a [`Why`], and a
-//! `spell_rejected` [`Why`] is built only as [`Why::Spell`], which holds a code.
+//! `spell_rejected` [`Why`] is either [`Why::Spell`] or [`Why::Admit`], both with codes.
 //! [`Why::reason`] is the one place the `spell_rejected` reason is written in the
 //! requalifier; a test reads the module's sources for any other.
 
+use slip_kiln::kiln::ast::NsViewError;
 use slip_model::edits::Reason;
 
 /// The prefix of the note a `spell_rejected` refusal carries at its site,
@@ -178,19 +179,104 @@ codes! {
     DestructorConflict = "destructor_conflict",
 }
 
+/// WP-520. Preserve the typed cause of an admission failure through the claim
+/// pass. Only the cause name goes in the shard, never a unit-local declaration
+/// index or location. Each new Kiln error needs an explicit, stable name.
+macro_rules! admit_causes {
+    ($($variant:ident $(($field:tt))? $({$rest:tt})? => $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum AdmitCause {
+            /// The counterfactual cuts an opening of the re-homed child.
+            NonPlainChildOpening,
+            $($variant,)*
+        }
+
+        impl From<NsViewError> for AdmitCause {
+            fn from(error: NsViewError) -> Self {
+                match error {
+                    $(NsViewError::$variant $(($field))? $({$rest})? => Self::$variant,)*
+                }
+            }
+        }
+
+        impl AdmitCause {
+            pub(super) const fn name(self) -> &'static str {
+                match self {
+                    Self::NonPlainChildOpening => "non_plain_child_opening",
+                    $(Self::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+admit_causes! {
+    Unanswerable(_) => "unanswerable",
+    NotPlainText(_) => "not_plain_text",
+    NoSuchDecl(_) => "no_such_decl",
+    NoSuchNewNs(_) => "no_such_new_ns",
+    NotANamespace(_) => "not_a_namespace",
+    RehomeNotNamespace(_) => "rehome_not_namespace",
+    InvalidRename(_) => "invalid_rename",
+    OverlappingRename(_) => "overlapping_rename",
+    MacroNamespaceName { .. } => "macro_namespace_name",
+    SharedMacroToken { .. } => "shared_macro_token",
+    MacroOperatorOrDirective(_) => "macro_operator_or_directive",
+    ImportedOrPchNamespace(_) => "imported_or_pch_namespace",
+    RenameComposedWithEdit => "rename_composed_with_edit",
+    NamespaceInAddRemove(_) => "namespace_in_add_remove",
+    NotAMember { .. } => "not_a_member",
+    ParentCycle(_) => "parent_cycle",
+    MacroStateDiffers(_) => "macro_state_differs",
+    MacroStateUnknown => "macro_state_unknown",
+    InlineNamespaceCollision(_) => "inline_namespace_collision",
+    SplitRedeclaration(_) => "split_redeclaration",
+    PositionBuiltin => "position_builtin",
+    InvalidAddedDirective(_) => "invalid_added_directive",
+    InvalidDirectivePairs(_) => "invalid_directive_pairs",
+    InvalidDirectiveRespelling(_) => "invalid_directive_respelling",
+    InvalidSynthetic(_) => "invalid_synthetic",
+    Forwarder(_) => "forwarder",
+    UsingNamesNothing(_) => "using_names_nothing",
+    LayoutNotRecorded => "layout_not_recorded",
+}
+
 /// A refusal of the requalifier: `spell_rejected` with its code, or any other
 /// reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     Spell(SpellRejected),
+    /// An `admit_image_lookup_failed` refusal with its Kiln cause.
+    Admit(AdmitCause),
     Other(Reason),
 }
 
 impl Why {
+    /// Stable shard code for the final admitting query's Kiln error.
+    pub(super) const fn admit_cause(self) -> Option<&'static str> {
+        match self {
+            Self::Admit(cause) => Some(cause.name()),
+            _ => None,
+        }
+    }
+
+    /// Only the three lookup refusals in WP-259 supply no answer about
+    /// the written image. Structural failures keep their ordinary treatment.
+    pub(super) const fn is_admit_lookup_refused(self) -> bool {
+        matches!(
+            self,
+            Self::Admit(
+                AdmitCause::NonPlainChildOpening
+                    | AdmitCause::PositionBuiltin
+                    | AdmitCause::Unanswerable
+            )
+        )
+    }
+
     /// The refusal's reason (`spec/edits.md` §2.3).
     pub const fn reason(self) -> Reason {
         match self {
-            Why::Spell(_) => Reason::SpellRejected,
+            Why::Spell(_) | Why::Admit(_) => Reason::SpellRejected,
             Why::Other(r) => r,
         }
     }
@@ -199,6 +285,7 @@ impl Why {
     pub const fn spell(self) -> Option<SpellRejected> {
         match self {
             Why::Spell(s) => Some(s),
+            Why::Admit(_) => Some(SpellRejected::AdmitImageLookupFailed),
             Why::Other(_) => None,
         }
     }
@@ -237,7 +324,7 @@ mod tests {
 
     /// WP-404: no `spell_rejected` emission of the requalifier lacks a code. The
     /// reason is written in one place, [`Why::reason`]; every other refusal of the
-    /// class is a [`Why::Spell`] of a code.
+    /// class carries a [`Why::spell`] code.
     #[test]
     fn wp404_every_spell_rejected_has_a_code() {
         let needle = ["Reason::", "SpellRejected"].concat();
