@@ -410,7 +410,7 @@ fn wp549_multiple_targets_survives_a_deferred_pin_without_spending_the_request()
     let cx = Context { table: &table, rule: &rule };
     let failures = BTreeMap::from([(at.clone(), "binding")]);
     // A cursor reset after the judgment of a write is not a judgment of base.
-    p.judge_failures(&failures, 1, &table, &live);
+    p.judge_failures(&failures, 1, &live, &table);
     p.ladders.undo(&at);
     assert!(!p.step(&failures, 1, false, &live, Some(cx)));
     assert_eq!(p.ladders.sites[&at].number(), 0);
