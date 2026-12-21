@@ -332,6 +332,11 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
     let first = &rows(map, "blame")[0];
     let errors = rows(first, "refutations");
     assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    for e in errors {
+        let detail = e.get("evidence").unwrap();
+        let count = errors.iter().filter(|r| r.get("evidence") == Some(detail)).count();
+        assert_eq!(get_u64(detail, "hit_count"), Some(count as u64));
+    }
     let ledger = rows(map.get("ledger").unwrap(), "refuted");
     for &(name, quality) in expected {
         let offset = Some(source.find(name).unwrap() as u64);
@@ -353,15 +358,6 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
             })
             .unwrap();
         assert_eq!(get_str(entry, "quality"), Some(quality));
-        assert_eq!(
-            error.get("evidence").unwrap().get("first"),
-            Some(&Value::Bool(quality == "root"))
-        );
-    }
-    for e in errors {
-        let detail = e.get("evidence").unwrap();
-        let count = errors.iter().filter(|r| r.get("evidence") == Some(detail)).count();
-        assert_eq!(get_u64(detail, "hit_count"), Some(count as u64));
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
@@ -411,10 +407,45 @@ ONE(legacy::f(1));
 TWO(legacy::g(1),legacy::h(1));
 {MAIN}"#
     );
-    assertion(
+    // Inspect the first judgment before a subsequent retry can promote
+    // a follow to a root on different evidence.
+    let root = test_root("wp509-follow-two-hits");
+    let dir = root.join("rounds");
+    let summary = run_with_options(
+        &root,
+        "6",
         &source,
-        "stringized_tokens",
-        &[("legacy::f", "root"), ("legacy::g", "follow"), ("legacy::h", "follow")],
+        "",
+        &[],
+        &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+    );
+    let path = dir.join(format!("site-ladders-{}.json", 1_u64 << 63));
+    let doc = json::parse(&fs::read(path).unwrap()).unwrap();
+    let map = doc.get("site_ladders").unwrap();
+    let [pass] = rows(map, "blame") else { panic!() };
+    let errors = rows(pass, "refutations");
+    assert_eq!(errors.len(), 3);
+    let ledger = rows(map.get("ledger").unwrap(), "refuted");
+    for (name, first, count) in
+        [("legacy::f", true, 1), ("legacy::g", false, 2), ("legacy::h", false, 2)]
+    {
+        let offset = source.find(name).unwrap() as u64;
+        let error = errors
+            .iter()
+            .find(|e| get_u64(e.get("target").unwrap(), "lo") == Some(offset))
+            .unwrap();
+        let detail = error.get("evidence").unwrap();
+        assert_eq!(get_str(detail, "via"), Some("stringized_tokens"));
+        assert_eq!(detail.get("first"), Some(&Value::Bool(first)));
+        assert_eq!(get_u64(detail, "hit_count"), Some(count));
+        let entry = ledger.iter().find(|v| v.get("site") == error.get("target")).unwrap();
+        assert_eq!(get_str(entry, "quality"), Some(if first { "root" } else { "follow" }));
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(
+        fs::read_to_string(root.join("final.patch"))
+            .unwrap()
+            .contains("+namespace acme { int spare; }")
     );
 }
 
