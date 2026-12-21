@@ -11,6 +11,7 @@ use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
+type DirectiveRoutes = BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>;
 type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
 /// Kiln's exact lexical openings at a particular using-directive in one reader.
@@ -45,7 +46,7 @@ pub struct Physical {
     /// Each using-directive extent maps to its nomination and content key.
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     /// Pre-image lookup paths by physical use and observing reader.
-    pub directive_routes: BTreeMap<Range, BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>>,
+    pub directive_routes: BTreeMap<Range, DirectiveRoutes>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     /// Namespace lookups by exact pre-image claim extent. The name
@@ -479,6 +480,15 @@ impl Physical {
                     .insert((entity, unit));
             }
         }
+        self.read_directive_routes(&mut d, reader)?;
+        d.finish()
+    }
+
+    fn read_directive_routes(
+        &mut self,
+        d: &mut slip_model::wire::Decoder<'_>,
+        reader: Digest,
+    ) -> Result<(), slip_model::wire::Error> {
         if d.remaining() != 0 {
             for _ in 0..d.count()? {
                 let at = Range { path: d.bytes()?.to_vec(), lo: d.uv()?, hi: d.uv()? };
@@ -490,7 +500,7 @@ impl Physical {
                     .insert((d.bytes()?.to_vec(), d.uv()?));
             }
         }
-        d.finish()
+        Ok(())
     }
 
     /// The two inventories can see different writers. Walk their union in
