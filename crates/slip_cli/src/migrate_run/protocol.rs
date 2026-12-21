@@ -216,6 +216,16 @@ pub struct Generation {
     pub untargeted: u64,
 }
 
+/// File withdrawal is tried once against the last forward control. Keep
+/// its measured result even when it cannot replace the control.
+#[derive(Debug)]
+pub struct WithdrawalTrial {
+    pub control: ImageId,
+    pub image: ImageId,
+    pub before: Readers,
+    pub after: Readers,
+}
+
 /// Published means the final judgment accepted every reader and passed the
 /// ordinary publication gate on that same image. On error or stopped
 /// search never publish. The cache drops on return, leaving the control's
@@ -232,6 +242,7 @@ pub struct Outcome<I, E> {
     pub stop: Stop,
     pub forward_stop: &'static str,
     pub failure_readers: Readers,
+    pub withdrawal_trial: Option<WithdrawalTrial>,
 }
 
 #[cfg(test)]

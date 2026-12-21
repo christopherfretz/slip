@@ -193,6 +193,17 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
         ("reader_retries", json_u64(result.reader_retries)),
         ("reuses", json_u64(result.reuses)),
         ("failure_readers", readers(&result.failure_readers)),
+        (
+            "withdrawal_trial",
+            result.withdrawal_trial.as_ref().map_or(Value::Null, |t| {
+                json_obj(vec![
+                    ("control", image(t.control)),
+                    ("image", image(t.image)),
+                    ("rejected_before", readers(&t.before)),
+                    ("rejected_after", readers(&t.after)),
+                ])
+            }),
+        ),
         ("control", control.map_or(Value::Null, |c| image(c.id))),
         ("forward_accepted", control.map_or_else(|| Value::Array(vec![]), |c| ids(&c.accepted))),
         ("units", units(&result.ledger)),
