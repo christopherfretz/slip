@@ -1877,6 +1877,7 @@ use crate::case_scratch;
 
 #[cfg(test)]
 mod tests {
+    mod expansion;
     use std::sync::Arc;
 
     use slip_model::hash::content_digest;

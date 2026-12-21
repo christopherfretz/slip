@@ -494,3 +494,14 @@ namespace legacy {{ int spare; }}
     assert!(rows(&summary, "changed_files").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
+
+#[test]
+fn wp509_stringization_outside_the_failed_condition_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+}
