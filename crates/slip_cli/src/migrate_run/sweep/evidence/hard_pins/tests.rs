@@ -111,10 +111,27 @@ fn wp542_queued_import_blocks_a_fresh_pin_until_it_settles() {
     judge(&mut p, cx, &live, 3, &pins);
     assert!(!transition.apply(&mut p, &pins, 3, cx, &live));
     assert!(p.pins.is_empty() && p.trace.ledger.audit.pending.is_empty());
+    let report = p.report(1, None);
+    assert_eq!(report.get("unserved_site_count").and_then(Value::as_u64), Some(1));
+    let [row] = report.get("unserved_sites").unwrap().as_array().unwrap() else {
+        panic!("{report:?}")
+    };
+    assert_eq!(row.get("site"), Some(&blame::location(&site(b"/pin", 2, 3))));
+    assert_eq!(row.get("verify_round").and_then(Value::as_u64), Some(3));
+    assert_eq!(row.get("reason").and_then(Value::as_str), Some("soft_repairs_pending"));
+    assert!(
+        row.get("skipped")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|slot| slot.get("kind").and_then(Value::as_str) == Some("old_spelling_alias"))
+    );
     let group = p.trace.decisions.schedule.pop().unwrap();
     p.trace.ledger.audit.pending = group.ids;
     judge(&mut p, cx, &live, 4, &pins);
     assert!(transition.apply(&mut p, &pins, 4, cx, &live));
+    assert!(p.trace.unserved.is_empty());
     assert_eq!(p.pins, BTreeSet::from([SITE_KEY]));
     assert_eq!(p.trace.ledger.audit.elements[0].state, "accepted");
 }
@@ -372,4 +389,45 @@ fn wp542_two_reader_votes_at_one_deferred_site_retain_their_evidence() {
     assert_eq!(request.round, 1);
     assert_eq!(request.signals.readers, readers);
     assert_eq!(request.signals.counts.len(), 2);
+}
+
+#[test]
+fn wp549_multiple_targets_survives_a_deferred_pin_without_spending_the_request() {
+    let (mut p, mut table, _, _) = physical_tests::wrap_and_forwarder();
+    let at = site(b"/src/n.cpp", 120, 126);
+    let first = Digest([1; 32]);
+    let second = Digest([3; 32]);
+    let live = BTreeSet::from([first, second]);
+    p.ladders.sites.get_mut(&at).unwrap().subjects.clone_from(&live);
+    table.anchors.clear();
+    table.lookups.clear();
+    table
+        .old_names
+        .entry(b"/src/n.cpp".to_vec())
+        .or_default()
+        .insert((120, 126), BTreeSet::from([(first, first), (second, second)]));
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let failures = BTreeMap::from([(at.clone(), "binding")]);
+    // A cursor reset after the judgment of a write is not a judgment of base.
+    p.judge_failures(&failures, 1, &table, &live);
+    p.ladders.undo(&at);
+    assert!(!p.step(&failures, 1, false, &live, Some(cx)));
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    assert!(p.pins.is_empty() && p.trials.records.is_empty());
+    let report = p.report(1, None);
+    assert_eq!(report.get("unserved_site_count").and_then(Value::as_u64), Some(1));
+    let [row] = report.get("unserved_sites").unwrap().as_array().unwrap() else {
+        panic!("expected one exhausted site")
+    };
+    assert_eq!(row.get("site"), Some(&blame::location(&at)));
+    assert_eq!(row.get("verify_round").and_then(Value::as_u64), Some(1));
+    assert_eq!(row.get("reason").and_then(Value::as_str), Some("pin_not_eligible"));
+    let alias = &row.get("skipped").unwrap().as_array().unwrap()[2];
+    assert_eq!(alias.get("kind").and_then(Value::as_str), Some("old_spelling_alias"));
+    assert_eq!(alias.get("reason").and_then(Value::as_str), Some("multiple_targets"));
+    // A new judgment may repair the same site. Reporting did not spend it.
+    assert!(p.judged_step(&failures, 2, false, &live, Some(cx)));
+    assert_eq!(p.pins, live);
+    assert!(p.trace.unserved.is_empty());
 }

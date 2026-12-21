@@ -84,6 +84,7 @@ impl Wrap {
 // has been surveyed. A later site may still supply a cheaper repair.
 pub(super) enum Selection {
     Ready(Choice),
+    Deferred(Vec<Value>),
     HardPin(HardPin),
 }
 
@@ -97,7 +98,7 @@ impl Selection {
 pub(super) struct HardPin {
     pub(super) kind: &'static str,
     direct: BTreeSet<Digest>,
-    skipped: Vec<Value>,
+    pub(super) skipped: Vec<Value>,
 }
 
 pub(super) struct Choice {
@@ -111,16 +112,6 @@ pub(super) struct Choice {
 impl Choice {
     pub fn pin(keys: BTreeSet<Digest>) -> Self {
         Self { direct: keys.clone(), kind: "hard_pin", keys, trial: false, introduction: None }
-    }
-
-    fn provisional(direct: BTreeSet<Digest>) -> Self {
-        Self {
-            kind: "provisional",
-            keys: BTreeSet::new(),
-            direct,
-            trial: false,
-            introduction: None,
-        }
     }
 }
 
@@ -640,7 +631,7 @@ impl Trials {
     ) -> Selection {
         if let Some(req) = self.requests.get(at) {
             if !allow_pin {
-                return Selection::Ready(Choice::provisional(subjects));
+                return Selection::Deferred(req.skipped.clone());
             }
             return Selection::pin("hard_pin", subjects, req.skipped.clone());
         }
@@ -735,7 +726,7 @@ impl Trials {
             }
         }
         if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
-            return Selection::Ready(Choice::provisional(keys));
+            return Selection::Deferred(skipped);
         }
         if matches!(kind, "hard_pin" | "co_location" | "macro_body") && !keys.is_empty() {
             return Selection::pin(kind, keys, skipped);

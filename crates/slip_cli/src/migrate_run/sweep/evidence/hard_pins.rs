@@ -88,7 +88,7 @@ impl Projection {
                 let kind = match choice {
                     Selection::HardPin(pin) => pin.kind,
                     Selection::Ready(write) if write.trial => write.kind,
-                    Selection::Ready(_) => continue,
+                    Selection::Ready(_) | Selection::Deferred(_) => continue,
                 };
                 (kind, Value::Null)
             };
@@ -244,6 +244,22 @@ impl Trace {
             Value::Str("judge_budget_with_open_sites".into())
         };
         [("budget_open", Value::Array(self.budget_open.clone())), ("budget_end_reason", reason)]
+    }
+
+    pub(in super::super) fn unserved(
+        &mut self,
+        at: &Site,
+        round: u64,
+        reason: &'static str,
+        skipped: Vec<Value>,
+    ) {
+        let row = json_obj(vec![
+            ("site", blame::location(at)),
+            ("verify_round", json_u64(round)),
+            ("reason", Value::Str(reason.into())),
+            ("skipped", Value::Array(skipped)),
+        ]);
+        self.unserved.insert(at.clone(), row);
     }
 
     // A fresh pin can replace the plan too. As with isolated trials,

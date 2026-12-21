@@ -368,6 +368,9 @@ struct Predecessor {
 #[derive(Default)]
 pub(super) struct Trace {
     differences: evidence::difference::History,
+    // Latest exhausted requests which could not enter the ledger. This
+    // evidence never makes a repair eligible or spends its retry.
+    unserved: BTreeMap<Site, Value>,
     context: BTreeMap<Site, evidence::birth::Parents>,
     rechecking_context: bool,
     scheduled_without_context: u64,
@@ -988,6 +991,12 @@ impl Projection {
         }
         if self.defer_pins() {
             for StagedPin { target, cause, pin, request } in std::mem::take(&mut adopted.pins) {
+                let reason = if measuring_without_pins() {
+                    "measurement_without_pins"
+                } else {
+                    "soft_repairs_pending"
+                };
+                self.trace.unserved(cause.at, cause.round, reason, pin.skipped.clone());
                 self.deferred_sites.insert(
                     cause.at.clone(),
                     DeferredSite {
@@ -1004,6 +1013,7 @@ impl Projection {
         let mut changed = false;
         for StagedPin { target, cause, pin, request } in std::mem::take(&mut adopted.pins) {
             let before = self.trials.records.len();
+            self.trace.unserved.remove(cause.at);
             let choice =
                 self.trials.commit_pin(&target, cause.round, pin, (cx.table, movers, &self.pins));
             let element =
@@ -1082,7 +1092,14 @@ impl Projection {
                     allow_pin,
                     replay,
                 ) {
-                    Selection::Ready(choice) => choice,
+                    Selection::Ready(choice) => {
+                        self.trace.unserved.remove(at);
+                        choice
+                    }
+                    Selection::Deferred(skipped) => {
+                        self.trace.unserved(at, round, "pin_not_eligible", skipped);
+                        continue;
+                    }
                     Selection::HardPin(pin) => {
                         adopted.pins.push(StagedPin { target, cause, pin, request });
                         continue;
@@ -1100,7 +1117,7 @@ impl Projection {
                 if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
-                if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
+                if matches!(choice.kind, "forwarder" | "old_spelling_alias") {
                     continue;
                 }
                 (choice, element)
@@ -1431,6 +1448,8 @@ impl Projection {
         let mut fields = vec![
             ("ledger", self.trace.ledger.report()),
             ("ledger_skips", self.skipped_sites()),
+            ("unserved_site_count", json_u64(self.trace.unserved.len() as u64)),
+            ("unserved_sites", Value::Array(self.trace.unserved.values().cloned().collect())),
             ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),

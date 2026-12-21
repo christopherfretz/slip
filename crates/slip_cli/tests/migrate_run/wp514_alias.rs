@@ -303,6 +303,8 @@ const OVERLOADS: &str = "namespace legacy { inline int choose(int){return 3;} }\
 fn both_targets(root: &Path, result: &Value, declarations: &str, kind: &str) {
     assert_eq!(get_str(result, "stop_reason"), Some("refusal_free"));
     let ladder = report(result);
+    assert_eq!(get_u64(ladder, "unserved_site_count"), Some(0));
+    assert!(rows(ladder, "unserved_sites").is_empty());
     assert!(rows(ladder, "pins").is_empty());
     let [repair] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
     assert_eq!(get_str(repair, "kind"), Some(kind));
