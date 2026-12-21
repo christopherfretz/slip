@@ -324,7 +324,8 @@ fn wp489_macro_opens_namespace_and_specializes() {
 #[test]
 fn wp489_first_image_after_replan_uses_the_new_ordinary_set() {
     let root = test_root("wp489-first-image");
-    let source = r"#define XX(x) (#x, x)
+    let source = r"#define DROP(...)
+#define XX(x) (#x, DROP(prefix_ ## x) x)
 namespace legacy { int f() { return 0; } }
 int main() { return XX(legacy::f()); }
 namespace legacy { int spare() { return 42; } }

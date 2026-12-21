@@ -16,7 +16,8 @@ pub(super) struct Saved {
 }
 
 struct TerminalPin {
-    at: Site,
+    origin: Source,
+    reason: &'static str,
     classes: Value,
     direct: BTreeSet<Digest>,
     keys: BTreeSet<Digest>,
@@ -76,22 +77,54 @@ impl Projection {
                     Some(ledger::Quality::Vote | ledger::Quality::Root)
                 )
             };
-            if l.chosen() != &Rung::Base
-                || !strong(l.chosen())
-                || !l.rungs().iter().all(|(_, r)| strong(r))
-            {
+            if !strong(l.chosen()) {
                 continue;
             }
-            let direct: BTreeSet<_> = l.subjects.intersection(live).copied().collect();
+            let direct: BTreeSet<_> = if l.chosen() == &Rung::Base {
+                if !l.rungs().iter().all(|(_, r)| strong(r)) {
+                    continue;
+                }
+                l.subjects.intersection(live).copied().collect()
+            } else if let Some(unit) = l.unit {
+                // Atomic definition edits may carry actual declarations.
+                // A reference in the same unit is not itself a declaration.
+                self.ladders.units[&unit]
+                    .iter()
+                    .filter_map(|s| self.survey.deliveries.get(s))
+                    .flatten()
+                    .map(|(_, _, key)| *key)
+                    .filter(|key| live.contains(key))
+                    .collect()
+            } else {
+                continue;
+            };
             if direct.is_empty() {
                 continue;
             }
             let keys = table.close(direct.iter().copied()).intersection(live).copied().collect();
             exhausted.push(TerminalPin {
-                at: at.clone(),
+                origin: Source::Site(at.clone()),
+                reason: blame.failures[at],
                 classes: self.class_json(at),
                 direct,
                 keys,
+            });
+        }
+        for (&key, &reason) in &blame.units {
+            if !live.contains(&key)
+                || !blame
+                    .declarations
+                    .get(&key)
+                    .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+            {
+                continue;
+            }
+            exhausted.push(TerminalPin {
+                origin: Source::Unit(key),
+                reason,
+                classes: Value::Array(vec![Value::Str("unit".into())]),
+                direct: BTreeSet::from([key]),
+                keys: table.close([key]).intersection(live).copied().collect(),
             });
         }
         self.trace.saved = Some(Box::new(Saved {
@@ -131,16 +164,9 @@ impl Projection {
         self.trace.terminal = Some(saved.round);
         let old = self.evidence.len();
         for pin in saved.exhausted {
-            let cause = PinCause {
-                at: &pin.at,
-                round: saved.round,
-                rung: 0,
-                kind: "terminal",
-                reason: "terminal",
-            };
             let id = self.trace.ledger.audit.propose(
                 saved.round,
-                &Source::Site(pin.at.clone()),
+                &pin.origin,
                 "terminal",
                 &pin.direct,
                 &pin.keys,
@@ -152,7 +178,31 @@ impl Projection {
                 if !target.insert(key) {
                     continue;
                 }
-                let (mut record, line) = cause.record(key, pin.classes.clone());
+                let (mut record, line) = match &pin.origin {
+                    Source::Site(at) => PinCause {
+                        at,
+                        round: saved.round,
+                        rung: saved.projected.sites[at].number(),
+                        kind: "terminal",
+                        reason: "terminal",
+                    }
+                    .record(key, pin.classes.clone()),
+                    Source::Unit(subject) => (
+                        json_obj(vec![
+                            ("key", Value::Str(key.to_string())),
+                            ("verify_round", json_u64(saved.round)),
+                            ("reason", Value::Str("terminal".into())),
+                            ("repair", Value::Str("terminal".into())),
+                            ("unit", Value::Bool(true)),
+                            ("target", Value::Str(subject.to_string())),
+                            ("classes", pin.classes.clone()),
+                        ]),
+                        format!("adopted\t{key}\tjudge\t{}\tterminal\tunit\n", saved.round),
+                    ),
+                };
+                if let Value::Object(fields) = &mut record {
+                    fields.push(("refuted_by".into(), Value::Str(pin.reason.into())));
+                }
                 self.trace.ledger.audit.pin(id, key, &mut record);
                 self.evidence.push(record);
                 self.explain.push_str(&line);

@@ -255,6 +255,22 @@ int main() { return XX(legacy::f()); }
         } else {
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
             assert_eq!(issue.get("pin"), issue.get("entity"));
+            let terminal_pin = &rows(report(&summary), "pins")[1];
+            assert_eq!(get_str(terminal_pin, "reason"), Some("terminal"));
+            assert_eq!(get_str(terminal_pin, "refuted_by"), Some("ownership_merge"));
+            assert_eq!(terminal_pin.get("target"), issue.get("entity"));
+            fs::rename(root.join("store"), root.join("stepped")).unwrap();
+            let control = run_with_options(
+                &root,
+                limit,
+                src,
+                "stay legacy::hook\nstay legacy::f\n",
+                &files,
+                &["--site-ladders"],
+            );
+            assert_eq!(get_str(&control, "stop_reason"), Some("refusal_free"));
+            assert_eq!(control.get("sides"), summary.get("sides"));
+            assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), patch);
             assert!(patch.contains("+namespace acme { int spare"), "{patch}");
             assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
         }
