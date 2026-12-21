@@ -70,7 +70,7 @@ impl Engine<'_, '_> {
                         )
                         .ok()?
                 } else {
-                    p.trials.choose(
+                    let Selection::Ready(choice) = p.trials.choose(
                         self.context,
                         &mut p.ladders,
                         at,
@@ -82,7 +82,10 @@ impl Engine<'_, '_> {
                         round,
                         false,
                         Some(kind),
-                    )
+                    ) else {
+                        return None;
+                    };
+                    choice
                 };
                 if !chosen.trial || chosen.kind != *kind {
                     return None;
