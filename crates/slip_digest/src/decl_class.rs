@@ -332,7 +332,8 @@ pub(crate) const PATTERN_IDENT: Cause = Cause::Unsupported("PatternMemInitId/Ide
 /// Kiln §8.6 distinguishes a pattern (including an empty one) by the
 /// record itself. A declaration with no body promises no resolved list.
 /// The caller must have excluded diagnosed units. A failed initializer
-/// can leave a body and an empty list without setting INVALID.
+/// can leave a body and INVALID clear with zero or more entries.
+/// Even implicit initializers can be missing (Kiln §8.6).
 /// Use this same decision in the stream and the tree.
 pub(crate) enum CtorLists<'a> {
     Absent,

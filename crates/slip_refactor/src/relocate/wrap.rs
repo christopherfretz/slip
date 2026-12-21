@@ -715,6 +715,93 @@ pub(super) fn placement_note(why: PlacementRefusal) -> String {
     format!("placement:{name}")
 }
 
+/// Per-written-declaration evidence for ladder repairs and the independent
+/// census. Kiln gives both ends of every declaration and its bound tokens.
+/// A missing guard prevents a wrap proposal, never a move.
+pub(super) fn written_declarations(
+    unit: &Unit<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+    ns: &mut super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+) -> Vec<u8> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut rows = std::collections::BTreeSet::new();
+    for d in ast.decls.ids() {
+        if is_synthetic_or_invalid(ast, d)
+            || !ns.under_from(ast, d)
+            || ast.decls.get(d).kind() == DeclKind::Namespace
+        {
+            continue;
+        }
+        // A member defined out of line has a block row owned by its class.
+        // Keep the member's token guards without giving it a second vote
+        // in the independent census, or manufacturing a tag site for it.
+        let key = if super::namespace_scope_unit(ast, keys, d) == keys.entity(d) {
+            let Ok(key) = keys.unit_id(d) else { continue };
+            Some(key)
+        } else if ast
+            .decls
+            .lexical_ctx(d)
+            .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+        {
+            None
+        } else {
+            continue;
+        };
+        for e in ast.decl_extents.rows_of(d) {
+            let begin = e.full.lo;
+            let end = e.full.hi;
+            let start = if begin.is_macro() { sm.expansion_span(begin).lo } else { begin };
+            let finish = if end.is_macro() { sm.expansion_span(end).hi } else { end };
+            let Some((file, lo)) = sm.offset_of(start) else { continue };
+            let Some((last, hi)) = sm.offset_of(finish) else { continue };
+            if file != last || lo >= hi {
+                continue;
+            }
+            let path = path_of(file);
+            if ownership.class(&path) == slip_model::transform::FileClass::ReadOnly {
+                continue;
+            }
+            let anchors = (!begin.is_macro() && !end.is_macro() && ownership.is_owned(&path))
+                .then(|| {
+                    let (f, after) = sm.offset_of(unit.token_end(start)?)?;
+                    let (_, before) = trailing_guard(unit, file, d, hi)?;
+                    (f == file && lo < after && after <= hi)
+                        .then_some((u64::from(after), before.lo))
+                })
+                .flatten()
+                .unwrap_or_default();
+            // A tag can collide in the new namespace even when its name
+            // needed no spelling proposal. Retain its exact written token
+            // for an eventual diagnostic, without making an edit claim.
+            let node = ast.decls.get(d);
+            let tag = (matches!(node.kind(), DeclKind::CXXRecord | DeclKind::Enum)
+                && !node.loc().is_macro()
+                && anchors != (0, 0))
+                .then(|| {
+                    let (f, a) = sm.offset_of(node.loc())?;
+                    let (g, b) = sm.offset_of(unit.token_end(node.loc())?)?;
+                    (f == file && g == file && lo <= a && a < b && b <= hi)
+                        .then_some((u64::from(a), u64::from(b)))
+                })
+                .flatten()
+                .unwrap_or_default();
+            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors, tag));
+        }
+    }
+    let mut e = slip_model::wire::Encoder::new();
+    e.count(rows.len());
+    for (file, lo, hi, key, (after, before), (a, b)) in rows {
+        e.bytes(&file).uv(lo).uv(hi).uv(after).uv(before).bool(key.is_some());
+        if let Some(key) = key {
+            e.digest(&key).uv(a).uv(b);
+        }
+    }
+    e.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use slip_kiln::{ParseOptions, tree::Tree};

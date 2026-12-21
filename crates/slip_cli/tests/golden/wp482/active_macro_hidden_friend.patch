@@ -1,0 +1,17 @@
+--- <root>/src/first.cpp
++++ <root>/src/first.cpp
+@@ -1,2 +1,2 @@
+ #include "tied.h"
+-int main() { legacy::hc a{1}, b{1}; return (a == b) ? legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 12 : 1; }
++int main() { acme::hc a{1}, b{1}; return (a == b) ? acme::move() + acme::together() + acme::guarded() + acme::stay() - 12 : 1; }
+--- <root>/src/tied.h
++++ <root>/src/tied.h
+@@ -4,7 +4,7 @@
+ #define WRAP }
+ WRAP
+ #define LEGACY_FN(n, v) inline int n() { return v; }
+-namespace legacy {
++namespace acme {
+ struct hc { int v; friend struct partner; friend bool operator==(hc a, hc b) { return a.v == b.v; } };
+ #if 1
+ inline int together() { return 4; }

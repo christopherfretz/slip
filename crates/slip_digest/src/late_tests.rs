@@ -93,13 +93,18 @@ mod tests {
                  int u(legacy::T* p) { return p->v; }\n",
             ),
         ];
-        let snippet = slip_kiln::snippet::Snippet {
-            files: &files,
-            main: "main.cpp",
-            include: &[""],
-            std: "c++20",
-        };
-        slip_kiln::snippet::parse(&snippet, |p| {
+        fixture_with(&files, &[], f);
+    }
+
+    fn fixture_with(
+        files: &[(&str, &str)],
+        defines: &[&str],
+        f: impl FnOnce(&Input<'_>, &ReadOnlyFiles),
+    ) {
+        let snippet =
+            slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+        let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
+        slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
             let input = Input {
@@ -184,6 +189,121 @@ mod tests {
         assert_eq!((String::from_utf8_lossy(&file).as_ref(), line, column), ("dep/dep.h", 4, 1));
         assert_eq!(o[2].ownership_pending, None);
         assert_eq!(o[1].digests, o[2].digests, "the digests are the empty table's");
+    }
+
+    #[test]
+    fn pending_groups_retain_each_opener_and_only_its_own_roots() {
+        let dep = concat!(
+            "#ifdef Y_H\n#define DERIVED 1\n#endif\n",
+            "#ifndef DERIVED\n#include \"missing.h\"\n#endif\n",
+            "#if FLAG\n#else\n#include \"missing.h\"\n#endif\n",
+            "#ifndef SWITCH\n#include \"missing.h\"\n#endif\n",
+            "#include EXTRA\n#include EXTRA\n",
+        );
+        let y = "#define Y_H 1";
+        let flag = "#define FLAG \\\n  1";
+        let extra = "#define EXTRA \"dep/extra.h\"";
+        let main = format!("{y}\n{flag}\n{extra}\n#include \"dep/dep.h\"\nint use_it();\n");
+        let files = [("dep/extra.h", ""), ("dep/dep.h", dep), ("main.cpp", main.as_str())];
+        fixture_with(&files, &["SWITCH"], |input, ro| {
+            let output = crate::digest(input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            let dep_path = b"dep/dep.h".to_vec();
+            assert_eq!(pending.opener, Some((dep_path.clone(), 4, 1)));
+            assert_eq!(pending.groups.len(), 5, "{pending:#?}");
+            assert_eq!(pending.causes.len(), 2);
+            for (group, (line, root)) in pending.groups.iter().zip([
+                (4, Some(y)),
+                (8, Some(flag)),
+                (11, None),
+                (14, Some(extra)),
+                (15, Some(extra)),
+            ]) {
+                let offset = dep.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>();
+                assert_eq!(group.opener, Some((dep_path.clone(), line as u64, 1, offset as u64)));
+                assert_eq!(
+                    group.directive_end,
+                    Some((offset + dep[offset..].find('\n').unwrap()) as u64)
+                );
+                assert!(!group.unknown_definition);
+                let expected = if let Some(root) = root {
+                    let lo = main.find(root).unwrap();
+                    assert_eq!(
+                        group.definitions,
+                        [(b"main.cpp".to_vec(), lo as u64, (lo + root.len()) as u64)]
+                    );
+                    SKIPPED
+                } else {
+                    assert!(group.definitions.is_empty());
+                    "kiln/skipped-include-rows"
+                };
+                assert_eq!(group.causes.len(), 1);
+                assert_eq!(group.causes[0].to_string(), format!("unsupported {expected}"));
+            }
+        });
+    }
+
+    #[test]
+    fn pending_negative_read_has_no_owned_definition() {
+        let dep = "#ifdef ABSENT\n#include \"missing.h\"\n#endif\n";
+        let main = "#pragma push_macro(\"ABSENT\")\n#include \"dep/dep.h\"\nint use_it();\n";
+        let files = [("dep/dep.h", dep), ("main.cpp", main)];
+        fixture_with(&files, &[], |input, ro| {
+            let output = crate::digest(input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            assert_eq!(pending.groups.len(), 1);
+            let group = &pending.groups[0];
+            assert_eq!(group.opener, Some((b"dep/dep.h".to_vec(), 1, 1, 0)));
+            assert!(group.definitions.is_empty());
+            assert!(!group.unknown_definition);
+        });
+    }
+
+    #[test]
+    fn pending_keeps_each_tainted_opener_with_its_own_inputs() {
+        let x = concat!(
+            "#pragma once\n",
+            "#if FLAG\n#include \"missing.h\"\n#endif\n",
+            "#if ABSENT\n#include \"missing.h\"\n#endif\n",
+        );
+        let dep = "#include \"x.h\"\n";
+        let main = "#define FLAG 0\n#include \"x.h\"\n#include \"dep/dep.h\"\nint use_it();\n";
+        let files = [("dep/dep.h", dep), ("x.h", x), ("main.cpp", main)];
+        fixture_with(&files, &[], |input, ro| {
+            let output = crate::digest(input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            assert_eq!(pending.groups.len(), 2);
+            assert_eq!(pending.opener, Some((b"x.h".to_vec(), 2, 1)));
+            for (group, line) in pending.groups.iter().zip([2, 5]) {
+                assert_eq!(group.opener.as_ref().unwrap().1, line);
+                assert_eq!(
+                    group.causes,
+                    [crate::Cause::Unsupported("ownership/skipped-group-in-tainted-file")]
+                );
+            }
+            assert_eq!(pending.groups[0].definitions, [(b"main.cpp".to_vec(), 0, 14)]);
+            assert!(pending.groups[1].definitions.is_empty());
+        });
+    }
+
+    #[test]
+    fn pending_unplaced_definition_is_distinct_from_no_definition() {
+        fixture(|input, ro| {
+            let mut inc = input.inclusions.unwrap().clone();
+            let def = inc
+                .stream
+                .defs
+                .iter_mut()
+                .find(|d| inc.stream.name_strs[d.name as usize].as_ref() == "Y_H")
+                .unwrap();
+            def.directive.1 = slip_kiln::kiln::source::Loc::INVALID;
+            let input = Input { inclusions: Some(&inc), ..*input };
+            let output = crate::digest(&input, &options(&table("nowhere"), ro));
+            let pending = output.ownership_pending.unwrap();
+            assert_eq!(pending.groups.len(), 1);
+            assert!(pending.groups[0].unknown_definition);
+            assert!(pending.groups[0].definitions.is_empty());
+        });
     }
 
     /// SF-D2: a first match after the decision fails the walk, in release

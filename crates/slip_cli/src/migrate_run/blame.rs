@@ -337,6 +337,8 @@ fn diagnostic_detail(d: &Diagnostic) -> Value {
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
+    unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub no_verdict: BTreeSet<Digest>,
     rows: Vec<Value>,
@@ -399,8 +401,19 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                for d in &unit.diagnostics {
-                    self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+                for (n, d) in unit.diagnostics.iter().enumerate() {
+                    let target = index.diagnostic(d);
+                    if let Target::Unit(key) = target
+                        && let Some(tags) = self.tags.remove(&(id, n))
+                    {
+                        for (writer, at) in tags {
+                            if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key])
+                            {
+                                self.unit_tags.entry(key).or_default().insert(at);
+                            }
+                        }
+                    }
+                    self.add(Some(id), "diagnostic", target, diagnostic_detail(d));
                 }
             }
             for f in report.ladder_findings(&id) {
@@ -408,6 +421,19 @@ impl Round {
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
+            }
+        }
+    }
+
+    // Keep unit attribution in the report. For the repair only, a
+    // diagnostic pointing at that unit's own unchanged declaring tag
+    // permits the same guarded cut as a direct site refutation.
+    pub fn place_tag_repairs(&mut self) {
+        for (key, tags) in &self.unit_tags {
+            if tags.len() == 1
+                && let Some(reason) = self.units.remove(key)
+            {
+                self.failures.entry(tags.first().unwrap().clone()).or_insert(reason);
             }
         }
     }

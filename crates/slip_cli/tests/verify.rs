@@ -20,6 +20,9 @@ mod every_cause;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[cfg(target_os = "linux")]
+#[path = "verify/wp483_environment.rs"]
+mod wp483_environment;
 
 #[path = "verify/visit_built_root.rs"]
 mod visit_built_root;
@@ -63,6 +66,8 @@ mod wp287_traced;
 mod wp475_content;
 #[path = "verify/wp475_determinate.rs"]
 mod wp475_determinate;
+#[path = "verify/wp504_ctor_errors.rs"]
+mod wp504_ctor_errors;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -436,6 +441,7 @@ fn s7_identity_verified_one_parse_each() {
         // This run's shard: the content id of the observer's last entry.
         let last = record.jobs.iter().rfind(|j| j.observer == o).unwrap();
         assert_eq!(last.shard, Some(id));
+        assert_eq!(last.verify.unwrap().frontend_runs, 1);
     }
 }
 
@@ -466,7 +472,11 @@ fn s7_changed_callee_mismatch_localised() {
     );
     let (o0, _) = f.observers(&plan)[0].clone();
     let (shard, _) = f.shard(&plan, "verify", 0, &o0);
-    assert_eq!(counter(&shard, "verify.reparsed"), Some(2), "pre-image and localisation");
+    assert_eq!(counter(&shard, "verify.reparsed"), Some(1), "only the pre-image");
+    let record = Fixture::run_record(&out);
+    let measured = record.jobs.iter().rfind(|j| j.observer == o0).unwrap().verify.unwrap();
+    assert_eq!(measured.frontend_runs, 2, "cold pre and post, no third run for names");
+    assert!(!measured.pre_cached);
     golden("mismatch.txt", &mask(&out.stdout, &f.root));
     golden(
         "mismatch.json",
@@ -485,6 +495,8 @@ fn s7_not_parsed() {
     let (out, report) = f.verify_report(&plan, &image(&f, &mut s));
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [1, 0, 0, 1, 0, 0, 0]);
+    let record = Fixture::run_record(&out);
+    assert!(record.jobs.iter().all(|j| j.verify.unwrap().frontend_runs == 1));
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
     let lines = out.stderr_lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -5548,3 +5560,106 @@ fn verify_rejects_inline_flip() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+// A second worker can request entirely different groups and locations.
+// Neither the compare nor the finding trace can be taken from the cache.
+#[test]
+fn wp483_new_detail_and_interrupted_snapshot() {
+    use slip_exec::pool::{self, JobExtra, Options, WorkerCommand};
+    use slip_exec::worker::{ImageIdentity, Post};
+    use slip_exec::{admission::Config, jobserver::Pool, process::ProcSampler};
+    let f = two_units("wp483-replay");
+    let plan = f.parse();
+    let store = Store::open(&f.path("store"), Access::Exclusive).unwrap();
+    let declared = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+    let roots = PostImage::Tree(vec![(
+        f.path("s").into_os_string().into_encoded_bytes(),
+        f.path("post").into_os_string().into_encoded_bytes(),
+    )]);
+    let extra =
+        JobExtra { post: Some(Post { pre: 0, declared, image: roots }), ..JobExtra::default() };
+    let exe = std::fs::File::open(SLIP).unwrap();
+    let meta = exe.metadata().unwrap();
+    let digest = slip_model::hash::content_digest(&std::fs::read(SLIP).unwrap());
+    let image = ImageIdentity { dev: meta.dev(), ino: meta.ino(), digest };
+    let worker = WorkerCommand {
+        program: SLIP.into(),
+        args: ["__worker", "--worker-jobs", "1", "--worker-stack", "67108864"]
+            .map(Into::into)
+            .to_vec(),
+        env_remove: vec![],
+    };
+    let observers = f.plan(&plan).observers;
+    let o = observers[0].id;
+    let send = |hint, hit| {
+        let mut options = Options::new(1, Config::with_budget(0));
+        options.image_identity = hint;
+        let summary = pool::run_with(
+            &store,
+            &Digest::from_hex(&plan).unwrap(),
+            &observers[..1],
+            slip_model::Phase::Verify,
+            0,
+            &extra,
+            &worker,
+            &options,
+            &Pool::none().with_jobs(1),
+            &ProcSampler,
+        )
+        .unwrap();
+        let job = summary.run.jobs.last().unwrap();
+        let work = job.verify.unwrap();
+        assert_eq!(work.pre_cached, hit, "{summary:?}");
+        assert_eq!(work.frontend_runs, if hit { 1 } else { 2 });
+        let (shard, id) = f.shard(&plan, "verify", 0, &o);
+        assert_eq!(counter(&shard, "verify.reparsed"), Some(1));
+        assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(job.shard, Some(id));
+        shard
+    };
+    f.write("post/u0.cpp", &U0.replace("h(1)", "h('1')"));
+    let dir = store.enable_verify_pre().unwrap();
+    let unhinted = send(None, false);
+    let wrong = ImageIdentity { ino: image.ino.wrapping_add(1), ..image };
+    assert_eq!(unhinted.to_bytes(), send(Some(wrong), false).to_bytes());
+    let wrong_dev = ImageIdentity { dev: image.dev.wrapping_add(1), ..image };
+    assert_eq!(unhinted.to_bytes(), send(Some(wrong_dev), false).to_bytes());
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    let run = |hit| send(Some(image), hit);
+    let first = run(false);
+    assert_eq!(unhinted.to_bytes(), first.to_bytes());
+    if !cfg!(target_os = "linux") {
+        assert_eq!(first.to_bytes(), run(false).to_bytes());
+        return;
+    }
+    assert_eq!(first.to_bytes(), run(true).to_bytes());
+    assert_eq!(first.to_bytes(), send(None, false).to_bytes());
+    assert_eq!(first.to_bytes(), send(Some(wrong), false).to_bytes());
+    f.write("post/u0.cpp", U0);
+    f.write("post/a.h", &HEADER.replace("int g(", "long g("));
+    let second = run(true);
+    assert_ne!(first.verdict, second.verdict);
+    assert!(second.verdict.as_ref().unwrap().findings.iter().any(|f| f.location.is_some()));
+    let path = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    assert_eq!(second.to_bytes(), run(false).to_bytes());
+    let mut broken = std::fs::read(&path).unwrap();
+    broken[0] ^= 1;
+    std::fs::write(&path, broken).unwrap();
+    assert_eq!(second.to_bytes(), run(false).to_bytes());
+    assert_eq!(second.to_bytes(), run(true).to_bytes());
+}
+
+/// A stuck opening cannot contain the explicit specialisation of a moved
+/// primary. Exercise the judge with this broken image independently of S7.
+#[test]
+fn wp466_specialisation_in_the_wrong_namespace_is_refuted() {
+    let pre = "namespace legacy { template<class T> struct Box {}; }\n\
+               namespace legacy { template<> struct Box<int> {}; }\n";
+    let bad = pre.replacen("namespace legacy", "namespace acme", 1);
+    let (out, report) = wp261_one("wp466-separated", pre, &bad, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    wp261_verifies("wp466-together", pre, &pre.replace("legacy", "acme"), None);
+}

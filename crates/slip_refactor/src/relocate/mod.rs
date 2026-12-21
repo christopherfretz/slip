@@ -202,6 +202,20 @@ pub fn extract_facts_from_digest(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<ObserverFacts, String> {
+    extract_with_declarations(unit, digest_out, rule, ownership, subject_path, None)
+}
+
+/// Same extraction as [`extract_facts_from_digest`], optionally retaining
+/// written declaration locations from the already parsed unit.
+#[allow(clippy::too_many_lines, reason = "the extraction passes share one set of caches")]
+pub fn extract_with_declarations(
+    unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    written: Option<&mut Vec<u8>>,
+) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
         return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
@@ -227,9 +241,7 @@ pub fn extract_facts_from_digest(
         bqual_unattributed,
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mut hold_rows =
@@ -328,6 +340,10 @@ pub fn extract_facts_from_digest(
         pp_barrier_checks,
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
+    if let Some(bytes) = written {
+        *bytes =
+            wrap::written_declarations(unit, &mut keys, &mut ns_cache, ownership, subject_path);
+    }
     Ok(ObserverFacts {
         rule: rule.clone(),
         pp_complete,
@@ -342,6 +358,85 @@ pub fn extract_facts_from_digest(
         work,
     })
 }
+
+/// Declaration-only ties needed by `members::collect` (shared by
+/// [`extract_facts_from_digest`] and `discover_members`, WP-482): friend links,
+/// block-scope declarations of `--from` entities, and keyless
+/// specialisation/deduction-guide primary links (WJ1). Reads only declarations,
+/// extents, and unit keys — never `written_refs`, `odr_uses`, or `lookups` — so
+/// it runs identically under `decl_extents_only` survey-discovery parses.
+fn decl_only_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<FriendTies, String> {
+    let mut ties = friend_ties(unit, keys, ns_cache, file_cache)?;
+    block_scope_ties(unit, keys, ns_cache, file_cache, &mut ties)?;
+    keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
+    Ok(ties)
+}
+
+/// Runs only the member and wrap-directive placement queries needed for
+/// round-0 placement discovery (WP-482): shares [`decl_only_ties`] with
+/// [`extract_facts_from_digest`], skips the semantic digest, ownership,
+/// defined, use/macro-using keyless ties, holds, primaries, existing,
+/// destination, macro-opening, and survey row writers, and constructs neither
+/// `slip_digest::Output` nor [`ObserverFacts`].
+///
+/// # Errors
+///
+/// Returns `Err` if `rule` is invalid, if the unit was not parsed with
+/// declaration extents (`decl_extents`), or if `decl_only_ties` or
+/// `members::collect` fails.
+pub fn discover_survey_placements(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
+    discover_members(unit, rule, ownership, subject_path).map(drop)
+}
+
+fn discover_members(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<BTreeMap<Vec<u8>, slip_model::migrate::MembersFact>, String> {
+    rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
+    if !unit.ast().decl_extents.is_on() {
+        return Err(
+            "discover_survey_placements requires a unit parsed with decl_extents".to_owned()
+        );
+    }
+    let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let mut pp_barrier_checks = 0u64;
+    let (members, _) = members::collect(
+        unit,
+        &rd,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
+    Ok(members)
+}
+
+#[cfg(test)]
+mod discovery_tests;
 
 type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
 
