@@ -193,7 +193,7 @@ fn wp535_rebuilt_definition_keeps_the_existing_opening_stay() {
     // The fold sees the uneditable definition before a ladder trial can
     // arise. Its cause remains visible even without a repair record.
     let root = test_root("wp535-definition");
-    let result = super::wp511_alias::run(
+    let result = wp511_alias::run(
         &root,
         "namespace legacy { int f(); }\n",
         "int legacy::f(){return 3;}\n",
@@ -209,4 +209,38 @@ fn wp535_rebuilt_definition_keeps_the_existing_opening_stay() {
             .unwrap()
             .contains("S1g\trebuilt_opening\tlegacy::f()\t")
     );
+}
+
+#[test]
+fn wp535_elaborated_type_boundary_uses_the_same_judged_import_as_plain_type() {
+    // Kiln reports Type and the same qualified route in all three cases.
+    // Count the actual trials and read the final shard at this boundary.
+    for (tag, prefix) in [("plain", ""), ("struct", "struct "), ("class", "class ")] {
+        let root = test_root(&format!("wp535-tag-{tag}"));
+        let result = wp511_alias::run(
+            &root,
+            "namespace legacy { struct T { int n; }; }\n",
+            &format!("{prefix}legacy::T *p;\n"),
+            "",
+            &[],
+            false,
+        );
+        let ladder = report(&result);
+        let [attempt] = rows(ladder, "repairs") else { panic!("{tag}") };
+        assert_eq!(get_str(attempt, "kind"), Some("old_spelling_alias"));
+        assert_eq!(get_u64(attempt, "lo"), Some(prefix.len() as u64));
+        let [alias] = rows(&result, "aliases") else { panic!("{tag}") };
+        assert_eq!(get_str(alias, "text"), Some(" namespace legacy { using ::acme::T; } "));
+        assert_eq!(get_u64(alias, "editable_requesters"), Some(0));
+        assert_eq!(rows(alias, "sites").len(), 1);
+        assert!(rows(ladder, "pins").is_empty());
+        assert_eq!(declared_keys(&root).len(), 2);
+        let gate = rows(&result, "rounds")[0].get("publication").unwrap();
+        let shards = wp515::shards(&root, &result, get_u64(gate, "verify_round").unwrap());
+        let [reader] = &shards[..] else { panic!() };
+        assert_eq!(
+            reader.verdict.as_ref().unwrap().kind,
+            slip_model::verdict::VerdictKind::Verified
+        );
+    }
 }
