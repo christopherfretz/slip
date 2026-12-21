@@ -12,6 +12,43 @@ fn wrapped() -> (Projection, Physical) {
 }
 
 #[test]
+fn wp468_pending_wrap_covers_a_definition_only_inside_its_cut() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let live = BTreeSet::from([MOVING, OTHER]);
+    // The tag at 42 wraps [25, 51). A second failure can concern a
+    // replacement list between the same two cuts or just beyond them.
+    for (lo, covered) in [(44, true), (52, false)] {
+        let (mut p, mut table) = shared_opening();
+        let body = site(FILE, lo, lo + 6);
+        let Site::Range(range) = &body else { unreachable!() };
+        let mut definition = slip_reduce::fold::Body::default();
+        definition.subjects.insert(MOVING);
+        table.bodies.sites.insert(range.clone(), definition);
+        let mut pass = Sweep::default();
+        pass.readers.insert(FILE.to_vec(), MOVING);
+        pass.bodies(&table, b"acme", |_| false).unwrap();
+        let group = pass.finish(&Offers::default(), &ContestTally::default()).ladders;
+        p.ladders.bodies.extend(group.bodies);
+        p.ladders.sites.extend(group.sites);
+        p.ladders.units.extend(group.units);
+        let failed =
+            BTreeMap::from([(site(FILE, 42, 43), "diagnostic"), (body.clone(), "binding")]);
+        assert!(p.step(&failed, 1, false, &live, Some(Context { table: &table, rule: &rule })));
+        assert_eq!(p.ladders.sites[&body].number(), 0);
+        let [wrap, second] = p.trials.records.as_slice() else { panic!() };
+        assert_eq!(wrap.get("kind").unwrap().as_str(), Some("wrap"));
+        assert_eq!(p.trials.pending.contains_key(&MOVING), covered);
+        if covered {
+            assert_eq!(second.get("kind").unwrap().as_str(), Some("no_subject"));
+            assert!(p.evidence.is_empty());
+        } else {
+            assert_eq!(second.get("kind").unwrap().as_str(), Some("macro_body"));
+            assert_eq!(p.evidence[0].get("repair").unwrap().as_str(), Some("macro_body"));
+        }
+    }
+}
+
+#[test]
 fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
     let (p, _) = wrapped();
     let gate = publication::Verdict { verify_round: 2, ..Default::default() };
