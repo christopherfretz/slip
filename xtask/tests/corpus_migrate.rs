@@ -7379,3 +7379,61 @@ fn wp466_written_share_uses_only_written_counts() {
     assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
     assert!(String::from_utf8(out).unwrap().contains("moved=88.1%(37/42) moved_written=- "));
 }
+
+/// Review probe (round 3): the `(complete)` marker on excluded-entry class
+/// lines, for every class the survey can write.
+#[test]
+fn zz_wp499_r3_class_lines_mark_only_complete_records() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    let row = |path: &str, class: &str| {
+        object(&[("path", Value::Str(path.into())), ("class", Value::Str(class.into()))])
+    };
+    let mut summary = read_json(&fx.stage.join("summary.json"));
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(true)),
+                ("disabled_by", Value::Array(Vec::new())),
+                (
+                    "excluded",
+                    Value::Array(vec![
+                        row("src/clear.S", "clear"),
+                        row("src/tied.S", "touches_run"),
+                        row("src/cut.S", "incomplete"),
+                        row("src/refused.S", "not_preprocessable"),
+                    ]),
+                ),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+    fs::write(
+        fx.repo.join(targets::REGISTRY),
+        "[mini-slice]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+         tier = \"manual\"\nstate = \"bring-up\"\nonly = [\"src/\"]\n\
+         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
+    )
+    .unwrap();
+    let mut opts = targets::migrate_options(
+        &fx.repo,
+        &targets::load(&fx.repo).unwrap()[0],
+        &RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-slice") },
+    );
+    opts.closed_world = true;
+    let mut buf = Vec::new();
+    let env = fx.env();
+    let rec = migrate::Record::ResultOnly(result_path(&fx.repo, "mini", "legacy", "acme"));
+    migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf).unwrap();
+    let out = String::from_utf8(buf).unwrap();
+    for line in [
+        "  excluded src/clear.S: clear (complete)\n",
+        "  excluded src/tied.S: touches_run (complete)\n",
+        "  excluded src/cut.S: incomplete\n",
+        "  excluded src/refused.S: not_preprocessable\n",
+    ] {
+        assert!(out.contains(line), "missing {line:?}:\n{out}");
+    }
+}
