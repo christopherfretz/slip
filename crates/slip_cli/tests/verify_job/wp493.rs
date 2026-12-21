@@ -1,12 +1,15 @@
 //! WP-493. Compare the roots under the migration rule, keeping the
 //! candidates in the original namespace. Each twin makes the candidate
-//! matter. Keep its selection check when flipping the harmless case.
+//! matter. Check both the evidence and the selection it can affect.
 
 use super::*;
-use FindingKind::{Changed, DerivedChanged, DerivedIndeterminate};
+use FindingKind::{Changed, DerivedChanged};
 use slip_model::keys::Key;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
 use slip_model::verdict::{AttemptBlame, Finding, OneSidedSide};
+
+#[path = "wp494.rs"]
+mod wp494;
 
 const ENABLE: &str = "
 template<bool, class T = void> struct enable_if {};
@@ -40,22 +43,14 @@ fn migrate(name: &str, stays: &str, source: &str) -> Shard {
     v
 }
 
-fn refused(v: &Shard, total: u64) {
+fn refused(v: &Shard) {
     let verdict = v.verdict.as_ref().unwrap();
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-    assert_eq!(verdict.total, total, "{verdict:?}");
     assert!(v.by_outcome.is_none());
 }
 
-// Check each record and its own blame. The reason of another finding
-// in the same shard must never satisfy the check.
-fn row<'a>(
-    v: &'a Shard,
-    kind: FindingKind,
-    name: &str,
-    field: &str,
-    reason: Option<&str>,
-) -> &'a Finding {
+// Check the field on the specific differing outcome, including its image sides.
+fn row<'a>(v: &'a Shard, kind: FindingKind, name: &str, field: &str) -> &'a Finding {
     let list = &v.verdict.as_ref().unwrap().findings;
     let i = list
         .iter()
@@ -68,7 +63,7 @@ fn row<'a>(
             .map(|e| b.names[usize::try_from(e.name).unwrap()].as_str())
     };
     assert_eq!(lookup(&b.fields), Some(field), "{name}");
-    assert_eq!(lookup(&b.reasons), reason, "{name}");
+    assert!(b.reasons.is_empty());
     let f = &list[i];
     assert_ne!(f.pre, f.post);
     assert_eq!(f.pre.is_some() && f.post.is_some(), field != "no_pair");
@@ -83,12 +78,19 @@ fn one_side(v: &Shard, side: OneSidedSide, name: &str) -> Digest {
         .key
 }
 
-fn outer(v: &Shard, inner: &Finding, outer: &Finding) {
-    let i = v.verdict.as_ref().unwrap().findings.iter().position(|f| f == inner).unwrap();
-    assert_eq!(
-        v.blame.as_ref().unwrap().attempts,
-        [AttemptBlame { finding: i as u64, holder: None, outer: outer.key }]
-    );
+// The roster includes all unplaced keys from both images. They are
+// counted separately and must never satisfy a check for differing evidence.
+fn evidence(v: &Shard) -> Vec<&AttemptBlame> {
+    let b = v.blame.as_ref().expect("missing substitution records");
+    assert!(b.reasons.is_empty());
+    let rows: Vec<_> = b.attempts.iter().filter(|a| a.unplaced.is_none()).collect();
+    assert!(!rows.is_empty(), "{b:?}");
+    rows
+}
+
+fn accepted(v: &Shard) {
+    let verdict = v.verdict.as_ref().unwrap();
+    assert!(verdict.kind == VerdictKind::Verified || v.by_outcome.is_some(), "{v:?}");
 }
 
 // The string claim has to cover the qualified name for G-str. A bare tree
@@ -158,39 +160,24 @@ struct Printer {
 };
 void use(Stream &o) { Printer::PrintValue(@::X{}, &o); }
 ";
-    // Printable's deduced return leaves PrintValue unaccounted. The
-    // ellipsis wins twice, but losing the ADL attempt changes the outer
-    // evidence, blocking R4 and then the inner proof.
+    // The lost ADL candidate changes evidence. Both calls select the ellipsis.
     let v = migrate("b", &stays, source);
-    refused(&v, 2);
-    let inner = row(
-        &v,
-        DerivedChanged,
-        "bindings in deduction of template <class, class> typename enable_if<sizeof(T) == 0, type-parameter-0-0 &&>::type old_root::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<Stream &, old_root::X>",
-        "no_pair",
-        Some("outer/unproven"),
-    );
-    assert!(inner.post.is_none());
-    let print = &v.verdict.as_ref().unwrap().findings[1];
-    assert_eq!(print.kind, DerivedIndeterminate);
-    assert_eq!(
-        print.name,
-        "bindings in deduction of template <class> decltype((void)(*os << printable(v))) Printer::PrintValue(const type-parameter-0-0 &, Stream *)<old_root::X>"
-    );
-    assert!(print.pre.is_some() && print.post.is_some() && print.pre != print.post);
-    outer(&v, inner, print);
-    let causes = v.causes.as_ref().unwrap();
-    assert_eq!(causes.names, ["unaccounted substitution/unaccounted"]);
-    assert!(causes.not_waived.iter().any(|n| n.rule == "r4"
-        && n.kind == "deduction"
-        && n.cause == causes.names[0]
-        && n.keys == 1));
-
+    accepted(&v);
+    let rows = evidence(&v);
+    let print = rows
+        .iter()
+        .find(|r| r.pre && r.diagnostic.as_deref() == Some("sema_invalid_operands"))
+        .unwrap();
+    assert!(rows.iter().any(|r| !r.pre && r.key == print.key));
+    let owner = format!("Attempt outer {}", print.key);
+    let lost =
+        rows.iter().find(|r| r.pre && r.kind == "Deduction" && r.places.contains(&owner)).unwrap();
+    assert!(rows.iter().all(|r| r.pre || r.key != lost.key));
     // The operator now enables PrintValue<X> pre, leaving only the
     // ellipsis post. The caller's own unit catches that selection change.
     let w = migrate("bw", &stays.replace("== 0", "!= 0"), source);
-    refused(&w, 2);
-    row(&w, Changed, "use(Stream &)", "ExprWithCleanups", None);
+    refused(&w);
+    row(&w, Changed, "use(Stream &)", "ExprWithCleanups");
     one_side(
         &w,
         OneSidedSide::Pre,
@@ -216,27 +203,18 @@ namespace @ {
 void t() { auto l = [] { CHECK(f()); }; l(); }
 }
 ";
-    // G-str accepts the enclosing function. The lambda has no separate
-    // holder unit for either deduction of the array bound.
+    // The failed deductions use different array bounds. G-str still
+    // accepts the changed spelling and both calls use the member.
     let v = migrate("d", &stays, source);
-    refused(&v, 2);
-    for (n, pre) in [(12, true), (24, false)] {
-        let f = row(
-            &v,
-            DerivedChanged,
-            &format!(
-                "bindings in deduction of template <class, class> typename enable_if<sizeof(T) == 0, type-parameter-0-0 &&>::type old_root::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<old_root::sink &, char[{n}]>"
-            ),
-            "no_pair",
-            Some("place/no-holder-unit"),
-        );
-        assert_eq!(f.pre.is_some(), pre);
-    }
-    assert!(v.blame.as_ref().unwrap().attempts.is_empty());
+    accepted(&v);
+    let rows = evidence(&v);
+    let a = rows.iter().find(|a| a.pre && a.kind == "Deduction").unwrap();
+    let b = rows.iter().find(|a| !a.pre && a.kind == "Deduction").unwrap();
+    assert_ne!(a.key, b.key);
     // At 24 the template beats the pointer conversion only post.
     let w = migrate("dw", &stays.replace("== 0", "== 24"), source);
-    refused(&w, 2);
-    row(&w, Changed, "old_root::t()", "ImplicitCastExpr", None);
+    refused(&w);
+    row(&w, Changed, "old_root::t()", "ImplicitCastExpr");
     one_side(
         &w,
         OneSidedSide::Post,
@@ -269,30 +247,17 @@ struct S {
 };
 }
 ";
-    // A plain unused inline body has a unit and verifies. Its parameter
-    // default instead leaves this built-in selection without a holder.
+    // The built-in wins even with the two extra pre-image attempts.
     let v = migrate("e", &stays, source);
-    refused(&v, 2);
-    let op = row(
-        &v,
-        DerivedChanged,
-        "bindings in deduction of template <class, class> type-parameter-0-0 old_root::Detail::operator|(type-parameter-0-0, type-parameter-0-0)<old_root::S::Flags>",
-        "no_pair",
-        Some("place/no-holder-unit"),
-    );
-    let partial = row(
-        &v,
-        DerivedChanged,
-        "bindings in the match of old_root::enabled<type-parameter-0-0, typename enable_if<(sizeof (E::LARGEST) >= 0), void>::type> for <old_root::S::Flags, void>",
-        "no_pair",
-        Some("outer/unproven"),
-    );
-    assert!(op.post.is_none() && partial.post.is_none());
-    outer(&v, partial, op);
+    accepted(&v);
+    let rows = evidence(&v);
+    for kind in ["Deduction", "PartialMatch"] {
+        assert!(rows.iter().any(|r| r.pre && r.kind == kind), "{rows:?}");
+    }
     // Enabling the operator selects it pre and the built-in post.
     let w = migrate("ew", &stays, &source.replace("B = 2", "B = 2, LARGEST = 2"));
-    refused(&w, 1);
-    row(&w, Changed, "old_root::S::mask(int) const", "ImplicitCastExpr", None);
+    refused(&w);
+    row(&w, Changed, "old_root::S::mask(int) const", "ImplicitCastExpr");
     one_side(
         &w,
         OneSidedSide::Pre,
@@ -316,23 +281,14 @@ template<class T> typename decltype(check(declval<T>()))::missing operator<<(Str
 namespace @ { struct X { operator long() const; }; }
 int use(Stream &s, @::X x) { return s << x; }
 ";
-    // Deducing check<X>'s return while trying operator<< instantiates
-    // the holder only pre. It is counted one-sided, with no finding.
+    // The helper instantiated to deduce the return type remains one-sided.
     let v = migrate("f", stays, source);
-    refused(&v, 2);
-    let pick = row(
-        &v,
-        DerivedChanged,
-        "bindings in deduction of template <class> typename type-parameter-0-0::bad pick(const type-parameter-0-0 &)<old_root::X>",
-        "no_pair",
-        Some("holder/differs"),
-    );
-    assert!(pick.post.is_none());
+    accepted(&v);
+    let rows = evidence(&v);
+    assert!(rows.iter().any(|r| r.pre
+        && r.kind == "Deduction"
+        && r.diagnostic.as_deref() == Some("sema_typename_nested_not_found")));
     let holder = one_side(&v, OneSidedSide::Pre, "check<old_root::X>(const old_root::X &)");
-    assert_eq!(
-        v.blame.as_ref().unwrap().attempts,
-        [AttemptBlame { finding: 0, holder: Some(holder), outer: None }]
-    );
     assert!(v.verdict.as_ref().unwrap().findings.iter().all(|f| f.key != Some(holder)));
     // A valid return type selects the template pre and the member post.
     let w = migrate(
@@ -340,8 +296,8 @@ int use(Stream &s, @::X x) { return s << x; }
         &stays.replace("typename decltype", "decltype").replace("::missing", ""),
         source,
     );
-    refused(&w, 2);
-    row(&w, Changed, "use(Stream &, old_root::X)", "ImplicitCastExpr", None);
+    refused(&w);
+    row(&w, Changed, "use(Stream &, old_root::X)", "ImplicitCastExpr");
     one_side(
         &w,
         OneSidedSide::Pre,
@@ -369,13 +325,12 @@ bool g(const int *a) { return @::hasN(a, a + 2, 1); }
     assert!(v.causes.is_none());
     // The instantiated lambda selects accept(int) only before the move.
     let w = migrate("gw", &format!("{stays}namespace old_root {{ bool accept(int); }}\n"), source);
-    refused(&w, 2);
+    refused(&w);
     row(
         &w,
         DerivedChanged,
         "old_root::hasN<const int *, bool (*)(const int &)>(const int *, const int *, unsigned int, bool (*&&)(const int &))::<default_argument 3>",
         "ImplicitCastExpr",
-        None,
     );
 }
 
@@ -398,25 +353,16 @@ template<class T> struct Switch<T, decltype(declval<Stream &>() << declval<T>())
 };
 int f() { return Switch<@::X>::n; }
 ";
-    // The primary wins twice. The failed partial match changes only in
-    // its evidence and Kiln marks its places incomplete.
+    // Only the failed deduction differs. Compare the partial's outcome
+    // even if Kiln cannot yet place the selection in either image.
     let v = migrate("h", &stays, source);
-    refused(&v, 2);
+    accepted(&v);
+    assert!(evidence(&v).iter().any(|r| r.pre && r.kind == "Deduction"));
     let name = "bindings in the match of Switch<type-parameter-0-0, decltype(declval<Stream &>() << declval<T>())> for <old_root::X, void>";
-    let partial = row(&v, DerivedChanged, name, "edges", Some("place/incomplete"));
-    let op = row(
-        &v,
-        DerivedChanged,
-        "bindings in deduction of template <class> typename enable_if<sizeof(T) == 0, void>::type old_root::operator<<(Stream &, type-parameter-0-0)<old_root::X>",
-        "no_pair",
-        Some("outer/unproven"),
-    );
-    assert!(op.post.is_none());
-    outer(&v, op, partial);
     // Enabling the pre-image operator makes the partial win there.
     let w = migrate("hw", &stays.replace("== 0", "!= 0"), source);
-    refused(&w, 5);
-    row(&w, DerivedChanged, name, "head", Some("attempt/not-attempt"));
-    row(&w, DerivedChanged, "Switch<old_root::X, void>::<definition>", "resolved", None);
-    row(&w, DerivedChanged, "Switch<old_root::X, void>::n::<definition>", "IntegerLiteral", None);
+    refused(&w);
+    row(&w, DerivedChanged, name, "head");
+    row(&w, DerivedChanged, "Switch<old_root::X, void>::<definition>", "resolved");
+    row(&w, DerivedChanged, "Switch<old_root::X, void>::n::<definition>", "IntegerLiteral");
 }
