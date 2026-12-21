@@ -42,6 +42,13 @@ fn pair_not_accepted(summary: &Value, patch: &str) {
         .find(|e| get_str(e, "kind") == Some("directive_pair"))
         .unwrap_or_else(|| panic!("no pair: {map:?}"));
     eprintln!("PAIR STATE {:?}", get_str(pair, "state"));
+    eprintln!("STOP {:?} pins {:?} aliases {:?}", get_str(summary, "stop_reason"), get_u64(summary, "pins_added"), get_u64(summary, "alias_count"));
+    eprintln!("PAIRJSON {pair:?}");
+    for (i, b) in rows(map, "blame").iter().enumerate() {
+        eprintln!("BLAME {i} refutations={} no_verdict={} publication={:?}", rows(b, "refutations").len(), rows(b, "no_verdict").len(), b.get("publication"));
+        for r in rows(b, "refutations") { eprintln!("  REF {r:?}"); }
+    }
+    eprintln!("FROZEN {:?}", summary.get("frozen_observers"));
     eprintln!("PATCH\n{patch}");
     assert!(matches!(get_str(pair, "state"), Some("reverted" | "refuted")), "{pair:?}");
     assert!(!patch.contains("using namespace ::acme;"), "{patch}");
