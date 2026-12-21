@@ -235,3 +235,41 @@ fn diagnostics(v: &super::Shard, pre: &str, post: &str) {
         assert_eq!(row.diagnostic.as_deref(), Some(id));
     }
 }
+
+// h<int>'s signature materializes Id<int> on the first call that needs
+// it. A later use outside the failed deduction must keep the signature in
+// the outcome regardless of which call saw it first. ADL finds the Base
+// overload before the move and the ellipsis wins after it. Both return int.
+// A separate finding on Id::<operands> cannot stand in for the actual
+// Id<int> specialization used by h(2).
+fn reused_signature(name: &str, calls: &str) {
+    let v = migrate(
+        name,
+        "struct Base {};
+namespace old_root { int helper(const Base &); }
+int helper(...);",
+        &format!(
+            "{}\nnamespace @ {{ template<class> struct X : Base {{}}; }}
+template<class T> using Id = decltype(helper(@::X<T>{{}}));
+template<class T> Id<T> h(T);
+template<bool B, class T> using enable_if_t = typename enable_if<B, T>::type;
+template<class T> auto g(T t) -> decltype(h(t), enable_if_t<sizeof(T) == 1, int>());
+int g(...);
+{calls}
+",
+            super::ENABLE
+        ),
+    );
+    refused(&v);
+    row(&v, DerivedChanged, "bindings in alias Id<int>", "slots");
+}
+
+#[test]
+fn wp494_reused_signature_attempt_before_use() {
+    reused_signature("wp494_attempt_before_use", "int r1 = g(1); int r2 = h(2);");
+}
+
+#[test]
+fn wp494_reused_signature_use_before_attempt() {
+    reused_signature("wp494_use_before_attempt", "int r2 = h(2); int r1 = g(1);");
+}
