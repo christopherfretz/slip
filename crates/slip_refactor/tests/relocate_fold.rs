@@ -8682,3 +8682,56 @@ fn wp532_direct_implicit_candidates_keep_their_digest_kinds() {
         assert_eq!(fact.local.iter().filter(|r| r.kind == kind).count(), 1, "{fact:?}");
     }
 }
+
+fn wp532_single_file_residents(fx: &Fixture) -> Vec<slip_model::migrate::ExistingEntry> {
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let mut facts = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap());
+    let fact = facts.next().expect("the file has destination residents");
+    assert!(facts.next().is_none());
+    fact.program_wide.into_iter().chain(fact.local).collect()
+}
+
+// The kind-5 fact lists the residents of each opening individually.
+#[test]
+fn wp532_nested_destination_namespace_has_no_resident_entry() {
+    use slip_model::keys::KeyKind;
+    let src = "namespace acme { namespace inner { int x(); } inline namespace v1 { int y(); } }\n\
+               namespace acme { namespace { int z(){return 0;} } }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-nested", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().filter(|e| e.kind == KeyKind::Function).count(), 3, "{entries:?}");
+    for entry in &entries {
+        assert_ne!(entry.kind, KeyKind::Namespace, "{entries:?}");
+    }
+}
+
+// The public extractor can inspect an error unit before the fold refuses
+// its observer. A namespace variable has a key even when its type is void.
+#[test]
+fn wp532_invalid_namespace_variable_has_no_resident_entry() {
+    let src = "namespace acme { int kept; void broken(1); }\nnamespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-invalid", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    assert!(matches!(fx.fold_with(&mut fx.opts()), Err(FoldError::ObserverErrors { .. })));
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["acme::kept"]);
+}
+
+// A silent substitution failure has a template parent and no individual
+// destination entry. Both function templates and the variable still count.
+#[test]
+fn wp532_failed_substitution_adds_no_resident() {
+    let src = "namespace acme { template<class T> auto h(T t) -> decltype(t.foo()) { return t.foo(); }\n\
+               template<class T> int h(...) { return 1; } int r = h<int>(0);\n\
+               template<class T> struct S; template<class T> struct S<T*> {}; template<class T> struct S<const T> {}; }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-sfinae", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    let mut names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["acme::S", "acme::h", "acme::h", "acme::r"]);
+}
