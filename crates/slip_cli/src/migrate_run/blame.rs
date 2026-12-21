@@ -30,6 +30,7 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
@@ -349,6 +350,19 @@ impl<'a> Index<'a> {
             let path = mark.file.as_slice();
             if self.content(path, post) != Some(point.buffer) || point.offset >= point.buffer.size {
                 return Target::Unattributed;
+            }
+            // Kiln locates a changed string literal at the invocation.
+            // A unique live stringized argument of that exact invocation
+            // can be tried at its next rung. Ambiguity stays unattributed.
+            if !post
+                && mark.node == "StringLiteral"
+                && let Some(args) = self.survey.stringized.get(&(path.to_vec(), point.offset))
+                && let Some(intervals) = self.pre.get(path)
+            {
+                for span in intervals.iter().filter(|span| span.edited && args.contains(span.site))
+                {
+                    found.edited.entry(1).or_default().insert(span.site.clone());
+                }
             }
             located = true;
             self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);

@@ -60,7 +60,8 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
 }
 
 impl Sweep {
-    pub fn new(survey: blame::Survey) -> Self {
+    pub fn new(mut survey: blame::Survey) -> Self {
+        survey.stringized.clear();
         Self { survey, ..Self::default() }
     }
 
@@ -72,7 +73,16 @@ impl Sweep {
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
-                    self.stringized.insert(site(&edits.files[c.file as usize].path, c.lo, c.hi));
+                    let path = &edits.files[c.file as usize].path;
+                    let at = site(path, c.lo, c.hi);
+                    if let Some(m) = &c.macro_site {
+                        self.survey
+                            .stringized
+                            .entry((path.clone(), m.name_start))
+                            .or_default()
+                            .insert(at.clone());
+                    }
+                    self.stringized.insert(at);
                 }
             }
             for row in &edits.reports {
@@ -225,12 +235,11 @@ impl Sweep {
                 .or_default()
                 .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
-        let mut ladders = self.proposals.reduce(|at, _| Base {
+        let mut ladders = self.proposals.reduce(|_, _| Base {
             rank: u32::MAX,
             // The bridge-free migration pass ranks the original last.
-            // A refusal does not erase a proposal. A stringized
-            // spelling is also data, which a name edit cannot preserve.
-            start: self.stringized.contains(at),
+            // The whole-image comparison checks stringized copies too.
+            start: false,
         });
         ladders.bodies = self.bodies;
         let contested = ladders
@@ -981,6 +990,26 @@ impl Projection {
         ])
     }
 
+    // Commit after the decisions for this comparison and before any
+    // further map or judge work. A killed writer leaves earlier files intact.
+    fn flush(
+        &self,
+        basis: &Basis<'_>,
+        round: u64,
+        counts: &Counts,
+        terminal: Option<u64>,
+    ) -> Result<()> {
+        let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
+        let doc = json_obj(vec![
+            ("map_round", json_u64(basis.round)),
+            ("verify_round", json_u64(round)),
+            ("site_ladders", self.report(counts.passes.len() as u64, terminal)),
+        ]);
+        let text = slip_model::json::write_pretty(&doc)
+            .map_err(|e| Failure::Input(format!("site ladders {round}: {e}")))?;
+        super::write_file_atomic(&dir.join(format!("site-ladders-{round}.json")), text.as_bytes())
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn run(
         mut self,
@@ -1016,8 +1045,12 @@ impl Projection {
         let mut terminal = None;
         let mut progress = Progress::default();
         let mut transition = Transition::default();
+        let mut pending = None;
         // The terminal reset gets a confirmation, never another choice.
         loop {
+            if let Some(round) = pending.take() {
+                self.flush(basis, round, &counts, terminal)?;
+            }
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
@@ -1199,6 +1232,7 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
+            pending = Some(round);
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
@@ -1228,6 +1262,8 @@ impl Projection {
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
+                self.checked_slots.clear();
+                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 stop = "pass_abandoned";
                 break;
             }
@@ -1380,6 +1416,9 @@ impl Projection {
                 }
                 break;
             }
+        }
+        if let Some(round) = pending {
+            self.flush(basis, round, &counts, terminal)?;
         }
         // WP-463 permits a terminal confirmation, then each withdrawal
         // removes a write, holds a mover or retires a site/reader pair.
@@ -1983,7 +2022,7 @@ mod tests {
     }
 
     #[test]
-    fn wp471_declined_write_is_judged_but_stringized_data_stays() {
+    fn wp509_declined_and_stringized_writes_start_first_and_units_withdraw_together() {
         let mut pass = Sweep::default();
         let member = site(b"/x.h", 1, 2);
         let other = site(b"/x.h", 3, 4);
@@ -2001,11 +2040,15 @@ mod tests {
         pass.proposals.observe(member.clone(), &[], Reason::SpellRejected);
         pass.proposals.observe(declined.clone(), &[], Reason::SpellRejected);
         pass.stringized.extend([other.clone(), independent.clone()]);
-        let projection = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
         assert_eq!(projection.ladders.sites[&member].number(), 1);
         assert_eq!(projection.ladders.sites[&other].number(), 1);
-        assert_eq!(projection.ladders.sites[&independent].number(), 0);
+        assert_eq!(projection.ladders.sites[&independent].number(), 1);
         assert_eq!(projection.ladders.sites[&declined].number(), 1);
+        projection.ladders.undo(&other);
+        assert_eq!(projection.ladders.sites[&member].number(), 0);
+        assert_eq!(projection.ladders.sites[&other].number(), 0);
+        assert_eq!(projection.ladders.sites[&independent].number(), 1);
         assert!(projection.pins.is_empty());
     }
 
