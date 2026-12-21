@@ -24,7 +24,6 @@ struct Comparison {
     round: u64,
     declared_id: Digest,
     report: Report,
-    checked: MigrationReport,
     evidence: Evidence,
     cpu: u64,
 }
@@ -77,7 +76,7 @@ impl Engine<'_, '_> {
                 return Err(Failure::Input("retry changed the judged declarations".into()));
             }
             let mut evidence = Evidence { inputs: Some(Arc::default()), ..Default::default() };
-            let (report, checked, cost) = basis.compare(
+            let (report, _, cost) = basis.compare(
                 round,
                 (overlay_id, &overlay),
                 (&declaration, declared_id),
@@ -99,7 +98,7 @@ impl Engine<'_, '_> {
                 );
                 self.p.trials.created(&image.set)
             };
-            Ok((Comparison { round, declared_id, report, checked, evidence, cpu }, actual))
+            Ok((Comparison { round, declared_id, report, evidence, cpu }, actual))
         })?;
         match result {
             std::ops::ControlFlow::Continue((_, measured)) => {
@@ -117,11 +116,23 @@ impl Engine<'_, '_> {
         image: &Prepared,
         retry: Option<(Digest, &Measured)>,
     ) -> Result<protocol::Judgment<Measured>> {
-        let Comparison { round, declared_id, report, checked, evidence, cpu } =
+        let Comparison { round, declared_id, report, evidence, cpu } =
             self.compare_prepared(image, retry)?;
         let overlay = &image.overlay;
-        let mut verdict =
-            publication::verdict_of(&report, &checked, overlay, round, BTreeSet::new());
+        let (checked, verdict) = crate::migrate_run::pending::judge(
+            self.basis.store,
+            |id| self.p.survey.pending_sites.get(&id).copied().flatten(),
+            &report,
+            overlay,
+            slip_verify::run::migration::JudgeInput {
+                plan: self.basis.plan_id,
+                declared: declared_id,
+                round,
+                overlay: Digest(image.id.overlay),
+                sites: &image.sites,
+            },
+            BTreeSet::new(),
+        )?;
         let mut base_readers = report.migration_base_readers();
         withdraw::retain_original_base_readers(&mut base_readers, self.basis.tracks, overlay);
         let mut blame = blame::Round::default();
@@ -131,15 +142,6 @@ impl Engine<'_, '_> {
         p.checked_slots.clear();
         let whole = retry.is_none();
         if verdict.missing.is_empty() {
-            if whole {
-                crate::migrate_run::pending::classify_with(
-                    self.basis.store,
-                    |id| p.survey.pending_sites.get(&id).copied().flatten(),
-                    &report,
-                    overlay,
-                    &mut verdict,
-                )?;
-            }
             p.tag_diagnostics(self.context.table, &verdict, overlay, &evidence.diagnosed);
             p.directive_diagnostics(self.context, &verdict, overlay, &evidence.diagnosed);
             blame.failed_bindings = report.migration_refuted_bindings();

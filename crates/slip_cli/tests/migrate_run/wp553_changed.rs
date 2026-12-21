@@ -124,3 +124,50 @@ fn wp553_ladder_preserves_the_skipped_stringized_argument() {
 fn wp553_rule_match_preserves_the_skipped_stringized_argument() {
     alternate("wp553-string-ordinary", false, STRING, 108);
 }
+
+fn judged_group(tag: &str, applied: bool, caller: &str) {
+    let root = test_root(tag);
+    let mut reader = "#include \"hook.h\"\n#include \"dep/observe.h\"\nint other();\n".to_string();
+    if applied {
+        reader.push_str("namespace legacy {int independent();}\n");
+    }
+    let result = wp438_judge::run_with_options(
+        &root,
+        "4",
+        "namespace legacy { int target(){return 1;} }\n#include \"hook.h\"\nint use(){return OWN_FLAG;}\nnamespace legacy { int spare(); }\n",
+        "",
+        &[
+            ("c.cpp", &reader),
+            ("hook.h", "#define OWN_FLAG legacy::target()\n"),
+            (
+                "dep/observe.h",
+                "#if !defined(OWN_FLAG) || defined(ALTERNATE)\n#include \"call.h\"\n#endif\n",
+            ),
+            ("dep/call.h", caller),
+        ],
+        &["--max-rounds", "20", "--judged-control"],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_str(&result, "stop_reason"), Some("gate_rejected"));
+    let [issue] = result.get("refutations").unwrap().as_array().unwrap() else { panic!() };
+    assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
+    assert_eq!(issue.get("observer"), unit(&result, "/c.cpp").get("observer"));
+}
+
+#[test]
+fn wp551_applied_group_blocks_rebinding() {
+    judged_group("wp551-applied-call", true, SHADOW);
+}
+#[test]
+fn wp551_applied_group_blocks_stringization() {
+    judged_group("wp551-applied-string", true, STRING);
+}
+#[test]
+fn wp551_deferred_group_blocks_rebinding() {
+    judged_group("wp551-deferred-call", false, SHADOW);
+}
+#[test]
+fn wp551_deferred_group_blocks_stringization() {
+    judged_group("wp551-deferred-string", false, STRING);
+}
