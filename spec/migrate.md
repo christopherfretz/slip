@@ -4396,6 +4396,10 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged.
 
+[WP-543](landed/migrate/WP-463.md#ending-an-isolation-wp-543) reserves
+the final two judgments after isolation begins and describes the
+withdrawal and publication report.
+
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice
 and continue with later candidates if needed. A numeric rung in the J0 table

@@ -88,7 +88,8 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
     let mut patches = Vec::new();
     for reverse in [false, true] {
         let root = test_root("wp522-fresh");
-        let result = run(&root, reverse, "8");
+        // Allow all seven choices before reaching the reserve.
+        let result = run(&root, reverse, "9");
         let ladder = report(&result);
         let passes = rows(ladder, "blame");
         assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
@@ -169,7 +170,8 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
 #[test]
 fn wp522_budget_stops_before_the_second_half() {
     let root = test_root("wp522-ceiling");
-    let result = run(&root, false, "4");
+    // Four choices, then a terminal check and at most one withdrawal.
+    let result = run(&root, false, "6");
     let ladder = report(&result);
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     let last = checkpoint(&root, &rows(ladder, "blame")[3]);

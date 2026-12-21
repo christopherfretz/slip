@@ -229,7 +229,18 @@ fn wp518_withdrawal_does_not_break_clean_readers() {
     let restored = passes.last().unwrap();
     assert_eq!(prior.get("overlay"), restored.get("overlay"));
     assert_eq!(rows(prior, "refutations"), rows(restored, "refutations"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    // WP-543. This run exhausted its one choice without entering
+    // isolation. The ordinary withdrawal and rollback still ran.
+    let end = ladder.get("end_state").unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("judge_budget_without_reserve"));
+    assert_eq!(end.get("reason"), summary.get("stop_reason"));
+    assert_eq!(end.get("published"), Some(&Value::Bool(false)));
+    assert_eq!(rows(end, "rejected_readers"), std::slice::from_ref(writer));
+    assert_eq!(rows(end, "withdrawn_readers"), std::slice::from_ref(writer));
+    assert_eq!(rows(end, "withdrawn_entities"), rows(event, "entities"));
+    for file in ["inner.h", "m.cpp", "lib.h"] {
+        assert!(rows(end, "withdrawn_files").iter().any(|v| v.as_str().unwrap().ends_with(file)));
+    }
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
 }
 
