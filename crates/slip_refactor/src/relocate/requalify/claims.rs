@@ -1091,6 +1091,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // A dependent call can lack a single anchor but still
                             // have a closed definition set. Use only the recorded
                             // argument copies. Stringized text keeps its own path.
+                            // rows.rs:2161 already requires an owned argument landing.
                             let unnamed_argument = read_argument
                                 && file_cache.class(file) == FileClass::Owned
                                 && site_reads

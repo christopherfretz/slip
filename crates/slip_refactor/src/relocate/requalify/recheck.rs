@@ -101,6 +101,7 @@ pub fn recheck_definitions(
             else {
                 continue;
             };
+            // spell.rs:672,710 restrict these offers to exact file or argument ranges.
             if range.tier == Tier::MacroBody {
                 continue;
             }

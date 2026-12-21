@@ -400,6 +400,7 @@ fn check_definition(
         match fate {
             Fate::Delivered { at } if delivered.insert(at) => (),
             Fate::Dropped { .. } => (),
+            // A name here is off directive lines, and _Pragma consumes a string literal (Kiln fates.rs:75).
             _ => return Spelling::NotSeen,
         }
     }
@@ -1762,6 +1763,14 @@ mod tests {
     }
 
     fn parse<T: Send>(source: &str, check: impl FnOnce(&Unit<'_>, &Input<'_>) -> T + Send) -> T {
+        parse_with_errors(source, 0, check)
+    }
+
+    fn parse_with_errors<T: Send>(
+        source: &str,
+        expected_errors: u32,
+        check: impl FnOnce(&Unit<'_>, &Input<'_>) -> T + Send,
+    ) -> T {
         let snippet = slip_kiln::snippet::Snippet {
             files: &[("main.cpp", source)],
             main: "main.cpp",
@@ -1772,7 +1781,7 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
-                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                assert_eq!(p.errors, expected_errors, "{}", p.diagnostics);
                 let input = Input {
                     ast: p.ast,
                     sm: p.sm,
@@ -1786,13 +1795,17 @@ mod tests {
     }
 
     fn single_delivery(body: &str, invocation: &str) -> Spelling {
+        one_row(body, invocation, 0)
+    }
+
+    fn one_row(body: &str, invocation: &str, errors: u32) -> Spelling {
         let source = format!(
             "namespace acme {{ template<class T> int pick(T); template<class T> int pickZ(T); }}
 int log(const char *);
 #define BOTH(c) {body}
 template<class T> int call(T x) {{ return BOTH({invocation}); }}"
         );
-        parse(&source, |unit, input| {
+        parse_with_errors(&source, errors, |unit, input| {
             let lo = u32::try_from(source.rfind("acme::pick").unwrap()).unwrap();
             let hi = lo + 10;
             let (first, _) = unit
@@ -1816,6 +1829,15 @@ template<class T> int call(T x) {{ return BOTH({invocation}); }}"
             let rows = &answers[&(lo, hi)];
             assert_eq!(rows.len(), 1, "{body}");
             assert_eq!(check_definition_row(unit, rows[0].0, &ob), Spelling::Holds, "{body}");
+            if errors != 0 {
+                use slip_kiln::kiln::pp::{Fate, SpelledIn};
+                let record = unit.pp_record().unwrap();
+                let at = unit.ast().written_refs.get(rows[0].0).range.lo;
+                let SpelledIn::Arg(token) = record.spelled_in(unit.sm(), at) else {
+                    panic!("expected a macro argument");
+                };
+                assert!(record.fates(unit.sm(), token).any(|(_, fate)| fate == Fate::Unrecorded));
+            }
             check_definition(unit, input, &ob, &answers)
         })
     }
@@ -1832,6 +1854,43 @@ template<class T> int call(T x) {{ return BOTH({invocation}); }}"
         // planner control and would leave this token delivered twice.
         assert_eq!(single_delivery("(c)(x)", "acme::pick"), Spelling::Holds);
         assert_eq!(single_delivery("((c)(x) + (c##Z)(x))", "acme::pick"), Spelling::NotSeen);
+    }
+
+    const INVOKED_DEFS: &str =
+        "\n#define pick(...) 1\n#define DISCARD(...)\n#define EXPAND(...) DISCARD(__VA_ARGS__)";
+
+    #[test]
+    fn wp527_a_matching_delivery_cannot_cover_an_invoked_copy() {
+        assert_eq!(
+            single_delivery(&format!("(c)(x){INVOKED_DEFS}"), "acme::pick"),
+            Spelling::Holds
+        );
+        assert_eq!(
+            single_delivery(&format!("(c)(x) EXPAND(c()){INVOKED_DEFS}"), "acme::pick"),
+            Spelling::NotSeen
+        );
+    }
+
+    #[test]
+    fn wp527_a_matching_delivery_cannot_cover_a_regrouped_copy() {
+        // An invocation split across the replacement and the caller is
+        // still exact. BOTH(acme::pick) x) expands to APPLY(acme::pick, x).
+        assert_eq!(
+            single_delivery("APPLY(c,\n#define APPLY(a,b) (a)(b)", "acme::pick) x"),
+            Spelling::Holds
+        );
+        // The same name is also passed to IGNORE. With no parentheses
+        // around the braced expression the comma splits the arguments.
+        // Kiln diagnoses and regroups them, leaving that copy Unrecorded.
+        let defs = "\n#define IGNORE(a)";
+        assert_eq!(
+            single_delivery(&format!("(c)(x) IGNORE((S{{c,0}})){defs}"), "acme::pick"),
+            Spelling::Holds
+        );
+        assert_eq!(
+            one_row(&format!("(c)(x) IGNORE(S{{c,0}}){defs}"), "acme::pick", 1),
+            Spelling::NotSeen
+        );
     }
 
     #[test]
