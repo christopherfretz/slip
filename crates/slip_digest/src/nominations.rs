@@ -1,0 +1,288 @@
+//! WP-515. Kiln's per-directive answer in the comparison's key space.
+//! The moved-only WP-255 answer decides whether to ask. For the comparison
+//! ask about every declaration, including overloads that did not move.
+use crate::{Input, Options, Output, Relax, keys::KeyRes, units::Written, walk::Walk};
+use slip_kiln::kiln::{
+    ast::{
+        DeclId,
+        decl::DeclKind,
+        written_refs::{QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteState, WrittenRefId},
+    },
+    directive_witnesses::{
+        DirectiveLookup, DirectiveWitness, MovedDeclarations, UsingDeclarationRoutes,
+        UsingDirectiveWitnessIndex, UsingDirectiveWitnesses, using_declaration_routes,
+    },
+    source::Span,
+};
+use slip_model::{Digest, keys::KeyKind};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// A physical written range in this image, in subject coordinates.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Source {
+    pub file: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub directive: Source,
+    pub uses: Result<Vec<Use>, Option<Source>>,
+}
+
+/// One written lookup. `outcome` includes the containing unit and its
+/// separately digested parts. No selected entity means definition lookup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub site: Source,
+    pub role: u8,
+    pub selected: Option<Digest>,
+    pub supplied: BTreeSet<Digest>,
+    pub found: BTreeSet<Digest>,
+    pub outcome: Vec<(Digest, Digest)>,
+    pub routes: BTreeSet<(Digest, Source)>,
+}
+
+/// Step 4, on the same parse and with the same strict and relaxed walk.
+/// Only keys requested by a witnessed post-image directive are queried.
+pub fn pre_image(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    relax: Option<Relax<'_>>,
+    wanted: &BTreeSet<Digest>,
+) -> Output {
+    crate::walk::run_relaxed(input, options, &[], relax, |w, written, mut out| {
+        collect(w, written, &mut out, wanted);
+        out
+    })
+}
+
+pub(crate) fn collect(
+    w: &mut Walk<'_>,
+    written: &[Written],
+    out: &mut Output,
+    wanted: &BTreeSet<Digest>,
+) {
+    if wanted.is_empty() {
+        return;
+    }
+    let Ok(decl_count) = u32::try_from(w.ast.decls.len()) else { return };
+    let all: Vec<_> = (1..=decl_count).map(DeclId::new).collect();
+    let mut index = UsingDirectiveWitnessIndex::new(w.ast, w.sm, MovedDeclarations::Decls(&all));
+    let mut units: HashMap<DeclId, Vec<&Written>> = HashMap::new();
+    for u in written {
+        if let Some(d) = u.entity {
+            units.entry(d).or_default().push(u);
+        }
+    }
+    let mut introductions: HashMap<DeclId, Vec<WrittenRefId>> = HashMap::new();
+    for (id, r) in w.ast.written_refs.iter() {
+        if let Some(d) = r.enclosing
+            && matches!(w.ast.decls.get(d).kind(), DeclKind::Using | DeclKind::UsingDirective)
+        {
+            introductions.entry(d).or_default().push(id);
+        }
+    }
+    let mut offsets = BTreeMap::<Digest, usize>::new();
+    let mut reader = Reader { w, units, introductions };
+    for u in written.iter().filter(|u| u.kind == KeyKind::UsingDirective && wanted.contains(&u.key))
+    {
+        let Some(Some(list)) = out.directives.get_mut(&u.key) else { continue };
+        let at = offsets.entry(u.key).or_default();
+        let Some(slot) = list.get_mut(*at) else { continue };
+        *at += 1;
+        let Some(d) = u.entity else { continue };
+        let Some(directive) = reader.declaration(d) else { continue };
+        let uses = match index.query(d) {
+            UsingDirectiveWitnesses::Exact(ws) => reader.uses(d, ws),
+            UsingDirectiveWitnesses::Unknown(gaps) => {
+                Err(gaps.iter().find_map(|g| reader.lookup_site(g.lookup?)))
+            }
+        };
+        slot.evidence = Some(Evidence { directive, uses });
+    }
+}
+
+struct Reader<'a, 'b> {
+    w: &'a mut Walk<'b>,
+    units: HashMap<DeclId, Vec<&'a Written>>,
+    introductions: HashMap<DeclId, Vec<WrittenRefId>>,
+}
+
+impl Reader<'_, '_> {
+    fn source(&self, span: Span) -> Option<Source> {
+        let (file, lo) = self.w.sm.offset_of(span.lo)?;
+        let (other, hi) = self.w.sm.offset_of(span.hi)?;
+        let file_path = (self.w.subject_path)(file);
+        (file == other && lo < hi && !file_path.is_empty()).then_some(Source {
+            file: file_path,
+            lo: lo.into(),
+            hi: hi.into(),
+        })
+    }
+
+    fn lookup_site(&self, lookup: DirectiveLookup) -> Option<Source> {
+        let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) = lookup
+        else {
+            return None;
+        };
+        self.source(self.w.ast.written_refs.get(id).range)
+    }
+
+    fn declaration(&self, d: DeclId) -> Option<Source> {
+        let ast = self.w.ast;
+        let refs = &ast.written_refs;
+        let mut terminal = false;
+        for &id in self.introductions.get(&d)? {
+            let r = refs.get(id);
+            if r.flags & (REF_INEXACT | REF_UNRESOLVED) != 0
+                || refs.route_state_of(refs.route_set_id(id)) != RouteState::Complete
+                || refs.routes(id).iter().any(|route| {
+                    !refs.qual_steps(route).is_empty()
+                        || !refs.route_udirs(route).is_empty()
+                        || ast.decls.get(ast.strip_shadow(route.found)).kind()
+                            == DeclKind::NamespaceAlias
+                })
+            {
+                return None;
+            }
+            terminal |= matches!(r.role, RefRole::UsingDecl | RefRole::UsingDirective);
+        }
+        if !terminal {
+            return None;
+        }
+        self.source(ast.decl_extents.get(d)?.full)
+    }
+
+    fn key(&mut self, d: DeclId) -> Option<Digest> {
+        let entity = self.w.entity(self.w.ast.strip_shadow(d));
+        let KeyRes::Key { id, cause: None, .. } = self.w.key(entity) else { return None };
+        Some(id)
+    }
+
+    /// A directive path omits inline namespaces and anonymous records.
+    /// Check the full namespace steps on the selected or definition route.
+    fn direct_route(&self, d: DeclId, x: &DirectiveWitness) -> bool {
+        let refs = &self.w.ast.written_refs;
+        let routes = match x.lookup {
+            DirectiveLookup::Written(id) if x.selected => refs.route_set_id(id),
+            DirectiveLookup::Written(_) => return true,
+            DirectiveLookup::Definition { entry, candidate } => {
+                refs.pattern_ord_route_set_id(entry, candidate).or_else(|| refs.route_set_id(entry))
+            }
+            _ => return false,
+        };
+        let Some(set) = routes else {
+            return false;
+        };
+        if refs.route_state_of(routes) != RouteState::Complete {
+            return false;
+        }
+        let mut seen = false;
+        for route in refs.routes_of(set).iter().filter(|r| r.found == x.found) {
+            let steps = refs.qual_steps(route);
+            if steps.contains(&QualStep::Udir(d)) {
+                if steps != [QualStep::Udir(d)] {
+                    return false;
+                }
+                seen = true;
+            }
+        }
+        seen
+    }
+
+    fn uses(&mut self, d: DeclId, ws: Vec<DirectiveWitness>) -> Result<Vec<Use>, Option<Source>> {
+        let mut groups = BTreeMap::<usize, Vec<DirectiveWitness>>::new();
+        for x in ws {
+            let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) =
+                x.lookup
+            else {
+                return Err(self.lookup_site(x.lookup));
+            };
+            if x.path != [d] || !self.direct_route(d, &x) {
+                return Err(self.lookup_site(x.lookup));
+            }
+            groups.entry(id.index()).or_default().push(x);
+        }
+        let mut result = Vec::new();
+        for group in groups.into_values() {
+            let site = self.lookup_site(group[0].lookup).ok_or(None)?;
+            result.push(self.read(site.clone(), &group).ok_or(Some(site))?);
+        }
+        Ok(result)
+    }
+
+    fn read(&mut self, site: Source, group: &[DirectiveWitness]) -> Option<Use> {
+        let ast = self.w.ast;
+        let (id, definition) = match group[0].lookup {
+            DirectiveLookup::Written(id) => (id, false),
+            DirectiveLookup::Definition { entry, .. } => (entry, true),
+            _ => return None,
+        };
+        let row = ast.written_refs.get(id);
+        let mut found = BTreeSet::new();
+        let mut supplied = BTreeSet::new();
+        for x in group {
+            let key = self.key(x.found)?;
+            found.insert(key);
+            if x.selected {
+                supplied.insert(key);
+            }
+        }
+        let selected = if definition { None } else { Some(self.key(row.entity?)?) };
+        let mut routes = BTreeSet::new();
+        let bindings = match using_declaration_routes(ast, self.w.sm, id, None) {
+            UsingDeclarationRoutes::Selected { binding, .. } if !definition => vec![binding],
+            UsingDeclarationRoutes::Several { bindings, .. } if !definition => bindings,
+            UsingDeclarationRoutes::Definition { candidates, .. } if definition => {
+                candidates.into_iter().collect::<Result<Vec<_>, _>>().ok()?
+            }
+            _ => return None,
+        };
+        for x in group.iter().filter(|x| definition || x.selected) {
+            if !bindings.iter().any(|b| b.found == x.found) {
+                return None;
+            }
+        }
+        for binding in bindings {
+            for step in binding.chain {
+                if ast.decls.get(step.decl).kind() != DeclKind::Using {
+                    return None;
+                }
+                let units = self.units.get(&self.w.entity(step.decl))?;
+                let u = units.iter().find(|u| {
+                    u.kind == KeyKind::UsingDeclaration && u.cause().is_none() && !u.collided
+                })?;
+                routes.insert((u.key, self.declaration(step.decl)?));
+            }
+        }
+        // A local declaration can belong to a function's stream. Follow
+        // Kiln's containment only as far as the first recorded owner.
+        let mut owner = row.enclosing?;
+        let mut outcome = Vec::new();
+        for _ in 0..ast.decls.len() {
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::TranslationUnit | DeclKind::Namespace
+            ) {
+                return None;
+            }
+            if let Some(units) = self.units.get(&self.w.entity(owner)) {
+                for u in units {
+                    if u.cause().is_some() || u.collided {
+                        return None;
+                    }
+                    outcome.push((u.key, u.digest));
+                }
+                break;
+            }
+            owner = ast.semantic_parent(owner)?;
+        }
+        if outcome.is_empty() {
+            return None;
+        }
+        outcome.sort_unstable();
+        Some(Use { site, role: row.role as u8, selected, supplied, found, outcome, routes })
+    }
+}

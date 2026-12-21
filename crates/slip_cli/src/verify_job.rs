@@ -16,7 +16,8 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
-use std::collections::{BTreeMap, HashSet};
+mod witness;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -29,7 +30,7 @@ use slip_digest::spelling::{
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
-    Relax, RelaxScope, RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed,
+    Relax, RelaxScope, RelaxSide, RelaxTables, digest_kept, digest_relaxed,
     markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
@@ -245,6 +246,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let fixed = std::mem::take(&mut output.fixed);
         Some(publish_ownership_lists(store, &made, &fixed, published)?)
     };
+    let created = params.declared.created();
+    output.imports.retain(|row| {
+        created.binary_search(&row.declaration).is_ok()
+            && created.binary_search(&row.shadow).is_ok()
+    });
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
@@ -341,6 +347,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
+        &post
+            .directives
+            .values()
+            .flatten()
+            .flatten()
+            .filter_map(|d| d.evidence.as_ref().map(|_| d.whole))
+            .collect(),
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -360,11 +373,19 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.operands_one_sided = comparison.operands_one_sided;
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
+    let created: Vec<_> = params
+        .declared
+        .created()
+        .iter()
+        .copied()
+        .filter(|k| comparison.used.binary_search(k).is_ok())
+        .collect();
     let matched = cleared_nominations(
         &comparison.findings,
         &pre_image.directives,
         &post.directives,
         &post.nomination_witnesses,
+        through.as_ref().map(|t| (t.loaded.overlay(), created.as_slice())),
     );
     if matched.moved_parent != 0 {
         post.counters.push(Counter {
@@ -372,7 +393,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             value: matched.moved_parent,
         });
     }
-    let pairs = &matched.clear;
+    let pairs = &matched.accepted;
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post, pairs);
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
@@ -512,6 +533,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
+    for f in &mut v.findings {
+        if let Some(reason) = f.key.and_then(|key| matched.failures.get(&key)) {
+            clip_message(&format!("{} [{reason}]", f.name)).clone_into(&mut f.name);
+        }
+    }
     post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
     Ok(post.finish(&mut shard, v))
 }
@@ -1260,6 +1286,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    wanted: &BTreeSet<Digest>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1321,22 +1348,28 @@ fn pre_image(
                                 );
                                 let pre_opts =
                                     Options { read_only: ReadOnly::files(&ro_files), ..options };
-                                digest_relaxed(
+                                slip_digest::nominations::pre_image(
                                     input,
                                     &pre_opts,
-                                    &[],
-                                    Relax::for_pre(t, scope, edits)
-                                        .with_main(unit.private_main_file()),
+                                    Some(
+                                        Relax::for_pre(t, scope, edits)
+                                            .with_main(unit.private_main_file()),
+                                    ),
+                                    wanted,
                                 )
                             }
-                            (Some(t), None) => digest_relaxed(
+                            (Some(t), None) => slip_digest::nominations::pre_image(
                                 input,
                                 &options,
-                                &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits)
-                                    .with_main(unit.private_main_file()),
+                                Some(
+                                    Relax::for_strings(t, RelaxSide::Pre, edits)
+                                        .with_main(unit.private_main_file()),
+                                ),
+                                wanted,
                             ),
-                            (None, _) => digest(input, &options),
+                            (None, _) => {
+                                slip_digest::nominations::pre_image(input, &options, None, wanted)
+                            }
                         };
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
@@ -1575,18 +1608,20 @@ type Directives = BTreeMap<Digest, Option<Vec<slip_digest::DirectiveOccurrence>>
 
 #[derive(Default)]
 struct MatchedNominations {
-    clear: Vec<ClearedNomination>,
+    accepted: Vec<ClearedNomination>,
     moved_parent: u64,
+    failures: BTreeMap<Digest, String>,
 }
 
-/// WP-492: match a removed key against the added key's whole reading.
-/// Positions are for reporting only. A repeat must have the same file
-/// multiset on both sides and Kiln must clear every occurrence.
+/// Match each removed key against the added key's whole reading. WP-492
+/// requires every occurrence to be clear. WP-515 additionally matches
+/// physical sites and compares the exact lookup records on both images.
 fn cleared_nominations(
     findings: &[Finding],
     pre: &Directives,
     post: &Directives,
     answers: &[(Digest, NominationWitnesses)],
+    image: Option<(&Overlay, &[Digest])>,
 ) -> MatchedNominations {
     let mut result = MatchedNominations::default();
     let removed: HashSet<_> =
@@ -1626,9 +1661,19 @@ fn cleared_nominations(
         let Ok(i) = answers.binary_search_by_key(&added, |a| a.0) else { continue };
         if matches!(answers[i].1, NominationWitnesses::Clear) {
             *slot = Some(ClearedNomination { removed: whole, added, sites });
+        } else if let (NominationWitnesses::Witnessed(_), Some((overlay, created))) =
+            (&answers[i].1, image)
+        {
+            match witness::same(before, after, overlay, created) {
+                Ok(sites) => *slot = Some(ClearedNomination { removed: whole, added, sites }),
+                Err(reason) => {
+                    result.failures.insert(whole, reason.clone());
+                    result.failures.insert(added, reason);
+                }
+            }
         }
     }
-    result.clear = pairs.into_values().flatten().collect();
+    result.accepted = pairs.into_values().flatten().collect();
     result
 }
 
@@ -1767,6 +1812,7 @@ impl Post {
                 kept: output.kept,
                 named: output.named,
                 named_more: output.named_more,
+                created: output.imports,
             }),
             digests: output.digests,
             differing: 0,
@@ -2048,7 +2094,7 @@ fn blame_section(
         .iter()
         .chain(&reasons)
         .map(|&(_, n)| n)
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -2093,7 +2139,7 @@ fn causes_section(
     let names: Vec<String> = listed
         .iter()
         .map(|&(_, c)| c)
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -2310,7 +2356,7 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
 fn cmdline_skipped_section(
     groups: &[slip_digest::CmdlineSkippedGroup],
 ) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
-    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>;
     let mut by_site: SiteMap = BTreeMap::new();
     for g in groups {
         if g.count == 0 {
@@ -3568,8 +3614,19 @@ mod tests {
             use super::super::{Directives, cleared_nominations};
             use slip_digest::{DirectiveOccurrence, NominationWitnesses as Witness};
             use slip_model::verdict::DirectiveSite;
-            let site = DirectiveSite { file: b"/s/a.h".to_vec(), line: 1, column: 1 };
-            let same = Some(vec![DirectiveOccurrence { whole: d(1), moved_parent: false, site }]);
+            let site = DirectiveSite {
+                witnesses: 0,
+                widened: Vec::new(),
+                file: b"/s/a.h".to_vec(),
+                line: 1,
+                column: 1,
+            };
+            let same = Some(vec![DirectiveOccurrence {
+                whole: d(1),
+                moved_parent: false,
+                site,
+                evidence: None,
+            }]);
             let pre = Directives::from([(d(1), same.clone())]);
             let post = Directives::from([(d(2), same.clone()), (d(3), same)]);
             let findings = [
@@ -3577,15 +3634,16 @@ mod tests {
                 Finding { kind: FindingKind::Added, ..finding(2) },
                 Finding { kind: FindingKind::Added, ..finding(3) },
             ];
-            let pair =
-                |answers: &[_]| cleared_nominations(&findings[..2], &pre, &post, answers).clear;
+            let pair = |answers: &[_]| {
+                cleared_nominations(&findings[..2], &pre, &post, answers, None).accepted
+            };
             assert_eq!(pair(&[(d(2), Witness::Clear)]).len(), 1);
             assert!(pair(&[]).is_empty());
             assert!(pair(&[(d(1), Witness::Clear)]).is_empty());
             assert!(pair(&[(d(2), Witness::Unknown(vec![]))]).is_empty());
             assert!(pair(&[(d(1), Witness::Clear), (d(2), Witness::Witnessed(1))]).is_empty());
             let both = [(d(2), Witness::Clear), (d(3), Witness::Clear)];
-            assert!(cleared_nominations(&findings, &pre, &post, &both).clear.is_empty());
+            assert!(cleared_nominations(&findings, &pre, &post, &both, None).accepted.is_empty());
         }
 
         /// The walk's record of keys `1..=n`, each a substitution unit

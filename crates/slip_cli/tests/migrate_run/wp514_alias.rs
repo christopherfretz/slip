@@ -69,27 +69,10 @@ fn whole() -> String {
 
 #[test]
 fn wp514_split_directive_reaches_the_mover_through_the_trial() {
-    // Today's WP-255 verdict for this untouched file-scope nomination.
-    // Revisit with WP-492 integration when its outcome can be proved.
+    // WP-515 pairs the two directive findings through the exact witnesses.
     let root = test_root("wp514-split");
     let result = run(&root, SPLIT, DIRECTIVE, &format!("{OLD}{USE}"), STAY, &[]);
-    let ladder = report(&result);
-    assert_eq!(rows(ladder, "repairs").len(), 2);
-    for r in rows(ladder, "repairs") {
-        assert_eq!(get_str(r, "text"), Some(ALIAS));
-        assert_eq!(r.get("insertion"), rows(ladder, "repairs")[0].get("insertion"));
-    }
-    assert!(rows(ladder, "pins").is_empty());
-    assert!(rows(ladder, "aliases").is_empty());
-    let findings = rows(&rows(ladder, "blame")[1], "refutations");
-    assert_eq!(findings.len(), 2);
-    for (f, kind, side) in [(&findings[0], "Removed", "pre"), (&findings[1], "Added", "post")] {
-        let e = f.get("evidence").unwrap();
-        assert_eq!(get_str(e, "kind"), Some(kind));
-        assert_eq!(get_str(e.get(side).unwrap(), "node"), Some("using_directive"));
-    }
-    assert_eq!(get_str(&result, "stop_reason"), Some("incomplete_verification"));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    accepted(&root, &result, 2);
 }
 
 #[test]

@@ -1528,6 +1528,7 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         let mut s = ok_shard(obs, v, None);
         if has_rules {
             s.rule_use = Some(RuleUse {
+                created: Vec::new(),
                 rules,
                 uses: Vec::new(),
                 kept: Vec::new(),
@@ -1788,8 +1789,14 @@ fn existing_shard(
         findings: vec![],
     };
     let mut s = ok_shard(obs, verdict, None);
-    s.rule_use =
-        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
+    s.rule_use = Some(RuleUse {
+        created: Vec::new(),
+        rules,
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     // WP-150: a shard with a rule-use section carries its ownership section.
     s.ownership = Some(Vec::new());
     if !existing.is_empty() || !local.is_empty() {
@@ -2644,7 +2651,13 @@ fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
         nominations: vec![ClearedNomination {
             removed: key(9),
             added: key(10),
-            sites: vec![DirectiveSite { file: b"d.h".to_vec(), line: 7, column: 3 }],
+            sites: vec![DirectiveSite {
+                witnesses: 0,
+                widened: Vec::new(),
+                file: b"d.h".to_vec(),
+                line: 7,
+                column: 3,
+            }],
         }],
     });
     for name in [NOMINATIONS_COUNTER, NOMINATIONS_CLEAR_COUNTER, "verify.outcome.waived"] {

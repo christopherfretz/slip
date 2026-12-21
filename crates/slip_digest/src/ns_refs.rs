@@ -1399,6 +1399,8 @@ fn directive_occurrence(
         file,
         line: u64::from(pos.line),
         column: u64::from(pos.col),
+        witnesses: 0,
+        widened: Vec::new(),
     };
     let (whole, moved_parent) = if w.ns_refs.part.contains_key(&d) {
         let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
@@ -1417,7 +1419,7 @@ fn directive_occurrence(
     } else {
         (u.key, false)
     };
-    Some(crate::DirectiveOccurrence { whole, moved_parent, site })
+    Some(crate::DirectiveOccurrence { whole, moved_parent, site, evidence: None })
 }
 
 /// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace

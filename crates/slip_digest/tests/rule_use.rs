@@ -155,6 +155,7 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         kept: Vec::new(),
         named: Vec::new(),
         named_more: [0; 3],
+        imports: Vec::new(),
         made: Vec::new(),
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
@@ -518,4 +519,43 @@ fn a_deep_stop_counts_the_same_in_every_order() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn wp512_only_the_selected_overload_supplies_a_lookup() {
+    use slip_model::migrate::MigrateRule;
+    common::on_walk_stack(|| {
+        let rules =
+            RuleTable::new(vec![MigrateRule::parse("acme", "legacy").unwrap().to_key_rule()])
+                .unwrap();
+        let files = [(
+            "main.cpp",
+            "namespace acme { void f(int); } namespace legacy { using ::acme::f; void f(double); } void g() { legacy::f(1.5); }",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let on = walk(&input, &rules, true);
+                assert_eq!(on.imports.len(), 1);
+                assert!(!on.imports[0].resolved);
+                same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
+            },
+        )
+        .unwrap();
+    });
 }

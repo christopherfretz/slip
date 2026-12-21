@@ -3050,25 +3050,46 @@ fn check_waived_findings(entry: &Value, item: &Value) -> Option<()> {
     let Some(sites) = get_field(entry, "nominations") else {
         return (direct == 0).then_some(());
     };
-    if direct == 0
-        || get_u64(item, "nominations")? != direct
-        || get_u64(item, "nominations_clear")? != direct
+    let count =
+        |field| if get_field(item, field).is_some() { get_u64(item, field) } else { Some(0) };
+    let clear = count("nominations_clear")?;
+    let same = count("witnessed_same")?;
+    if direct == 0 || get_u64(item, "nominations")? != direct || clear.checked_add(same)? != direct
     {
         return None;
     }
+    let mut witnessed = BTreeSet::new();
+    let mut marked = BTreeSet::new();
     let mut pairs = BTreeSet::new();
     let mut keys = BTreeSet::new();
     for site in members(sites)? {
         let removed = Digest::from_hex(get_str(site, "removed")?)?;
         let added = Digest::from_hex(get_str(site, "added")?)?;
-        if get_u64(site, "witnesses")? != 0 {
+        let n = get_u64(site, "witnesses")?;
+        if get_field(site, "witnessed_same") == Some(&Value::Bool(true)) {
+            marked.insert((removed, added));
+            if n > 0 {
+                witnessed.insert((removed, added));
+            }
+            let widened = get_u64(site, "candidates_widened")?;
+            let aliases = members(get_field(site, "aliases")?)?;
+            if widened > n
+                || aliases.len() as u64 != widened
+                || aliases
+                    .iter()
+                    .any(|a| !matches!(a,Value::Str(key) if Digest::from_hex(key).is_some()))
+            {
+                return None;
+            }
+        } else if n != 0 || get_field(site, "witnessed_same").is_some() {
             return None;
         }
         if pairs.insert((removed, added)) && !(keys.insert(removed) && keys.insert(added)) {
             return None;
         }
     }
-    (keys.len() as u64 == direct).then_some(())
+    (keys.len() as u64 == direct && marked == witnessed && 2 * witnessed.len() as u64 == same)
+        .then_some(())
 }
 
 /// Reads the outcome tier of the report. A new pattern waiver must match

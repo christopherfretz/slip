@@ -2152,6 +2152,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
+    let imports = crate::rule_use::imports(counting.as_ref(), &w);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2191,6 +2192,7 @@ fn run_decided<R>(
         kept,
         named,
         named_more,
+        imports,
         name_strings,
         namespace_parts,
         namespace_openings,
@@ -2233,6 +2235,14 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
+    let witnessed = output
+        .nomination_witnesses
+        .iter()
+        .filter_map(|(key, answer)| {
+            matches!(answer, crate::NominationWitnesses::Witnessed(_)).then_some(*key)
+        })
+        .collect();
+    crate::nominations::collect(&mut w, &written, &mut output, &witnessed);
     f(&mut w, &written, output)
 }
 

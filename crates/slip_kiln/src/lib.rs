@@ -96,8 +96,9 @@ pub mod kiln {
     /// Kiln's using-directive witnesses (Kiln `spec/ast.md` §18.16.7, WP-255).
     pub mod directive_witnesses {
         pub use kiln_driver::{
-            DirectiveWitness, DirectiveWitnessGap, DirectiveWitnessUnknown, MovedDeclarations,
-            UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+            DirectiveLookup, DirectiveWitness, DirectiveWitnessGap, DirectiveWitnessUnknown,
+            MovedDeclarations, UsingDeclarationRoutes, UsingDirectiveWitnessIndex,
+            UsingDirectiveWitnesses, using_declaration_routes,
         };
     }
 

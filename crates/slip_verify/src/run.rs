@@ -47,6 +47,7 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
+mod created;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -382,9 +383,10 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }
         }
+        let witnessed = b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64;
         if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
-            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(2 * pairs)
-            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 0
+            || counter(shard, NOMINATIONS_CLEAR_COUNTER).unwrap_or(0) != 2 * (pairs - witnessed)
+            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 2 * witnessed
             || shard
                 .counters
                 .iter()
@@ -763,6 +765,7 @@ struct NotVerified {
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
     /// findings are all of them is not a definite rejection.
     nominations_clear: u64,
+    witnessed_same: u64,
     /// When the tier refused the observer: what each rule did not waive,
     /// its shard's `causes` section's `not_waived` (WP-279).
     not_waived: Vec<NotWaived>,
@@ -993,9 +996,11 @@ struct ReadOnlyCutFold {
     all: CutFiles,
     /// The cutter's files folded only over the shards of `mismatch` or
     /// stale observers that listed it: the text note's lists (§9.4, PR #69
-    /// fix round 4). Whether an observer is `mismatch` or stale is final
-    /// when its shard is added, so this fold is order-independent too.
+    /// fix round 4).
     affected: CutFiles,
+    /// Staleness due to a created import can be discharged by a later
+    /// reader. Include these files only if that reader stays affected.
+    pending: Vec<(u64, slip_model::ownership::ReadOnlyCut)>,
 }
 
 /// One cutter's `entered` and `tainted` files, folded over some shards
@@ -1216,6 +1221,7 @@ pub struct Report {
     /// The stale pairs by `(rule, plan position)`.
     stale: BTreeMap<(u64, u64), StaleAt>,
     stale_count: usize,
+    imports: created::Imports,
     /// `stale` flattened, made on demand and dropped by `add`.
     stale_flat: OnceCell<Vec<Stale>>,
     /// The fold's outcomes, made on demand and dropped by `add`.
@@ -1429,6 +1435,7 @@ impl Report {
             overlay: None,
             stale: BTreeMap::new(),
             stale_count: 0,
+            imports: created::Imports::default(),
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
@@ -1824,6 +1831,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                witnessed_same: 0,
                 consequence: 0,
                 consequence_only: false,
                 not_waived: Vec::new(),
@@ -2107,6 +2115,7 @@ impl Report {
                         ));
                     }
                     named_agrees(u)?;
+                    self.check_imports(u)?;
                 }
                 None => {}
             }
@@ -2288,6 +2297,7 @@ impl Report {
     /// each with its reason as the message. The `rule_use` and `spellings` of an `ok` shard the state table
     /// accepts with a verdict (`verified`, `mismatch`, `unverifiable`) are
     /// read: a stale pair for every `Use` with `direct` or `kept_via` not 0
+    /// after discharging used created imports (§9.2, WP-512)
     /// (WP-111: for a namespace rule too; `kept_via` is never not 0 for
     /// another kind, and would be stale if it were); every rule with a use
     /// is used; every kept key it names is seen by one more observer. The fold reads the
@@ -2476,7 +2486,9 @@ impl Report {
         if let (Some(stale), Some(cuts)) = (read, ours.and_then(|s| s.read_only_cuts.as_ref()))
             && (stale || state == State::Mismatch)
         {
-            self.fold_read_only_cuts_affected(cuts);
+            let pending = state != State::Mismatch
+                && ours.and_then(|s| s.rule_use.as_ref()).is_some_and(|u| !u.created.is_empty());
+            self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
@@ -2589,6 +2601,9 @@ impl Report {
                 direct,
                 nominations,
                 nominations_clear,
+                witnessed_same: ours.and_then(|s| s.by_outcome.as_ref()).map_or(0, |b| {
+                    2 * b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64
+                }),
                 not_waived,
                 classes,
                 overlay_read: None,
@@ -2660,6 +2675,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                witnessed_same: 0,
                 consequence: 0,
                 consequence_only: false,
                 not_waived: Vec::new(),
@@ -2964,6 +2980,10 @@ impl Report {
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             is_stale = self.fold_rule_use(index, observer, main, u);
+            if !u.created.is_empty() {
+                self.fold_imports(index, u, s);
+                is_stale = u.uses.iter().any(|x| self.stale.contains_key(&(x.rule, index)));
+            }
         }
         // WP-143 Item 5: informational surplus counts over `verified` and
         // `mismatch` shards, folded per rule.
@@ -3959,14 +3979,26 @@ impl Report {
                         .iter()
                         .flat_map(|pair| {
                             pair.sites.iter().map(|site| {
-                                obj(vec![
+                                let mut fields = vec![
                                     ("removed", digest(&pair.removed)),
                                     ("added", digest(&pair.added)),
                                     ("file", bytes(&site.file)),
                                     ("line", uv(site.line)),
                                     ("column", uv(site.column)),
-                                    ("witnesses", uv(0)),
-                                ])
+                                    ("witnesses", uv(site.witnesses)),
+                                ];
+                                if pair.witnessed_same() {
+                                    fields.push(("witnessed_same", Value::Bool(true)));
+                                    fields.push((
+                                        "candidates_widened",
+                                        uv(site.widened.len() as u64),
+                                    ));
+                                    fields.push((
+                                        "aliases",
+                                        Value::Array(site.widened.iter().map(digest).collect()),
+                                    ));
+                                }
+                                obj(fields)
                             })
                         })
                         .collect();
@@ -4032,12 +4064,23 @@ impl Report {
                     for site in &pair.sites {
                         let _ = writeln!(
                             out,
-                            "nomination {} {}:{}:{} witnesses 0",
+                            "nomination {} {}:{}:{} witnesses {}",
                             path(&w.main),
                             path(&site.file),
                             site.line,
-                            site.column
+                            site.column,
+                            site.witnesses
                         );
+                        if pair.witnessed_same() {
+                            let _ = writeln!(
+                                out,
+                                "  witnessed_same candidates_widened {}",
+                                site.widened.len()
+                            );
+                            for alias in &site.widened {
+                                let _ = writeln!(out, "  alias {alias}");
+                            }
+                        }
                     }
                 }
             }
@@ -4059,6 +4102,9 @@ impl Report {
                 ];
                 if n.nominations > 0 {
                     fields.push(("nominations", uv(n.nominations)));
+                }
+                if n.witnessed_same > 0 {
+                    fields.push(("witnessed_same", uv(n.witnessed_same)));
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));
@@ -5145,9 +5191,18 @@ impl Report {
     /// cutter's `affected` files, the text note's lists (§9.4; PR #69 fix
     /// round 4). Called after [`Report::fold_read_only_cuts`] for the same
     /// shard, so every cutter has its slot.
-    fn fold_read_only_cuts_affected(&mut self, section: &slip_model::ownership::ReadOnlyCuts) {
+    fn fold_read_only_cuts_affected(
+        &mut self,
+        section: &slip_model::ownership::ReadOnlyCuts,
+        pending: Option<u64>,
+    ) {
         for c in &section.cuts {
-            self.read_only_cuts.entry(c.file.clone()).or_default().affected.add(c);
+            let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
+            if let Some(index) = pending {
+                slot.pending.push((index, c.clone()));
+            } else {
+                slot.affected.add(c);
+            }
         }
     }
 
@@ -5211,7 +5266,12 @@ impl Report {
             let mut details = Vec::new();
             // The lists fold only the shards of `mismatch` or stale
             // observers (`affected`), the scope the note names (§9.4).
-            let a = &c.affected;
+            let mut a = std::borrow::Cow::Borrowed(&c.affected);
+            for (index, cut) in &c.pending {
+                if affected(index) {
+                    a.to_mut().add(cut);
+                }
+            }
             if !a.entered.is_empty() || unknown {
                 details.push(format!(
                     "entered: {}",
