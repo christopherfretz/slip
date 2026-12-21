@@ -4269,24 +4269,29 @@ mod tests {
         let dropped = import(b"Dropped");
         let banked = BTreeSet::from([carried.to_vec(), dropped.to_vec()]);
         let created = banked.iter().flatten().copied().collect();
+        let carried_row = (carried[0], carried[1], content_digest(b"Carried"));
+        let dropped_row = (dropped[0], dropped[1], content_digest(b"Dropped"));
+        let rows = BTreeSet::from([carried_row, dropped_row]);
         let mut aliases = banked.clone();
-        retain_published_aliases(&mut aliases, &mut BTreeSet::new(), None, &created);
+        let mut widening = rows.clone();
+        retain_published_aliases(&mut aliases, &mut widening, None, &created);
         assert_eq!(aliases, banked);
+        assert_eq!(widening, rows);
 
-        // The final replay has removed the second insertion. Even when
-        // one of its keys survives, a partial pair cannot count an import.
+        // A residual declaration or shadow alone cannot publish an import
+        // or a widening. The target itself is an existing resident.
         for residual in [None, Some(dropped[0]), Some(dropped[1])] {
             let mut kept: Vec<_> = carried.into_iter().chain(residual).collect();
             kept.sort_unstable();
+            let sweep = kept.iter().copied().collect();
             let published = Declared::new(vec![], vec![], kept, vec![]).unwrap();
-            let mut aliases = banked.clone();
-            retain_published_aliases(
-                &mut aliases,
-                &mut BTreeSet::new(),
-                Some(&published),
-                &created,
-            );
-            assert_eq!(aliases, BTreeSet::from([carried.to_vec()]));
+            for (declared, keys) in [(Some(&published), &created), (None, &sweep)] {
+                let mut aliases = banked.clone();
+                let mut widening = rows.clone();
+                retain_published_aliases(&mut aliases, &mut widening, declared, keys);
+                assert_eq!(aliases, BTreeSet::from([carried.to_vec()]));
+                assert_eq!(widening, BTreeSet::from([carried_row]));
+            }
         }
     }
 
