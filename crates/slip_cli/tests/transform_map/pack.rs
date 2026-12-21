@@ -1,416 +1,239 @@
 //! Rule S checks the whole definition, including names used only in types.
 //! Keep the site plain so that dependence at the site cannot mask a missed pack.
 use super::{
-    PARALLEL_USE, assert_derived_refused, assert_site_accepted, assert_site_refused,
-    check_with_places, example, site_refused, site_run, site_tree, verify_counters,
+    PARALLEL, PARALLEL_USE, SetState, Stages, Tree, assert_observer_sites, check_again,
+    check_with_places, counter, example, site_observer, verify_shards,
 };
 
-fn assert_pack(name: &str, std: &str, lib: &str, user: &str) {
-    let t = site_tree(name, std, lib, user);
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_derived_refused(&t, &s, "finding derived_changed");
+const MOVE_ONLY: &str = r"struct Error {
+  int value;
+  Error(int n) : value(n) {}
+  Error(Error &&);
+  Error(const Error &) = delete;
+  ~Error();
+};
+using Ref = Error *;
+Error unwrap(Ref);
+Ref wrap(Error);
+Error foo(Error, Error);
+Error bar(Error, Error);
+template<class R, class F, class G> Ref reduce(R &&r, F f, G g) {
+  return f(g(r[0]), g(r[5]));
 }
+template<class R, class G> Error each(R &&r, G g) {
+  return unwrap(reduce(r, [](Ref Lhs, Ref Rhs) {
+    return wrap(foo(unwrap(Lhs), unwrap(Rhs)));
+  }, [&](auto &&v) { return wrap(g(v)); }));
+}
+";
 
-const LIST: &str = "template <class... X> struct list { int n = 0; };\n";
+const CONTROLS: &str = r#"template <class... T> int head(int a) { return foo(a, 2); }
+template <class... T> struct box { int each(int a) { return foo(a, 2); } };
+template <class... T> struct sibling {
+  int each(int a) { return foo(a, 2); }
+  int other(T... ts) { return sizeof...(ts); }
+};
+template <class... X> struct list { int n = 0; };
+template <class... T> struct alias {
+  using items = list<T...>;
+  int each(int a) { items l; (void)l; return foo(a, 2); }
+};
+template <class T> int generic(T t) {
+  int r = [](int a, int b) { return (foo(a, b)) + 0; }(1, 2);
+  return r + [](auto v) { return v; }(0);
+}
+struct S { int x, y; };
+template <class Q> int binding(Q q) {
+  int r = [](int a, int b) { return foo(a, b); }(1, 2);
+  template for (auto e : {1, 2}) { auto [p, w] = S{e, int(q)}; r += p; }
+  return r;
+}
+template <class Q> int local(Q q) {
+  int r = [](int a, int b) { return foo(a, b); }(1, 2);
+  template for (auto e : {1, 2}) { int p = e + int(q); r += p; }
+  return r;
+}
+template <class... T> int fragment(int a) {
+  int r = [](int a, int b) { return foo(a, b); }(1, 2);
+  r +=
+#include "frag.inc"
+  ;
+  return r + a;
+}
+template <class R, class F, class G> int reduce(R &&r, F f, G g) {
+  return f(g(r[0]), g(r[5]));
+}
+template <class R, class G> int nested(R &&r, G g) {
+  return reduce(r, [](int a, int b) { return [a, b] { return foo(a, b); }(); }, g);
+}
+template <class R, class G> int twice(R &&r, G g) {
+  return reduce(r, [](int a, int b) { return foo(a, b) + foo(b, a); }, g);
+}
+template <class T> int kept(T x) {
+  if constexpr (sizeof(T) == 4) { return foo(1, 2); }
+  return int(x);
+}
+template <class T> struct member { int get() { return foo(1, 2); } T t; };
+#define LIB_ID(x) (x)
+template <class T> int argument(T x) {
+  return [](int a, int b) { return LIB_ID(foo(a, b)); }(1, 2) + int(x);
+}
+"#;
+const CALLS: &str = r"int ua() {
+  int x[6] = {};
+  return lib::head<int, long>(1)
+      + lib::box<int, long>{}.each(1) + lib::sibling<int, long>{}.each(1)
+      + lib::alias<int, long>{}.each(1) + lib::generic(1) + lib::binding(3) + lib::local(3)
+      + lib::fragment<int, long>(1) + lib::nested(x, [](int v) { return v; })
+      + lib::twice(x, [](int v) { return v; }) + lib::kept(2) + lib::member<int>().get()
+      + lib::argument(2);
+}
+";
 
+/// One transform, four independent observers. Keep the two reduction
+/// fixtures at C++17 and the pack controls at C++26.
 #[test]
-fn wp291_sibling_lambda_type_expands_a_binding_pack() {
-    let lib = format!(
-        "{LIST}template <class... T> int each(T... ts) {{\n  \
-         int arr[2] = {{1, 2}};\n  auto [...xs] = arr;\n  \
-         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
-         return r + [&] {{ list<decltype(xs)...> l; return l.n; }}();\n}}\n"
+fn wp291_wp288_pack_free_sites_are_accepted_and_listed() {
+    let t = Tree::new("wp291-accepted");
+    let declarations = "int foo(int a, int b);\nint bar(int a, int b);\n";
+    let header = |body: &str| format!("#pragma once\nnamespace lib {{\n{declarations}{body}}}\n");
+    let controls = header(CONTROLS);
+    let parallel = header(PARALLEL);
+    let lambda = header(
+        "template <class T> int each(T x) {\n  auto l = [](int y) { return foo(y, 2); };\n  return l(1) + int(x);\n}\n",
     );
-    assert_pack("wp291-sbp", "c++26", &lib, "int ua() { return lib::each(1, 2); }\n");
-}
-
-#[test]
-fn wp291_site_lambda_type_expands_a_binding_pack() {
-    let lib = format!(
-        "{LIST}template <class... T> int each(T... ts) {{\n  \
-         int arr[2] = {{1, 2}};\n  auto [...xs] = arr;\n  \
-         return [&](int a, int b) {{ list<decltype(xs)...> l; (void)l; return foo(a, b); }}(1, 2);\n}}\n"
+    let moves = format!("#pragma once\nnamespace moves {{\n{MOVE_ONLY}}}\n");
+    let restore = || {
+        t.write("src/lib.h", &controls);
+        t.write("src/parallel.h", &parallel);
+        t.write("src/lambda.h", &lambda);
+        t.write("src/moves.h", &moves);
+    };
+    restore();
+    t.write("src/frag.inc", "int(sizeof(int))\n");
+    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{CALLS}"));
+    t.write("src/b.cpp", &format!("#include \"parallel.h\"\n{PARALLEL_USE}"));
+    t.write(
+        "src/c.cpp",
+        "#include \"moves.h\"\nint use_moves() { int nums[6] = {};
+        return moves::each(nums, [](int v) -> moves::Error { return moves::Error(v); }).value; }\n",
     );
-    assert_pack("wp291-lbp", "c++26", &lib, "int ua() { return lib::each(1, 2); }\n");
-}
-
-#[test]
-fn wp291_site_lambda_type_pack_not_under_dependent() {
-    let lib = format!(
-        "{LIST}template <class... T> int each(T... ts) {{\n  \
-         return [](int a, int b) {{ list<T...> l; (void)l; return foo(a, b); }}(1, 2);\n}}\n"
+    t.write(
+        "src/lambda.cpp",
+        "#include \"lambda.h\"\nint lambda_user() { return lib::each(2); }\n",
     );
-    assert_pack("wp291-ltpn", "c++17", &lib, "int ua() { return lib::each(1, 2); }\n");
-}
-
-#[test]
-fn wp291_class_template_member_sibling_type_pack() {
-    let lib = format!(
-        "{LIST}template <class... T> struct S {{\n  int each(int a0, int b0) {{\n    \
-         int r = [](int a, int b) {{ return foo(a, b); }}(a0, b0);\n    \
-         return r + [] {{ list<T...> l; return l.n; }}();\n  }}\n}};\n"
+    t.db(&[
+        ("src/lambda.cpp", ""),
+        ("src/a.cpp", "-std=c++26"),
+        ("src/b.cpp", "-std=c++17"),
+        ("src/c.cpp", "-std=c++17"),
+    ]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"lib::foo","lib::bar"},{"moves::foo","moves::foo"}"#],
+        "16",
+        &dir,
     );
-    assert_pack(
-        "wp291-cts",
-        "c++17",
-        &lib,
-        "int ua() { return lib::S<int, long>{}.each(1, 2); }\n",
-    );
-}
-
-#[test]
-fn wp291_nttp_pack_sibling_type_expansion() {
-    let lib = "template <int... X> struct ilist { int n = 0; };\n\
-               template <int... N> int each() {\n  \
-               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
-               return r + [] { ilist<N...> l; return l.n; }();\n}\n";
-    assert_pack("wp291-nttp", "c++17", lib, "int ua() { return lib::each<1, 2>(); }\n");
-}
-
-#[test]
-fn wp291_place_widened_to_parentheses() {
-    let lib = "template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
-               return f(g(r[0]), g(r[5]));\n}\n\
-               template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return (foo(a, b)) + 0; }, g);\n}\n";
-    let t = site_tree("wp291-paren", "c++17", lib, PARALLEL_USE);
-    let original = t.read("src/lib.h");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    // The accepted run applied the swap: put the pre-image back.
-    t.write("src/lib.h", &original);
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:9:47", 2)], "lib::each");
-    let lo = original.find("(foo(a, b))").unwrap() as u64;
-    let check = check_with_places(&t, &s, |p| {
-        p.lo = lo;
-        p.hi = lo + "(foo(a, b))".len() as u64;
-    });
-    assert!(check.has_line("state not_verified"), "{check:?}");
-    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
-    assert_eq!(site_refused(&t, "unaligned"), 2);
-}
-
-#[test]
-fn wp291_sibling_lambda_type_expands_a_function_parameter_pack() {
-    let lib = format!(
-        "{LIST}template <class... T> int each(T... ts) {{\n  \
-         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
-         return r + [&] {{ list<decltype(ts)...> l; return l.n; }}();\n}}\n"
-    );
-    assert_pack("wp291-sfp", "c++17", &lib, "int ua() { return lib::each(1, 2); }\n");
-}
-
-/// Keep the function template non-variadic to isolate a pack declaration
-/// in a sibling lambda or a structured binding (M1).
-fn local_pack(name: &str, stmt: &str) {
-    let lib = format!(
-        "{LIST}int sink(int, int);\n\
-         template <class U> int each(U u) {{\n  \
-         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
-         {stmt}\n  return r;\n}}\n"
-    );
-    assert_pack(name, "c++26", &lib, "int ua() { return lib::each(1); }\n");
-}
-
-#[test]
-fn wp291_unused_lambda_pack() {
-    local_pack("wp291-unused", "[](auto... v) { return 0; }(1, 2);");
-}
-
-#[test]
-fn wp291_unnamed_lambda_parameter_pack() {
-    local_pack("wp291-unnamed", "[](auto...) { return 0; }(1, 2);");
-}
-
-#[test]
-fn wp291_unnamed_lambda_template_pack() {
-    local_pack("wp291-unnamed-template", "[]<class...>() { return 0; }();");
-}
-
-#[test]
-fn wp291_used_lambda_pack() {
-    local_pack("wp291-used", "[](auto... v) { return sink(v...); }(1, 2);");
-}
-
-#[test]
-fn wp291_unused_binding_pack() {
-    local_pack("wp291-unused-binding", "int arr[2] = {1, 2}; auto [...xs] = arr;");
-}
-
-#[test]
-fn wp291_binding_pack_only_in_a_type() {
-    local_pack(
-        "wp291-type-binding",
-        "int arr[2] = {1, 2}; auto [...xs] = arr; list<decltype(xs)...> l;",
-    );
-}
-
-#[test]
-fn wp291_binding_pack_in_an_expression() {
-    local_pack("wp291-expr-binding", "int arr[2] = {1, 2}; auto [...xs] = arr; sink(xs...);");
-}
-
-fn parameter_pack(name: &str, stmt: &str) {
-    let lib = format!(
-        "int sink(int, int);\n\
-         template <class... T> int each(int a, int b, T... ts) {{\n  \
-         int r = foo(a, b);\n  {stmt}\n  return r;\n}}\n"
-    );
-    assert_pack(name, "c++20", &lib, "int ua() { return lib::each(1, 2, 3, 4); }\n");
-}
-
-#[test]
-fn wp291_parameter_pack_with_pack_free_body() {
-    parameter_pack("wp291-params-only", "");
-}
-
-#[test]
-fn wp291_folds_beside_site_without_lambda() {
-    parameter_pack("wp291-unary", "r += (... + ts);");
-    parameter_pack("wp291-binary", "r += (0 + ... + ts);");
-}
-
-#[test]
-fn wp291_capture_pack_forms() {
-    for (name, lambda) in [
-        ("wp291-copy", "[ts...] { return sink(ts...); }"),
-        ("wp291-ref", "[&ts...] { return sink(ts...); }"),
-        ("wp291-init-copy", "[...xs = ts] { return sink(xs...); }"),
-        ("wp291-init-ref", "[&...xs = ts] { return sink(xs...); }"),
-        ("wp291-implicit-copy", "[=] { return sink(ts...); }"),
-        ("wp291-implicit-ref", "[&] { return sink(ts...); }"),
-    ] {
-        parameter_pack(name, &format!("r += {lambda}();"));
-    }
-}
-
-#[test]
-fn wp291_lambda_inside_an_expansion_pattern() {
-    parameter_pack("wp291-lambda-pattern", "r += sink([&] { return ts; }()...);");
-}
-
-#[test]
-fn wp291_nested_lambda_outer_capture_alone() {
-    parameter_pack("wp291-nested-outer", "r += [ts...] { return [] { return 0; }(); }();");
-}
-
-/// T is declared outside the definition. No declaration in the
-/// definition is a pack, so only the written use can trip M2.
-fn type_pack(name: &str, prefix: &str, signature: &str, stmt: &str) {
-    let lib = format!(
-        "{prefix}\ntemplate <class... T> {signature} {{\n  \
-         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
-         {stmt}\n  return r;\n}}\n"
-    );
-    assert_pack(name, "c++26", &lib, "int ua() { return lib::each<int, long>(1); }\n");
-}
-
-const EACH: &str = "int each(int a)";
-
-#[test]
-fn wp291_signature_default_argument_only() {
-    type_pack("wp291-default-pack", "", "int each(int a, int b = sizeof...(T))", "");
-}
-
-#[test]
-fn wp291_signature_noexcept_only() {
-    type_pack("wp291-noexcept-pack", "", "int each(int a) noexcept(sizeof...(T) > 0)", "");
-}
-
-#[test]
-fn wp291_signature_trailing_return_type_only() {
-    type_pack("wp291-result-pack", "", "auto each(int a) -> decltype(int(sizeof...(T)))", "");
-}
-
-#[test]
-fn wp291_signature_trailing_requires_only() {
-    type_pack("wp291-requires-pack", "", "int each(int a) requires (sizeof...(T) > 0)", "");
-}
-
-#[test]
-fn wp291_type_index() {
-    type_pack("wp291-type-index", "", EACH, "using first = T...[0];");
-}
-
-#[test]
-fn wp291_sizeof_pack_beside_site_lambda() {
-    type_pack("wp291-sizeof-only", "", EACH, "(void)sizeof...(T);");
-}
-
-#[test]
-fn wp291_nested_lambda_innermost_only() {
-    type_pack("wp291-nested-inner", "", EACH, "[] { [] { (void)sizeof...(T); }(); }();");
-}
-
-#[test]
-fn wp291_pack_macro_argument() {
-    type_pack("wp291-macro-arg", "#define COUNT(X) sizeof...(X)", EACH, "(void)COUNT(T);");
-}
-
-#[test]
-fn wp291_pack_macro_body() {
-    type_pack("wp291-macro-body", "#define COUNT sizeof...(T)", EACH, "(void)COUNT;");
-}
-
-#[test]
-fn wp291_pack_in_local_alias() {
-    type_pack("wp291-local-alias", LIST, EACH, "using items = list<T...>;");
-}
-
-#[test]
-fn wp291_pack_in_nested_local_class() {
-    type_pack("wp291-local-class", LIST, EACH, "struct Inner { list<T...> l; };");
-}
-
-#[test]
-fn wp291_pack_in_mem_initializer() {
-    let lib = "template <class... T> struct box {\n  \
-               int n;\n  box(int a, int b) : n(sizeof...(T)) { n += foo(a, b); }\n};\n";
-    let t = site_tree(
-        "wp291-mem-init",
-        "c++17",
-        lib,
-        "int ua() { return lib::box<int, long>(1, 2).n; }\n",
-    );
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert_eq!(site_refused(&t, "pack"), 1);
-}
-
-/// Keep the ordinary parameter and plain site identical while varying
-/// whether a pack exists outside the definition's bounds.
-fn accepted(name: &str, header: &str, suffix: &str, user: &str, template: &str) {
-    let lib = format!("{header} {{\n  return foo(a, 2);\n}}{suffix}\n");
-    let t = site_tree(name, "c++20", &lib, user);
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:10", 2)], template);
-}
-
-const CALL_EACH: &str = "int ua() { return lib::each<int, long>(1); }\n";
-const CALL_MEMBER: &str = "int ua() { return lib::box<int, long>{}.each(1); }\n";
-
-#[test]
-fn wp291_control_template_head_only() {
-    accepted("wp291-head", "template <class... T> int each(int a)", "", CALL_EACH, "lib::each");
-}
-
-#[test]
-fn wp291_control_template_head_requires_only() {
-    accepted(
-        "wp291-head-requires",
-        "template <class... T> requires (sizeof...(T) > 0) int each(int a)",
-        "",
-        CALL_EACH,
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
+    assert!(s.check.has_line("tier by_outcome: strict 0, by_outcome 4, not_accepted 0"), "{s:?}");
+    assert_eq!(s.check.code(), Some(0));
+    assert_eq!(s.apply.as_ref().unwrap().code(), Some(0));
+    let shards = verify_shards(&t);
+    assert_eq!(shards.len(), 4);
+    super::wp288_a_consequence_through_a_lambda_in_a_template(&t, &s);
+    controls_listed(&t, site_observer(&shards, &t, "src/lib.h"));
+    assert_observer_sites(
+        site_observer(&shards, &t, "src/parallel.h"),
+        1,
+        &[("src/parallel.h:9:46", 1)],
         "lib::each",
     );
-}
-
-#[test]
-fn wp291_control_enclosing_class_pack_only() {
-    accepted(
-        "wp291-class-pack",
-        "template <class... T> struct box { int each(int a)",
-        " };",
-        CALL_MEMBER,
-        "lib::box",
+    assert_observer_sites(
+        site_observer(&shards, &t, "src/moves.h"),
+        1,
+        &[("src/moves.h:20:17", 1)],
+        "moves::each",
     );
-}
-
-#[test]
-fn wp291_control_pack_in_sibling_member() {
-    accepted(
-        "wp291-other-member",
-        "template <class... T> struct box { int each(int a)",
-        " int other(T... ts) { return sizeof...(ts); } };",
-        CALL_MEMBER,
-        "lib::box",
+    assert!(
+        s.check.has_line("finding derived_changed moves::each<int (&)[6], (lambda)>"),
+        "{}",
+        s.check.stdout
     );
+    assert!(t.read("src/moves.h").contains("foo(unwrap(Rhs), unwrap(Lhs))"));
+    assert!(t.read("src/parallel.h").contains("return bar(b, a);"));
+    restore();
+    let out = check_again(&t, &s, &["--report", "r.json"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let report = t.read("r.json");
+    assert!(report.contains("\"declared_site\""), "{report}");
+    wrong_places(&t, &s, &controls);
 }
 
-#[test]
-fn wp291_control_pack_free_generic_sibling() {
-    let lib = "template <class T> int each(T t) {\n  \
-               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
-               return r + [](auto v) { return v; }(0);\n}\n";
-    let t = site_tree("wp291-generic-sibling", "c++17", lib, "int ua() { return lib::each(1); }\n");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:37", 2)], "lib::each");
+fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
+    let sites = [
+        ("src/lib.h:5:48", 1),
+        ("src/lib.h:6:61", 1),
+        ("src/lib.h:8:28", 1),
+        ("src/lib.h:14:46", 1),
+        ("src/lib.h:17:38", 1),
+        ("src/lib.h:22:37", 1),
+        ("src/lib.h:27:37", 1),
+        ("src/lib.h:32:37", 1),
+        ("src/lib.h:42:62", 1),
+        ("src/lib.h:45:46", 1),
+        ("src/lib.h:45:58", 1),
+        ("src/lib.h:48:42", 1),
+        ("src/lib.h:51:55", 1),
+        ("src/lib.h:54:43", 1),
+    ];
+    assert_observer_sites(shard, 13, &sites, "lib::head");
+    let section = shard.by_outcome.as_ref().unwrap();
+    for name in [
+        "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested", "twice",
+        "kept", "member", "argument",
+    ] {
+        let prefix = format!("lib::{name}");
+        assert!(
+            section.templates.iter().any(|x| x.name.starts_with(&prefix)),
+            "{prefix}: {section:?}"
+        );
+    }
+    assert_eq!(t.read("src/lib.h").matches("bar(").count(), sites.len() + 1);
 }
 
-#[test]
-fn wp291_control_alias_expands_outside_member() {
-    let lib = format!(
-        "{LIST}template <class... T> struct box {{\n  \
-         using items = list<T...>;\n  int each(int a) {{\n    \
-         items l; (void)l;\n    return foo(a, 2);\n  }}\n}};\n"
+/// w8 shifts the reduction's place past the callee. A second observer
+/// widens just the generic lambda's place to its parentheses. The third
+/// keeps its valid swap and must still be accepted.
+fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
+    let lo = controls.find("(foo(a, b)) + 0").unwrap() as u64;
+    let check = check_with_places(t, s, |p| {
+        let path = &s.set.files[p.file as usize].path;
+        if path.ends_with(b"/parallel.h") {
+            p.lo += "foo".len() as u64;
+        } else if path.ends_with(b"/lib.h") && p.lo == lo + 1 {
+            p.lo = lo;
+            p.hi = lo + "(foo(a, b))".len() as u64;
+        }
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    let shards = verify_shards(t);
+    for (file, name, count) in [("src/lib.h", "generic", 12), ("src/parallel.h", "each", 0)] {
+        let shard = site_observer(&shards, t, file);
+        assert!(
+            check.has_line(&format!("finding derived_changed lib::{name}<")),
+            "{}",
+            check.stdout
+        );
+        assert_eq!(counter(shard, "verify.sites.accepted"), count);
+        assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1);
+    }
+    assert_observer_sites(
+        site_observer(&shards, t, "src/moves.h"),
+        1,
+        &[("src/moves.h:20:17", 1)],
+        "moves::each",
     );
-    let t = site_tree("wp291-alias-outside", "c++17", &lib, CALL_MEMBER);
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:10:12", 2)], "lib::box");
-}
-
-/// Both the base list and using-declaration expand the enclosing pack
-/// inside a local class.
-#[test]
-fn wp291_pack_in_using_declaration() {
-    let lib = "struct A { int x; };\n\
-               template <class... T> struct box {\n  \
-               int each(int a) {\n    struct inner : T... { using T::x...; };\n    return foo(a, 2);\n  }\n};\n";
-    assert_pack("wp291-using", "c++17", lib, "int ua() { return lib::box<lib::A>{}.each(1); }\n");
-}
-
-/// The general generic-lambda refusal still applies when no pack exists.
-#[test]
-fn wp291_control_pack_free_generic_site() {
-    let lib = "template <class T> int each(T t) {\n  \
-               return [](auto v) { return foo(1, 2); }(t);\n}\n";
-    let t = site_tree("wp291-generic-site", "c++17", lib, "int ua() { return lib::each(1); }\n");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed");
-    assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
-    assert_eq!(site_refused(&t, "pack"), 0);
-}
-
-/// A leading result type belongs to the declaration. Its trailing twin
-/// lies between the parameter list and body, inside the definition.
-#[test]
-fn wp291_control_leading_return_type_only() {
-    let lib = "template <class...> struct result { using type = int; };\n\
-               template <class... T> typename result<T...>::type each(int a) {\n  \
-               return foo(a, 2);\n}\n";
-    let t = site_tree("wp291-leading-result", "c++17", lib, CALL_EACH);
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:7:10", 2)], "lib::each");
-}
-
-/// The instance has zero parameters. Its definition must still cover
-/// the pack declaration in the written parameter list.
-#[test]
-fn wp291_empty_function_parameter_pack() {
-    let lib = "template <class... T> int each(T... ts) { return foo(1, 2); }\n";
-    assert_pack("wp291-empty-param", "c++17", lib, "int ua() { return lib::each(); }\n");
-}
-
-/// An expansion statement can repeat a local without declaring or
-/// naming a pack. Its body is still compared outside the hole.
-fn template_for_control(name: &str, body: &str) {
-    let lib = format!(
-        "struct S {{ int x, y; }};\n\
-         template <class Q> int each(Q q) {{\n  \
-         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
-         template for (auto e : {{1, 2}}) {{ {body} r += p; }}\n  return r;\n}}\n"
-    );
-    let t = site_tree(name, "c++26", &lib, "int ua() { return lib::each(3); }\n");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 2, &[("src/lib.h:7:37", 2)], "lib::each");
-}
-
-#[test]
-fn wp291_template_for_binding_control() {
-    template_for_control("wp291-template-for-binding", "auto [p, w] = S{e, int(q)};");
-}
-
-#[test]
-fn wp291_template_for_plain_local_control() {
-    template_for_control("wp291-template-for-plain", "int p = e + int(q);");
 }

@@ -15,7 +15,7 @@
 //! dependence bits and written extents, and [`site_verdict`] is the
 //! verdict of conditions 2 and 3 through [`super::edit_verdict`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::kiln::ast::Ast;
@@ -23,11 +23,11 @@ use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
-use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
-use super::build::{TreeContext, children_bounds_of};
+use super::build::TreeContext;
 use super::extents::pattern_origin;
 use super::locate::locate_in_tree;
 use super::merkle::{ByteRange, EntityTree, Hole, TreeError};
@@ -68,6 +68,8 @@ pub struct SiteSide {
     pub template: String,
     /// Condition 4 over the whole definition, including siblings of the site.
     pub body: Result<(), PlaceRefusal>,
+    /// This image lacks an owner for at least one pack.
+    pub pack_unplaced: bool,
 }
 
 /// Why an image gives no [`SiteSide`] for a key: the finding keeps its
@@ -253,42 +255,81 @@ fn is_pack(ast: &Ast, d: DeclId) -> bool {
             .is_some_and(|t| matches!(ast.types.view(t.ty()), TypeView::PackExpansion { .. }))
 }
 
-/// The two tables are read once per image. A declaration is a point,
-/// a written reference a range. An unplaceable pack prevents a proof
-/// for every definition on this image.
-struct PackPositions(Vec<(FileId, u32, u32)>);
+/// All declarations whose text holds a pack. Track written declarations
+/// during traversal, joining redeclarations only for the final lookup.
+#[derive(Default)]
+struct PackHolders {
+    holders: BTreeSet<DeclId>,
+    unplaced: bool,
+}
 
-impl PackPositions {
-    fn collect(ast: &Ast, position: impl Fn(Loc) -> Option<(FileId, u32)>) -> Option<Self> {
-        let mut rows = Vec::new();
-        // M1. Unnamed declarations also have a start.
-        for d in ast.decls.ids().filter(|&d| is_pack(ast, d)) {
-            let loc = ast.decl_extent(d).map_or_else(|| ast.decls.get(d).loc(), |e| e.own.lo);
-            let (file, at) = position(loc)?;
-            rows.push((file, at, at));
-        }
-        // M2. A macro name is positioned at its expansion.
-        for (_, r) in ast.written_refs.iter() {
-            if r.entity.is_some_and(|d| is_pack(ast, d)) {
-                let (file, lo) = position(r.range.lo)?;
-                let (end_file, hi) = position(r.range.hi)?;
-                if file != end_file || hi < lo {
-                    return None;
+fn owners(ast: &Ast, d: DeclId) -> impl Iterator<Item = DeclId> {
+    let text = ast.written_refs.text_owner(d);
+    [(text != d).then_some(text), ast.closure_owner(d), ast.decls.lexical_ctx(d)]
+        .into_iter()
+        .flatten()
+}
+
+fn head_declares_pack(ast: &Ast, d: DeclId) -> bool {
+    let template = ast.described_template(d).and_then(|t| ast.template_info(t)).map(|t| t.params);
+    let partial = ast.partial_spec_info(d).map(|(_, t)| t.params);
+    let mut lists: Vec<_> = template.into_iter().chain(partial).collect();
+    while let Some(list) = lists.pop() {
+        for p in ast.lists.iter::<DeclId>(ast.templates.param_list(list).params) {
+            if let Some(info) = ast.template_parm(p) {
+                if info.pack {
+                    return true;
                 }
-                rows.push((file, lo, hi));
+                lists.extend(info.params);
             }
         }
-        rows.sort_unstable();
-        Some(Self(rows))
+    }
+    false
+}
+
+impl PackHolders {
+    fn of(ast: &Ast) -> Self {
+        let mut result = Self::default();
+        let mut pending = Vec::new();
+        for (_, row) in ast.written_refs.iter() {
+            if row.entity.is_some_and(|d| is_pack(ast, d)) {
+                result.seed_row(&mut pending, row.enclosing);
+            }
+        }
+        for d in ast.decls.ids() {
+            if ast.template_parm(d).is_none() && is_pack(ast, d) {
+                pending.push(d);
+            }
+            // Declaring a pack in one's own head is harmless to that
+            // definition. A nested declaration matters to its owners.
+            if head_declares_pack(ast, d) {
+                pending.extend(owners(ast, d));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(d) = pending.pop() {
+            if !seen.insert(d) {
+                continue;
+            }
+            result.holders.insert(ast.first(d));
+            let before = pending.len();
+            pending.extend(owners(ast, d));
+            result.unplaced |=
+                ast.template_parm(d).is_some() || (d != ast.tu && pending.len() == before);
+        }
+        result
     }
 
-    fn pack_free(packs: Option<&Self>, file: FileId, lo: u32, hi: u32) -> bool {
-        let Some(Self(rows)) = packs else { return false };
-        let start = rows.partition_point(|&(f, a, _)| (f, a) < (file, lo));
-        !rows[start..]
-            .iter()
-            .take_while(|&&(f, a, _)| f == file && a < hi)
-            .any(|&(_, _, b)| b <= hi)
+    fn seed_row(&mut self, pending: &mut Vec<DeclId>, enclosing: Option<DeclId>) {
+        if let Some(holder) = enclosing {
+            pending.push(holder);
+        } else {
+            self.unplaced = true;
+        }
+    }
+
+    fn pack_free(&self, ast: &Ast, e: DeclId) -> bool {
+        !self.unplaced && !self.holders.contains(&ast.first(pattern_origin(ast, e)))
     }
 }
 
@@ -297,24 +338,6 @@ struct Wanted {
     entity: DeclId,
     owner: Digest,
     direct: bool,
-}
-
-/// Only an instantiated definition can multiply a written pack
-/// operation. The direct holder compares the single written pattern.
-fn check_definition(
-    definition: Option<&EntityTree>,
-    packs: Option<&PackPositions>,
-) -> Result<(), PlaceRefusal> {
-    let Some(definition) = definition else { return Ok(()) };
-    // The root can span the whole template declaration. Only its
-    // children enter the definition being holed.
-    let bounds = children_bounds_of(&definition.root.children);
-    let (Some(f), Some((lo, hi))) = (definition.base_file, bounds) else {
-        return Err(PlaceRefusal::NoNode);
-    };
-    let lo = definition.base_offset.saturating_add(lo);
-    let hi = definition.base_offset.saturating_add(hi);
-    if PackPositions::pack_free(packs, f, lo, hi) { Ok(()) } else { Err(PlaceRefusal::Pack) }
 }
 
 /// The post-image's map to the pre-image for [`site_sides`]: an offset in
@@ -372,8 +395,7 @@ pub fn site_sides(
         }
         (FlatUnits::from_written(written, image), wanted)
     });
-    let packs =
-        PackPositions::collect(input.ast, |loc| input.sm.offset_of(input.sm.expansion_loc(loc)));
+    let packs = PackHolders::of(input.ast);
     let mut ctx = TreeContext::new(input, tokens, &rules);
     keys.iter()
         .map(|&key| {
@@ -420,11 +442,22 @@ pub fn site_sides(
                     return Err(NoSide::CarriedPlace);
                 }
                 let template = crate::display_name(input.ast, pattern_origin(input.ast, e));
-                let body = check_definition(definition.as_ref(), packs.as_ref());
+                let body = (w.direct || packs.pack_free(input.ast, e))
+                    .then_some(())
+                    .ok_or(PlaceRefusal::Pack);
                 let flat = flat.entity(w.owner);
                 let minimal =
                     held.iter().all(|&(i, place)| minimal_place(tree, place, sites[i].write));
-                Ok(SiteSide { entity, definition, flat, held, minimal, template, body })
+                Ok(SiteSide {
+                    entity,
+                    definition,
+                    flat,
+                    held,
+                    minimal,
+                    template,
+                    body,
+                    pack_unplaced: !w.direct && packs.unplaced,
+                })
             })();
             (key, side)
         })
@@ -562,39 +595,4 @@ pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
 }
 
 #[cfg(test)]
-mod tests {
-    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
-
-    use super::PackPositions;
-
-    // A valid parse normally supplies both positions. Withhold each in
-    // turn to exercise the fail-closed case independently for M1 and M2.
-    #[test]
-    fn wp291_an_unplaceable_declaration_or_name_blocks_every_definition() {
-        let source = "template<class... T> int f(int x) { return sizeof...(T); }";
-        let snippet = Snippet {
-            files: &[("main.cpp", source)],
-            main: "main.cpp",
-            include: &[""],
-            std: "c++20",
-        };
-        parse_with_tables(&snippet, &Extra::default(), |p| {
-            assert_eq!(p.errors, 0);
-            let position = |loc| p.sm.offset_of(p.sm.expansion_loc(loc));
-            let all = PackPositions::collect(p.ast, position).expect("positioned pack");
-            let &[(file, decl, _), (_, name, end)] = all.0.as_slice() else {
-                panic!("expected one declaration and one reference, got {:?}", all.0);
-            };
-            assert!(PackPositions::pack_free(Some(&all), file, decl + 1, name));
-            assert!(!PackPositions::pack_free(Some(&all), file, decl, decl + 1));
-            assert!(!PackPositions::pack_free(Some(&all), file, name, end));
-            for missing in [decl, name, end] {
-                let partial = PackPositions::collect(p.ast, |loc| {
-                    position(loc).filter(|&(_, at)| at != missing)
-                });
-                assert!(!PackPositions::pack_free(partial.as_ref(), file, decl + 1, name));
-            }
-        })
-        .expect("parse");
-    }
-}
+mod pack_tests;

@@ -3088,43 +3088,82 @@ accepted by Rule S when all five hold:
    instantiation-dependent. The innermost lambda body containing the site
    bounds that search. No generic lambda body holds the site.
 
-   For the specialisation, require **`pack_free(H)`** on each image.
-   H is the half-open hull of the cached bounds of the definition root's
-   children in its base file (parameter list, mem-initializers and body).
-   It includes the intervening text, including a trailing return type,
-   trailing requires-clause or `noexcept` specification. The root's own
-   declaration extent can also include the template head. The head and
-   anything else before the parameter list, including a leading return
-   type, are outside H. The holed definition has no child there. The
-   entity is compared whole, and a pack declared only in the template
-   head and never named in H performs no pack operation in H. The check
-   applies only to the instantiated definition. A direct holder's
-   written tree has one node for a written pack operation. It never
-   substitutes multiple elements at the same place. Its ordinary
-   comparison sees a change outside the declared expression, even
-   when the template has no instantiation in the observer.
+   For each instantiated definition `e`, require **`pack_free(e)`** on
+   each image. Kiln marks a pack by the pack flag of a template parameter
+   or by a declared type that is a pack expansion. Compute the following
+   set of holders once per image. Positions, extents and include chains
+   play no part in this computation.
+   A direct holder compares its single written tree without this pack
+   condition. Only an instantiated definition can multiply a pack
+   operation at one written position.
 
-   A declaration `d` is a pack if Kiln records a template parameter
-   with `pack` set or its declared type is `TypeView::PackExpansion`.
-   `pack_free(H)` requires both of the following.
+   The owners of a declaration `d` are Kiln's `text_owner(d)` if distinct
+   from `d`, its `closure_owner(d)` if present and its `lexical_ctx(d)`
+   if present. Start the traversal from three sets.
 
-   - **M1.** No such declaration has its position in H. Use the start
-     of its own declaration extent, including for unnamed declarations,
-     or its declaration location when there is no extent row.
-   - **M2.** No written reference in H has such an entity. Use the
-     written range, mapping macro locations to their expansion point.
-     A point at the start of H is inside and one at the end is outside.
+   - **Names.** For every written reference whose entity is a pack,
+     start at its stored `enclosing` declaration.
+   - **Declarations.** Start at every pack declaration other than a
+     template parameter.
+   - **Heads.** Inspect the parameter lists attached to `d` through
+     `template_info(described_template(d))` and `partial_spec_info(d)`,
+     including parameter lists nested in template template parameters.
+     If any declares a pack, start at the owners of `d`. Merely declaring
+     a pack in the pattern's own head leaves the pattern eligible.
+     Naming it there makes the pattern a holder.
 
-   A pack declaration or reference that cannot be placed counts as
-   inside. A failure on either image gives `pack`, even if the same
-   comparison is unaligned. Only an aligned comparison can receive the
-   `consequence` label.
+   Visit each reached declaration once, add its first declaration to
+   the set and continue through all its owners. Distinct redeclarations
+   have their own edges. The image is **unplaced** if a pack reference
+   lacks an enclosing declaration, a walk reaches a template parameter
+   or any visited declaration below the translation unit has no owner.
+   Then every key checked on this image fails the pack condition.
+   Otherwise `pack_free(e)` holds exactly when the first declaration of
+   `pattern_origin(e)` is absent from the set.
 
-   An expansion or fold names an unexpanded pack, and counting or
-   indexing a pack writes its name. A pack capture declares or names a
-   pack, and an implicit capture needs a use in the body. With M1 and M2
-   no pack operation in H can multiply a node or give several locals one
-   written place.
+   Failure on either side gives the single refusal reason `pack`, even
+   for an unaligned comparison. Only an aligned comparison can receive
+   the `consequence` label. The `verify.sites.pack_unplaced` counter
+   counts each paired key affected by an unplaced image once, even when
+   both images are unplaced.
+
+   An expansion or fold names an unexpanded pack. Counting and indexing
+   write its name. A pack capture names or declares a pack, and an
+   implicit capture needs a use in the body. A declaration repeated by
+   substitution is a pack or appears in a pattern that names one.
+   Thus, without these operations, substitution cannot multiply a node
+   through a pack or give several pack elements one written place.
+   A definition holed as a written tree without instantiation needs no
+   pack condition.
+
+   This argument relies on five facts about Kiln.
+
+   - **K1.** In a clean unit without unrecorded references, every
+     resolved written name has a row with its entity.
+   - **K2.** Every pack satisfies the pack test above.
+   - **K3.** The recorded enclosing declaration holds the written name,
+     including names in template heads. A missing holder fails closed.
+   - **K4.** From a non-template-parameter declaration written in a
+     function or class the owner edges reach that function or class,
+     or the walk encounters an unplaced case. A lambda in a template
+     parameter's default argument can lead to that parameter, where
+     Kiln records no edge back to its template.
+   - **K5.** A template parameter list written inside a function or
+     class is reachable through the head records or a nested parameter
+     list described above.
+
+   | Written form | Pack condition |
+   |---|---|
+   | Pack only declared in the pattern's own head | passes |
+   | Pack named in that head, including a constraint, default or parameter type | fails |
+   | Pack named in a leading return type or declaration specifiers | fails |
+   | Out-of-line member naming the enclosing class pack in its qualifier | fails |
+   | Pack named only in an earlier declaration's default argument | fails |
+   | A pack in a lambda whose owner walk reaches a template parameter | fails for the entire image |
+   | In-class member with the pack confined to its enclosing class head, including a partial specialisation | passes |
+   | Plain member beside a variadic member, friend template or default member initializer holding a variadic lambda | passes |
+   | Pack-free generic reduction or a pack-free included fragment in an otherwise eligible variadic template | passes |
+
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
    one side only"): D is such a unit on both images, and the observer
    has no derived key on one side only (`verify.derived.only_pre` and
@@ -3195,7 +3234,10 @@ Kiln's declaration and written-reference tables under three assumptions.
 On a clean parse with no unrecorded references, every resolved written
 name has a row naming its entity (K1). The two facts in condition 4
 identify every pack (K2). Every written declaration, even an unnamed
-pack, has a position (K3).
+pack, has a position (K3). The position mapping trusts Kiln's
+expansion locations and inclusion ranges (`spec/source.md`,
+“Inclusions”). Only the buffer's own range can terminate an inclusion
+chain without an entering directive.
 Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
 read through `slip_model`'s checked decoders. The judge trusts the edit
@@ -4688,6 +4730,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `changed` and `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
 | `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `carried_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.pack_unplaced` | paired specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
