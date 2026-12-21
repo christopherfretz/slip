@@ -1780,7 +1780,12 @@ fn collides(written: &[Written], run: &[usize]) -> bool {
     if run.iter().all(|&k| written[k].kind == KeyKind::Namespace) {
         return false;
     }
-    let repeatable = run.iter().all(|&k| repeatable(written[k].kind));
+    // An exact repeat of a repeatable declaration also repeats its
+    // operand unit. Distinct operand digests still collide under one key.
+    let repeatable = run.iter().all(|&k| {
+        let u = &written[k];
+        repeatable(u.kind) || (u.kind == KeyKind::Operands && u.operands.is_some_and(repeatable))
+    });
     !(repeatable && run.iter().all(|&k| written[k].digest == first.digest))
 }
 
