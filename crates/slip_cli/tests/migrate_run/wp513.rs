@@ -300,12 +300,16 @@ fn wp513_existing_file_offer_reaches_an_unattributed_paste_diagnostic() {
     assert_eq!(rows(withdrawal, "readers"), std::slice::from_ref(bad.get("observer").unwrap()));
     let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
     assert_eq!(get_u64(event, "writes"), Some(2));
-    assert_eq!(
-        rows(recheck.get("run_wide").unwrap(), "reasons"),
-        [Value::Str("site_unobserved".into())]
-    );
-    assert_eq!(get_str(&run.summary, "stop_reason"), Some("verify_rejected"));
-    assert_eq!(run.summary.get("overlay"), Some(&Value::Null));
+    // WP-514 records the delivered keep spelling on the withdrawn
+    // image. The original invalid-paste diagnostic is still unattributed.
+    assert!(matches!(recheck.get("run_wide"), None | Some(Value::Null)));
+    let kept = rows(ladder, "sites")
+        .iter()
+        .find(|s| s.get("path") == site.get("path") && s.get("lo") == site.get("lo"))
+        .unwrap();
+    assert_eq!(get_str(kept, "comparison"), Some("confirmed"));
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+    assert!(get_str(&run.summary, "overlay").is_some());
     assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
 }
@@ -322,4 +326,104 @@ fn wp513_a_paste_only_reader_has_no_delivered_name_to_claim() {
     run.no_offer();
     let counts = run.first_map().get("no_candidate_by_class").unwrap();
     assert_eq!(get_u64(counts, "pasted"), Some(1));
+}
+
+// WP-514. The uneditable copy and the write-proposing copy are
+// different readers of the same bytes. The overlay lists the readers
+// that actually delivered a name, in both compilation database orders.
+fn alias_run(tag: &str, header: &str, reverse: bool) -> Run {
+    let root = test_root(tag);
+    let headers = [
+        ("dep/lookup.h", LOOKUP),
+        ("foo.h", header),
+        ("b.cpp", "#define BAD\n#include \"foo.h\"\n"),
+    ];
+    let summary = run_configured(
+        &root,
+        "6",
+        "#include \"foo.h\"\n",
+        "",
+        &headers,
+        &["--site-ladders"],
+        |db| {
+            if reverse {
+                write_cdb(
+                    db.parent().unwrap(),
+                    oracle::oracle().as_command_word(),
+                    &["b.cpp", "m.cpp"],
+                );
+            }
+        },
+    );
+    Run { root, summary, first: Value::Null }
+}
+
+fn alias_readers(run: &Run, lo: u64, hi: u64) -> Vec<String> {
+    let ladder = report(&run.summary);
+    let judgment = &rows(ladder, "blame")[1];
+    let id = Digest::from_hex(get_str(judgment, "overlay").unwrap()).unwrap();
+    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
+    let bytes = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+    let image = Overlay::from_bytes(&bytes).unwrap();
+    let mut readers: Vec<_> = image
+        .spelling_roles
+        .iter()
+        .filter(|r| r.pre_lo == lo && r.pre_hi == hi)
+        .map(|r| r.observer.to_string())
+        .collect();
+    readers.sort();
+    readers
+}
+
+const PASTING: &str = "#define DISCARD(...)\n#define EXPECT_EQ(x,y) ((DISCARD(prefix_ ## x) x)==(y)?(void)0:fail(true ? #x : \"error\"))\n";
+
+#[test]
+fn wp514_keep_reading_follows_delivery_in_both_orders() {
+    for paste_only in [false, true] {
+        let bad = if paste_only {
+            "#define DROP(...)\n#define EXPECT_EQ(x,y) DROP(prefix_ ## x)\n"
+        } else {
+            PASTING
+        };
+        let header = format!("{PRELUDE}#ifdef BAD\n{bad}#else\n{EXPECT}#endif\n{CALL}");
+        for reverse in [false, true] {
+            let run = alias_run("wp514-keep", &header, reverse);
+            let ladder = report(&run.summary);
+            assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"));
+            assert_eq!(rows(ladder, "aliases").len(), 1);
+            assert!(rows(ladder, "pins").is_empty());
+            let lo = header.find("KnownBits::").unwrap() as u64;
+            let site = rows(ladder, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
+            assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+            assert_eq!(get_u64(site, "candidates"), Some(0));
+            let mut want: Vec<_> = rows(&run.summary, "units")
+                .iter()
+                .filter(|u| !paste_only || get_str(u, "main_path").unwrap().ends_with("/m.cpp"))
+                .map(|u| get_str(u, "observer").unwrap().to_owned())
+                .collect();
+            want.sort();
+            assert_eq!(want.len(), if paste_only { 1 } else { 2 });
+            assert_eq!(alias_readers(&run, lo, lo + 9), want);
+        }
+    }
+}
+
+#[test]
+fn wp514_wrong_keep_binding_refutes_the_alias() {
+    // The reader that pastes also evaluates pick(1). The import would
+    // select the resident int overload there, but not at pick(1L).
+    let prefix=PRELUDE.replace("namespace legacy { struct KnownBits { static int shl(int a,int b){return a+b;} }; }",
+        "#ifdef BAD\nnamespace acme { int pick(int); }\n#endif\nnamespace legacy { inline int pick(long){return 1;} }");
+    let header = format!(
+        "{prefix}#ifdef BAD\n#define ARG 1\n{PASTING}#else\n#define ARG 1L\n{EXPECT}#endif\ninline void test(){{EXPECT_EQ(pick(ARG), 2);}}\n"
+    );
+    let run = alias_run("wp514-wrong-keep", &header, false);
+    let ladder = report(&run.summary);
+    let lo = header.find("pick(ARG)").unwrap() as u64;
+    assert_eq!(alias_readers(&run, lo, lo + 4).len(), 2);
+    assert_eq!(get_str(&rows(ladder, "repairs")[0], "kind"), Some("old_spelling_alias"));
+    let site = rows(ladder, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
+    assert_eq!(get_str(&rows(site, "refutations")[1], "reason"), Some("binding"));
+    assert!(rows(ladder, "aliases").is_empty());
+    assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
 }

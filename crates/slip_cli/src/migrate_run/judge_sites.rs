@@ -186,6 +186,7 @@ fn checked_keys(
 pub(super) struct Offers {
     pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     arguments: BTreeSet<(Site, Digest)>,
+    readings_only: BTreeMap<Site, BTreeMap<Digest, Candidate>>,
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
@@ -210,6 +211,9 @@ impl Offers {
     pub fn withhold(&mut self, withheld: &BTreeSet<Digest>) {
         for readers in self.readers.values_mut() {
             readers.retain(|reader| !withheld.contains(reader));
+        }
+        for readers in self.readings_only.values_mut() {
+            readers.retain(|id, _| !withheld.contains(id));
         }
         for offers in self.by_site.values_mut() {
             offers.retain(|observer, _| !withheld.contains(observer));
@@ -236,6 +240,21 @@ impl Offers {
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
             let Some(claim) = claims.next() else { continue };
+            // A reading contributes only to a slot already requested by
+            // another reader. It cannot create or advance a ladder.
+            if claim.tiers == tiers::T1
+                && claim.stance == offer.original
+                && let [keep] = offer.candidates.as_slice()
+                && keep.action == JudgeAction::Keep
+            {
+                if claims.next().is_none() {
+                    self.readings_only
+                        .entry(offer.site)
+                        .or_default()
+                        .insert(shard.observer, keep.clone());
+                }
+                continue;
+            }
             let argument = claim.tiers == tiers::T1
                 && claim.stance == Stance::Refuse
                 && claim.notes.iter().any(|n| n.starts_with(b"stringized "));
@@ -740,6 +759,7 @@ impl Offers {
             let readings = offers
                 .iter()
                 .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
+                .chain(self.readings_only.get(site).into_iter().flatten().map(|(&id, c)| (id, c)))
                 .collect();
             let joined = Joined { rung: JudgeRung::Keep, action, readings };
             result.insert(site.clone(), Choice { joined, readers, offers, tried: Vec::new() });

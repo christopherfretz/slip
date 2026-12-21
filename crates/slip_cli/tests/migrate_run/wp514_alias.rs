@@ -239,3 +239,34 @@ fn wp514_adl_uses_the_existing_forwarder_without_an_old_spelling_trial() {
     assert!(rows(ladder, "aliases").is_empty());
     assert!(rows(ladder, "pins").is_empty());
 }
+
+#[test]
+fn wp514_resident_overload_requires_the_complete_shadow_list() {
+    // WP-516 will advertise the actual using and both shadows. Until
+    // then this alias must be withdrawn even for the unchanged long call.
+    let root = test_root("wp514-partial");
+    let header = "namespace acme {constexpr int choose(int){return 2;}}\n\
+namespace legacy {constexpr int choose(long){return 1;}}\n\
+namespace legacy { namespace Intrinsic { inline int old(){return 1;} } }\n\
+namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }\n";
+    let result = run(&root, header, DIRECTIVE, &format!("{OLD}int a=choose(1L);\n"), STAY, &[]);
+    let ladder = report(&result);
+    assert_eq!(
+        get_str(&rows(ladder, "repairs")[0], "text"),
+        Some(" namespace legacy { using ::acme::choose; } ")
+    );
+    let findings = rows(&rows(ladder, "blame")[1], "refutations");
+    for node in ["using_declaration", "using_shadow"] {
+        assert!(
+            findings.iter().filter_map(|f| f.get("evidence")).any(|e| {
+                get_str(e, "kind") == Some("Added")
+                    && e.get("post").and_then(|p| get_str(p, "node")) == Some(node)
+            }),
+            "{findings:?}"
+        );
+    }
+    assert!(rows(ladder, "aliases").is_empty());
+    assert!(
+        !fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
+    );
+}

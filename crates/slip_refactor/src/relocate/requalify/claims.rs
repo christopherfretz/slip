@@ -558,6 +558,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut body_edits: HashSet<Site> = HashSet::new();
         let mut judge_offers = HashMap::new();
         let mut argument_offers = HashMap::new();
+        let mut argument_readings = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -861,6 +862,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         && file_cache.class(file) == FileClass::Owned
                         && row.head.is_none()
                         && !t0_readings.contains_key(&row.id);
+                    let read_argument = argument
+                        && builder.site_ladders
+                        && builder.judge_sites.is_some()
+                        && row.head.is_none()
+                        && site_reads.get(&site).is_some_and(|s| s.delivered);
                     let mut offer = None;
                     let mut lookup_blockers = Vec::new();
                     let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
@@ -876,7 +882,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         },
                         Decision::Nothing => continue,
                         Decision::Keep => {
-                            if collect {
+                            if collect || read_argument {
                                 let target = judge_views.get(&row.id).copied();
                                 let ask = Ask {
                                     unit,
@@ -897,6 +903,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     head: false,
                                     missing_session: std::cell::Cell::new(false),
                                 };
+                                if read_argument
+                                    && let Some(binding) = spell::exact_binding(&ask, keys)
+                                {
+                                    argument_readings.insert(row.id, binding);
+                                }
                                 offer = spell::judge_binding(&ask, keys).map(|expected| {
                                     let alternatives = target.and_then(|target| {
                                         let spellings = spell::judge_spellings(
@@ -1033,6 +1044,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && has_refused_openings;
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
+                            }
+                            if read_argument && let Some(binding) = spell::exact_binding(&ask, keys)
+                            {
+                                argument_readings.insert(row.id, binding);
                             }
                             // WP-513. A kept spelling needs no proposal. The only
                             // additional write is the moving argument's failed edit.
@@ -1520,6 +1535,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     } else {
                         note_cause("t1", "uses_disagree", &mut t1_counters, &mut c.notes);
                     }
+                }
+                // A delivered use needs a post-image reading even if another
+                // copy prevented this observer from proposing a write.
+                if c.at.tier == tiers::T1
+                    && !judge_offers.contains_key(&c.anchor)
+                    && let Some(expected) = argument_readings.get(&c.anchor)
+                    && landings.iter().all(|l| argument_readings.get(&l.anchor) == Some(expected))
+                {
+                    judge_offers.insert(c.anchor, Offer::keep(*expected, false, None));
                 }
                 claims.push(c);
             }
@@ -3218,6 +3242,7 @@ impl Guard {
 /// (P), (S), §6 A3, §1.4).
 #[derive(Clone, Debug, Default)]
 struct SiteFates {
+    delivered: bool,
     /// Why a `replace` here would write a copy that is not a proved name.
     guard: Option<Guard>,
     /// The further causes, after the guard's, a tier-2 site's fates give:
@@ -3298,6 +3323,7 @@ fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates
             }
         }
     }
+    out.delivered = !written.is_empty() && !gap && !unrowed;
     out.guard = match block {
         Some(b) => Some(Guard::of_block(b)),
         None if gap => Some(Guard::of_block(Block::Unrecorded)),
@@ -4361,6 +4387,7 @@ using namespace legacy::fs;
                 pins: Pins::default(),
             };
             let site = SiteFates {
+                delivered: false,
                 guard: Some(Guard { reason: Reason::Pasted, cause: "pasted" }),
                 also: vec!["use_unrecorded"],
                 notes: BTreeSet::new(),
