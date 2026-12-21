@@ -25,6 +25,9 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
+    // The creator is the first request that installed the insertion. Other
+    // readers can share it without inheriting a vote on its withdrawal.
+    creators: BTreeMap<Site, Site>,
     created: BTreeMap<Site, [Digest; 2]>,
     aliases: BTreeMap<Site, (Digest, String)>,
     pub records: Vec<Value>,
@@ -221,6 +224,7 @@ impl Trials {
             for half in &w.halves {
                 ladders.undo(half);
                 self.origins.remove(half);
+                self.creators.remove(half);
             }
             false
         });
@@ -257,6 +261,23 @@ impl Trials {
         }
     }
 
+    pub fn charge_created(&self, ladders: &Ladders, blame: &mut super::blame::Round) {
+        for (slot, owner) in &self.creators {
+            if ladders.sites[slot].number() == 0 {
+                continue;
+            }
+            let Some(vote) = blame.sites.get(slot).cloned() else { continue };
+            if !vote.vote && vote.first != Some(true) {
+                continue;
+            }
+            let row = blame.sites.entry(owner.clone()).or_default();
+            row.vote = true;
+            row.readers.extend(vote.readers);
+            row.helped.extend(vote.helped);
+            blame.failures.entry(owner.clone()).or_insert("repair");
+        }
+    }
+
     // The comparison and the later withdrawal must attribute failed
     // inserted text and protected openings to the same origins.
     pub fn rejected_origins(
@@ -264,16 +285,18 @@ impl Trials {
         ladders: &Ladders,
         failures: &BTreeMap<Site, &'static str>,
     ) -> BTreeSet<Site> {
-        let mut rejected: BTreeSet<_> = self
-            .origins
-            .iter()
-            .filter(|(at, source)| {
-                ladders.sites[*at].number() != 0
-                    && (failures.contains_key(*at)
-                        || source.iter().any(|s| failures.contains_key(s)))
-            })
-            .flat_map(|(_, sources)| sources.iter().cloned())
-            .collect();
+        let mut rejected = BTreeSet::new();
+        for (slot, sources) in &self.origins {
+            if ladders.sites[slot].number() == 0 {
+                continue;
+            }
+            rejected.extend(sources.iter().filter(|s| failures.contains_key(*s)).cloned());
+            if failures.contains_key(slot)
+                && let Some(at) = self.creators.get(slot)
+            {
+                rejected.insert(at.clone());
+            }
+        }
         // The trial protects the entire opening. Even a refuted unchanged
         // site with no subject inside it can disprove that protection.
         for (source, w) in &self.wraps {
@@ -317,6 +340,7 @@ impl Trials {
                 return true;
             }
             failures.remove(at);
+            self.creators.remove(at);
             ladders.undo(at);
             false
         });
@@ -381,6 +405,7 @@ impl Trials {
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
                     trial.halves.insert(s.clone());
+                    self.creators.insert(s.clone(), at.clone());
                     self.origins.entry(s).or_default().insert(at.clone());
                 }
                 self.wraps.insert(at.clone(), trial);
@@ -474,6 +499,7 @@ impl Trials {
         if let Some(Import { slot, created, alias, .. }) = import {
             spelling = String::from_utf8_lossy(&slot.2).into_owned();
             let site = Site::Insert(slot.0);
+            self.creators.entry(site.clone()).or_insert_with(|| at.clone());
             self.origins.entry(site.clone()).or_default().insert(at.clone());
             if let Some(entity) = alias {
                 self.aliases.insert(site.clone(), (entity, spelling.clone()));

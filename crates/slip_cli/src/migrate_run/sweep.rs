@@ -1449,6 +1449,7 @@ impl Projection {
                 &report,
                 &evidence.diagnosed,
             );
+            self.trials.charge_created(&self.ladders, &mut blame);
             self.splits = std::mem::take(&mut blame.splits);
             let undo = blame.rejected_pairs(
                 std::mem::take(&mut self.paired),
