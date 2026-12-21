@@ -5246,6 +5246,8 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let policy = fx.repo.join("bench/policies/keep.policy");
     assert!(migrate_args.contains(&format!(" --policy {}", policy.display())), "{args}");
     assert!(!migrate_args.contains("--residue-budget"), "{args}");
+    assert!(!migrate_args.contains("--site-ladders") && !migrate_args.contains("--judge-rounds"));
+    assert!(!line.contains("site_ladders=") && !line.contains("judge_rounds="));
 
     let result = targets::result_path(&fx.repo, "mini-all.child");
     let doc = json::parse(&fs::read(&result).unwrap()).unwrap();
@@ -8400,5 +8402,96 @@ fn wp480_iteration_refuses_spurious_residue_m10() {
     assert!(
         format!("{err:?}").contains("reported residue without any admitted migration site"),
         "M10: expected spurious-residue refusal, got {err:?}"
+    );
+}
+
+/// WP-463, §6.6 and §6.6.1. Seven is the requested limit, two is what
+/// the child spent. Neither is the number of plan rounds (one).
+#[test]
+fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
+    for target in [true, false] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
+        *edit_field(&mut summary, "rounds_run") = Value::Int(1);
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        rounds.remove(0);
+        *edit_field(&mut rounds[0], "round") = Value::Int(1);
+        *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
+        write_json(&path, &summary);
+        let flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        let mut out = Vec::new();
+        let (result, history, prefix) = if target {
+            let mut args = strs(&[
+                "mini-all",
+                "--no-tests",
+                "--slip",
+                &fx.slip.display().to_string(),
+                "-j",
+                "1",
+                "--history-dir",
+                "curves",
+            ]);
+            args.extend(flags);
+            let opts = targets::parse_run_args(&args).unwrap();
+            assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+            (
+                targets::result_path(&fx.repo, "mini-all"),
+                fx.repo.join("curves/mini-all.jsonl"),
+                "target=",
+            )
+        } else {
+            let mut args = fixture_args(&fx, "1");
+            args.extend(flags);
+            assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+            (
+                result_path(&fx.repo, "mini", "legacy", "acme"),
+                history_path(&fx.repo, "mini"),
+                "outcomes ",
+            )
+        };
+        let transcript = String::from_utf8(out).unwrap();
+        let line = transcript.lines().find(|l| l.starts_with(prefix)).unwrap();
+        assert!(line.contains("site_ladders=true judge_rounds=2"), "{line}");
+        let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
+        assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
+        let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
+        let table = if target {
+            targets::render_table(&BTreeMap::from([("mini-all".into(), points)]))
+        } else {
+            migrate_plot::render_table("mini", &points)
+        };
+        assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        for doc in [read_json(&result), read_json(&history)] {
+            assert_eq!(doc.get("site_ladders"), Some(&Value::Bool(true)));
+            assert_eq!(get_u64(&doc, "judge_rounds"), Some(2));
+            assert_eq!(get_u64(&doc, "judge_rounds_limit"), Some(7));
+        }
+    }
+}
+
+#[test]
+fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
+    for flags in [
+        "--judge-rounds",
+        "--judge-rounds -2",
+        "--judge-rounds 1 --judge-rounds 2",
+        "--site-ladders --site-ladders",
+        "--site-ladders --judge-rounds 0",
+        "--judge-rounds 0 --site-ladders",
+    ] {
+        let flags: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
+        let args = |base: &[&str]| [strs(base), flags.clone()].concat();
+        assert!(targets::parse_run_args(&args(&["mini"])).is_err(), "{flags:?}");
+        assert!(parse_args(&args(&["mini", "--from", "a", "--to", "b"])).is_err(), "{flags:?}");
+    }
+    let default = targets::parse_run_args(&strs(&["mini"])).unwrap();
+    assert!(!default.site_ladders && default.judge_rounds.is_none());
+    assert_eq!(
+        targets::parse_run_args(&strs(&["mini", "--judge-rounds", "0"])).unwrap().judge_rounds,
+        Some(0)
     );
 }

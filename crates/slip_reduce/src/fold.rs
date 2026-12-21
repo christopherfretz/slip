@@ -43,6 +43,8 @@ use crate::directives::U1Directives;
 
 mod frozen;
 mod macro_openings;
+mod physical;
+pub use physical::Physical;
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -228,6 +230,8 @@ pub enum Wraps {
 
 /// Inputs to [`fold`].
 pub struct FoldOptions {
+    /// Retain physical declaration ties for withdrawals after the last judgment.
+    pub capture_physical: bool,
     /// The migration rule (`--from`, `--to`).
     pub rule: MigrateRule,
     /// Parsed policy file (S3, `moves`, etc.).
@@ -268,6 +272,7 @@ impl fmt::Debug for FoldOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let names: Vec<&str> = self.rules.iter().map(|r| r.name()).collect();
         f.debug_struct("FoldOptions")
+            .field("capture_physical", &self.capture_physical)
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
@@ -291,6 +296,7 @@ impl FoldOptions {
     /// and the default built-in rules ([`S4Adl`], [`U1Directives`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
+            capture_physical: false,
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
@@ -720,6 +726,8 @@ pub struct FoldWork {
 /// encoded part blobs ready to publish, and accounting counters.
 #[derive(Clone, Debug)]
 pub struct FoldOutput {
+    /// Pass-local data. Does not participate in planning or the serialized basis.
+    pub physical: Option<Physical>,
     pub basis: BasisRoot,
     pub root_digest: Digest,
     pub stay_set: StaySetPart,
@@ -2165,6 +2173,10 @@ fn fold_from_summary(
             prov.entry((key, StayReason::S3Policy)).or_insert_with(|| Prov::arm("outside_only"));
         }
     }
+    let physical = options.capture_physical.then(|| {
+        Physical::record(&options.rule, &blocks_by_file, &entities, &primary_to_dependents)
+    });
+
     // S6: pins from earlier rounds.
     let mut pins_sorted: Vec<Digest> = options.pins.clone();
     pins_sorted.sort();
@@ -3530,6 +3542,7 @@ fn fold_from_summary(
     only_stayer_notes(&bindings, &stay_why, &mut notes);
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
+        physical,
         basis,
         root_digest,
         stay_set: stay_part,

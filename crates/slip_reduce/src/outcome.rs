@@ -368,3 +368,53 @@ pub(crate) fn insert_site(
 
     InsertSiteOut { outcome, least_subject, edits }
 }
+
+// WP-463. The chosen action, independent of agreement. Preserve a map
+// record's provenance and the union of the proposal subjects. Keep rows
+// remain available for comparison but never block overlapping proposals.
+pub(crate) fn chosen_range(
+    ladder: Option<&crate::ladder::Ladder>,
+    claims: Vec<(Stance, Vec<KPiece>, ClaimVal)>,
+) -> Result<SiteOut, String> {
+    let mut out =
+        SiteOut { outcome: Outcome::Kept, blocking: None, least_subject: None, edits: Vec::new() };
+    let Some(ladder) = ladder else { return Ok(out) };
+    let crate::ladder::Rung::Write { pieces, token: None } = ladder.chosen() else {
+        return Ok(out);
+    };
+    // A sidecar spelling inherits the original T0 claim. No candidate
+    // may manufacture a new site, anchor or macro landing.
+    let exact = claims.iter().position(|(s, p, _)| *s == Stance::Replace && p == pieces);
+    let index = exact
+        .or_else(|| claims.iter().position(|(_, _, v)| v.tiers == 1))
+        .ok_or("a ladder spelling has no map record")?;
+    let (_, _, mut val) = claims.into_iter().nth(index).ok_or("missing range record")?;
+    val.subjects = ladder.subjects.iter().copied().collect();
+    val.reason = Reason::None;
+    val.pins = None;
+    out.least_subject = val.subjects.first().copied();
+    out.edits.push((pieces.clone(), val.subjects.clone()));
+    out.outcome = Outcome::Live { pieces: pieces.clone(), val };
+    Ok(out)
+}
+
+pub(crate) fn chosen_insert(
+    ladder: Option<&crate::ladder::Ladder>,
+    claims: Vec<(InsertStance, Option<TokenRange>, Vec<KPiece>, ClaimVal)>,
+) -> Result<InsertSiteOut, String> {
+    let mut out =
+        InsertSiteOut { outcome: InsertOutcome::Kept, least_subject: None, edits: Vec::new() };
+    let Some(ladder) = ladder else { return Ok(out) };
+    let crate::ladder::Rung::Write { pieces, token: Some(token) } = ladder.chosen() else {
+        return Ok(out);
+    };
+    let (_, _, _, mut val) = claims
+        .into_iter()
+        .find(|(s, t, p, _)| *s == InsertStance::Insert && *t == Some(*token) && p == pieces)
+        .ok_or("an insertion rung has no matching map record")?;
+    val.subjects = ladder.subjects.iter().copied().collect();
+    out.least_subject = val.subjects.first().copied();
+    out.edits.push((*token, pieces.clone(), val.subjects.clone()));
+    out.outcome = InsertOutcome::Live { token: *token, pieces: pieces.clone(), val };
+    Ok(out)
+}
