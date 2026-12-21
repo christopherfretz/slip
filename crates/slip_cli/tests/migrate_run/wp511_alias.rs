@@ -11,7 +11,7 @@ const CALL: &str = "int value = legacy::Name(42);";
 const FN: &str = "namespace legacy { inline int Name(int){return 1;} }\n";
 const RESIDENT: &str = "namespace acme { int Name(double); }\n";
 
-fn run(
+pub(super) fn run(
     root: &Path,
     definitions: &str,
     generated: &str,
@@ -57,7 +57,7 @@ fn run(
     result
 }
 
-fn declared_keys(root: &Path) -> BTreeSet<String> {
+pub(super) fn declared_keys(root: &Path) -> BTreeSet<String> {
     Declared::from_bytes(&fs::read(root.join("declared")).unwrap())
         .unwrap()
         .created()
@@ -67,11 +67,11 @@ fn declared_keys(root: &Path) -> BTreeSet<String> {
 }
 
 // Read both comparison shards bound to the published image.
-fn verified_readers(root: &Path, result: &Value) {
+pub(super) fn verified_readers(root: &Path, result: &Value) {
     let id = |row: &Value, key: &str| Digest::from_hex(get_str(row, key).unwrap()).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan = id(result, "plan");
-    let gate = rows(result, "rounds")[0].get("publication").unwrap();
+    let gate = rows(result, "rounds").last().unwrap().get("publication").unwrap();
     let round = get_u64(gate, "verify_round").unwrap();
     assert_eq!(rows(result, "units").len(), 2);
     for reader in rows(result, "units") {
@@ -121,6 +121,7 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
         assert_eq!(keys, declared_keys(&root));
         verified_readers(&root, &result);
         assert_eq!(rows(alias, "sites").len(), 2);
+        assert_eq!(get_u64(alias, "editable_requesters"), Some(1));
         for suffix in ["/b.cpp", "/gen.inc"] {
             let matches = |v: &&Value| get_str(v, "path").unwrap().ends_with(suffix);
             let origin = rows(alias, "sites").iter().find(matches).unwrap();
@@ -168,7 +169,72 @@ fn wp511_off_falls_through_to_the_existing_pin() {
 }
 
 #[test]
-fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
+fn wp516_outer_declaration_still_hides_both_imported_overloads() {
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let root = test_root("wp516-hidden");
+    let reader = "#include \"def.h\"\n\
+                  namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }\n";
+    let result = run(&root, &format!("{RESIDENT}{FN}"), CALL, "", &[("third.cpp", reader)], false);
+    let ladder = report(&result);
+    assert!(rows(&result, "frozen_observers").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
+    assert_eq!(rows(alias, "shadows").len(), 2);
+    assert_eq!(declared_keys(&root).len(), 3);
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
+    let gate = rows(&result, "rounds")[0].get("publication").unwrap();
+    let shards = wp515::shards(&root, &result, get_u64(gate, "verify_round").unwrap());
+    assert_eq!(shards.len(), 2);
+    for (unit, shard) in rows(&result, "units").iter().zip(shards) {
+        let verdict = shard.verdict.unwrap();
+        if get_str(unit, "main_path").unwrap().ends_with("/m.cpp") {
+            assert_eq!(verdict.kind, VerdictKind::Verified);
+            continue;
+        }
+        assert_eq!(verdict.kind, VerdictKind::Mismatch);
+        assert_eq!(verdict.total, 2);
+        let tier = shard.by_outcome.unwrap();
+        let [waiver] = tier.waived.as_slice() else { panic!("{tier:?}") };
+        assert_eq!(waiver.cause, "nomination/clear");
+        assert_eq!(waiver.kind, "using_directive");
+        assert_eq!(waiver.keys, 2);
+        assert_eq!(tier.nominations[0].sites[0].witnesses, 0);
+    }
+
+    // Only the header changed. In both images the inner call must select
+    // outer::Name(double) directly, before lookup reaches the directive.
+    let vfs = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
+    let [dir] = rows(&vfs, "roots") else { panic!("{vfs:?}") };
+    let [file] = rows(dir, "contents") else { panic!("{dir:?}") };
+    assert_eq!(get_str(file, "name"), Some("def.h"));
+    let pre = fs::read_to_string(root.join("src/def.h")).unwrap();
+    let post = fs::read_to_string(get_str(file, "external-contents").unwrap()).unwrap();
+    assert!(post.contains("using ::acme::Name;"));
+    for header in [&pre, &post] {
+        let files = [("third.cpp", reader), ("def.h", header.as_str())];
+        let snippet = Snippet { files: &files, main: "third.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let refs = &p.ast.written_refs;
+            let position = |loc| p.sm.offset_of(loc).map(|(f, n)| (p.path(f), n as usize));
+            let at = |pattern| Some((Some("third.cpp"), reader.find(pattern).unwrap()));
+            let (id, call) =
+                refs.iter().find(|(_, r)| position(r.range.lo) == at("Name(2.5)")).unwrap();
+            assert!(refs.routes_complete(id));
+            let [route] = refs.routes(id) else { panic!("{call:?}") };
+            assert!(refs.route_selected(id, route));
+            assert_eq!(Some(route.found), call.entity);
+            assert!(refs.route_udirs(route).is_empty());
+            assert_eq!(position(p.ast.decls.get(route.found).loc()), at("Name(double)"));
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn wp511_full_judge_rejects_overload_adl_ambiguity_and_conflicts() {
     for (tag, pre, post, policy, reader, expected) in [
         (
             "overload",
@@ -185,14 +251,6 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
             "stay legacy::Arg\n",
             "int Name(...); int test(legacy::Arg a){return Name(a);}",
             "binding",
-        ),
-        (
-            "hidden",
-            RESIDENT,
-            "",
-            "",
-            "namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }",
-            "Removed",
         ),
         (
             "ambiguous",
@@ -329,6 +387,96 @@ fn wp518_reverted_directive_uses_the_view_restored_by_the_alias() {
         &root.join("src"),
         &root.join("vfs.json"),
         &["m.cpp", "third.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp514_relative_qualification_inside_the_old_root_reaches_the_nested_mover() {
+    let root = test_root("wp511-relative");
+    let result = run(
+        &root,
+        "namespace legacy { namespace inner { struct Name {}; } }\n",
+        "namespace legacy { inner::Name value; }",
+        "",
+        &[],
+        false,
+    );
+    let ladder = report(&result);
+    let [repair] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
+    assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
+    assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
+    assert_eq!(get_u64(repair, "lo"), Some("namespace legacy { ".len() as u64));
+    let text = " namespace legacy::inner { using ::acme::inner::Name; } ";
+    assert_eq!(get_str(repair, "text"), Some(text));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
+    assert_eq!(declared_keys(&root).len(), 2);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches(text).count(), 1);
+    wp343_compile_image(
+        "wp514-relative",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+/// The second pass reconsiders the wrap around S. Its input also
+/// contains an import that did not exist in the original source tree.
+#[test]
+fn wp511_banked_alias_survives_a_second_pass() {
+    let root = test_root("wp511-banked-alias");
+    let rebuilt = root.join("src/gen.inc");
+    let declared = root.join("declared");
+    let source = "namespace acme { using S=int; }\n\
+                  namespace legacy { struct S; int other(){return 0;} }\n\
+                  int main(){return legacy::other();}\n";
+    let result = run_with_options(
+        &root,
+        "3",
+        source,
+        "",
+        &[
+            ("b.cpp", "namespace legacy { struct Name {}; }\n#include \"gen.inc\"\n"),
+            ("gen.inc", "legacy::Name x;\n"),
+        ],
+        &[
+            "--site-ladders",
+            "--passes",
+            "2",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+            "--declared",
+            declared.to_str().unwrap(),
+        ],
+    );
+    let [first, _] = rows(&result, "passes") else { panic!("{result:?}") };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    let initial = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+    let [alias] = rows(initial, "aliases") else { panic!("{initial:?}") };
+    let keys: BTreeSet<_> =
+        rows(alias, "created").iter().map(|v| v.as_str().unwrap().to_owned()).collect();
+    assert_eq!(keys.len(), 2);
+    let units = rows(&result, "created_units");
+    assert_eq!(units.len(), 2);
+    for unit in units {
+        assert_eq!(get_u64(unit, "pass"), Some(1));
+        assert_eq!(get_str(unit, "repair"), Some("old_spelling_alias"));
+        assert!(keys.contains(get_str(unit, "key").unwrap()));
+    }
+    assert_eq!(declared_keys(&root), keys);
+    verified_readers(&root, &result);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("namespace legacy { using ::acme::Name; }").count(), 1, "{patch}");
+    wp343_compile_image(
+        "wp511-banked-alias",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
         &patch,
     );
 }

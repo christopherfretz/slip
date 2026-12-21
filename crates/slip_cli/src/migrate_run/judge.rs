@@ -40,6 +40,7 @@ pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
+    pub import_rechecks: BTreeSet<Digest>,
     /// Rounds the publication gate took from `next_round`: not judge passes,
     /// so not spent from `--judge-rounds`.
     gate_rounds: u64,
@@ -52,6 +53,7 @@ impl Default for Driver {
     fn default() -> Self {
         Self {
             next_round: FIRST_JUDGE_ROUND,
+            import_rechecks: BTreeSet::new(),
             gate_rounds: 0,
             pre_unpublished: None,
             pending_pairs: BTreeMap::new(),
@@ -100,6 +102,28 @@ impl Driver {
             .checked_add(1)
             .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
         Ok(round)
+    }
+
+    /// Only the advertisement can change on a repeat. The caller closes
+    /// over one frozen overlay, its obligations and the same set of readers.
+    pub fn compare_imports<T>(
+        &mut self,
+        image: Digest,
+        mut round: u64,
+        mut advertised: BTreeSet<Digest>,
+        mut compare: impl FnMut(u64, &BTreeSet<Digest>) -> Result<(T, BTreeSet<Digest>)>,
+    ) -> Result<std::ops::ControlFlow<&'static str, (u64, T)>> {
+        loop {
+            let (result, actual) = compare(round, &advertised)?;
+            if advertised == actual {
+                return Ok(std::ops::ControlFlow::Continue((round, result)));
+            }
+            if !self.import_rechecks.insert(image) {
+                return Ok(std::ops::ControlFlow::Break("created_set_not_stable"));
+            }
+            advertised = actual;
+            round = self.take_gate_round()?;
+        }
     }
 
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
@@ -793,6 +817,28 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp516_a_second_change_never_gets_a_third_comparison() {
+        let mut driver = Driver::default();
+        let image = Digest([1; 32]);
+        let round = driver.take_round().unwrap();
+        let mut reads = 0;
+        let answer = driver
+            .compare_imports(image, round, BTreeSet::new(), |at, keys| {
+                assert_eq!(at, round + reads);
+                assert_eq!(keys.len() as u64, reads);
+                reads += 1;
+                assert!(reads <= 2, "a second retry was permitted");
+                let mut actual = keys.clone();
+                actual.insert(Digest([reads as u8; 32]));
+                Ok(((), actual))
+            })
+            .unwrap();
+        assert_eq!(answer, std::ops::ControlFlow::Break("created_set_not_stable"));
+        assert_eq!(reads, 2);
+        assert_eq!(driver.import_rechecks, BTreeSet::from([image]));
+    }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {

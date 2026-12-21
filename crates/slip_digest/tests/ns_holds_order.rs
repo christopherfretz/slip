@@ -765,7 +765,8 @@ fn wp515_occurrence_evidence_belongs_to_the_verify_walk() {
             options,
             &[],
             None,
-            &mut BTreeMap::new(),
+            &mut slip_digest::records::Placement::default(),
+            None,
         );
         assert_eq!(verified, placed);
         let mut witnesses = 0;

@@ -142,6 +142,7 @@ fn wp514_captured_body_gets_an_alias_but_editable_text_and_a_moving_using_do_not
         let root = test_root(&format!("wp514-{tag}"));
         let result = run(&root, SPLIT, &source, generated, STAY, &[]);
         assert!(rows(report(&result), "repairs").is_empty());
+        assert_eq!(get_u64(&result, "alias_count"), Some(0));
         assert!(rows(report(&result), "aliases").is_empty());
         assert!(fs::read_to_string(root.join("final.patch")).unwrap().contains(want));
     }
@@ -211,8 +212,7 @@ fn wp514_adl_uses_the_existing_forwarder_without_an_old_spelling_trial() {
 
 #[test]
 fn wp514_resident_overload_requires_the_complete_shadow_list() {
-    // WP-516 will advertise the actual using and both shadows. Until
-    // then this alias must be withdrawn even for the unchanged long call.
+    // WP-516 replaces the provisional pair with the three judged keys.
     let root = test_root("wp514-partial");
     let header = "namespace acme {constexpr int choose(int){return 2;}}\n\
 namespace legacy {constexpr int choose(long){return 1;}}\n\
@@ -224,18 +224,94 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }\n";
         get_str(&rows(ladder, "repairs")[0], "text"),
         Some(" namespace legacy { using ::acme::choose; } ")
     );
-    let findings = rows(&rows(ladder, "blame")[1], "refutations");
-    for node in ["using_declaration", "using_shadow"] {
-        assert!(
-            findings.iter().filter_map(|f| f.get("evidence")).any(|e| {
-                get_str(e, "kind") == Some("Added")
-                    && e.get("post").and_then(|p| get_str(p, "node")) == Some(node)
-            }),
-            "{findings:?}"
-        );
-    }
-    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
+    assert_eq!(rows(alias, "created").len(), 3);
+    assert_eq!(rows(alias, "shadows").len(), 2);
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
     assert!(
-        !fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
+        fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
     );
+}
+
+fn hard_repairs<'a>(
+    summary: &'a Value,
+    generated: &str,
+    name: &str,
+    pins: usize,
+    reasons: &[&str],
+) -> &'a [Value] {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    let ladder = report(summary);
+    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(rows(ladder, "pins").len(), pins);
+    let repairs = rows(ladder, "repairs");
+    assert_eq!(repairs.len(), reasons.len(), "{repairs:?}");
+    for (repair, reason) in repairs.iter().zip(reasons) {
+        assert_eq!(get_str(repair, "kind"), Some("hard_pin"), "{repair:?}");
+        assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
+        let lo = get_u64(repair, "lo").unwrap() as usize;
+        let hi = get_u64(repair, "hi").unwrap() as usize;
+        assert_eq!(&generated[lo..hi], name);
+        let skipped = &rows(repair, "skipped")[2];
+        assert_eq!(get_str(skipped, "kind"), Some("old_spelling_alias"));
+        assert_eq!(get_str(skipped, "reason"), Some(*reason));
+    }
+    repairs
+}
+
+#[test]
+fn wp514_one_unknown_route_vetoes_the_other_readers_complete_route() {
+    // Keep the enclosing opening in rebuilt text too. In an editable
+    // source the opening can move, changing which claims reach repair.
+    let generated =
+        format!("#ifdef NEST\nnamespace legacy {{\n#endif\n{OLD}{USE}#ifdef NEST\n}}\n#endif\n");
+    let source = format!("{DIRECTIVE}using namespace acme;\n");
+    let other = "#include \"def.h\"\n#define NEST\n#include \"gen.inc\"\n";
+    let root = test_root("wp514-mixed-routes");
+    let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", other)]);
+    // The second use is a follow for both readers. Only a first diagnostic earns a pin.
+    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown"]);
+    let first = &rows(report(&result), "blame")[0];
+    assert_eq!(get_u64(first, "sites_refuted"), Some(2));
+}
+
+#[test]
+fn wp514_one_extent_selecting_two_movers_cannot_import_either() {
+    let header = format!(
+        "{}namespace legacy {{ inline int choose(int){{return 3;}} }}\n\
+        namespace legacy {{ inline int choose(long){{return 4;}} }}\n",
+        whole()
+    );
+    let generated = format!("static {OLD}static int value=choose(ARG);\n");
+    let source = format!("#define ARG 1\n{DIRECTIVE}using namespace acme;\n");
+    let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
+    let root = test_root("wp514-two-targets");
+    let result = run(&root, &header, &source, &generated, STAY, &[("second.cpp", &other)]);
+    let repairs = hard_repairs(&result, &generated, "choose", 2, &["multiple_targets"]);
+    assert_eq!(rows(&repairs[0], "keys").len(), 2);
+}
+
+#[test]
+fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
+    // Each site needs its own first diagnostic under WP-510. Keep the
+    // second reader from seeing the first failure in this same batch.
+    let generated = format!(
+        "#ifndef SECOND\nnamespace legacy {{\nAttributeSet a;\n}}\n#else\nAttributeSet b;\n#endif\n{OLD}"
+    );
+    let source = format!("{DIRECTIVE}using namespace acme;\n");
+    let root = test_root("wp514-pinned-target");
+    let other = format!("#include \"def.h\"\n#define SECOND\n{source}");
+    let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", &other)]);
+    let repairs = hard_repairs(
+        &result,
+        &generated,
+        "AttributeSet",
+        1,
+        &["route_unknown", "not_moving_subject"],
+    );
+    assert_eq!(repairs[0].get("verify_round"), repairs[1].get("verify_round"));
+    assert_eq!(repairs[0].get("keys"), repairs[1].get("keys"));
 }

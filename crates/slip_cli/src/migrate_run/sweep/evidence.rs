@@ -867,3 +867,5 @@ impl Audit {
         e.requesters.insert(origin, Request { site: source.json(), round, signals, spent: None });
     }
 }
+#[cfg(test)]
+mod bound;

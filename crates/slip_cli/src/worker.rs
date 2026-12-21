@@ -1584,7 +1584,7 @@ impl Task for VerifyTask {
         } else {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
-        let mut placement = BTreeMap::new();
+        let mut placement = slip_digest::records::Placement::default();
         let shard = verify_caching_diagnostics(
             store,
             job,

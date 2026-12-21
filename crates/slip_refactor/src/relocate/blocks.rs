@@ -136,7 +136,7 @@ pub struct MigratePlan {
     pub counters: Vec<Counter>,
     /// D-1 candidate offers collected by the harness on request.
     pub judge_sites: Vec<JudgeSite>,
-    /// Pre-image lookup evidence at uneditable claim sites for ladder repair.
+    /// Pre-image lookup evidence at claim sites that may need ladder repair.
     pub old_names: BTreeSet<OldName>,
     pub directive_routes: BTreeSet<DirectiveRoute>,
 }

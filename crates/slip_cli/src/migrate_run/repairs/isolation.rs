@@ -15,6 +15,8 @@ impl Trials {
             self.origins.remove(slot);
             self.creators.remove(slot);
             self.created.remove(slot);
+            self.attempts.remove(slot);
+            self.observed.remove(slot);
             self.aliases.remove(slot);
         }
         self.wraps.retain(|_, w| w.halves.is_disjoint(slots));
@@ -41,7 +43,8 @@ impl Trials {
                 self.creators.insert(slot.clone(), owner.clone());
             }
             if let Some(created) = source.created.get(slot) {
-                self.created.insert(slot.clone(), *created);
+                self.created.insert(slot.clone(), created.clone());
+                self.attempts.insert(slot.clone(), source.attempts[slot].clone());
             }
             if let Some(alias) = source.aliases.get(slot) {
                 self.aliases.insert(slot.clone(), alias.clone());
@@ -70,7 +73,7 @@ pub(crate) struct Reservation(Vec<u8>, u64, super::Side, [Digest; 2]);
 impl Trials {
     pub fn reservation(&self, slot: &Site) -> Option<Reservation> {
         let Site::Insert(i) = slot else { return None };
-        Some(Reservation(i.path.clone(), i.at, i.side, *self.created.get(slot)?))
+        Some(Reservation(i.path.clone(), i.at, i.side, self.created.get(slot)?.provisional))
     }
 
     pub fn reserved_import(
@@ -84,12 +87,19 @@ impl Trials {
         let Site::Range(r) = at else { return false };
         let stays = |key: &Digest| !live.contains(key);
         let alias = super::alias_target(cx, r, ladders.sites[at].number() == 0, subjects, &stays);
+        let cuts = super::AliasCuts::default();
         std::iter::once(None).chain(alias.ok().map(Some)).any(|target| {
-            let Some(import) = super::forwarder(cx, r, &stays, ladders, target) else {
+            let Some(import) = super::forwarder(cx, r, &stays, ladders, target.map(|t| (t, &cuts)))
+            else {
                 return false;
             };
             let slot = import.slot.0;
-            reserved.contains(&Reservation(slot.path, slot.at, slot.side, import.created))
+            reserved.contains(&Reservation(
+                slot.path,
+                slot.at,
+                slot.side,
+                import.created.provisional,
+            ))
         })
     }
 }

@@ -635,17 +635,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             for row in &rows {
                 // Reroot describes the route, not the side of the found
                 // declaration. Read that side before offering an argument.
-                let argument = builder.site_ladders
-                    && row.proposal == Proposal::Reroot
-                    && row.body.is_none()
-                    && row
-                        .landing
-                        .and_then(|at| site_reads.get(&at))
-                        .is_some_and(SiteFates::stringized);
+                let reroot = builder.site_ladders && row.proposal == Proposal::Reroot;
                 if matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
                     && row.head.is_none()
                     && row.site.is_some()
-                    && (row.site != row.landing || argument)
+                    && (row.site != row.landing || reroot)
                     && !t0_readings.contains_key(&row.id)
                     && let Some(view) = classifier.found_view(row.id, &mut world)
                 {
@@ -968,11 +962,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
                             let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
-                            let judge_target = if rung == spell::Rung::Reroot {
-                                judge_views.get(&row.id).copied()
-                            } else {
-                                Some((view_side, view))
-                            };
+                            let judge_target =
+                                judge_target(rung, (view_side, view), row.id, &judge_views);
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -1053,8 +1044,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // additional write is the moving argument's failed edit.
                             if builder.site_ladders
                                 && builder.judge_sites.is_some()
-                                && row.head.is_none()
-                                && file_cache.class(file) == FileClass::Owned
                                 && let Err(why) = &planned
                                 && site_reads.get(&site).is_some_and(|s| {
                                     s.argument_offer(tier, judge_target.map(|(side, _)| side))
@@ -1709,7 +1698,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Keep the qualifier evidence before a refusal merges unrelated
         // pins at the same extent. In particular, class X has no SiteProposal.
         if builder.site_ladders {
-            record_old_name(unit, keys, &mut ns_cache, &c, subject_path, builder);
+            record_old_name(unit, keys, &mut ns_cache, &c, &rows, subject_path, builder);
         }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
@@ -2424,6 +2413,9 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
 #[cfg(test)]
 #[path = "alias_tests.rs"]
 mod alias_tests;
+#[cfg(test)]
+#[path = "claim_tests.rs"]
+mod claim_tests;
 
 /// Read the selected lookup at each written component. For `T::get`
 /// the importable name is the type qualifier, not its member. An absent
@@ -2462,9 +2454,15 @@ fn record_old_name(
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
     claim: &Claim,
+    rows: &[Row],
     path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
+    // A proposed write can be refuted down to its old spelling. Retain
+    // its original lookup now. Only a failed judgment at base can use it.
+    if !matches!(claim.stance, Stance::Refuse { .. } | Stance::Replace { .. }) {
+        return;
+    }
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
@@ -2491,11 +2489,21 @@ fn record_old_name(
             }
         }
     }
-    if !matches!(claim.stance, Stance::Refuse { .. }) {
-        return;
-    }
     let mut enumerator = None;
-    let target = old_lookup(ast, ns, &chain).and_then(|d| {
+    // The writable anchor can be a qualifier of a declarator. Its
+    // terminal, not the editable token's role, determines legality.
+    let terminal = rows
+        .binary_search_by_key(&claim.anchor, |r| r.id)
+        .map_or(claim.anchor, |i| rows[i].terminal);
+    let r = wr.get(terminal);
+    let target = match r.role {
+        RefRole::Redecl => Err("declarator_id"),
+        RefRole::SpecTarget => Err("specialization_target"),
+        RefRole::Elaborated if rows::is_friend_declarator(ast, r) => Err("friend_declaration"),
+        RefRole::Elaborated => Err("elaborated_type"),
+        _ => old_lookup(ast, ns, &chain),
+    }
+    .and_then(|d| {
         let owner = namespace_scope_unit(ast, keys, d);
         let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else {
             return Err("not_nameable");
@@ -3258,6 +3266,17 @@ impl Guard {
 
     /// §1.2 (C): a delivered copy that is no row of this name at this site.
     const USE_UNRECORDED: Guard = Guard { reason: Reason::Crossing, cause: "use_unrecorded" };
+}
+
+// Reroot describes a route. Its nominal side and view are placeholders,
+// including when only a macro argument can make a judge proposal.
+fn judge_target(
+    rung: spell::Rung,
+    route: (Side, DeclId),
+    anchor: WrittenRefId,
+    views: &HashMap<WrittenRefId, (Side, DeclId)>,
+) -> Option<(Side, DeclId)> {
+    if rung == spell::Rung::Reroot { views.get(&anchor).copied() } else { Some(route) }
 }
 
 /// What Kiln's fates show of one tier-1 site (WP-374) or tier-2 site
@@ -4201,6 +4220,84 @@ using namespace legacy::fs;
             row.class = RowClass::N;
             assert!(!independent_nomination(&[row], id));
         });
+    }
+
+    #[test]
+    fn wp513_reroot_argument_follows_the_found_view_even_without_a_file_offer() {
+        use crate::case_scratch::Scratch;
+        use slip_kiln::{ParseOptions, tree::Tree};
+
+        let scratch = Scratch::in_test_root_or_temp("wp513-reroot").unwrap();
+        let source = b"namespace legacy { int v; }\n#define CHECK(x) const char *s = #x; int w = x;\nCHECK(legacy::v)\n";
+        let tree = Tree::new(&scratch, "reroot", &[("m.cpp", source)]).unwrap();
+        let observer = tree.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, ran) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let file = unit.main_file().unwrap();
+                let input = &unit.inputs()[0];
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let mut builder = MigrateClaimBuilder::new();
+                let root = unit.ast().namespace_defs().next().unwrap().name.unwrap();
+                let offset = |at| u64::from(unit.sm().offset_of(at).unwrap().1);
+                builder
+                    .push_replace(
+                        file,
+                        offset(root.lo),
+                        offset(root.hi),
+                        vec![Piece::Literal(b"acme".to_vec())],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                let classifier = Classifier::with_after_image(
+                    unit,
+                    &rule,
+                    HashMap::new(),
+                    HashSet::new(),
+                    vec![],
+                    HashSet::new(),
+                    HashSet::new(),
+                );
+                let rows = classifier
+                    .rows(
+                        &mut world,
+                        &mut FileCache::new(&own, &|_| input.path.clone()),
+                        &mut NsCache::new(&rule),
+                    )
+                    .unwrap()
+                    .rows;
+                let row = rows
+                    .iter()
+                    .find(|row| row.proposal == Proposal::Reroot && row.landing.is_some())
+                    .unwrap();
+                assert!(row.body.is_none());
+                let fates = site_fates(unit, unit.ast(), &[row.id]);
+                let moving = classifier.found_view(row.id, &mut world).unwrap();
+                assert_eq!(moving.0, Side::M);
+                let views = HashMap::from([(row.id, moving)]);
+                // The spelling walk supplies the stay-side placeholder for a
+                // reroot. Only the declaration in the measured plan moves.
+                let route = (Side::S, unit.ast().tu);
+                let target = judge_target(spell::Rung::Reroot, route, row.id, &views);
+                assert_eq!(target, Some(moving));
+                assert!(fates.argument_offer(Tier::MacroArgument, target.map(|v| v.0)));
+                let absent = judge_target(spell::Rung::Reroot, moving, row.id, &HashMap::new());
+                assert!(!fates.argument_offer(Tier::MacroArgument, absent.map(|v| v.0)));
+            })
+            .unwrap();
+        ran.unwrap();
     }
 
     #[test]
