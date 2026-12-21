@@ -51,14 +51,14 @@ use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
-    Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind, FindingName,
-    NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
+    AttemptBlame, Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind,
+    FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
@@ -535,16 +535,18 @@ pub fn relaxed_active(declared: &Declared) -> bool {
 }
 
 /// Parse options for `post_walk`, `overlay_walk`, and `pre_image`
-/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2):
-/// enables `written` and `pp_record` on top of `base` iff
+/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2;
+/// WP-482): enables `written_refs` and `pp_record` on top of `base` iff
 /// [`relaxed_active_for`] holds, leaving `base` untouched otherwise.
+/// (`RelaxTables::from_unit` reads `written_refs` and `pp_record` only, never
+/// `decl_extents`.)
 pub fn job_parse_options_for<'a>(
     declared: &Declared,
     mut base: ParseOptions<'a>,
     sites_enabled: bool,
 ) -> ParseOptions<'a> {
     if relaxed_active_for(declared, sites_enabled) {
-        base.written = true;
+        base.written_refs = true;
         base.pp_record = true;
     }
     base
@@ -601,15 +603,65 @@ fn relaxed_active_with_edits(declared: &Declared, edits: &[MarkableEdit]) -> boo
         || (Relax::string_sites_enabled() && !edits.is_empty())
 }
 
-/// [`job_parse_options_for`] for an overlay job with `edits`: `written` and
-/// `pp_record` on whenever [`relaxed_active_with_edits`] holds.
+/// Production [`ParseOptions`] for tree `post_walk` (WP-482).
+pub(crate) fn post_walk_parse_options(declared: &Declared) -> ParseOptions<'static> {
+    let sites_on = Relax::set_sites_enabled();
+    let mut base = ParseOptions::default();
+    base.lookups = true;
+    // The digest's ledger of written names reads `written_refs` alone, never
+    // `decl_extents` (L0, `image::parse_with`, WP-482).
+    base.written_refs = true;
+    let mut parse_opts = job_parse_options_for(declared, base, sites_on);
+    // The ownership walk's skipped-group checks, and section 44's pending
+    // causes, read the preprocessing record under any rule (WP-180).
+    parse_opts.pp_record |= !declared.rules().is_empty();
+    parse_opts
+}
+
+/// Production [`ParseOptions`] for `overlay_walk` (WP-482).
+pub(crate) fn overlay_walk_parse_options<'a>(
+    declared: &Declared,
+    loaded: &'a Loaded<'a>,
+    edits: &[MarkableEdit],
+) -> ParseOptions<'a> {
+    let mut base = loaded.parse_options();
+    base.lookups = true;
+    let mut options = parse_options_with_edits(declared, base, edits);
+    // As in `post_walk`: the record under any rule (WP-180). And under
+    // any obligation: a name range in a replacement list (tier 2) is
+    // Kiln's `PpRecord::written_range` (§10.2; WP-369), a head obligation
+    // reads the record's body tokens and expansions (WP-385), and
+    // `spelling::referring_decl`/`using_of`/`using_around` read
+    // `decl_extents` (WP-482: off when there are no obligations).
+    let obligated = loaded.overlay().obligation_count() != 0;
+    options.pp_record |= !declared.rules().is_empty() || obligated;
+    options.decl_extents_only |= obligated;
+    options
+}
+
+/// Production [`ParseOptions`] for Step 4 `pre_image` (WP-482).
+pub(crate) fn pre_image_parse_options(
+    declared: &Declared,
+    edits: &[MarkableEdit],
+) -> ParseOptions<'static> {
+    let mut base = ParseOptions::default();
+    // Snapshot admission compares this parse's lookup facts with the map shard.
+    base.lookups = true;
+    // L0: the digest's ledger of written names reads `written_refs` alone,
+    // never `decl_extents` (`image::parse_with`, WP-482).
+    base.written_refs = true;
+    parse_options_with_edits(declared, base, edits)
+}
+
+/// [`job_parse_options_for`] for an overlay job with `edits`: `written_refs`
+/// and `pp_record` on whenever [`relaxed_active_with_edits`] holds (WP-482).
 fn parse_options_with_edits<'a>(
     declared: &Declared,
     mut base: ParseOptions<'a>,
     edits: &[MarkableEdit],
 ) -> ParseOptions<'a> {
     if relaxed_active_with_edits(declared, edits) {
-        base.written = true;
+        base.written_refs = true;
         base.pp_record = true;
     }
     base
@@ -715,14 +767,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     // Tree form has no overlay spans, so G-str is inactive there (`O5`).
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
-    let mut base = ParseOptions::default();
-    base.lookups = true;
-    // The digest's ledger of written names reads the table (L0, `image::parse_with`).
-    base.written = true;
-    let mut parse_opts = job_parse_options_for(&params.declared, base, sites_on);
-    // The ownership walk's skipped-group checks, and section 44's pending
-    // causes, read the preprocessing record under any rule (WP-180).
-    parse_opts.pp_record |= !rules.is_empty();
+    let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -872,15 +917,8 @@ fn overlay_walk(
         parses += 1;
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
-        let mut base = l.parse_options();
-        base.lookups = true;
-        let mut options = parse_options_with_edits(&params.declared, base, &edits);
-        // As in `post_walk`: the record under any rule (WP-180). And under
-        // any obligation: a name range in a replacement list (tier 2) is
-        // Kiln's `PpRecord::written_range` (§10.2; WP-369), and a head
-        // obligation reads the record's body tokens and expansions (WP-385).
         let obligated = l.overlay().obligation_count() != 0;
-        options.pp_record |= !rules.is_empty() || obligated;
+        let options = overlay_walk_parse_options(&params.declared, l, &edits);
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -895,6 +933,10 @@ fn overlay_walk(
                     return (missing, None);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                // A diagnosed parse discards even a stack error below. Check
+                // entry here, where a skipped and a discarded walk differ.
+                #[cfg(test)]
+                assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -1201,10 +1243,7 @@ fn pre_image(
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
-    let mut base = ParseOptions::default();
-    // L0: the digest's ledger of written names reads the table (`image::parse_with`).
-    base.written = true;
-    let parse_opts = parse_options_with_edits(&params.declared, base, edits);
+    let parse_opts = pre_image_parse_options(&params.declared, edits);
     let parsed =
         pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
             (unit.errors() == 0).then(|| {
@@ -1839,32 +1878,36 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-    unproven: &[(Digest, &'static str)],
+    unproven: &[(Digest, Unproven)],
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
     if v.kind != VerdictKind::Mismatch || determinate.is_empty() {
         return None;
     }
-    let reason = |f: &Finding| -> Option<&'static str> {
+    let reason = |f: &Finding| -> Option<Unproven> {
         let key = f.key.filter(|_| f.kind == FindingKind::DerivedChanged)?;
         unproven.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| unproven[i].1)
     };
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).unwrap_or_else(|| locate::field(f, pre, post));
+        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
     let mut fields = Vec::new();
     let mut reasons = Vec::new();
+    let mut attempts = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
         if let Some(r) = reason(f) {
-            reasons.push((i as u64, r));
+            reasons.push((i as u64, r.reason));
+            if r.holder.is_some() || r.outer.is_some() {
+                attempts.push(AttemptBlame { finding: i as u64, holder: r.holder, outer: r.outer });
+            }
         }
     }
     let names: Vec<String> = fields
@@ -1885,6 +1928,7 @@ fn blame_section(
             .collect()
     };
     Some(Blame {
+        attempts,
         fields: indexed(fields),
         reasons: indexed(reasons),
         names,
@@ -2889,6 +2933,10 @@ fn still_there_with(
 use crate::case_scratch;
 
 #[cfg(test)]
+#[path = "../tests/common/wp504_overlay.rs"]
+mod wp504_overlay;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -3058,6 +3106,57 @@ mod tests {
                 .unwrap();
         let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn wp504_diagnosed_overlay_never_enters_the_digest() {
+        let (dir, store) = test_store("wp504-overlay");
+        let path = dir.join("r.cpp");
+        let pre = "struct C { int x,y; C() : x(1), y(2) {} };";
+        let post = "struct C { int x,y; C() : x(1), missing(2) {} };";
+        std::fs::write(&path, pre).unwrap();
+        let (id, overlay) = wp504_overlay::publish(&store, &path, pre, post);
+        let file = &overlay.files[0];
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++17".to_vec(), file.path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: file.path.clone(),
+                size: file.pre.size,
+                content: file.pre.content,
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let declared = Declared::none();
+        let params = Params {
+            closed_world: false,
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::overlay(id, overlay.into()),
+            limit: 1,
+            locate: 1,
+        };
+        let walk = VerifyWalk {
+            store: &store,
+            params: &params,
+            observer: &observer,
+            pre: None,
+            active_openings: &[],
+            work: &mut slip_model::VerifyWork::default(),
+        };
+        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
+        assert_eq!(shard.binding.unwrap().overlay, Some(id));
+        assert_eq!(shard.outcome.status, Status::Diagnosed);
+        assert_eq!(shard.outcome.errors, 1);
+        assert!(judged.is_none());
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
@@ -3621,6 +3720,7 @@ mod tests {
         #[test]
         fn wp287_the_blame_section_classes_every_determinate_finding() {
             use FindingKind::*;
+            use slip_verify::compare::Unproven;
             let all = [
                 finding(Changed, 1, true),
                 finding(Indeterminate, 2, true),
@@ -3631,7 +3731,10 @@ mod tests {
             ];
             let determinate: Vec<Finding> =
                 all.iter().filter(|f| f.kind != Indeterminate).cloned().collect();
-            let unproven = [(d(3), HOLDER_DIFFERS), (d(6), OUTER_UNPROVEN)];
+            let unproven = [
+                (d(3), Unproven { reason: HOLDER_DIFFERS, holder: Some(d(8)), outer: None }),
+                (d(6), Unproven { reason: OUTER_UNPROVEN, holder: None, outer: Some(d(9)) }),
+            ];
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
             let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
@@ -3645,6 +3748,10 @@ mod tests {
                 ]
             );
             assert_eq!(b.reasons, [FindingName { finding: 2, name: 0 }]);
+            assert_eq!(
+                b.attempts,
+                [slip_model::verdict::AttemptBlame { finding: 2, holder: Some(d(8)), outer: None }]
+            );
             let class = |c: &str, keys| BlameClass { class: c.to_owned(), keys };
             assert_eq!(
                 b.classes,

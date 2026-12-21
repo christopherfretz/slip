@@ -38,7 +38,7 @@ fn key(
     opts: ParseOptions<'_>,
 ) -> Option<Digest> {
     let mut expected = ParseOptions::default();
-    expected.written = true;
+    expected.written_refs = true;
     expected.lookups = true;
     expected.pp_record = opts.pp_record;
     if opts != expected {
@@ -105,11 +105,10 @@ pub(super) fn run(
     observer: &Observer,
     params: &Params,
     pre: &Pre,
-    mut opts: ParseOptions<'_>,
+    opts: ParseOptions<'_>,
     work: &mut slip_model::VerifyWork,
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
-    opts.lookups = true;
     let entry = crate::survey_key::accepted_image().and_then(|tool| {
         let cache = store.verify_pre()?;
         let id = key(observer, pre, tool, params.declared.rules_id(), opts)?;
@@ -192,7 +191,7 @@ mod tests {
     fn options() -> ParseOptions<'static> {
         let mut opts = ParseOptions::default();
         opts.lookups = true;
-        opts.written = true;
+        opts.written_refs = true;
         opts
     }
 
@@ -348,8 +347,10 @@ mod tests {
         unsupported(other);
         for change in [
             (|p: &mut ParseOptions<'_>| p.lookups = false) as fn(&mut ParseOptions<'_>),
-            |p| p.written = false,
-            |p| p.written_refs = true,
+            |p| p.written_refs = false,
+            |p| p.written = true,
+            |p| p.decl_extents_only = true,
+            |p| p.no_written_ref_keys = true,
             |p| p.odr_uses = true,
             |p| p.resolve_skipped_includes = true,
             |p| p.on_calling_thread = true,

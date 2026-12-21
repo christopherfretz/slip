@@ -235,6 +235,7 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
@@ -438,6 +439,11 @@ impl Basis<'_> {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
                 super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+                if verdict.accepts() && !self.rollback.holds(&verdict, false) {
+                    // An unverified choice cannot finish a rollback. Use
+                    // the ordinary reduction and its publication gate.
+                    break;
+                }
                 let carried =
                     (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
                 let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
@@ -642,7 +648,7 @@ impl Basis<'_> {
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
-fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
     let sites: BTreeSet<_> = set
         .reports
         .iter()
@@ -1054,6 +1060,7 @@ mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,

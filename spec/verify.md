@@ -21,6 +21,17 @@ an ordinary determinate unit. The same comparison applies to each
 content-keyed declaration and its operand unit (§2.4 of `digest.md`).
 No agreement of indeterminacy causes is evidence of equality (WP-475).
 
+**Constructor completeness assumption (WP-504).** Under Kiln
+`spec/ast.md` §8.6, a valid constructor definition with a body and no
+`PatternMemInits` record supplies the complete resolved list, including
+implicit initializers, only if its ctor-initializer has no error. A body,
+a clear `INVALID` flag and a nonempty list together give no such assurance.
+Slip requires zero error diagnostics for the whole translation unit
+on each side. Both `map_unit` and `map_unit_owned` skip the digest walk
+on diagnosed units. A diagnosed image provides no digest for comparison,
+even if both lists have the same entries. This applies to the strict
+stream and to the tree comparison alike.
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image
@@ -3476,8 +3487,7 @@ only withdraws on the finding path: guard G3.
 **Reusing the pre-image in step 4 (WP-483).** A job may restore a
 completed Kiln unit from the judge’s scratch space (see `spec/exec.md`
 §2). The entry ends at the parse boundary. It includes the AST, written
-references with keys,
-declaration extents, source manager, constant evaluator, requested
+references with keys, source manager, constant evaluator, requested
 preprocessing record, lexer options, main file and buffer-to-input
 indices. Each request still runs the walk for its own `G`, with its own
 ownership, relaxed scope, edits, claims and comparison. This also applies
@@ -3497,7 +3507,7 @@ encodings in order, using `spec/model.md` §2 and §7.
    Only the digest of the request is stored as its id.
 3. The running executable’s content digest and the declaration’s rules
    digest, followed by the preprocessing-record boolean. Written names,
-   substitution keys, declaration extents and lookup recording are on.
+   substitution keys and lookup recording are on. Declaration extents are off.
    Other options are at their defaults. Any other combination misses.
 4. The list of input file references including path, size and content
    digest, the list of negative paths and the found record (places with

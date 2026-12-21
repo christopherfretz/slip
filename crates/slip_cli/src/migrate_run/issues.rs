@@ -88,7 +88,7 @@ impl Issue {
                 let path = &overlay.files[*file].path;
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut units = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 units.next().filter(|first| units.all(|unit| unit == *first))
             }
@@ -100,7 +100,7 @@ impl Issue {
                 // instead have a single moving subject.
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut subjects = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 expected.or_else(|| {
                     let first = subjects.next()?;
@@ -407,7 +407,7 @@ mod tests {
                 &set,
                 &overlay,
                 v,
-                (&BTreeSet::new(), &fold.stay_set),
+                (&BTreeSet::new(), &fold.stay_set, &publication::Trials::new()),
                 &BTreeMap::new(),
                 (&BTreeMap::new(), &BTreeMap::new()),
                 (1, false),

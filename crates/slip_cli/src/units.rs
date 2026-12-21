@@ -27,6 +27,8 @@ use crate::declare::{InProcess, Merged, unit_ids};
 use crate::image::Side;
 use crate::status;
 
+mod diff;
+
 /// `slip units` (§8.9).
 pub fn main(args: &UnitsArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
     let result = units(args, out, err);
@@ -34,6 +36,9 @@ pub fn main(args: &UnitsArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 }
 
 fn units(a: &UnitsArgs, out: &mut dyn Write, err: &mut dyn Write) -> commands::Result<u8> {
+    if let Some(diff) = a.diff {
+        return diff::run(a, diff, out);
+    }
     let run = InProcess::open("units", &a.plan, &a.image, &a.store, &a.only, a.limit)?;
     let side = if a.post_image { Side::Post } else { Side::Pre };
     let none = RuleTable::empty();

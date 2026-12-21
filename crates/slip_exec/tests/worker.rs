@@ -769,6 +769,46 @@ fn s5_2_serve_image_message_rules() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidData);
 }
 
+/// WP-482 item D: job 0's `cpu_ns` starts at process start (`Some(0)`), so
+/// startup CPU burned before `serve()` begins is accounted for in job 0's run
+/// record rather than dropped, while job 1 measures only job 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp482_job_zero_cpu_ns_covers_pre_serve_startup_cpu() {
+    let read_cpu = || {
+        let stat = fs::read_to_string("/proc/self/stat").expect("read /proc/self/stat");
+        cpu_ns_from_stat(&stat).expect("parse /proc/self/stat cpu")
+    };
+    let start = read_cpu();
+    let mut acc = 1u64;
+    while read_cpu().saturating_sub(start) < 100_000_000 {
+        for i in 1u64..100_000 {
+            acc = std::hint::black_box(acc.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(i));
+        }
+    }
+    let _ = std::hint::black_box(acc);
+    let pre_serve = read_cpu();
+    assert!(pre_serve >= 100_000_000, "expected >= 100ms pre-serve CPU, got {pre_serve}");
+
+    let s = scratch("cpu-startup");
+    let input =
+        frames(&[ToWorker::Job(Box::new(job(&s, "j0"))), ToWorker::Job(Box::new(job(&s, "j1")))]);
+    let mut out = Vec::new();
+    serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 3, "{got:?}");
+    let ToCoordinator::Done { cpu_ns: cpu0, .. } = got[1] else { panic!("{got:?}") };
+    let ToCoordinator::Done { cpu_ns: cpu1, .. } = got[2] else { panic!("{got:?}") };
+    assert!(
+        cpu0 >= pre_serve,
+        "job 0 cpu_ns ({cpu0}) must cover pre-serve process CPU ({pre_serve})"
+    );
+    assert!(
+        cpu1 < pre_serve,
+        "job 1 cpu_ns ({cpu1}) must measure only job 1, not pre-serve CPU ({pre_serve})"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The fake worker as a child process (§5.2)
 
