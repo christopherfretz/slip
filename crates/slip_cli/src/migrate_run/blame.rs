@@ -927,6 +927,7 @@ mod tests {
 
     fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
         Diagnostic {
+            category: None,
             message: "bad reference".into(),
             sites: sites
                 .iter()
@@ -1144,6 +1145,33 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp534_diagnostic_category_and_mapped_coordinates_define_the_row() {
+        let (_, image, _, _) = fixture();
+        let mut base = image.clone();
+        base.files.clear();
+        let mut before = Rows::default();
+        let mut old = diag(&[(Kind::Caret, 2)]);
+        old.category = Some("err_unknown_typename".into());
+        old.sites[0].file.size = PRE.len() as u64;
+        old.sites[0].file.content = content_digest(PRE);
+        let id = before.diagnostic(READER, &old, &base);
+        let mut post = diag(&[(Kind::Caret, 5)]);
+        post.category.clone_from(&old.category);
+        post.message = "different wording".into();
+        let mut after = Rows::default();
+        assert_eq!(after.diagnostic(READER, &post, &image), id);
+        assert!(!after.adds(&READER, &before));
+        let mut elsewhere = diag(&[(Kind::Caret, 6)]);
+        elsewhere.category.clone_from(&post.category);
+        assert_ne!(after.diagnostic(READER, &elsewhere, &image), id);
+        post.category = Some("err_expected".into());
+        assert_ne!(after.diagnostic(READER, &post, &image), id);
+        assert!(after.adds(&READER, &before));
+        post.category = None;
+        assert_ne!(after.diagnostic(READER, &post, &image), id);
     }
 
     #[test]

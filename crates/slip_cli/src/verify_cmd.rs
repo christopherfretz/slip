@@ -1006,6 +1006,7 @@ mod tests {
         let mut unit = UnitEvidence {
             routes: vec![route.clone()],
             diagnostics: vec![Diagnostic {
+                category: None,
                 message: "ambiguous".into(),
                 sites: vec![site(40, 44)],
             }],
@@ -1078,8 +1079,12 @@ mod tests {
             )]),
             cut_short: false,
             diagnostics: vec![
-                Diagnostic { message: "first error".into(), sites: vec![first] },
-                Diagnostic { message: "locationless".into(), sites: vec![] },
+                Diagnostic {
+                    category: Some("err_unknown_typename".into()),
+                    message: "first error".into(),
+                    sites: vec![first],
+                },
+                Diagnostic { category: None, message: "locationless".into(), sites: vec![] },
             ],
         };
         let read = |jobs, expected| {
@@ -1105,6 +1110,18 @@ mod tests {
         lost(read(good(), binding));
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         assert_eq!(read(good(), binding), unit);
+        // The old format starts its payload with cut_short (0 or 1).
+        // An unsupported version must not decode, even if the remainder is valid.
+        let path = dir.join(format!("{id}.ladder"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        let header = plan.as_bytes().len() + id.as_bytes().len();
+        assert_eq!(bytes[header], 2);
+        for unsupported in [0, 1, 3] {
+            bytes[header] = unsupported;
+            std::fs::write(&path, &bytes).unwrap();
+            lost(read(good(), binding));
+        }
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), Binding { overlay: None, ..binding }));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
         lost(read(vec![evicted, job(observer, Some(id))], binding));

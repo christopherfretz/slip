@@ -3266,7 +3266,11 @@ mod tests {
             routes: vec![],
             openings: BTreeMap::default(),
             cut_short: true,
-            diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
+            diagnostics: vec![Diagnostic {
+                category: None,
+                message: "provisional".into(),
+                sites: vec![],
+            }],
         };
         assert!(!retry_stopped_overlay(&mut unit, false, true));
         assert_eq!(unit.diagnostics.len(), 1);
@@ -3392,6 +3396,11 @@ mod tests {
                 assert!(unit.diagnostics.is_empty(), "provisional sites escaped: {unit:?}");
             } else {
                 assert_eq!(unit.diagnostics.len(), 2);
+                assert_eq!(
+                    unit.diagnostics[0].category.as_deref(),
+                    Some("sema_undeclared_var_use")
+                );
+                assert_eq!(unit.diagnostics[1].category.as_deref(), Some("pp_file_not_found"));
                 assert!(unit.diagnostics[0].sites.iter().any(|s| s.file == input && s.lo == 8));
             }
         }

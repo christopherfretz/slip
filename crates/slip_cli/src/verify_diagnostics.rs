@@ -112,6 +112,10 @@ pub(crate) use placement::{read_placement, write_placement};
 const KINDS: &[Kind] =
     &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];
 
+// The former sidecar had a boolean at this position. Reject it rather
+// than treating the rendered message as a diagnostic identifier.
+const LADDER_WITH_DIAGNOSTIC_IDS: u8 = 2;
+
 /// Bind every site to an input of this exact verify shard. Even a record
 /// without a single usable site must survive the trip to the judge.
 pub(crate) fn write_ladder(
@@ -134,8 +138,16 @@ pub(crate) fn write_ladder(
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
     let inputs = shard.inputs.as_deref().unwrap_or_default();
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
+    e.digest(&plan)
+        .digest(&id)
+        .u8(LADDER_WITH_DIAGNOSTIC_IDS)
+        .bool(unit.cut_short)
+        .count(unit.diagnostics.len());
     for diagnostic in &unit.diagnostics {
+        e.bool(diagnostic.category.is_some());
+        if let Some(category) = &diagnostic.category {
+            e.str(category);
+        }
         e.str(&diagnostic.message).count(diagnostic.sites.len());
         for site in &diagnostic.sites {
             let input = inputs
@@ -172,6 +184,9 @@ pub(crate) fn read_ladder(
     if d.digest().ok()? != plan || d.digest().ok()? != id {
         return None;
     }
+    if d.u8().ok()? != LADDER_WITH_DIAGNOSTIC_IDS {
+        return None;
+    }
     let cut_short = d.bool().ok()?;
     let count = d.count().ok()?;
     if count == 0 || count as u64 != shard.outcome.errors {
@@ -179,6 +194,7 @@ pub(crate) fn read_ladder(
     }
     let mut diagnostics = Vec::new();
     for _ in 0..count {
+        let category = if d.bool().ok()? { Some(d.str().ok()?.to_owned()) } else { None };
         let message = d.str().ok()?.to_owned();
         let mut sites = Vec::new();
         for _ in 0..d.count().ok()? {
@@ -192,7 +208,7 @@ pub(crate) fn read_ladder(
             }
             sites.push(Site { file: file.clone(), lo, hi, kind });
         }
-        diagnostics.push(Diagnostic { message, sites });
+        diagnostics.push(Diagnostic { category, message, sites });
     }
     let mut openings = std::collections::BTreeMap::new();
     for _ in 0..d.count().ok()? {
@@ -215,6 +231,7 @@ pub(crate) fn read_ladder(
 pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
     let diagnostics = (0..shard.outcome.errors.max(1))
         .map(|i| Diagnostic {
+            category: None,
             message: if i == 0 {
                 shard.outcome.message.clone()
             } else {

@@ -43,6 +43,8 @@ pub struct UnitEvidence {
 /// One error, with the written sites that Kiln supplies in its record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// Kiln's diagnostic name, independent of the rendered arguments.
+    pub category: Option<String>,
     pub message: String,
     pub sites: Vec<Site>,
 }
@@ -83,7 +85,11 @@ impl UnitEvidence {
                 continue;
             }
             let sites = source.map_or_else(Vec::new, |source| source.sites(record, inputs));
-            self.diagnostics.push(Diagnostic { message: record.message.clone(), sites });
+            self.diagnostics.push(Diagnostic {
+                category: record.id.map(|id| id.name().to_owned()),
+                message: record.message.clone(),
+                sites,
+            });
         }
     }
 }

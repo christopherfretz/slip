@@ -32,7 +32,11 @@ impl Rows {
         image: &Overlay,
     ) -> Digest {
         let mut row = Encoder::new();
-        row.u8(0).str(&d.message).count(d.sites.len());
+        row.u8(0).bool(d.category.is_some());
+        if let Some(category) = &d.category {
+            row.str(category);
+        }
+        row.count(d.sites.len());
         for site in &d.sites {
             let file = &site.file;
             row.u8(site.kind as u8).bytes(&file.path);

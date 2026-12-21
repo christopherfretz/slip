@@ -1,4 +1,5 @@
 use super::*;
+mod guards;
 
 fn request(n: u64) -> Site {
     site(b"/reader", 10 * n, 10 * n + 1)
@@ -258,6 +259,7 @@ fn wp534_an_import_losing_a_stationary_name_is_isolated_not_spared() {
             let mut votes = at(&resident);
             votes.failures.insert(resident.clone(), "diagnostic");
             let d = crate::verify_diagnostics::Diagnostic {
+                category: None,
                 message: "ambiguous".into(),
                 sites: vec![],
             };

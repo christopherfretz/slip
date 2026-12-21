@@ -67,6 +67,36 @@ impl Run {
         self.judge_votes(rejected, failure, diagnostics, blame::Round::default())
     }
 
+    fn add_diagnostics<'a>(
+        blame: &mut blame::Round,
+        diagnostics: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
+    ) {
+        for (ordinal, (category, message)) in diagnostics.into_iter().enumerate() {
+            let d = crate::verify_diagnostics::Diagnostic {
+                category: category.map(str::to_owned),
+                message: message.into(),
+                sites: vec![],
+            };
+            let overlay = Overlay {
+                edits: KEY,
+                files: vec![],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            };
+            let row = blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
+            *blame.diagnostic_rows.entry((THIRD, row)).or_default() += 1;
+            blame.unlocated.insert((THIRD, ordinal), row);
+        }
+    }
+
+    fn judge_categories(&mut self, categories: &[&str]) -> (blame::Round, bool) {
+        let mut blame = blame::Round::default();
+        Self::add_diagnostics(&mut blame, categories.iter().map(|&id| (Some(id), "same wording")));
+        self.judge_votes(&[THIRD], None, &[], blame)
+    }
+
     fn judge_votes(
         &mut self,
         rejected: &[Digest],
@@ -80,21 +110,7 @@ impl Run {
         p.trace.decisions.pass = self.round;
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &self.table, rule: &rule };
-        for (ordinal, &message) in diagnostics.iter().enumerate() {
-            let d =
-                crate::verify_diagnostics::Diagnostic { message: message.into(), sites: vec![] };
-            let overlay = Overlay {
-                edits: KEY,
-                files: vec![],
-                spellings: vec![],
-                heads: vec![],
-                spelling_roles: vec![],
-                residue: vec![],
-            };
-            let row = blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
-            *blame.diagnostic_rows.entry((THIRD, row)).or_default() += 1;
-            blame.unlocated.insert((THIRD, ordinal), row);
-        }
+        Self::add_diagnostics(&mut blame, diagnostics.iter().map(|&message| (None, message)));
         if let Some(at) = failure {
             blame.binding(at, false);
         }
@@ -448,14 +464,14 @@ fn wp534_isolated_new_diagnostic_requires_a_measured_difference() {
         (&["b", "b"][..], true),
     ] {
         let (mut run, _) = pairs(1, false);
-        assert!(run.judge_rows(&[THIRD], None, rows).1);
-        let (control, more) = run.judge_rows(&[THIRD], None, &["b", "a"]);
+        assert!(run.judge_categories(rows).1);
+        let (control, more) = run.judge_categories(&["b", "a"]);
         assert!(more);
         let field = |b: &blame::Round, field: &str| {
             b.isolation.as_ref().unwrap().get(field).unwrap().as_array().unwrap().len()
         };
         assert_eq!(field(&control, "not_caused"), usize::from(!harm));
-        let (probe, more) = run.judge_rows(&[THIRD], None, rows);
+        let (probe, more) = run.judge_categories(rows);
         assert_eq!(field(&probe, "added_evidence"), usize::from(harm));
         assert_eq!(more, harm);
         assert_eq!(run.elements()[0].state, if harm { "refuted" } else { "accepted" });
@@ -562,6 +578,21 @@ fn wp534_repeated_diagnostic_requires_an_additional_occurrence() {
         assert!(!run.judge_rows(&[THIRD], None, &["earlier"]).1);
         run.p.trace.ledger.audit.pending = pending;
         let rows: &[&str] = if extra { &["earlier", "earlier"] } else { &["earlier"] };
+        let (pass, more) = run.judge_rows(&[THIRD], None, rows);
+        assert_eq!(more, extra);
+        assert_eq!(pass.isolation.is_some(), extra);
+        assert_eq!(run.elements()[0].state, if extra { "unattributed" } else { "accepted" });
+    }
+}
+
+#[test]
+fn wp534_rewording_an_unattributed_diagnostic_is_not_a_new_vote() {
+    for extra in [false, true] {
+        let (mut run, _) = pairs(1, false);
+        let pending = std::mem::take(&mut run.p.trace.ledger.audit.pending);
+        assert!(!run.judge_rows(&[THIRD], None, &["earlier"]).1);
+        run.p.trace.ledger.audit.pending = pending;
+        let rows: &[&str] = if extra { &["reworded", "another wording"] } else { &["reworded"] };
         let (pass, more) = run.judge_rows(&[THIRD], None, rows);
         assert_eq!(more, extra);
         assert_eq!(pass.isolation.is_some(), extra);
