@@ -653,7 +653,7 @@ fn wp535_replay_restores_the_import_opening_with_its_macro_read() {
         let undone = strs(replay, "units_undone").contains(&id(unit, "unit").to_string());
         assert_eq!(undone, id(unit, "key") != id(shadow, "key"));
     }
-    super::wp511_alias::verified_readers(&root, &summary);
+    wp511_alias::verified_readers(&root, &summary);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("+#define FUN ::acme::f"));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT_F);
