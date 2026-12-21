@@ -540,6 +540,7 @@ pub struct WorkerArgs {
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
+    pub migrate_physical: bool,
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
@@ -1675,11 +1676,18 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-transform",
             "--migrate-sites-dir",
             "--migrate-judge-sites",
+            "--migrate-physical",
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites", "--migrate-census"],
+        &[
+            "--survey-cover-records",
+            "--closed-world",
+            "--migrate-judge-sites",
+            "--migrate-census",
+            "--migrate-physical",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1716,6 +1724,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
     }
+    let migrate_physical = values.flag("--migrate-physical");
+    if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-physical` requires the migration plan and sites directory");
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1737,6 +1749,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        migrate_physical,
         migrate_census,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

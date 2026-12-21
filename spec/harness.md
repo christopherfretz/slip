@@ -726,8 +726,8 @@ binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a 
 their binary's seconds leave, at least 0.1 s each). Comments start with
 `#`; any other line, a duplicate key or a negative number fails the
 step. Only the balance depends on the numbers. Regenerate the table from
-a green CI run's downloaded `gate-*` artifacts (and optional
-`runner-timing` artifact) with
+a green CI run's downloaded `gate-*` artifacts (and `runner-timing` artifact,
+or `--run-id <id> --date <YYYY-MM-DD>` when absent) with
 `python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> --output bench/ci-shards.toml`.
 
 `cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
@@ -2058,8 +2058,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   judge's stringized split), `source=judge_pair` (class
   `directive_visibility_unknown`, a judge directive pair) and
   `source=verify_gate` (class `verify_rejected`, an edit under a reader the
-  publication gate rejected). A pin recovered from a refusal's subject or
-  a write shared with a held reader uses `source=rollback` with that
+  publication gate rejected, or a unit refuted by the ownership fold or a
+  spelling obligation). For these unit pins the run's `refutations` list
+  records the specific cause, evidence and adopted key
+  ([WP-477](landed/migrate/WP-477.md)). A pin recovered from a refusal's subject
+  or a write shared with a held reader uses `source=rollback` with that
   refusal's class or `shared_with_held_reader`. A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
   With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
