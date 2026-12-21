@@ -138,7 +138,15 @@ fn pin(reason: &str) {
     let ladder = report(&result);
     let pin = trial(ladder, "hard_pin");
     assert_eq!(rows(pin, "keys").len(), 1);
-    assert_eq!(pin.get("requesters"), trial(ladder, "directive_retarget").get("requesters"));
+    let retarget = trial(ladder, "directive_retarget");
+    let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 4);
+    assert_eq!(pin.get("verify_round"), passes[2].get("verify_round"));
+    let [original] = rows(retarget, "requesters") else { panic!() };
+    let [request] = rows(pin, "requesters") else { panic!() };
+    for field in ["origin", "readers", "first_diagnostic"] {
+        assert_eq!(request.get(field), original.get(field));
+    }
     assert_eq!(get_str(pin, "state"), Some("accepted"));
     assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
     assert!(patch.contains("+namespace acme { inline int unrelated()"), "{patch}");
@@ -146,11 +154,13 @@ fn pin(reason: &str) {
     assert!(!patch.contains("+namespace acme { inline int moving()"));
     assert!(!patch.contains("namespace legacy {}"));
     if reason == "refuted" {
+        assert_eq!(request.get("evidence_round"), original.get("evidence_round"));
         let anchor = trial(ladder, "namespace_anchor");
         assert_eq!(get_str(anchor, "state"), Some("reverted"));
         assert_eq!(rows(anchor, "spent_repairs").len(), 1);
         assert_eq!(pin.get("verify_round"), rows(anchor, "spent_repairs")[0].get("verify_round"));
     } else {
+        assert_eq!(request.get("evidence_round"), passes[2].get("verify_round"));
         assert_eq!(result.get("namespace_anchors"), Some(&Value::Bool(reason != "disabled")));
         assert!(
             !rows(ladder, "elements")
@@ -195,7 +205,8 @@ fn wp518_macro_directives_wait_for_kiln_opening_evidence() {
         assert_eq!(get_str(skip, "hard_pin"), Some("opening_unknown"));
         assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
         assert!(rows(ladder, "pins").is_empty());
-        assert!(!rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+        assert_eq!(rows(ladder, "blame").len(), 3);
+        assert_eq!(rows(ladder.get("withdrawal").unwrap(), "events").len(), 1);
     }
 }
 

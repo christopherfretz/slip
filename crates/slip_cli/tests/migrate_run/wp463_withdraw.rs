@@ -222,6 +222,9 @@ fn wp518_withdrawal_does_not_break_clean_readers() {
     assert_eq!(get_u64(trial, "harmed"), Some(2));
     assert_eq!(rows(trial, "readers"), std::slice::from_ref(writer));
     let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 4);
+    assert_eq!(event.get("verify_round"), passes[1].get("verify_round"));
+    assert_eq!(event.get("reverted_at"), passes[2].get("verify_round"));
     let prior = passes.iter().find(|p| p.get("verify_round") == event.get("verify_round")).unwrap();
     let restored = passes.last().unwrap();
     assert_eq!(prior.get("overlay"), restored.get("overlay"));
