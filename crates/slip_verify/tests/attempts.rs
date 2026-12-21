@@ -180,6 +180,59 @@ fn unplaced_occurrences_require_a_strict_counterpart() {
     assert!(slip_verify::compare::place_refused(&more, 1, &here));
 }
 
+// Give each occurrence its own file group. The same strict digest can
+// legitimately occur once in each of two headers.
+fn compare_split(left: &[AttemptFeed], right: &[AttemptFeed]) -> Comparison {
+    let image = |feeds: &[AttemptFeed]| -> Vec<Group> {
+        feeds
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                group(
+                    GroupClass::Derived,
+                    format!("f{i}.h").as_bytes(),
+                    vec![Unit { key: f.key, digest: f.digest, flags: 0 }],
+                )
+            })
+            .collect()
+    };
+    let (pre, post) = (image(left), image(right));
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| false,
+        pre_attempts: left,
+        post_attempts: right,
+    };
+    let p: Vec<_> = pre.iter().collect();
+    let q: Vec<_> = post.iter().collect();
+    compare_groups_relaxed(&p, &q, &Exemptions::none(), Some(&cx)).unwrap()
+}
+
+#[test]
+fn wp494_each_unplaced_occurrence_needs_its_own_strict_counterpart() {
+    let mut x = feed(1, true);
+    x.unplaced = Some("UnrecordedSelection".into());
+    let twice = [x.clone(), x.clone()];
+    let same = compare_split(&twice, &twice);
+    assert!(same.findings.is_empty());
+    assert!(same.equal_outcomes.is_empty());
+
+    // The mapped outcomes still agree, but one complete occurrence with
+    // a different digest cannot stand in for the second unplaced one.
+    let once = [x, feed(2, true)];
+    let both = [compare_split(&twice, &once), compare_split(&once, &twice)];
+    for c in &both {
+        assert_eq!(c.findings.len(), 1);
+        assert_eq!(c.findings[0].kind, FindingKind::DerivedChanged);
+    }
+    assert_eq!(both.each_ref().map(|c| c.equal_outcomes.len()), [0, 0]);
+}
+
 fn wp494_change(c: &Comparison) {
     assert!(c.equal_outcomes.is_empty());
     assert_eq!(c.findings.len(), 1);
