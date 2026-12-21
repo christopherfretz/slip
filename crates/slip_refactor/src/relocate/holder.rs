@@ -735,6 +735,19 @@ mod tests {
                         }
                     }
                 }
+                Tok::ColonColon => {
+                    let is_holder_mod = matches!(idx.checked_sub(1).map(|p| &prod[p].1), Some(Tok::Ident(p)) if p == "holder");
+                    if !is_holder_mod
+                        && let Some((_, Tok::Ident(name))) = prod.get(idx + 1)
+                        && prod.get(idx + 2).is_some_and(|(_, t)| *t == Tok::Punct('('))
+                        && matches!(
+                            name.as_str(),
+                            "text_owner" | "prototype_param_owner" | "holders" | "closure_owner"
+                        )
+                    {
+                        violations.push(format!("{rel}:{line_no}: forbidden `::{name}(`"));
+                    }
+                }
                 Tok::Ident(name) if matches!(name.as_str(), "enclosing" | "holder") => {
                     let Some((struct_name, brace_paren)) = brace_stack.last() else {
                         continue;
@@ -746,9 +759,16 @@ mod tests {
                     if name == "holder" && struct_name.as_deref() == Some("HoldRow") {
                         continue;
                     }
-                    let prev = idx.checked_sub(1).map(|p| &prod[p].1);
+                    let mut before = idx;
+                    while before > 0
+                        && matches!(&prod[before - 1].1, Tok::Ident(kw) if kw == "ref" || kw == "mut")
+                    {
+                        before -= 1;
+                    }
+                    let prev = before.checked_sub(1).map(|p| &prod[p].1);
                     let next = prod.get(idx + 1).map(|(_, t)| t);
-                    let is_named_field = matches!(next, Some(Tok::Punct(':')))
+                    let is_named_field = before == idx
+                        && matches!(next, Some(Tok::Punct(':')))
                         && matches!(prev, Some(Tok::Punct('{' | ',')));
                     let is_shorthand_field = matches!(prev, Some(Tok::Punct('{' | ',')))
                         && matches!(next, Some(Tok::Punct(',' | '}')));
@@ -774,10 +794,12 @@ mod tests {
         }
     }
 
-    /// Guard self-test (WP-484 F3): verifies that a mid-file `#[cfg(test)] fn`
+    /// Guard self-test (WP-484 F3, F5): verifies that a mid-file `#[cfg(test)] fn`
     /// is skipped without blinding the guard to production code after it
-    /// (MG1), and that destructuring reads (`enclosing:` / `holder:` and
-    /// shorthand forms, MG2) are caught while legitimate `HoldRow { holder: }`
+    /// (MG1), that destructuring reads (`enclosing:` / `holder:`, plain and
+    /// `ref`/`mut`/`ref mut` shorthand forms, MG2/MG3/MG4) and fully-qualified
+    /// path calls (`::text_owner(`, `::holders(`, `::prototype_param_owner(`,
+    /// `::closure_owner(`, MG5) are caught while legitimate `HoldRow { holder: }`
     /// literals and `holder: Holder` parameters are allowed.
     #[test]
     fn wp484_holder_guard_catches_mid_file_cfg_test_and_destructuring() {
@@ -790,11 +812,19 @@ pub(super) fn test_only_helper(r: &WrittenRef) -> Option<DeclId> {
 
 fn production_after_cfg_test(r: &WrittenRef, tl: &TokenLessSelection, holder: Holder) {
     let _ok_hold = HoldRow { holder: Some(holder) };
+    let _ok_wrap = holder::closure_owner(ast, &mut holders, writer);
     let _mg1 = r.enclosing;
     let &WrittenRef { enclosing: _mg2, .. } = r;
     let WrittenRef { enclosing, .. } = *r;
     let TokenLessSelection { holder: _mg3, .. } = *tl;
-    let _ = (enclosing, _mg1, _mg2, _mg3, _ok_hold);
+    let WrittenRef { ref enclosing, .. } = *r;
+    let WrittenRef { mut enclosing, .. } = *r;
+    let TokenLessSelection { ref mut holder, .. } = *tl;
+    let _ = WrittenRefs::text_owner(&ast.written_refs, e);
+    let _ = WrittenRefs::holders(&ast.written_refs, e);
+    let _ = WrittenRefs::prototype_param_owner(&ast.written_refs, e);
+    let _ = Ast::closure_owner(ast, e);
+    let _ = (enclosing, _mg1, _mg2, _mg3, _ok_hold, _ok_wrap, holder);
 }
 
 #[cfg(test)]
@@ -808,10 +838,17 @@ mod tests {
         assert_eq!(
             hits,
             vec![
-                "fixture.rs:9: raw `.enclosing` read".to_owned(),
-                "fixture.rs:10: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:10: raw `.enclosing` read".to_owned(),
                 "fixture.rs:11: raw `enclosing` field pattern / literal".to_owned(),
-                "fixture.rs:12: raw `holder` field pattern / literal".to_owned(),
+                "fixture.rs:12: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:13: raw `holder` field pattern / literal".to_owned(),
+                "fixture.rs:14: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:15: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:16: raw `holder` field pattern / literal".to_owned(),
+                "fixture.rs:17: forbidden `::text_owner(`".to_owned(),
+                "fixture.rs:18: forbidden `::holders(`".to_owned(),
+                "fixture.rs:19: forbidden `::prototype_param_owner(`".to_owned(),
+                "fixture.rs:20: forbidden `::closure_owner(`".to_owned(),
             ],
             "unexpected guard hits: {hits:#?}"
         );
