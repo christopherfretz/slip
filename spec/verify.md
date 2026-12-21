@@ -4278,6 +4278,26 @@ selected observer ends in one **state**:
 | `never_parsed` | its shard is `diagnosed` or `rejected`, and its map shard is absent or not `ok`: nothing is known to have changed |
 | `failed` | anything else: a shard of status `failed`, no shard, an `ok` shard without a verdict, a shard that is not this run's; a `verified` or `mismatch` verdict whose map shard is absent or not `ok` (the pre shard it compared against is not the one the store has now); a shard of another observer or round, or a verdict under rules other than the run's (`Report::add`, §7.3) |
 
+**Map coverage (WP-545).** A selected observer whose map diagnosed or
+rejected the pre-image counts as `never_parsed` when neither side
+parsed or the transform scheduled no comparison. A successful post parse
+against that map keeps its `unverifiable` state. Standalone verify
+requires its own job to match the run and the gap (diagnosed, rejected
+or unverifiable against that map). A missing job, failed worker or stale
+result keeps its ordinary failure. A post-image failure after a successful
+map is still `not_parsed` even for a named main.
+
+The acceptance row distinguishes `unparsed` from `unparsed_allowed`.
+Both include the plan position, observer id, exact main path and the
+map's first diagnostic, including the recorded file, line and column.
+The former has tier `not_accepted` and reason `unparsed`. The latter has
+null tier and contributes a named limit. These readers contribute no
+agreement, ownership, spelling, kept-key or pattern evidence. An
+allowance does not complete the closed world. The command withholds
+the closed-world worker option when a selected pre-image did not parse.
+Neither a transform nor a standalone verification may count a gap as
+a successful comparison.
+
 A `verified` or `mismatch` verdict is believed only against the map shard
 whose content id it names as its `pre`: "its map shard" in the rows above
 is that shard, compared by id (§9.3).
@@ -4289,8 +4309,9 @@ left, or put there since, is not read as a result of this one.
 
 The run has the verdict:
 
-- **verified**: at least one observer was selected, and every selected
-  observer is `verified` or `unchanged`;
+- **verified** requires at least one `verified` or `unchanged` reader.
+  Every remaining selected reader must be `verified`, `unchanged` or
+  explicitly `unparsed_allowed`.
 - **not verified**: some observer is `mismatch` or `not_parsed`; or,
   without a namespace rule, step 2r accepted a changed string literal in
   some `verified` or `mismatch` observer (§7.4 `strings_changed`,
@@ -4753,6 +4774,17 @@ order (`RunReason` of `edits.md` §8.5):
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+| `unparsed` | a selected map gap has no matching allowance |
+
+With any map coverage entry the JSON report includes `acceptance` with
+all selected observers in plan order. The tier line and JSON identify
+the allowed mains (`unparsed_allowed`), named mains that parsed
+(`allowance_unused`) and edited files read only by unparsed observers
+(`unverified_by_unparsed`). Only inputs recorded in map shards count.
+An unchanged overlay entry is not an edit. A named allowance removes
+only that reader's missing pre-image from the tier decision. The limit
+means these files were not edited and not checked. No permission follows
+for a failed obligation or an empty set of checked readers.
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
 strict verdict is `Report::verdict`'s, and the stored result keeps its

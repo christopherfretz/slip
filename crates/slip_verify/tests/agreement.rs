@@ -2113,3 +2113,115 @@ fn rule_u_adds_no_used_exemption() {
     assert_eq!(ex[0].get("list").unwrap().as_str(), Some("changed"));
     assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
 }
+
+#[test]
+fn wp545_only_changed_files_read_exclusively_by_map_failures_are_unverified() {
+    use slip_verify::run::coverage::MapCoverage;
+    use std::collections::BTreeSet;
+    let image = overlay();
+    let mut run = Run::new(vec![], None);
+    run.plan_observers = 2;
+    let bad = b"/s/bad.cpp".to_vec();
+    let allowed = BTreeSet::from([bad.clone()]);
+    let mut broken = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
+    broken.phase = slip_model::Phase::Map;
+    broken.binding = None;
+    broken.inputs = Some(vec![
+        file("/s/a.h", 10, 0x51),
+        file("/s/b.h", 20, 0x52),
+        file("/s/c.h", 30, 0x53),
+        file("/s/other.h", 5, 0x54),
+    ]);
+    let mut parsed = run.verified(2);
+    parsed.phase = slip_model::Phase::Map;
+    parsed.binding = None;
+    parsed.verdict = None;
+    parsed.inputs = Some(vec![file("/s/a.h", 10, 0x51)]);
+    for order in [[0, 1], [1, 0]] {
+        let mut map = MapCoverage::default();
+        for i in order {
+            if i == 0 {
+                map.observe(0, &bad, &broken, &allowed, Some(&image));
+            } else {
+                map.observe(1, b"/s/good.cpp", &parsed, &allowed, Some(&image));
+            }
+        }
+        assert_eq!(map.result.unverified, BTreeSet::from([b"/s/b.h".to_vec()]));
+        let mut report = run.report();
+        report.set_pattern_premise(true, true, false);
+        report.map_coverage(map.result);
+        report.add_at(
+            1,
+            &parsed.observer,
+            b"/s/good.cpp",
+            Some(&run.verified(2)),
+            Some(common::map_of(Status::Ok)),
+        );
+        assert_eq!(report.accepting_observers(), [parsed.observer]);
+        assert_eq!(report.acceptance().counts(), [1, 0, 0]);
+        assert!(report.run_wide_failure(), "an unobserved reader breaks the closed-world premise");
+        assert!(report.acceptance().tier_line().contains("unverified_by_unparsed 1 /s/b.h"));
+        assert_eq!(
+            report.acceptance().to_json().get("unverified_by_unparsed"),
+            Some(&json::Value::Array(vec![json::Value::Str("/s/b.h".into())]))
+        );
+    }
+}
+
+#[test]
+fn wp545_no_checked_observer_even_when_all_gaps_allowed() {
+    use slip_verify::run::coverage::MapCoverage;
+    let mut run = Run::new(vec![], None);
+    run.plan_observers = 1;
+    let mut report = run.report();
+    let mut gaps = MapCoverage::default();
+    let bad = run.unparsed(7, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
+    gaps.observe(0, b"/bad.cpp", &bad, &[b"/bad.cpp".to_vec()].into(), None);
+    report.map_coverage(gaps.result);
+    assert_eq!(report.verdict(), RunVerdict::Incomplete);
+    assert!(report.accepting_observers().is_empty());
+    assert_eq!(report.acceptance().counts(), [0, 0, 0]);
+    assert!(report.acceptance().tier_line().contains("run reasons no_observer;"));
+}
+
+#[test]
+fn wp545_allowance_cannot_cover_a_missing_failed_or_wrong_verify_job() {
+    let run = Run::new(vec![], None);
+    let report = run.report();
+    let map = Some(common::map_of(Status::Diagnosed));
+    let bad = run.unparsed(3, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
+    let failed = run.unparsed(3, Status::Failed, "worker failed");
+    let mut other = bad.clone();
+    other.round += 1;
+    assert!(report.map_gap(&bad.observer, map, Some(&bad)));
+    for job in [
+        None,
+        Some(&failed),
+        Some(&other),
+        Some(&run.verified(3)),
+        Some(&run.unverifiable(3, "stale pre-image")),
+    ] {
+        assert!(!report.map_gap(&bad.observer, map, job), "{job:?}");
+    }
+    assert!(!report.map_gap(&bad.observer, common::MAP_OK, Some(&bad)));
+    assert!(!report.map_gap(&bad.observer, None, Some(&bad)));
+}
+
+#[test]
+fn wp545_gap_neither_proves_a_kept_key_absent_nor_erases_a_stale_pair() {
+    use slip_verify::run::coverage::MapCoverage;
+    let mut gaps = MapCoverage::default();
+    let bad = kept_run(2).unparsed(7, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
+    gaps.observe(1, b"/bad.cpp", &bad, &[b"/bad.cpp".to_vec()].into(), None);
+    let mut kept = kept_report(2, &[vec![]]);
+    kept.map_coverage(gaps.result.clone());
+    assert_eq!(kept.unseen_kept(), [key(0x50)]);
+    assert_eq!(kept.verdict(), RunVerdict::Verified);
+    let mut run = two_rules();
+    run.plan_observers = 2;
+    let mut r = run.report();
+    add(&mut r, &run.ok(0xa1, run.verdict(VerdictKind::Verified), &[], &[used(0, 0, 2)]));
+    r.map_coverage(gaps.result);
+    assert_eq!(r.stale(), [stale(0, 0xa1, 2)]);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+}

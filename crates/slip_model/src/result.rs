@@ -113,6 +113,8 @@ pub enum RunReason {
     PatternPremiseIncomplete = 7,
     /// An unwitnessed pattern site the closed world does not waive (§9.3).
     PatternResidue = 8,
+    /// A selected observer has no allowed map verdict.
+    Unparsed = 9,
 }
 
 /// What a [`Limit`] is (`spec/verify.md` §7.4, §9.3; WP-290): the closed
@@ -251,6 +253,16 @@ pub enum State {
     VerifiedByOutcome = 5,
 }
 
+/// A selected map observer without a comparison. The first error is the
+/// original Outcome message including its location, if supplied by Kiln.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnparsedObserver {
+    pub observer: Digest,
+    pub main: Vec<u8>,
+    pub diagnostic: String,
+    pub allowed: bool,
+}
+
 /// The result of one run of a transform (§8.5). `Result` in the spec.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TransformResult {
@@ -269,8 +281,14 @@ pub struct TransformResult {
     pub state: State,
     /// The run selected fewer observers than the plan has.
     pub partial: bool,
-    /// The run was given `--allow-unparsed`.
+    /// True when an exact allowance was supplied and covers every missing map verdict.
     pub allow_unparsed: bool,
+    /// Map failures in plan order, present since RSLT version 7.
+    pub unparsed_observers: Vec<UnparsedObserver>,
+    /// Explicitly allowed main paths that did parse, sorted and unique.
+    pub allowance_unused: Vec<Vec<u8>>,
+    /// Edited files opened only by observers without a map verdict.
+    pub unverified_by_unparsed: Vec<Vec<u8>>,
     /// Absent if the verify phase did not run or did not finish.
     pub verdict: Option<RunVerdict>,
     pub tally: Tally,

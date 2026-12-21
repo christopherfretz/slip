@@ -42,7 +42,7 @@ pub struct Facts<'a> {
     /// The verify phase's report; `None`: the phase did not run or did not
     /// finish.
     pub report: Option<&'a Report>,
-    /// The run was given `--allow-unparsed`.
+    /// Exact allowances cover every selected map gap.
     pub allow_unparsed: bool,
     /// The scan step (§8.4): whether it ran, and what it found.
     pub scan: Scan<'a>,
@@ -94,8 +94,8 @@ fn error_reports(set: &EditSet) -> u64 {
 /// the overlay form, over an overlay of this set (`Overlay.edits` is the
 /// set's content id: an accepted set is always verified through its
 /// overlay, §8.1, and a tree report compared nothing the set changed); it
-/// is of the set's plan and round; and its states add up to the observers
-/// the verify phase selected, `selected − unparsed` (§8.2, §8.5). A run
+/// is of the set's plan and round. The compared states add up to
+/// `selected − unparsed` and named gaps must match the set (§8.2, §8.5). A run
 /// whose scan did not run ([`Scan::NotRun`]) did not finish: its report
 /// is read as none, as a cancelled run's (row 3).
 fn report_of<'a>(facts: &Facts<'a>) -> Option<&'a Report> {
@@ -111,9 +111,12 @@ fn report_of<'a>(facts: &Facts<'a>) -> Option<&'a Report> {
     if h.plan != facts.set.plan || h.round != facts.set.round {
         return None;
     }
+    if r.unparsed_count() > 0 && !r.map_gaps().eq(facts.set.unparsed.iter().copied()) {
+        return None;
+    }
     let parsed = facts.selected.checked_sub(unparsed(facts.set))?;
     let sum = r.states().iter().try_fold(0u64, |a, &n| a.checked_add(n))?;
-    (sum == parsed).then_some(r)
+    (sum.checked_sub(r.unparsed_count()) == Some(parsed)).then_some(r)
 }
 
 /// [`report_of`], and the report was made over `overlay` (present, as
@@ -126,7 +129,9 @@ fn usable<'a>(facts: &Facts<'a>, overlay: Option<&Overlay>) -> Option<&'a Report
 }
 
 fn tally_with(facts: &Facts<'_>, report: Option<&Report>) -> Tally {
-    let s = report.map_or([0; 7], Report::states);
+    let mut s = report.map_or([0; 7], Report::states);
+    // Named map failures already have their own tally bucket.
+    s[5] -= report.map_or(0, Report::unparsed_count);
     let by_outcome = match report {
         Some(r) if state_with(facts, Some(r)) == State::VerifiedByOutcome => {
             r.acceptance().mismatch_by_outcome()
@@ -457,6 +462,12 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         && (t.verified != 0 || t.unchanged != 0 || t.by_outcome != 0)
         && (t.unparsed == 0 || result.allow_unparsed)
         && t.unparsed == unparsed(set)
+        && (result.unparsed_observers.is_empty()
+            || result
+                .unparsed_observers
+                .iter()
+                .map(|r| r.observer)
+                .eq(set.unparsed.iter().copied()))
         && t.failed_runs == failed_runs(set)
         && t.error_reports == error_reports(set);
     if !verified {

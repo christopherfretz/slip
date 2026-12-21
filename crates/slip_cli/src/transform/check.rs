@@ -46,6 +46,7 @@ use crate::commands::{self, open_store};
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 use crate::verify_cmd;
+use slip_verify::run::coverage::{Coverage, MapCoverage};
 
 /// What [`check`] runs.
 #[derive(Debug)]
@@ -67,6 +68,7 @@ pub struct CheckInput<'a> {
     pub declared: Option<(Digest, Declared)>,
     /// `--allow-unparsed`, `--residue-ext`.
     pub options: &'a TransformOptions,
+    pub allowed: &'a BTreeSet<Vec<u8>>,
     /// `--report`, `--findings`, `--locate` (`spec/exec.md` §8.7).
     pub report: Option<&'a Path>,
     pub findings: u64,
@@ -135,7 +137,7 @@ struct Pass {
     ok: Vec<bool>,
     read_overlay: Vec<bool>,
     read_by_some: Vec<Vec<u8>>,
-    unparsed_mains: Vec<Vec<u8>>,
+    coverage: Coverage,
     identities: BTreeMap<Vec<u8>, FileId>,
 }
 
@@ -184,6 +186,7 @@ impl Identities {
 /// `store::map_shard_of_round`, which `reduce` gives too (WP-157).
 fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandError> {
     let mut pass = Pass::default();
+    let mut coverage = MapCoverage::default();
     let mut read = BTreeSet::new();
     let mut ids = Identities::default();
     // An overlay file with no identity now could be read under any
@@ -213,15 +216,14 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
                         || ids.of(&f.path).is_none_or(|id| overlaid.contains(&id))
                 })),
         );
-        if !ok {
-            pass.unparsed_mains.push(o.main.path.clone());
-        }
+        coverage.observe(i as u64, &o.main.path, &shard, input.allowed, Some(overlay));
         for f in inputs {
             if input.transform.ownership.is_owned(&f.path) {
                 read.insert(f.path.clone());
             }
         }
     }
+    pass.coverage = coverage.result;
     pass.read_by_some = read.into_iter().collect();
     pass.identities = ids.found();
     Ok(pass)
@@ -354,6 +356,7 @@ fn verify(
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
+    report.map_coverage(pass.coverage.clone());
     fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
@@ -377,7 +380,7 @@ fn fold_verify_observers(
     let mut ownership_fold = OwnershipFolder::new(store);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
-            // Unparsed: counted by the result, no state in the report.
+            // Already counted from the map. No post-image comparison exists.
             continue;
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
@@ -438,6 +441,7 @@ fn stored_result(
     declared: Option<&(Digest, Declared)>,
     overlay: Option<Digest>,
     c: Concluded,
+    coverage: Coverage,
     residue: Vec<Residue>,
 ) -> TransformResult {
     TransformResult {
@@ -450,7 +454,10 @@ fn stored_result(
         overlay,
         state: c.state,
         partial: input.partial,
-        allow_unparsed: input.options.allow_unparsed,
+        allow_unparsed: coverage.covers(!input.allowed.is_empty()),
+        unparsed_observers: coverage.rows.into_values().collect(),
+        allowance_unused: coverage.unused.into_iter().collect(),
+        unverified_by_unparsed: coverage.unverified.into_iter().collect(),
         verdict: c.verdict,
         tally: c.tally,
         agreement: c.agreement,
@@ -482,10 +489,11 @@ fn scan(
     report: Option<&Report>,
 ) -> Result<Vec<Residue>, CommandError> {
     let set = input.set;
-    let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
+    let mains: Vec<_> =
+        pass.coverage.rows.values().filter(|r| r.allowed).map(|r| r.main.clone()).collect();
     let ext = extensions(input.options.residue_ext.as_deref());
     let mut found = with_threads(input.tokens, |threads| {
-        residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
+        residue(input.transform, set, &pass.read_by_some, &mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
     let Some(r) = report else {
@@ -520,6 +528,7 @@ pub fn check(
 
     let mut overlay: Option<(Digest, Overlay)> = None;
     let mut report = None;
+    let coverage;
     let mut found = Vec::new();
     let mut scanned = false;
     if let Some((declared_id, d)) = &declared {
@@ -551,7 +560,22 @@ pub fn check(
             record.steps.push(clock.end(None));
             scanned = true;
         }
+        coverage = pass.coverage;
         overlay = Some((id, built));
+    } else {
+        // A refused set has no overlay, but still names every map failure.
+        let mut map = MapCoverage::default();
+        for &i in input.selected {
+            let o = &input.plan.observers[i];
+            let shard = map_shard_of_round(input.store, &input.plan_id, input.round, o)?;
+            map.observe(i as u64, &o.main.path, &shard, input.allowed, None);
+        }
+        coverage = map.result;
+    }
+    if !coverage.rows.values().map(|r| r.observer).eq(set.unparsed.iter().copied()) {
+        return Err(CommandError::Input(
+            "the unparsed observers differ from the edit set's map round".into(),
+        ));
     }
 
     let clock = Clock::start(StepName::Conclude);
@@ -559,7 +583,7 @@ pub fn check(
         set,
         selected: input.selected.len() as u64,
         report: report.as_ref(),
-        allow_unparsed: input.options.allow_unparsed,
+        allow_unparsed: coverage.covers(!input.allowed.is_empty()),
         // Whether the scan ran is a value (WP-076 fix round, B1): a rename
         // whose scan did not run concludes as a run cut short.
         scan: match (input.transform.kind, scanned) {
@@ -569,7 +593,8 @@ pub fn check(
         },
     };
     let c = conclude(&facts, overlay.as_ref().map(|o| &o.1));
-    let result = stored_result(input, declared.as_ref(), overlay.as_ref().map(|o| o.0), c, found);
+    let result =
+        stored_result(input, declared.as_ref(), overlay.as_ref().map(|o| o.0), c, coverage, found);
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())
         .map_err(|e| store_error(store, &e))?;
@@ -814,6 +839,7 @@ pub(crate) fn main(
     let published = install_signals(&store, super::apply::remove_patch_tmp);
     let mut record = Record::new();
     let (plan, plan_id) = commands::load_plan_for_kiln(&store, &a.plan)?;
+    let allowed = a.options.unparsed.resolve(&plan)?;
     let selected = selected_of_round(&store, plan_id, &plan, a.round).map_err(failure)?;
     if let Some(map_bytes) = store
         .latest_run_of_round(&plan_id, Phase::Map, a.round)
@@ -864,6 +890,7 @@ pub(crate) fn main(
         set_id,
         set: &set,
         declared,
+        allowed: &allowed,
         options: &a.options,
         report: a.report.as_deref(),
         findings: a.findings,

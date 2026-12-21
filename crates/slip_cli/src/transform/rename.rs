@@ -60,6 +60,7 @@ pub(crate) fn main(
         }
     }
     let s = start(&store, &a.source, &a.run, &request, &mut record, out, err)?;
+    let allowed = a.options.unparsed.resolve(&s.plan)?;
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let worker = commands::worker_command(&a.run)?;
@@ -126,6 +127,7 @@ pub(crate) fn main(
             set_id,
             set: &set,
             declared,
+            allowed: &allowed,
             options: &a.options,
             report: a.report.as_deref(),
             findings: a.findings,

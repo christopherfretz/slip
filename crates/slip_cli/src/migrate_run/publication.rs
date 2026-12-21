@@ -197,6 +197,7 @@ impl Basis<'_> {
             strict_names: false,
             strict_strings: false,
             strict_patterns: true,
+            unparsed: crate::args::UnparsedArgs::default(),
             harness_selection: None,
             run: self.args.run.clone(),
         };

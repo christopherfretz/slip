@@ -12,6 +12,8 @@ mod common;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "rename/wp545.rs"]
+mod wp545;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -395,7 +397,8 @@ fn s8_5_an_observer_that_does_not_parse() {
     assert!(out.stdout.lines().any(|l| l == "state incomplete"), "{out:?}");
     assert_eq!(t.read("src/h.h"), "#pragma once\nint f(int);\n");
     assert!(out.stderr.contains("c.cpp"), "the observer's line: {out:?}");
-    let out = rename(&t, &plan, &["--write", "--allow-unparsed"]);
+    let out =
+        rename(&t, &plan, &["--write", "--allow-unparsed", t.path("src/c.cpp").to_str().unwrap()]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
     assert_eq!(t.read("src/h.h"), POST_H);
@@ -1645,7 +1648,7 @@ fn s8_5_an_interrupted_map_is_not_unparsed() {
     let set = reduced_as_before(&t, &plan);
     assert_eq!(set.state, SetState::Accepted);
     std::fs::write(t.path("before.edts"), set.to_bytes()).unwrap();
-    for extra in [&[][..], &["--allow-unparsed"][..]] {
+    for extra in [&[][..], &["--allow-unparsed", &order[2], "--allow-unparsed", &order[3]][..]] {
         let mut args = vec![
             "check",
             "--plan",
@@ -1684,7 +1687,7 @@ fn s8_1_check_of_a_refused_set_of_an_interrupted_map() {
     assert_eq!(set.state, SetState::Refused);
     assert_eq!(set.unparsed.len(), 2, "the old reduce took them for unparsed");
     std::fs::write(t.path("before.edts"), set.to_bytes()).unwrap();
-    for extra in [&[][..], &["--allow-unparsed"][..]] {
+    for extra in [&[][..], &["--allow-unparsed", &order[2], "--allow-unparsed", &order[3]][..]] {
         let mut args = vec![
             "check",
             "--plan",
@@ -1924,7 +1927,18 @@ fn s8_4_unparsed_mains_are_scanned_with_allow_unparsed() {
         Some("dependent 0, not_compiled 0, not_planned 0; mentions 0"),
         "without --allow-unparsed no main is scanned: {out:?}"
     );
-    let out = rename(&t, &plan, &["--allow-unparsed", "--relative-to", "."]);
+    let out = rename(
+        &t,
+        &plan,
+        &[
+            "--allow-unparsed",
+            t.path("src/c.inl").to_str().unwrap(),
+            "--allow-unparsed",
+            t.path("lib/d.cpp").to_str().unwrap(),
+            "--relative-to",
+            ".",
+        ],
+    );
     let residue: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with("residue ")).collect();
     assert_eq!(residue.len(), 1, "{out:?}");
     assert!(residue[0].ends_with(": src/c.inl:1:5"), "{out:?}");
