@@ -179,3 +179,75 @@ fn wp291_split_dependent_expression_ending_in_a_macro_argument() {
 fn wp291_dependent_expression_ending_in_a_macro_argument_in_place() {
     refuses(&macro_argument(false), "under_dependent", 1);
 }
+
+// Start-side mirror of `macro_argument`: a dependent expression that BEGINS in
+// a macro expansion holding (or preceding) the site and ends in an included
+// file. Comparing the site with the END of the first token's expansion instead
+// of the token's own location would skip the expression (mutant M6).
+fn starts_in_macro_case(defs: &str, expr_head: &str, split: bool) -> Decided {
+    let pre = format!(
+        "{defs}
+namespace lib {{ int foo(int,int); int bar(int,int);
+template<class U> int each(U a) {{
+    return {expr_head} +
+        int(sizeof(U));
+}}
+}}
+int ua() {{ return lib::each(1); }}
+"
+    );
+    let includes = [("rest.inc", "        int(sizeof(U));\n")];
+    let pre = if split {
+        pre.replace("        int(sizeof(U));\n", "#include \"rest.inc\"\n")
+    } else {
+        pre
+    };
+    let post = pre.replace("foo(1, 2)", "bar(2, 1)");
+    decided_with(
+        "c++20",
+        &pre,
+        "foo(1, 2)",
+        &post,
+        "bar(2, 1)",
+        if split { &includes } else { &[] },
+    )
+}
+
+#[test]
+fn wp291_split_dependent_expression_starting_in_a_macro_argument() {
+    refuses(
+        &starts_in_macro_case("#define LIB_ID(x) (x)", "LIB_ID(foo(1, 2))", true),
+        "no_node",
+        1,
+    );
+}
+
+#[test]
+fn wp291_dependent_expression_starting_in_a_macro_argument_in_place() {
+    refuses(
+        &starts_in_macro_case("#define LIB_ID(x) (x)", "LIB_ID(foo(1, 2))", false),
+        "under_dependent",
+        1,
+    );
+}
+
+#[test]
+fn wp291_split_dependent_expression_starting_in_a_nested_macro() {
+    let defs = "#define LIB_INNER(x) (x)\n#define LIB_OUTER(x) LIB_INNER(x)";
+    refuses(&starts_in_macro_case(defs, "LIB_OUTER(foo(1, 2))", true), "no_node", 1);
+    refuses(&starts_in_macro_case(defs, "LIB_OUTER(foo(1, 2))", false), "under_dependent", 1);
+}
+
+#[test]
+fn wp291_split_dependent_expression_starting_at_object_like_macro() {
+    let defs = "#define LIB_ZERO 0";
+    refuses(&starts_in_macro_case(defs, "LIB_ZERO + foo(1, 2)", true), "no_node", 1);
+    refuses(&starts_in_macro_case(defs, "LIB_ZERO + foo(1, 2)", false), "under_dependent", 1);
+}
+
+#[test]
+fn wp291_split_dependent_expression_starting_with_site_in_second_macro_arg() {
+    let defs = "#define LIB_SECOND(a, b) (b)";
+    refuses(&starts_in_macro_case(defs, "LIB_SECOND(0, foo(1, 2))", true), "no_node", 1);
+    refuses(&starts_in_macro_case(defs, "LIB_SECOND(0, foo(1, 2))", false), "under_dependent", 1);
+}
