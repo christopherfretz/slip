@@ -13,7 +13,7 @@ const CONCEPT_FINDINGS: &[(&str, &str)] = &[
     ("changed", "b"),
     ("derived_changed", "HasMP::<operands>"),
     ("derived_changed", "b::<value>"),
-    ("derived_indeterminate", "bindings in the satisfaction of HasMP<n::S>"),
+    ("derived_changed", "bindings in the satisfaction of HasMP<n::S>"),
 ];
 
 fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: &[(&str, &str)]) {
@@ -56,9 +56,14 @@ fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: 
     if expected == CONCEPT_FINDINGS {
         let satisfaction = get(&report, "findings.groups").as_array().unwrap().last().unwrap();
         assert_eq!(str_at(satisfaction, "where.pre.what"), "", "{name}: {out:?}");
-        assert_eq!(
-            str_at(satisfaction, "where.post.what"),
-            "unaccounted substitution/row-unresolved",
+        // WP-494 compares the changed satisfaction outcome even when
+        // the post substitution has an unresolved row. The incomplete
+        // evidence still has to appear among the reasons for refusal.
+        assert_eq!(str_at(satisfaction, "where.post.what"), "", "{name}: {out:?}");
+        assert_eq!(str_at(satisfaction, "field"), "head", "{name}: {out:?}");
+        assert!(
+            out.stdout.lines().any(|line| line
+                == "not_waived r1 unaccounted substitution/row-unresolved derived_changed observers 1 keys 1"),
             "{name}: {out:?}"
         );
     }
