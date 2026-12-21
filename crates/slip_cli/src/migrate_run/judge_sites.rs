@@ -1098,9 +1098,15 @@ mod tests {
                 // The file appeared in a failed parse. With no rejected
                 // reader to repair, the spelling must still be charged.
                 checked.unparsed_files.insert(input.path.clone());
-                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
+                assert!(
+                    issues::collect(&report, &checked, &overlay, |path| checked
+                        .unparsed_files
+                        .contains(path))
+                    .is_empty()
+                );
             }
-            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), None);
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());

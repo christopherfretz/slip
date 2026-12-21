@@ -746,8 +746,14 @@ impl Projection {
                 &sites,
                 err,
             )?;
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let mut verdict = publication::verdict_of(
+                &report,
+                &checked,
+                &overlay,
+                round,
+                BTreeSet::new(),
+                Some(basis.tracks),
+            );
             self.blame.push(json_obj(vec![
                 ("verify_round", json_u64(round)),
                 ("overlay", Value::Str(overlay_id.to_string())),

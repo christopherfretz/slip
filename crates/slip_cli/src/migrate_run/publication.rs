@@ -211,12 +211,24 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let mut verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
+        let mut verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image, None);
         if verdict.missing.is_empty() {
             super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
         }
         Ok(Publication { image, verdict })
     }
+}
+
+// A parse cut short can withhold the whole input list. A ladder trial
+// still knows its original readers. Include new post-image readers too.
+// A file with no known readers cannot justify deferral.
+fn all_readers_rejected(
+    original: impl Iterator<Item = Digest>,
+    post: impl Iterator<Item = Digest>,
+    rejected: &BTreeMap<Digest, Rejection>,
+) -> bool {
+    let mut readers = original.chain(post).peekable();
+    readers.peek().is_some() && readers.all(|id| rejected.contains_key(&id))
 }
 
 /// The gate's reading of a verify `report` of an image, whose migration
@@ -229,6 +241,7 @@ pub(super) fn verdict_of(
     image: &Overlay,
     round: u64,
     no_pre_image: BTreeSet<Digest>,
+    ladder_tracks: Option<&[super::UnitTrack]>,
 ) -> Verdict {
     let mut definite = report.migration_definite_rejections();
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
@@ -258,7 +271,13 @@ pub(super) fn verdict_of(
         checked: complete,
         missing,
         carried: Vec::new(),
-        issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
+        issues: super::issues::collect(report, checked, image, |path| {
+            let Some(tracks) = ladder_tracks else {
+                return !rejected.is_empty() && checked.unparsed_files.contains(path);
+            };
+            let original = tracks.iter().filter(|t| t.inputs.contains(path)).map(|t| t.observer);
+            all_readers_rejected(original, report.migration_file_readers(path), &rejected)
+        }),
         verify_round: round,
         no_pre_image,
         rejected,
@@ -446,6 +465,20 @@ pub(super) mod tests {
     fn rejected(points: Vec<(usize, u64)>) -> Verdict {
         let rejection = Rejection { points, files: BTreeSet::from([0]), units: BTreeSet::new() };
         Verdict { rejected: BTreeMap::from([(READER, rejection)]), ..Verdict::default() }
+    }
+
+    #[test]
+    fn wp507_unseen_needs_a_reader_and_every_original_and_post_reader_rejected() {
+        let gate = rejected(vec![]);
+        let other = Digest([8; 32]);
+        let defer = |pre: &[Digest], post: &[Digest]| {
+            all_readers_rejected(pre.iter().copied(), post.iter().copied(), &gate.rejected)
+        };
+        assert!(!defer(&[], &[]));
+        assert!(defer(&[READER], &[]));
+        assert!(defer(&[], &[READER]));
+        assert!(!defer(&[READER], &[other]));
+        assert!(!defer(&[other], &[READER]));
     }
 
     fn mains() -> BTreeMap<Digest, Vec<u8>> {

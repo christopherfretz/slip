@@ -358,7 +358,7 @@ impl Basis<'_> {
             // A partial comparison cannot drive a fallback, a pin or even a
             // preview. Return the attempted image to the publication gate.
             let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new(), None);
             if !verdict.missing.is_empty() {
                 counts.passes.push(pass);
                 return Ok((

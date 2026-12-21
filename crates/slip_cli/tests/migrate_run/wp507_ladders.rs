@@ -213,3 +213,36 @@ fn wp507_two_collisions_one_opening_keep_the_intervening_mover() {
         assert_eq!(issue.get("pin"), issue.get("made_key"));
     }
 }
+
+// The only two readers of hook.h hit the diagnostic limit at unedited
+// stringized calls elsewhere. Both lose their input lists and all spelling
+// answers. A third reader can still locate the diagnostic and force a retry.
+#[test]
+fn wp507_cut_short_readers_blind_ordinary_spellings_until_repaired() {
+    let header = "namespace legacy { struct fltSemantics; struct APFloat { static const legacy::fltSemantics &read(); }; }
+namespace legacy { int myfunc(); }
+using legacy::fltSemantics;
+const fltSemantics *get();
+";
+    let reader = format!(
+        "#include \"hook.h\"\n#define XX(x) (#x, x)\nstatic void more(){{\n{}}}\n",
+        "XX(legacy::myfunc());\n".repeat(21)
+    );
+    let other = "namespace legacy { int myfunc(){return 0;} }
+#define XX(x) (#x, x)
+inline int useIt() { return XX(legacy::myfunc()); }
+";
+    let (patch, summary) =
+        compare("cut-short", &reader, other, "", Some(header), Some(&reader), LADDERS);
+    published(&patch, &summary, 3, 1);
+    let round = &rounds_of(&summary)[0];
+    let [first, last] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    assert_eq!(get_u64(first, "m4.rq.judge.blinded"), Some(1));
+    assert_eq!(get_u64(last, "m4.rq.judge.blinded"), Some(0));
+    assert_eq!(last.get("overlay"), summary.get("overlay"));
+    assert!(rows(&summary, "refutations").is_empty());
+    let [pin] = rows(round.get("site_ladders").unwrap(), "pins") else { panic!("{round:?}") };
+    assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+    assert!(patch.contains("static const acme::fltSemantics &read()"), "{patch}");
+    assert!(patch.contains("+using acme::fltSemantics;"), "{patch}");
+}

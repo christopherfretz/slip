@@ -200,7 +200,7 @@ pub(super) fn collect(
     report: &Report,
     checked: &MigrationReport,
     image: &Overlay,
-    repairing_readers: bool,
+    defer_unseen: impl Fn(&[u8]) -> bool,
 ) -> Vec<Issue> {
     let mut out = Vec::new();
     if report.ownership().is_some_and(|o| o.issue_count() > 0)
@@ -238,9 +238,7 @@ pub(super) fn collect(
             ]),
             // Failed parses cannot witness absence. Rejudge after the
             // existing reader repair, before publishing any image.
-            Outcome::Unseen if repairing_readers && checked.unparsed_files.contains(path) => {
-                continue;
-            }
+            Outcome::Unseen if defer_unseen(path) => continue,
             Outcome::Unseen => fields.push(("why", Value::Str("unseen".into()))),
             Outcome::Passed { .. } => unreachable!("failed obligation"),
         }

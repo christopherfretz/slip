@@ -1,5 +1,5 @@
 //! Re-exec this test as the real driver and workers. Selected verify jobs
-//! exit before replying or return incomplete skipped-group evidence.
+//! exit before replying, omit a held spelling or return incomplete skipped-group evidence.
 //! The shipped command needs no worker-failure switch.
 #![forbid(unsafe_code)]
 
@@ -37,6 +37,21 @@ impl Task for LosingWorker {
             std::process::exit(1);
         }
         let mut shard = self.0.run(job)?;
+        if job.phase == Phase::Verify
+            && witness
+            && self.1.starts_with("spell_")
+            && job.round == (1_u64 << 63) + u64::from(self.1 != "spell_mixed")
+        {
+            // An otherwise successful parse sees the file. Keep
+            // the obligation in scope, but remove its only positive answer.
+            let marks = shard.spellings.as_mut().unwrap();
+            assert_eq!(marks.seen, 1);
+            assert_eq!(marks.held.len(), 1);
+            if self.1 != "spell_held" {
+                marks.held.clear();
+            }
+            shard.validate().unwrap();
+        }
         if job.phase == Phase::Verify && witness && self.1.starts_with("pending_") {
             // Keep the survey intact. The post shard originally has a
             // matching group, so a missing guard would let it publish.
@@ -73,14 +88,18 @@ fn main() -> ExitCode {
         return slip_exec::signals::finish(code);
     }
     let ladder: &[&str] = &["--site-ladders", "--judge-rounds", "4"];
+    let terminal: &[&str] = &["--site-ladders", "--judge-rounds", "1"];
     for (label, mode, flags) in [
+        ("ladder_terminal_held", "spell_held", terminal),
+        ("ladder_terminal_unseen", "spell_unseen", terminal),
+        ("ladder_unseen_mixed_readers", "spell_mixed", ladder),
         ("merge_control", "control", &[][..]),
         ("all_workers", "all", &[]),
         ("only_merge_witness", "witness", &[]),
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
         ("ladder_witness", "witness", ladder),
-        ("ladder_missing_recheck", "retry", &["--site-ladders", "--judge-rounds", "1"]),
+        ("ladder_missing_recheck", "retry", terminal),
         ("ladder_pending", "pending_control", ladder),
         ("ladder_no_sites", "pending_no_sites", ladder),
         ("pending_control", "pending_control", &[]),
@@ -107,6 +126,37 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int instantiate() { return call(42); }
 ";
 
+fn spelling_result(mode: &str, result: &Value, patch: &str, round: &Value, gate: &Value) {
+    let issues = result.get("refutations").unwrap().as_array().unwrap();
+    let passes = round.get("judge_passes").unwrap().as_array().unwrap();
+    if mode == "spell_mixed" {
+        let issue =
+            issues.iter().find(|i| i.get("why").and_then(Value::as_str) == Some("unseen")).unwrap();
+        assert_eq!(issue.get("verify_round"), passes[0].get("verify_round"));
+        assert_eq!(issue.get("pin"), issue.get("key"));
+        assert_ne!(passes[0].get("overlay"), result.get("overlay"));
+        assert_eq!(passes[0].get("judge_unattributed").unwrap().as_u64(), Some(1));
+        return;
+    }
+    let terminal = round.get("site_ladders").unwrap().get("terminal_verify_round");
+    assert_eq!(terminal, gate.get("verify_round"));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert!(gate.get("missing").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(issues[0].get("cause").unwrap().as_str(), Some("ownership_merge"));
+    if mode == "spell_held" {
+        assert_eq!(issues.len(), 1);
+        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("refusal_free"));
+        assert!(patch.contains("+acme::fltSemantics *read()"), "{patch}");
+    } else {
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[1].get("why").unwrap().as_str(), Some("unseen"));
+        assert_eq!(issues[1].get("verify_round"), terminal);
+        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("unresolved_spelling"));
+        assert_eq!(result.get("overlay"), Some(&Value::Null));
+        assert!(patch.is_empty());
+    }
+}
+
 fn check(mode: &str, flags: &[&str]) {
     let root =
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
@@ -115,13 +165,29 @@ fn check(mode: &str, flags: &[&str]) {
     // The ladder compares the openings without a dependent call.
     let offer = if flags.is_empty() || flags.contains(&"--site-ladders") { "" } else { OFFER };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
-    fs::write(src.join("b.cpp"), "int user2(){return 2;}\n").unwrap();
+    let second = if mode == "spell_mixed" {
+        // The other reader of this header still parses successfully.
+        "#include \"spelling.h\"\nnamespace legacy { int f(){return 2;} }\n#define XX(x) (#x,x)\nint user2(){return XX(legacy::f());}\n"
+    } else {
+        "int user2(){return 2;}\n"
+    };
+    fs::write(src.join("b.cpp"), second).unwrap();
     let (reader, dependency) = if mode.starts_with("pending_") {
         ("#define Y_H 1\n#include \"dep/d.h\"\n", "#ifndef Y_H\n#include \"missing.h\"\n#endif\n")
     } else {
         ("#include \"dep/d.h\"\n", "namespace acme { int hook(int); }\n")
     };
-    fs::write(src.join("c.cpp"), reader).unwrap();
+    let extra = if mode.starts_with("spell_") {
+        fs::write(
+            src.join("spelling.h"),
+            "namespace legacy { struct fltSemantics; }\nlegacy::fltSemantics *read();\n",
+        )
+        .unwrap();
+        "#include \"spelling.h\"\n"
+    } else {
+        ""
+    };
+    fs::write(src.join("c.cpp"), format!("{reader}{extra}")).unwrap();
     fs::write(src.join("dep/d.h"), dependency).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let units = ["m.cpp", "b.cpp", "c.cpp"];
@@ -163,6 +229,10 @@ fn check(mode: &str, flags: &[&str]) {
         assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
         assert!(missing.is_empty());
         check_pending(mode, &result, &patch);
+        return;
+    }
+    if mode.starts_with("spell_") {
+        spelling_result(mode, &result, &patch, &rounds[0], gate);
         return;
     }
     if mode == "control" {
