@@ -35,6 +35,13 @@ pub struct Physical {
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
+    /// Qualified references by exact pre-image claim extent. The name
+    /// can differ from its moving unit, e.g. an unscoped enumerator.
+    pub old_components: BTreeMap<Range, BTreeSet<(u64, u64)>>,
+    pub enumerators: BTreeMap<Digest, Designator>,
+    pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
+    /// Root closing tokens usable even for declarations in nested namespaces.
+    pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
 }
@@ -156,6 +163,9 @@ impl Physical {
                     && b.body_hi < b.close_offset
                     && !macros.contains(&open))
                 .then_some((b.body_hi, b.close_offset));
+                if let Some(pair) = anchor {
+                    self.root_closes.entry(file.clone()).or_default().insert(open, pair);
+                }
                 for m in &b.members {
                     if b.barriers
                         .iter()
@@ -311,6 +321,26 @@ impl Physical {
                     d.digest()?,
                     d.bool()?,
                 ));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                let (entity, unit) = (d.digest()?, d.digest()?);
+                for _ in 0..d.count()? {
+                    let range = Range { path: path.clone(), lo: extent.0, hi: extent.1 };
+                    self.old_components.entry(range).or_default().insert((d.uv()?, d.uv()?));
+                }
+                if d.bool()? {
+                    self.enumerators.insert(entity, Designator::decode(&mut d)?);
+                }
+                self.old_names
+                    .entry(path)
+                    .or_default()
+                    .entry(extent)
+                    .or_default()
+                    .insert((entity, unit));
             }
         }
         d.finish()

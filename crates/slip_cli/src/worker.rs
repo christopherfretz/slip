@@ -1386,6 +1386,27 @@ fn map_shard_migrate_plan(
         });
 
         if let Some(dir) = &mp.sites_dir {
+            if let Some(bytes) = &mut written {
+                let mut names = slip_model::wire::Encoder::new();
+                names.count(plan.old_names.len());
+                for row in plan.old_names {
+                    names
+                        .bytes(&row.path)
+                        .uv(row.lo)
+                        .uv(row.hi)
+                        .digest(&row.entity)
+                        .digest(&row.unit);
+                    names.count(row.components.len());
+                    for (lo, hi) in row.components {
+                        names.uv(lo).uv(hi);
+                    }
+                    names.bool(row.enumerator.is_some());
+                    if let Some(name) = row.enumerator {
+                        name.encode(&mut names);
+                    }
+                }
+                bytes.extend(names.into_bytes());
+            }
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp
                 .judge_sites
