@@ -1571,4 +1571,69 @@ mod physical_tests {
         assert_eq!(p.ladders.sites[&opening].number(), 0);
         assert_eq!(p.ladders.sites[&site(FILE, 120, 126)].number(), 1);
     }
+
+    #[test]
+    fn wp465_tag_diagnostics_requires_matching_post_buffer_and_subject_or_caret() {
+        use crate::verify_diagnostics::{
+            Diagnostic, Evidence, Kind, Site as DiagSite, UnitEvidence,
+        };
+        use slip_model::FileRef;
+        use slip_model::hash::content_digest;
+        use slip_model::overlay::{Content, OverlayFile};
+
+        const READER: Digest = Digest([9; 32]);
+        let post_bytes = vec![b'x'; 100];
+        let post_digest = content_digest(&post_bytes);
+        let other_digest = content_digest(b"different buffer");
+        let overlay = Overlay {
+            edits: READER,
+            files: vec![OverlayFile {
+                path: FILE.to_vec(),
+                pre: Content { size: post_bytes.len() as u64, content: post_digest },
+                post: Content { size: post_bytes.len() as u64, content: post_digest },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            spelling_roles: vec![],
+            heads: vec![],
+            residue: vec![],
+        };
+        let mut table = Physical::default();
+        table.tags.insert(FILE.to_vec(), BTreeMap::from([((42, 43), BTreeSet::from([MOVING]))]));
+        let mut verdict = publication::Verdict::default();
+        verdict.rejected.insert(READER, publication::Rejection::default());
+        let tag_site = site(FILE, 42, 43);
+
+        for (label, kind, size, digest, expected) in [
+            ("caret-match", Kind::Caret, 100, post_digest, true),
+            ("subject-match", Kind::Subject, 100, post_digest, true),
+            ("caret-wrong-size", Kind::Caret, 99, post_digest, false),
+            ("caret-wrong-digest", Kind::Caret, 100, other_digest, false),
+            ("declaration", Kind::Declaration, 100, post_digest, false),
+            ("note", Kind::Note, 100, post_digest, false),
+            ("frame", Kind::Frame, 100, post_digest, false),
+            ("range", Kind::Range, 100, post_digest, false),
+        ] {
+            let mut p = Sweep::default().finish(&Offers::default(), &ContestTally::default());
+            let mut blame = blame::Round::default();
+            let evidence = Evidence::from([(
+                READER,
+                UnitEvidence {
+                    cut_short: false,
+                    diagnostics: vec![Diagnostic {
+                        message: "tag collision".into(),
+                        sites: vec![DiagSite {
+                            file: FileRef { path: FILE.to_vec(), size, content: digest },
+                            lo: 42,
+                            hi: 43,
+                            kind,
+                        }],
+                    }],
+                },
+            )]);
+            p.tag_diagnostics(&table, &verdict, &overlay, &evidence, &mut blame);
+            assert_eq!(blame.tags.contains_key(&(READER, 0)), expected, "{label}: blame.tags");
+            assert_eq!(p.ladders.sites.contains_key(&tag_site), expected, "{label}: ladders.sites");
+        }
+    }
 }

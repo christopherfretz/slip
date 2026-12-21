@@ -797,4 +797,51 @@ mod tests {
             assert_eq!(round.failures.contains_key(&range(2)), permit);
         }
     }
+
+    #[test]
+    fn wp465_tag_cut_requires_matching_diagnostic_ordinal() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]);
+
+        // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
+        // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                cut_short: false,
+                diagnostics: vec![
+                    diag(&[(Kind::Caret, 9)]),
+                    diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)]),
+                ],
+            },
+        )]);
+        for (tag_ordinal, permit) in [(0, false), (1, true)] {
+            let mut round = Round::default();
+            round.tags.insert((READER, tag_ordinal), BTreeSet::from([(KEY, range(2))]));
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit, "ordinal {tag_ordinal}");
+            assert_eq!(round.failures.contains_key(&range(2)), permit, "ordinal {tag_ordinal}");
+        }
+    }
 }

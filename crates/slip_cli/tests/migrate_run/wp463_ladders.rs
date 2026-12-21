@@ -674,6 +674,78 @@ int a() { return XX(legacy::f(1)); }
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
 }
 
+/// WP-465 (X9): a terminal comparison (`pass == budget`, `choosing == false`)
+/// whose unit diagnostic lands on the unit's own declaring tag must not call
+/// `place_tag_repairs` or record a site refutation row at the tag site.
+#[test]
+fn wp465_terminal_tag_diagnostic_records_no_tag_site_refutation() {
+    let root = test_root("wp465-terminal-tag");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    // `-Wfatal-errors` stops pass 0 at `XX(legacy::f(1))` (pinning `f`).
+    // At the terminal check (pass 1, `choosing == false`), `legacy::f` is
+    // back in `legacy` so parsing reaches `template<class T> struct B`,
+    // whose collision with `acme::B` blames `Unit(B)` with its caret on `B`.
+    let source = "namespace legacy { int f(int) { return 2; } }\n\
+#define XX(x) (#x, x)\n\
+int a() { return XX(legacy::f(1)); }\n\
+namespace acme { int B; }\n\
+namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; int other() { return 0; } }\n\
+int main() { legacy::B<int> b{1}; return legacy::other() + b.w - 1; }\n";
+    fs::write(src.join("m.cpp"), source).unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let command = fs::read_to_string(&db).unwrap();
+    fs::write(&db, command.replace("\"-c\"", "\"-Wfatal-errors\", \"-c\"")).unwrap();
+    let summary_path = root.join("summary.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judge-rounds",
+        "1",
+        "--site-ladders",
+    ]);
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src.clone()),
+        ("--store", root.join("store")),
+        ("--summary", summary_path.clone()),
+        ("--relative-to", src),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(summary_path).unwrap()).unwrap();
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(terminal.get("verify_round"), result.get("terminal_verify_round"));
+    assert_eq!(get_u64(terminal, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(terminal, "units_refuted"), Some(1));
+    let [unit] = rows(terminal, "refutations") else { panic!("{terminal:?}") };
+    assert_eq!(get_str(unit, "blame"), Some("unit"));
+    assert_eq!(get_str(unit, "reason"), Some("diagnostic"));
+    let tag_lo = source.find("struct B").unwrap() + "struct ".len();
+    let tag_site = rows(result, "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(tag_lo as u64))
+        .expect("terminal tag_diagnostics materialized tag site B");
+    assert!(
+        rows(tag_site, "refutations").is_empty(),
+        "terminal comparison must not move unit refutation onto tag site B: {tag_site:?}"
+    );
+    assert!(rows(recheck, "refutations").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+}
+
 #[test]
 fn wp463_withdrawal_refreshes_the_definition_set_of_a_kept_call() {
     let root = test_root("wp463-staying-overloads");

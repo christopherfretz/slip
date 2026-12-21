@@ -393,18 +393,55 @@ fn wp466_only_a_live_unpinned_mover_can_start_a_wrap() {
 #[test]
 fn wp466_only_the_pending_cut_in_the_same_judgment_covers_a_second_site() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
-    for (lo, round, pending, key, covered) in [
-        (30, 1, true, MOVING, true),
-        (60, 1, true, MOVING, false),
-        (30, 2, true, MOVING, false),
-        (30, 1, false, MOVING, false),
-        (30, 1, true, OTHER, false),
+    for (path, lo, round, pending, second_wrap, key, covered) in [
+        (FILE, 30, 1, true, false, MOVING, true),
+        (FILE, 60, 1, true, false, MOVING, false),
+        (FILE, 30, 2, true, false, MOVING, false),
+        (FILE, 30, 1, false, false, MOVING, false),
+        (FILE, 30, 1, true, false, OTHER, false),
+        // HELD is pending under a second wrap made in the same round, outside
+        // this wrap's closed set: must not be covered (kills X6).
+        (FILE, 30, 1, true, true, HELD, false),
+        // Same offset inside FILE's cut, but in a different file: must not be
+        // covered (kills X8).
+        (b"/src/other.cpp".as_slice(), 30, 1, true, false, MOVING, false),
     ] {
-        let (mut p, table) = wrapped();
+        let (mut p, mut table) = wrapped();
+        if second_wrap {
+            table.declarations.entry(FILE.to_vec()).or_default().push(Written {
+                lo: 225,
+                hi: 251,
+                keys: BTreeSet::from([HELD]),
+                root_name: Some((210, 216)),
+                root_close: Some((290, 291)),
+            });
+            table.anchors.entry(FILE.to_vec()).or_default().insert((225, 251), Some((228, 250)));
+            let mut extra = Proposals::default();
+            extra.add(Proposal {
+                site: site(FILE, 210, 216),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![HELD, OTHER],
+                unit: vec![],
+            });
+            extra.observe(site(FILE, 242, 243), &[HELD], Reason::TagDeclares);
+            p.ladders
+                .sites
+                .extend(extra.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+            let failed_held = BTreeMap::from([(site(FILE, 242, 243), "diagnostic")]);
+            assert!(p.step(
+                &failed_held,
+                1,
+                false,
+                &BTreeSet::from([MOVING, OTHER, HELD]),
+                Some(Context { table: &table, rule: &rule }),
+            ));
+            assert!(p.trials.pending.contains_key(&MOVING));
+            assert!(p.trials.pending.contains_key(&HELD));
+        }
         if !pending {
             p.trials.pending.clear();
         }
-        let at = site(FILE, lo, lo + 1);
+        let at = site(path, lo, lo + 1);
         let mut offers = Proposals::default();
         offers.observe(at.clone(), &[key], Reason::None);
         p.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
@@ -413,11 +450,16 @@ fn wp466_only_the_pending_cut_in_the_same_judgment_covers_a_second_site() {
             &mut p.ladders,
             &at,
             BTreeSet::from([key]),
-            &BTreeSet::from([MOVING, OTHER]),
+            &BTreeSet::from([MOVING, OTHER, HELD]),
             &p.pins,
             round,
         );
-        assert_eq!(result.keys.is_empty(), covered, "{lo} {round} {pending} {key}");
+        assert_eq!(
+            result.keys.is_empty(),
+            covered,
+            "{} {lo} {round} {pending} {second_wrap} {key}",
+            String::from_utf8_lossy(path)
+        );
     }
 }
 
