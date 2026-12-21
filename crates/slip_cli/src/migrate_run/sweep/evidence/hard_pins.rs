@@ -222,6 +222,9 @@ impl Projection {
     // waiting. That turn may propose more writes, but never a pin that
     // changes the map under an undecided write.
     pub(in super::super) fn defer_pins(&mut self) -> bool {
+        if super::super::measuring_without_pins() {
+            return true;
+        }
         let audit = &self.trace.ledger.audit;
         let schedule = &self.trace.decisions.schedule;
         let soft = |&id: &usize| !audit.elements[id].is_pin();

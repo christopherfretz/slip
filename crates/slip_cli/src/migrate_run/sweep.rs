@@ -1,6 +1,11 @@
 //! Reuse a map for spelling choices until a settled pin changes the plan.
 //! No ordinary refusal, retry or publication pin feeds back into planning.
 
+// Measurement only. Keep text trials and the ordinary publication gate.
+fn measuring_without_pins() -> bool {
+    std::env::var_os("SLIP_TEST_NO_PINS").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write;
@@ -2078,7 +2083,7 @@ impl Projection {
                 break;
             }
             if choosing && blame.issue_stop().is_none() && !clean {
-                if self.trace.end.entered && remaining <= end_state::RESERVE {
+                if (self.trace.end.entered || measuring_without_pins()) && remaining <= end_state::RESERVE {
                     self.trace.end.checks = Some(remaining);
                     self.trace.replacement = None;
                     self.select_best(&map_pins);
@@ -2231,6 +2236,9 @@ impl Projection {
                     continue;
                 }
                 if self.select_best(&map_pins) {
+                    if measuring_without_pins() {
+                        self.trace.end.checks = Some(remaining.min(end_state::RESERVE));
+                    }
                     continue;
                 }
             }
