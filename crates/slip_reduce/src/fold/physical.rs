@@ -23,7 +23,7 @@ pub struct Physical {
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
     pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
-    /// Classes whose text writes the friend, from physical links only.
+    /// Classes whose text declares the friend, for the write audit only.
     pub friend_writers: BTreeMap<Digest, BTreeSet<Digest>>,
     /// File-scope qualified declarations and the units tied to their text.
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
@@ -301,6 +301,12 @@ impl Physical {
                 })
                 .or_insert(anchors);
         }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let (friend, class) = (d.digest()?, d.digest()?);
+                self.friend_writers.entry(friend).or_default().insert(class);
+            }
+        }
         d.finish()
     }
 
@@ -368,4 +374,21 @@ impl Physical {
         }
         counts
     }
+}
+
+#[test]
+fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
+    let friend = Digest([1; 32]);
+    let a = Digest([2; 32]);
+    let b = Digest([3; 32]);
+    let mut table = Physical::default();
+    for class in [a, b, a] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(1).digest(&friend).digest(&class);
+        table.add_written(survey.as_bytes()).unwrap();
+    }
+    assert_eq!(table.friend_writers[&friend], BTreeSet::from([a, b]));
+    assert_eq!(table.close([friend]), BTreeSet::from([friend]));
+    assert_eq!(table.close([a]), BTreeSet::from([a]));
+    assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
 }

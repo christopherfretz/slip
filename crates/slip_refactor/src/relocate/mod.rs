@@ -243,6 +243,15 @@ pub fn extract_with_declarations(
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    // Snapshot only the friends written in class text. Block-scope ties
+    // below also use by_class. A friend declaration can have a separate
+    // definition, so the physical definition links alone are insufficient.
+    let mut written_friends = BTreeSet::new();
+    if written.is_some() {
+        for (&class, friends) in &ties.by_class {
+            written_friends.extend(friends.iter().map(|&friend| (friend, class)));
+        }
+    }
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
@@ -347,8 +356,14 @@ pub fn extract_with_declarations(
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
     if let Some(bytes) = written {
-        *bytes =
-            wrap::written_declarations(unit, &mut keys, &mut ns_cache, ownership, subject_path);
+        *bytes = wrap::written_declarations(
+            unit,
+            &mut keys,
+            &mut ns_cache,
+            ownership,
+            subject_path,
+            written_friends,
+        );
     }
     Ok(ObserverFacts {
         rule: rule.clone(),

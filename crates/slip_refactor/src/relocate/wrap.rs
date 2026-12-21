@@ -724,6 +724,7 @@ pub(super) fn written_declarations(
     ns: &mut super::NsCache<'_>,
     ownership: &slip_model::transform::Ownership,
     path_of: &dyn Fn(FileId) -> Vec<u8>,
+    friends: std::collections::BTreeSet<(Digest, Digest)>,
 ) -> Vec<u8> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -797,6 +798,14 @@ pub(super) fn written_declarations(
         e.bytes(&file).uv(lo).uv(hi).uv(after).uv(before).bool(key.is_some());
         if let Some(key) = key {
             e.digest(&key).uv(a).uv(b);
+        }
+    }
+    // The optional final list feeds the write audit only. It never
+    // creates a declaration extent or a physical same-side constraint.
+    if !friends.is_empty() {
+        e.count(friends.len());
+        for (friend, class) in friends {
+            e.digest(&friend).digest(&class);
         }
     }
     e.into_bytes()
