@@ -223,7 +223,40 @@ void t() { auto l = [] { CHECK(f()); }; l(); }
 }
 
 #[test]
+fn wp493_e_bitmask_in_inline_member_local() {
+    let source = "
+namespace @ {
+struct S {
+  enum Flags { HaveGV = 1, ReadOnly = 2, WriteOnly = 4 };
+  int bits = 0;
+  bool isValidAccessSpecifier() const {
+    unsigned BadAccessMask = ReadOnly | WriteOnly;
+    return (bits & BadAccessMask) != BadAccessMask;
+  }
+};
+}
+";
+    // Like ValueInfo in ModuleSummaryIndex.h, the operator occurs in a
+    // local initializer. The unused member has a unit, but the local
+    // leaves the failed deduction without a holder unit.
+    bitmask("e", source, "old_root::S::isValidAccessSpecifier() const", "CXXOperatorCallExpr");
+}
+
+#[test]
 fn wp493_e_bitmask_in_inline_member_default() {
+    // A separate holder shape with the same two failed attempts.
+    let source = "
+namespace @ {
+struct S {
+  enum Flags { A = 1, B = 2 };
+  int mask(int i = A | B) const { return i; }
+};
+}
+";
+    bitmask("e-default", source, "old_root::S::mask(int) const", "ImplicitCastExpr");
+}
+
+fn bitmask(name: &str, source: &str, member: &str, field: &str) {
     let stays = format!(
         "{ENABLE}
 namespace old_root {{
@@ -239,25 +272,18 @@ using Detail::operator|;
 }}
 "
     );
-    let source = "
-namespace @ {
-struct S {
-  enum Flags { A = 1, B = 2 };
-  int mask(int i = A | B) const { return i; }
-};
-}
-";
     // The built-in wins even with the two extra pre-image attempts.
-    let v = migrate("e", &stays, source);
+    let v = migrate(name, &stays, source);
     accepted(&v);
     let rows = evidence(&v);
     for kind in ["Deduction", "PartialMatch"] {
         assert!(rows.iter().any(|r| r.pre && r.kind == kind), "{rows:?}");
     }
     // Enabling the operator selects it pre and the built-in post.
-    let w = migrate("ew", &stays, &source.replace("B = 2", "B = 2, LARGEST = 2"));
+    let twin = source.replace("enum Flags {", "enum Flags { LARGEST = 4,");
+    let w = migrate(&format!("{name}w"), &stays, &twin);
     refused(&w);
-    row(&w, Changed, "old_root::S::mask(int) const", "ImplicitCastExpr");
+    row(&w, Changed, member, field);
     one_side(
         &w,
         OneSidedSide::Pre,
