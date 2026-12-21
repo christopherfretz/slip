@@ -254,6 +254,20 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
+    pub(super) fn alias_opens(&self, trials: &Trials, nominee: &str) -> bool {
+        self.elements.iter().any(|e| {
+            e.kind == "old_spelling_alias"
+                && matches!(e.state, "trial" | "accepted")
+                && e.change.as_ref().and_then(|at| trials.alias_namespace(at)) == Some(nominee)
+        })
+    }
+
+    pub(super) fn rejecting_readers(&self, at: &Site, round: u64) -> Option<&BTreeSet<Digest>> {
+        let Site::Range(r) = at else { return None };
+        let origin = Origin::Site(SiteId::Range(r.clone()));
+        self.signals.get(&(round, origin)).map(|s| &s.readers)
+    }
+
     pub(super) fn nomination_evidence(
         &self,
         at: &Site,

@@ -223,6 +223,10 @@ impl Trials {
             .collect()
     }
 
+    pub fn alias_namespace(&self, at: &Site) -> Option<&str> {
+        self.aliases.get(at).map(|(_, _, path)| path.as_str())
+    }
+
     pub fn alias_slots(&self) -> BTreeSet<Site> {
         self.aliases.keys().cloned().collect()
     }
