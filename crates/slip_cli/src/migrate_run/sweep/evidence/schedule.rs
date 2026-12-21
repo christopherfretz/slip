@@ -57,13 +57,6 @@ impl Schedule {
         true
     }
 
-    pub(super) fn split(&mut self, pass: u64, ids: &[usize]) {
-        let (left, right) = ids.split_at(ids.len() / 2);
-        for group in [left, right].into_iter().filter(|g| !g.is_empty()) {
-            self.enqueue(pass, group);
-        }
-    }
-
     // The planned group did not reach the judge. Keep the original
     // deadline for every participant whose exact write still applies.
     pub(super) fn unavailable(&mut self, retry: Vec<usize>) {

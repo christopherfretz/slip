@@ -92,14 +92,18 @@ impl Isolation {
                 slots.extend(audit.elements[id].slots(&d.after.trials));
             }
             slots.remove(&d.site);
-            if !slots.is_empty() && !install(&slots, &d.after, p) {
-                continue;
-            }
             let next = d.after.projected.sites[&d.site].chosen();
             if !p.ladders.retry(&d.site, next) {
                 continue;
             }
+            if !slots.is_empty() && !install(&slots, &d.after, p) {
+                // The site existed at this exact cursor before retry and
+                // install is atomic. Its original rung is still available.
+                p.ladders.retry(&d.site, &d.before);
+                continue;
+            }
             p.paired.extend(d.after.paired.intersection(&slots).cloned());
+            p.trace.predecessors.entry(d.site.clone()).or_insert((d.before.clone(), d.round));
             p.trace.required.insert(d.site.clone(), d.parents.clone());
             let audit = &mut p.trace.ledger.audit;
             for &id in &d.proposals {
@@ -112,6 +116,55 @@ impl Isolation {
             changed = true;
         }
         changed
+    }
+
+    pub(super) fn remove_failed_children(
+        &mut self,
+        p: &mut Projection,
+        blame: &blame::Round,
+    ) -> bool {
+        let audit = &mut p.trace.ledger.audit;
+        let mut removed = false;
+        self.dependents.retain(|d| {
+            if !d.applied
+                || !d.proposals.iter().any(|&id| {
+                    let e = &audit.elements[id];
+                    matches!(e.state, "refuted" | "reverted")
+                        || e.direct_rejection(blame, &p.ladders)
+                })
+            {
+                return true;
+            }
+            for &id in &d.proposals {
+                let e = &mut audit.elements[id];
+                let slots = e.slots(&d.after.trials);
+                for at in &slots {
+                    p.ladders.undo(at);
+                    p.paired.remove(at);
+                    p.guards.remove(at);
+                }
+                p.trials.park(&slots, &mut p.pins);
+                if e.state != "reverted" {
+                    e.state = "refuted";
+                }
+            }
+            removed = true;
+            false
+        });
+        if removed {
+            audit.pending.clone_from(&self.active);
+            for d in self.dependents.iter().filter(|d| d.applied) {
+                audit.pending.extend(&d.proposals);
+            }
+            audit.pending.sort_unstable();
+            audit.pending.dedup();
+            for &id in &audit.pending {
+                audit.elements[id].state = "trial";
+                audit.elements[id].harmed.clear();
+            }
+            audit.solo = audit.pending.len() == 1;
+        }
+        removed
     }
 
     pub(super) fn retire_dependents(&mut self, p: &mut Projection, advanced: bool) {
@@ -133,6 +186,7 @@ impl Isolation {
                         e.state = if gone { "withdrawn" } else { "parked" };
                     }
                 }
+                p.trace.predecessors.remove(&d.site);
                 p.trace.required.remove(&d.site);
                 d.applied = false;
             }

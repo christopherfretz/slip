@@ -172,7 +172,7 @@ impl Projection {
         if self.splits.is_empty() {
             return;
         }
-        let ids = Identities::new(&self.ladders, cx.table, live);
+        let ids = Identities::new(&self.ladders, cx.table, live).with_context(&self.trace.context);
         for (at, pairs) in &self.splits {
             let l = &self.ladders.sites[at];
             if l.unit.is_none()
@@ -192,7 +192,7 @@ impl Projection {
         if self.trace.cursor.pairs.is_empty() {
             return;
         }
-        let ids = Identities::new(&self.ladders, cx.table, live);
+        let ids = Identities::new(&self.ladders, cx.table, live).with_context(&self.trace.context);
         for at in &self.trace.cursor.skipped {
             let l = &self.ladders.sites[at];
             if l.unit.is_some() || l.number() != 0 {
@@ -261,7 +261,7 @@ impl Projection {
         if self.trace.cursor.writes.is_empty() {
             return;
         }
-        let ids = Identities::new(&self.ladders, cx.table, live);
+        let ids = Identities::new(&self.ladders, cx.table, live).with_context(&self.trace.context);
         // A tag token enters the first map only at a diagnostic. Find
         // that exact base observation in the new survey before asking
         // for another cut. Unobserved tags never become ladder sites.
@@ -360,7 +360,7 @@ impl Projection {
         live: &BTreeSet<Digest>,
         sites: impl Iterator<Item = &'a Site>,
     ) {
-        let ids = Identities::new(&self.ladders, table, live);
+        let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);
         let mut skip = Vec::new();
         for at in sites {
             let l = &self.ladders.sites[at];
@@ -424,7 +424,7 @@ impl Projection {
         table: &Physical,
         live: &BTreeSet<Digest>,
     ) -> bool {
-        let ids = Identities::new(&self.ladders, table, live);
+        let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);
         let mut retry = Vec::new();
         let mut blocked = BTreeSet::new();
         for at in blame.failures.keys() {

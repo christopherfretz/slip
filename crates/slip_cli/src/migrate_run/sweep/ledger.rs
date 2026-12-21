@@ -93,6 +93,7 @@ fn unit_id(ladders: &Ladders, members: &[Site], at: &Site, proposed: &Rung) -> D
 }
 
 pub(crate) struct Identities<'a> {
+    context: Option<&'a BTreeMap<Site, evidence::birth::Parents>>,
     table: &'a Physical,
     live: &'a BTreeSet<Digest>,
     openings: BTreeMap<&'a [u8], Vec<(u64, u64, u8)>>,
@@ -145,7 +146,15 @@ impl<'a> Identities<'a> {
                 Some((id, unit_id(ladders, members, at, ladders.sites[at].chosen())))
             })
             .collect();
-        Self { table, live, openings, units }
+        Self { context: None, table, live, openings, units }
+    }
+
+    pub(super) fn with_context(
+        mut self,
+        context: &'a BTreeMap<Site, evidence::birth::Parents>,
+    ) -> Self {
+        self.context = Some(context);
+        self
     }
 
     pub fn choice(&self, ladders: &Ladders, at: &Site, rung: &Rung) -> Choice {
@@ -166,6 +175,13 @@ impl<'a> Identities<'a> {
         e.u8(opening.map_or(3, |&(_, _, state)| state));
         for key in transition::participants(ladders, self.table, at) {
             e.digest(&key).bool(self.live.contains(&key));
+        }
+        // Preserve context identities of choices with no judge prerequisites.
+        if let Some(parents) = self.context.and_then(|c| c.get(at)).filter(|ids| !ids.is_empty()) {
+            e.bytes(b"birth").uv(parents.len() as u64);
+            for &id in parents {
+                e.uv(id as u64);
+            }
         }
         Choice {
             site: SiteId::new(ladders, at, rung),
@@ -401,7 +417,7 @@ impl Projection {
     ) {
         let ledger = &mut self.trace.ledger;
         let round = verdict.verify_round;
-        let ids = Identities::new(&self.ladders, table, live);
+        let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);
         ledger.confirmed.clear();
         let mut chosen = BTreeMap::new();
         let mut refuted = BTreeSet::new();
@@ -475,7 +491,7 @@ impl Projection {
         }
         ledger.audit.refuted_trials(failed, &self.ladders, round);
         ledger.audit.spent_in(blame, round);
-        ledger.complete = uncertain.is_empty();
+        ledger.complete = uncertain.is_empty() && blame.context_missing.is_empty();
         ledger.previous = Some(current);
     }
 }

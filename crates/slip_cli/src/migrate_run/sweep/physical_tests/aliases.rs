@@ -330,3 +330,10 @@ fn wp523_forwarder_twins_replay_the_same_import() {
         evidence::isolation::tests::twin(p, table, "forwarder", 1, harm);
     }
 }
+
+pub(in crate::migrate_run::sweep) fn queued_alias() -> (Projection, Physical, Digest) {
+    let (mut p, mut table) = fixture();
+    table.anchors.clear();
+    assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias");
+    (p, table, MOVING)
+}

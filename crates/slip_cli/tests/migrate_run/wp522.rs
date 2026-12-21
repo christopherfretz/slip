@@ -97,17 +97,21 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
         assert!(rows(&result, "frozen_observers").is_empty());
         assert_eq!(rows(&passes[1], "newly_rejected").len(), 1);
         // WP-523 includes the alias in the second half. The first
-        // half still lacks that name. Both keep the independent pair.
+        // half still lacks that name. WP-528 holds its dependent pair
+        // until the alias returns. The first half loses one diagnostic.
         let alias = &rows(ladder, "elements")[3];
         assert_eq!(get_str(alias, "kind"), Some("old_spelling_alias"));
         assert_eq!(get_str(alias, "state"), Some("accepted"));
+        let pair = &rows(ladder, "elements")[4];
+        assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+        assert_eq!(rows(pair, "birth_context"), [alias.get("id").unwrap().clone()]);
         for (i, name) in ["T0", "T1"].into_iter().enumerate() {
             let pass = &passes[i + 3];
             let ids: Vec<_> = rows(pass, "trial_elements")
                 .iter()
                 .map(|trial| get_u64(trial, "element").unwrap())
                 .collect();
-            assert_eq!(ids, if i == 0 { vec![0] } else { vec![1, 3] });
+            assert_eq!(ids, if i == 0 { vec![0] } else { vec![1, 3, 4] });
             let pin = &rows(ladder, "elements")[i];
             assert_eq!(get_str(pin, "state"), Some("accepted"));
             assert_eq!(get_u64(pin, "reapplied"), Some(1));
@@ -115,7 +119,8 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
                 get_u64(pin.get("origin").unwrap(), "lo"),
                 Some(GENERATED.find(name).unwrap() as u64)
             );
-            assert_eq!(rows(pass, "refutations").len(), [5, 2][i]);
+            assert_eq!(rows(pass, "refutations").len(), [4, 2][i]);
+            assert!(rows(pass, "context_missing").is_empty());
             assert!(rows(pass, "refutations").iter().all(|r| get_u64(
                 r.get("target").unwrap(),
                 "lo"

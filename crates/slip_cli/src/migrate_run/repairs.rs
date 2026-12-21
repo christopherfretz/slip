@@ -580,6 +580,9 @@ impl Trials {
         replay_only: Option<&str>,
     ) -> Choice {
         if let Some(req) = self.requests.get(at) {
+            if !allow_pin {
+                return Choice::provisional(subjects);
+            }
             return self.finish_choice(
                 at,
                 round,

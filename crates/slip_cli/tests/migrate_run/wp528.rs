@@ -3,8 +3,18 @@ use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::*;
 
-fn run(control: bool, transitive: bool) -> (case_scratch::Scratch, Value) {
+#[derive(Clone, Copy)]
+enum Input {
+    Direct,
+    ReadOnly,
+    Indirect,
+    Forced,
+}
+
+fn run(input: Input) -> (case_scratch::Scratch, Value) {
     let root = test_root("wp528-context");
+    let transitive = matches!(input, Input::Indirect);
+    let control = matches!(input, Input::ReadOnly);
     let header = "#pragma once\nnamespace legacy {\nstruct Lit { const char *S; };\nstruct X { int V; };\n}\n";
     let mut files = vec![
         ("a.h", header),
@@ -25,6 +35,9 @@ fn run(control: bool, transitive: bool) -> (case_scratch::Scratch, Value) {
     } else {
         String::from("#include \"a.h\"\n")
     };
+    if matches!(input, Input::Forced) {
+        main.clear();
+    }
     if control {
         files.push(("dep/keep.h", "namespace legacy { struct Keep; }\n"));
         main += "#include \"dep/keep.h\"\n";
@@ -42,12 +55,22 @@ fn run(control: bool, transitive: bool) -> (case_scratch::Scratch, Value) {
     if transitive {
         flags.extend(["--rebuilt", gen_b.to_str().unwrap()]);
     }
-    let result = run_configured(&root, "12", &main, "", &files, &flags, |_| {});
+    let result = run_configured(&root, "12", &main, "", &files, &flags, |db| {
+        if matches!(input, Input::Forced) {
+            let original = fs::read_to_string(db).unwrap();
+            let forced =
+                original.replacen(r#""-std=c++20","#, r#""-std=c++20", "-include", "a.h","#, 1);
+            assert_ne!(forced, original);
+            fs::write(db, forced).unwrap();
+        }
+    });
     (root, result)
 }
 
-fn check(control: bool, transitive: bool) {
-    let (root, summary) = run(control, transitive);
+fn check(input: Input) {
+    let transitive = matches!(input, Input::Indirect);
+    let control = matches!(input, Input::ReadOnly);
+    let (root, summary) = run(input);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
     let round = rows(&summary, "rounds").last().unwrap();
@@ -108,13 +131,18 @@ fn check(control: bool, transitive: bool) {
 
 #[test]
 fn wp528_alias_only_opening_travels_with_pair() {
-    check(false, false);
+    check(Input::Direct);
 }
 #[test]
 fn wp528_read_only_opening_needs_no_judge_pair() {
-    check(true, false);
+    check(Input::ReadOnly);
 }
 #[test]
 fn wp528_indirect_reader_requires_only_the_alias_in_its_input_closure() {
-    check(false, true);
+    check(Input::Indirect);
+}
+
+#[test]
+fn wp528_forced_include_supplies_the_parent_opening() {
+    check(Input::Forced);
 }

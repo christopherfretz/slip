@@ -3,6 +3,8 @@
 use super::*;
 
 pub(super) struct Saved {
+    required: BTreeMap<Site, evidence::birth::Parents>,
+    predecessors: BTreeMap<Site, (Rung, u64)>,
     round: u64,
     map_pins: BTreeSet<Digest>,
     projected: Ladders,
@@ -67,6 +69,8 @@ impl Projection {
         ledger.best = Some(current.clone());
         let exhausted = self.terminal_pins(blame, table, live);
         self.trace.saved = Some(Box::new(Saved {
+            required: self.trace.required.clone(),
+            predecessors: self.trace.predecessors.clone(),
             exhausted,
             round: self.last_round,
             map_pins: pins.clone(),
@@ -97,7 +101,8 @@ impl Projection {
     ) -> Vec<TerminalPin> {
         // Evidence is about this map. A later map may have a different
         // opening, a different family, or no such site at all.
-        let ids = ledger::Identities::new(&self.ladders, table, live);
+        let ids =
+            ledger::Identities::new(&self.ladders, table, live).with_context(&self.trace.context);
         let mut exhausted = Vec::new();
         for at in blame.failures.keys() {
             let l = &self.ladders.sites[at];
@@ -243,6 +248,8 @@ impl Projection {
 
     pub(super) fn restore_best(&mut self) {
         let Some(saved) = self.trace.saved.take() else { return };
+        self.trace.required = saved.required;
+        self.trace.predecessors = saved.predecessors;
         self.ladders = saved.projected;
         self.pins = saved.local;
         self.shared_writes = saved.shared;

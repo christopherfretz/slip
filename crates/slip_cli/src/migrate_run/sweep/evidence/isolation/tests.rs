@@ -1,6 +1,7 @@
 //! These verdicts deliberately omit route links. Judge the writes actually
 //! present in each projection, independently of the audit's claimed subset.
 use super::*;
+mod wp528;
 use slip_model::migrate::MigrateRule;
 
 const THIRD: Digest = Digest([31; 32]);
@@ -23,6 +24,7 @@ fn checked(reverse: bool) -> MigrationReport {
 }
 
 struct Run {
+    tracks: Vec<crate::migrate_run::UnitTrack>,
     p: Projection,
     table: Physical,
     pins: BTreeSet<Digest>,
@@ -36,7 +38,15 @@ impl Run {
         let mut before = super::super::tests::image(1, &[]);
         before.accepted.extend([THIRD, OTHER]);
         p.trace.ledger.previous = Some(before);
-        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1, next_map: None }
+        Self {
+            tracks: vec![],
+            p,
+            table,
+            pins: BTreeSet::new(),
+            reverse: false,
+            round: 1,
+            next_map: None,
+        }
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
@@ -83,7 +93,10 @@ impl Run {
         if self.pins.contains(&KEY) && rejected.contains(&OTHER) {
             blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
         }
-        let live = BTreeSet::new();
+        let live = if self.tracks.is_empty() { BTreeSet::new() } else { BTreeSet::from([KEY]) };
+        if !self.tracks.is_empty() {
+            p.capture_birth(self.round, &self.tracks, &self.table, &self.pins, &mut blame);
+        }
         p.observe_judgment(
             1,
             &self.table,
