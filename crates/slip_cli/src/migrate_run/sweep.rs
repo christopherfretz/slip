@@ -1701,6 +1701,15 @@ impl Projection {
             for (slot, ids) in std::mem::take(&mut self.nomination_votes) {
                 blame.repair_vote(&slot, &ids);
             }
+            if !self.paired.is_empty() {
+                blame.original_routes(
+                    &self.survey,
+                    &overlay,
+                    context.table,
+                    &self.paired,
+                    &evidence.diagnosed,
+                );
+            }
             self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
             self.trace.ledger.audit.charge_placements(
                 context.table,
