@@ -24,7 +24,7 @@ impl Declarators {
         ladders: &Ladders,
         failures: &BTreeMap<Site, &'static str>,
     ) -> BTreeSet<Digest> {
-        let mut keys = BTreeSet::new();
+        let mut diagnosed = BTreeMap::<&[u8], Spans>::new();
         for (at, why) in failures {
             let Site::Range(r) = at else { continue };
             let l = &ladders.sites[at];
@@ -35,11 +35,16 @@ impl Declarators {
             {
                 continue;
             }
-            if let Some(names) = self.direct.get(&r.path) {
-                for key in &l.subjects {
-                    if names.get(key).is_some_and(|spans| spans.contains(&(r.lo, r.hi))) {
-                        keys.insert(*key);
-                    }
+            diagnosed.entry(&r.path).or_default().insert((r.lo, r.hi));
+        }
+        // Proposal subjects can include lookup candidates or omit the
+        // actual declarator. Use every declaration at the attributed
+        // extent, independent of proposal order. Scan each file once.
+        let mut keys = BTreeSet::new();
+        for (path, sites) in diagnosed {
+            for (&key, spans) in self.direct.get(path).into_iter().flatten() {
+                if !sites.is_disjoint(spans) {
+                    keys.insert(key);
                 }
             }
         }
@@ -51,7 +56,7 @@ impl Declarators {
         for (path, roots) in &table.roots {
             let file = image.find(path).map(|i| &image.files[i]);
             for root in roots {
-                if root.units.is_disjoint(&keys) {
+                if root.sites.is_empty() || root.units.is_disjoint(&keys) {
                     continue;
                 }
                 let moved = file.is_some_and(|f| {
@@ -313,7 +318,7 @@ mod split_tests {
         offers.add(Proposal {
             site: at.clone(),
             rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"legacy::y".to_vec())]))],
-            subjects: vec![key, neighbour],
+            subjects: vec![neighbour],
             unit: vec![],
         });
         let mut ladders = offers.reduce(|_, _| Base { rank: u32::MAX, start: false });
@@ -359,6 +364,15 @@ mod split_tests {
         for cause in ["binding", "finding", "stale", "site_unobserved"] {
             assert!(named(&table, &ladders, &BTreeMap::from([(at.clone(), cause)])).is_empty());
         }
+        // A root with no recorded name cannot prove a stationary
+        // declaration. Neither can an unrelated stationary name.
+        let first = &mut table.roots.get_mut(&path).unwrap()[0];
+        first.sites.clear();
+        assert!(named(&table, &ladders, &failures).is_empty());
+        let first = &mut table.roots.get_mut(&path).unwrap()[0];
+        first.sites.insert((0, 6));
+        first.units.remove(&key);
+        assert!(named(&table, &ladders, &failures).is_empty());
         // Both declarations in a single applied opening. The same
         // diagnostic exhausts the site, but only the ordinary cursor
         // steps back to base, without a unit pin.
