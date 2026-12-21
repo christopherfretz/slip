@@ -220,10 +220,12 @@ fn map_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -504,6 +506,7 @@ fn insert_spelled_obligation_unseen_fails() {
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run_rec.to_bytes()).unwrap();
@@ -810,6 +813,7 @@ fn insert_at_directive_refused_by_slip_check() {
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run_rec.to_bytes()).unwrap();

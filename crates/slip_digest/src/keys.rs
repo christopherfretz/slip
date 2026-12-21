@@ -15,6 +15,27 @@ use crate::stream::{FlagWord, Stream};
 use crate::tables::{overloaded_operator, ref_qual};
 use crate::walk::{TOO_DEEP, Walk};
 
+/// Mapped declaration and shadow keys of a namespace-scope forwarder
+/// `using ::source::name;` with one imported entity. Both the new parent
+/// and the qualifier refer to their pre-image namespace after migration.
+/// These are the same two discriminator streams as `Walk::disc`.
+pub fn forwarder_keys(parent: Digest, source: Digest, name: &Name, target: Digest) -> [Digest; 2] {
+    let make = |kind, stream: Stream| {
+        Key {
+            kind,
+            parent: Parent::Unit(parent),
+            name: name.clone(),
+            disc: Some(stream.finish(DISC_TAG).digest),
+        }
+        .id()
+    };
+    let mut decl = Stream::new();
+    decl.opt(true).tag(crate::tables::nns::NAMESPACE).uv(crate::refs::REF_UNIT).digest(&source);
+    let mut shadow = Stream::new();
+    shadow.uv(crate::refs::REF_UNIT).digest(&target);
+    [make(KeyKind::UsingDeclaration, decl), make(KeyKind::UsingShadow, shadow)]
+}
+
 /// What a declaration kind is in the walk (`spec/digest-kinds.md` §5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -502,6 +523,13 @@ impl Walk<'_> {
     /// it is asked for once per declaration of an entity declared only by
     /// instantiations.
     pub(crate) fn key_bytes(&mut self, d: DeclId) -> Option<Vec<u8>> {
+        let (e, key) = self.own_key(d)?;
+        Some(self.map_key(e, None, key).to_bytes())
+    }
+
+    /// `d`'s entity and its key before any rule maps it; `None` when it has
+    /// no key. Not memoised, as [`Walk::key_bytes`].
+    pub(crate) fn own_key(&mut self, d: DeclId) -> Option<(DeclId, Key)> {
         if !matches!(self.key(d), KeyRes::Key { .. }) {
             return None;
         }
@@ -518,7 +546,7 @@ impl Walk<'_> {
         self.unit = saved;
         self.bytes = bytes;
         self.leave();
-        computed.ok().map(|(key, _)| self.map_key(e, None, key).to_bytes())
+        computed.ok().map(|(key, _)| (e, key))
     }
 
     /// `key`: the mapped `KeyId` as a `digest` (digest-kinds §1.3).
@@ -625,7 +653,18 @@ impl Walk<'_> {
             Role::Entity(kind) => kind,
             Role::Content(kind) => {
                 let (parent, parent_cause) = self.parent_in(e, view)?;
-                let h = self.content_hash(e);
+                // The canonical stream alone can merge two assertions
+                // whose written operands name different entities. Keep
+                // one operand key per owner, including for exact repeats.
+                let content = self.content_parts(e);
+                let h = if let Some(op) = content.operands {
+                    let mut s = Stream::new();
+                    s.digest(&content.unit.digest).absorb(content.unit.cause);
+                    s.digest(&op.digest).absorb(op.cause);
+                    self.hashed(s.finish("slip.content-operands.v1"))
+                } else {
+                    content.unit
+                };
                 let key = Key { kind, parent, name: Name::Content, disc: Some(h.digest) };
                 return Ok((key, merge(parent_cause, h.cause), false));
             }

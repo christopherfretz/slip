@@ -151,10 +151,12 @@ fn make_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -1247,3 +1249,108 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// WP-463, spec/landed/migrate/WP-463.md. Hold the map records fixed
+/// independently of which diagnoses a new planner can avoid. Feed real
+/// validated shards through the full external reducer and EDTS reader.
+#[test]
+fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
+    use slip_reduce::ladder::{Base, Ladders, Proposals};
+    struct Input(VecShards, Ladders);
+    impl Shards for Input {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+            self.0.open(index)
+        }
+        fn observer(&self, index: usize) -> Digest {
+            self.0.observer(index)
+        }
+        fn site_ladders(&self) -> Option<&Ladders> {
+            Some(&self.1)
+        }
+    }
+    let (mut req, _) = request(true, &[b"/src"], &[]);
+    req.script.as_mut().unwrap().file = b"<migrate>".to_vec();
+    let id = formats::content_id(&req.to_bytes()).unwrap();
+    let reasons = [
+        Reason::ShadowDeclined,
+        Reason::LinkageIdentity,
+        Reason::SpellRejected,
+        Reason::TagDeclares,
+        Reason::StayNotHonoured,
+        Reason::UsesDisagree,
+        Reason::Pasted,
+        Reason::FoundSplit,
+        Reason::UnnamedView,
+    ];
+    let mut claims = Vec::new();
+    for (i, reason) in reasons.into_iter().enumerate() {
+        let lo = i as u64 * 3;
+        let mut c = replace_claim(lo, lo + 1, vec![]);
+        c.stance = Stance::Refuse;
+        c.reason = reason;
+        claims.push(c);
+    }
+    let run = |reverse| {
+        let mut rows = vec![];
+        // z arrives at both ranks 5 and 0. Keeping the first rank
+        // makes the competing a at rank 3 win in only one order.
+        for (obs, text) in [(1, b"z"), (2, b"a"), (3, b"z")] {
+            let mut input = claims.clone();
+            input.push(replace_claim(80, 81, vec![Piece::Literal(text.to_vec())]));
+            rows.push(make_shard(
+                d(obs),
+                id,
+                vec![file_ref(b"/src/a.h", 100)],
+                input,
+                vec![],
+                vec![],
+            ));
+        }
+        if reverse {
+            rows.reverse();
+        }
+        let mut p = Proposals::default();
+        for (observer, raw) in &rows {
+            let rank = if *observer == d(1) {
+                5
+            } else if *observer == d(2) {
+                3
+            } else {
+                0
+            };
+            p.add_shard(&Shard::from_bytes(raw).unwrap(), rank).unwrap();
+        }
+        let ladders = p.reduce(|_, reasons| Base { rank: u32::MAX, start: !reasons.is_empty() });
+        let expected =
+            slip_reduce::ladder::Rung::replace(vec![slip_reduce::ladder::Piece::Literal(
+                b"z".to_vec(),
+            )]);
+        let choice = ladders.sites.values().find(|l| l.number() != 0).unwrap();
+        assert_eq!(choice.chosen(), &expected);
+        assert_eq!(choice.rungs()[0], (0, expected));
+        // Arrival order can differ, but EDTS binds the ordered plan's
+        // shard digests. Both applications read exactly that same plan.
+        rows.sort_by_key(|row| row.0);
+        let scratch_case = scratch("wp463");
+        let result = reduce(
+            &req,
+            id,
+            d(9),
+            1,
+            &Input(VecShards(rows), ladders.clone()),
+            &Options::new(scratch_case.to_path_buf()),
+        )
+        .unwrap();
+        let set = result.edits;
+        assert_eq!(set.state, SetState::Accepted);
+        assert!(set.refusals.is_empty());
+        assert_eq!(set.kept.len(), reasons.len());
+        assert_eq!(set.edits.len(), 1);
+        assert_eq!(set.edits[0].pieces, [Piece::Literal(b"z".to_vec())]);
+        (ladders, set)
+    };
+    assert_eq!(run(false), run(true));
+}

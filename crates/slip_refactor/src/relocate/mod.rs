@@ -14,6 +14,7 @@ mod existing;
 pub(crate) mod fates;
 #[doc(hidden)]
 pub mod harness;
+mod holder;
 mod holds;
 mod keyless;
 mod macro_openings;
@@ -159,6 +160,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         names: false,
         rule_use: true,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     }
 }
@@ -201,6 +203,20 @@ pub fn extract_facts_from_digest(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<ObserverFacts, String> {
+    extract_with_declarations(unit, digest_out, rule, ownership, subject_path, None)
+}
+
+/// Same extraction as [`extract_facts_from_digest`], optionally retaining
+/// written declaration locations from the already parsed unit.
+#[allow(clippy::too_many_lines, reason = "the extraction passes share one set of caches")]
+pub fn extract_with_declarations(
+    unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    written: Option<&mut Vec<u8>>,
+) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
         return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
@@ -226,9 +242,7 @@ pub fn extract_facts_from_digest(
         bqual_unattributed,
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mut hold_rows =
@@ -327,6 +341,10 @@ pub fn extract_facts_from_digest(
         pp_barrier_checks,
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
+    if let Some(bytes) = written {
+        *bytes =
+            wrap::written_declarations(unit, &mut keys, &mut ns_cache, ownership, subject_path);
+    }
     Ok(ObserverFacts {
         rule: rule.clone(),
         pp_complete,
@@ -341,6 +359,85 @@ pub fn extract_facts_from_digest(
         work,
     })
 }
+
+/// Declaration-only ties needed by `members::collect` (shared by
+/// [`extract_facts_from_digest`] and `discover_members`, WP-482): friend links,
+/// block-scope declarations of `--from` entities, and keyless
+/// specialisation/deduction-guide primary links (WJ1). Reads only declarations,
+/// extents, and unit keys — never `written_refs`, `odr_uses`, or `lookups` — so
+/// it runs identically under `decl_extents_only` survey-discovery parses.
+fn decl_only_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<FriendTies, String> {
+    let mut ties = friend_ties(unit, keys, ns_cache, file_cache)?;
+    block_scope_ties(unit, keys, ns_cache, file_cache, &mut ties)?;
+    keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
+    Ok(ties)
+}
+
+/// Runs only the member and wrap-directive placement queries needed for
+/// round-0 placement discovery (WP-482): shares [`decl_only_ties`] with
+/// [`extract_facts_from_digest`], skips the semantic digest, ownership,
+/// defined, use/macro-using keyless ties, holds, primaries, existing,
+/// destination, macro-opening, and survey row writers, and constructs neither
+/// `slip_digest::Output` nor [`ObserverFacts`].
+///
+/// # Errors
+///
+/// Returns `Err` if `rule` is invalid, if the unit was not parsed with
+/// declaration extents (`decl_extents`), or if `decl_only_ties` or
+/// `members::collect` fails.
+pub fn discover_survey_placements(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
+    discover_members(unit, rule, ownership, subject_path).map(drop)
+}
+
+fn discover_members(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<BTreeMap<Vec<u8>, slip_model::migrate::MembersFact>, String> {
+    rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
+    if !unit.ast().decl_extents.is_on() {
+        return Err(
+            "discover_survey_placements requires a unit parsed with decl_extents".to_owned()
+        );
+    }
+    let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let mut pp_barrier_checks = 0u64;
+    let (members, _) = members::collect(
+        unit,
+        &rd,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
+    Ok(members)
+}
+
+#[cfg(test)]
+mod discovery_tests;
 
 type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
 
@@ -385,6 +482,7 @@ fn collect_survey_rows(
                 ast.decls.get(t).kind() == DeclKind::Namespace && ns_cache.under_to(ast, t)
             })
     });
+    let mut holder_cache = holder::HolderCache::default();
     let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
         let Some(referent) = e.entity else { return false };
         if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly)
@@ -397,7 +495,9 @@ fn collect_survey_rows(
         if e.found.is_some_and(|f| ns_cache.under_from(ast, f)) {
             return true;
         }
-        if e.enclosing.is_some_and(|enc| ns_cache.under_to(ast, enc)) {
+        if holder::lexical_writer_of(ast, id, &mut holder_cache)
+            .is_some_and(|enc| ns_cache.under_to(ast, enc))
+        {
             return true;
         }
         if has_using_to {
@@ -1161,7 +1261,7 @@ pub(super) fn block_scope_ties(
 ) -> Result<(), String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut holders = holder::HolderCache::default();
     for d in ast.decls.ids() {
         if !is_block_scope_namespace_member(ast, d) || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -1177,39 +1277,36 @@ pub(super) fn block_scope_ties(
             past_requires_body(ast, keys, function, namespace_scope_unit(ast, keys, function));
         // A lambda at namespace scope (a variable's initializer, a default argument, a
         // template parameter's default argument): its closure is no unit; the declaration
-        // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
-        // `closure_owner` maps it: a parameter to its function, a template parameter to
-        // its template).
+        // its text is part of is (`Ast::closure_owner`, mapped through `holder::closure_owner`:
+        // Kiln's `text_owner` plus parameter projection).
         for _ in 0..64 {
-            let Some(owner) = ast.closure_owner(writer) else { break };
-            if matches!(
-                ast.decls.get(owner).kind(),
-                DeclKind::Namespace
-                    | DeclKind::TranslationUnit
-                    | DeclKind::LinkageSpec
-                    | DeclKind::Export
-            ) {
-                return Err(format!(
-                    "unit_unknown: {} under --from is declared at block scope in a lambda \
-                     owned by no declaration, so no unit carries its text and it cannot be \
-                     requalified (`spec/migrate.md` §2.2, kind 3)",
-                    name()
-                ));
+            match holder::closure_owner(ast, &mut holders, writer) {
+                holder::ClosureStep::None => break,
+                holder::ClosureStep::Outside | holder::ClosureStep::NamespaceOrBlock => {
+                    return Err(format!(
+                        "unit_unknown: {} under --from is declared at block scope in a lambda \
+                         owned by no declaration, so no unit carries its text and it cannot be \
+                         requalified (`spec/migrate.md` §2.2, kind 3)",
+                        name()
+                    ));
+                }
+                holder::ClosureStep::UnattachedParam => {
+                    return Err(format!(
+                        "unit_unknown: {} under --from is declared at block scope in a lambda \
+                         whose owner (a parameter or a template parameter) has no function or \
+                         template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
+                        name()
+                    ));
+                }
+                holder::ClosureStep::Decl(text_owner) => {
+                    writer = past_requires_body(
+                        ast,
+                        keys,
+                        text_owner,
+                        namespace_scope_unit(ast, keys, text_owner),
+                    );
+                }
             }
-            let Some(text_owner) = closure_text_owner(ast, &mut params, owner) else {
-                return Err(format!(
-                    "unit_unknown: {} under --from is declared at block scope in a lambda \
-                     whose owner (a parameter or a template parameter) has no function or \
-                     template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
-                    name()
-                ));
-            };
-            writer = past_requires_body(
-                ast,
-                keys,
-                text_owner,
-                namespace_scope_unit(ast, keys, text_owner),
-            );
         }
         if writer == target {
             continue;
@@ -1269,58 +1366,6 @@ pub(super) fn past_requires_body(ast: &Ast, keys: &Keys<'_>, d: DeclId, w: DeclI
         cur = keys.entity(p);
     }
     w
-}
-
-/// MF-I1 (FR9): the declaration whose text holds closure owner `o`
-/// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
-/// parameter's function, a template parameter's template (Kiln gives a template parameter
-/// the template's context, not the template), and otherwise `o` itself. `None` for a
-/// parameter with no function or a template parameter of no template. `params` is the
-/// template-parameter map, built once per translation unit when first needed.
-pub(super) fn closure_text_owner(
-    ast: &Ast,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    o: DeclId,
-) -> Option<DeclId> {
-    match ast.decls.get(o).kind() {
-        DeclKind::ParmVar => ast.decls.get(o).ctx().filter(|&f| ast.decls.function(f).is_some()),
-        DeclKind::TemplateTypeParm
-        | DeclKind::NonTypeTemplateParm
-        | DeclKind::TemplateTemplateParm => {
-            // A parameter of a template template parameter's own head
-            // (`template <template <class U = ...> class TT>`) belongs to `TT`, whose
-            // template is the one to take.
-            let map = params.get_or_insert_with(|| template_params(ast));
-            let mut cur = o;
-            for _ in 0..64 {
-                let t = map.get(&cur).copied()?;
-                if ast.template_parm(t).is_none() {
-                    return Some(t);
-                }
-                cur = t;
-            }
-            None
-        }
-        _ => Some(o),
-    }
-}
-
-/// Template parameter -> the template (or partial specialisation) whose head declares it.
-fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
-    let mut m = HashMap::new();
-    for d in ast.decls.ids() {
-        let list = ast
-            .template_info(d)
-            .map(|i| i.params)
-            .or_else(|| ast.partial_spec_info(d).map(|(_, i)| i.params))
-            .or_else(|| ast.template_parm(d).and_then(|p| p.params));
-        if let Some(l) = list {
-            for x in ast.lists.iter::<DeclId>(ast.templates.param_list(l).params) {
-                m.entry(x).or_insert(d);
-            }
-        }
-    }
-    m
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:

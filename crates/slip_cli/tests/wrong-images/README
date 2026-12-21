@@ -2,6 +2,8 @@ Wrong images that `slip verify` must not accept (docs/wp/WP-220.md). The test is
 crates/slip_cli/tests/verify_wrong_images.rs, and its header gives the format.
 
 Units:
+- wp474: a using-declaration gains a competing overload in the new root.
+  The call in client::g changes its selection and verify must reject it.
 - wp193, wp194, wp195: images the reviews of WP-193, WP-194 and WP-195 found. The
   first letter of a wp193 probe's name is the re-check (a, then b to j), and so is the
   `e-` prefix in wp194. Each probe's README names its finding.
@@ -132,3 +134,10 @@ rule without `created acme` rejected the right image too, with the same finding)
   `v-std-size`, `v-template-bound`, `v-reference-to-array`, `v-braced-array`, `v-constexpr`,
   `v-template-argument`, `v-conditional`) are wrong images: the holder is `changed` and its
   attempts stay findings (`holder/differs`).
+- wp469: a using-declaration of an overload set, respelled with no key (`spec/migrate.md`
+  §11.5), so no spelling obligation checks it and the digest comparison alone must
+  carry its set. `set-lost` (a target stays behind, the call selects another
+  overload), `other-namespace-function` (the new root already declared a same-named
+  function, which the call now selects) and `type-and-function-type-lost` (a class
+  and a function of one name, the class stays) are rejected; `set-whole-right` and
+  `type-and-function-right` move the whole set and are accepted.

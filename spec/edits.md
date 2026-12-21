@@ -2573,6 +2573,18 @@ A comment or a string or character literal that contains the old name as
 a whole word (not preceded or followed by an identifier character) is a
 **mention**. Mentions are listed and never change the state.
 
+Beside the scan, the run adds one entry per declared dependent token
+that no observer instantiates (WP-294; `spec/digest.md` §8.2, "Homes
+and cover"; the WP-154 ruling of §6.7): an entry of the token without a
+row in its observer that no other `verified` observer vouches for the
+same copy (the same unit key, digest and ordinal). The edit is written;
+the entry is category `dependent` with `reasons` `not_instantiated` (1)
+alone, at the site of the edit the token landed from (in the pre-image),
+and the report shows it as `residue dependent: <file>:<line>:<column>
+(not_instantiated)`. It makes the state `verified_with_residue`
+(§8.5 row 5) and is otherwise a **label**, as a mention is: it does not
+need `--allow-residue`, and alone it leaves the exit status 0.
+
 **What the scan does not find.** The scan lexes every file as C++26 (the
 latest standard Kiln has) and decodes no literal or comment. So these
 are never residue, and the result's report says so beside the residue
@@ -2755,8 +2767,12 @@ read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
 `not_instantiated + outcome_only >= unvouched` (where `unvouched = read -
 (vouched + covered)`), `reason` empty iff `outcome_only == 0`, and when
 `state` is `verified`, every entry has `read == vouched + covered`
-(otherwise the run ends `verified_with_residue`); `tokens.failed`
-strictly ascending by `(token, spec, spec_name, found, name)` with
+(otherwise the run ends `verified_with_residue`). Row 4 keeps the state
+`verified_by_outcome` when it has a `not_instantiated` label. In that
+state an unvouched count requires that label in the residue and
+`outcome_only == 0` for the token. The format checks the presence of
+the label, since multiple landings can share one source edit.
+`tokens.failed` is strictly ascending by `(token, spec, spec_name, found, name)` with
 `observers >= 1` and each entry's `token` present in `tokens.tokens`;
 and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
 0`; then (WP-284) `run_reasons` strictly ascending, `by_outcome` at most
@@ -2790,8 +2806,9 @@ The state is the first that applies:
    reasons of row 5, which `--write` reads as for row 5.
 5. `verified_with_residue`: everything that was applied is verified, and
    something that was asked or found was not done: the residue has an
-   entry that is not a `mention`; or the edit set has a refusal (a group
-   was rejected); or `failed_runs` or `error_reports` is not 0.
+   entry that is not a `mention` (a token `not_instantiated`, §8.4,
+   included); or the edit set has a refusal (a group was rejected); or
+   `failed_runs` or `error_reports` is not 0.
 6. `verified`.
 
 Accepted by outcome is the acceptance of every consumer (`rename`,
@@ -2811,7 +2828,8 @@ row 3, no verdict, no state counted, every obligation `unseen`
 
 `--write` and `--patch` act only on `verified`, and on
 `verified_with_residue` when every reason for it is permitted:
-`--allow-residue` permits residue and refusals, `--allow-errors` permits
+`--allow-residue` permits residue (other than a token
+`not_instantiated` alone, a label: §8.4) and refusals, `--allow-errors` permits
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
 Neither is implied by the other or by anything else: by default a run
 with a failed run or an `error` report writes nothing, however good its
@@ -3235,13 +3253,16 @@ identifier is part of the pattern's digest (`digest.md` §8).
 | the unqualified callee of a dependent call (when no instantiation is evidence) | the declarations `S` found at the definition (`WrittenRefs::found_at_definition`) | under `dependent: offer` (the default): `S` not empty and all subjects, and no enclosing scope captures `new_name`: `replace` (if an enclosing scope captures `new_name`: `refuse(captured_at_instance)`). `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty (or definition lookup not closed by dependent base / unresolved using): `unresolved`. Under `dependent: refuse`: all-subject `S` is `unresolved`, none-a-subject is `keep`, mixed is `refuse(mixed_set)`. Under `dependent: leave`: `unresolved` |
 | any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base, or an unqualified call with instantiation rows) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (the default, §3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved` (or row 1 above for an unqualified dependent call). Under `dependent: leave`: `unresolved`, neither row read |
 
-A `replace` here has a literal piece and **no `changed` entry**: no unit
-is withdrawn from the comparison for a token. The unit that holds the
-name (its holder: the front end's innermost declaration whose extent
-holds it, `Keys::unit_of`) is therefore `changed` in every observer that
-sees it, and a run that edits a dependent name is accepted and **not
-verified** until the comparison maps the edited dependent tokens
-(`docs/wp/WP-154.md`). `offer` is the default so a rename proposes dependent
+A `replace` here has a `dependent(new, old)` piece and **no `changed`
+entry**: no unit is withdrawn from the comparison for a token. Reduce
+declares each landing of the piece as a token (`Declared.tokens`, §6.2),
+and the walk of the post-image writes the name at a declared token with
+its old spelling where Kiln's per-specialisation rows say that every use
+an observer instantiated denotes a subject a declared rule renames
+(`spec/digest.md` §8.2, WP-294). Everything else in the unit that holds
+the name (its holder: the front end's innermost declaration whose extent
+holds it, `Keys::unit_of`) is compared as before, so the holder is equal
+only when the edited token is its one difference. `offer` is the default so a rename proposes dependent
 sites instead of silently breaking callers whose instantiations fail to parse
 on the post-image; `leave` stays available for runs that want dependent names
 left as residue. WP-139 first
@@ -3265,10 +3286,10 @@ form, `docs/wp/WP-139.md`; the supervisor's ruling of 2026-11-23 on
 - Verification proves it for what the run saw: every specialisation an
   observer made before is made again and binds the renamed entity, or
   the run is not verified (`derived_changed`, a unit added or removed,
-  an instantiation that no longer parses). For the pattern itself this
-  holds once its unit is compared with the edited tokens mapped
-  (`docs/wp/WP-154.md`); until then the pattern differs and the run is
-  not verified (`leave` keeps dependent names untouched when desired).
+  an instantiation that no longer parses). For the pattern itself it
+  holds because its unit is compared with the edited tokens mapped
+  (`spec/digest.md` §8.2, WP-294); `leave` keeps dependent names
+  untouched when desired.
 - Refusing instead makes the rename of any member that a template calls
   through its parameter impossible, where the evidence to do it
   correctly is in hand.
@@ -3355,13 +3376,13 @@ This is where rename guesses, and where it leans on verification most:
   that does not parse, or one that resolves differently, in every
   observer that instantiates it. If no observer instantiates it, nothing
   detects it; it is residue (`dependent`).
-- A row-2 `replace` leaves its holder `changed`: the run is not
-  verified, whatever else holds. The `instances:` heading of §10.5 says
-  so. Every unit is compared, the holder included, so a name beside the
-  edited one that rebinds is a difference too; the run's report does not
-  tell the two apart until the comparison maps edited dependent tokens
-  (`docs/wp/WP-154.md`), and the tests WP-154 must turn around are named
-  in `spec/landed/edits/WP-139.md`, "Second review".
+- A row-2 `replace` declares its token; the holder is compared with the
+  name mapped (`spec/digest.md` §8.2). Every unit is compared, the holder
+  included, so a name beside the edited one that rebinds is a difference
+  still (`changed`), as is the edited name where a row of this parse binds
+  something no rule renames from the old name to the new one. The tests
+  are named in `spec/landed/edits/WP-139.md`, "Second review", and in
+  WP-294.
 - **Per-instance capture checks** (`docs/wp/WP-152.md`). One list of
   what guards a dependent name edited on instances against capture by a
   non-subject declaration named `new_name` — what it **inherits** from
@@ -3752,7 +3773,7 @@ ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when 
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2); only under a namespace rule (verify.md §9.3, WP-290)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
-residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
+residue: dependent <n>[ (not_instantiated <k>)], not_compiled <n>, not_planned <n>; mentions <n>
 result <id>
 state <State>
 limit open_configuration at <path>:<line>:<column> in <main file>: <causes> (…)   `apply` only (WP-290): one per limit of the stored result (§8.5), in its order, the text of verify.md §9.4; the main file from the result's plan, the observer id when the store has no plan
@@ -3779,7 +3800,7 @@ note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> ob
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
 exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]
-instances: <n> edited, <n> refused; a specialisation made only outside the run is not checked[; the run cannot verify a name edited here until dependent names are compared mapped]
+instances: <n> edited, <n> refused; a specialisation made only outside the run is not checked
 instance <edited|refused> <path>:<line>:<column>: <display of the specialisation>: <displays of the subjects, ", "-separated | another declaration> (<n> observer(s), first <main file>)
 residue <category>: <path>:<line>:<column>
 not_parsed at residue <dependent|not_compiled>: <path>:<line>:<column> (<n> command(s); <option>)
@@ -3801,9 +3822,9 @@ the name, `refused` where a site refusal stands there (the
 specialisations a `mixed_instances` or `instantiated` refusal, or a
 `contested` one, was made on: item 5). The heading counts the places.
 The observer count is the number of observers whose shard made that
-specialisation there. When a name is edited here, the heading ends with
-"the run cannot verify a name edited here until dependent names are
-compared mapped": its holder differs (§9.4). Two specialisations with
+specialisation there. A name edited here is a declared token
+(`dependent` piece, §9.4), and its holder is compared with the name
+mapped (`spec/digest.md` §8.2, WP-294). Two specialisations with
 no key (two local classes, two lambdas) and one display are one record
 at a place, their observers counted together: a limit of the report.
 
@@ -3816,7 +3837,7 @@ made only outside the run is the same limit as a direct call of the
 renamed entity from a translation unit outside the run, which no state
 reports either; every specialisation an observer made is made again in
 the post-image and compared (§9.4), so within the claim nothing is left
-unchecked, once the holder is compared mapped (§9.4). Making it residue of §8.4 would turn every rename of a
+unchecked: the holder is compared with the name mapped (§9.4). Making it residue of §8.4 would turn every rename of a
 member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
@@ -3839,15 +3860,16 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
-| 1 | `not_verified`, `verified_with_residue`, `verified_by_outcome` with a reason of row 5, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
+| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 1 | `not_verified`, `verified_with_residue` or `verified_by_outcome` with a reason other than a label, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |
 | 4 | `incomplete` | — | — | — |
 
 For `rename` and `check`, a `verified_with_residue` result written under
 the options that permit it exits with status 1: the command did what was
-asked and has something to report. `apply`'s status says what apply did,
+asked and has something to report; one whose only residue is tokens
+`not_instantiated` exits 0, as a mention does (WP-294). `apply`'s status says what apply did,
 not the result's verdict: status 1 never means that something was
 written, and a result written under the options that permit it exits 0
 (its state is the `state` line). `map`'s status is `parse`'s (`exec.md` §8.5), with a failed
@@ -3889,7 +3911,7 @@ action:
   `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
   `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
   verify phase did not finish;
-- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (non-mention entries, unless
+- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (entries that are not labels, §8.4, unless
   `--allow-residue`), `partial selection` (unless `--allow-partial`), and
   `error_reports <n>` (unless `--allow-errors`);
 - for `verified`: `partial selection` (unless `--allow-partial`) and
@@ -4042,16 +4064,14 @@ and nothing under it.
   written against `api.md` version 0 is therefore weaker than the native
   one in exactly the cases reduce decides: a virtual family seen in
   parts, a name that one observer resolves to something else.
-- **Comparing a pattern mapped** (§9.4): WP-139 exempted the holder of
-  an edited dependent name, and its second review withdrew the exemption
-  (it hid every other name of the holder); `docs/wp/WP-154.md` designs
-  the replacement. One proposal: a declared **spelling rule**
-  `(holder, from, to)`, under which the walk writes a dependent name `to`
-  inside `holder` as `from`. The pattern's digest is then equal and
-  nothing is exempt; the rule is sound for the reason every rule is (it is
-  applied to the post-image only, and equality is still required), at the
-  price of a false mismatch when the holder already used `to` as a
-  dependent name. It changes `digest.md` §3.4 and §8 and `Declared`.
+- **Comparing a pattern mapped, two-sided** (§9.4): WP-294 compares the
+  holder of a declared dependent token with the name mapped where the
+  post-image's rows all bind a renamed subject (`spec/digest.md` §8.2).
+  It does not compare a row before with the row after (what the name
+  bound before is not read when the group sums are equal, verify §5.2
+  step 3); where no unit writes the reference and the outcome is equal,
+  the difference is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
+  one-sided"). The watched rows (section 37) are the format for it.
 - **A stringised argument.** A renamed name inside an argument that the
   macro also stringises (`EXPECT_EQ(f(x), 1)`, `assert` with assertions
   on) changes a string literal, and the unit that holds it is `changed`.

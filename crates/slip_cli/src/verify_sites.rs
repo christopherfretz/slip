@@ -336,6 +336,9 @@ pub struct Decided {
     /// Per reason, the keys Rule S did not accept although their
     /// specialisation holds a site (counter `verify.sites.refused.<reason>`).
     pub refused: BTreeMap<String, u64>,
+    /// Paired keys refused for a pack when at least one image has
+    /// an incomplete ownership walk. Each pair counts once.
+    pub pack_unplaced: u64,
     /// Per site label, the accepted keys (section 49's `waived`).
     pub by_site: BTreeMap<String, u64>,
     /// Per pattern, the accepted keys (section 49's `templates`).
@@ -385,6 +388,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
             }
         };
         let direct = pre_side.definition.is_none();
+        d.pack_unplaced += u64::from(pre_side.pack_unplaced || post_side.pack_unplaced);
         let place = pre_side.body.err().or(post_side.body.err()).or_else(|| {
             pre_side.held.iter().find_map(|&(i, _)| {
                 let pre = pre.places.get(i).copied().unwrap_or(Err(PlaceRefusal::NoNode));
@@ -392,7 +396,15 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                 pre.err().or(post.err())
             })
         });
-        let reason = match site_verdict(pre_side, post_side) {
+        let verdict = site_verdict(pre_side, post_side);
+        // A repeated extent in a fold can also be unaligned. Prefer the
+        // definition-wide reason, keeping the consequence label exclusive
+        // to aligned comparisons.
+        if place == Some(PlaceRefusal::Pack) && !matches!(verdict, TreeVerdict::Aligned) {
+            *d.refused.entry(PlaceRefusal::Pack.name().to_owned()).or_default() += 1;
+            continue;
+        }
+        let reason = match verdict {
             // A difference outside the hole, or nothing compared: no label.
             TreeVerdict::HoledDiffers => {
                 *d.refused.entry("holed_differs".to_owned()).or_default() += 1;
@@ -438,12 +450,19 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
 }
 
 /// The counters of §7.2 for Rule S: `verify.sites.accepted` (`accepted`
-/// findings) and `verify.sites.refused.<reason>`, each only when not 0.
+/// findings), `verify.sites.pack_unplaced` and `verify.sites.refused.<reason>`,
+/// each only when nonzero.
 pub fn counters(accepted: u64, decided: &Decided) -> Vec<Counter> {
     let mut v = Vec::new();
     if accepted > 0 {
         let name = slip_verify::run::SITES_ACCEPTED_COUNTER.to_owned();
         v.push(Counter { name, value: accepted });
+    }
+    if decided.pack_unplaced > 0 {
+        v.push(Counter {
+            name: "verify.sites.pack_unplaced".to_owned(),
+            value: decided.pack_unplaced,
+        });
     }
     for (reason, &value) in &decided.refused {
         let name = format!("{}{reason}", slip_verify::run::SITES_REFUSED_PREFIX);

@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
-    Site, Verdict, VerdictKind, Where,
+    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -229,6 +229,13 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
+    if let Some(a) = g.attempt {
+        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
+            if let Some(k) = key {
+                let _ = writeln!(out, "  {word} {k}");
+            }
+        }
+    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -238,17 +245,15 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
 /// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
 /// verdict's order; `None` for a finding the section does not list, or
 /// without the section.
-fn finding_blame<'a>(
-    shard: Option<&'a Shard>,
-    verdict: &Verdict,
-) -> Vec<(Option<&'a str>, Option<&'a str>)> {
-    let mut out = vec![(None, None); verdict.findings.len()];
+fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'a>> {
+    let mut out = vec![About::default(); verdict.findings.len()];
     if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
         for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
             for f in list {
@@ -256,11 +261,16 @@ fn finding_blame<'a>(
                 let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
                 if let (Some(name), Some(slot)) = (name, slot) {
                     if reason {
-                        slot.1 = Some(name.as_str());
+                        slot.reason = Some(name.as_str());
                     } else {
-                        slot.0 = Some(name.as_str());
+                        slot.field = Some(name.as_str());
                     }
                 }
+            }
+        }
+        for a in &b.attempts {
+            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
+                slot.attempt = Some(*a);
             }
         }
     }
@@ -644,6 +654,7 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -839,6 +850,7 @@ struct StaleAt {
 /// matched a key of it, and their opener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAt {
+    pub sites: Option<Digest>,
     pub observer: Digest,
     pub main: Vec<u8>,
     pub pending: slip_model::ownership::Pending,
@@ -1376,6 +1388,11 @@ pub struct Report {
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
+    /// Section 39 (`token_homes`, WP-294) of every accepted `ok` shard that
+    /// has it, by plan position, with the observer's main file and whether
+    /// its state is `verified`: the input of the cover check
+    /// ([`crate::tokens::cover`]).
+    token_homes: BTreeMap<u64, (Vec<u8>, bool, Vec<slip_model::TokenHomes>)>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
     /// plus `verify.ownership.cmdline_skipped_groups` and
@@ -1499,6 +1516,7 @@ impl Report {
             cmdline_skipped_by_macro: BTreeMap::new(),
             predefine_skipped_includes: 0,
             cmdline_once_guard_skips: 0,
+            token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
             files: declared.files().cloned(),
             read_only_cuts: BTreeMap::new(),
@@ -2554,9 +2572,8 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
                 let blame = finding_blame(ours, verdict);
-                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
-                {
-                    self.group(index, main, f, About { cause: *cause, field, reason });
+                for ((f, cause), about) in verdict.findings.iter().zip(&causes).zip(blame) {
+                    self.group(index, main, f, About { cause: *cause, ..about });
                 }
                 classes = ours
                     .and_then(|s| s.blame.as_ref())
@@ -2961,13 +2978,22 @@ impl Report {
         // whatever the verdict (`ours` refused it under no rule), after
         // the one check that can refuse the shard.
         if let Some(p) = &s.ownership_pending {
-            let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
+            let at = PendingAt {
+                sites: s.pending_sites,
+                observer: *observer,
+                main: main.to_vec(),
+                pending: p.clone(),
+            };
             self.ownership_pending.insert(index, at);
         }
         // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
         // skipped inclusions (WP-216 round 4): informational, folded across
         // every accepted `ok` shard (does not affect verdict).
         self.fold_limit_iii(index, main, s);
+        if let Some(t) = &s.token_homes {
+            let verified = state == State::Verified;
+            self.token_homes.insert(index, (main.to_vec(), verified, t.clone()));
+        }
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
         }
@@ -3264,6 +3290,7 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
+                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3285,6 +3312,7 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
+                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3577,6 +3605,14 @@ impl Report {
                 }
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
+                }
+                if let Some(a) = g.attempt {
+                    if let Some(k) = a.holder {
+                        members.push(("holder", digest(&k)));
+                    }
+                    if let Some(k) = a.outer {
+                        members.push(("outer", digest(&k)));
+                    }
                 }
                 obj(members)
             })
@@ -4280,7 +4316,55 @@ impl Report {
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
+        members.extend(self.token_cover_json().map(|v| ("token_cover", v)));
         obj(members)
+    }
+
+    /// `agreement.token_cover` (`spec/verify.md` §9.4, WP-294): per declared
+    /// token some observer compared mapped, the observers that read it,
+    /// vouched it and had it covered, and the main files of those in which
+    /// it is not instantiated; `None` when there is none.
+    fn token_cover_json(&self) -> Option<Value> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        let listed: Vec<Value> = self
+            .token_cover()
+            .iter()
+            .map(|c| {
+                let not: Vec<Value> = c.not_instantiated.iter().map(|&i| bytes(mains[i])).collect();
+                obj(vec![
+                    ("token", uv(c.token)),
+                    ("read", uv(c.read)),
+                    ("vouched", uv(c.vouched)),
+                    ("covered", uv(c.covered)),
+                    ("not_instantiated", Value::Array(not)),
+                ])
+            })
+            .collect();
+        (!listed.is_empty()).then_some(Value::Array(listed))
+    }
+
+    /// The cover check over the run's `token_homes` (`crate::tokens`), in
+    /// plan order: `not_instantiated` indexes the observers that have the
+    /// section, in plan order.
+    pub fn token_cover(&self) -> Vec<crate::tokens::TokenCover> {
+        let observed: Vec<crate::tokens::Observed<'_>> = self
+            .token_homes
+            .values()
+            .map(|(_, verified, t)| crate::tokens::Observed { verified: *verified, tokens: t })
+            .collect();
+        crate::tokens::cover(&observed)
+    }
+
+    /// The declared tokens not instantiated in the run (residue
+    /// `not_instantiated`, `spec/edits.md` §8.4), each with the main files
+    /// of the observers in which it is not, ascending by token.
+    pub fn not_instantiated_tokens(&self) -> Vec<(u64, Vec<&[u8]>)> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        self.token_cover()
+            .into_iter()
+            .filter(|c| !c.not_instantiated.is_empty())
+            .map(|c| (c.token, c.not_instantiated.iter().map(|&i| mains[i]).collect()))
+            .collect()
     }
 
     /// JSON object for section 64 (`read_only_cuts`, `spec/verify.md` §9.4):
@@ -4830,6 +4914,7 @@ impl Report {
             }
             self.ownership_pending_text(out);
             self.cmdline_skipped_text(out);
+            self.token_cover_text(out);
             for (&rule, &(references, observers)) in &self.surplus {
                 let _ = writeln!(
                     out,
@@ -4851,6 +4936,38 @@ impl Report {
                     self.rule_use_folded, self.selected
                 );
             }
+        }
+    }
+
+    /// The cover check's lines (`spec/verify.md` §9.4, WP-294): with a
+    /// declared token compared mapped, one line of counts, then one line per
+    /// token not instantiated and observer, at most [`TEXT_MAX`].
+    pub fn token_cover_text(&self, out: &mut String) {
+        let all = self.token_cover();
+        if all.is_empty() {
+            return;
+        }
+        let not = self.not_instantiated_tokens();
+        let why = if not.is_empty() {
+            ""
+        } else {
+            " (no observer instantiates them and no verified observer vouches the same copy: \
+             residue not_instantiated)"
+        };
+        let _ = writeln!(
+            out,
+            "dependent tokens: compared mapped {}, not instantiated {}{why}",
+            all.len(),
+            not.len(),
+        );
+        let lines: Vec<(u64, &[u8])> =
+            not.iter().flat_map(|(t, mains)| mains.iter().map(move |m| (*t, *m))).collect();
+        for (t, main) in lines.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "token not instantiated: #{t} in {}", path(main));
+        }
+        if lines.len() > TEXT_MAX {
+            let more = lines.len() - TEXT_MAX;
+            let _ = writeln!(out, "token not instantiated: {more} more (see the report)");
         }
     }
 

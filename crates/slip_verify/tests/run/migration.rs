@@ -890,3 +890,94 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
     let other = finding(FindingKind::Changed, 5, "/s/main.cpp", "f");
     assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
 }
+
+/// Equal fold counts can both omit the same reader. An unexplained discrepancy
+/// cannot even identify which reader's ownership evidence went missing.
+#[test]
+fn wp477_both_folds_must_cover_the_selected_readers() {
+    use std::collections::BTreeSet;
+    let declared = existing_declared(&[], &[]);
+    let both = BTreeSet::from([d(1), d(2)]);
+    for completed in 0..=2 {
+        let mut readers = with_overlay(existing_report(&declared, 2), false, false, vec![]);
+        for id in 1_u8..=2 {
+            let position = u64::from(id - 1);
+            if position < completed {
+                add_parse(&mut readers, position, rule_shard(id, &declared));
+            } else {
+                readers.add_failed_at(position, &d(id), MAIN, "attempts exhausted".into());
+            }
+        }
+        readers.set_ownership(OwnershipFoldResult {
+            folded_observers: completed,
+            ..Default::default()
+        });
+        let expected = match completed {
+            0 => both.clone(),
+            1 => BTreeSet::from([d(2)]),
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(readers.migration_coverage(), (expected, completed == 2));
+        if completed == 2 {
+            readers
+                .set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
+            assert_eq!(readers.migration_coverage(), (both.clone(), false));
+        }
+    }
+}
+
+#[test]
+fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
+    for changed in [false, true] {
+        let mut report = Report::new(header(vec![], 2), &Declared::none());
+        report.enable_migration_verdicts();
+        let content = Content { size: 10, content: CONTENT };
+        let shared =
+            OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
+        let extra = OverlayFile {
+            path: b"/s/z.h".to_vec(),
+            pre: content,
+            post: if changed { Content { size: 10, content: d(0xcd) } } else { content },
+            spans: vec![],
+        };
+        report.overlay(
+            IMAGE,
+            &Overlay {
+                edits: d(0xaa),
+                files: vec![shared.clone(), extra.clone()],
+                spellings: vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            },
+        );
+        let input_file = |f: &OverlayFile| FileRef {
+            path: f.path.clone(),
+            size: f.post.size,
+            content: f.post.content,
+        };
+        let mut first = with_spellings(verified(1), 1, &[0], &[]);
+        first.inputs = Some(vec![input_file(&shared)]);
+        add_bound(&mut report, 0, first);
+        let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
+        second.inputs = Some(vec![input_file(&shared), input_file(&extra)]);
+        add_bound(&mut report, 1, second);
+        let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
+        trial.location.lo = 5;
+        trial.location.hi = 7;
+        let judge = |site: &CandidateSite| {
+            report.migration_verdicts(input(std::slice::from_ref(site))).unwrap().sites[0]
+        };
+        // Omitting a known reader would turn its answer into an unjoined
+        // observation. Keep it in scope with this image's base proof.
+        assert_eq!(judge(&trial), SiteAnswer::Unobserved);
+        trial.readers.as_mut().unwrap().insert(d(2), CandidateReading::BaseInputs);
+        assert_eq!(report.migration_base_readers().contains(&d(2)), !changed);
+        assert_eq!(
+            judge(&trial),
+            if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed }
+        );
+        trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
+        assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}

@@ -28,6 +28,7 @@ pub struct StoreShards<'a> {
     files: Vec<String>,
     alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
     judge_preview: bool,
+    ladders: Option<&'a slip_reduce::ladder::Ladders>,
     /// Observers read as unparsed whatever their shard holds (WP-250: a
     /// reader the publication gate froze).
     withheld: Option<&'a BTreeSet<Digest>>,
@@ -58,6 +59,7 @@ impl<'a> StoreShards<'a> {
             files,
             alternatives: None,
             judge_preview: false,
+            ladders: None,
             withheld: None,
         }
     }
@@ -72,9 +74,11 @@ impl<'a> StoreShards<'a> {
         mut self,
         alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
         judge_preview: bool,
+        ladders: Option<&'a slip_reduce::ladder::Ladders>,
     ) -> Self {
         self.alternatives = alternatives;
         self.judge_preview = judge_preview;
+        self.ladders = ladders;
         self
     }
 
@@ -104,6 +108,10 @@ impl slip_reduce::Shards for StoreShards<'_> {
 
     fn observer_file(&self, index: usize) -> Option<String> {
         self.files.get(index).cloned()
+    }
+
+    fn site_ladders(&self) -> Option<&slip_reduce::ladder::Ladders> {
+        self.ladders
     }
 
     fn judge_preview(&self) -> bool {

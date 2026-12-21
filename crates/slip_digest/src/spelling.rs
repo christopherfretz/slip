@@ -716,7 +716,7 @@ pub fn check_pre_string_claims(
         debug_assert!(false, "check_pre_string_claims: the unit and the input are of two parses");
         return held;
     }
-    if !written::recorded(unit) {
+    if !unit.ast().written_refs.is_on() {
         return held;
     }
 
@@ -847,7 +847,7 @@ pub fn exact_name_claims(
         debug_assert!(false, "exact_name_claims: the unit and the input are of two parses");
         return exact;
     }
-    if !written::recorded(unit) {
+    if !unit.ast().written_refs.is_on() {
         return exact;
     }
     let placed = placed_refs(unit, input);
@@ -895,7 +895,7 @@ pub fn qualified_name_claims(
         debug_assert!(false, "qualified_name_claims: the unit and the input are of two parses");
         return out;
     }
-    if !written::recorded(unit) {
+    if !unit.ast().written_refs.is_on() {
         return out;
     }
     let sm = unit.sm();
@@ -1618,6 +1618,7 @@ fn collisions(
         names: true,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
@@ -2022,6 +2023,7 @@ template<class T> int call",
                     names: false,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {

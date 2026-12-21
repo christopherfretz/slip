@@ -497,7 +497,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 6 | `literal_operator` | `bytes`: the suffix |
 | 7 | `deduction_guide` | |
 | 8 | `anonymous` | the unnamed namespace |
-| 9 | `content` | nothing; `disc` is the unit's digest (digest §3.3) |
+| 9 | `content` | nothing; `disc` includes the operand digest when present (digest §3.3) |
 | 10 | `local` | `uv`: the ordinal among the unit's local types (digest §4.3) |
 | 11 | `unnamed_by` | a `Name`: the name that names an unnamed class or enumeration (digest §3.3) |
 | 12 | `unnamed_ordinal` | `uv`: the ordinal among the unnamed types of the scope |
@@ -525,10 +525,10 @@ parent key and nothing else.
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
 | `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg` or `NttpType`, or the encoded `DeductionExtra` (`uv`) for `Deduction`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
-| every content-keyed kind, `template_param_object` | the unit's own stream |
+| every content-keyed kind, including `template_param_object` | unit digest alone or paired with the operand digest (digest §3.3) |
 | every other kind | absent |
 
-A discriminator is a stream of its own, hashed with the tag
+Except for content keys (digest §3.3), a discriminator is a stream of its own, hashed with the tag
 `slip.disc.v1`; the entities in it are `Ref`s and its types are type
 digests, so it maps under relocation with everything else (digest §3.4).
 
@@ -4914,7 +4914,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `end_loc` | location | out | - |  |
-| `conv_written_type` | type | in | type? | the instantiation-dependent target type written in a conversion-function-id expression (Kiln WP-4704, `spec/ast.md` §5.11). This field precedes the other cold rows in full unit walks. In a canonical profile its bytes are omitted; the written occurrence records its digest in the unit’s own-spelling list (§4.4). The optional field belongs to conversion names and reflection expressions. Write the digest of the type as written, including alias identity and template arguments, type qualifiers, pointee and referent types, and the dependent name and its qualifier. A shape without a complete encoding carries `spelling/conversion-name`. The conversion declaration name remains canonical. |
+| `conv_written_type` | type | in | type? | the instantiation-dependent target type written in a conversion-function-id expression (Kiln WP-4704, `spec/ast.md` §5.11). This field precedes the other cold rows in full unit walks. In a canonical profile its bytes are omitted; the written occurrence records its digest in the unit’s own-spelling list (§4.4). The optional field belongs to conversion names and reflection expressions. Write what substitution reads beyond the denoted type, which the canonical conversion name holds: the alias template specialisations met in the written type, each its alias template and its argument keys (`spec/landed/digest/WP-467.md`); a qualifier, typedef or argument written another way that keeps the denoted type writes nothing. A shape without a complete encoding carries `spelling/conversion-name`. The conversion declaration name remains canonical. |
 | `member_extra-qualified` | flag | in | bool | a `MemberExpr` whose `DeclRefExtra` has a qualifier and whose member is a virtual function: a qualified name suppresses virtual dispatch (digest §6); a qualifier on any other member is not a fact |
 | `member_extra-record` | written | in | record DeclRefExtra | no entry is written as a record with nothing present |
 | `member_overload` | entity | in | record OverloadedMember? | an overloaded `MemberExpr`: the names overload resolution reads (§7, "Overloaded member access") |
@@ -5672,31 +5672,29 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 that write its `ColdDeclData` `ctor_inits` (its own unit, and its
 resolved unit `definition` when it is of the definition class, §11.9),
 right after that row; a declaration that is no constructor writes
-nothing for it. The record is present when the definition is one Kiln
-does not resolve (`decl_class::mem_inits_outside_ast`: a constructor
-with a body that is `INVALID`, or `DEPENDENT_CTX`, or whose class is;
-Kiln's `check_mem_inits_of`) and absent otherwise. Kiln's resolved list
-of such a definition is empty, so a pattern writes `ctor_inits` as the
-empty list and then the presence byte 1, and a constructor that is no
-pattern writes its list and then the presence byte 0: the presence byte
-follows a list that delimits itself, so the two forms never share their
-bytes, and a pattern never compares equal to a constructor that is no
-pattern whatever their lists hold.
+nothing for it. Kiln `spec/ast.md` §8.6 records each unresolved pattern,
+even when the mem-initializer list is empty. The record itself determines
+the form of the stream (WP-475).
 
-- A definition of that condition with no record. Since Kiln WP-3200
-  every pattern constructor definition has one, the empty list included
-  (`S() {}` is `colon` `None` and no mem-initializers), so an absent
-  record never means "no ctor-initializer". An `INVALID` constructor
-  (Kiln keeps a record for it only when a mem-initializer failed, and
-  then no list) is indeterminate as an invalid declaration (digest
-  §10: its `invalid_cause`, else `Cause::Error`), with a record or
-  without; any other is `Unaccounted("PatternMemInits/missing")`, a
-  disagreement between this condition and Kiln's.
-- A constructor that is not of that condition with a record anyway is
-  `Unaccounted("PatternMemInits/unexpected")`, the same disagreement the
-  other way: it would otherwise write "no pattern" for a constructor
-  Kiln instantiates from its record (no source reaches it;
-  `decl_class::tests::pattern_record_on_a_resolved_constructor_is_unaccounted`).
+- With a pattern record, write an empty resolved list, presence byte 1
+  and the record. A simultaneous resolved initializer is a contradiction
+  and makes the unit indeterminate.
+- In an error-free translation unit, a valid constructor **with a body**
+  and no pattern record writes the complete list from `Ast::ctor_inits`,
+  including implicit initializers, then presence byte 0. This holds for
+  an empty list, a delegation and an inherited constructor instantiated
+  inside a template. Neither the
+  declaration's context flags nor the number of entries decides the form.
+- After a failed mem-initializer, Kiln can retain a body with `INVALID`
+  clear. It can keep the failed entry, omit it, drop implicit initializers
+  or leave the entire list empty. Completeness is unknown in every case
+  (Kiln AST §8.6). Map and verify exclude diagnosed translation units
+  before the walk, even if both images have the same error.
+- A declaration without a body supplies no resolved initializers. Its
+  empty list and presence byte 0 describe the declaration only. The
+  definition, when present, has its own body and list.
+- An `INVALID` constructor is indeterminate under §10 of `digest.md`
+  whether or not it carries a record.
 - `failed` is indeterminate (its row). So is an `Ident`, which Kiln
   makes only in a `failed` record.
 - `Type.ident` is out (WP-214 fix round 2). A mem-initializer-id is a
@@ -7502,13 +7500,15 @@ specification is resolved. For a function of the class:
   the resolved unit `exception_spec` holds it; if not, there is no such
   unit.
 
-A member of a local class is the exception: it has no key, so no
-resolved unit can hold its specification. Its own stream (in the stream
-of the local class, inside its enclosing unit) writes the specification
-as Kiln holds it whenever Kiln holds a written or resolved one, and is
-indeterminate (`Pending(Local)`) only while Kiln still holds it
-`Deferred` (`tests/differ/_/local-class-destructor-noexcept`,
-`local-class-defaulted-noexcept`).
+Members of a local class keep their specification in their own stream,
+including when written in place inside the enclosing unit. For a valid
+non-destructor member of a valid, non-dependent local class, Kiln's
+`Deferred(d)` at the end of the translation unit means no use needed
+resolution. The stream keeps its tag and the reference to `d`. Equal
+deferred states compare equal and a resolved specification on one
+side differs. A destructor or a member of a dependent or invalid class
+can remain deferred even when needed. In those cases `Deferred` still
+makes the unit indeterminate (`local/deferred-exception-spec`, WP-475).
 
 A type digest that meets `Deferred(d)` writes the tag of `Deferred` and
 the `Ref` of `d`. A declaration outside the class whose type holds
@@ -7632,6 +7632,12 @@ function's own stream numbers its parameters, and the locals the
 expression declares are numbered from the parameter count on. So a
 default argument that names an earlier parameter (`sizeof(p)`) holds the
 same bytes whichever use instantiated it.
+
+Local type numbers in that expression belong to the specialisation
+(`digest.md` §4.3). Its numbering visits these units after the body
+in parameter order. The default's stream checks the resulting ordinals
+from its own starting position, even if another argument already
+declared a closure. Every instantiation starts a separate sequence.
 
 A local function that is no unit (a local class's member, the call
 operator of a lambda that is not generic, written in place in its
@@ -8020,7 +8026,9 @@ The operand unit of a unit (digest §2.4, WP-156) holds the expressions
 inside its written types that the type's canonical form or a constant's
 value leaves out. Its key: `KeyKind` `operands` (§3.1), `Name`
 `operands` (§3.2), parent the unit's key, no discriminator; it is a
-derived unit, in the derived group of its parent's file. Its stream:
+derived unit, in the derived group of its parent's file. A content-keyed
+parent includes this unit's digest in its discriminator (digest §3.3).
+Its stream:
 
 ```text
 operands = group* own-spelling-list

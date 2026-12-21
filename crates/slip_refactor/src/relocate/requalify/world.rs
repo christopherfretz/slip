@@ -43,6 +43,30 @@ use super::super::blocks::{
 use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
+/// Namespace members that Kiln can select independently under a partial move.
+pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
+    ast.decls.ids().filter(|&decl| {
+        !(is_synthetic_or_invalid(ast, decl)
+            || ast.decl_extents.get(decl).is_none()
+            || !ast
+                .semantic_parent(decl)
+                .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
+            || ast.in_anonymous_namespace(decl)
+            || matches!(
+                ast.decls.get(decl).kind(),
+                DeclKind::Namespace
+                    | DeclKind::UsingDirective
+                    | DeclKind::StaticAssert
+                    | DeclKind::Empty
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
+            || ast
+                .spec_info(decl)
+                .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization))
+    })
+}
+
 /// Bound on every walk up a context chain.
 const MAX_CTX: usize = 1024;
 
@@ -125,6 +149,8 @@ pub struct World<'u> {
     memo: HashMap<DeclId, Side>,
     /// Memo of [`World::found_side`].
     found_memo: HashMap<DeclId, Option<Side>>,
+    /// Per-TU cache for canonical closure-owner resolution (`relocate::holder`).
+    holders: std::cell::RefCell<super::super::holder::HolderCache>,
 }
 
 impl std::fmt::Debug for World<'_> {
@@ -251,6 +277,7 @@ impl<'u> World<'u> {
             sm: unit.sm(),
             memo: HashMap::new(),
             found_memo: HashMap::new(),
+            holders: std::cell::RefCell::new(super::super::holder::HolderCache::default()),
         })
     }
 
@@ -351,27 +378,8 @@ impl<'u> World<'u> {
     {
         let ast = self.ast;
         let mut placements = HashMap::new();
-        for decl in ast.decls.ids() {
-            if is_synthetic_or_invalid(ast, decl)
-                || ast.decl_extents.get(decl).is_none()
-                || !ast
-                    .semantic_parent(decl)
-                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
-                || ast.in_anonymous_namespace(decl)
-                || matches!(
-                    ast.decls.get(decl).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::UsingDirective
-                        | DeclKind::StaticAssert
-                        | DeclKind::Empty
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-                || ast
-                    .spec_info(decl)
-                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
-                || self.root_of(decl).is_none()
-            {
+        for decl in identity_declarations(ast) {
+            if self.root_of(decl).is_none() {
                 continue;
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
@@ -405,27 +413,8 @@ impl<'u> World<'u> {
         let ast = self.ast;
         let mut placements = HashMap::new();
         let mut conflicts = HashSet::new();
-        for decl in ast.decls.ids() {
-            if is_synthetic_or_invalid(ast, decl)
-                || ast.decl_extents.get(decl).is_none()
-                || !ast
-                    .semantic_parent(decl)
-                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
-                || ast.in_anonymous_namespace(decl)
-                || matches!(
-                    ast.decls.get(decl).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::UsingDirective
-                        | DeclKind::StaticAssert
-                        | DeclKind::Empty
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-                || ast
-                    .spec_info(decl)
-                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
-                || self.root_of(decl).is_none()
-            {
+        for decl in identity_declarations(ast) {
+            if self.root_of(decl).is_none() {
                 continue;
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
@@ -704,11 +693,7 @@ impl<'u> World<'u> {
     /// ([expr.prim.lambda.closure]/2) while its text, and every name written in it,
     /// is the declaration's. Any other declaration: Kiln's lexical context.
     fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        match ast.closure_owner(x) {
-            Some(o) if o != ast.closure_owner_default(ast.first(x)) => Some(o),
-            _ => ast.decls.lexical_ctx(x),
-        }
+        super::super::holder::closure_text_ctx(self.ast, &mut self.holders.borrow_mut(), x)
     }
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the

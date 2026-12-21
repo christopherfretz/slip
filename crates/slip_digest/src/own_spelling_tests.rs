@@ -41,6 +41,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
     );
@@ -1636,4 +1637,307 @@ fn wp329_conversion_id_inside_an_opaque_profile_fails_closed() {
         }),
         "{units:?}"
     );
+}
+
+/// WP-467: the `TinyPtrVector` shape. `{conv}` names a conversion from the
+/// conversion function template's body.
+fn wp467_tiny(conv: &str) -> String {
+    format!(
+        "namespace other {{ template <typename T> struct ArrayRef {{}}; }}\n\
+         namespace legacy {{\n\
+         template <typename T> struct ArrayRef {{ ArrayRef(); }};\n\
+         template <typename T, typename A = int> struct Vec {{ Vec(); }};\n\
+         template <typename T> using Ref = ArrayRef<T>;\n\
+         template <typename EltTy> class TinyPtrVector {{\n\
+         public:\n\
+           typedef ArrayRef<EltTy> Own;\n\
+           operator ArrayRef<EltTy>() const;\n\
+           operator ArrayRef<EltTy *>() const;\n\
+           operator const ArrayRef<EltTy> &() const;\n\
+           operator other::ArrayRef<EltTy>() const;\n\
+           operator Vec<EltTy>() const;\n\
+           operator Vec<EltTy, long>() const;\n\
+           template <typename U> operator ArrayRef<U>() const {{ return operator {conv}(); }}\n\
+         }};\n\
+         }}\n"
+    )
+}
+
+/// The digest of the conversion function template whose body names a
+/// conversion by `conv`.
+fn wp467_digest(conv: &str) -> U {
+    let name =
+        "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+    let units = units(&wp467_tiny(conv));
+    let unit = units.get(name).unwrap_or_else(|| panic!("{conv}: {:?}", units.keys()));
+    assert!(unit.causes.is_empty(), "{conv}: {unit:?}");
+    unit.clone()
+}
+
+/// spec/landed/digest/WP-467.md: a conversion-function name is compared by
+/// the type it denotes. A namespace or global qualifier, a typedef (also
+/// through the class), and a default template argument written out keep
+/// the denoted type and the digest; so does a qualified alias template.
+#[test]
+fn wp467_conversion_name_respelled_keeps_the_digest() {
+    let base = wp467_digest("ArrayRef<EltTy>");
+    for conv in
+        ["legacy::ArrayRef<EltTy>", "::legacy::ArrayRef<EltTy>", "Own", "TinyPtrVector::Own"]
+    {
+        assert_eq!(wp467_digest(conv), base, "{conv}");
+    }
+    let base = wp467_digest("Vec<EltTy>");
+    assert_eq!(wp467_digest("legacy::Vec<EltTy, int>"), base);
+    let base = wp467_digest("Ref<EltTy>");
+    assert_eq!(wp467_digest("legacy::Ref<EltTy>"), base);
+}
+
+/// spec/landed/digest/WP-467.md: a conversion-function name that denotes
+/// another type differs: another specialisation, a cv or reference change,
+/// a different default template argument, a same-spelled template in
+/// another namespace. An alias template is an operand of its own, so
+/// writing it out (or in) is a finding too (the limit the spec states).
+#[test]
+fn wp467_conversion_name_of_another_denoted_type_differs() {
+    let base = wp467_digest("ArrayRef<EltTy>");
+    for conv in [
+        "legacy::ArrayRef<EltTy *>",
+        "const legacy::ArrayRef<EltTy> &",
+        "other::ArrayRef<EltTy>",
+        "Ref<EltTy>",
+    ] {
+        assert_ne!(wp467_digest(conv), base, "{conv}");
+    }
+    let base = wp467_digest("Vec<EltTy>");
+    assert_ne!(wp467_digest("legacy::Vec<EltTy, long>"), base);
+}
+
+/// spec/landed/digest/WP-467.md: an alias template's arguments are
+/// substitution's operands although the denoted type drops them, so they
+/// stay in the operand however the alias is qualified, wherever the walk
+/// meets the alias: directly, under a pointer, in an alias's argument, in a
+/// class template's argument, in a dependent name's qualifier and in a
+/// dependent template specialisation's argument.
+#[test]
+fn wp467_alias_operand_is_kept_through_a_qualifier() {
+    let prelude = "namespace n { template<class...> using void_t = void; }\n\
+        template<class> struct W {};\n\
+        template<class> struct Q { typedef int type; };\n\
+        template<class, class> struct Q2 { typedef int type; };\n";
+    let name = "template <class> void observe(type-parameter-0-0)";
+    let digest = |conv: &str| {
+        let source = format!(
+            "{prelude}template<class T> void observe(T t) {{ (void)t.operator {conv}(); }}\n"
+        );
+        let units = units(&source);
+        assert!(units[name].causes.is_empty(), "{conv}: {:?}", units[name]);
+        units[name].digest
+    };
+    let base = digest("n::void_t<typename T::conv> *");
+    assert_eq!(digest("::n::void_t<typename T::conv> *"), base);
+    assert_ne!(digest("n::void_t<typename T::conv, int> *"), base);
+    for conv in [
+        "n::void_t<typename T::conv> *",
+        "n::void_t<n::void_t<typename T::conv>> *",
+        "W<n::void_t<typename T::conv>>",
+        "typename Q<W<n::void_t<typename T::conv>>>::type",
+        "typename Q2<n::void_t<typename T::conv>, T>::type",
+        "typename T::template R<n::void_t<typename T::conv>>",
+    ] {
+        let missing = conv.replace("T::conv", "T::missing");
+        assert_ne!(digest(conv), digest(&missing), "{conv}");
+        let global = conv.replace("n::", "::n::");
+        assert_eq!(digest(conv), digest(&global), "{conv}");
+    }
+}
+
+/// A dependent conversion whose alias can discard its written arguments.
+fn wp467_observe(prelude: &str, conv: &str) -> Digest {
+    let source = format!(
+        "namespace n {{ template<class...> using void_t = void; }}\n\
+         {prelude}\ntemplate<class T> void observe(T t) {{ (void)t.operator {conv}(); }}\n"
+    );
+    let all = units(&source);
+    let u = &all["template <class> void observe(type-parameter-0-0)"];
+    assert!(u.causes.is_empty(), "{conv}: {u:?}");
+    u.digest
+}
+
+#[test]
+fn wp467_which_alias_template_is_kept() {
+    let prelude = "template<class U> using first_void = n::void_t<typename U::other>;\n\
+                   template<class...> using void2 = void;";
+    let digest = |conv| wp467_observe(prelude, conv);
+    let base = digest("n::void_t<typename T::conv> *");
+    assert_eq!(digest("::n::void_t<typename T::conv> *"), base);
+    // Same result and arguments. Only first_void requires U::other.
+    assert_ne!(digest("first_void<typename T::conv> *"), base);
+    assert_ne!(digest("void2<typename T::conv> *"), base);
+}
+
+#[test]
+fn wp467_alias_in_a_qualifier_prefix_is_kept() {
+    let prelude = "template<class> struct Q {\n\
+        struct X { typedef int type; template<class> struct R { typedef int type; }; };\n\
+        template<class> struct R { typedef int type; }; };";
+    for conv in [
+        // X cannot be resolved before substitution, so Kiln records an identifier prefix.
+        "typename T::template N<n::void_t<typename T::conv>>::X::type *",
+        "typename Q<n::void_t<typename T::conv>>::X::type *",
+        "typename Q<n::void_t<typename T::conv>>::template R<T>::type *",
+        "typename Q<n::void_t<typename T::conv>>::X::template R<T>::type *",
+    ] {
+        let missing = conv.replace("T::conv", "T::missing");
+        assert_ne!(wp467_observe(prelude, conv), wp467_observe(prelude, &missing), "{conv}");
+    }
+}
+
+/// Compare only the operand. The conversion's canonical name independently
+/// includes the expression and would mask a missing argument entry.
+#[test]
+fn wp467_class_expression_is_in_the_conversion_operand() {
+    let digest = |target: &str| {
+        let src = format!(
+            "template<int> struct I {{}};\n\
+             template<class T> void observe(T t) {{ (void)t.operator {target} *(); }}"
+        );
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++26",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &|_| Vec::new(),
+                    inclusions: Some(p.inclusions()),
+                };
+                let mut targets = (1..=p.ast.exprs.len())
+                    .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+                    .filter_map(|e| p.ast.exprs.conv_written_type(e));
+                let ty = targets.next().expect("written conversion target");
+                assert!(targets.next().is_none());
+                let rules = RuleTable::empty();
+                let result =
+                    crate::expr_dep::conversion_type_digest(&mut Walk::new(&input, &rules), ty);
+                assert_eq!(result.cause, None, "{target}");
+                result.digest
+            },
+        )
+        .unwrap()
+    };
+    // Even an empty operand list has the closing marker required by §2.5.
+    let mut empty = Stream::scratch();
+    empty.opt(false);
+    assert_eq!(digest("T"), empty.finish(crate::stream::TYPE_TAG).digest);
+    assert_ne!(digest("I<sizeof(T)>"), digest("I<sizeof(T *)>"));
+}
+
+/// Build the grouped packs and converted values explicitly. An ordinary
+/// source argument list can be flat and keep an integer as an expression.
+/// The two inner alias specialisations have the same canonical type.
+#[test]
+fn wp467_conversion_packs_and_value_types_keep_nested_aliases() {
+    use slip_kiln::kiln::ast::consts::{IntBits, Scalar};
+    use slip_kiln::kiln::ast::types::{TemplateArg, TemplateName, TypeContext};
+    use slip_kiln::kiln::ast::{Ast, QualType};
+    use slip_kiln::kiln::source::SourceManager;
+    use slip_kiln::kiln::source::symbol::Interner;
+    use std::sync::Arc;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let template = |index| TemplateName::CanonTemplateTemplateParm { depth: 0, index, pack: false };
+    let inner = ast.types.template_name(template(0));
+    let outer = ast.types.template_name(template(1));
+    let mut integer = |n| {
+        ast.consts
+            .push_scalar(Scalar::Int {
+                ty: QualType::INT,
+                signed: true,
+                bits: IntBits::from_i128(32, n),
+            })
+            .unwrap()
+    };
+    let (value, other) = (integer(7), integer(8));
+    // Substitution reads the converted value even when the alias ignores it.
+    let mut converted = |n| {
+        let args = ast.types.arg_list(&[TemplateArg::value(QualType::INT, n)]);
+        ast.types.template_specialization(outer, args, Some(QualType::VOID), true)
+    };
+    let (seven, eight) = (converted(value), converted(other));
+    let mut targets = |arg| {
+        let args = ast.types.arg_list(&[TemplateArg::ty(arg)]);
+        let alias = ast.types.template_specialization(inner, args, Some(QualType::INT), true);
+        let list = ast.types.arg_list(&[TemplateArg::ty(alias)]);
+        let pack = ast.types.arg_list(&[TemplateArg::pack(list)]);
+        let values = ast.types.arg_list(&[TemplateArg::value(alias, value)]);
+        [
+            ast.types.template_specialization(outer, pack, None, false),
+            ast.types.template_specialization(outer, pack, Some(QualType::VOID), true),
+            ast.types.template_specialization(outer, values, Some(QualType::VOID), true),
+            ast.types.template_specialization(outer, values, None, false),
+        ]
+    };
+    let left = targets(QualType::INT);
+    let right = targets(QualType::VOID);
+    let sm = SourceManager::new();
+    let input = Input { ast: &ast, sm: &sm, subject_path: &|_| Vec::new(), inclusions: None };
+    let rules = RuleTable::empty();
+    let digest = |ty| {
+        let result = crate::expr_dep::conversion_type_digest(&mut Walk::new(&input, &rules), ty);
+        assert_eq!(result.cause, None);
+        result.digest
+    };
+    assert_eq!(ast.types.canonical(seven), ast.types.canonical(eight));
+    assert_ne!(digest(seven), digest(eight), "alias value 7 vs 8");
+    for ((a, b), case) in left.into_iter().zip(right).zip([
+        "class pack",
+        "alias pack",
+        "alias value type",
+        "class value type",
+    ]) {
+        assert_eq!(ast.types.canonical(a), ast.types.canonical(b), "{case}");
+        assert_ne!(digest(a), digest(b), "{case}");
+    }
+}
+
+/// spec/landed/digest/WP-467.md: the walk enters a typedef's underlying
+/// type, so a member typedef's alias argument is the use's operand too.
+#[test]
+fn wp467_alias_operand_is_kept_through_a_typedef() {
+    let digest = |member: &str| {
+        let source = format!(
+            "template<class...> using void_t = void;\n\
+             template<class T> struct H {{\n\
+               typedef void_t<typename T::{member}> V;\n\
+               void f(T t) {{ (void)t.operator V *(); }}\n\
+             }};\n"
+        );
+        let units = units(&source);
+        let f = units.iter().find(|(n, _)| n.ends_with("::f(type-parameter-0-0)"));
+        let (_, unit) = f.unwrap_or_else(|| panic!("{:?}", units.keys()));
+        assert!(unit.causes.is_empty(), "{unit:?}");
+        unit.digest
+    };
+    assert_ne!(digest("conv"), digest("missing"));
+}
+
+/// spec/landed/digest/WP-467.md: a level the walk does not enter (here a
+/// member pointer, whose class drops the alias's argument) carries
+/// `spelling/conversion-name`, as before.
+#[test]
+fn wp467_a_level_the_walk_does_not_enter_is_a_cause() {
+    let source = "template<class...> using void_t = void;\n\
+        template<class> struct W {};\n\
+        template<class T> void observe(T t) { (void)t.operator int W<void_t<typename T::conv>>::*(); }\n";
+    let units = units(source);
+    let unit = &units["template <class> void observe(type-parameter-0-0)"];
+    assert!(unit.causes.contains(&Cause::Unaccounted("spelling/conversion-name")), "{unit:?}");
 }
