@@ -229,6 +229,7 @@ mod tests {
                     transform: None,
                     post: None,
                     files: None,
+                    base_image: None,
                 })
                 .unwrap();
             assert_eq!(shard.outcome.status, Status::Ok);
