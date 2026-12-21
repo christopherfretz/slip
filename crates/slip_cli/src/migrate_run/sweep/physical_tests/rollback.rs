@@ -138,6 +138,35 @@ fn wp471_a_staying_declaration_cannot_take_a_wrap() {
 }
 
 #[test]
+fn wp471_a_policy_stayer_cannot_take_a_wrap_in_a_renamed_opening() {
+    let table = repairs_at_origin();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let at = site(FILE, 42, 43);
+    // The ordinary step filters subjects through the mover set. Give the
+    // selector the full refuted site to exercise its own eligibility check.
+    for moving in [false, true] {
+        let mut p = plan(Reason::SpellRejected);
+        let mut movers = BTreeSet::from([OTHER]);
+        if moving {
+            movers.insert(MOVING);
+        }
+        let subjects = p.ladders.sites[&at].subjects.clone();
+        assert_eq!(subjects, BTreeSet::from([MOVING]));
+        assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+        assert!(p.pins.is_empty());
+        let choice = p.trials.choose(cx, &mut p.ladders, &at, subjects, &movers, &p.pins, 1);
+        let [record] = p.trials.records.as_slice() else { panic!() };
+        let kind = if moving { "wrap" } else { "no_subject" };
+        assert_eq!(record.get("kind").unwrap().as_str(), Some(kind));
+        assert_eq!(choice.trial, moving);
+        assert_eq!(choice.keys.contains(&MOVING), moving);
+        let cuts = p.ladders.sites.keys().filter(|s| matches!(s, Site::Insert(_))).count();
+        assert_eq!(cuts, if moving { 2 } else { 0 });
+    }
+}
+
+#[test]
 fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
     let table = Physical::default();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();

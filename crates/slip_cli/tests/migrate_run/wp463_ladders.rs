@@ -156,6 +156,43 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
     );
 }
 
+fn check_opening_pins(class: &str, source: &str, summary: &Value) {
+    let result = report(summary);
+    let pins = rows(result, "pins");
+    // Only these two openings have a held member and other movers
+    // sharing its namespace-name write. The consequences are stayers,
+    // while blame still counts just the direct site or unit.
+    let tied = match class {
+        "pasted" => 1,      // k holds kv
+        "found_split" => 2, // k holds the moving overload and unrelated
+        _ => 0,
+    };
+    let same_side = |pin: &Value| get_str(pin, "reason") == Some("same_side");
+    let reset = rows(result, "shared_writes");
+    assert_eq!(reset.len(), tied, "{class} {pins:?}");
+    assert!(!pins.iter().any(same_side));
+    if tied > 0 {
+        assert_eq!(pins.len(), 1);
+        assert!(reset.iter().all(|k| rows(summary.get("sides").unwrap(), "stayers").contains(k)));
+        let sides = summary.get("sides").unwrap();
+        assert!(rows(sides, "movers").is_empty());
+        assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
+        let first = &rows(result, "blame")[0];
+        for pin in pins {
+            assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+            if class == "found_split" {
+                assert_eq!(pin.get("unit"), Some(&Value::Bool(true)));
+            } else {
+                assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+                assert_eq!(get_u64(pin, "rung"), Some(0));
+                assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
+                assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+                assert_eq!(get_u64(first, "units_refuted"), Some(0));
+            }
+        }
+    }
+}
+
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
@@ -213,6 +250,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
+        check_opening_pins(class, source, &summary);
         if class == "tag_declares" {
             // WP-471. The two offers for S in sizeof(S) have no
             // observable binding. Neither absence can authorize a pin.
@@ -290,6 +328,7 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert_eq!(get_u64(shared, "rung"), Some(0));
     let rejected = rows(shared, "refutations");
     assert_eq!(get_u64(&rejected[0], "rung"), Some(1));
+    assert!(rows(shared, "base_readers").is_empty());
     assert!(get_u64(result, "judge_rounds").unwrap() <= 3);
     // A reset after abandonment would also leave every site at zero.
     // Require a judged identity after withdrawal of the rejected reader.
@@ -298,6 +337,7 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     let withdrawal = result.get("withdrawal").unwrap();
     let [recheck] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
     let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert!(event.get("base_only").is_none());
     assert_eq!(event.get("verify_round"), result.get("terminal_verify_round"));
     assert_eq!(
         rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
