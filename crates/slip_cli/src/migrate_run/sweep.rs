@@ -25,6 +25,7 @@ use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 pub(super) mod anchors;
 mod baseline;
+mod body_trials;
 mod census;
 mod cursor;
 mod directives;
@@ -48,6 +49,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 
 #[derive(Default)]
 pub(super) struct Sweep {
+    macro_trials: body_trials::Trials,
     declarations: census::Declarators,
     proposals: Proposals,
     readers: BTreeMap<Vec<u8>, Digest>,
@@ -82,9 +84,20 @@ impl Sweep {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
-        self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+        self.proposals
+            .add_shard_with(shard, 0, |claim, write| self.macro_trials.stage(claim, write))
+            .map_err(Failure::Input)?;
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
+                if c.tiers & slip_model::edits::tiers::T2 != 0 {
+                    let path = &edits.files[c.file as usize].path;
+                    let at = site(path, c.lo, c.hi);
+                    self.macro_trials.observe(&at, shard.observer, c);
+                    if c.notes.iter().any(|n| n == b"admit_body_trial") {
+                        self.proposals.observe(at, &c.subjects, Reason::SpellRejected);
+                    }
+                }
+
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
                     let path = &edits.files[c.file as usize].path;
                     let at = site(path, c.lo, c.hi);
@@ -240,6 +253,7 @@ impl Sweep {
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
+        let body_skips = self.macro_trials.finish(&mut self.proposals);
         offers.propose(&mut self.proposals);
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
@@ -273,6 +287,7 @@ impl Sweep {
             .cloned()
             .collect();
         Projection {
+            body_skips,
             ladders,
             declarations: self.declarations,
             definitions: self.definitions,
@@ -440,6 +455,7 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    body_skips: Vec<Value>,
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
     missing_view: BTreeMap<Site, Site>,

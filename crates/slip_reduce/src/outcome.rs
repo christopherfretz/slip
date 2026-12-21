@@ -382,7 +382,7 @@ pub(crate) fn chosen_range(
     let crate::ladder::Rung::Write { pieces, token: None } = ladder.chosen() else {
         return Ok(out);
     };
-    // Sidecar spellings inherit the original record. A stringized
+    // Sidecar spellings inherit the original record. A refused
     // argument keeps its T1 provenance and invocation in the overlay.
     let exact = claims.iter().position(|(s, p, _)| *s == Stance::Replace && p == pieces);
     let index = exact
@@ -393,7 +393,9 @@ pub(crate) fn chosen_range(
             claims.iter().position(|(stance, _, v)| {
                 *stance == Stance::Refuse
                     && v.tiers & !tiers::T0 == tiers::T1
-                    && v.notes.iter().any(|n| n.starts_with(b"stringized "))
+                    && v.notes
+                        .iter()
+                        .any(|n| n.starts_with(b"stringized ") || n == b"admit_argument_trial")
             })
         })
         .ok_or("a ladder spelling has no map record")?;

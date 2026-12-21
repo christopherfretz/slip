@@ -89,6 +89,10 @@ impl Run {
     }
 
     fn accepted(&self, readers: usize) {
+        self.accepted_as(readers, "confirmed");
+    }
+
+    fn accepted_as(&self, readers: usize, comparison: &str) {
         let result = report(&self.summary);
         assert!(rows(result, "pins").is_empty(), "{result:?}");
         let [pass] = rows(result, "blame") else { panic!("{result:?}") };
@@ -99,7 +103,7 @@ impl Run {
         assert!(rows(write, "classes").iter().any(|v| v.as_str() == Some("spell_rejected")));
         assert_eq!(get_u64(write, "candidates"), Some(1));
         assert_eq!(get_u64(write, "rung"), Some(1));
-        assert_eq!(get_str(write, "comparison"), Some("confirmed"));
+        assert_eq!(get_str(write, "comparison"), Some(comparison));
         assert!(rows(write, "refutations").is_empty());
         let patch = fs::read_to_string(self.root.join("final.patch")).unwrap();
         assert!(patch.contains("::acme::KnownBits::shl(1,2)"), "{patch}");
@@ -187,9 +191,14 @@ fn wp513_pasted_and_stringized_operand_has_no_offer() {
 }
 
 #[test]
-fn wp513_argument_delivered_from_body_text_has_no_offer() {
+fn wp520_body_delivery_gets_a_definition_write_instead_of_an_argument_offer() {
     let body = "#define FIXED() EXPECT_EQ(KnownBits::shl(1,2), 2)\ninline void test(){FIXED();}\n";
-    Run::map("wp513-body", "", EXPECT, body, None).no_offer();
+    let run = Run::map("wp513-body", "", EXPECT, body, None);
+    run.accepted_as(1, "reader");
+    let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+    assert!(patch.contains("+#define FIXED() EXPECT_EQ(::acme::KnownBits::shl(1,2), 2)"));
+    assert!(rows(report(&run.summary), "pins").is_empty());
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"));
 }
 
 #[test]

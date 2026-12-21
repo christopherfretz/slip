@@ -4335,6 +4335,9 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+[WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
+when the admitting lookup gives no answer under `--site-ladders`.
+
 With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
 also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains

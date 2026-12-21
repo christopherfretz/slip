@@ -396,7 +396,15 @@ impl Projection {
     }
 
     pub(super) fn skipped_sites(&self) -> Value {
-        Value::Array(self.trace.cursor.skipped.iter().map(blame::location).collect())
+        Value::Array(
+            self.trace
+                .cursor
+                .skipped
+                .iter()
+                .map(blame::location)
+                .chain(self.body_skips.iter().cloned())
+                .collect(),
+        )
     }
 }
 
