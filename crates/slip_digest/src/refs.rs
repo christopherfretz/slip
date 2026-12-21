@@ -134,6 +134,15 @@ impl Walk<'_> {
                 }
             }
             KeyRes::None(cause) => {
+                // A keyless local must already have a declaration in this
+                // unit. Never allocate its identity at the reference.
+                if cause == Some(crate::keys::LOCAL_ENTITY)
+                    && let Some(&n) = self.unit.locals.get(&ast.first(d))
+                {
+                    self.unit.local_uses += 1;
+                    s.uv(REF_LOCAL).uv(n);
+                    return;
+                }
                 s.uv(REF_NONE);
                 s.indeterminate(cause.unwrap_or(Cause::Unaccounted("ref/no-key")));
             }

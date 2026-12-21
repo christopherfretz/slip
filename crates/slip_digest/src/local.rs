@@ -1039,7 +1039,7 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
 /// block-scope function a `ref` and what its parameters hold; a
 /// `static_assert`, a `consteval` block, a template parameter and a
 /// lifetime-extended temporary their stream, with no ordinal (§9, §5.2
-/// "parent"); a typedef or alias its stream, with no ordinal; a
+/// "parent"); a typedef or alias its ordinal and stream; a
 /// using-declaration, using-directive or empty declaration nothing. A local class, enumeration or closure type
 /// its number and its stream ([`local_type`]); a member of one its key
 /// and its stream ([`member`]). A kind §2.4 does not name is
@@ -1075,7 +1075,13 @@ pub(crate) fn write_decl(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         // Its aliased type, with what its spelling holds beyond the
         // profile (digest-kinds §4.4 "Spellings", rule 4): an unused
         // alias's lookup is still the function's.
-        DeclKind::Typedef | DeclKind::TypeAlias => w.decl_stream(s, d, d),
+        DeclKind::Typedef | DeclKind::TypeAlias => {
+            // A site-9 row or an aligned type can name the alias itself.
+            // Assign its identity here, before any use, so switching
+            // between aliases of the same type changes the reference.
+            s.uv(ordinal(w, d));
+            w.decl_stream(s, d, d);
+        }
         // What a qualifier or an enumeration's name holds as written
         // (digest-kinds §4.4 "Spellings", rule 11).
         DeclKind::Using | DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
@@ -1745,6 +1751,62 @@ mod tests {
             assert_eq!(sa.as_bytes()[1..], sb.as_bytes()[1..]);
             // Met again, the same ordinal.
             assert_eq!(write(w, a).as_bytes(), sa.as_bytes());
+        });
+    }
+
+    // WP-540. The definition and every use must agree on one ordinal,
+    // including when the aliases have the same canonical type.
+    #[test]
+    fn wp540_alias_references_use_the_declaration_ordinal_only_in_its_unit() {
+        with_walk("void f() { typedef int A; using B = int; }", |w| {
+            let a = named(w, "A", DeclKind::Typedef)[0];
+            let b = named(w, "B", DeclKind::TypeAlias)[0];
+            let first = write(w, a);
+            let second = write(w, b);
+            assert_eq!(first.as_bytes()[0], 0);
+            assert_eq!(second.as_bytes()[0], 1);
+            assert_eq!(&first.as_bytes()[1..], &second.as_bytes()[1..]);
+            for (entity, n) in [(b, 1), (a, 0), (b, 1)] {
+                let uses = w.unit.local_uses;
+                let mut r = Stream::new();
+                w.write_ref(&mut r, entity);
+                assert_eq!(r.cause(), None);
+                assert_eq!(r.as_bytes(), &[crate::refs::REF_LOCAL as u8, n]);
+                assert_eq!(w.unit.local_uses, uses + 1);
+            }
+            drop(w.take_unit());
+            let mut other = Stream::new();
+            w.write_ref(&mut other, b);
+            assert_eq!(other.cause(), Some(crate::keys::LOCAL_ENTITY));
+            assert!(w.unit.locals.is_empty());
+        });
+    }
+
+    // A member of a local class is written in place too. Its own key
+    // takes precedence over any ordinal in the enclosing stream.
+    #[test]
+    fn wp540_local_class_member_alias_keeps_its_key() {
+        with_walk("void f() { struct C { using A = int; }; C::A a; }", |w| {
+            let a = named(w, "A", DeclKind::TypeAlias)[0];
+            assert_eq!(write(w, a).cause(), None);
+            let mut r = Stream::new();
+            w.write_ref(&mut r, a);
+            assert_eq!(r.cause(), None);
+            assert_eq!(r.as_bytes()[0], crate::refs::REF_UNIT as u8);
+        });
+    }
+
+    // An ordinal must never mask a distinct refusal from the key walk.
+    #[test]
+    fn wp540_numbered_alias_keeps_a_key_depth_failure() {
+        with_walk("void f() { using A = int; }", |w| {
+            let a = named(w, "A", DeclKind::TypeAlias)[0];
+            assert_eq!(write(w, a).cause(), None);
+            w.depth = crate::walk::DEPTH_LIMIT;
+            w.max_depth = w.depth;
+            let mut r = Stream::new();
+            w.write_ref(&mut r, a);
+            assert_eq!(r.cause(), Some(crate::walk::TOO_DEEP));
         });
     }
 
