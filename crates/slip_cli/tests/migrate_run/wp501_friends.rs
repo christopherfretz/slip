@@ -119,3 +119,142 @@ int main() { legacy::DynamicAPInt a{3}; a.m(); return 3L == a ? 0 : 1; }
         wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
     }
 }
+
+fn audited_openings(tag: &str, headers: &[(&str, &str)], source: &str, movers: u64) {
+    let root = test_root(&format!("wp501-{tag}"));
+    let summary = run_with_options(&root, "10", source, "", headers, &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    wp495_census::check(&summary, movers, 0, 100.0, &[]);
+    let ladder = wp463_ladders::report(&summary);
+    assert!(rows(ladder, "moved_without_span").is_empty(), "{ladder:?}");
+    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let image =
+        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
+    // Each header has one opening. Check the applied interval and the
+    // complete published bytes, including every separate redeclaration.
+    for &(name, text) in headers {
+        let path = root.join("src").join(name);
+        let index = image.find(path.as_os_str().as_bytes()).unwrap();
+        let file = &image.files[index];
+        let [span] = file.spans.as_slice() else { panic!("{name}: {:?}", file.spans) };
+        let lo = text.find("legacy").unwrap() as u64;
+        assert_eq!((span.pre_lo, span.pre_hi), (lo, lo + 6));
+        assert_eq!((span.post_lo, span.post_hi), (lo, lo + 4));
+        let bytes = store.read_blob(&file.post.content).unwrap().unwrap();
+        assert_eq!(bytes, text.replacen("legacy", "acme", 1).as_bytes());
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+void acme::"), "{patch}");
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+}
+
+#[test]
+fn wp501_friend_operators_and_named_functions_in_one_header() {
+    let headers = [(
+        "DynamicAPInt.h",
+        "#pragma once
+namespace legacy {
+struct DynamicAPInt {
+    long value;
+    friend bool operator==(long, const DynamicAPInt&);
+    friend bool operator==(const DynamicAPInt&, long);
+    friend DynamicAPInt& operator+=(DynamicAPInt&, long);
+    friend DynamicAPInt abs(DynamicAPInt);
+    friend DynamicAPInt gcd(DynamicAPInt, DynamicAPInt);
+    void m();
+};
+inline bool operator==(long n, const DynamicAPInt& a) { return a.value == n; }
+inline bool operator==(const DynamicAPInt& a, long n) { return n == a.value; }
+inline DynamicAPInt& operator+=(DynamicAPInt& a, long n) { a.value += n; return a; }
+inline DynamicAPInt abs(DynamicAPInt a) { return a; }
+DynamicAPInt gcd(DynamicAPInt, DynamicAPInt);
+}
+",
+    )];
+    let source = r#"#include "DynamicAPInt.h"
+void legacy::DynamicAPInt::m() {}
+int main() { legacy::DynamicAPInt a{}; a.m(); a += 2L; return 2L == a && abs(a) == 2L ? 0 : 1; }
+"#;
+    audited_openings("friend-operators-and-named-functions-in-one-header", &headers, source, 6);
+}
+
+#[test]
+fn wp501_friend_classes_first_declared_without_definitions() {
+    let headers = [(
+        "BalancedPartitioning.h",
+        "#pragma once
+namespace legacy {
+struct BalancedPartitioning {
+    friend class X;
+    friend class Y;
+    friend class Z;
+    friend class W;
+    void m();
+};
+}
+",
+    )];
+    let source = r#"#include "BalancedPartitioning.h"
+void legacy::BalancedPartitioning::m() {}
+int main() { legacy::BalancedPartitioning a{}; a.m(); return 0; }
+"#;
+    audited_openings("friend-classes-first-declared-without-definitions", &headers, source, 5);
+}
+
+#[test]
+fn wp501_friend_class_defined_later_in_the_same_header() {
+    let headers = [(
+        "SmallPtrSet.h",
+        "#pragma once
+namespace legacy {
+struct SmallPtrSet { friend class X; void m(); };
+class X {};
+}
+",
+    )];
+    let source = r#"#include "SmallPtrSet.h"
+void legacy::SmallPtrSet::m() {}
+int main() { legacy::SmallPtrSet a{}; a.m(); return 0; }
+"#;
+    audited_openings("friend-class-defined-later-in-the-same-header", &headers, source, 2);
+}
+
+#[test]
+fn wp501_friend_class_declared_forwarded_and_defined_in_three_headers() {
+    let headers = [
+        (
+            "APFloat.h",
+            "#pragma once
+namespace legacy { class APSInt; }
+",
+        ),
+        (
+            "APInt.h",
+            "#pragma once
+namespace legacy {
+struct APInt { friend class APSInt; void m(); };
+}
+",
+        ),
+        (
+            "APSInt.h",
+            r#"#pragma once
+#include "APInt.h"
+namespace legacy { class APSInt {}; }
+"#,
+        ),
+    ];
+    let source = r#"#include "APInt.h"
+#include "APFloat.h"
+#include "APSInt.h"
+void legacy::APInt::m() {}
+int main() { legacy::APInt a{}; a.m(); return 0; }
+"#;
+    audited_openings(
+        "friend-class-declared-forwarded-and-defined-in-three-headers",
+        &headers,
+        source,
+        2,
+    );
+}
