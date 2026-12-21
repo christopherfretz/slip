@@ -66,6 +66,8 @@ struct Element {
     cause: Option<usize>,
     state: &'static str,
     harmed: BTreeSet<Digest>,
+    grew: bool,
+    progress: bool,
     deferred: bool,
     reapplied: usize,
     isolation: Option<isolation::Evidence>,
@@ -139,6 +141,7 @@ impl Element {
 #[derive(Default)]
 pub(super) struct Audit {
     contexts: BTreeMap<(u64, Origin), birth::Parents>,
+    context_readers: BTreeMap<(u64, Origin), BTreeSet<Digest>>,
     excluded: BTreeSet<(u64, Origin)>,
     present: birth::Parents,
     elements: Vec<Element>,
@@ -194,6 +197,8 @@ impl Audit {
             cause: None,
             state: "trial",
             harmed: BTreeSet::new(),
+            grew: false,
+            progress: false,
             deferred: false,
             reapplied: 0,
         });
@@ -317,6 +322,8 @@ impl Audit {
             cause,
             state,
             harmed: BTreeSet::new(),
+            grew: false,
+            progress: false,
             deferred: false,
             reapplied: 0,
             isolation: None,
@@ -647,6 +654,10 @@ impl Audit {
                 ("elements", Value::Array(links)),
             ]));
         }
+        if !previous.rejected.is_disjoint(&current.rejected) {
+            blame.report_unplaced();
+        }
+        self.compare_sites(&trial, previous, current, ladders, table);
         self.measured.clone_from(&trial);
         self.settle_trials(trial, current, blame);
     }
@@ -663,7 +674,7 @@ impl Audit {
                 Origin::Site(site) => current.refuted.contains(site),
                 Origin::Unit(k) => blame.units.contains_key(k),
             };
-            e.state = if still_refuted {
+            e.state = if e.grew || still_refuted {
                 "refuted"
             } else if !blame.uncharged.is_empty() {
                 "unattributed"
@@ -682,6 +693,7 @@ impl Audit {
     }
 }
 
+mod own;
 mod schedule;
 
 // Decisions use the same participant join and first diagnostic as the audit.
@@ -813,6 +825,10 @@ impl Decisions {
 }
 
 impl Element {
+    fn useful(&self) -> bool {
+        self.progress && self.harmed.is_empty()
+    }
+
     fn direct_rejection(&self, blame: &blame::Round, ladders: &Ladders) -> bool {
         self.requesters.values().any(|r| r.spent.is_some())
             || match &self.origin {

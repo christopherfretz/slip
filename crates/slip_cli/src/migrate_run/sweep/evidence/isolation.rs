@@ -567,7 +567,7 @@ impl Projection {
                     independent.remove(&Site::Range(r.clone()));
                 }
             }
-            if direct || e.harmed.len() > e.signals.helped.len() {
+            if e.grew || !e.useful() && (direct || e.harmed.len() > e.signals.helped.len()) {
                 e.reject(self.last_round, &BTreeSet::new(), "direct_or_excess_harm");
                 if let Some(at) = missing_view {
                     e.state = "reverted";
@@ -682,20 +682,18 @@ impl Projection {
         if let Some(control) = &q.control
             && (fresh || !q.active.is_empty())
         {
-            let harm: BTreeSet<_> = current
-                .rejected
-                .intersection(&control.judged.accepted)
-                .chain(&q.added)
-                .copied()
-                .collect();
+            let harm: BTreeSet<_> =
+                current.rejected.intersection(&control.judged.accepted).copied().collect();
             let active = &q.active;
             let inseparable = self.trace.ledger.audit.groups(active).len() == 1;
             let mut remaining = Vec::new();
             let mut reject = Vec::new();
             for &id in active {
                 let e = &mut self.trace.ledger.audit.elements[id];
-                if e.direct_rejection(blame, &self.ladders)
-                    || e.harmed.len() > e.signals.helped.len()
+                if e.grew
+                    || (inseparable || !e.useful())
+                        && (e.direct_rejection(blame, &self.ladders)
+                            || e.harmed.len() > e.signals.helped.len())
                     || (inseparable && !harm.is_empty())
                 {
                     let readers = if inseparable { harm.clone() } else { e.harmed.clone() };
@@ -801,15 +799,16 @@ impl Projection {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
         let audit = &self.trace.ledger.audit;
+        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
-            && (ongoing.as_ref().is_some_and(|q| !q.added.is_empty())
+            && (grew
                 || !blame.newly_rejected.is_empty()
                 || audit
                     .measured
                     .iter()
                     .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
         if !audit.measured.is_empty()
-            && (fresh_failed || (ongoing.is_none() && !blame.uncharged.is_empty()))
+            && (fresh_failed || (ongoing.is_none() && (grew || !blame.uncharged.is_empty())))
         {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.

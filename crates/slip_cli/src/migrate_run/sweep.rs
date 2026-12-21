@@ -1679,6 +1679,7 @@ impl Projection {
                 basis.tracks,
                 &verdict,
                 &self.ladders,
+                self.trace.ledger.previous.as_ref().map(|j| &j.rejected),
             );
             self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // A rejected spelling steps first. On exhaustion, keep the

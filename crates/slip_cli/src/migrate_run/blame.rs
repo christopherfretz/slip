@@ -488,6 +488,7 @@ fn run_wide(
 
 #[derive(Clone, Default)]
 pub(super) struct Signals {
+    pub counts: BTreeMap<(Digest, &'static str), usize>,
     pub readers: BTreeSet<Digest>,
     pub helped: BTreeSet<Digest>,
     pub first: Option<bool>,
@@ -536,6 +537,24 @@ pub(super) struct Round {
 }
 
 impl Round {
+    pub fn report_unplaced(&mut self) {
+        for row in &mut self.rows {
+            if row.get("blame").and_then(Value::as_str) != Some("unattributed") {
+                continue;
+            }
+            let cause = match row.get("reason").and_then(Value::as_str) {
+                Some("diagnostic") => "no_unique_preimage_site",
+                Some("finding") => "no_unique_finding_target",
+                Some("rejected_reader") => "no_judge_record",
+                _ => "no_ownership_or_spelling_target",
+            };
+            if let Value::Object(fields) = row {
+                fields.push(("cause".into(), Value::Str(cause.into())));
+            }
+            *self.counts.entry(cause.into()).or_default() += 1;
+        }
+    }
+
     pub fn exclude_sites(&mut self, excluded: &BTreeSet<Site>) {
         if excluded.is_empty() {
             return;
@@ -562,6 +581,9 @@ impl Round {
         let row = self.sites.entry(at.clone()).or_default();
         row.vote = true;
         row.readers.extend(readers);
+        for &reader in readers {
+            row.counts.entry((reader, "repair")).or_insert(1);
+        }
         row.helped.extend(readers);
         self.failures.entry(at.clone()).or_insert("repair");
     }
@@ -586,6 +608,9 @@ impl Round {
         };
         if let Some(signals) = signals {
             signals.readers.extend(reader);
+            if let Some(id) = reader {
+                *signals.counts.entry((id, reason)).or_default() += 1;
+            }
             // A placed ownership issue is a direct judgment on the
             // declaration, never a secondary parser diagnostic.
             if matches!(reason, "finding" | "binding" | "spelling")

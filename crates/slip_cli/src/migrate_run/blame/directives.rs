@@ -119,6 +119,7 @@ impl Round {
         tracks: &[UnitTrack],
         verdict: &publication::Verdict,
         ladders: &Ladders,
+        previous: Option<&BTreeSet<Digest>>,
     ) -> BTreeSet<Site> {
         let mut undo = BTreeSet::new();
         for at in pairs {
@@ -130,7 +131,13 @@ impl Round {
                 continue;
             }
             for t in tracks {
-                if verdict.rejected.contains_key(&t.observer) && t.inputs.contains(path) {
+                // Reading this file is no new evidence against a directive
+                // when the same reader was already rejected. Its diagnostics,
+                // findings and actual route votes still count independently.
+                if verdict.rejected.contains_key(&t.observer)
+                    && t.inputs.contains(path)
+                    && previous.is_none_or(|old| !old.contains(&t.observer))
+                {
                     self.add(
                         Some(t.observer),
                         "directive_pair",

@@ -2,6 +2,7 @@
 //! present in each projection, independently of the audit's claimed subset.
 use super::*;
 mod wp528;
+mod wp534;
 use slip_model::migrate::MigrateRule;
 
 const THIRD: Digest = Digest([31; 32]);
@@ -61,13 +62,22 @@ impl Run {
         failure: Option<Site>,
         diagnostics: &[&str],
     ) -> (blame::Round, bool) {
+        self.judge_votes(rejected, failure, diagnostics, blame::Round::default())
+    }
+
+    fn judge_votes(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        mut blame: blame::Round,
+    ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
         p.trace.decisions.pass = self.round;
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &self.table, rule: &rule };
-        let mut blame = blame::Round::default();
         for &message in diagnostics {
             let d =
                 crate::verify_diagnostics::Diagnostic { message: message.into(), sites: vec![] };
@@ -423,7 +433,7 @@ fn wp523_fresh_spelling_advances_the_control_before_the_next_solo() {
 }
 
 #[test]
-fn wp523_rejected_reader_charges_only_additional_evidence() {
+fn wp523_added_evidence_without_a_site_is_reported_without_blame() {
     for (rows, harm) in [
         (&["a", "b"][..], false),
         (&["a"][..], false),
@@ -440,9 +450,9 @@ fn wp523_rejected_reader_charges_only_additional_evidence() {
         assert_eq!(field(&control, "not_caused"), usize::from(!harm));
         let (probe, more) = run.judge_rows(&[THIRD], None, rows);
         assert_eq!(field(&probe, "added_evidence"), usize::from(harm));
-        assert_eq!(more, harm);
-        assert_eq!(run.elements()[0].state, if harm { "refuted" } else { "accepted" });
-        assert_eq!(run.elements()[0].harmed.contains(&THIRD), harm);
+        assert!(!more);
+        assert_eq!(run.elements()[0].state, "accepted");
+        assert!(run.elements()[0].harmed.is_empty());
     }
 }
 
