@@ -6126,3 +6126,6 @@ mod wp493;
 
 #[path = "verify_job/wp487.rs"]
 mod wp487;
+
+#[path = "verify_job/zz_wp487_probes.rs"]
+mod zz_wp487_probes;
