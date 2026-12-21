@@ -258,3 +258,54 @@ fn wp510_generated_judgments_obey_controller_bound() {
     assert!(coverage.retries > 0 && coverage.halves > 0 && coverage.deferred > 0);
     assert!(coverage.at_limit > 0 && coverage.best > 0 && coverage.rechecks > 0);
 }
+
+// The split bound counts only comparisons of a fixed family of components.
+// With k harmful components, each depth has at most k failed groups,
+// each sending two children to the queue. Restores, new repairs and
+// replans retain the independent controller bound exercised above.
+#[test]
+fn wp541_bisection_bound_includes_helpful_components() {
+    for n in 2_usize..=33 {
+        let mut audit = Audit::default();
+        let table = Physical::default();
+        let ladders = Sweep::default().finish(&Offers::default(), &ContestTally::default()).ladders;
+        for i in 0..n {
+            let key = Digest([i as u8; 32]);
+            let keys = BTreeSet::from([key]);
+            let id = audit.propose(
+                1,
+                &Source::Unit(key),
+                "hard_pin",
+                &keys,
+                &keys,
+                &Value::Null,
+                &table,
+                &ladders,
+            );
+            audit.elements[id].progress = i % 2 == 1;
+        }
+        for k in [1, 2, n] {
+            let mut queue = Decisions::default();
+            let ids: Vec<_> = (0..n).collect();
+            audit.split(&mut queue, &ids);
+            assert_eq!(queue.schedule.waiting.len(), 2);
+            assert_eq!(queue.schedule.waiting[0].ids, (1..n).step_by(2).collect::<Vec<_>>());
+            let mut comparisons = 1;
+            let mut found = BTreeSet::new();
+            while let Some(group) = queue.schedule.waiting.pop_front() {
+                comparisons += 1;
+                if group.ids.iter().all(|&i| i >= k) {
+                    continue;
+                }
+                if group.ids.len() == 1 {
+                    assert!(found.insert(group.ids[0]));
+                } else {
+                    audit.split(&mut queue, &group.ids);
+                }
+            }
+            assert_eq!(found, (0..k).collect());
+            let depth = n.next_power_of_two().ilog2() as usize;
+            assert!(comparisons <= (1 + 2 * k * depth).min(2 * n - 1));
+        }
+    }
+}

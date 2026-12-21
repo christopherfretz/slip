@@ -361,15 +361,7 @@ impl Audit {
             .groups(ids)
             .into_iter()
             .partition(|g| g.iter().any(|&id| self.elements[id].useful()));
-        // With no lower-priority sibling, keep the fair bisection.
-        let groups = if groups.is_empty() {
-            helpful
-        } else {
-            for group in helpful {
-                decisions.schedule.enqueue(decisions.pass, &group);
-            }
-            groups
-        };
+        let groups: Vec<_> = helpful.into_iter().chain(groups).collect();
         let (left, right) = groups.split_at(groups.len() / 2);
         for half in [left, right].into_iter().filter(|half| !half.is_empty()) {
             let batch: Vec<_> = half.iter().flatten().copied().collect();
