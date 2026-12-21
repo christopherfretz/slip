@@ -150,3 +150,31 @@ int main(){return legacy::other();}
     assert!(patch.contains("return acme::other()"), "{patch}");
     assert!(!patch.contains("int f()"), "{patch}");
 }
+
+#[test]
+fn wp510_tied_baseline_uses_the_later_base_vote_before_terminal_reset() {
+    let main = "namespace acme { int f(int x){return x;} }\n\
+                namespace legacy { int f(long x){return x;} }\n\
+                #define FUN ::legacy::f\nint main(){return FUN(0);}\n\
+                namespace legacy { struct S {}; int other(S) { return 1; } }\n";
+    let other = "namespace legacy { int k(){return 7;} }\n\
+                 namespace other { namespace acme { int k(); } }\n\
+                 using namespace other;\nint g(){return legacy::k();}\n";
+    let run = |tag, policy| {
+        let root = test_root(tag);
+        let result =
+            run_with_options(&root, "2", main, policy, &[("c.cpp", other)], &["--site-ladders"]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        (result, patch)
+    };
+    let (oracle, expected) = run("wp510-tie-pinned", "stay legacy::f\n");
+    assert_eq!(get_str(&oracle, "stop_reason"), Some("refusal_free"));
+    assert!(expected.contains("+namespace acme { struct S"));
+    let (summary, patch) = run("wp510-tie", "");
+    let ladder = report(&summary);
+    let judgments = rows(ladder, "blame");
+    assert_eq!(get_u64(ladder, "terminal_baseline"), get_u64(&judgments[0], "verify_round"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(patch, expected);
+    assert!(rows(ladder, "pins").iter().any(|pin| get_str(pin, "repair") == Some("terminal")));
+}
