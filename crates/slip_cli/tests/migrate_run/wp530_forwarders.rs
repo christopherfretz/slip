@@ -56,7 +56,11 @@ fn provenance(summary: &Value, origins: &[(u64, &[Digest])]) {
 // Check each stored image before inspecting the final publication.
 // Replay can otherwise hide an incorrect intermediate declaration.
 fn bank(store: &Store, pass: &Value, keys: &[Digest]) -> ImageObject {
-    assert_eq!(get_str(pass, "state"), Some("banked"), "{pass:?}");
+    bank_with_state(store, pass, keys, "banked")
+}
+
+fn bank_with_state(store: &Store, pass: &Value, keys: &[Digest], state: &str) -> ImageObject {
+    assert_eq!(get_str(pass, "state"), Some(state), "{pass:?}");
     let raw = store.read_object(Object::Image, &id(pass, "image")).unwrap().unwrap();
     let bank = ImageObject::from_bytes(&raw).unwrap();
     assert_eq!(Some(bank.pass), get_u64(pass, "pass"));
@@ -125,7 +129,8 @@ fn check(tag: &str, main: &str, extra: &[(&str, &str)], limit: &str, tus: &[&str
     let mut offsets = Vec::new();
     let mut base = None;
     for pass in rows(&result, "passes") {
-        let image = bank(&store, pass, &keys);
+        let state = if get_u64(pass, "pass") == Some(1) { "banked" } else { "stepped_back" };
+        let image = bank_with_state(&store, pass, &keys, state);
         assert_eq!(image.base, base);
         base = Some(id(pass, "image"));
         offsets.push(import_offset(&store, &image, &file, IMPORT));
@@ -208,7 +213,7 @@ fn alias_schedule(
     }
     assert_eq!(get_u64(second, "pass"), Some(2));
     if replay {
-        let next = bank(store, second, &keys);
+        let next = bank_with_state(store, second, &keys, "stepped_back");
         assert_eq!(next.base, Some(id(first, "image")));
         import_offset(store, &next, &root.join("src/defs.h"), IMPORT_F);
         let [step] = rows(summary, "replays") else { panic!("expected a single replay") };
@@ -289,7 +294,8 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
     let keys = creation(after, IMPORT_F);
     assert_eq!(creation(before, IMPORT_F), keys);
     bank(&store, first, &[]);
-    let image = bank(&store, second, &keys);
+    let image =
+        bank_with_state(&store, second, &keys, if replay { "stepped_back" } else { "banked" });
     import_offset(&store, &image, &root.join("src/defs.h"), IMPORT_F);
     let published = if replay {
         let [step] = rows(&result, "replays") else { panic!("{result:?}") };
@@ -347,8 +353,8 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
     provenance(&summary, &[(1, &keys)]);
     let file = root.join("src/b.cpp");
     let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
-    for pass in [first, second] {
-        import_offset(&store, &bank(&store, pass, &keys), &file, IMPORT);
+    for (pass, state) in [(first, "banked"), (second, "stepped_back")] {
+        import_offset(&store, &bank_with_state(&store, pass, &keys, state), &file, IMPORT);
     }
 
     let reader = rows(&summary, "units")
@@ -475,7 +481,8 @@ fn wp530_header_forwarder_keeps_spelling_indices_when_a_reader_is_added() {
     let passes = rows(&summary, "passes");
     assert_eq!(passes.len(), 2);
     for pass in passes {
-        let image = bank(&store, pass, &keys);
+        let state = if get_u64(pass, "pass") == Some(1) { "banked" } else { "stepped_back" };
+        let image = bank_with_state(&store, pass, &keys, state);
         import_offset(&store, &image, &root.join("src/defs.h"), IMPORT);
         let raw = store.read_object(Object::Overlay, &image.overlay).unwrap().unwrap();
         let overlay = Overlay::from_bytes(&raw).unwrap();
