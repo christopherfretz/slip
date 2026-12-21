@@ -612,3 +612,20 @@ fn wp468_dependency_primary_keeps_all_expansions() {
     assert!(patch.is_empty(), "{patch}");
     assert!(rows(result, "pins").is_empty());
 }
+
+#[test]
+fn wp502_unused_definition_is_no_comparison_claim() {
+    // The token exists in the survey, but no declaration ever used it.
+    // An identity image without a claimed file cannot be judged.
+    let root = test_root("wp502-unused");
+    let source = "#define DECL(T) namespace legacy { struct T {}; }\nint outside;\n";
+    let s = run_with_options(&root, "5", source, "", &[], &["--site-ladders"]);
+    let r = report(&s);
+    let [def] = rows(r, "macro_definitions") else { panic!("{r:?}") };
+    assert_eq!(get_str(def, "reason"), Some("unused"));
+    assert_eq!(get_str(&s, "stop_reason"), Some("pass_abandoned"));
+    assert_eq!(s.get("overlay"), Some(&Value::Null));
+    assert_eq!(get_u64(r, "judge_rounds"), Some(0));
+    assert!(rows(r, "blame").is_empty());
+    assert!(rows(r, "pins").is_empty());
+}
