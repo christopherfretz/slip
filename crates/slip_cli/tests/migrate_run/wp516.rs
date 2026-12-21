@@ -104,7 +104,7 @@ fn wp516_resident_using_lists_its_target_without_exempting_a_removal() {
     check_trial(&header, attempt, 2);
     assert!(rows(l, "aliases").is_empty());
     assert!(
-        rows(&rows(l, "blame")[1], "refutations")
+        rows(wp515::judged_alias(l, attempt), "refutations")
             .iter()
             .filter_map(|r| r.get("evidence"))
             .any(|e| get_str(e, "kind") == Some("Removed")

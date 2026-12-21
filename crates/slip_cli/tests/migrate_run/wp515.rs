@@ -90,6 +90,17 @@ fn overload(root: &Path, second: bool) -> Value {
     )
 }
 
+// The directive pair is tried before the alias. Its ambiguity and
+// rollback are distinct judgments. Read the first image with the alias,
+// even if completing its advertised shadows repeated verification.
+pub(super) fn judged_alias<'a>(l: &'a Value, alias: &Value) -> &'a Value {
+    let [_, pair, restored, trial, ..] = rows(l, "blame") else { panic!() };
+    assert_eq!(restored.get("verify_round"), alias.get("verify_round"));
+    assert_ne!(pair.get("overlay"), restored.get("overlay"));
+    assert_ne!(trial.get("overlay"), restored.get("overlay"));
+    trial
+}
+
 fn refused_trial(root: &Path, result: &Value) -> Vec<Shard> {
     let l = report(result);
     let [alias, ..] = rows(l, "repairs") else { panic!("{l:?}") };
@@ -97,7 +108,7 @@ fn refused_trial(root: &Path, result: &Value) -> Vec<Shard> {
     assert!(rows(l, "aliases").is_empty());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("using ::acme::choose;"));
-    let trial = &rows(l, "blame")[1];
+    let trial = judged_alias(l, alias);
     shards(root, result, get_u64(trial, "verify_round").unwrap())
 }
 
