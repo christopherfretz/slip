@@ -352,6 +352,8 @@ fn wp474_held_nomination_retries_the_shared_writer_and_publishes() {
     let root = test_root("wp474-held-nomination");
     let summary = shared_retry(&root, &["--max-rounds", "4", "--max-pins", "2"]);
     check_shared_pin(&summary);
+    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+    assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
     published_remainder(&root, &summary, "+namespace acme { int spare(); }");
 }
 
@@ -363,8 +365,6 @@ fn check_shared_pin(summary: &Value) {
     assert_eq!(get_str(retry, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(retry, "pins_added"), Some(1));
     assert_eq!(get_u64(retry, "frozen_added"), Some(0));
-    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
-    assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
     assert_eq!(rounds.len(), 6);
     let checked = rounds[5].get("publication").unwrap();
     let prior = retry.get("publication").unwrap();

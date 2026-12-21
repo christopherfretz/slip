@@ -65,6 +65,25 @@ fn wp492_known_defect_shared_writer_retry_still_refutes_unchanged_group() {
     );
     check_shared_retry(&summary);
     check_shared_pin(&summary);
+
+    // WP-496 counts only published pins. The fifth round adopted the
+    // shared pin, and the sixth kept precisely that writer at home.
+    let retry = fs::read_to_string(root.join("store/pins-explain.5")).unwrap();
+    let [line] = &retry.lines().collect::<Vec<_>>()[..] else { panic!("{retry}") };
+    let fields = line.split('\t').collect::<Vec<_>>();
+    assert_eq!(fields[0], "adopted");
+    let key = fields[1];
+    assert_eq!(&fields[2..4], &["shared_with_held_reader", "source=rollback"]);
+    assert_eq!(fields[4], format!("subject={key}"));
+    let stay = fs::read_to_string(root.join("store/stay-explain.6")).unwrap();
+    let writer = format!("S6\tpin\tlegacy::shared()\t{key}\t");
+    assert!(stay.lines().any(|line| line.starts_with(&writer)), "{stay}");
+
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(0));
+    assert_eq!(get_u64(census, "stayers"), Some(5));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "stop:unattributed_ownership"), Some(5));
+    assert!(census.get("pinned_by_class").unwrap().as_object().unwrap().is_empty());
     unchanged_group(&root, &summary);
 }
 
