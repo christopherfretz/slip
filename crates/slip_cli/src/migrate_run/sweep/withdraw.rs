@@ -11,6 +11,8 @@ pub(super) struct Withdrawal {
     pub(super) entities: BTreeSet<Digest>,
     pub(super) rechecks: Vec<u64>,
     pub(super) events: Vec<Value>,
+    pub(super) dependent_events: Vec<Value>,
+    pub(super) dependent_readers: BTreeSet<Digest>,
     pub(super) file_event: Option<u64>,
     pub(super) start: Option<u64>,
     initial_readers: BTreeSet<Digest>,
@@ -56,11 +58,23 @@ impl Withdrawal {
 
     pub(super) fn json(&self) -> Value {
         json_obj(vec![
-            ("readers", ids(self.readers.keys().copied())),
+            (
+                "readers",
+                ids(self
+                    .readers
+                    .keys()
+                    .copied()
+                    .chain(self.dependent_readers.iter().copied())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()),
+            ),
             ("entities", ids(self.entities.iter().copied())),
             ("recheck_rounds", Value::Array(self.rechecks.iter().copied().map(json_u64).collect())),
             ("multiple_rechecks", Value::Bool(self.rechecks.len() > 1)),
-            ("events", Value::Array(self.events.clone())),
+            (
+                "events",
+                Value::Array(self.dependent_events.iter().chain(&self.events).cloned().collect()),
+            ),
         ])
     }
 }
