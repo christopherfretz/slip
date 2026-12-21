@@ -37,6 +37,13 @@ fn trial(p: &mut Projection, table: &Physical, reason: &'static str) -> String {
     p.trials.records[0].get("kind").unwrap().as_str().unwrap().to_owned()
 }
 
+fn alias_skip(p: &Projection) -> &str {
+    let skipped = p.trials.records[0].get("skipped").unwrap().as_array().unwrap();
+    let alias = &skipped[2];
+    assert_eq!(alias.get("kind").unwrap().as_str(), Some("old_spelling_alias"));
+    alias.get("reason").unwrap().as_str().unwrap()
+}
+
 #[test]
 fn wp511_alias_follows_wrap_and_precedes_co_location_and_pin() {
     let (mut p, table) = fixture();
@@ -50,10 +57,12 @@ fn wp511_alias_follows_wrap_and_precedes_co_location_and_pin() {
     // A same-name stayer now precludes the alias and supplies a co-location option.
     table.names.insert(HELD, table.names[&MOVING].clone());
     assert_eq!(trial(&mut p, &table, "diagnostic"), "co_location");
+    assert_eq!(alias_skip(&p), "same_name_stays");
     let (mut p, _) = fixture();
     table.old_names.clear();
     table.names.remove(&HELD);
     assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+    assert_eq!(alias_skip(&p), "no_uneditable_old_name");
 }
 
 #[test]
@@ -72,16 +81,23 @@ fn wp511_alias_excludes_anonymous_unnamed_and_non_declared_designators() {
             name.scope.push(ScopeSeg::unnamed(false));
         }
         assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin", "{how:?}");
+        assert_eq!(alias_skip(&p), "not_nameable");
     }
     let (mut p, mut table) = fixture();
     table.anchors.clear();
     table.names.get_mut(&MOVING).unwrap().1.spelling.clear();
     assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+    assert_eq!(alias_skip(&p), "not_nameable");
 }
 
 #[test]
 fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
-    for case in ["undone", "pinned", "other_subject", "indirect"] {
+    for (case, expected) in [
+        ("undone", "no_free_anchor"),
+        ("pinned", "not_moving_subject"),
+        ("other_subject", "not_moving_subject"),
+        ("indirect", "not_direct_base"),
+    ] {
         let (mut p, mut table) = fixture();
         table.anchors.clear();
         match case {
@@ -92,16 +108,14 @@ fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
                 p.pins.insert(MOVING);
             }
             "other_subject" => {
-                table
-                    .old_names
-                    .get_mut(FILE)
-                    .unwrap()
-                    .insert((42, 43), BTreeSet::from([(HELD, HELD)]));
+                // The target is still moving, but not for this claim.
+                p.ladders.sites.get_mut(&site(FILE, 42, 43)).unwrap().subjects.clear();
             }
             _ => {}
         }
         let reason = if case == "indirect" { "repair" } else { "diagnostic" };
         assert_ne!(trial(&mut p, &table, reason), "old_spelling_alias", "{case}");
+        assert_eq!(alias_skip(&p), expected, "{case}");
         assert!(p.trials.alias_slots().is_empty());
     }
 }
@@ -121,4 +135,25 @@ fn wp514_unit_without_a_site_accounts_for_all_skipped_repairs() {
     assert_eq!(skipped.len(), 4);
     assert_eq!(skipped[2].get("kind").unwrap().as_str(), Some("old_spelling_alias"));
     assert_eq!(skipped[2].get("reason").unwrap().as_str(), Some("unit_without_site"));
+}
+
+#[test]
+fn wp514_alias_requires_the_targets_live_opening_before_the_use() {
+    for (unit, close, expected) in [
+        (MOVING, (33, 34), "old_spelling_alias"),
+        (OTHER, (33, 34), "hard_pin"),
+        (MOVING, (90, 91), "hard_pin"),
+    ] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        let mut roots = table.roots.remove(HEADER).unwrap();
+        roots[0].units = BTreeSet::from([unit]);
+        roots[0].end = close.1;
+        table.roots.insert(FILE.to_vec(), roots);
+        table.root_closes.insert(FILE.to_vec(), BTreeMap::from([(0, close)]));
+        assert_eq!(trial(&mut p, &table, "diagnostic"), expected);
+        if expected == "hard_pin" {
+            assert_eq!(alias_skip(&p), "no_free_anchor");
+        }
+    }
 }

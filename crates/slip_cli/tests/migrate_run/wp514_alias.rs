@@ -270,3 +270,75 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }\n";
         !fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
     );
 }
+
+fn hard_repairs<'a>(
+    summary: &'a Value,
+    generated: &str,
+    name: &str,
+    pins: usize,
+    reasons: &[&str],
+) -> &'a [Value] {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    let ladder = report(summary);
+    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(rows(ladder, "pins").len(), pins);
+    let repairs = rows(ladder, "repairs");
+    assert_eq!(repairs.len(), reasons.len(), "{repairs:?}");
+    for (repair, reason) in repairs.iter().zip(reasons) {
+        assert_eq!(get_str(repair, "kind"), Some("hard_pin"), "{repair:?}");
+        assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
+        let lo = get_u64(repair, "lo").unwrap() as usize;
+        let hi = get_u64(repair, "hi").unwrap() as usize;
+        assert_eq!(&generated[lo..hi], name);
+        let skipped = &rows(repair, "skipped")[2];
+        assert_eq!(get_str(skipped, "kind"), Some("old_spelling_alias"));
+        assert_eq!(get_str(skipped, "reason"), Some(*reason));
+    }
+    repairs
+}
+
+#[test]
+fn wp514_one_unknown_route_vetoes_the_other_readers_complete_route() {
+    // Keep the enclosing opening in rebuilt text too. In an editable
+    // source the opening can move, changing which claims reach repair.
+    let generated =
+        format!("#ifdef NEST\nnamespace legacy {{\n#endif\n{OLD}{USE}#ifdef NEST\n}}\n#endif\n");
+    let source = format!("{DIRECTIVE}using namespace acme;\n");
+    let other = "#include \"def.h\"\n#define NEST\n#include \"gen.inc\"\n";
+    let root = test_root("wp514-mixed-routes");
+    let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", other)]);
+    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown", "route_unknown"]);
+}
+
+#[test]
+fn wp514_one_extent_selecting_two_movers_cannot_import_either() {
+    let header = format!(
+        "{}namespace legacy {{ inline int choose(int){{return 3;}} }}\n\
+        namespace legacy {{ inline int choose(long){{return 4;}} }}\n",
+        whole()
+    );
+    let generated = format!("static {OLD}static int value=choose(ARG);\n");
+    let source = format!("#define ARG 1\n{DIRECTIVE}using namespace acme;\n");
+    let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
+    let root = test_root("wp514-two-targets");
+    let result = run(&root, &header, &source, &generated, STAY, &[("second.cpp", &other)]);
+    let repairs = hard_repairs(&result, &generated, "choose", 2, &["multiple_targets"]);
+    assert_eq!(rows(&repairs[0], "keys").len(), 2);
+}
+
+#[test]
+fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
+    let generated = format!("namespace legacy {{\nAttributeSet a;\n}}\nAttributeSet b;\n{OLD}");
+    let source = format!("{DIRECTIVE}using namespace acme;\n");
+    let root = test_root("wp514-pinned-target");
+    let result = run(&root, &whole(), &source, &generated, STAY, &[]);
+    let repairs = hard_repairs(
+        &result,
+        &generated,
+        "AttributeSet",
+        1,
+        &["route_unknown", "not_moving_subject"],
+    );
+    assert_eq!(repairs[0].get("verify_round"), repairs[1].get("verify_round"));
+    assert_eq!(repairs[0].get("keys"), repairs[1].get("keys"));
+}
