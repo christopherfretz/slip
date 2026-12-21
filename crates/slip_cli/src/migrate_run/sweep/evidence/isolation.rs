@@ -882,7 +882,7 @@ impl Projection {
         advance
     }
 
-    fn finish_reservation(&mut self, pins: &BTreeSet<Digest>, budget: bool) {
+    pub(in super::super) fn finish_reservation(&mut self, pins: &BTreeSet<Digest>, budget: bool) {
         if !budget {
             for e in &mut self.trace.ledger.audit.elements {
                 if e.state == "unattributed"
@@ -936,7 +936,7 @@ impl Projection {
         for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {
             self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state = "judge_budget";
         }
-        if advance {
+        if advance && self.trace.decisions.schedule.waiting.is_empty() {
             return false;
         }
         self.trace.replacement = None;
@@ -1031,6 +1031,11 @@ impl Projection {
                 self.trace.isolation = Some(q);
                 return self.rollback_trial(blame, pins, cx, live, budget);
             }
+        }
+        if advance && !self.trace.decisions.schedule.waiting.is_empty() {
+            // This comparison established the next control. Capture its
+            // writes before a sibling or a fresh turn changes the image.
+            self.save_best(pins, blame, cx.table, live);
         }
         if !budget {
             return self.end_at_budget(pins, advance);

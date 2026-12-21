@@ -120,3 +120,13 @@ fn wp471_run_wide_lists_issues_even_without_a_global_failure() {
         );
     }
 }
+
+#[test]
+fn wp543_final_judgment_needs_the_full_accepted_reader_set() {
+    let mut verdict = publication::Verdict { checked: true, ..Default::default() };
+    let checked = checked();
+    assert!(publishable(&checked, &verdict, 1, 1));
+    assert!(!publishable(&checked, &verdict, 1, 2));
+    verdict.rejected.insert(READER, publication::Rejection::default());
+    assert!(!publishable(&checked, &verdict, 1, 1));
+}

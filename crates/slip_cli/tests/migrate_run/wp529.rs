@@ -168,9 +168,10 @@ fn compare(root: &Path, names: usize, steps: usize, hits: &[(usize, usize)]) -> 
     fixture(root, names);
     let on = root.join("on");
     let off = root.join("off");
-    // Give each run exactly as much budget as its physical comparisons cost.
-    let reused = run(root, &on, steps - hits.len(), true);
-    let fresh = run(root, &off, steps, false);
+    // Give each search exactly its physical comparison count, plus
+    // the two unspent terminal checks reserved on entry to isolation.
+    let reused = run(root, &on, steps - hits.len() + 2, true);
+    let fresh = run(root, &off, steps + 2, false);
     check_steps(&on, &reused, steps, hits);
     check_steps(&off, &fresh, steps, &[]);
     for key in [
@@ -238,7 +239,7 @@ fn wp529_restart_after_control_judges_that_control_again() {
     fixture(&root, 1);
     let dir = root.join("run");
     let control = FIRST + 2;
-    let doc = interrupt(&root, &dir, 5, control);
+    let doc = interrupt(&root, &dir, 7, control);
     let previous = &rows(doc.get("site_ladders").unwrap(), "blame")[2];
     assert_eq!(get_str(previous.get("isolation").unwrap(), "stage"), Some("control"));
     let plan_dir = fs::read_dir(dir.join("store/runs")).unwrap().next().unwrap().unwrap();
@@ -250,7 +251,7 @@ fn wp529_restart_after_control_judges_that_control_again() {
     };
     let interrupted = started();
     // Same inputs, store and checkpoints, but the comparison was in memory.
-    let summary = run(&root, &dir, 5, true);
+    let summary = run(&root, &dir, 7, true);
     assert_eq!(Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap(), plan);
     assert_ne!(started(), interrupted);
     check_steps(&dir, &summary, 6, &[(5, 3)]);

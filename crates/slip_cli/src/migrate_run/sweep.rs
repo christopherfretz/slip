@@ -29,6 +29,7 @@ mod body_trials;
 mod census;
 mod cursor;
 mod directives;
+mod end_state;
 mod evidence;
 pub(super) mod ledger;
 mod restore;
@@ -374,6 +375,7 @@ pub(super) struct Trace {
     replacement: Option<BTreeSet<Digest>>,
     saved: Option<Box<baseline::Saved>>,
     terminal: Option<u64>,
+    end: end_state::EndState,
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     judges: u64,
@@ -1532,6 +1534,10 @@ impl Projection {
             if let Some(round) = pending.take() {
                 self.flush(basis, round, &counts, terminal)?;
             }
+            if self.trace.end.checks.is_some_and(|left| left == 0 || self.trace.terminal.is_none())
+            {
+                break;
+            }
             if self.trace.replacement.is_none()
                 && self.skip_unavailable(&map_pins, context.table, &movers)
             {
@@ -1782,6 +1788,9 @@ impl Projection {
                     }
                 }
             };
+            if !choosing {
+                self.trace.end.observe(&overlay, &self.withdrawal);
+            }
             if recheck {
                 self.withdrawal.rechecks.push(round);
             } else if !choosing {
@@ -1942,7 +1951,11 @@ impl Projection {
             // C-linkage keep still does not identify a broken choice.
             let clean = ready && blame.can_accept();
             blame.reused_from = source;
-            let more = pass + u64::from(source.is_none()) < budget;
+            // A reused control does not consume a judgment. While isolating,
+            // leave one comparison for the selected image and one for a
+            // withdrawal. Neither image inherits its predecessor's verdict.
+            let remaining = budget.saturating_sub(pass + u64::from(source.is_none()));
+            let more = remaining != 0;
             let comparison = Scheduled {
                 map: basis.round,
                 tracks: basis.tracks,
@@ -1957,10 +1970,18 @@ impl Projection {
                 report: &report,
                 pass: pass + self.trace.reused + u64::from(source.is_none()),
                 choosing,
-                budget: more,
+                budget: remaining > end_state::RESERVE,
             };
             match self.scheduled_comparison(&comparison, &mut blame) {
                 Admission::Reschedule => {
+                    if self.trace.end.checks.is_some() {
+                        gate = None;
+                        break;
+                    }
+                    if self.trace.end.entered && !comparison.budget {
+                        self.trace.end.checks = Some(remaining);
+                        self.finish_reservation(&map_pins, false);
+                    }
                     if choosing {
                         record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     }
@@ -1975,6 +1996,11 @@ impl Projection {
                         .is_some_and(|control| control.overlay == overlay_id)
                     {
                         self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
+                    }
+                    self.trace.end.entered = true;
+                    self.trace.remember_control(round, plan, &evidence);
+                    if !comparison.budget {
+                        self.trace.end.checks = Some(remaining);
                     }
                     self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                     refutations.append(&mut blame.refutations);
@@ -2005,6 +2031,7 @@ impl Projection {
                     self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
                 }
                 self.save_best(&map_pins, &blame, context.table, &live);
+                self.trace.remember_control(round, plan, &evidence);
             }
             self.retain_accepted(context.table, &live);
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
@@ -2018,6 +2045,14 @@ impl Projection {
                 break;
             }
             if choosing && blame.issue_stop().is_none() && !clean {
+                if self.trace.end.entered && remaining <= end_state::RESERVE {
+                    self.trace.end.checks = Some(remaining);
+                    self.trace.replacement = None;
+                    self.select_best(&map_pins);
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    gate = Some(verdict);
+                    continue;
+                }
                 if !more && self.trace.saved.is_some() {
                     self.trace.replacement = None;
                     self.select_at_limit(&map_pins, context.table);
@@ -2091,6 +2126,10 @@ impl Projection {
                     rejected: None,
                 });
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
+                break;
+            }
+            if self.trace.end.checks == Some(0) {
+                // A failed last comparison cannot authorize another reset.
                 break;
             }
             // A failed trial is a new refutation even when the judge
@@ -2182,6 +2221,14 @@ impl Projection {
         }
         if let Some(round) = pending {
             self.flush(basis, round, &counts, terminal)?;
+        }
+        if stop == "verify_rejected"
+            && !self.trace.end.entered
+            && winner.is_none()
+            && counts.passes.len() as u64 >= budget
+            && gate.as_ref().is_some_and(|v| !v.rejected.is_empty() && v.missing.is_empty())
+        {
+            stop = end_state::NO_RESERVE;
         }
         // WP-463 permits a terminal confirmation, then each withdrawal
         // removes a write, holds a mover or retires a site/reader pair.
@@ -2288,6 +2335,13 @@ impl Projection {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
         census.report(&mut report);
+        self.trace.end.report(
+            &mut report,
+            stop,
+            gate.as_ref(),
+            winner.as_ref().map(|_| census.applied.len()),
+            owned.len(),
+        );
         let anchors: BTreeMap<_, _> =
             winner.as_ref().into_iter().flat_map(|w| self.trials.live_anchors(&w.set)).collect();
         if let Value::Object(fields) = &mut report {

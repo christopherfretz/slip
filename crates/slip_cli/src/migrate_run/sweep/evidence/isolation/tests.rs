@@ -5,6 +5,7 @@ mod wp528;
 mod wp534;
 use slip_model::migrate::MigrateRule;
 
+mod budget;
 mod incomplete;
 
 const THIRD: Digest = Digest([31; 32]);
@@ -34,6 +35,7 @@ struct Run {
     reverse: bool,
     extra_live: BTreeSet<Digest>,
     next_map: Option<Ladders>,
+    can_probe: bool,
     round: u64,
 }
 
@@ -51,6 +53,7 @@ impl Run {
             extra_live: BTreeSet::new(),
             round: 1,
             next_map: None,
+            can_probe: true,
         }
     }
 
@@ -152,7 +155,7 @@ impl Run {
             report: &publication_tests::report(),
             pass: self.round,
             choosing: true,
-            budget: true,
+            budget: self.can_probe,
         };
         let more = match p.scheduled_comparison(&comparison, &mut blame) {
             Admission::Reschedule => {

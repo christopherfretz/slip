@@ -14,7 +14,7 @@ use std::io::Write;
 use std::sync::Arc;
 
 use slip_apply::{Blobs as _, LineCounts};
-use slip_exec::store::Object;
+use slip_exec::store::{Object, Store};
 use slip_model::Digest;
 use slip_model::declared::Declared;
 use slip_model::editset::{Edit, EditSet};
@@ -30,6 +30,38 @@ use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, VerifyArgs};
 use crate::commands::{Failure, Result};
 use crate::image::Image;
 use crate::transform::store::{DiskFiles, StoreBlobs};
+
+// WP-543. Verify covers a content-identified overlay. Check the same
+// binding before exporting any ladder artifact, even a VFS without a patch.
+pub(super) fn check_judged(
+    store: &Store,
+    plan: Digest,
+    set: &EditSet,
+    id: Digest,
+    judged: Option<&(Digest, Arc<Overlay>, LineCounts)>,
+) -> Result<()> {
+    let Some((overlay_id, image, _)) = judged else {
+        return Err(Failure::Input("migrate run: no judged ladder image".into()));
+    };
+    if set.plan != plan
+        || image.edits != id
+        || slip_model::formats::content_id(&set.to_bytes()).ok() != Some(id)
+        || slip_model::formats::content_id(&image.to_bytes()).ok() != Some(*overlay_id)
+    {
+        return Err(Failure::Input("migrate run: ladder image changed after judgment".into()));
+    }
+    for file in &image.files {
+        if file.post != file.pre
+            && store
+                .read_blob(&file.post.content)
+                .map_err(|e| commands::store_failure(store.root(), &e))?
+                .is_none_or(|bytes| bytes.len() as u64 != file.post.size)
+        {
+            return Err(Failure::Input("migrate run: missing or truncated judged file".into()));
+        }
+    }
+    Ok(())
+}
 
 /// The cause recorded for a reader the gate freezes.
 pub(super) const FROZEN_CAUSE: &str = "verify_rejected";
@@ -444,6 +476,38 @@ pub(super) mod tests {
             spelling_roles: vec![],
             residue: vec![],
         }
+    }
+
+    #[test]
+    fn wp543_export_requires_the_judged_set_overlay_and_blob() {
+        let root = crate::case_scratch::Scratch::in_test_root_or_temp("wp543-export").unwrap();
+        let store = Store::open(&root, slip_exec::store::Access::Exclusive).unwrap();
+        let set = golden_set();
+        let id = store.publish_object(Object::EditSet, &set.to_bytes()).unwrap();
+        let mut overlay = image(&set);
+        overlay.edits = id;
+        let file = &mut overlay.files[0];
+        let bytes = vec![b'a'; file.pre.size as usize];
+        let content = store.publish_blob(&bytes).unwrap();
+        file.post.content = content;
+        file.spans[0].post_hi = file.spans[0].pre_hi;
+        let oid = store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
+        let judged = (oid, Arc::new(overlay), LineCounts::default());
+        assert!(check_judged(&store, set.plan, &set, id, Some(&judged)).is_ok());
+        assert!(check_judged(&store, set.plan, &set, id, None).is_err());
+        assert!(check_judged(&store, Digest([13; 32]), &set, id, Some(&judged)).is_err());
+        let mut other = set.clone();
+        other.round += 1;
+        assert!(check_judged(&store, set.plan, &other, id, Some(&judged)).is_err());
+        let other_id = store.publish_object(Object::EditSet, &other.to_bytes()).unwrap();
+        assert!(check_judged(&store, set.plan, &other, other_id, Some(&judged)).is_err());
+        let mut changed = judged.clone();
+        Arc::make_mut(&mut changed.1).files[0].path.push(b'x');
+        assert!(check_judged(&store, set.plan, &set, id, Some(&changed)).is_err());
+        std::fs::remove_file(store.blob_path(&content)).unwrap();
+        assert!(check_judged(&store, set.plan, &set, id, Some(&judged)).is_err());
+        std::fs::write(store.blob_path(&content), vec![b'b'; bytes.len()]).unwrap();
+        assert!(check_judged(&store, set.plan, &set, id, Some(&judged)).is_err());
     }
 
     const READER: Digest = Digest([7; 32]);
