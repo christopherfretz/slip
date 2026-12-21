@@ -35,6 +35,8 @@ impl Isolation {
             return;
         }
         let before = Frame::capture(p);
+        // The parked step is absent from the rollback and cannot be stripped a second time.
+        let independent = std::mem::take(&mut p.trace.ledger.audit.stepping);
         let start = p.trace.ledger.audit.pending.len();
         let paired = p.paired.clone();
         p.step_before_replan(&mut held, self.round, cx, live);
@@ -65,6 +67,7 @@ impl Isolation {
             }
         }
         before.restore(p);
+        p.trace.ledger.audit.stepping = independent;
         p.paired = paired;
     }
 

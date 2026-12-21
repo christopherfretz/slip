@@ -363,6 +363,8 @@ pub(super) struct ResultOfPass {
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<[Digest; 2]>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
+
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -749,7 +751,12 @@ impl Projection {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
                 self.ladders.undo(at);
                 changed = true;
-            } else if self.ladders.advance(at) {
+            } else {
+                let original = l.chosen().clone();
+                if !self.ladders.advance(at) {
+                    continue;
+                }
+                self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(original);
                 changed = true;
                 if let Some(prior) = prior {
                     self.trace.predecessors.entry(at.clone()).or_insert((prior, round));
@@ -797,6 +804,7 @@ impl Projection {
                 let request = self.trials.requests.get(at).map(|req| req.round);
                 let allow_pin = !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers);
+                let replay = self.trace.isolated_write(at);
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -807,28 +815,31 @@ impl Projection {
                     &self.pins,
                     round,
                     allow_pin,
-                    self.trace.isolated_write(at),
+                    replay,
                 );
                 changed |= choice.trial;
-                let element = self.trials.records.get(before).map(|record| {
-                    let replay = self.trace.ledger.audit.replay;
-                    if let Some(req) = request {
-                        self.trace.ledger.audit.replay = Some(req);
-                    }
-                    let id = self.trace.ledger.audit.propose_write(
-                        round,
-                        &Source::Site(at.clone()),
-                        choice.kind,
-                        &choice.direct,
-                        &choice.keys,
-                        record,
-                        cx.table,
-                        &self.ladders,
-                        choice.introduction.as_ref(),
-                    );
-                    self.trace.ledger.audit.replay = replay;
-                    id
-                });
+                // Rebuilding the baseline does not add another participant
+                // to the isolated comparison.
+                let element =
+                    self.trials.records.get(before).filter(|_| replay.is_none()).map(|record| {
+                        let replay = self.trace.ledger.audit.replay;
+                        if let Some(req) = request {
+                            self.trace.ledger.audit.replay = Some(req);
+                        }
+                        let id = self.trace.ledger.audit.propose_write(
+                            round,
+                            &Source::Site(at.clone()),
+                            choice.kind,
+                            &choice.direct,
+                            &choice.keys,
+                            record,
+                            cx.table,
+                            &self.ladders,
+                            choice.introduction.as_ref(),
+                        );
+                        self.trace.ledger.audit.replay = replay;
+                        id
+                    });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
@@ -1479,7 +1490,6 @@ impl Projection {
                 // any choice from the partial comparison.
                 self.last_round = round;
                 self.checked_slots.clear();
-                blame.no_verdict.clone_from(&verdict.missing);
                 self.observe_judgment(
                     basis.round,
                     context.table,
@@ -1618,7 +1628,16 @@ impl Projection {
                 overlay_id,
             );
             self.trace.decisions.pass = pass + 1;
-            if choosing && self.isolate(&mut blame, &map_pins, context, &live, pass + 1 < budget) {
+            if choosing
+                && self.isolate(
+                    &mut blame,
+                    &map_pins,
+                    context,
+                    &live,
+                    basis.tracks,
+                    pass + 1 < budget,
+                )
+            {
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 refutations.append(&mut blame.refutations);
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -1642,7 +1661,7 @@ impl Projection {
                 gate = Some(verdict);
                 continue;
             }
-            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+            if !clean && !self.can_widen(overlay_id, &overlay, &report) {
                 gate = Some(verdict);
                 break;
             }
@@ -1811,8 +1830,16 @@ impl Projection {
         // Repairs can add sites during choosing. Withdrawal changes rungs
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
+        // Each rejected trial and its restoration cost two judgments.
+        // A retry adds a new edited file, whose write is gone on success.
+        // At most one final restoration can end without a retry.
+        let extra = if self.trace.ledger.restored_withdrawal {
+            sites.saturating_add(1).saturating_mul(2)
+        } else {
+            0
+        };
         let withdrawal_bound = 1u64
-            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
+            .saturating_add(extra)
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
@@ -1918,6 +1945,7 @@ impl Projection {
             withdrawal_bound,
             anchors,
             aliases: aliases.into_keys().collect(),
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2209,6 +2237,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 

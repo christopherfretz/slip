@@ -4,6 +4,8 @@ use super::*;
 mod wp528;
 use slip_model::migrate::MigrateRule;
 
+mod incomplete;
+
 const THIRD: Digest = Digest([31; 32]);
 const OTHER: Digest = Digest([32; 32]);
 const KEY: Digest = Digest([33; 32]);
@@ -24,7 +26,7 @@ fn checked(reverse: bool) -> MigrationReport {
 }
 
 struct Run {
-    tracks: Vec<crate::migrate_run::UnitTrack>,
+    tracks: Vec<UnitTrack>,
     p: Projection,
     table: Physical,
     pins: BTreeSet<Digest>,
@@ -61,6 +63,15 @@ impl Run {
         failure: Option<Site>,
         diagnostics: &[&str],
     ) -> (blame::Round, bool) {
+        self.judge_rows_missing(rejected, failure, diagnostics, &[])
+    }
+    fn judge_rows_missing(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        missing: &[Digest],
+    ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
@@ -82,11 +93,17 @@ impl Run {
             blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
         }
         if let Some(at) = failure {
-            blame.binding(at, false);
+            blame.binding(at.clone(), false);
+            for t in &self.tracks {
+                if t.inputs.contains(coordinates(&at).0) {
+                    blame.sites.entry(at.clone()).or_default().readers.insert(t.observer);
+                }
+            }
         }
         let report = checked(self.reverse);
         let mut verdict =
             publication::Verdict { checked: true, verify_round: self.round, ..Default::default() };
+        verdict.missing.extend(missing);
         for &reader in rejected {
             verdict.rejected.entry(reader).or_default();
         }
@@ -108,7 +125,7 @@ impl Run {
             &mut blame,
             Digest([self.round as u8; 32]),
         );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
+        let more = p.isolate(&mut blame, &self.pins, cx, &live, &self.tracks, true);
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             if let Some(ladders) = self.next_map.take() {
@@ -117,8 +134,11 @@ impl Run {
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
-        if !more && rejected.is_empty() {
-            assert!(publishable(&report, &verdict, 1, 2));
+        if !more {
+            assert_eq!(
+                publishable(&report, &verdict, 1, 2),
+                rejected.is_empty() && missing.is_empty()
+            );
         }
         (blame, more)
     }
@@ -502,3 +522,4 @@ fn wp523_accepted_retarget_cannot_restore_an_old_map_over_a_conflicting_pin() {
     assert_eq!(run.p.trace.replacement, Some(BTreeSet::new()));
     assert_eq!(run.p.ladders, planned);
 }
+mod rollback;

@@ -37,11 +37,11 @@ impl Schedule {
     }
 
     pub(super) fn enqueue(&mut self, pass: u64, ids: &[usize]) {
-        // Each predecessor can require one rollback, as can each fresh
-        // turn. Later arrivals cannot precede any of these reservations.
+        // A failed isolated group can require one restore. A fresh
+        // turn can require both the rollback and its stripped control.
         let ahead = self.waiting.len() as u64;
         let fresh = (self.consecutive + ahead) / BURST;
-        let latest = pass + u64::from(self.rollback) + 2 * (ahead + fresh) + 1;
+        let latest = pass + u64::from(self.rollback) + 2 * ahead + 3 * fresh + 1;
         self.waiting.push_back(Group { ids: ids.to_vec(), split: pass, queued: pass, latest });
     }
 
@@ -57,6 +57,16 @@ impl Schedule {
         true
     }
 
+    pub(super) fn split_rollback(&mut self, first: usize, retained: bool) {
+        // Reserve one more judgment only when the initial rollback
+        // carries steps. Never change an older group's deadline.
+        if retained {
+            for group in self.waiting.iter_mut().skip(first) {
+                group.latest += 1;
+            }
+        }
+    }
+
     // The planned group did not reach the judge. Keep the original
     // deadline for every participant whose exact write still applies.
     pub(super) fn unavailable(&mut self, retry: Vec<usize>) {
@@ -70,6 +80,14 @@ impl Schedule {
 
     pub(super) fn pop(&mut self) -> Option<Group> {
         self.waiting.pop_front()
+    }
+
+    // An ordinary deferred pin has no split predecessors. Its reservation
+    // protects the map rebuild but does not start a burst of split groups.
+    pub(super) fn reserve_solo(&mut self, pass: u64, id: usize) {
+        debug_assert!(self.waiting.is_empty() && self.running.is_none());
+        self.consecutive = 0;
+        self.dispatch(Group { ids: vec![id], split: pass, queued: pass, latest: pass + 1 });
     }
 
     pub(super) fn dispatch(&mut self, group: Group) {

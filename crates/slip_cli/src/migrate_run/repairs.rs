@@ -30,7 +30,7 @@ pub(super) struct Trials {
     // The creator is the first request that installed the insertion. Other
     // readers can share it without inheriting a vote on its withdrawal.
     creators: BTreeMap<Site, Site>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, (&'static str, [Digest; 2])>,
     aliases: BTreeMap<Site, (Digest, String, String)>,
     shared_anchors: BTreeMap<Site, Site>,
     pub anchors: BTreeMap<Site, super::sweep::anchors::Anchor>,
@@ -122,11 +122,17 @@ impl Trials {
         })
     }
 
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created
+            .iter()
+            .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
         let mut keys: BTreeSet<_> =
-            self.applied(set).flat_map(|slot| self.created[&slot]).collect();
+            self.applied(set).flat_map(|slot| self.created[&slot].1).collect();
         for (_, anchor) in self.live_anchors(set) {
             keys.extend(&anchor.created);
         }
@@ -209,7 +215,7 @@ impl Trials {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text, _) = self.aliases.get(&slot)?;
-                let keys = self.created[&slot];
+                let keys = self.created[&slot].1;
                 Some((
                     keys,
                     json_obj(vec![
@@ -453,11 +459,11 @@ impl Trials {
     }
 
     fn insert_import(
-        created: &BTreeMap<Site, [Digest; 2]>,
+        created: &BTreeMap<Site, (&'static str, [Digest; 2])>,
         proposal: &Import,
         ladders: &mut Ladders,
     ) -> bool {
-        created.get(&Site::Insert(proposal.slot.0.clone())) == Some(&proposal.created)
+        created.get(&Site::Insert(proposal.slot.0.clone())).map(|e| &e.1) == Some(&proposal.created)
             || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key)
     }
 
@@ -500,7 +506,9 @@ impl Trials {
             if replay_only.is_some_and(|kind| kind != name) {
                 return false;
             }
-            let fresh = self.attempted.insert((at.clone(), name));
+            // Exhaustion governs the next *fresh* choice. A comparison
+            // isolating another pin must keep the already judged write.
+            let fresh = self.attempted.insert((at.clone(), name)) || replay_only == Some(name);
             skipped.push(json_obj(vec![
                 ("kind", Value::Str(name.into())),
                 ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),
@@ -640,12 +648,14 @@ impl Trials {
             let site = Site::Insert(slot.0);
             self.creators.entry(site.clone()).or_insert_with(|| at.clone());
             self.origins.entry(site.clone()).or_default().insert(at.clone());
+            let is_alias = alias.is_some();
             if let Some((entity, path)) = alias {
                 self.aliases.insert(site.clone(), (entity, spelling.clone(), path));
                 record.push(("entity", Value::Str(entity.to_string())));
                 record.push(("insertion", super::blame::location(&site)));
             }
-            self.created.insert(site, created);
+            self.created
+                .insert(site, (if is_alias { "old_spelling_alias" } else { "forwarder" }, created));
             added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
         }
         record.push(("created", Value::Array(added)));

@@ -132,6 +132,8 @@ pub(super) struct Audit {
     contexts: BTreeMap<(u64, Origin), birth::Parents>,
     excluded: BTreeSet<(u64, Origin)>,
     present: birth::Parents,
+    pub(super) stepping: BTreeMap<Site, Rung>,
+    stepped: BTreeMap<Site, Rung>,
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
     directives: BTreeMap<Site, usize>,
@@ -190,16 +192,16 @@ impl Audit {
         id
     }
 
-    pub(super) fn decide_withdrawal(&mut self, id: usize) -> bool {
+    pub(super) fn decide_withdrawal(&mut self, id: usize) -> Option<BTreeSet<Digest>> {
         let e = &mut self.elements[id];
         if e.harmed.is_empty() {
-            return false;
+            return None;
         }
         e.state = "reverted";
         for request in e.requesters.values_mut() {
             request.spent = Some(self.judged);
         }
-        true
+        Some(e.harmed.clone())
     }
 
     pub(super) fn spent(&self) -> Value {
@@ -552,6 +554,7 @@ impl Audit {
     ) {
         let round = current.verify_round;
         self.judged = round;
+        self.stepped = std::mem::take(&mut self.stepping);
         let trial = std::mem::take(&mut self.pending);
         let solo = std::mem::take(&mut self.solo) && trial.len() == 1;
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));
@@ -743,6 +746,9 @@ impl Audit {
             e.reapplied += 1;
             e.harmed.clear();
             e.state = "trial";
+            // WP-522 ordinary cost retries also reserve the whole
+            // judgment. Rebuilding the map may only replay old writes.
+            decisions.schedule.reserve_solo(decisions.pass, id);
             self.pending.push(id);
             return Some(pins.union(&e.keys).copied().collect());
         }
@@ -826,3 +832,6 @@ impl Element {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod bound;

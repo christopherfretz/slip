@@ -70,7 +70,7 @@ pub(crate) struct Reservation(Vec<u8>, u64, super::Side, [Digest; 2]);
 impl Trials {
     pub fn reservation(&self, slot: &Site) -> Option<Reservation> {
         let Site::Insert(i) = slot else { return None };
-        Some(Reservation(i.path.clone(), i.at, i.side, *self.created.get(slot)?))
+        Some(Reservation(i.path.clone(), i.at, i.side, self.created.get(slot)?.1))
     }
 
     pub fn reserved_import(

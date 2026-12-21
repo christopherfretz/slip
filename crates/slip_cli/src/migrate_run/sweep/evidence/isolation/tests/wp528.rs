@@ -219,14 +219,14 @@ fn wp528_a_second_request_cannot_recreate_a_parked_import_at_a_new_rank() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table: &run.table, rule: &rule };
     let live = BTreeSet::from([key]);
-    assert!(!q.try_fresh(&mut run.p, &blame, cx, &live));
+    assert!(!q.try_fresh(&mut run.p, &mut blame, cx, &live));
     assert_eq!(run.p.trace.ledger.audit.elements.len(), 1);
     assert_eq!(run.p.ladders.sites[&alias].number(), 0);
     assert!(run.p.pins.is_empty());
     // The reservation is the only obstacle. Without the owner, this is
     // a real second alias request at the same location with a new rank.
     run.p.trace.decisions.schedule.waiting.clear();
-    assert!(q.try_fresh(&mut run.p, &blame, cx, &live));
+    assert!(q.try_fresh(&mut run.p, &mut blame, cx, &live));
     let [first, second] = run.elements() else { panic!("expected two aliases") };
     assert_eq!(second.kind, "old_spelling_alias");
     assert_eq!(first.text, second.text);
