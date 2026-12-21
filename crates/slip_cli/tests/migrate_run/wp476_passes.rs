@@ -388,10 +388,12 @@ int main(){return bad()-legacy::unrelated();}
     let mut expected = Overlay::from_bytes(&load(Object::Overlay, original)).unwrap();
     expected.edits = bank.flat;
     assert_eq!(load(Object::Overlay, bank.overlay), expected.to_bytes());
-    // Eight sites after the forwarder repair, three movers, two readers.
+    // Eight sites after the forwarder repair, three movers and three
+    // offered readings. A reader of common.h has no slot for a site
+    // in the other main file.
     // The second pass has fewer sites and movers. J = 1 and R = 2.
     assert_eq!(get_u64(first, "proposed"), Some(8));
-    let w = 1 + 8 + 3 + 8 * 2;
+    let w = 1 + 8 + 3 + 3;
     assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2));
     assert_eq!(get_u64(&result, "sweeps"), Some(10));
     check_bound(&result);

@@ -1064,7 +1064,7 @@ impl Projection {
         let withdrawal_bound = 1u64
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
-            .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
+            .saturating_add(offers.offered_readings());
         debug_assert!(
             self.withdrawal.rechecks.len() as u64 + u64::from(terminal.is_some())
                 <= withdrawal_bound
