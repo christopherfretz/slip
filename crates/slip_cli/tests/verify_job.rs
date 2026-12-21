@@ -6118,6 +6118,12 @@ struct PostOnlyTrait {
     assert_one_sided_report_contains(&v, m_id, &o, &params, &declared);
 }
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
@@ -6126,3 +6132,6 @@ mod wp493;
 
 #[path = "verify_job/wp487.rs"]
 mod wp487;
+
+#[path = "verify_job/wp539.rs"]
+mod wp539;

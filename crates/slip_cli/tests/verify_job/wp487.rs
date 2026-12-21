@@ -9,10 +9,7 @@ use super::{
 mod inputs;
 use inputs::Case;
 
-#[path = "../../../../tests/common/oracle.rs"]
-mod oracle;
-#[path = "../../../../tests/common/proc.rs"]
-mod proc;
+use super::{oracle, proc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expected {
