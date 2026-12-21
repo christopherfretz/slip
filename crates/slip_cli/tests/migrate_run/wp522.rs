@@ -197,3 +197,69 @@ fn wp523_single_alias_gets_its_own_retry_and_keeps_the_original_patch() {
     );
     assert_eq!(fs::read(root.join("final.patch")).unwrap(), patch.as_bytes());
 }
+
+#[test]
+fn wp523_isolated_retarget_reduces_alone_then_with_a_second_trial() {
+    let root = test_root("wp523-retarget");
+    let summary = run_configured(
+        &root,
+        "16",
+        "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
+        "stay legacy::anchor\n",
+        &[
+            (
+                "def.h",
+                r"struct Base {}; struct Child : Base {};
+namespace legacy { inline int anchor(){return 4;} }
+#ifdef THIRD
+namespace acme { constexpr int Name(Child){return 2;} }
+#endif
+namespace legacy { inline int Name(int){return 1;} }
+",
+            ),
+            ("gen.inc", "int value=legacy::Name(42);\n"),
+            (
+                "third.cpp",
+                r#"#define THIRD
+#include "def.h"
+using namespace legacy;
+constexpr int Name(Base){return 1;}
+constexpr int value2=Name(Child{});
+static_assert(value2==1);
+"#,
+            ),
+            (
+                "dir.h",
+                "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n",
+            ),
+            ("d.cpp", "#include \"dir.h\"\nint x(){return moving();}\n"),
+            ("e.cpp", "#include \"dir.h\"\nint b(){return moving();}\n"),
+            (
+                "f.cpp",
+                "namespace acme { int resident; }\n#include \"dir.h\"\nint c(){return moving();}\n",
+            ),
+        ],
+        &[
+            "--site-ladders",
+            "--rebuilt",
+            root.join("src/gen.inc").to_str().unwrap(),
+            "--rounds-dir",
+            root.join("rounds").to_str().unwrap(),
+        ],
+        |_| {},
+    );
+    let passes = rows(report(&summary), "blame");
+    let accepted = checkpoint(&root, &passes[3]);
+    let retarget = &rows(&accepted, "elements")[0];
+    assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+    assert_eq!(get_str(retarget, "state"), Some("accepted"));
+    let solo = passes[3].get("isolation").unwrap();
+    assert_eq!(rows(solo, "elements"), [Value::Int(0)]);
+    assert_eq!(get_str(solo, "stage"), Some("accepted"));
+    let following = passes[4].get("isolation").unwrap();
+    assert_eq!(rows(following, "elements"), [Value::Int(1)]);
+    assert_eq!(following.get("control_overlay"), passes[3].get("overlay"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+using namespace ::acme;"), "{patch}");
+}
