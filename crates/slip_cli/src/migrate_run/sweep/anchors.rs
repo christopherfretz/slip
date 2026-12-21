@@ -122,7 +122,6 @@ impl Projection {
         let mut request = Request { round: evidence, readers, ..Request::default() };
         match self.anchor(at, cx, &mut request) {
             Ok((slot, anchor)) => {
-                request.recheck = false;
                 let record = anchor.json(&slot);
                 self.trace.ledger.audit.anchor(round, at, &slot, &record, cx.table, &self.ladders);
                 self.trials.anchors.insert(slot, anchor);
@@ -131,12 +130,12 @@ impl Projection {
             }
             Err(reason) => {
                 request.skip("namespace_anchor", reason);
-                if request.members.values().all(BTreeSet::is_empty) {
+                // A simultaneous repair can restore the original view.
+                // Judge it once before pinning any known opening members.
+                request.recheck = request.members.values().any(|keys| !keys.is_empty());
+                if !request.recheck {
                     request.skip("hard_pin", "opening_unknown");
                 }
-                // A live import may already supply the restored view. Only
-                // the next judgment can establish visibility in this reader.
-                // Recording the request makes a second rejection take the pin.
                 let recheck = request.recheck;
                 self.trials.requests.insert(at.clone(), request);
                 recheck
@@ -183,9 +182,6 @@ impl Projection {
             .get(&(r.path.clone(), extent.0))
             .filter(|v| v.len() == 1)
             .and_then(|v| v.first());
-        request.recheck = nominee.is_some_and(|path| {
-            self.trace.ledger.audit.alias_opens(&self.trials, &MigrateRule::format_path(path))
-        });
         if cx.table.anchors_disabled {
             return Err("disabled");
         }
