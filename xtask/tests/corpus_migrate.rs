@@ -8266,7 +8266,7 @@ fn wp480_iteration_refuses_unaccounted_residue_m9() {
     write_json(&fx.stage.join("summary.json"), &summary);
 
     let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
-    opts.residue_budget = 1;
+    opts.residue_budget = Some(1);
     opts.iteration = true;
     let mut out = Vec::new();
     let err =
