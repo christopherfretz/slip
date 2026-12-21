@@ -774,6 +774,7 @@ impl Projection {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
+                let replay = self.trace.isolated_write(at);
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -784,28 +785,31 @@ impl Projection {
                     &self.pins,
                     round,
                     !self.trace.cursor.provisional.contains(at),
-                    self.trace.isolated_write(at),
+                    replay,
                 );
                 changed |= choice.trial;
-                let element = self.trials.records.get(before).map(|record| {
-                    let replay = self.trace.ledger.audit.replay;
-                    if let Some(req) = request {
-                        self.trace.ledger.audit.replay = Some(req);
-                    }
-                    let id = self.trace.ledger.audit.propose_write(
-                        round,
-                        &Source::Site(at.clone()),
-                        choice.kind,
-                        &choice.direct,
-                        &choice.keys,
-                        record,
-                        cx.table,
-                        &self.ladders,
-                        choice.introduction.as_ref(),
-                    );
-                    self.trace.ledger.audit.replay = replay;
-                    id
-                });
+                // Rebuilding the baseline does not add another participant
+                // to the isolated comparison.
+                let element =
+                    self.trials.records.get(before).filter(|_| replay.is_none()).map(|record| {
+                        let replay = self.trace.ledger.audit.replay;
+                        if let Some(req) = request {
+                            self.trace.ledger.audit.replay = Some(req);
+                        }
+                        let id = self.trace.ledger.audit.propose_write(
+                            round,
+                            &Source::Site(at.clone()),
+                            choice.kind,
+                            &choice.direct,
+                            &choice.keys,
+                            record,
+                            cx.table,
+                            &self.ladders,
+                            choice.introduction.as_ref(),
+                        );
+                        self.trace.ledger.audit.replay = replay;
+                        id
+                    });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
@@ -1587,7 +1591,7 @@ impl Projection {
                     gate = Some(verdict);
                     continue;
                 }
-                if blame.no_verdict.is_empty() && self.reserve_half(&map_pins) {
+                if self.reserve_half(&map_pins, &blame) {
                     self.summarize(self.evidence.len(), self.trials.records.len());
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     gate = Some(verdict);

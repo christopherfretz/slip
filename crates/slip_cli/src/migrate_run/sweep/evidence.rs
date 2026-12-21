@@ -644,6 +644,7 @@ pub(super) struct Decisions {
     retry: BTreeSet<usize>,
     deferred: BTreeSet<(usize, usize)>,
     schedule: schedule::Schedule,
+    pass: u64,
     pub removed: usize,
 }
 
@@ -656,6 +657,7 @@ impl Audit {
         blame: &blame::Round,
         ladders: &Ladders,
     ) -> Option<BTreeSet<Digest>> {
+        decisions.pass = pass;
         let isolated = decisions.schedule.observed();
         let mut retries = Vec::new();
         let mut batch = std::mem::take(&mut self.measured);
@@ -789,8 +791,10 @@ impl Audit {
             return Some(target);
         }
         while let Some((_, id)) = decisions.deferred.pop_first() {
-            decisions.retry.insert(id);
-            if let Some(target) = self.reapply(pins, &[id]) {
+            // The ordinary deferral order still decides which solo is
+            // next. Dispatch through the same isolation path as a half.
+            decisions.schedule.enqueue(decisions.pass, &[id], Some(decisions.pass));
+            if let Some(target) = self.next_half(decisions, pins) {
                 return Some(target);
             }
         }
@@ -846,8 +850,12 @@ impl Projection {
     // The rollback has already been judged. Reserve this comparison
     // before a fresh proposal, directive undo or provisional retry can
     // change the image. Existing writes are regenerated on the new map.
-    pub(super) fn reserve_half(&mut self, map_pins: &BTreeSet<Digest>) -> bool {
-        if !self.trace.decisions.schedule.due() {
+    pub(super) fn reserve_half(
+        &mut self,
+        map_pins: &BTreeSet<Digest>,
+        blame: &blame::Round,
+    ) -> bool {
+        if !blame.no_verdict.is_empty() || !self.trace.decisions.schedule.due() {
             return false;
         }
         self.trace.replacement =
