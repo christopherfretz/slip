@@ -9,6 +9,19 @@ use super::{
     run_slip_env, test_root,
 };
 
+fn write_macro_headers(src: &Path) {
+    // The same literal include is live in one entry and skipped in another.
+    // Its resolved target was already read, so it needs no A6 waiver.
+    fs::write(
+        src.join("repeat.h"),
+        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
+    )
+    .unwrap();
+    fs::write(src.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
+    fs::write(src.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
+        .unwrap();
+}
+
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
     let root = test_root("placement-a5");
@@ -16,6 +29,8 @@ fn placement_a5_requires_neutrality_in_every_command() {
     fs::create_dir(&src).unwrap();
     let source = src.join("edit.cpp");
     let other = src.join("other.cpp");
+    let excluded = root.join("reader.S");
+    fs::write(&excluded, "#ifdef UINT64_MAX\n#endif\n").unwrap();
     let policy = root.join("policy");
     let db = root.join("compile_commands.json");
     fs::write(
@@ -34,20 +49,12 @@ fn placement_a5_requires_neutrality_in_every_command() {
          #ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
     )
     .unwrap();
-    // The same literal include is live in one entry and skipped in another.
-    // Its resolved target was already read, so it needs no A6 waiver.
-    fs::write(
-        src.join("repeat.h"),
-        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
-    )
-    .unwrap();
-    fs::write(src.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
-    fs::write(src.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
-        .unwrap();
+    write_macro_headers(&src);
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
     for (label, closed, requested, only, definition, expected) in [
         ("allowed", true, true, false, "-DUINT64_MAX=99", true),
+        ("excluded-test", true, true, false, "-DUINT64_MAX=99", false),
         ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
         ("active-include", true, true, false, "-DUINT64_MAX=99", false),
         ("open", false, true, false, "-DUINT64_MAX=99", false),
@@ -59,6 +66,8 @@ fn placement_a5_requires_neutrality_in_every_command() {
                 (label == "active-include")
                     .then_some((other.as_path(), Some("-DWP217_READ_CONFIG"))),
             );
+        let commands =
+            commands.chain((label == "excluded-test").then_some((excluded.as_path(), None)));
         write_commands(&src, &db, commands);
 
         let store = root.join(format!("{label}-store"));
@@ -96,6 +105,9 @@ fn placement_a5_requires_neutrality_in_every_command() {
         };
         let name = Value::Str("UINT64_MAX".to_owned());
         assert_eq!(allowed.contains(&name), expected, "{label}: {a5:?}");
+        if label == "excluded-test" {
+            assert!(stdout.contains("macro=UINT64_MAX@"), "{stdout}");
+        }
         if matches!(label, "foreign-definition" | "active-include") {
             let Some(Value::Array(refused)) = get_field(a5, "refused") else {
                 panic!("{a5:?}");
@@ -681,7 +693,7 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
 /// whose placement is refused without A6 and edited with it, under closed world
 /// and `--placement-assumptions`:
 /// (a) alone -> enabled, edited, both units accepted, `assumptions=on`, no stderr notice;
-/// (b) plus one `.S` entry -> disabled, stderr & `summary.json` name the `.S` entry
+/// (b) plus one incomplete `.S` entry -> disabled, stderr & `summary.json` name the `.S` entry
 ///     and `unsupported_language: .S`, `assumptions=off(1 excluded, 0 unselected, 0 failed)`,
 ///     wrong 0, refused site reported with its real cause;
 /// (c) plus an unparsable `.cpp` entry -> disabled, named as `round0_failed`;
@@ -731,7 +743,8 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         )
         .unwrap();
     }
-    fs::write(&asm_file, ".text\n.globl asm_stub\nasm_stub:\n  ret\n").unwrap();
+    fs::write(&asm_file, "#error incomplete record\n.text\n.globl asm_stub\nasm_stub:\n  ret\n")
+        .unwrap();
     fs::write(&broken_cpp, "this is not valid C++ @@@;\n").unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
@@ -841,7 +854,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         check_post(unit, &vfs_a);
     }
 
-    // (b) Plus one `.S` entry: disabled, stderr & summary.json name it, wrong 0.
+    // (b) Plus one incomplete `.S` entry: disabled, stderr & summary.json name it, wrong 0.
     let mut entries_b = base_entries();
     entries_b.push((asm_file.as_path(), vec![]));
     let (out_b, err_b, doc_b, patch_b, vfs_b) = run_case("b-asm", true, None, 0, entries_b);

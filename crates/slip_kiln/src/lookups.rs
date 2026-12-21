@@ -139,8 +139,12 @@ impl Lookups {
     /// The lookups of `fe`, whose log Kiln recorded (`None` without one).
     /// `driver` is called once, for what the log does not name.
     pub(crate) fn of(fe: &FrontEnd<'_, '_>, driver: impl FnOnce() -> Driver) -> Option<Self> {
-        let log = fe.lookups?;
-        let driver = driver();
+        let mut out = Self::from_log(fe.lookups?, fe.sm.work_dir(), &driver());
+        collect_read_and_line_names(fe, &mut out);
+        Some(out)
+    }
+
+    pub(crate) fn from_log(log: &LookupLog, work_dir: &WorkDir, driver: &Driver) -> Self {
         let list: Vec<String> = log.list.iter().map(|&d| dir(log, d).to_owned()).collect();
         // The command's search directories the driver left out of the
         // list: no directory, or a duplicate of a listed one (another
@@ -152,7 +156,6 @@ impl Lookups {
                 absent_paths.push(d);
             }
         }
-        let work_dir = fe.sm.work_dir();
         let absent =
             place_absent(&list, log.angled_start as usize, &driver.dirs, &absent_paths, work_dir);
         let mut tried = Places::default();
@@ -235,16 +238,14 @@ impl Lookups {
                 }
             }
         }
-        let mut out = Lookups {
+        Lookups {
             list,
             angled_start: log.angled_start as usize,
             tried: tried.out,
             missed: missed.out,
             found: found.out,
             ..Lookups::default()
-        };
-        collect_read_and_line_names(fe, &mut out);
-        Some(out)
+        }
     }
 }
 

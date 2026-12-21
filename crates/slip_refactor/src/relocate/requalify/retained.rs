@@ -740,6 +740,22 @@ fn certify_session(
     segments: &[OpeningWrapSegment],
     additions: &[AddedUsingDirective<'_>],
 ) -> bool {
+    if (!session.split_cut_assumed_external_macros().is_none()
+        || !session.split_cut_assumed_observed_arms().is_none())
+        && segments
+            .iter()
+            .flat_map(|s| [s.start, s.end])
+            .flatten()
+            .any(|at| unit.placement_withheld(at))
+    {
+        return false;
+    }
+    if (!session.directive_assumed_external_macros().is_none()
+        || !session.directive_assumed_observed_arms().is_none())
+        && additions.iter().any(|d| unit.placement_withheld(d.at))
+    {
+        return false;
+    }
     let split_closed = unit.certify_placement(
         || {
             segments

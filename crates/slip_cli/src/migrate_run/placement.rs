@@ -19,8 +19,11 @@ use slip_model::{Digest, FileRef, Observer};
 
 use crate::commands::Failure;
 
+pub(crate) mod excluded;
+
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
+    Preprocess,
     Discover,
     Rediscover(BTreeSet<String>),
     /// The A5 names, A6 arms and A8 cuts every command answers for.
@@ -36,7 +39,7 @@ impl Pass {
             }
             Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(true),
-            Self::Check(..) => PlacementOptions::off(),
+            Self::Check(..) | Self::Preprocess => PlacementOptions::off(),
             Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(!closed.arms.is_empty()),
         }
@@ -49,8 +52,10 @@ impl Pass {
             // direct cuts. They stay out of `options`, which requalification
             // sessions receive too: a session must not certify on A8 before
             // the database closes what it observed.
-            Self::Plan(_, closed) if !closed.is_empty() => Some(Policy::Checked(closed)),
-            Self::Check(..) | Self::Plan(..) => None,
+            Self::Plan(_, closed) if !closed.is_empty() || !closed.withheld_files.is_empty() => {
+                Some(Policy::Checked(closed))
+            }
+            Self::Check(..) | Self::Plan(..) | Self::Preprocess => None,
         }
     }
 
@@ -61,6 +66,9 @@ impl Pass {
     fn write(&self, dir: &Path) -> Result<(), Failure> {
         let mut enc = Encoder::new();
         match self {
+            Self::Preprocess => {
+                enc.u8(4);
+            }
             Self::Discover => {
                 enc.u8(0);
             }
@@ -91,6 +99,10 @@ impl Pass {
                     encode_witness(&mut enc, witness);
                 }
                 encode_groups(&mut enc, &closed.groups);
+                enc.count(closed.withheld_files.len());
+                for path in &closed.withheld_files {
+                    enc.bytes(path);
+                }
             }
         }
         let path = dir.join("placement-request");
@@ -136,9 +148,13 @@ impl Pass {
                     }
                 }
                 closed.groups = decode_groups(&mut dec)?;
+                for _ in 0..decode(dec.count())? {
+                    closed.withheld_files.insert(decode(dec.bytes())?.to_vec());
+                }
                 Self::Plan(names, closed)
             }
             3 => Self::Rediscover(decode_names(&mut dec)?),
+            4 => Self::Preprocess,
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -148,6 +164,7 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
+            Self::Preprocess => unreachable!("excluded readers have no semantic evidence"),
             Self::Discover | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
@@ -735,33 +752,19 @@ impl Prepared {
     }
 }
 
-/// Positive evidence that an excluded compilation database entry reads no file
-/// of the run (`spec/migrate.md` §9.2, WP-481).
-///
-/// Today no such evidence exists without Kiln's preprocess-only record for
-/// `assembler-with-cpp` entries: [`ExcludedEvidence::None`] means the entry is
-/// an unknown reader. When Kiln's preprocessing record lands, it plugs into
-/// this single enum and [`excluded_entry_makes_population_incomplete`] reads it
-/// without keying on any file extension, path, or macro name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ExcludedEvidence {
-    #[default]
-    None,
-}
+pub(crate) use excluded::ExcludedEvidence;
 
-/// The single per-entry predicate deciding whether an excluded compilation
-/// database entry leaves the placement population incomplete (`spec/migrate.md`
-/// §9.2, WP-481).
-///
-/// Returns `true` (incomplete) unless the run holds positive evidence that the
-/// excluded entry reads no file of the run and tests no macro an owned file
-/// defines. Never keys on a file extension, a path, or a macro name.
+/// A complete reader closes the population but cannot license assumptions
+/// on the files and macros it reads. An unknown reader disables them all.
 pub(crate) fn excluded_entry_makes_population_incomplete(
     _entry: &slip_model::Excluded,
     evidence: &ExcludedEvidence,
 ) -> bool {
     match evidence {
-        ExcludedEvidence::None => true,
+        ExcludedEvidence::None | ExcludedEvidence::Incomplete(_) | ExcludedEvidence::Refused(_) => {
+            true
+        }
+        ExcludedEvidence::Complete { .. } => false,
     }
 }
 
@@ -785,6 +788,9 @@ pub(crate) struct PopulationCheck {
     pub(crate) not_closed_world: bool,
     pub(crate) no_observers: bool,
     pub(crate) disabled_by: Vec<DisabledCause>,
+    entries: Vec<(String, ExcludedEvidence)>,
+    withheld_files: BTreeSet<Vec<u8>>,
+    withheld_macros: BTreeSet<String>,
 }
 
 /// Evaluates whether the placement population is complete and collects every
@@ -816,6 +822,11 @@ pub(crate) fn evaluate_population(
     }
     for entry in &plan.excluded {
         let evidence = evidence_for(entry);
+        if let ExcludedEvidence::Complete { files, macros, .. } = &evidence {
+            check.withheld_files.extend(files.iter().cloned());
+            check.withheld_macros.extend(macros.iter().map(|(name, _)| name.clone()));
+        }
+        check.entries.push((String::from_utf8_lossy(&entry.file).into_owned(), evidence.clone()));
         if excluded_entry_makes_population_incomplete(entry, &evidence) {
             check.excluded_count += 1;
             check.disabled_by.push(DisabledCause {
@@ -844,6 +855,10 @@ pub(crate) fn evaluate_population(
             });
         }
     }
+    check.entries.sort();
+    check
+        .disabled_by
+        .sort_by(|a, b| (&a.kind, &a.path, &a.reason).cmp(&(&b.kind, &b.path, &b.reason)));
     check.complete = check.disabled_by.is_empty();
     check
 }
@@ -888,6 +903,12 @@ pub(super) struct Report {
 }
 
 impl Report {
+    pub(super) fn write_excluded(&self, out: &mut dyn std::io::Write) {
+        for (path, evidence) in &self.population.entries {
+            evidence.write(path, out);
+        }
+    }
+
     pub(super) fn new(requested: bool, population: PopulationCheck) -> Self {
         let enabled = requested && population.complete;
         Self { requested, enabled, population, ..Self::default() }
@@ -1034,7 +1055,12 @@ impl Report {
         let arm_cuts = self.close_arms(&discovered, &checked, observers, &names);
         let observed = self.close_observed(&discovered, &checked, observers, &cuts);
         let groups = self.close_groups(&discovered, &checked, observers, &cuts, &observed);
-        let closed = Closed { arms: arm_cuts, observed, groups };
+        let closed = Closed {
+            arms: arm_cuts,
+            observed,
+            groups,
+            withheld_files: self.population.withheld_files.clone(),
+        };
         if names.is_empty() && closed.is_empty() {
             return Ok(Prepared::default());
         }
@@ -1165,6 +1191,9 @@ impl Report {
                 1 => None,
                 _ => Some((None, "witness_mismatch".to_owned())),
             };
+            if self.population.withheld_files.contains(&cut.path) {
+                refusal = Some((None, "excluded_reader".to_owned()));
+            }
             let reference = witnesses.first().copied();
             for observer in observers {
                 if refusal.is_some() {
@@ -1273,6 +1302,11 @@ impl Report {
         groups.retain(|key, arms| {
             let mut closed = true;
             for arm in arms.iter() {
+                if self.population.withheld_files.contains(arm.file.as_bytes()) {
+                    self.refused_cuts.insert(*key);
+                    closed = false;
+                    continue;
+                }
                 let blocker = observers.iter().find(|observer| {
                     let id = observer.id;
                     !checked.get(&id).is_some_and(|evidence| {
@@ -1305,6 +1339,15 @@ impl Report {
         names: &BTreeSet<String>,
     ) -> BTreeSet<String> {
         let mut allowed = names.clone();
+        allowed.retain(|name| {
+            !self.population.withheld_macros.contains(name)
+                && !checked.values().any(|ev| {
+                    ev.macro_waivers.get(name).is_some_and(|arms| {
+                        arms.iter()
+                            .any(|arm| self.population.withheld_files.contains(arm.file.as_bytes()))
+                    })
+                })
+        });
         for observer in observers {
             let evidence = checked.get(&observer.id).filter(|ev| ev.names == *names);
             for name in names {
@@ -1348,6 +1391,16 @@ impl Report {
             ("requested", Value::Bool(self.requested)),
             ("enabled", Value::Bool(self.enabled)),
             ("disabled_by", Value::Array(disabled_by)),
+            (
+                "excluded",
+                Value::Array(
+                    self.population
+                        .entries
+                        .iter()
+                        .map(|(path, evidence)| evidence.json(path))
+                        .collect(),
+                ),
+            ),
             (
                 "a5",
                 json_obj(vec![
@@ -1749,6 +1802,50 @@ mod tests {
     /// Kiln's answer for a file entered once, live there when `live`.
     fn read(live: u32) -> Liveness {
         Liveness::Read { len: 100, hash: 7, live: vec![live != 0] }
+    }
+
+    #[test]
+    fn excluded_reader_withholds_its_arm_macro_waiver_and_observed_cut() {
+        let ob = dummy_observer(1);
+        let at = cut(40);
+        let arm = dummy_arm();
+        let key = at.key();
+        let mut proof = Evidence::default();
+        proof.names.insert("WRAP".to_owned());
+        proof.macro_waivers.insert("WRAP".to_owned(), BTreeSet::from([arm.clone()]));
+        proof.inactive.insert(arm.clone());
+        proof.liveness.insert(at.clone(), read(1));
+        proof.checks.insert(
+            key,
+            Check {
+                cut: Some(at.clone()),
+                arms: BTreeSet::from([arm.clone()]),
+                witnesses: BTreeSet::from([witness(&[])]),
+                fleet: true,
+                ..Check::default()
+            },
+        );
+        let readers = [ob.clone()];
+        let names = proof.names.clone();
+        let evidence = BTreeMap::from([(ob.id, proof)]);
+        let cuts = BTreeMap::from([(key, at.clone())]);
+        for withheld in [false, true] {
+            let mut population = PopulationCheck { complete: true, ..PopulationCheck::default() };
+            if withheld {
+                population.withheld_files.insert(at.path.clone());
+                population.withheld_files.insert(arm.file.as_bytes().to_owned());
+            }
+            let mut report = Report::new(true, population);
+            assert_eq!(report.close_names(&evidence, &readers, &names).is_empty(), withheld);
+            assert_eq!(
+                report.close_arms(&evidence, &evidence, &readers, &names).is_empty(),
+                withheld
+            );
+            assert_eq!(
+                report.close_observed(&evidence, &evidence, &readers, &cuts).is_empty(),
+                withheld
+            );
+        }
     }
 
     /// One A8 candidate cut, two commands. `admitted[i]` is the witness

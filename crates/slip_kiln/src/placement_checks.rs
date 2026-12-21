@@ -48,6 +48,8 @@ pub type Group = BTreeSet<Digest>;
 /// and the edits whose every cut closed together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Closed {
+    /// Placement assumptions cannot cover files read by excluded commands.
+    pub withheld_files: BTreeSet<Vec<u8>>,
     pub arms: Allowlist,
     pub observed: BTreeMap<Digest, Witness>,
     pub groups: BTreeSet<Group>,

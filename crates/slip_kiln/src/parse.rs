@@ -3,6 +3,8 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+pub mod preprocess;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -742,6 +744,14 @@ impl<'r> Unit<'r> {
         self.placement_at(file, offset, options, checks)
     }
 
+    /// A session supplies one combined proof for its cuts. A cut in an
+    /// excluded reader's file must be valid without placement assumptions.
+    pub fn placement_withheld(&self, at: Loc) -> bool {
+        matches!(self.placement_checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.sm.offset_of(at).and_then(|(file,_)|self.real_path(file))
+                .is_none_or(|p|closed.withheld_files.contains(p)))
+    }
+
     fn placement_at(
         &self,
         file: FileId,
@@ -750,6 +760,15 @@ impl<'r> Unit<'r> {
         checks: Option<&crate::placement_checks::Policy<'_>>,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
         let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord.into()) };
+        let off;
+        let (options, checks) = if matches!(checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.real_path(file).is_none_or(|p|closed.withheld_files.contains(p)))
+        {
+            off = PlacementOptions::off();
+            (&off, None)
+        } else {
+            (options, checks)
+        };
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
@@ -1599,7 +1618,16 @@ fn collect_inputs(
     overlay: Option<&Overlay>,
     overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
 ) -> Result<(Vec<FileRef>, Buffers, u64), String> {
-    let sm = fe.sm;
+    collect_record_inputs(fe.sm, fe.consulted, directory, overlay, overlaid_real)
+}
+
+fn collect_record_inputs(
+    sm: &SourceManager,
+    consulted: &[kiln_driver::front_end::Consulted],
+    directory: &Path,
+    overlay: Option<&Overlay>,
+    overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
+) -> Result<(Vec<FileRef>, Buffers, u64), String> {
     let mut found: Vec<Candidate> = Vec::new();
     let mut respelled_paths = BTreeSet::<Vec<u8>>::new();
     for file in sm.file_ids() {
@@ -1622,7 +1650,7 @@ fn collect_inputs(
         found.push((real, bytes.len() as u64, content_digest(&bytes), Some(file)));
     }
     let buffers_end = found.len();
-    for c in fe.consulted {
+    for c in consulted {
         let (real, respelled) = real_path(directory, &c.path)?;
         if respelled {
             respelled_paths.insert(real.clone());

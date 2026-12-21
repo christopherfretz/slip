@@ -3250,10 +3250,33 @@ assumptions are enabled only when the plan is closed-world, has at least one
 observer, every observer is selected, every observer's round-0 survey status is
 `Ok`, and no excluded database entry leaves the placement population incomplete
 under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
-Without positive evidence from Kiln that an excluded entry reads no owned file
-and tests no macro defined by an owned file, every excluded entry leaves the
-population incomplete. Whenever `--placement-assumptions` is requested and not
-enabled, `slip migrate run` emits a single diagnostic on stderr at the point of
+For each excluded command, a survey worker asks Kiln to preprocess it
+without parsing. A missing, refused, cut or incomplete record leaves the
+population incomplete for the entire run. This includes an unresolved skipped
+inclusion or a partial condition read. A resolved negative lookup supplies
+evidence of absence. The language comes from Kiln's driver.
+
+A complete record narrows the assumptions by file and macro. The command's
+main file, entered files, consulted files, successful lookups (including
+`__has_include`) and resolved skipped inclusions all count. At any such
+owned file, a direct or session cut must hold without assumptions. No
+observed-unit cut (A8) or conditional arm (A6, including a macro neutrality
+waiver) in the file can close. No external-macro waiver (A5) can close for
+a name this command tests or expands and an owned file defines. A name
+tested while undefined, or supplied from the command line, still matches.
+The definition census uses the selected commands' preprocessing records,
+including their recorded skipped definitions, plus the actual defining
+file of each excluded read. Headers no command enters supply no invented
+definitions. Other cuts and names keep the ordinary closure rules.
+
+`assumptions.excluded` lists each excluded entry by path and class. The
+text report repeats these entries after the migration line. Complete entries
+name the stored record, with `clear` for no ties or `touches_run` listing
+the withheld files and macro names with their defining files. Entries classed
+`not_preprocessable` or `incomplete` include their reason. Excluded entries
+never become semantic observers or receive edits.
+
+Whenever `--placement-assumptions` is requested and not enabled, `slip migrate run` emits a single diagnostic on stderr at the point of
 decision naming every disabling cause (each excluded entry's path and
 language/reason, the number of unselected observers, each round-0 failure, and
 any missing closed-world premise or empty plan), records the same list under
