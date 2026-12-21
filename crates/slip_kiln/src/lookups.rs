@@ -136,6 +136,26 @@ impl Places {
 }
 
 impl Lookups {
+    /// Kiln's recorded misses, including skipped-group probes. Unlike
+    /// the negative-input guard, this never adds hypothetical searches in
+    /// command-line directories omitted from the search list.
+    pub(crate) fn image_misses(log: &LookupLog) -> Vec<(String, String)> {
+        let mut missed = Places::default();
+        for l in &log.lookups {
+            // Absolute and module candidates probe one path directly.
+            // Kiln's tried() returns only the directories searched.
+            if (l.name.starts_with('/') || l.form == LookupForm::Module)
+                && l.found == Found::Missing
+            {
+                missed.push("/", &l.name);
+            }
+            for d in log.tried(l) {
+                missed.push(d, &l.name);
+            }
+        }
+        missed.out
+    }
+
     /// The lookups of `fe`, whose log Kiln recorded (`None` without one).
     /// `driver` is called once, for what the log does not name.
     pub(crate) fn of(fe: &FrontEnd<'_, '_>, driver: impl FnOnce() -> Driver) -> Option<Self> {
@@ -542,4 +562,33 @@ fn embed_read(l: &kiln_pp::Lookup, log: &LookupLog) -> Option<String> {
 /// then checks).
 fn dir(log: &LookupLog, i: u32) -> &str {
     log.dirs.get(i as usize).map_or("", String::as_str)
+}
+
+#[test]
+fn wp544_logged_misses_include_skipped_and_absolute_probes_and_stop_at_a_hit() {
+    let skipped = kiln_pp::Lookup {
+        name: "a.h".into(),
+        form: LookupForm::Include,
+        angled: false,
+        includer: Some(0),
+        after: None,
+        found: Found::Dir { dir: 2, characteristic: Characteristic::User },
+        skipped_probe: true,
+    };
+    let absolute = kiln_pp::Lookup {
+        name: "/b.h".into(),
+        found: Found::Missing,
+        skipped_probe: false,
+        ..skipped.clone()
+    };
+    let log = LookupLog {
+        dirs: vec!["src".into(), "early".into(), "hit".into(), "late".into()],
+        lookups: vec![skipped, absolute],
+        list: vec![1, 2, 3],
+        ..LookupLog::default()
+    };
+    assert_eq!(
+        Lookups::image_misses(&log),
+        [("src".into(), "a.h".into()), ("early".into(), "a.h".into()), ("/".into(), "/b.h".into())]
+    );
 }

@@ -1281,6 +1281,7 @@ fn parse_observer_hooked<R: Send>(
     }
     let capture = points.is_some();
     let ladder = matches!(points, Some(Capture::Ladder(_)));
+    let record_misses = matches!(&points, Some(Capture::Ladder(unit)) if unit.record_misses);
     let shard = |outcome, parsed| new_shard(observer, phase, round, outcome, parsed);
 
     let (argv0, rest) = match utf8_command(&observer.command) {
@@ -1318,14 +1319,16 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let tally = Tally { tokens: fe.tokens, respelled };
+        let missed = if record_misses { fe.lookups.map(Lookups::image_misses) } else { None };
         if !fe.unit_end.is_complete() {
-            // Only the ladder requests this callback. Bind diagnostics to
-            // source buffers without touching a partial AST or PP tables.
+            // A stopped front end still supplies buffers and a lookup log.
+            // Never enter the partial AST or walk its preprocessing record.
             return Ok(Seen {
                 inputs,
                 tally,
                 value: None,
                 diagnostic_inputs: DiagnosticInputs::collect(fe, buffers, false),
+                missed,
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
@@ -1356,7 +1359,7 @@ fn parse_observer_hooked<R: Send>(
         let value = Some(f(&unit));
         let diagnostic_inputs =
             capture.then(|| DiagnosticInputs::collect(fe, buffers, ladder)).flatten();
-        Ok(Seen { inputs, tally, value, diagnostic_inputs })
+        Ok(Seen { inputs, tally, value, diagnostic_inputs, missed })
     };
     let mut front = fe_options(options, overlay.clone(), work_dir_path.clone());
     if ladder {
@@ -1393,7 +1396,9 @@ fn finish_parse<R>(
     }
     if let Some(Capture::Ladder(unit)) = &mut points {
         unit.cut_short = !report.unit_end.is_complete();
-        let seen = report.value.as_ref().and_then(|v| v.as_ref().ok());
+        let mut seen = report.value.as_mut().and_then(|v| v.as_mut().ok());
+        unit.missed = seen.as_mut().and_then(|s| s.missed.take());
+        let seen = seen.as_deref();
         unit.collect(
             report.errors,
             &report.diagnostics,
@@ -1484,6 +1489,7 @@ struct Seen<R> {
     tally: Tally,
     value: Option<R>,
     diagnostic_inputs: Option<DiagnosticInputs>,
+    missed: Option<Vec<(String, String)>>,
 }
 
 struct DiagnosticInputs {

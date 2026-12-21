@@ -3279,6 +3279,7 @@ mod tests {
             openings: BTreeMap::default(),
             cut_short: true,
             diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
+            ..UnitEvidence::default()
         };
         assert!(!retry_stopped_overlay(&mut unit, false, true));
         assert_eq!(unit.diagnostics.len(), 1);

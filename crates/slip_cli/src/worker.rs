@@ -1586,7 +1586,13 @@ impl Task for VerifyTask {
         let (declared, image, params) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
         let mut capture = if self.ladders {
-            Some(Capture::Ladder(UnitEvidence::default()))
+            Some(Capture::Ladder(UnitEvidence {
+                record_misses: self
+                    .diagnostics_dir
+                    .as_ref()
+                    .is_some_and(|d| d.join("inputs").is_dir()),
+                ..UnitEvidence::default()
+            }))
         } else {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
@@ -1608,6 +1614,14 @@ impl Task for VerifyTask {
                     crate::verify_diagnostics::write(dir, job.plan, shard, &points)
                 }
                 Capture::Ladder(unit) => {
+                    if let Some(missed) = &unit.missed {
+                        let paths = crate::negatives::missed_places(
+                            &job.observer.command.directory,
+                            missed,
+                        );
+                        let _ =
+                            crate::verify_diagnostics::inputs::write(dir, job.plan, shard, &paths);
+                    }
                     let _ = crate::verify_diagnostics::write_placement(
                         dir, job.plan, shard, &placement,
                     );
