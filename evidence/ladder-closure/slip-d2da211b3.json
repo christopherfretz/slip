@@ -6595,6 +6595,1390 @@
      "tu_inferred": null
     }
    ]
+  },
+  "9": {
+   "isolation": {
+    "stage": "control",
+    "elements": [],
+    "accepted_since": [
+     0
+    ],
+    "not_caused": [
+     "2e9ecff745fe9cbf4a808941a40d6b46dd33cfe6f27b7a37a0c794cb8660c030"
+    ],
+    "added_evidence": [
+     {
+      "reader": "0b980e69ba9d",
+      "tu": "llvm/lib/IR/Function.cpp"
+     },
+     {
+      "reader": "2bf6bf1269f6",
+      "tu": "llvm/unittests/Support/KnownBitsTest.cpp"
+     },
+     {
+      "reader": "3f6f1a092e91",
+      "tu": "llvm/unittests/ADT/HashBuilderTest.cpp"
+     },
+     {
+      "reader": "4ab5b4d1aa82",
+      "tu": null
+     },
+     {
+      "reader": "4ddd0c320f92",
+      "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp"
+     },
+     {
+      "reader": "7fd2f22cc424",
+      "tu": "llvm/unittests/Support/JSONTest.cpp"
+     }
+    ],
+    "queued": [
+     [
+      4
+     ],
+     [
+      5
+     ],
+     [
+      6
+     ],
+     [
+      26
+     ],
+     [
+      27
+     ],
+     [
+      28
+     ],
+     [
+      29
+     ],
+     [
+      30
+     ],
+     [
+      31
+     ],
+     [
+      32
+     ],
+     [
+      33
+     ],
+     [
+      34
+     ],
+     [
+      35
+     ],
+     [
+      36
+     ],
+     [
+      37
+     ],
+     [
+      38
+     ],
+     [
+      39
+     ],
+     [
+      40
+     ],
+     [
+      41
+     ],
+     [
+      42
+     ],
+     [
+      43
+     ],
+     [
+      44
+     ],
+     [
+      45
+     ],
+     [
+      46
+     ],
+     [
+      53
+     ],
+     [
+      55
+     ],
+     [
+      56
+     ]
+    ],
+    "cause": "unattributed_new_diagnostic",
+    "diagnostic_readers": [
+     "0b980e69ba9d9ca922c62c008afdf0069da9d86dfd3df29a4a93f601511cd7cb",
+     "4ddd0c320f926832dd00375c49c0ca93d2c19273ae056a327d7315369e0169a6"
+    ],
+    "diagnostic_comparisons": 5,
+    "bundle_round_pass": 8,
+    "control_round_pass": 9
+   },
+   "pin_schedule": [
+    {
+     "elements": [
+      4
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 10,
+     "latest_pass": 10,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      5
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 11,
+     "latest_pass": 12,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      6
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 13,
+     "latest_pass": 16,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      26
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 14,
+     "latest_pass": 18,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      27
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 16,
+     "latest_pass": 22,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      28
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 17,
+     "latest_pass": 24,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      29
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 19,
+     "latest_pass": 28,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      30
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 20,
+     "latest_pass": 30,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      31
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 22,
+     "latest_pass": 34,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      32
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 23,
+     "latest_pass": 36,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      33
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 25,
+     "latest_pass": 40,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      34
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 26,
+     "latest_pass": 42,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      35
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 28,
+     "latest_pass": 46,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      36
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 29,
+     "latest_pass": 48,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      37
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 31,
+     "latest_pass": 52,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      38
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 32,
+     "latest_pass": 54,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      39
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 34,
+     "latest_pass": 58,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      40
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 35,
+     "latest_pass": 60,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      41
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 37,
+     "latest_pass": 64,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      42
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 38,
+     "latest_pass": 66,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      43
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 40,
+     "latest_pass": 70,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      44
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 41,
+     "latest_pass": 72,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      45
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 43,
+     "latest_pass": 76,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      46
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 44,
+     "latest_pass": 78,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      53
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 46,
+     "latest_pass": 82,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      55
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 47,
+     "latest_pass": 84,
+     "reason": "rollback"
+    },
+    {
+     "elements": [
+      56
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 49,
+     "latest_pass": 88,
+     "reason": "rollback"
+    }
+   ],
+   "judge_rounds_used": 8,
+   "pins": 0,
+   "pending_pins": 0,
+   "context_missing": 0,
+   "rejected_readers": [
+    {
+     "reader": "0b980e69ba9d",
+     "tu": "llvm/lib/IR/Function.cpp",
+     "refutations": 563,
+     "first_diagnostic": {
+      "message": "no type named 'StringLiteral' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+       "lo": 1818
+      }
+     }
+    },
+    {
+     "reader": "93073d9e052d",
+     "tu": "llvm/unittests/Support/ErrorTest.cpp",
+     "refutations": 18,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "c65d95ecafbf",
+     "tu": "llvm/lib/Support/Path.cpp",
+     "refutations": 9,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "7fd2f22cc424",
+     "tu": "llvm/unittests/Support/JSONTest.cpp",
+     "refutations": 3,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "2bf6bf1269f6",
+     "tu": "llvm/unittests/Support/KnownBitsTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/KnownBitsTest.h",
+       "lo": 693
+      }
+     }
+    },
+    {
+     "reader": "2e9ecff745fe",
+     "tu": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+       "lo": 682
+      }
+     }
+    },
+    {
+     "reader": "3f6f1a092e91",
+     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "no member named 'StringRef' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/HashBuilderTest.cpp",
+       "lo": 9703
+      }
+     }
+    },
+    {
+     "reader": "4ddd0c320f92",
+     "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "no member named 'FMVInfo' in namespace 'llvm::AArch64'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+       "lo": 18129
+      }
+     }
+    }
+   ]
+  },
+  "10": {
+   "isolation": {
+    "stage": "accepted",
+    "elements": [
+     4
+    ],
+    "accepted_since": [
+     0
+    ],
+    "not_caused": [],
+    "added_evidence": [
+     {
+      "reader": "4ddd0c320f92",
+      "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp"
+     }
+    ],
+    "queued": [
+     [
+      5
+     ],
+     [
+      6
+     ],
+     [
+      26
+     ],
+     [
+      27
+     ],
+     [
+      28
+     ],
+     [
+      29
+     ],
+     [
+      30
+     ],
+     [
+      31
+     ],
+     [
+      32
+     ],
+     [
+      33
+     ],
+     [
+      34
+     ],
+     [
+      35
+     ],
+     [
+      36
+     ],
+     [
+      37
+     ],
+     [
+      38
+     ],
+     [
+      39
+     ],
+     [
+      40
+     ],
+     [
+      41
+     ],
+     [
+      42
+     ],
+     [
+      43
+     ],
+     [
+      44
+     ],
+     [
+      45
+     ],
+     [
+      46
+     ],
+     [
+      53
+     ],
+     [
+      55
+     ],
+     [
+      56
+     ]
+    ],
+    "cause": "unattributed_new_diagnostic",
+    "diagnostic_readers": [
+     "0b980e69ba9d9ca922c62c008afdf0069da9d86dfd3df29a4a93f601511cd7cb",
+     "4ddd0c320f926832dd00375c49c0ca93d2c19273ae056a327d7315369e0169a6"
+    ],
+    "diagnostic_comparisons": 6,
+    "bundle_round_pass": 8,
+    "control_round_pass": 9
+   },
+   "pin_schedule": [
+    {
+     "elements": [
+      5
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 11,
+     "latest_pass": 12,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      6
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 13,
+     "latest_pass": 16,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      26
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 14,
+     "latest_pass": 18,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      27
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 16,
+     "latest_pass": 22,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      28
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 17,
+     "latest_pass": 24,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      29
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 19,
+     "latest_pass": 28,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      30
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 20,
+     "latest_pass": 30,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      31
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 22,
+     "latest_pass": 34,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      32
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 23,
+     "latest_pass": 36,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      33
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 25,
+     "latest_pass": 40,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      34
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 26,
+     "latest_pass": 42,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      35
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 28,
+     "latest_pass": 46,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      36
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 29,
+     "latest_pass": 48,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      37
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 31,
+     "latest_pass": 52,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      38
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 32,
+     "latest_pass": 54,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      39
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 34,
+     "latest_pass": 58,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      40
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 35,
+     "latest_pass": 60,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      41
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 37,
+     "latest_pass": 64,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      42
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 38,
+     "latest_pass": 66,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      43
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 40,
+     "latest_pass": 70,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      44
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 41,
+     "latest_pass": 72,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      45
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 43,
+     "latest_pass": 76,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      46
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 44,
+     "latest_pass": 78,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      53
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 46,
+     "latest_pass": 82,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      55
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 47,
+     "latest_pass": 84,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      56
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 49,
+     "latest_pass": 88,
+     "reason": "isolated_trial"
+    }
+   ],
+   "judge_rounds_used": 9,
+   "pins": 0,
+   "pending_pins": 0,
+   "context_missing": 0,
+   "rejected_readers": [
+    {
+     "reader": "0b980e69ba9d",
+     "tu": "llvm/lib/IR/Function.cpp",
+     "refutations": 563,
+     "first_diagnostic": {
+      "message": "no type named 'StringLiteral' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+       "lo": 1818
+      }
+     }
+    },
+    {
+     "reader": "4ddd0c320f92",
+     "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp",
+     "refutations": 60,
+     "first_diagnostic": {
+      "message": "use of undeclared identifier 'FEAT_AES'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+       "lo": 18268
+      }
+     }
+    },
+    {
+     "reader": "93073d9e052d",
+     "tu": "llvm/unittests/Support/ErrorTest.cpp",
+     "refutations": 18,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "c65d95ecafbf",
+     "tu": "llvm/lib/Support/Path.cpp",
+     "refutations": 9,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "7fd2f22cc424",
+     "tu": "llvm/unittests/Support/JSONTest.cpp",
+     "refutations": 3,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "2bf6bf1269f6",
+     "tu": "llvm/unittests/Support/KnownBitsTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/KnownBitsTest.h",
+       "lo": 693
+      }
+     }
+    },
+    {
+     "reader": "2e9ecff745fe",
+     "tu": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+       "lo": 682
+      }
+     }
+    },
+    {
+     "reader": "3f6f1a092e91",
+     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "no member named 'StringRef' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/HashBuilderTest.cpp",
+       "lo": 9703
+      }
+     }
+    }
+   ]
+  },
+  "11": {
+   "isolation": {
+    "stage": "unattributed",
+    "elements": [
+     4
+    ],
+    "accepted_since": [
+     0,
+     5
+    ],
+    "not_caused": [],
+    "added_evidence": [],
+    "queued": [
+     [
+      6
+     ],
+     [
+      26
+     ],
+     [
+      27
+     ],
+     [
+      28
+     ],
+     [
+      29
+     ],
+     [
+      30
+     ],
+     [
+      31
+     ],
+     [
+      32
+     ],
+     [
+      33
+     ],
+     [
+      34
+     ],
+     [
+      35
+     ],
+     [
+      36
+     ],
+     [
+      37
+     ],
+     [
+      38
+     ],
+     [
+      39
+     ],
+     [
+      40
+     ],
+     [
+      41
+     ],
+     [
+      42
+     ],
+     [
+      43
+     ],
+     [
+      44
+     ],
+     [
+      45
+     ],
+     [
+      46
+     ],
+     [
+      53
+     ],
+     [
+      55
+     ],
+     [
+      56
+     ],
+     [
+      4
+     ]
+    ],
+    "cause": "unattributed_new_diagnostic",
+    "diagnostic_readers": [
+     "0b980e69ba9d9ca922c62c008afdf0069da9d86dfd3df29a4a93f601511cd7cb",
+     "4ddd0c320f926832dd00375c49c0ca93d2c19273ae056a327d7315369e0169a6"
+    ],
+    "diagnostic_comparisons": 7,
+    "bundle_round_pass": 11,
+    "control_round_pass": null
+   },
+   "pin_schedule": [
+    {
+     "elements": [
+      6
+     ],
+     "split_pass": 2,
+     "scheduled_pass": 14,
+     "latest_pass": 16,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      26
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 15,
+     "latest_pass": 18,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      27
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 17,
+     "latest_pass": 22,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      28
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 18,
+     "latest_pass": 24,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      29
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 20,
+     "latest_pass": 28,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      30
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 21,
+     "latest_pass": 30,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      31
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 23,
+     "latest_pass": 34,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      32
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 24,
+     "latest_pass": 36,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      33
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 26,
+     "latest_pass": 40,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      34
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 27,
+     "latest_pass": 42,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      35
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 29,
+     "latest_pass": 46,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      36
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 30,
+     "latest_pass": 48,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      37
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 32,
+     "latest_pass": 52,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      38
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 33,
+     "latest_pass": 54,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      39
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 35,
+     "latest_pass": 58,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      40
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 36,
+     "latest_pass": 60,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      41
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 38,
+     "latest_pass": 64,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      42
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 39,
+     "latest_pass": 66,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      43
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 41,
+     "latest_pass": 70,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      44
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 42,
+     "latest_pass": 72,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      45
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 44,
+     "latest_pass": 76,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      46
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 45,
+     "latest_pass": 78,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      53
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 47,
+     "latest_pass": 82,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      55
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 48,
+     "latest_pass": 84,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      56
+     ],
+     "split_pass": 8,
+     "scheduled_pass": 50,
+     "latest_pass": 88,
+     "reason": "isolated_trial"
+    },
+    {
+     "elements": [
+      4
+     ],
+     "split_pass": 11,
+     "scheduled_pass": 51,
+     "latest_pass": 89,
+     "reason": "split"
+    }
+   ],
+   "judge_rounds_used": 10,
+   "pins": 0,
+   "pending_pins": 0,
+   "context_missing": 0,
+   "rejected_readers": [
+    {
+     "reader": "0b980e69ba9d",
+     "tu": "llvm/lib/IR/Function.cpp",
+     "refutations": 563,
+     "first_diagnostic": {
+      "message": "no type named 'StringLiteral' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+       "lo": 1818
+      }
+     }
+    },
+    {
+     "reader": "4ddd0c320f92",
+     "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp",
+     "refutations": 60,
+     "first_diagnostic": {
+      "message": "use of undeclared identifier 'FEAT_AES'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+       "lo": 18268
+      }
+     }
+    },
+    {
+     "reader": "93073d9e052d",
+     "tu": "llvm/unittests/Support/ErrorTest.cpp",
+     "refutations": 18,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "c65d95ecafbf",
+     "tu": "llvm/lib/Support/Path.cpp",
+     "refutations": 9,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "7fd2f22cc424",
+     "tu": "llvm/unittests/Support/JSONTest.cpp",
+     "refutations": 3,
+     "first_diagnostic": {
+      "message": "no member named 'detail' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/include/llvm/Testing/Support/Error.h",
+       "lo": 5551
+      }
+     }
+    },
+    {
+     "reader": "2bf6bf1269f6",
+     "tu": "llvm/unittests/Support/KnownBitsTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/KnownBitsTest.h",
+       "lo": 693
+      }
+     }
+    },
+    {
+     "reader": "2e9ecff745fe",
+     "tu": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+       "lo": 682
+      }
+     }
+    },
+    {
+     "reader": "3f6f1a092e91",
+     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "no member named 'StringRef' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/HashBuilderTest.cpp",
+       "lo": 9703
+      }
+     }
+    }
+   ]
   }
  },
  "elements": [
@@ -6608,7 +7992,10 @@
     "5": "accepted",
     "6": "accepted",
     "7": "accepted",
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": null,
    "origin": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
@@ -6638,7 +8025,10 @@
     "5": "trial",
     "6": "refuted",
     "7": "refuted",
-    "8": "refuted"
+    "8": "refuted",
+    "9": "refuted",
+    "10": "refuted",
+    "11": "refuted"
    },
    "text": " namespace llvm { using ::mason::StringLiteral; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -6668,6 +8058,67 @@
    ]
   },
   {
+   "id": 4,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "2": "unattributed",
+    "3": "unattributed",
+    "4": "unattributed",
+    "5": "unattributed",
+    "6": "unattributed",
+    "7": "unattributed",
+    "8": "unattributed",
+    "9": "trial",
+    "10": "provisional",
+    "11": "unattributed"
+   },
+   "text": " namespace llvm::AArch64 { using ::mason::AArch64::FMVInfo; } ",
+   "origin": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+   "origin_lo": 18114,
+   "helped": 1,
+   "helped_readers": [
+    {
+     "reader": "4ddd0c320f92",
+     "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp"
+    }
+   ],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 1,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "2": "unattributed",
+    "3": "unattributed",
+    "4": "unattributed",
+    "5": "unattributed",
+    "6": "unattributed",
+    "7": "unattributed",
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "trial",
+    "11": "accepted"
+   },
+   "text": " namespace llvm { using ::mason::Attribute; } ",
+   "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
+   "origin_lo": 748957,
+   "helped": 0,
+   "helped_readers": [],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 745,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
    "id": 7,
    "kind": "directive_pair",
    "state_by_pass": {
@@ -6677,7 +8128,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/BinaryFormat/ELF.cpp",
@@ -6709,7 +8163,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/BlockFrequency.cpp",
@@ -6741,7 +8198,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/ConvertEBCDIC.cpp",
@@ -6773,7 +8233,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/FormattedStream.cpp",
@@ -6805,7 +8268,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/InstructionCost.cpp",
@@ -6837,7 +8303,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/KnownBits.cpp",
@@ -6869,7 +8338,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/PrettyStackTrace.cpp",
@@ -6901,7 +8373,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/Regex.cpp",
@@ -6933,7 +8408,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/Signposts.cpp",
@@ -6965,7 +8443,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/SmallVector.cpp",
@@ -6997,7 +8478,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/SystemUtils.cpp",
@@ -7029,7 +8513,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/circular_raw_ostream.cpp",
@@ -7061,7 +8548,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/Support/raw_os_ostream.cpp",
@@ -7093,7 +8583,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/TableGen/StringMatcher.cpp",
@@ -7125,7 +8618,10 @@
     "5": "trial",
     "6": "withdrawn",
     "7": "withdrawn",
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": null,
    "origin": "llvm/lib/TargetParser/ARMTargetParserCommon.cpp",
@@ -7157,7 +8653,10 @@
     "5": "refuted",
     "6": "refuted",
     "7": "refuted",
-    "8": "refuted"
+    "8": "refuted",
+    "9": "refuted",
+    "10": "refuted",
+    "11": "refuted"
    },
    "text": " namespace llvm { using ::mason::StringRef; } ",
    "origin": "llvm/unittests/Support/HashBuilderTest.cpp",
@@ -7179,7 +8678,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": null,
@@ -7204,7 +8706,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7229,7 +8734,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7254,7 +8762,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7279,7 +8790,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7304,7 +8818,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7329,7 +8846,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7354,7 +8874,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7379,7 +8902,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7404,7 +8930,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7429,7 +8958,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7454,7 +8986,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7479,7 +9014,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7504,7 +9042,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7529,7 +9070,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7554,7 +9098,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7579,7 +9126,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7604,7 +9154,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7629,7 +9182,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7654,7 +9210,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7679,7 +9238,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7704,7 +9266,10 @@
    "kind": "old_spelling_alias",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": " namespace llvm { using ::mason::AttributeSet; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7724,7 +9289,10 @@
    "kind": "old_spelling_alias",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": " namespace llvm { using ::mason::LLVMContext; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7744,7 +9312,10 @@
    "kind": "old_spelling_alias",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": " namespace llvm { using ::mason::AttributeList; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7764,7 +9335,10 @@
    "kind": "old_spelling_alias",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": " namespace llvm::Intrinsic { using ::mason::Intrinsic::ID; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -7784,7 +9358,10 @@
    "kind": "old_spelling_alias",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": " namespace llvm { using ::mason::StringRef; } ",
    "origin": "llvm/unittests/Support/HashBuilderTest.cpp",
@@ -7809,7 +9386,10 @@
    "kind": "hard_pin",
    "state_by_pass": {
     "7": "trial",
-    "8": "reverted"
+    "8": "reverted",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": "",
    "origin": "llvm/unittests/Support/KnownBitsTest.h",
@@ -9277,7 +10857,10 @@
    "id": 53,
    "kind": "old_spelling_alias",
    "state_by_pass": {
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": " namespace llvm { using ::mason::LLVMContext; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -9301,7 +10884,10 @@
    "id": 54,
    "kind": "old_spelling_alias",
    "state_by_pass": {
-    "8": "refuted"
+    "8": "refuted",
+    "9": "refuted",
+    "10": "refuted",
+    "11": "refuted"
    },
    "text": " namespace llvm::Intrinsic { using ::mason::Intrinsic::ID; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -9320,7 +10906,10 @@
    "id": 55,
    "kind": "old_spelling_alias",
    "state_by_pass": {
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": " namespace llvm { using ::mason::Attribute; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -9339,7 +10928,10 @@
    "id": 56,
    "kind": "old_spelling_alias",
    "state_by_pass": {
-    "8": "unattributed"
+    "8": "unattributed",
+    "9": "unattributed",
+    "10": "unattributed",
+    "11": "unattributed"
    },
    "text": " namespace llvm { using ::mason::MemoryEffects; } ",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -9358,7 +10950,10 @@
    "id": 57,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
@@ -9402,7 +10997,10 @@
    "id": 58,
    "kind": "old_spelling_alias",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm::AArch64 { using ::mason::AArch64::FMVInfo; } ",
    "origin": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
@@ -9443,7 +11041,10 @@
    "id": 59,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::find_if_not; } ",
    "origin": "llvm/include/llvm/ADT/ArrayRef.h",
@@ -9506,7 +11107,10 @@
    "id": 60,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::find_if; } ",
    "origin": "llvm/include/llvm/ADT/ArrayRef.h",
@@ -9569,7 +11173,10 @@
    "id": 61,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::hash_value; } ",
    "origin": "llvm/include/llvm/ADT/ArrayRef.h",
@@ -9632,7 +11239,10 @@
    "id": 62,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace mason::BitmaskEnumDetail { using ::llvm::NextPowerOf2; } ",
    "origin": "llvm/include/llvm/ADT/BitmaskEnum.h",
@@ -9677,7 +11287,10 @@
    "id": 63,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace mason::detail { using ::llvm::PowerOf2Ceil; } ",
    "origin": "llvm/include/llvm/ADT/DenseSet.h",
@@ -9722,7 +11335,10 @@
    "id": 64,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9763,7 +11379,10 @@
    "id": 65,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9804,7 +11423,10 @@
    "id": 66,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9845,7 +11467,10 @@
    "id": 67,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9886,7 +11511,10 @@
    "id": 68,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9927,7 +11555,10 @@
    "id": 69,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -9968,7 +11599,10 @@
    "id": 70,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10009,7 +11643,10 @@
    "id": 71,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10050,7 +11687,10 @@
    "id": 72,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10091,7 +11731,10 @@
    "id": 73,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10132,7 +11775,10 @@
    "id": 74,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10173,7 +11819,10 @@
    "id": 75,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10214,7 +11863,10 @@
    "id": 76,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/DynamicAPInt.h",
@@ -10255,7 +11907,10 @@
    "id": 77,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/include/llvm/ADT/StringRef.h",
@@ -11730,7 +13385,10 @@
    "id": 78,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/lib/IR/Function.cpp",
@@ -11774,7 +13432,10 @@
    "id": 79,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::operator==; } ",
    "origin": "llvm/lib/Support/APFloat.cpp",
@@ -11820,7 +13481,10 @@
    "id": 80,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/lib/Support/DynamicAPInt.cpp",
@@ -11861,7 +13525,10 @@
    "id": 81,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/lib/Support/SlowDynamicAPInt.cpp",
@@ -11902,7 +13569,10 @@
    "id": 82,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "llvm/lib/Support/SlowDynamicAPInt.cpp",
@@ -11943,7 +13613,10 @@
    "id": 83,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::operator==; } ",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -11985,7 +13658,10 @@
    "id": 84,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12027,7 +13703,10 @@
    "id": 85,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12069,7 +13748,10 @@
    "id": 86,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12111,7 +13793,10 @@
    "id": 87,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12153,7 +13838,10 @@
    "id": 88,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12195,7 +13883,10 @@
    "id": 89,
    "kind": "no_subject",
    "state_by_pass": {
-    "8": "unavailable"
+    "8": "unavailable",
+    "9": "unavailable",
+    "10": "unavailable",
+    "11": "unavailable"
    },
    "text": "",
    "origin": "third-party/unittest/googletest/include/gtest/gtest.h",
@@ -12237,7 +13928,10 @@
    "id": 90,
    "kind": "forwarder",
    "state_by_pass": {
-    "8": "withdrawn"
+    "8": "withdrawn",
+    "9": "withdrawn",
+    "10": "withdrawn",
+    "11": "withdrawn"
    },
    "text": " namespace llvm { using ::mason::operator<; } ",
    "origin": "<system>/c++/14/bits/stl_function.h",
@@ -12283,7 +13977,10 @@
    "id": 91,
    "kind": "directive_retarget",
    "state_by_pass": {
-    "8": "trial"
+    "8": "trial",
+    "9": "reverted",
+    "10": "reverted",
+    "11": "reverted"
    },
    "text": null,
    "origin": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
@@ -12298,6 +13995,160 @@
    "harmed": 0,
    "harmed_readers": [],
    "requesters": 1,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 92,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "11": "trial"
+   },
+   "text": " namespace llvm { using ::mason::AttributeSet; } ",
+   "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
+   "origin_lo": 748758,
+   "helped": 0,
+   "helped_readers": [],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 112,
+   "birth_context": [
+    5
+   ],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 93,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "11": "trial"
+   },
+   "text": " namespace llvm { using ::mason::LLVMContext; } ",
+   "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
+   "origin_lo": 748799,
+   "helped": 0,
+   "helped_readers": [],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 2,
+   "birth_context": [
+    5
+   ],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 94,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "11": "trial"
+   },
+   "text": " namespace llvm { using ::mason::AttributeList; } ",
+   "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
+   "origin_lo": 775775,
+   "helped": 0,
+   "helped_readers": [],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 1,
+   "birth_context": [
+    5
+   ],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 95,
+   "kind": "no_subject",
+   "state_by_pass": {
+    "11": "unavailable"
+   },
+   "text": "",
+   "origin": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+   "origin_lo": 682,
+   "helped": 1,
+   "helped_readers": [
+    {
+     "reader": "2e9ecff745fe",
+     "tu": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp"
+    }
+   ],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 1,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 96,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "11": "trial"
+   },
+   "text": " namespace llvm { using ::mason::StringRef; } ",
+   "origin": "llvm/unittests/Support/HashBuilderTest.cpp",
+   "origin_lo": 9647,
+   "helped": 1,
+   "helped_readers": [
+    {
+     "reader": "3f6f1a092e91",
+     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp"
+    }
+   ],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 1,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 97,
+   "kind": "no_subject",
+   "state_by_pass": {
+    "11": "unavailable"
+   },
+   "text": "",
+   "origin": "llvm/unittests/Support/KnownBitsTest.h",
+   "origin_lo": 693,
+   "helped": 1,
+   "helped_readers": [
+    {
+     "reader": "2bf6bf1269f6",
+     "tu": "llvm/unittests/Support/KnownBitsTest.cpp"
+    }
+   ],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 1,
+   "birth_context": [],
+   "why": [
+    "state changed"
+   ]
+  },
+  {
+   "id": 98,
+   "kind": "old_spelling_alias",
+   "state_by_pass": {
+    "11": "trial"
+   },
+   "text": " namespace llvm { using ::mason::MemoryEffects; } ",
+   "origin": "build/include/llvm/IR/IntrinsicImpl.inc",
+   "origin_lo": 751666,
+   "helped": 0,
+   "helped_readers": [],
+   "harmed": 0,
+   "harmed_readers": [],
+   "requesters": 63,
    "birth_context": [],
    "why": [
     "state changed"
