@@ -123,6 +123,7 @@ pub(super) struct Audit {
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
     directives: BTreeMap<Site, usize>,
+    rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
     measured: Vec<usize>,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
@@ -239,6 +240,11 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
+    pub(super) fn rejected_placement(&self, at: &Site) -> Option<&BTreeSet<Digest>> {
+        let Site::Range(r) = at else { return None };
+        self.rejected_placements.get(r)
+    }
+
     // A co-location changes the placement of the declaration, not the
     // spelling of its triggering lookup. Judge the body by its surveyed
     // extent even when the new plan no longer offers that lookup.
@@ -256,24 +262,27 @@ impl Audit {
             }
             let Origin::Site(SiteId::Range(source)) = &e.origin else { continue };
             let mut readers = BTreeSet::new();
+            let mut placed = BTreeSet::new();
             for (at, signal) in &blame.sites {
                 if signal.quality() == ledger::Quality::Follow {
                     continue;
                 }
                 let Site::Range(r) = at else { continue };
-                if table
+                for d in table
                     .declarations
                     .get(&r.path)
                     .into_iter()
                     .flatten()
-                    .any(|d| d.lo <= r.lo && r.hi <= d.hi && !d.keys.is_disjoint(&e.keys))
+                    .filter(|d| d.lo <= r.lo && r.hi <= d.hi && !d.keys.is_disjoint(&e.keys))
                 {
+                    placed.extend(d.keys.intersection(&e.keys).copied());
                     readers.extend(&signal.helped);
                 }
             }
             if readers.is_empty() {
                 continue;
             }
+            self.rejected_placements.insert(source.clone(), placed);
             let at = Site::Range(source.clone());
             if ladders.sites.contains_key(&at) {
                 blame.repair_vote(&at, &readers);

@@ -727,10 +727,13 @@ impl Projection {
             let members = l
                 .unit
                 .map_or_else(|| std::slice::from_ref(at), |id| self.ladders.units[&id].as_slice());
-            let subjects: BTreeSet<_> = members
+            let mut subjects: BTreeSet<_> = members
                 .iter()
                 .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
                 .collect();
+            if let Some(placed) = self.trace.ledger.audit.rejected_placement(at) {
+                subjects.extend(placed.intersection(movers).copied());
+            }
             let direct = subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
                 let before = self.trials.records.len();
