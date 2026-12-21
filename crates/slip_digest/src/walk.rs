@@ -363,7 +363,7 @@ pub(crate) struct DebugChecks {
     pub cache_off: bool,
     /// Set once `<order>`'s operand unit is finished and the ledger, the
     /// clean-type cache and the presence masks are released (`run_decided`
-    /// without `keep_ledger`): nothing may build them again (SF-E).
+    /// without `Retain::Ledger`): nothing may build them again (SF-E).
     pub released: bool,
 }
 
@@ -1698,7 +1698,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_decided(input, options, &[], None, false, false, false, |_, _, o| o)
+    run_decided(input, options, &[], None, false, false, Retain::None, |_, _, o| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -1707,7 +1707,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, false, false, true, f)
+    run_decided(input, options, &[], None, false, false, Retain::Ledger, f)
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122), its
@@ -1717,7 +1717,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, true, false, true, f)
+    run_decided(input, options, &[], None, true, false, Retain::Ledger, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -1983,7 +1983,7 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, None, false, false, false, f)
+    run_decided(input, options, kept, None, false, false, Retain::None, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -1995,7 +1995,27 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, relax, false, false, false, f)
+    run_decided(input, options, kept, relax, false, false, Retain::None, f)
+}
+
+/// A verify post-image needs the per-occurrence lookup records as well
+/// as the ordinary rule-use counts. Both placement and ordinary verify
+/// must request them on the same walk.
+pub(crate) fn run_post<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_decided(input, options, kept, relax, false, false, Retain::Witnesses, f)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retain {
+    None,
+    Ledger,
+    Witnesses,
 }
 
 /// The walk, deciding the pending skipped-group causes of `<order>`
@@ -2022,7 +2042,7 @@ fn run_decided<R>(
     relax: Option<crate::relax::Relax<'_>>,
     record_reach: bool,
     force: bool,
-    keep_ledger: bool,
+    retain: Retain,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
     let mut w = Walk::new(input, options.rules);
@@ -2060,7 +2080,7 @@ fn run_decided<R>(
     // Free the ledger, operand type-scan cache, and presence masks once
     // `<order>`'s operand unit is finished, unless a caller (`trace.rs`)
     // keeps `w` for replay (WP-210).
-    if !keep_ledger {
+    if retain != Retain::Ledger {
         w.ledger = None;
         w.op_clean_types = Vec::new();
         w.expr_flags = Vec::new();
@@ -2116,7 +2136,12 @@ fn run_decided<R>(
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
     let nomination_keys = nomination_keys(&written);
     let mut gaps = HashMap::new();
-    let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts, &mut gaps);
+    let nomination_witnesses = nomination_witnesses(
+        &w,
+        &written,
+        &namespace_parts,
+        (retain == Retain::Witnesses).then_some(&mut gaps),
+    );
     let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
@@ -2162,7 +2187,7 @@ fn run_decided<R>(
         #[cfg(test)]
         late_tests::rerun();
         drop(w);
-        return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
+        return run_decided(input, options, kept, relax, record_reach, true, retain, f);
     }
     let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
     // The causes the decision dropped (no rule matched a key of the unit):
@@ -2236,14 +2261,16 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
-    let witnessed = output
-        .nomination_witnesses
-        .iter()
-        .filter_map(|(key, answer)| {
-            matches!(answer, crate::NominationWitnesses::Witnessed(_)).then_some(*key)
-        })
-        .collect();
-    crate::nominations::collect(&mut w, &written, &mut output, &witnessed);
+    if retain == Retain::Witnesses {
+        let witnessed = output
+            .nomination_witnesses
+            .iter()
+            .filter_map(|(key, answer)| {
+                matches!(answer, crate::NominationWitnesses::Witnessed(_)).then_some(*key)
+            })
+            .collect();
+        crate::nominations::collect(&mut w, &written, &mut output, &witnessed);
+    }
     f(&mut w, &written, output)
 }
 
@@ -2524,7 +2551,7 @@ fn nomination_witnesses(
     w: &Walk<'_>,
     written: &[Written],
     parts: &[crate::NamespacePart],
-    gaps: &mut HashMap<DeclId, crate::nominations::Source>,
+    mut gaps: Option<&mut HashMap<DeclId, crate::nominations::Source>>,
 ) -> Vec<(Digest, crate::NominationWitnesses)> {
     use slip_kiln::kiln::directive_witnesses::{
         MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
@@ -2555,8 +2582,10 @@ fn nomination_witnesses(
                 }
                 UsingDirectiveWitnesses::Unknown(unknown) => {
                     directive = false;
-                    if let Some(site) =
-                        unknown.iter().find_map(|g| crate::nominations::lookup_site(w, g.lookup?))
+                    if let Some(gaps) = gaps.as_deref_mut()
+                        && let Some(site) = unknown
+                            .iter()
+                            .find_map(|g| crate::nominations::lookup_site(w, g.lookup?))
                     {
                         gaps.insert(d, site);
                     }

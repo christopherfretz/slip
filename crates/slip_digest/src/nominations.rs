@@ -44,6 +44,17 @@ pub struct Use {
     pub routes: BTreeSet<(Digest, Source)>,
 }
 
+/// Verify step 1. Only the verifier needs the detailed WP-515 occurrence
+/// records. Counting rule use alone must leave ordinary directives unchanged.
+pub fn post_image(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<Relax<'_>>,
+) -> Output {
+    crate::walk::run_post(input, options, kept, relax, |_, _, out| out)
+}
+
 /// Step 4, on the same parse and with the same strict and relaxed walk.
 /// Only keys requested by a witnessed post-image directive are queried.
 pub fn pre_image(
