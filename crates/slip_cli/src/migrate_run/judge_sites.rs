@@ -277,7 +277,10 @@ impl Offers {
             }
             let argument = claim.tiers == tiers::T1
                 && claim.stance == Stance::Refuse
-                && claim.notes.iter().any(|n| n.starts_with(b"stringized "));
+                && claim
+                    .notes
+                    .iter()
+                    .any(|n| n.starts_with(b"stringized ") || n == b"admit_argument_trial");
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()

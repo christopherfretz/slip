@@ -372,9 +372,12 @@ pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
 
 /// Whether the exact split query can replace the nominal lookup check.
 pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
+    !ask.head && reference_site(ask)
+}
+
+fn reference_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    !ask.head
-        && !ask.refuse_wrapped_retained
+    !ask.refuse_wrapped_retained
         && !matches!(
             terminal.role,
             RefRole::Redecl
@@ -517,6 +520,62 @@ pub(super) fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         }
         _ => None,
     })
+}
+
+/// WP-520. The nominal rehome failed to answer the lookup question.
+/// Keep the exact member and the token checks. A head writes only the
+/// qualifier, so the existing HEAD obligations check every delivered member.
+pub(super) fn macro_rooted(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    (side, view): (Side, DeclId),
+    why: Why,
+) -> Option<Replacement> {
+    let ast = ask.unit.ast();
+    if !why.is_admit_lookup_refused()
+        || !matches!(ask.tier, Tier::MacroArgument | Tier::MacroBody)
+        || !reference_site(ask)
+        || [ask.anchor, ask.terminal].iter().any(|&id| {
+            ast.written_refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) != 0
+        })
+    {
+        return None;
+    }
+    let (components, global) = chain(ast, ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let image = image_path(ask, side, view).ok()?;
+    if let Err(err) = image.lookup
+        && !err.reason().is_admit_lookup_refused()
+    {
+        return None;
+    }
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let qualifiers = &components[..components.len() - 1];
+    let replacement = if ask.head {
+        only_tokens(ask, qualifiers, global, None).ok()?;
+        head_replacement(path)
+    } else {
+        exact_binding(ask, keys)?;
+        spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
+    };
+    spliced(ask, &replacement).then_some(replacement)
+}
+
+pub(super) fn rooted_argument_offer(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    target: (Side, DeclId),
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let replacement = macro_rooted(ask, keys, target, why)?;
+    let expected = exact_binding(ask, keys)?;
+    let candidate = JudgeSpelling {
+        spelling: Spelled::Replace(replacement),
+        check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
+    };
+    super::judge::Offer::from_edit(vec![(JudgeRung::Rooted, Ok(candidate))], expected)
 }
 
 /// A refused argument has no mapped write. Ask for P0's physical form

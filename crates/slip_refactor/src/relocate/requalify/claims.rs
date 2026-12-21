@@ -628,6 +628,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 found_views.insert(row.id, v);
             }
         }
+        // WP-520. The prefix namespace may have openings on both sides.
+        // Each expansion supplies the declaration actually selected at its
+        // anchor, including when only the head is written in the definition.
+        let mut delivered = HashMap::new();
+        let mut body_trials = BTreeMap::new();
+        if builder.site_ladders {
+            for row in &rows {
+                if row.landing.is_some()
+                    && row.class == RowClass::N
+                    && let Some(member) = ast.written_refs.get(row.id).entity
+                    && let Some(side @ (Side::M | Side::S)) = world.found_side(member)
+                {
+                    delivered.insert(row.id, (side, ast.enclosing_namespace(member)));
+                }
+            }
+        }
         // Later D-1 rungs need the recorded view even when P0's keep or
         // reroot did not need one. Ask before the requalifier borrows π.
         let mut judge_views = HashMap::new();
@@ -1062,6 +1078,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 argument_offers.insert(row.id, candidate);
                             }
+                            if let Err(why) = planned
+                                && why.is_admit_lookup_refused()
+                                && let Some(&member) = delivered.get(&row.id)
+                                && file_cache.class(file) == FileClass::Owned
+                                && site_reads.get(&site).is_some_and(|f| f.guard.is_none())
+                            {
+                                if read_argument
+                                    && !argument_offers.contains_key(&row.id)
+                                    && let Some(candidate) =
+                                        spell::rooted_argument_offer(&ask, keys, member, why)
+                                {
+                                    argument_offers.insert(row.id, candidate);
+                                }
+                                if body.is_some()
+                                    && let Some(write) =
+                                        spell::macro_rooted(&ask, keys, member, why)
+                                {
+                                    planned = Ok(spell::Spelled::Replace(write));
+                                    body_trials.insert(site, why);
+                                }
+                            }
                             if collect {
                                 offer = if matches!(
                                     planned,
@@ -1283,6 +1320,23 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     view,
                                     &mut notes,
                                 )?;
+                                let planned = match planned {
+                                    Err(why)
+                                        if body.is_some()
+                                            && file_cache.class(file) == FileClass::Owned
+                                            && site_reads
+                                                .get(&site)
+                                                .is_some_and(|f| f.guard.is_none())
+                                            && why.is_admit_lookup_refused()
+                                            && let Some(&member) = delivered.get(&row.id)
+                                            && let Some(write) =
+                                                spell::macro_rooted(&ask, keys, member, why) =>
+                                    {
+                                        body_trials.insert(site, why);
+                                        Ok(spell::Spelled::Replace(write))
+                                    }
+                                    other => other,
+                                };
                                 match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
@@ -1519,6 +1573,34 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if let Some(mut c) =
                 combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
             {
+                if stage != Stage::T1 && builder.site_ladders {
+                    if let Some(code) = body_trials.get(site).and_then(|why| why.admit_cause()) {
+                        notes.push((
+                            site.0,
+                            u64::from(site.1),
+                            u64::from(site.2),
+                            format!("admit_image_lookup_failed: {code}").into_bytes(),
+                        ));
+                        c.notes.insert(b"admit_body_trial".to_vec());
+                    }
+                    // One record per selected member. A gap is not evidence
+                    // against another observer's ordinary body write.
+                    for l in landings {
+                        let member = delivered.get(&l.anchor).and_then(|&(side, _)| {
+                            let entity = ast.written_refs.get(l.anchor).entity?;
+                            let key = keys.key_id(slip_kiln::written::origin(unit, entity)).ok()?;
+                            Some(format!("body_member {} {key}", side.name()).into_bytes())
+                        });
+                        if l.guard.is_some()
+                            || member.is_none()
+                            || site_reads.get(site).is_none_or(|f| f.guard.is_some())
+                        {
+                            c.notes.insert(b"body_member unknown".to_vec());
+                        } else if let Some(member) = member {
+                            c.notes.insert(member);
+                        }
+                    }
+                }
                 if c.at.tier == tiers::T1
                     && matches!(c.stance, Stance::Refuse { .. })
                     && let Some(anchor) = landings
@@ -1528,6 +1610,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 {
                     if argument_agrees(landings, &argument_offers, &argument_offers[&anchor]) {
                         if let Some(offer) = argument_offers.remove(&anchor) {
+                            if !c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
+                                c.notes.insert(b"admit_argument_trial".to_vec());
+                            }
                             judge_offers.insert(c.anchor, offer);
                         }
                     } else {
