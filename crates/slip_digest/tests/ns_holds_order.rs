@@ -797,3 +797,42 @@ fn wp255_nomination_witnesses_are_kiln_s_answer() {
         "{defaulted:?}"
     );
 }
+
+#[test]
+fn wp466_created_forwarder_keys_match_the_mapped_declaration_and_shadow() {
+    let files =
+        [("main.cpp", "namespace acme { int f(int); } namespace legacy { using ::acme::f; }")];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let input = Input {
+            ast: p.ast,
+            sm: p.sm,
+            subject_path: &|_| b"/case/main.cpp".to_vec(),
+            inclusions: Some(p.inclusions()),
+        };
+        let owned = Ownership { owned: vec![b"/case".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let ro = ReadOnlyFiles::new(Some(&owned), input.sm, input.subject_path);
+        let records =
+            slip_digest::records::records(&input, &table(), ReadOnly::files(&ro), &[], &[], &[])
+                .unwrap();
+        let function = records
+            .iter()
+            .find(|r| r.name == "acme::f(int)")
+            .unwrap_or_else(|| panic!("{records:?}"));
+        let Parent::Unit(ns) = slip_model::migrate::namespace_parent(&[b"legacy".to_vec()]) else {
+            panic!()
+        };
+        let expected =
+            slip_digest::forwarder_keys(ns, ns, &Name::Identifier(b"f".to_vec()), function.id);
+        for key in expected {
+            assert!(records.iter().any(|r| r.id == key), "{key} {records:?}");
+        }
+    })
+    .unwrap();
+}

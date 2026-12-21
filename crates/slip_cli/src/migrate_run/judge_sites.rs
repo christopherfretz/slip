@@ -325,7 +325,29 @@ pub(super) fn kept_spellings(
     }
 }
 
+// Prefix maxima of copy ends, separately for each file. The ordinary
+// judge looked through every edit for each of a few declined names. A
+// sweep visits every offer, including names with no change.
+fn copy_ends(set: &EditSet) -> BTreeMap<u64, Vec<(u64, u64)>> {
+    let mut ranges = BTreeMap::<u64, Vec<(u64, u64)>>::new();
+    for p in set.edits.iter().flat_map(|e| &e.pieces) {
+        if let Piece::Copy(copy) = p {
+            ranges.entry(copy.file).or_default().push((copy.lo, copy.hi));
+        }
+    }
+    for spans in ranges.values_mut() {
+        spans.sort_unstable();
+        let mut end = 0;
+        for (_, hi) in spans {
+            end = end.max(*hi);
+            *hi = end;
+        }
+    }
+    ranges
+}
+
 fn post_range(
+    copies: &BTreeMap<u64, Vec<(u64, u64)>>,
     set: &EditSet,
     overlay: &Overlay,
     site: &Site,
@@ -336,32 +358,35 @@ fn post_range(
     let record = &overlay.files[file];
     // One physical candidate must still have one landing after ordinary
     // reduction and composition.
-    if set.edits.iter().flat_map(|e| &e.pieces).any(|p| {
-        matches!(p, Piece::Copy(copy)
-            if copy.file == place.file && copy.lo < place.hi && place.lo < copy.hi)
+    if copies.get(&place.file).is_some_and(|spans| {
+        let stop = spans.partition_point(|&(lo, _)| lo < place.hi);
+        stop > 0 && spans[stop - 1].1 > place.lo
     }) {
         return None;
     }
-    let (lo, hi) =
-        match action {
-            JudgeAction::Keep => {
-                set.kept.binary_search(&place).ok()?;
-                record.kept_post_range(place.lo, place.hi)?
+    let (lo, hi) = match action {
+        JudgeAction::Keep => {
+            set.kept.binary_search(&place).ok()?;
+            record.kept_post_range(place.lo, place.hi)?
+        }
+        JudgeAction::Replace(text) => {
+            let start = record.spans.partition_point(|s| s.pre_lo < place.lo);
+            let span = record.spans[start..]
+                .iter()
+                .take_while(|s| s.pre_lo == place.lo)
+                .find(|s| s.pre_hi == place.hi)?;
+            let edit = set
+                .edits
+                .binary_search_by_key(&(place.file, place.lo, place.hi), |e| (e.file, e.lo, e.hi))
+                .ok()?;
+            if span.post_hi - span.post_lo != text.len() as u64
+                || !matches!(set.edits[edit].pieces.as_slice(), [Piece::Literal(bytes)] if bytes == text)
+            {
+                return None;
             }
-            JudgeAction::Replace(text) => {
-                let span =
-                    record.spans.iter().find(|s| s.pre_lo == place.lo && s.pre_hi == place.hi)?;
-                if span.post_hi - span.post_lo != text.len() as u64 || !set.edits.iter().any(|e| {
-                    e.file == place.file
-                        && e.lo == place.lo
-                        && e.hi == place.hi
-                        && matches!(e.pieces.as_slice(), [Piece::Literal(bytes)] if bytes == text)
-                }) {
-                    return None;
-                }
-                (span.post_lo, span.post_hi)
-            }
-        };
+            (span.post_lo, span.post_hi)
+        }
+    };
     Some((file as u64, lo, hi))
 }
 
@@ -373,10 +398,14 @@ pub(super) fn bind(
     choices: &BTreeMap<Site, Choice<'_>>,
     ordinary_kept: &[(Place, Digest)],
 ) -> Vec<CandidateSite> {
+    let copies = copy_ends(set);
+    let ordinary_kept: BTreeSet<_> = ordinary_kept.iter().copied().collect();
     let unqualified: BTreeSet<_> = overlay.spellings.iter().copied().collect();
     let work: Vec<_> = choices
         .iter()
-        .map(|(site, choice)| (site, choice, post_range(set, overlay, site, choice.joined.action)))
+        .map(|(site, choice)| {
+            (site, choice, post_range(&copies, set, overlay, site, choice.joined.action))
+        })
         .collect();
     for (_, choice, range) in &work {
         if let Some((file, lo, hi)) = *range {
@@ -501,6 +530,163 @@ pub(super) fn choose<'a>(
         })
 }
 
+// WP-463. The map has already checked each offer against its claim and
+// original binding. Any reader may supply a spelling. All readers with
+// a binding test that spelling against their own key and written role.
+impl Site {
+    pub(super) fn physical(&self) -> slip_reduce::ladder::Site {
+        slip_reduce::ladder::Site::Range(slip_reduce::ladder::Range {
+            path: self.file.path.clone(),
+            lo: self.lo.into(),
+            hi: self.hi.into(),
+        })
+    }
+}
+
+impl Offers {
+    pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
+        use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
+        for (site, readers) in &self.by_site {
+            for offer in readers.values() {
+                if offer.original == Stance::Keep {
+                    // A reader proposing no change contributes only its
+                    // comparison. Do not turn its backups into a write.
+                    proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    continue;
+                }
+                let rungs = offer
+                    .candidates
+                    .iter()
+                    .filter_map(|c| {
+                        let JudgeAction::Replace(bytes) = &c.action else { return None };
+                        Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
+                    })
+                    .collect();
+                // Entity keys of written roles are not necessarily unit
+                // keys. Only the shard supplies the latter.
+                proposals.add(Proposal {
+                    site: site.physical(),
+                    rungs,
+                    subjects: Vec::new(),
+                    unit: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Role obligations always name entities in the pre-image key space.
+    /// A closed definition set instead embeds destination identities. Read
+    /// the exact original lookup again for observers whose movement changed.
+    pub(super) fn recheck_definitions(
+        &mut self,
+        basis: &super::judge::Basis<'_>,
+        rule: &slip_model::migrate::MigrateRule,
+        live: &BTreeSet<Digest>,
+        affected: &BTreeSet<Digest>,
+    ) -> crate::commands::Result<bool> {
+        use crate::commands::Failure;
+        use slip_model::Phase;
+        use slip_refactor::relocate::requalify::recheck;
+        let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
+        for (site, offers) in &self.by_site {
+            for (&reader, offer) in offers {
+                if affected.contains(&reader)
+                    && offer.candidates[0].expected.requirement == Requirement::DefinitionCandidates
+                {
+                    requests.entry(reader).or_default().insert((
+                        site.file.path.clone(),
+                        site.lo,
+                        site.hi,
+                    ));
+                }
+            }
+        }
+        for observer in basis.selected {
+            let Some(sites) = requests.get(&observer.id) else { continue };
+            let mut parse = slip_kiln::ParseOptions::default();
+            parse.written = true;
+            parse.pp_record = true;
+            parse.odr_uses = true;
+            let (shard, answer) =
+                slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
+                    recheck::recheck_definitions(unit, rule, live, sites)
+                })
+                .map_err(Failure::Input)?;
+            let original = basis
+                .store
+                .read_shard(&basis.plan_id, Phase::Map, basis.round, &observer.id)
+                .map_err(|e| crate::commands::store_failure(basis.store.root(), &e))?
+                .map(|bytes| Shard::from_bytes(&bytes))
+                .transpose()
+                .map_err(|e| Failure::Input(e.to_string()))?;
+            if shard.outcome.status != slip_model::Status::Ok
+                || shard.inputs.is_none()
+                || shard.inputs != original.and_then(|s| s.inputs)
+            {
+                return Ok(false);
+            }
+            let Some(Ok(keys)) = answer else { return Ok(false) };
+            for at in sites {
+                let Some(&key) = keys.get(at) else { return Ok(false) };
+                let Some(files) = &shard.inputs else { return Ok(false) };
+                let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
+                    return Ok(false);
+                };
+                let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
+                let offer = self
+                    .by_site
+                    .get_mut(&site)
+                    .and_then(|offers| offers.get_mut(&observer.id))
+                    .expect("requested reading");
+                for candidate in &mut offer.candidates {
+                    candidate.expected.key = key;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn sweep_choices<'a>(
+        &'a self,
+        actions: &'a BTreeMap<Site, JudgeAction>,
+    ) -> BTreeMap<Site, Choice<'a>> {
+        let mut result = BTreeMap::new();
+        for (site, action) in actions {
+            let Some(offers) = self.by_site.get(site) else { continue };
+            let Some(readers) = self.readers.get(&site.file.path) else { continue };
+            // decode requires a common expected binding across a reader's
+            // rungs, including when that reader did not suggest this text.
+            let readings = offers
+                .iter()
+                .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
+                .collect();
+            let joined = Joined { rung: JudgeRung::Keep, action, readings };
+            result.insert(site.clone(), Choice { joined, readers, offers, tried: Vec::new() });
+        }
+        result
+    }
+
+    pub(super) fn sweep_actions(
+        &self,
+        ladders: &slip_reduce::ladder::Ladders,
+    ) -> BTreeMap<Site, JudgeAction> {
+        use slip_reduce::ladder::{Piece as Part, Rung};
+        self.by_site
+            .keys()
+            .filter_map(|site| {
+                let action = match ladders.sites.get(&site.physical())?.chosen() {
+                    Rung::Base => JudgeAction::Keep,
+                    Rung::Write { pieces, .. } => {
+                        let [Part::Literal(bytes)] = pieces.as_slice() else { return None };
+                        JudgeAction::Replace(bytes.clone())
+                    }
+                };
+                Some((site.clone(), action))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,6 +694,7 @@ mod tests {
     #[test]
     fn header_ladder_requires_one_action_for_every_reader() {
         use JudgeRung::{Full, Relative, Reroot, Rooted};
+        use slip_refactor::relocate::requalify::ContestTally;
 
         let a = Digest([1; 32]);
         let b = Digest([2; 32]);
@@ -538,6 +725,18 @@ mod tests {
             (b, offer(b, Relative, &[(Relative, b"m::x"), (Full, b"to::x"), (Rooted, b"::to::x")])),
         ]);
         let readers = BTreeSet::from([a, b]);
+        // WP-463 has no common-action requirement. The old driver below
+        // must still pick the common text when the switch is absent.
+        let mut union = Offers::default();
+        union.by_site.insert(site.clone(), offers.clone());
+        union.readers.insert(site.file.path.clone(), readers.clone());
+        let pass = super::super::sweep::Sweep::default().finish(&union, &ContestTally::default());
+        let actions = union.sweep_actions(&pass.ladders);
+        let choices = union.sweep_choices(&actions);
+        let first = &choices[&site].joined;
+        assert_eq!(first.action, &JudgeAction::Replace(b"n::x".to_vec()));
+        assert_eq!(first.readings[&a].expected.key, a);
+        assert_eq!(first.readings[&b].expected.key, b);
         let joined = choose(&readers, &offers, None, &[]).unwrap();
         assert_eq!(joined.rung, Full);
         assert_eq!(joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
@@ -706,6 +905,7 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -814,6 +1014,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(checked.sites, [SiteAnswer::Unobserved]);
+        assert!(checked.failed_spellings.is_empty());
         assert!(checked.parsed_readers.contains(&a));
         assert!(checked.parsed_readers.contains(&b));
         assert_eq!(checked.observers[1].observer, b);
@@ -837,5 +1038,270 @@ mod tests {
         assert!(!pass.accepted(true));
         let mut choice = choice;
         assert!(!choice.review(SiteAnswer::Unobserved));
+    }
+
+    #[test]
+    fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
+        use super::super::{issues, publication};
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+        let [reader, old, new, key, image, plan, declared_id] =
+            [1, 2, 3, 4, 5, 6, 7].map(|v| Digest([v; 32]));
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/shared.h".to_vec(), size: 17, content: new };
+        let overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: input.path.clone(),
+                pre: Content { size: 9, content: old },
+                post: Content { size: 17, content: new },
+                spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 2, post_lo: 1, post_hi: 10 }],
+            }],
+            spellings: vec![Obligation { file: 0, lo: 1, hi: 10, key }],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        for reason in ["unseen", "denotes_other", "passed"] {
+            let mut report = Report::new(header.clone(), &declared);
+            report.enable_migration_verdicts();
+            report.overlay(image, &overlay);
+            if reason != "unseen" {
+                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
+                let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+                report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
+            }
+            let mut checked = report
+                .migration_verdicts(JudgeInput {
+                    plan,
+                    declared: declared_id,
+                    round: 1,
+                    overlay: image,
+                    sites: &[],
+                })
+                .unwrap();
+            if reason == "unseen" {
+                // The file appeared in a failed parse. With no rejected
+                // reader to repair, the spelling must still be charged.
+                checked.unparsed_files.insert(input.path.clone());
+                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
+            }
+            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            assert!(verdict.rejected.is_empty());
+            if reason == "passed" {
+                assert!(checked.failed_spellings.is_empty());
+                assert!(verdict.accepts());
+                continue;
+            }
+            assert_eq!(checked.failed_spellings, BTreeSet::from([0]));
+            assert!(!verdict.accepts());
+            let [row] = verdict.issues.as_slice() else { panic!("{verdict:?}") };
+            assert!(
+                matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
+            );
+            assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercise both planted slot failures on one exact image"
+    )]
+    fn wp463_i5_a_silent_keep_and_a_declined_write_are_both_compared() {
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile};
+        use slip_model::spellings::{Failed, Span};
+        use slip_reduce::ladder::{Base, Proposals};
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+
+        let [reader, old, key, image, plan, declared_id] =
+            [1, 3, 5, 6, 8, 9].map(|id| Digest([id; 32]));
+        let file = FileRef { path: b"/src/shared.h".to_vec(), size: 9, content: old };
+        let mut offers = Offers::default();
+        offers.readers.insert(file.path.clone(), BTreeSet::from([reader]));
+        let mut set = EditSet::from_json(
+            &slip_model::json::parse(include_bytes!(
+                "../../../slip_model/tests/golden/editset.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        set.files = vec![file.clone()];
+        set.edits.clear();
+        set.kept.clear();
+        for (lo, original) in [(1, Stance::Keep), (5, Stance::Refuse)] {
+            let site = Site { file: file.clone(), lo, hi: lo + 1 };
+            set.kept.push(place(&set, &site).unwrap());
+            let offer = Offer {
+                site: site.clone(),
+                original,
+                start: JudgeRung::Rooted,
+                candidates: vec![Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: JudgeAction::Replace(b"::acme::f".to_vec()),
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                    },
+                    certified: true,
+                }],
+            };
+            offers.by_site.insert(site, BTreeMap::from([(reader, offer)]));
+        }
+        let mut proposals = Proposals::default();
+        offers.propose(&mut proposals);
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: true });
+        let actions = offers.sweep_actions(&ladders);
+        let choices = offers.sweep_choices(&actions);
+        let content = Content { size: file.size, content: old };
+        let mut overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: file.path.clone(),
+                pre: content,
+                post: content,
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let sites = bind(&set, &mut overlay, &choices, &[]);
+        assert_eq!(sites.len(), 2);
+        overlay.validate().unwrap();
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        for bad in 0..2 {
+            let mut report = Report::new(header.clone(), &declared);
+            report.enable_migration_verdicts();
+            report.overlay(image, &overlay);
+            let mut shard = verified_reader(reader, &header, image, &file, true);
+            let s = shard.spellings.as_mut().unwrap();
+            s.seen = 2;
+            s.held = vec![Span { first: 1 - bad, count: 1 }];
+            s.failed = vec![Failed { index: bad, found: Some(Digest([42; 32])), name: "f".into() }];
+            shard.validate().unwrap();
+            let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+            report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+            let checked = report
+                .migration_verdicts(JudgeInput {
+                    plan,
+                    declared: declared_id,
+                    round: 1,
+                    overlay: image,
+                    sites: &sites,
+                })
+                .unwrap();
+            assert_eq!(checked.sites[bad as usize], SiteAnswer::Refuted);
+            assert_eq!(checked.sites[1 - bad as usize], SiteAnswer::Confirmed);
+            assert!(checked.run_wide_failure);
+            assert_eq!(report.migration_base_readers(), BTreeSet::from([reader]));
+            assert_eq!(report.migration_refuted_bindings()[&bad][&reader], Digest([42; 32]));
+        }
+    }
+
+    /// The first reader's expensive fallback is the second reader's
+    /// preferred spelling. Arrival order must not set the merged rank.
+    #[test]
+    fn wp463_observer_and_offer_order_preserve_the_lowest_rank() {
+        use super::super::sweep::Sweep;
+        use JudgeRung::{Relative, Reroot, Rooted};
+        use slip_reduce::ladder::{Piece as Part, Rung};
+        use slip_refactor::relocate::requalify::{ContestTally, JudgeCandidate};
+
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../slip_model/tests/golden/shard-edits.json"
+        ))
+        .unwrap();
+        let mut map = Shard::from_json(&json).unwrap();
+        let edits = map.edits.as_mut().unwrap();
+        edits.groups.clear();
+        edits.claims.truncate(1);
+        edits.claims[0].pieces = vec![Piece::Literal(b"z".to_vec())];
+        map.counters = edits.section_counters();
+        let file = edits.files[0].clone();
+        let site = Site { file: file.clone(), lo: 10, hi: 11 };
+        let reader = |id, alternatives: &[(JudgeRung, &[u8])]| {
+            let mut shard = map.clone();
+            shard.observer = Digest([id; 32]);
+            let raw = encode(&[JudgeSite {
+                file: file.clone(),
+                lo: site.lo,
+                hi: site.hi,
+                original: Stance::Replace,
+                start: Reroot,
+                candidates: alternatives
+                    .iter()
+                    .map(|&(rung, text)| JudgeCandidate {
+                        rung,
+                        action: JudgeAction::Replace(text.to_vec()),
+                        expected: ExpectedBinding {
+                            key: shard.observer,
+                            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                        },
+                        check: JudgeCertificate::Plan,
+                    })
+                    .collect(),
+            }]);
+            (shard, raw)
+        };
+        let expensive = reader(1, &[(Relative, b"a"), (Rooted, b"x")]);
+        let cheap = reader(2, &[(Reroot, b"x"), (Rooted, b"z")]);
+        let project = |maps: [usize; 2], proposals: [usize; 2]| {
+            let readers = [&expensive, &cheap];
+            let mut sweep = Sweep::default();
+            let mut offers = Offers::default();
+            for i in maps {
+                sweep.observe(&readers[i].0, &[]).unwrap();
+            }
+            for i in proposals {
+                let (shard, raw) = readers[i];
+                offers
+                    .add(shard, slip_model::hash::content_digest(&shard.to_bytes()), raw)
+                    .unwrap();
+            }
+            sweep.finish(&offers, &ContestTally::default()).ladders
+        };
+        let forward = [0, 1];
+        let reverse = [1, 0];
+        let reference = project(forward, forward);
+        let ladder = &reference.sites[&site.physical()];
+        let write = |byte| Rung::replace(vec![Part::Literal(vec![byte])]);
+        assert_eq!(
+            ladder.rungs(),
+            &[(0, write(b'z')), (2, write(b'x')), (3, write(b'a')), (u32::MAX, Rung::Base)]
+        );
+        assert_eq!(ladder.chosen(), &write(b'z'));
+        for (maps, proposals) in [(reverse, forward), (forward, reverse), (reverse, reverse)] {
+            assert_eq!(project(maps, proposals), reference);
+        }
     }
 }
