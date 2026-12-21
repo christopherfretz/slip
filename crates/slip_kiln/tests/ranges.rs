@@ -1454,7 +1454,7 @@ struct ExprShard {
 /// Number of dedicated tests that partition each large pair-test directory
 /// (`>= LARGE_PAIR_DIR_BYTES`), keeping each test under 4 minutes on the hosted
 /// runner while parsing the large unit only `LARGE_PAIR_SHARDS` times (WP-488).
-const LARGE_PAIR_SHARDS: usize = 4;
+const LARGE_PAIR_SHARDS: usize = 6;
 
 fn expr_shard_for(shard: usize) -> ExprShard {
     ExprShard { shard, total: LARGE_PAIR_SHARDS, owner: shard == 0 }
@@ -2248,6 +2248,8 @@ digest_large_pair_shards! {
     s5_4_test4_property_over_digest_pair_tests_large_01 => 1,
     s5_4_test4_property_over_digest_pair_tests_large_02 => 2,
     s5_4_test4_property_over_digest_pair_tests_large_03 => 3,
+    s5_4_test4_property_over_digest_pair_tests_large_04 => 4,
+    s5_4_test4_property_over_digest_pair_tests_large_05 => 5,
 }
 
 /// WP-206 item 2 & WP-488 (F2, F4): the union of the `PAIR_SHARDS` regular

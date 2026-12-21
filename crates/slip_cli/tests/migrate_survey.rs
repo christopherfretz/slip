@@ -1254,19 +1254,45 @@ impl SeededKeyMatrix {
     }
 }
 
-/// Weakly-cached fixture shared across concurrent key-matrix tests (WP-488 F4,
-/// F6): store-only tests take a read lock and run in parallel, tree-mutating
-/// tests take a write lock (and are placed in distinct CI shards), so one
-/// binary run builds the fixture once and drops `KeyTree` when the last active
-/// test finishes so no scratch directory survives process exit.
-fn acquire_key_matrix() -> std::sync::Arc<std::sync::RwLock<SeededKeyMatrix>> {
-    static SHARED: std::sync::Mutex<std::sync::Weak<std::sync::RwLock<SeededKeyMatrix>>> =
+/// Weakly-cached read-only fixture shared across concurrent store-only
+/// key-matrix tests (WP-488 F3, F4, F6): store-only tests never mutate the
+/// source tree, so they read without locking and never block tree-mutating
+/// tests; `KeyTree` drops when the last active store test finishes so no
+/// scratch directory survives process exit.
+fn acquire_store_key_matrix() -> std::sync::Arc<SeededKeyMatrix> {
+    static SHARED: std::sync::Mutex<std::sync::Weak<SeededKeyMatrix>> =
         std::sync::Mutex::new(std::sync::Weak::new());
     let mut slot = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(existing) = slot.upgrade() {
         return existing;
     }
-    let fresh = std::sync::Arc::new(std::sync::RwLock::new(SeededKeyMatrix::new("key-matrix")));
+    let fresh = std::sync::Arc::new(SeededKeyMatrix::new("key-matrix"));
+    *slot = std::sync::Arc::downgrade(&fresh);
+    fresh
+}
+
+/// Per-`KeyPart` weakly-cached fixture for the tree-mutating key-matrix tests
+/// (`InputContent` and `NegativeNowExists`, WP-488 F3, F6): isolated from the
+/// store-only fixture and from each other so no two tree-mutex cells contend
+/// across the 4 CI shards (3 observer cells per mutex across 4 shards), and
+/// dropped when the last active test finishes so no scratch directory survives
+/// process exit.
+fn acquire_tree_key_matrix(part: KeyPart) -> std::sync::Arc<std::sync::Mutex<SeededKeyMatrix>> {
+    static INPUT_CONTENT: std::sync::Mutex<std::sync::Weak<std::sync::Mutex<SeededKeyMatrix>>> =
+        std::sync::Mutex::new(std::sync::Weak::new());
+    static NEGATIVE_NOW_EXISTS: std::sync::Mutex<
+        std::sync::Weak<std::sync::Mutex<SeededKeyMatrix>>,
+    > = std::sync::Mutex::new(std::sync::Weak::new());
+    let (cell, tag) = match part {
+        KeyPart::InputContent => (&INPUT_CONTENT, "key-matrix-tree-input"),
+        KeyPart::NegativeNowExists => (&NEGATIVE_NOW_EXISTS, "key-matrix-tree-neg"),
+        other => panic!("{other:?} does not mutate the source tree"),
+    };
+    let mut slot = cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(existing) = slot.upgrade() {
+        return existing;
+    }
+    let fresh = std::sync::Arc::new(std::sync::Mutex::new(SeededKeyMatrix::new(tag)));
     *slot = std::sync::Arc::downgrade(&fresh);
     fresh
 }
@@ -1400,13 +1426,10 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
     fs::remove_dir_all(&store).unwrap();
 }
 
-fn run_key_matrix_part(part: KeyPart, test_name: &str) {
+fn run_key_matrix_store_case(part: KeyPart, pos: usize, test_name: &str) {
     let started = std::time::Instant::now();
-    let shared = acquire_key_matrix();
-    let m = shared.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for pos in 0..m.observers.len() {
-        run_key_matrix_cell(&m, part, pos);
-    }
+    let m = acquire_store_key_matrix();
+    run_key_matrix_cell(&m, part, pos);
     let _ = std::io::Write::write_all(
         &mut std::io::stderr(),
         format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
@@ -1414,17 +1437,11 @@ fn run_key_matrix_part(part: KeyPart, test_name: &str) {
     );
 }
 
-/// Tree-mutating `KeyPart` across all 3 observer positions under the shared
-/// fixture's write lock (the two tree-mutating tests land in separate CI shards
-/// so they never serialize against each other, WP-488 F3, and the shared `Weak`
-/// fixture drops when the last active matrix test finishes, F6).
-fn run_key_matrix_tree_part(part: KeyPart, test_name: &str) {
+fn run_key_matrix_tree_case(part: KeyPart, pos: usize, test_name: &str) {
     let started = std::time::Instant::now();
-    let shared = acquire_key_matrix();
-    let m = shared.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for pos in 0..m.observers.len() {
-        run_key_matrix_cell(&m, part, pos);
-    }
+    let shared = acquire_tree_key_matrix(part);
+    let m = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    run_key_matrix_cell(&m, part, pos);
     let _ = std::io::Write::write_all(
         &mut std::io::stderr(),
         format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
@@ -1432,66 +1449,97 @@ fn run_key_matrix_tree_part(part: KeyPart, test_name: &str) {
     );
 }
 
-/// WP-488 F1: one macro emits both `MATRIX_STORE_PARTS` and the 10 store-only
-/// `#[test]` functions so `survey_store_key_matrix_covers_all_key_parts` reads
-/// the exact list the tests execute.
+/// WP-488 F1: one macro emits both `MATRIX_STORE_CASES` and the 30 store-only
+/// `#[test]` functions (10 `KeyPart`s × 3 observers) so
+/// `survey_store_key_matrix_covers_all_key_parts` reads the exact list the
+/// tests execute.
 macro_rules! key_matrix_store_tests {
-    ($($name:ident => $part:expr),+ $(,)?) => {
-        const MATRIX_STORE_PARTS: &[KeyPart] = &[$($part),+];
+    ($($name:ident => ($part:expr, $pos:expr)),+ $(,)?) => {
+        const MATRIX_STORE_CASES: &[(KeyPart, usize)] = &[$(($part, $pos)),+];
         $(
             #[test]
             fn $name() {
-                run_key_matrix_part($part, stringify!($name));
+                run_key_matrix_store_case($part, $pos, stringify!($name));
             }
         )+
     };
 }
 
-/// WP-488 F1: one macro emits both `MATRIX_TREE_PARTS` and the 2 tree-mutating
-/// `#[test]` functions so `survey_store_key_matrix_covers_all_key_parts` reads
-/// the exact list the tests execute.
+/// WP-488 F1: one macro emits both `MATRIX_TREE_CASES` and the 6 tree-mutating
+/// `#[test]` functions (2 `KeyPart`s × 3 observers) so
+/// `survey_store_key_matrix_covers_all_key_parts` reads the exact list the
+/// tests execute.
 macro_rules! key_matrix_tree_tests {
-    ($($name:ident => $part:expr),+ $(,)?) => {
-        const MATRIX_TREE_PARTS: &[KeyPart] = &[$($part),+];
+    ($($name:ident => ($part:expr, $pos:expr)),+ $(,)?) => {
+        const MATRIX_TREE_CASES: &[(KeyPart, usize)] = &[$(($part, $pos)),+];
         $(
             #[test]
             fn $name() {
-                run_key_matrix_tree_part($part, stringify!($name));
+                run_key_matrix_tree_case($part, $pos, stringify!($name));
             }
         )+
     };
 }
 
 key_matrix_store_tests! {
-    survey_store_key_matrix_store_tool => KeyPart::Tool,
-    survey_store_key_matrix_store_files => KeyPart::Files,
-    survey_store_key_matrix_store_from => KeyPart::From,
-    survey_store_key_matrix_store_to => KeyPart::To,
-    survey_store_key_matrix_store_missing_blob => KeyPart::MissingBlob,
-    survey_store_key_matrix_store_status_not_ok => KeyPart::StatusNotOk,
-    survey_store_key_matrix_store_errors_non_zero => KeyPart::ErrorsNonZero,
-    survey_store_key_matrix_store_no_made_by => KeyPart::NoMadeBy,
-    survey_store_key_matrix_store_no_facts => KeyPart::NoFacts,
-    survey_store_key_matrix_store_no_digests => KeyPart::NoDigests,
+    survey_store_key_matrix_store_tool_obs_0 => (KeyPart::Tool, 0),
+    survey_store_key_matrix_store_tool_obs_1 => (KeyPart::Tool, 1),
+    survey_store_key_matrix_store_tool_obs_2 => (KeyPart::Tool, 2),
+    survey_store_key_matrix_store_files_obs_0 => (KeyPart::Files, 0),
+    survey_store_key_matrix_store_files_obs_1 => (KeyPart::Files, 1),
+    survey_store_key_matrix_store_files_obs_2 => (KeyPart::Files, 2),
+    survey_store_key_matrix_store_from_obs_0 => (KeyPart::From, 0),
+    survey_store_key_matrix_store_from_obs_1 => (KeyPart::From, 1),
+    survey_store_key_matrix_store_from_obs_2 => (KeyPart::From, 2),
+    survey_store_key_matrix_store_to_obs_0 => (KeyPart::To, 0),
+    survey_store_key_matrix_store_to_obs_1 => (KeyPart::To, 1),
+    survey_store_key_matrix_store_to_obs_2 => (KeyPart::To, 2),
+    survey_store_key_matrix_store_missing_blob_obs_0 => (KeyPart::MissingBlob, 0),
+    survey_store_key_matrix_store_missing_blob_obs_1 => (KeyPart::MissingBlob, 1),
+    survey_store_key_matrix_store_missing_blob_obs_2 => (KeyPart::MissingBlob, 2),
+    survey_store_key_matrix_store_status_not_ok_obs_0 => (KeyPart::StatusNotOk, 0),
+    survey_store_key_matrix_store_status_not_ok_obs_1 => (KeyPart::StatusNotOk, 1),
+    survey_store_key_matrix_store_status_not_ok_obs_2 => (KeyPart::StatusNotOk, 2),
+    survey_store_key_matrix_store_errors_non_zero_obs_0 => (KeyPart::ErrorsNonZero, 0),
+    survey_store_key_matrix_store_errors_non_zero_obs_1 => (KeyPart::ErrorsNonZero, 1),
+    survey_store_key_matrix_store_errors_non_zero_obs_2 => (KeyPart::ErrorsNonZero, 2),
+    survey_store_key_matrix_store_no_made_by_obs_0 => (KeyPart::NoMadeBy, 0),
+    survey_store_key_matrix_store_no_made_by_obs_1 => (KeyPart::NoMadeBy, 1),
+    survey_store_key_matrix_store_no_made_by_obs_2 => (KeyPart::NoMadeBy, 2),
+    survey_store_key_matrix_store_no_facts_obs_0 => (KeyPart::NoFacts, 0),
+    survey_store_key_matrix_store_no_facts_obs_1 => (KeyPart::NoFacts, 1),
+    survey_store_key_matrix_store_no_facts_obs_2 => (KeyPart::NoFacts, 2),
+    survey_store_key_matrix_store_no_digests_obs_0 => (KeyPart::NoDigests, 0),
+    survey_store_key_matrix_store_no_digests_obs_1 => (KeyPart::NoDigests, 1),
+    survey_store_key_matrix_store_no_digests_obs_2 => (KeyPart::NoDigests, 2),
 }
 
 key_matrix_tree_tests! {
-    survey_store_key_matrix_tree_input_content => KeyPart::InputContent,
-    survey_store_key_matrix_tree_negative_now_exists => KeyPart::NegativeNowExists,
+    survey_store_key_matrix_tree_input_content_obs_0 => (KeyPart::InputContent, 0),
+    survey_store_key_matrix_tree_input_content_obs_1 => (KeyPart::InputContent, 1),
+    survey_store_key_matrix_tree_input_content_obs_2 => (KeyPart::InputContent, 2),
+    survey_store_key_matrix_tree_negative_now_exists_obs_0 => (KeyPart::NegativeNowExists, 0),
+    survey_store_key_matrix_tree_negative_now_exists_obs_1 => (KeyPart::NegativeNowExists, 1),
+    survey_store_key_matrix_tree_negative_now_exists_obs_2 => (KeyPart::NegativeNowExists, 2),
 }
 
-/// Acquires the shared store fixture (reusing any active `Arc` during a full
-/// binary run, or instantiating and dropping it when run standalone by
-/// `survey_store_key_matrix_leaves_no_scratch_dirs`, WP-488 F6).
+/// Acquires both weakly-cached key-matrix fixtures (reusing any active `Arc`
+/// during a full binary run, or instantiating and dropping them when run
+/// standalone by `survey_store_key_matrix_leaves_no_scratch_dirs`, WP-488 F6).
 #[test]
 fn survey_store_key_matrix_store_fixture_probe() {
-    let shared = acquire_key_matrix();
-    let m = shared.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert_eq!(m.observers.len(), 3);
-    assert!(m.tree.src.is_dir());
+    let store = acquire_store_key_matrix();
+    assert_eq!(store.observers.len(), 3);
+    assert!(store.tree.src.is_dir());
+    for part in [KeyPart::InputContent, KeyPart::NegativeNowExists] {
+        let tree = acquire_tree_key_matrix(part);
+        let tm = tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(tm.observers.len(), 3);
+        assert!(tm.tree.src.is_dir());
+    }
 }
 
-/// WP-488 F6: acquiring the shared key-matrix fixture in a child
+/// WP-488 F6: acquiring the shared key-matrix fixtures in a child
 /// `migrate_survey` process leaves no `slip-cli-wp192-key-matrix-*` directory
 /// in `SLIP_TEST_ROOT` after process exit.
 #[test]
@@ -1526,29 +1574,25 @@ fn survey_store_key_matrix_leaves_no_scratch_dirs() {
 #[test]
 fn survey_store_key_matrix_covers_all_key_parts() {
     let mut seen_cells = std::collections::BTreeSet::new();
-    for &part in MATRIX_STORE_PARTS {
+    for &(part, pos) in MATRIX_STORE_CASES {
         assert!(
             !part.mutates_source_tree(),
             "{part:?} mutates the source tree and must not share the read-only fixture"
         );
-        for pos in 0..3 {
-            assert!(
-                seen_cells.insert((part, pos)),
-                "{part:?} at observer {pos} appears in more than one matrix test"
-            );
-        }
+        assert!(
+            seen_cells.insert((part, pos)),
+            "{part:?} at observer {pos} appears in more than one matrix test"
+        );
     }
-    for &part in MATRIX_TREE_PARTS {
+    for &(part, pos) in MATRIX_TREE_CASES {
         assert!(
             part.mutates_source_tree(),
-            "{part:?} does not mutate the source tree and belongs in MATRIX_STORE_PARTS"
+            "{part:?} does not mutate the source tree and belongs in MATRIX_STORE_CASES"
         );
-        for pos in 0..3 {
-            assert!(
-                seen_cells.insert((part, pos)),
-                "{part:?} at observer {pos} appears in more than one matrix test"
-            );
-        }
+        assert!(
+            seen_cells.insert((part, pos)),
+            "{part:?} at observer {pos} appears in more than one matrix test"
+        );
     }
     let mut expected_cells = std::collections::BTreeSet::new();
     for part in KeyPart::ALL {
