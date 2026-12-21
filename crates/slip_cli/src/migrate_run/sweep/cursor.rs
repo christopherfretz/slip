@@ -106,7 +106,7 @@ impl Projection {
             self.restore_best();
             return Ok(());
         }
-        self.trace.ledger.audit.restore_decisions(
+        evidence::Audit::restore_decisions(
             &self.trace.decisions,
             &self.ladders,
             &mut self.trials,
@@ -296,9 +296,9 @@ mod tests {
 
     #[test]
     fn wp510_random_tables_consume_each_choice_once_per_context() {
-        let mut seed = 0xcab005e5u32;
+        let mut seed = 0xcab0_05e5u32;
         let mut draw = || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             seed >> 16
         };
         let at = site(b"/a", 0, 1);
@@ -336,7 +336,7 @@ mod tests {
                 trace = p.trace;
             }
             let longest = u64::from(n) + 1;
-            assert!(passes + 1 <= (longest + 2) * (1 + u64::from(batches)) + 1);
+            assert!(passes <= (longest + 2) * (1 + u64::from(batches)));
         }
     }
 }

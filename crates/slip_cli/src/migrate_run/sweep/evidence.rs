@@ -216,6 +216,30 @@ impl Audit {
         // Several repairs may name the same already-staying family.
         // Only movement introduced in this transition can harm a reader.
         let adopted: BTreeSet<_> = current.pins.difference(&previous.pins).copied().collect();
+        // The reader trace measures cost. A site can also be a neighbour
+        // in a reader already rejected on a different site, so trace
+        // confirmed sites independently without charging that reader.
+        for at in blame.failures.keys() {
+            let site = SiteId::new(ladders, at, ladders.sites[at].chosen());
+            if !previous.confirmed.contains(&site)
+                || blame.sites.get(at).is_none_or(|s| s.quality() == ledger::Quality::Follow)
+            {
+                continue;
+            }
+            let participants = transition::participants(ladders, table, at);
+            let mut links = Vec::new();
+            for &id in &trial {
+                let e = &self.elements[id];
+                if participants.intersection(&e.keys).any(|k| adopted.contains(k)) {
+                    self.causes.insert(Origin::Site(site.clone()), id);
+                    links.push(json_u64(id as u64));
+                }
+            }
+            blame.traced_sites.push(json_obj(vec![
+                ("site", blame::location(at)),
+                ("elements", Value::Array(links)),
+            ]));
+        }
         for &reader in current.rejected.intersection(&previous.accepted) {
             let first = blame.first.get(&reader);
             let (target, participants) = match first {
@@ -284,7 +308,8 @@ impl Audit {
         blame: &blame::Round,
         ladders: &Ladders,
     ) -> Option<BTreeSet<Digest>> {
-        let batch = std::mem::take(&mut self.measured);
+        let mut batch = std::mem::take(&mut self.measured);
+        batch.sort_by_key(|&id| (self.elements[id].keys.len(), id));
         let mut changed = false;
         let mut remaining = pins.clone();
         let lost = blame
@@ -380,8 +405,21 @@ impl Audit {
         }
     }
 
+    pub(super) fn unrepaired(&self) -> Value {
+        let mut settled = BTreeSet::new();
+        let mut missing = Vec::new();
+        for e in self.elements.iter().rev() {
+            if matches!(e.state, "accepted" | "trial" | "covered") {
+                settled.insert(&e.origin);
+            } else if e.state == "reverted" && e.is_pin() && !settled.contains(&e.origin) {
+                missing.push(e.source.clone());
+            }
+        }
+        missing.reverse();
+        Value::Array(missing)
+    }
+
     pub(super) fn restore_decisions(
-        &self,
         decisions: &Decisions,
         ladders: &Ladders,
         trials: &mut Trials,

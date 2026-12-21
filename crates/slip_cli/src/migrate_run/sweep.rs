@@ -951,6 +951,38 @@ impl Projection {
         }
     }
 
+    // Keep prior adoptions in per-pass blame. The top-level list is
+    // the current map plus any settled local choices, one row per key.
+    fn active_evidence(&self) -> Value {
+        let active = self.trace.ledger.previous.as_ref().map(|b| &b.pins);
+        let mut seen = BTreeSet::new();
+        let mut rows: Vec<_> = self
+            .evidence
+            .iter()
+            .rev()
+            .filter(|row| {
+                let Some(key) = row.get("key").and_then(Value::as_str).and_then(Digest::from_hex)
+                else {
+                    return true;
+                };
+                (active.is_none_or(|set| set.contains(&key)) || self.pins.contains(&key))
+                    && seen.insert(key)
+            })
+            .cloned()
+            .collect();
+        rows.reverse();
+        Value::Array(rows)
+    }
+
+    fn comparison_label(&self, at: &Site) -> &'static str {
+        self.checked_slots.get(at).map_or("reader", |a| match a {
+            SiteAnswer::Confirmed => "confirmed",
+            SiteAnswer::Blinded => "blinded",
+            SiteAnswer::Refuted => "refuted",
+            SiteAnswer::Unobserved => "unobserved",
+        })
+    }
+
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
@@ -961,12 +993,7 @@ impl Projection {
             .iter()
             .map(|(at, l)| {
                 let (path, lo, hi, slot) = coordinates(at);
-                let answer = self.checked_slots.get(at).map_or("reader", |a| match a {
-                    SiteAnswer::Confirmed => "confirmed",
-                    SiteAnswer::Blinded => "blinded",
-                    SiteAnswer::Refuted => "refuted",
-                    SiteAnswer::Unobserved => "unobserved",
-                });
+                let answer = self.comparison_label(at);
                 let classes = self.classes(at);
                 if l.rungs().len() == 1 {
                     for &class in &classes {
@@ -1027,11 +1054,12 @@ impl Projection {
             ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
+            ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
-            ("pins", Value::Array(self.evidence.clone())),
+            ("pins", self.active_evidence()),
             (
                 "pending_pins",
                 Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),

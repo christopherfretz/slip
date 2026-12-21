@@ -65,6 +65,36 @@ impl Projection {
             return;
         }
         ledger.best = Some(current.clone());
+        let exhausted = self.terminal_pins(blame, table, live);
+        self.trace.saved = Some(Box::new(Saved {
+            exhausted,
+            round: self.last_round,
+            map_pins: pins.clone(),
+            projected: self.ladders.clone(),
+            trials: self.trials.clone(),
+            local: self.pins.clone(),
+            shared: self.shared_writes.clone(),
+            failures: blame
+                .failures
+                .keys()
+                .chain(self.checked_slots.iter().filter_map(|(at, answer)| {
+                    let l = &self.ladders.sites[at];
+                    (*answer == SiteAnswer::Unobserved && l.number() != 0 && l.unit.is_none())
+                        .then_some(at)
+                }))
+                .cloned()
+                .collect(),
+            guards: self.guards.clone(),
+            skipped: self.trace.cursor.skipped.clone(),
+        }));
+    }
+
+    fn terminal_pins(
+        &self,
+        blame: &blame::Round,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+    ) -> Vec<TerminalPin> {
         // Evidence is about this map. A later map may have a different
         // opening, a different family, or no such site at all.
         let ids = ledger::Identities::new(&self.ladders, table, live);
@@ -112,10 +142,10 @@ impl Projection {
         }
         for (&key, &reason) in &blame.units {
             if !live.contains(&key)
-                || !blame
+                || blame
                     .declarations
                     .get(&key)
-                    .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                    .is_none_or(|s| s.quality() == ledger::Quality::Follow)
             {
                 continue;
             }
@@ -127,27 +157,7 @@ impl Projection {
                 keys: table.close([key]).intersection(live).copied().collect(),
             });
         }
-        self.trace.saved = Some(Box::new(Saved {
-            exhausted,
-            round: self.last_round,
-            map_pins: pins.clone(),
-            projected: self.ladders.clone(),
-            trials: self.trials.clone(),
-            local: self.pins.clone(),
-            shared: self.shared_writes.clone(),
-            failures: blame
-                .failures
-                .keys()
-                .chain(self.checked_slots.iter().filter_map(|(at, answer)| {
-                    let l = &self.ladders.sites[at];
-                    (*answer == SiteAnswer::Unobserved && l.number() != 0 && l.unit.is_none())
-                        .then_some(at)
-                }))
-                .cloned()
-                .collect(),
-            guards: self.guards.clone(),
-            skipped: self.trace.cursor.skipped.clone(),
-        }));
+        exhausted
     }
 
     // At J a refuted base with no remaining write can only be reset
@@ -223,10 +233,10 @@ impl Projection {
     pub(super) fn select_best(&mut self, pins: &BTreeSet<Digest>) -> bool {
         let Some(saved) = &self.trace.saved else { return false };
         self.trace.terminal = Some(saved.round);
-        if saved.map_pins != *pins {
-            self.trace.replacement = Some(saved.map_pins.clone());
-        } else {
+        if saved.map_pins == *pins {
             self.restore_best();
+        } else {
+            self.trace.replacement = Some(saved.map_pins.clone());
         }
         true
     }

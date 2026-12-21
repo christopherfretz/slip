@@ -379,19 +379,32 @@ impl Trials {
                 return Choice { direct, kind, keys, trial: false };
             }
         }
+        let choice = Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder") };
+        self.record(&choice, at, round, skipped, added, spelling);
+        choice
+    }
+
+    fn record(
+        &mut self,
+        choice: &Choice,
+        at: &Site,
+        round: u64,
+        skipped: Vec<Value>,
+        added: Vec<Value>,
+        spelling: String,
+    ) {
         let (path, lo, hi, _) = super::sweep::coordinates(at);
         self.records.push(json_obj(vec![
-            ("kind", Value::Str(kind.into())),
+            ("kind", Value::Str(choice.kind.into())),
             ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
             ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
             ("lo", json_u64(lo)),
             ("hi", json_u64(hi)),
-            ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
+            ("keys", Value::Array(choice.keys.iter().map(|k| Value::Str(k.to_string())).collect())),
             ("created", Value::Array(added)),
             ("text", Value::Str(spelling)),
         ]));
-        Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
     }
 }
 
