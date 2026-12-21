@@ -425,7 +425,12 @@ fn collect_ladder(
                 && shard.binding == Some(binding)
         })
         .zip(last.get(&observer).copied().flatten());
+    let routes =
+        bound.and_then(|(s, id)| crate::verify_diagnostics::read_routes(s.dir, s.plan, id, shard));
     if let Some(verdict) = &mut shard.verdict {
+        if let Some(rows) = routes {
+            evidence.routes.insert(observer, rows);
+        }
         evidence.observe(
             bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id)),
         );
@@ -442,6 +447,11 @@ fn collect_ladder(
     let data = bound
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
+    if !data.cut_short
+        && let Some(rows) = routes
+    {
+        evidence.routes.insert(observer, rows);
+    }
     evidence.diagnosed.insert(observer, data);
 }
 
@@ -984,6 +994,7 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
+            routes: vec![],
             openings: std::collections::BTreeMap::from([(
                 "legacy".into(),
                 (b"/s/a.cpp".to_vec(), 2),
