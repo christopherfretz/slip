@@ -357,6 +357,7 @@ pub(super) struct ResultOfPass {
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<[Digest; 2]>,
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -1763,6 +1764,7 @@ impl Projection {
             judges,
             withdrawal_bound,
             aliases: aliases.into_keys().collect(),
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2043,6 +2045,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 

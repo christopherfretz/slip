@@ -1,4 +1,6 @@
 //! Banked migration passes. A worker always sees one image over the source tree.
+mod creations;
+pub(super) use creations::Creations;
 use slip_model::declared::Declared;
 use slip_model::editset::ProvenanceSite;
 use std::collections::BTreeSet;
@@ -14,6 +16,20 @@ use super::{
     Object, Phase, Result, Shard, Status, Store, Value, blame, commands, json_obj, json_u64,
     map_to_json, observations, original_image, sweep,
 };
+
+// A declaration that cannot be carried to T(0) loses just the new
+// pass. Its predecessor is still the last eligible bank.
+pub(super) fn reconcile<T>(pass: u64, attempt: Result<T>, cause: &mut String) -> Result<Option<T>> {
+    match attempt {
+        Ok(value) => Ok(Some(value)),
+        Err(Failure::Input(reason)) => {
+            *cause =
+                format!("unreconciled_declaration in pass {pass} over bank {}: {reason}", pass - 1);
+            Ok(None)
+        }
+        Err(other) => Err(other),
+    }
+}
 
 pub(super) struct Base<'a> {
     // Replanning advances the map round within one logical pass.
@@ -315,9 +331,11 @@ pub fn include_base(overlay: &mut Overlay, prior: &Overlay) {
 pub fn combined(
     store: &Store,
     flat: &EditSet,
-    prior: &Overlay,
+    bank: &Bank,
     next: &Overlay,
+    creations: &Creations,
 ) -> Result<Option<Arc<Overlay>>> {
+    let prior = bank.overlay.as_ref();
     let built = slip_apply::flatten::build_flat(flat, &DiskFiles)
         .map_err(|e| Failure::Input(format!("flat image: {e:?}")))?;
     let mut overlay = built.overlay;
@@ -338,18 +356,14 @@ pub fn combined(
             if pre != f.post {
                 return Err(Failure::Input("flat image omitted changed file".into()));
             }
-            overlay.files.push(slip_model::overlay::OverlayFile {
-                path: f.path.clone(),
-                pre,
-                post: f.post,
-                spans: vec![],
-            });
-            overlay.files.sort_by(|a, b| a.path.cmp(&b.path));
         }
     }
+    // The flat builder already emitted obligations. Adding a reader
+    // before their file must renumber those slots as well.
+    include_base(&mut overlay, next);
     // An ambiguous projection of two reader scopes cannot be compared
     // against T(0). Keep the last bank with its original obligations.
-    if carry_obligations(prior, next, &mut overlay).is_none()
+    if carry_obligations(bank, next, &mut overlay, creations).is_none()
         || overlay.validate().is_err()
         || slip_verify::run::migration::final_sites(&overlay).is_none()
     {
@@ -367,7 +381,13 @@ fn original_range(f: &slip_model::overlay::OverlayFile, lo: u64, hi: u64) -> Opt
     Some((prev.pre_hi.checked_add(lo - prev.post_hi)?, prev.pre_hi.checked_add(hi - prev.post_hi)?))
 }
 
-fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> Option<()> {
+fn carry_obligations(
+    bank: &Bank,
+    next: &Overlay,
+    overlay: &mut Overlay,
+    creations: &Creations,
+) -> Option<()> {
+    let prior = bank.overlay.as_ref();
     // The next judge expects keys in T(k-1), the final judge in T(0).
     // Follow an existing reader through its exact Kiln range, retaining
     // the original key even when its namespace has since changed.
@@ -381,17 +401,18 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
         let earlier = std::ptr::eq(source, prior);
         let mut reader_roles = source.spelling_roles.iter().copied().peekable();
         for (index, mut s) in source.spellings.iter().copied().enumerate() {
-            let path = &source.files[s.file as usize].path;
+            let source_file = &source.files[s.file as usize];
+            let path = &source_file.path;
             while reader_roles.peek().is_some_and(|r| r.spelling < index as u64) {
                 reader_roles.next();
             }
             if earlier {
-                let file = &next.files[next.find(path).unwrap()];
+                let file = next.files.get(next.find(path)?)?;
                 let Some((lo, hi)) = file.kept_post_range(s.lo, s.hi) else { continue };
                 s.lo = lo;
                 s.hi = hi;
             }
-            s.file = overlay.find(path).unwrap() as u64;
+            s.file = overlay.find(path)? as u64;
             let mut ordinary = true;
             while let Some(mut role) = reader_roles.next_if(|r| r.spelling == index as u64) {
                 let mut slot = s;
@@ -406,6 +427,18 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
                     } else {
                         (role.pre_lo, role.pre_hi) =
                             original_range(&prior.files[i], role.pre_lo, role.pre_hi)?;
+                        if role.pre_lo == role.pre_hi
+                            && role.candidate_only
+                            && creations.local_reading(
+                                &bank.flat,
+                                &prior.files[i],
+                                source_file,
+                                (coord.1, coord.2),
+                                (slot.lo, slot.hi),
+                            )
+                        {
+                            continue;
+                        }
                     }
                 }
                 overlay.spellings.push(slot);
@@ -418,14 +451,13 @@ fn carry_obligations(prior: &Overlay, next: &Overlay, overlay: &mut Overlay) -> 
         for mut h in source.heads.clone() {
             let path = &source.files[h.file as usize].path;
             if earlier {
-                let Some((_, hi)) =
-                    next.files[next.find(path).unwrap()].kept_post_range(h.hi - 1, h.hi)
+                let Some((_, hi)) = next.files[next.find(path)?].kept_post_range(h.hi - 1, h.hi)
                 else {
                     continue;
                 };
                 h.hi = hi;
             }
-            h.file = overlay.find(path).unwrap() as u64;
+            h.file = overlay.find(path)? as u64;
             overlay.heads.push(h);
         }
     }
@@ -512,8 +544,7 @@ pub(super) struct Gate {
 pub(super) struct Frame {
     pub map_round: u64,
     pub base: Option<Bank>,
-    pub trials: super::repairs::Trials,
-    pub prior_created: BTreeSet<Digest>,
+    pub creations: Creations,
     pub ladders: Ladders,
     pub offers: super::judge_sites::Offers,
     pub retained: super::RetainedSpellings,
@@ -654,19 +685,26 @@ fn respond(
 }
 
 impl Frame {
-    // Recompute forwarder creations from surviving insertion slots only.
+    fn previous(&self) -> Option<Repair> {
+        self.base.as_ref().map(|base| Repair {
+            set: base.flat.clone(),
+            image: Arc::clone(&base.overlay),
+            lines: base.lines,
+            declared: base.declared.clone(),
+            movers: BTreeSet::new(),
+        })
+    }
+
+    // Recompute creations from surviving insertion slots only.
     fn replay_declared(
         &self,
         store: &Store,
         survey: &KeyedShards<'_>,
         created: Vec<Digest>,
     ) -> Result<Declared> {
-        let kept = crate::declare::cover_records::kept(
-            store,
-            survey,
-            &self.stayed,
-            self.declared.rules(),
-        )?;
+        let original = self.stayed.difference(&self.creations.units()).copied().collect();
+        let kept =
+            crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
         let d = &self.declared;
         Declared::new(
             d.rules().rules().to_vec(),
@@ -698,6 +736,7 @@ impl Frame {
         pass: u64,
         rule: &MigrateRule,
         survey: &KeyedShards<'_>,
+        reason: &mut String,
     ) -> Result<Option<Repair>> {
         use super::judge_sites;
         use slip_apply::Blobs as _;
@@ -716,19 +755,13 @@ impl Frame {
             && set.refusals.len() == 1
             && set.refusals[0].cause == slip_model::editset::Cause::NoEdit
             && set.insertions.refusals.is_empty();
-        if identity && let Some(base) = &self.base {
-            return Ok(Some(Repair {
-                set: base.flat.clone(),
-                image: Arc::clone(&base.overlay),
-                lines: base.lines,
-                declared: base.declared.clone(),
-                movers: BTreeSet::new(),
-            }));
+        if identity && self.base.is_some() {
+            return Ok(self.previous());
         }
         if !identity && set.state != slip_model::editset::SetState::Accepted {
             return Ok(None);
         }
-        let created = self.prior_created.union(&self.trials.created(&set)).copied().collect();
+
         let actions = self.offers.sweep_actions(&self.ladders);
         let choices = self.offers.sweep_choices(&actions);
         let mut kept = super::kept_spellings(&set, self.retained.clone())?;
@@ -760,8 +793,14 @@ impl Frame {
         } else {
             compose(self.base.as_ref(), &set, pass, &self.ladders, basis.args.assert_flatten_i4)?
         };
+        let mut live = self.creations.clone();
+        live.retain_live(&flat);
         let image = if let Some(base) = &self.base {
-            let Some(built) = combined(store, &flat, &base.overlay, &image)? else {
+            let Some(built) = combined(store, &flat, base, &image, &live)? else {
+                if !self.creations.is_empty() {
+                    *reason = self.creations.unprojectable(pass);
+                    return Ok(self.previous());
+                }
                 return Ok(None);
             };
             built
@@ -771,7 +810,10 @@ impl Frame {
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
             Arc::new(image)
         };
-        let declared = self.replay_declared(store, survey, created)?;
+        let attempt = self.replay_declared(store, survey, live.keys().into_iter().collect());
+        let Some(declared) = reconcile(pass, attempt, reason)? else {
+            return Ok(self.previous());
+        };
         Ok(Some(Repair { set: flat, image, lines, declared, movers: self.movers.clone() }))
     }
 }
@@ -828,7 +870,14 @@ pub(super) fn replay(
             .collect();
         let Some((pass, force)) = respond(frames, log, &hits, &dropped, bound) else { break };
         let frame = frames.last().expect("replay origin");
-        let Some(mut candidate) = frame.rebuild(basis, pass, rule, survey)? else { break };
+        let mut reason = String::new();
+        let rebuilt = frame.rebuild(basis, pass, rule, survey, &mut reason)?;
+        if !reason.is_empty()
+            && let Some(Value::Object(event)) = log.replays.last_mut()
+        {
+            event.push(("abandoned".into(), Value::Str(reason)));
+        }
+        let Some(mut candidate) = rebuilt else { break };
         candidate.movers.extend(frames.iter().take(pass as usize - 1).flat_map(|f| &f.movers));
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
         log.sweeps += 1;
@@ -881,13 +930,12 @@ mod tests {
             map_round: 1,
             ladders: proposals.reduce(|_, _| Start { rank: u32::MAX, start: false }),
             offers: super::super::judge_sites::Offers::default(),
-            trials: super::super::repairs::Trials::default(),
             base: None,
             retained: BTreeSet::new(),
             heads: BTreeSet::new(),
             movers: BTreeSet::from([F, G]),
             stayed: BTreeSet::new(),
-            prior_created: BTreeSet::new(),
+            creations: Creations::default(),
             declared: Declared::none(),
         }
     }

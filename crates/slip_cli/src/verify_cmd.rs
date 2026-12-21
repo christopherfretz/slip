@@ -431,9 +431,13 @@ fn collect_ladder(
         if let Some(rows) = routes {
             evidence.routes.insert(observer, rows);
         }
-        evidence.observe(
-            bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id)),
-        );
+        let sides = bound
+            .and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id))
+            .map(|p| {
+                evidence.created.extend(p.created);
+                p.sides.into_iter().collect()
+            });
+        evidence.observe(sides);
         if !verdict.findings.is_empty()
             && let Some((s, id)) = bound
         {
