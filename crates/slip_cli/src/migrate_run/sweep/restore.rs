@@ -2,7 +2,7 @@
 //! No decisions or charged elements are memoized. The live projection
 //! attributes the retained evidence just as it would fresh worker output.
 use super::{BTreeSet, Basis, Digest, EditSet, MigrationReport, Projection, Trials};
-use crate::migrate_run::{judge::Settings, repairs::Advertisement};
+use crate::migrate_run::{judge::Settings, repairs::Advertisement, restore_inputs::Snapshot};
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::{Report, migration::CandidateSite};
 
@@ -40,8 +40,35 @@ impl Input<'_> {
     }
 }
 
-pub(super) struct Judgment {
+struct ControlInputs {
     key: Identity,
+    pre: Snapshot,
+}
+
+impl ControlInputs {
+    fn capture(
+        input: &Input<'_>,
+        trials: &Trials,
+        complete: bool,
+        evidence: &Evidence,
+    ) -> Option<Self> {
+        if !complete || evidence.missing || evidence.incomplete {
+            return None;
+        }
+        let key = input.identity(trials)?;
+        let basis = input.basis;
+        let pre = Snapshot::capture(basis.plan_id, key.settings.pre, basis.selected, evidence)?;
+        Some(Self { key, pre })
+    }
+
+    fn matches(&self, input: &Input<'_>, trials: &Trials) -> bool {
+        input.identity(trials).is_some_and(|key| self.key == key)
+            && self.pre.matches(input.basis.store)
+    }
+}
+
+pub(super) struct Judgment {
+    inputs: ControlInputs,
     pub source: u64,
     pub report: Report,
     pub checked: MigrationReport,
@@ -51,7 +78,7 @@ pub(super) struct Judgment {
 impl Projection {
     pub(super) fn restore(&mut self, input: &Input<'_>) -> Option<Box<Judgment>> {
         let saved = self.trace.isolation.as_mut()?.restore()?;
-        (saved.key == input.identity(&self.trials)?).then_some(saved)
+        saved.inputs.matches(input, &self.trials).then_some(saved)
     }
 
     pub(super) fn retain_control(
@@ -63,18 +90,17 @@ impl Projection {
         checked: MigrationReport,
         evidence: Evidence,
     ) {
-        let Some(slot) = self.trace.isolation.as_mut().and_then(|q| q.retaining(round)) else {
-            return;
-        };
-        if !self.trace.ledger.complete
-            || evidence.missing
-            || evidence.incomplete
-            || std::env::var_os("SLIP_TEST_NO_RESTORE_REUSE").as_deref() == Some("1".as_ref())
-        {
+        let Some(isolation) = self.trace.isolation.as_mut() else { return };
+        if std::env::var_os("SLIP_TEST_NO_RESTORE_REUSE").as_deref() == Some("1".as_ref()) {
             return;
         }
-        if let Some(key) = input.identity(&self.trials) {
-            *slot = Some(Box::new(Judgment { key, source, report, checked, evidence }));
-        }
+        isolation.retain_control(round, |trials| {
+            let inputs =
+                ControlInputs::capture(input, trials, self.trace.ledger.complete, &evidence)?;
+            Some(Box::new(Judgment { inputs, source, report, checked, evidence }))
+        });
     }
 }
+
+#[cfg(test)]
+mod tests;

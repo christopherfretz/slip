@@ -98,6 +98,21 @@ pub(super) struct Advertisement {
 }
 
 impl Trials {
+    #[cfg(test)]
+    pub(super) fn with_import(set: &EditSet, target: Digest) -> Self {
+        let mut trials = Self::default();
+        let e = &set.insertions.edits[0];
+        let slot = Site::Insert(Insertion {
+            path: set.files[e.file as usize].path.clone(),
+            at: e.at,
+            side: e.side,
+            rank: e.rank,
+        });
+        trials.created.insert(slot.clone(), [Digest([1; 32]), Digest([2; 32])]);
+        trials.aliases.insert(slot, (target, "using ::legacy::f;".into(), "legacy".into()));
+        trials
+    }
+
     pub fn imports(&self, set: &EditSet) -> Vec<Advertisement> {
         self.applied(set)
             .map(|slot| Advertisement {

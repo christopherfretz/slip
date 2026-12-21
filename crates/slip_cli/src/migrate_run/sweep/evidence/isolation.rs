@@ -158,12 +158,18 @@ impl Isolation {
         self.control.as_mut()?.retained.take()
     }
 
-    pub(in super::super) fn retaining(
+    // Scheduling may already have installed the next trial. Read the
+    // advertisement from the frame whose comparison this control records.
+    pub(in super::super) fn retain_control(
         &mut self,
         round: u64,
-    ) -> Option<&mut Option<Box<restore::Judgment>>> {
-        let c = self.control.as_mut()?;
-        (c.judged.verify_round == round).then_some(&mut c.retained)
+        capture: impl FnOnce(&Trials) -> Option<Box<restore::Judgment>>,
+    ) {
+        if let Some(c) = &mut self.control
+            && c.judged.verify_round == round
+        {
+            c.retained = capture(&c.frame.trials);
+        }
     }
 
     pub(in super::super) fn control(&self) -> Option<&Baseline> {
