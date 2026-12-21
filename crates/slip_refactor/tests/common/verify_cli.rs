@@ -998,6 +998,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             }
             "causes" | "not_waived" | "classes" | "overlay_read" => cause_census(k, v)?,
             "one_sided_derived" => one_sided_derived(v)?,
+            "substitution_attempts" => substitution_attempts(v)?,
             "ownership" => {
                 members_known(
                     v,
@@ -1038,6 +1039,57 @@ fn cause_census(k: &str, v: &Value) -> Result<(), String> {
     };
     for e in v.as_array().ok_or_else(|| format!("the report: {k}"))? {
         members_known(e, &format!("{k}[]"), known)?;
+    }
+    Ok(())
+}
+
+/// WP-494 reports attempted substitutions separately from the findings.
+/// Check the full listing without adding evidence to the rejection signature.
+fn substitution_attempts(v: &Value) -> Result<(), String> {
+    for cmd in v.as_array().ok_or("the report: substitution_attempts")? {
+        members_known(
+            cmd,
+            "substitution_attempts[]",
+            &["observer", "main", "total", "listed", "unplaced"],
+        )?;
+        str_of(cmd, "observer")?;
+        if !matches!(cmd.get("main"), Some(Value::Str(_))) {
+            let path = cmd.get("main").ok_or("missing main")?;
+            members_known(path, "substitution_attempts[].main", &["hex"])?;
+            str_of(path, "hex")?;
+        }
+        let entries = array_of(cmd, "listed")?;
+        if uv_of(cmd, "total")? != entries.len() as u64 {
+            return Err("the report: incomplete substitution_attempts".into());
+        }
+        for row in entries {
+            members_known(
+                row,
+                "substitution_attempts[].listed[]",
+                &["key", "kind", "pre", "places", "failure", "diagnostic"],
+            )?;
+            str_of(row, "key")?;
+            str_of(row, "kind")?;
+            if !matches!(row.get("pre"), Some(Value::Bool(_)))
+                || !array_of(row, "places")?.iter().all(|p| p.as_str().is_some())
+                || !["failure", "diagnostic"]
+                    .iter()
+                    .all(|k| matches!(row.get(k), Some(Value::Null | Value::Str(_))))
+            {
+                return Err("the report: malformed substitution attempt".into());
+            }
+        }
+        for row in array_of(cmd, "unplaced")? {
+            members_known(
+                row,
+                "substitution_attempts[].unplaced[]",
+                &["kind", "reason", "pre", "post"],
+            )?;
+            str_of(row, "kind")?;
+            str_of(row, "reason")?;
+            uv_of(row, "pre")?;
+            uv_of(row, "post")?;
+        }
     }
     Ok(())
 }

@@ -2167,6 +2167,13 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
+        // WP-494. This runner compares two trees without an edit map.
+        // Moving the neighbouring declaration shifts the retained call
+        // in the concept. Its satisfaction and row payload are unchanged,
+        // but the spelling coordinates differ. Pin the exact changed group.
+        "shifted_satisfaction_entry" => {
+            (P1, "P1: shifted satisfaction entry in two trees without an edit map")
+        }
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the

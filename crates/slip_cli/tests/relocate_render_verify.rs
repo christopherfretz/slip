@@ -772,6 +772,23 @@ fn report(extra_top: &str, findings: &str, agreement: &str) -> json::Value {
 const FINDINGS: &str = r#"{"total":1,"listed":1,"groups":[{"kind":"changed","key":"aa","name":"legacy::f()","observers":1,"first":"/r/a.cpp","file":"/r/a.cpp","pre":null,"post":null,"where":null}]}"#;
 const AGREEMENT: &str = r#"{"rules":1,"stale":[{"rule":0,"observer":"0b","main":"/r/a.cpp","direct":1,"kept_via":0,"entities":[{"how":"direct","key":"0123456789abcdef0123","keyed":true,"name":"legacy::g()"}],"entities_more":0}],"unused":[]}"#;
 
+#[test]
+fn signature_checks_substitution_attempts_without_counting_them_as_findings() {
+    let extra = r#","substitution_attempts":[{
+        "observer":"ab","main":"/r/a.cpp","total":1,
+        "listed":[{"key":"cd","kind":"alias","pre":true,"places":["p"],"failure":null,"diagnostic":null}],
+        "unplaced":[{"kind":"alias","reason":"class_definition","pre":1,"post":1}]
+    }]"#;
+    let read = |s: &str| verify_cli::signature(&report(s, FINDINGS, AGREEMENT), "/r");
+    assert_eq!(read(extra).unwrap(), read("").unwrap());
+    for key in ["observer", "key", "reason"] {
+        let changed = extra.replace(&format!(r#""{key}":"#), &format!(r#""new":0,"{key}":"#));
+        assert!(read(&changed).unwrap_err().contains("does not read"));
+    }
+    assert!(read(&extra.replace(r#""total":1"#, r#""total":2"#)).is_err());
+    assert!(read(&extra.replace(r#"["p"]"#, "[0]")).is_err());
+}
+
 /// Re-check b MF2's class (design-220r §4, "consumed, not sampled"; "exact or
 /// nothing"): the signature reads every member of the report. A member it does not
 /// read, at the top or inside `agreement`, a stale entry or a finding group, makes the
