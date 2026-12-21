@@ -131,7 +131,35 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
+    digest_with_creations(input, options, kept, relax, placement, &[], &mut BTreeSet::new())
+}
+
+/// Join the declaration keys of this judgment to the unruled units of
+/// the next survey, through the very same post-image entities. A key
+/// without an entity cannot establish an identity across passes.
+pub fn digest_with_creations(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::Relax<'_>>,
+    placement: &mut std::collections::BTreeMap<Digest, bool>,
+    created: &[Digest],
+    links: &mut BTreeSet<(Digest, Digest)>,
+) -> Output {
     walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+        links.clear();
+        if !created.is_empty() {
+            let mut raw = crate::query::Keys::new(input);
+            for u in written {
+                if created.binary_search(&u.key).is_ok()
+                    && !is_part(u)
+                    && let Some(entity) = u.entity
+                    && let Ok(unit) = raw.unit_id(entity)
+                {
+                    links.insert((u.key, unit));
+                }
+            }
+        }
         placement.clear();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
