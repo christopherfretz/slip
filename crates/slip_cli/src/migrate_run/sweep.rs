@@ -734,7 +734,11 @@ impl Projection {
                 self.ladders.undo(at);
                 changed = true;
             } else {
-                changed |= self.ladders.advance(at);
+                let prior = l.chosen().clone();
+                if self.ladders.advance(at) {
+                    self.trace.ledger.audit.stepping.entry(at.clone()).or_insert(prior);
+                    changed = true;
+                }
             }
         }
         (changed, repairs)

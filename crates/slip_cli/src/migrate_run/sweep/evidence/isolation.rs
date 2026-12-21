@@ -2,6 +2,7 @@
 //! against the last clean control, never against the preceding failed probe.
 use super::*;
 use std::sync::Arc;
+mod rollback;
 
 fn ids(group: &[usize]) -> Value {
     Value::Array(group.iter().map(|&id| json_u64(id as u64)).collect())
@@ -90,6 +91,8 @@ pub(in super::super) struct Isolation {
     frozen: BTreeMap<usize, Frozen>,
     uncharged: BTreeSet<Digest>,
     original_rows: blame::Rows,
+    steps: BTreeMap<Site, Rung>,
+    stripped: bool,
     added: BTreeSet<Digest>,
     control: Option<Control>,
     unavailable: BTreeSet<usize>,
@@ -97,6 +100,7 @@ pub(in super::super) struct Isolation {
 
 #[derive(Default)]
 struct Frozen {
+    prior: Option<Rung>,
     slots: BTreeSet<Site>,
     pins: BTreeSet<Digest>,
     choices: BTreeSet<ledger::Choice>,
@@ -281,8 +285,7 @@ impl Isolation {
         }
         for id in &self.active {
             let f = &self.frozen[id];
-            if f.pins.is_empty() && (f.slots.is_empty() || !install(&f.slots, &self.sources[id], p))
-            {
+            if f.pins.is_empty() && !f.replay(&self.sources[id], p) {
                 self.unavailable.insert(*id);
             }
         }
@@ -446,6 +449,8 @@ impl Projection {
             frozen: BTreeMap::new(),
             uncharged: blame.uncharged.clone(),
             original_rows: std::mem::take(&mut blame.rejection_rows),
+            steps: std::mem::take(&mut self.trace.ledger.audit.stepped),
+            stripped: false,
             added: BTreeSet::new(),
             control: None,
             unavailable: BTreeSet::new(),
@@ -733,6 +738,14 @@ impl Projection {
         let Some(mut q) = ongoing else {
             return false;
         };
+        if q.strip(self, blame, cx.table, live) {
+            if budget {
+                self.trace.isolation = Some(q);
+            } else {
+                self.select_best(pins);
+            }
+            return true;
+        }
         let fresh = std::mem::take(&mut q.fresh);
         if fresh {
             q.active = std::mem::take(&mut self.trace.ledger.audit.measured);

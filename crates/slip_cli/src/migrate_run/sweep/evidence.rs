@@ -126,6 +126,8 @@ impl Element {
 
 #[derive(Default)]
 pub(super) struct Audit {
+    pub(super) stepping: BTreeMap<Site, Rung>,
+    stepped: BTreeMap<Site, Rung>,
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
     directives: BTreeMap<Site, usize>,
@@ -537,6 +539,7 @@ impl Audit {
     ) {
         let round = current.verify_round;
         self.judged = round;
+        self.stepped = std::mem::take(&mut self.stepping);
         let trial = std::mem::take(&mut self.pending);
         let solo = std::mem::take(&mut self.solo) && trial.len() == 1;
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));
