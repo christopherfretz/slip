@@ -699,7 +699,7 @@ impl Projection {
         for (at, &why) in failures {
             let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
-            if self.step_nomination(at, number, limit, context) {
+            if self.step_nomination(at, number, limit, context, round) {
                 changed = true;
                 continue;
             }
@@ -747,7 +747,7 @@ impl Projection {
                 );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
-                    self.trace.ledger.audit.propose(
+                    let id = self.trace.ledger.audit.propose(
                         round,
                         &Source::Site(at.clone()),
                         choice.kind,
@@ -756,7 +756,11 @@ impl Projection {
                         record,
                         cx.table,
                         &self.ladders,
-                    )
+                    );
+                    if let Some(slot) = self.trials.introduction(&target) {
+                        return self.trace.ledger.audit.share(id, slot, &self.ladders);
+                    }
+                    id
                 });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
@@ -1080,6 +1084,7 @@ impl Projection {
             ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
+            ("spent_repairs", self.trace.ledger.audit.spent()),
             ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
@@ -1450,6 +1455,7 @@ impl Projection {
                 &evidence,
             );
             self.trials.charge_created(&self.ladders, &mut blame);
+            self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
             self.splits = std::mem::take(&mut blame.splits);
             let undo = blame.rejected_pairs(
                 std::mem::take(&mut self.paired),

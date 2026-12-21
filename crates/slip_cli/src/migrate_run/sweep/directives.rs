@@ -174,11 +174,26 @@ impl Projection {
         number: usize,
         limit: bool,
         context: Option<Context<'_>>,
+        round: u64,
     ) -> bool {
         if number == 0 {
-            return !limit
-                && self.nominations.get(at).is_some_and(|choices| choices.len() == 1)
-                && self.ladders.advance(at);
+            if limit
+                || !self.nominations.get(at).is_some_and(|choices| choices.len() == 1)
+                || !self.ladders.advance(at)
+            {
+                return false;
+            }
+            if let Some(cx) = context {
+                self.trace.ledger.audit.nomination(
+                    round,
+                    at,
+                    at,
+                    "directive_retarget",
+                    cx.table,
+                    &self.ladders,
+                );
+            }
+            return true;
         }
         if !matches!(at, Site::Range(r) if self.ladders.nominations.contains_key(r)) {
             if !limit
@@ -187,6 +202,14 @@ impl Projection {
                 && let Some(cx) = context
                 && let Some(slot) = pair.first().unwrap().try_pair(at, &mut self.ladders, cx.rule)
             {
+                self.trace.ledger.audit.nomination(
+                    round,
+                    at,
+                    &slot,
+                    "directive_pair",
+                    cx.table,
+                    &self.ladders,
+                );
                 self.paired.insert(slot);
                 self.ladders.undo(at);
                 return true;
@@ -201,6 +224,16 @@ impl Projection {
             && self.splits.get(at).is_some_and(|p| p.len() == 1)
             && self.ladders.advance(at)
         {
+            if let Some(cx) = context {
+                self.trace.ledger.audit.nomination(
+                    round,
+                    at,
+                    at,
+                    "directive_pair",
+                    cx.table,
+                    &self.ladders,
+                );
+            }
             self.paired.insert(at.clone());
         } else {
             self.ladders.undo(at);

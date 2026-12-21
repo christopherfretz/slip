@@ -525,6 +525,14 @@ pub(super) struct Round {
 }
 
 impl Round {
+    pub fn repair_vote(&mut self, at: &Site, readers: &BTreeSet<Digest>) {
+        let row = self.sites.entry(at.clone()).or_default();
+        row.vote = true;
+        row.readers.extend(readers);
+        row.helped.extend(readers);
+        self.failures.entry(at.clone()).or_insert("repair");
+    }
+
     pub fn binding(&mut self, at: Site, written: bool) {
         self.add(
             None,

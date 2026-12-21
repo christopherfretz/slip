@@ -22,7 +22,26 @@ impl Origin {
     }
 }
 
+struct Request {
+    site: Value,
+    round: u64,
+    signals: blame::Signals,
+    spent: Option<u64>,
+}
+
+impl Request {
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("origin", self.site.clone()),
+            ("evidence_round", json_u64(self.round)),
+            ("first_diagnostic", self.signals.first.map_or(Value::Null, Value::Bool)),
+            ("readers", keys(&self.signals.readers)),
+        ])
+    }
+}
+
 struct Element {
+    requesters: BTreeMap<Origin, Request>,
     id: usize,
     round: u64,
     origin: Origin,
@@ -61,6 +80,22 @@ impl Element {
     fn json(&self) -> Value {
         json_obj(vec![
             ("id", json_u64(self.id as u64)),
+            ("requesters", Value::Array(self.requesters.values().map(Request::json).collect())),
+            (
+                "spent_repairs",
+                Value::Array(
+                    self.requesters
+                        .values()
+                        .filter_map(|r| {
+                            Some(json_obj(vec![
+                                ("kind", Value::Str(self.kind.into())),
+                                ("origin", r.site.clone()),
+                                ("verify_round", json_u64(r.spent?)),
+                            ]))
+                        })
+                        .collect(),
+                ),
+            ),
             ("verify_round", json_u64(self.round)),
             ("origin", self.source.clone()),
             ("evidence_round", json_u64(self.evidence_round)),
@@ -86,6 +121,8 @@ impl Element {
 #[derive(Default)]
 pub(super) struct Audit {
     elements: Vec<Element>,
+    imports: BTreeMap<SiteId, usize>,
+    directives: BTreeMap<Site, usize>,
     pending: Vec<usize>,
     measured: Vec<usize>,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
@@ -94,6 +131,16 @@ pub(super) struct Audit {
 }
 
 impl Audit {
+    pub(super) fn spent(&self) -> Value {
+        json_u64(
+            self.elements
+                .iter()
+                .flat_map(|e| e.requesters.values())
+                .filter(|r| r.spent.is_some())
+                .count() as u64,
+        )
+    }
+
     pub(super) fn json(&self) -> Value {
         Value::Array(self.elements.iter().map(Element::json).collect())
     }
@@ -118,7 +165,14 @@ impl Audit {
         let generation = cause.map_or(0, |id| self.elements[id].generation + 1);
         let id = self.elements.len();
         let state = if kind == "no_subject" { "unavailable" } else { "trial" };
+        let request = Request {
+            site: source.json(),
+            round: evidence_round,
+            signals: signals.clone(),
+            spent: None,
+        };
         self.elements.push(Element {
+            requesters: BTreeMap::from([(origin.clone(), request)]),
             id,
             round,
             origin,
@@ -143,6 +197,79 @@ impl Audit {
         id
     }
 
+    // An insertion can have many requests, including requests from
+    // different observers in mutually exclusive preprocessing arms.
+    pub(super) fn share(&mut self, id: usize, slot: &Site, ladders: &Ladders) -> usize {
+        let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
+        if let Some(&owner) = self.imports.get(&key)
+            && matches!(self.elements[owner].state, "trial" | "accepted")
+        {
+            assert_eq!(id + 1, self.elements.len());
+            let other = self.elements.pop().unwrap();
+            assert_eq!(self.pending.pop(), Some(id));
+            let e = &mut self.elements[owner];
+            e.signals.readers.extend(other.signals.readers);
+            e.signals.helped.extend(other.signals.helped);
+            e.requesters.extend(other.requesters);
+            return owner;
+        }
+        self.imports.insert(key, id);
+        id
+    }
+
+    pub(super) fn nomination(
+        &mut self,
+        round: u64,
+        at: &Site,
+        slot: &Site,
+        kind: &'static str,
+        table: &Physical,
+        ladders: &Ladders,
+    ) {
+        let id = self.propose(
+            round,
+            &Source::Site(at.clone()),
+            kind,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &Value::Null,
+            table,
+            ladders,
+        );
+        self.directives.insert(slot.clone(), id);
+    }
+
+    pub(super) fn charge_directives(&self, ladders: &Ladders, blame: &mut blame::Round) {
+        for (slot, &id) in &self.directives {
+            if !matches!(self.elements[id].state, "trial" | "accepted")
+                || ladders.sites.get(slot).is_none_or(|l| l.number() == 0)
+            {
+                continue;
+            }
+            if let Some(routes) = blame.routes.get(slot) {
+                blame.repair_vote(slot, &routes.keys().copied().collect());
+            }
+        }
+    }
+
+    pub(super) fn spent_in(&mut self, blame: &blame::Round, round: u64) {
+        for (slot, &id) in &self.directives {
+            let e = &mut self.elements[id];
+            if !blame.failures.contains_key(slot)
+                || !matches!(e.state, "trial" | "accepted" | "refuted")
+            {
+                continue;
+            }
+            e.state = "reverted";
+            if let Some(rows) = blame.routes.get(slot) {
+                e.harmed.extend(rows.keys().filter(|r| !e.signals.readers.contains(r)));
+            }
+            for r in e.requesters.values_mut() {
+                r.spent.get_or_insert(round);
+            }
+        }
+    }
+
     pub(super) fn pin(&self, id: usize, key: Digest, row: &mut Value) {
         self.elements[id].pin(key, row);
     }
@@ -161,13 +288,15 @@ impl Audit {
         }
     }
 
-    pub(super) fn refuted_trials(&mut self, failed: BTreeSet<Site>, ladders: &Ladders) {
+    pub(super) fn refuted_trials(&mut self, failed: BTreeSet<Site>, ladders: &Ladders, round: u64) {
         for at in failed {
             let origin = Origin::of(&Source::Site(at), ladders);
             if let Some(element) = self.elements.iter_mut().rev().find(|e| {
-                e.origin == origin && matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias")
+                e.requesters.contains_key(&origin)
+                    && matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias")
             }) {
                 element.state = "refuted";
+                element.requesters.get_mut(&origin).unwrap().spent.get_or_insert(round);
             }
         }
     }

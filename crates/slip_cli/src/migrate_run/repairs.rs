@@ -261,20 +261,46 @@ impl Trials {
         }
     }
 
+    pub fn introduction(&self, at: &Site) -> Option<&Site> {
+        self.origins.iter().find_map(|(slot, requests)| {
+            (requests.contains(at) && self.created.contains_key(slot)).then_some(slot)
+        })
+    }
+
     pub fn charge_created(&self, ladders: &Ladders, blame: &mut super::blame::Round) {
         for (slot, owner) in &self.creators {
             if ladders.sites[slot].number() == 0 {
                 continue;
             }
-            let Some(vote) = blame.sites.get(slot).cloned() else { continue };
-            if !vote.vote && vote.first != Some(true) {
-                continue;
+            let mut requests = BTreeMap::<Site, BTreeSet<Digest>>::new();
+            let origins = &self.origins[slot];
+            // A rejected lookup names its own request before any general
+            // finding against the import. Never charge a sibling request.
+            for (&reader, uses) in blame.routes.get(slot).into_iter().flatten() {
+                let mut matched = false;
+                for at in origins.intersection(uses) {
+                    matched = true;
+                    requests.entry(at.clone()).or_default().insert(reader);
+                }
+                if !matched {
+                    requests.entry(owner.clone()).or_default().insert(reader);
+                }
             }
-            let row = blame.sites.entry(owner.clone()).or_default();
-            row.vote = true;
-            row.readers.extend(vote.readers);
-            row.helped.extend(vote.helped);
-            blame.failures.entry(owner.clone()).or_insert("repair");
+            if let Some(vote) = blame.sites.get(slot)
+                && (vote.vote || vote.first == Some(true))
+            {
+                for site in origins {
+                    if let Some(f) = blame.sites.get(site).filter(|s| s.vote) {
+                        requests.entry(site.clone()).or_default().extend(&f.helped);
+                    }
+                }
+                if requests.is_empty() {
+                    requests.insert(owner.clone(), vote.helped.clone());
+                }
+            }
+            for (at, readers) in requests {
+                blame.repair_vote(&at, &readers);
+            }
         }
     }
 
@@ -292,6 +318,7 @@ impl Trials {
             }
             rejected.extend(sources.iter().filter(|s| failures.contains_key(*s)).cloned());
             if failures.contains_key(slot)
+                && rejected.is_disjoint(sources)
                 && let Some(at) = self.creators.get(slot)
             {
                 rejected.insert(at.clone());
@@ -454,9 +481,22 @@ impl Trials {
                 trial: false,
             };
         }
-        let direct = keys;
+        self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        mut kind: &'static str,
+        direct: BTreeSet<Digest>,
+        (table, movers, pins): (&Physical, &BTreeSet<Digest>, &BTreeSet<Digest>),
+        skipped: Vec<Value>,
+        import: Option<Import>,
+    ) -> Choice {
         let keys: BTreeSet<_> =
-            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
+            table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
