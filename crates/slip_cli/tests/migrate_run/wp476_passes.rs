@@ -271,7 +271,13 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     let [apply, undo] = rows(ladder, "replans") else { panic!() };
     assert!(rows(ladder, "pins").is_empty());
     let [pin] = rows(origin, "pins") else { panic!() };
-    let [element] = rows(ladder, "elements") else { panic!() };
+    let [element, withdrawal] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_str(element, "kind"), Some("hard_pin"));
+    assert_eq!(get_str(withdrawal, "kind"), Some("withdrawal"));
+    assert_eq!(get_str(withdrawal, "state"), Some("accepted"));
+    assert_eq!(get_u64(withdrawal, "helped"), Some(2));
+    assert_eq!(get_u64(withdrawal, "harmed"), Some(0));
+    assert_eq!(withdrawal.get("verify_round"), terminal.get("verify_round"));
     assert_eq!(get_u64(pin, "lo"), Some(12));
     assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
     assert_eq!(pin.get("verify_round"), origin.get("verify_round"));

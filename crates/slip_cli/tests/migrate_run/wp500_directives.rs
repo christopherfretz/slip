@@ -155,23 +155,27 @@ fn wp500_diagnostic_without_a_split_pair_skips_the_late_opening_guard() {
             && get_u64(r.get("target").unwrap(), "lo") == Some(at)
             && get_str(r.get("evidence").unwrap(), "message") == Some("expected namespace name")
     }));
-    // Inspect the very next judgment. A later withdrawal could otherwise
-    // erase a guard that had been incorrectly tried on the way to zero.
-    let history = rows(site, "refutations");
-    for (pass, rung) in [0, 1, 0].into_iter().enumerate() {
-        assert_eq!(history[pass].get("verify_round"), passes[pass].get("verify_round"));
-        assert_eq!(get_u64(&history[pass], "rung"), Some(rung), "{history:?}");
-    }
+    // The next judgment must be the original directive with the WP-518
+    // anchor. A late guard would also disappear from the final rung if it
+    // were tried and then withdrawn, so check the entire trial sequence.
+    assert_eq!(passes.len(), 3);
+    let [refuted] = rows(site, "refutations") else { panic!() };
+    assert_eq!(refuted.get("verify_round"), passes[1].get("verify_round"));
+    assert_eq!(get_u64(refuted, "rung"), Some(1));
+    let elements = rows(ladder, "elements");
+    let [retarget, anchor, _] = elements else { panic!("{elements:?}") };
+    assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+    assert_eq!(get_str(retarget, "state"), Some("reverted"));
+    assert_eq!(retarget.get("verify_round"), passes[0].get("verify_round"));
+    assert_eq!(get_str(anchor, "kind"), Some("namespace_anchor"));
+    assert_eq!(get_str(anchor, "state"), Some("accepted"));
+    assert_eq!(anchor.get("origin"), retarget.get("origin"));
+    assert_eq!(anchor.get("verify_round"), passes[1].get("verify_round"));
+    assert!(!elements.iter().any(|e| get_str(e, "kind") == Some("directive_pair")));
     assert_eq!(get_u64(site, "rung"), Some(0));
     assert_eq!(get_u64(ladder, "guard_count"), Some(0));
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let patch = published(&root, &summary, &["m.cpp", "b.cpp", "c.cpp"]);
     assert!(patch.contains("+namespace acme {int spare()"), "{patch}");
-    assert!(!patch.contains("shared.h"), "{patch}");
-    wp343_compile_image(
-        "wp500-no-guard",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp", "b.cpp", "c.cpp"],
-        &patch,
-    );
+    assert!(patch.contains("+namespace acme { int moving(); }"), "{patch}");
+    assert!(patch.contains("+namespace legacy {} using namespace legacy;"), "{patch}");
 }
