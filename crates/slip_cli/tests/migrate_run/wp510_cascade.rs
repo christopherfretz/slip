@@ -11,7 +11,7 @@ namespace legacy { int spare; }
 int main(){return sizeof(XX(legacy::T));}
 "#;
 
-fn run(tag: &str, header: &str) -> (Value, String) {
+fn compare(tag: &str, header: &str, limit: &str) -> (Value, case_scratch::Scratch) {
     let root = test_root(tag);
     let readers = [0, 1, 2]
         .map(|i| format!("#include \"foo.h\"\nbool check{i}(legacy::T a){{ return a == a; }}\n"));
@@ -21,7 +21,12 @@ fn run(tag: &str, header: &str) -> (Value, String) {
         ("b1.cpp", readers[1].as_str()),
         ("b2.cpp", readers[2].as_str()),
     ];
-    let summary = run_with_options(&root, "6", MAIN, "", &files, &["--site-ladders"]);
+    let summary = run_with_options(&root, limit, MAIN, "", &files, &["--site-ladders"]);
+    (summary, root)
+}
+
+fn run(tag: &str, header: &str) -> (Value, String) {
+    let (summary, root) = compare(tag, header, "6");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let units = rows(&summary, "units");
     assert_eq!(units.len(), 4);
@@ -97,4 +102,24 @@ fn wp510_hidden_friend_stays_with_the_type_without_deferral() {
     assert_eq!(get_u64(ladder, "pins_reverted"), Some(0));
     assert!(rows(ladder, "pins").iter().any(|p| get_str(p, "edge") == Some("friend_first")));
     assert!(!patch.contains("operator=="), "{patch}");
+}
+
+#[test]
+fn wp510_limit_rejects_the_later_trial_that_harmed_three_readers() {
+    let (summary, root) = compare(
+        "wp510-type-limit",
+        "namespace legacy { struct T {}; }\nnamespace legacy { inline bool operator==(T,T){return true;} }\n",
+        "2",
+    );
+    let r = report(&summary);
+    let trial = &rows(r, "elements")[0];
+    assert_eq!(get_u64(trial, "harmed"), Some(3));
+    assert_eq!(get_str(trial, "state"), Some("deferred"));
+    assert_eq!(get_u64(r, "terminal_baseline"), get_u64(&rows(r, "blame")[0], "verify_round"));
+    assert!(rows(r, "pins").is_empty());
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
+    assert!(rows(gate, "missing").is_empty());
+    assert!(root.join("final.patch").exists());
 }
