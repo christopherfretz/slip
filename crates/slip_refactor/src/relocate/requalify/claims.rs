@@ -2413,6 +2413,9 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
 #[cfg(test)]
 #[path = "alias_tests.rs"]
 mod alias_tests;
+#[cfg(test)]
+#[path = "claim_tests.rs"]
+mod claim_tests;
 
 /// Read the selected lookup at each written component. For `T::get`
 /// the importable name is the type qualifier, not its member. An absent
