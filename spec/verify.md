@@ -2170,7 +2170,12 @@ The observer is **verified** when there is no finding.
      accepted `derived_changed` findings out before R1 to R5 run over the
      others and waives them under the cause `declared_site` (§4.5). For a
      shard with the section the run's fold requires exactly
-     `verify.sites.accepted` such findings. Apart from the dropped
+     `verify.sites.accepted` such findings. It checks the uncapped
+     `removed` and `added` counts against the number of cleared pairs
+     separately. Twice that number plus the accepted sites and the
+     `derived_indeterminate` count must equal the total without overflow.
+     Listed pair keys must agree with their sides and cannot stand for
+     derived findings. Apart from the dropped
      nominations below, each remaining finding must be
      `derived_indeterminate` and pass R2 to R4. In particular, emitted
      `derived_only_pre` and `derived_only_post` findings still refuse the tier.

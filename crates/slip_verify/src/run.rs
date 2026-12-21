@@ -355,16 +355,18 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
     findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
 }
 
-/// §7.1, §7.2 (WP-342, WP-291): a shard's section 49 agrees with its
-/// verdict and counters: every finding is waived, each either
-/// `derived_indeterminate` or a `derived_changed` that Rule S accepted
-/// (§4.5: every `derived_changed` finding, and as many as
-/// `verify.sites.accepted` counts), and `verify.outcome.waived` is the
-/// section's `keys`; a shard without the section has no
-/// `verify.outcome.waived` (Rule S's `verify.sites.accepted` stands without
-/// it: what the rule accepted in an observer another finding keeps out of
-/// the tier). Section 49's own invariants (a `mismatch` verdict whose
-/// `total` is `keys`) are the decoder's.
+/// A cleared nomination accounts for one removal and one addition.
+/// Only the uncapped counters cover findings beyond the verdict's limit.
+fn waived_total(indeterminate: u64, sites: u64, pairs: u64) -> Option<u64> {
+    indeterminate.checked_add(sites)?.checked_add(pairs.checked_mul(2)?)
+}
+
+/// §7.1, §7.2 (WP-342, WP-291, WP-492). Section 49 covers every finding
+/// exactly once through derived indeterminacy, a Rule S site or a cleared
+/// nomination pair. Its waived count must agree with the section's keys.
+/// Without the section Rule S can still have accepted sites, but there
+/// must be no waived counter. The decoder checks the section's own
+/// invariants, including its key count against the mismatch total.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
@@ -376,9 +378,13 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
         };
     };
     let pairs = b.nominations.len() as u64;
+    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
+    let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
+    let changed = counts[kind_index(FindingKind::DerivedChanged)];
     if counts[kind_index(FindingKind::Removed)] != pairs
         || counts[kind_index(FindingKind::Added)] != pairs
-        || counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total - 2 * pairs
+        || changed != sites
+        || waived_total(indeterminate, sites, pairs) != Some(verdict.total)
     {
         return Err("the shard's by_outcome section disagrees with its findings by kind".into());
     }
@@ -390,7 +396,9 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
             .collect();
         for f in &verdict.findings {
             let side = f.key.and_then(|k| sides.get(&k));
-            if side.copied() != (f.kind != FindingKind::DerivedIndeterminate).then_some(f.kind) {
+            let derived =
+                matches!(f.kind, FindingKind::DerivedIndeterminate | FindingKind::DerivedChanged);
+            if side.copied() != (!derived).then_some(f.kind) {
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }
         }
@@ -404,14 +412,6 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
         {
             return Err("the shard's nomination pairs disagree with its witness counters".into());
         }
-    }
-    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
-    let changed = counts[kind_index(FindingKind::DerivedChanged)];
-    if changed != sites || indeterminate.checked_add(sites) != Some(verdict.total) {
-        return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate or accepted at a declared site"
-            .to_owned());
     }
     if waived != Some(b.keys) {
         return Err(format!(
