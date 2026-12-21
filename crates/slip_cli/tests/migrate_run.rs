@@ -2545,6 +2545,18 @@ fn wp343_run_rebuilt(
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
+    wp343_run_at(&root, tag, files, tus, every_edited, rebuilt)
+}
+
+/// Keep the migrate store available to tests that inspect the map decisions.
+fn wp343_run_at(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -2945,6 +2957,9 @@ mod wp351_relative_directive;
 
 #[path = "migrate_run/wp361_dir_residue.rs"]
 mod wp361_dir_residue;
+
+#[path = "migrate_run/wp492_directives.rs"]
+mod wp492_directives;
 
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
