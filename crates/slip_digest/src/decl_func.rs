@@ -1268,3 +1268,189 @@ pub(crate) mod tests {
         check_slots(LOCAL, "run()::Local::f(int)", 0, &[true, true]);
     }
 }
+
+/// Review probe (N2): can a later, non-instantiated declaration hold the
+/// pending pair `(None, set)` while the first declaration holds `(None,
+/// clear)` on the same parameter? Each shape prints every declaration's pair.
+#[cfg(test)]
+mod zz_wp486_n2 {
+    use super::tests::{named, with_walk};
+    use slip_kiln::kiln::ast::DeclId;
+    use slip_kiln::kiln::ast::decl::{DeclKind, ParamData};
+
+    fn dump(shape: &str, src: &str, name: &str) -> bool {
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let mut reach = false;
+            let mut seen = Vec::new();
+            for kind in [DeclKind::Function, DeclKind::CXXMethod] {
+                for d in named(w, name, kind) {
+                    let first = ast.first(d);
+                    if seen.contains(&first) {
+                        continue;
+                    }
+                    seen.push(first);
+                    let chain = super::param_decls(w, d);
+                    let pair = |x: DeclId, i: usize| {
+                        let f = ast.decls.function(x)?;
+                        let p = ast.lists.iter::<DeclId>(f.params).nth(i)?;
+                        let q = ast.decls.param(p)?;
+                        Some((
+                            q.default_arg.is_some(),
+                            q.flags & ParamData::DEFAULT_ARG_PENDING != 0,
+                        ))
+                    };
+                    let n = ast
+                        .decls
+                        .function(first)
+                        .map_or(0, |f| ast.lists.iter::<DeclId>(f.params).count());
+                    for i in 0..n {
+                        let rows: Vec<_> = chain
+                            .iter()
+                            .map(|&x| (x == first, super::instantiated_decl(w, x), pair(x, i)))
+                            .collect();
+                        let first_clear = pair(first, i) == Some((false, false));
+                        let later_set = chain.iter().any(|&x| {
+                            x != first
+                                && !super::instantiated_decl(w, x)
+                                && pair(x, i) == Some((false, true))
+                        });
+                        let no_expr = chain.iter().all(|&x| pair(x, i).is_none_or(|p| !p.0));
+                        let hit = first_clear && later_set && no_expr;
+                        reach |= hit;
+                        eprintln!(
+                            "N2 {shape}: chain of {first:?} param {i}: (first, instantiated, (expr, bit)) {rows:?} reach={hit}"
+                        );
+                    }
+                }
+            }
+            reach
+        })
+    }
+
+    #[test]
+    fn zz_n2_s1_friend_first_specialisation() {
+        let r = dump(
+            "s1",
+            "template<class T> long f(T, long b = 1L) { return b; }
+            struct F { friend long f<int>(int, long); };
+            template<> long f<int>(int, long b) { return b; }",
+            "f",
+        );
+        eprintln!("N2 RESULT s1 {r}");
+    }
+    #[test]
+    fn zz_n2_s5_nontemplate_redecl_adds_default() {
+        let r = dump(
+            "s5",
+            "long h(int, long); long h(int, long b = 1); long h(int, long b) { return b; }",
+            "h",
+        );
+        eprintln!("N2 RESULT s5 {r}");
+    }
+    #[test]
+    fn zz_n2_s6_nested_late_parsed_member_out_of_line() {
+        let r = dump(
+            "s6",
+            "struct O { struct I { long m(long b = g()); }; static long g() { return 1; } };
+            long O::I::m(long b) { return b; }",
+            "m",
+        );
+        eprintln!("N2 RESULT s6 {r}");
+    }
+    #[test]
+    fn zz_n2_s7_member_template_of_class_template_spec() {
+        let r = dump(
+            "s7",
+            "template<class T> struct S { template<class U> long m(U, long b = 1) { return b; } };
+            template<> template<> long S<int>::m<int>(int, long b);
+            template<> template<> long S<int>::m<int>(int, long b) { return b; }",
+            "m",
+        );
+        eprintln!("N2 RESULT s7 {r}");
+    }
+    #[test]
+    fn zz_n2_s9_class_template_member_spec_split() {
+        let r = dump(
+            "s9",
+            "template<class T> struct S { long m(T, long b = 1) { return b; } };
+            template<> long S<int>::m(int, long);
+            template<> long S<int>::m(int, long b) { return b; }",
+            "m",
+        );
+        eprintln!("N2 RESULT s9 {r}");
+    }
+    #[test]
+    fn zz_n2_s10_class_template_out_of_line_member_spec() {
+        let r = dump(
+            "s10",
+            "template<class T> struct S { long m(T, long b = 1); };
+            template<class T> long S<T>::m(T, long b) { return b; }
+            template<> long S<int>::m(int, long);
+            template<> long S<int>::m(int, long b) { return b; }
+            long use() { return S<long>{}.m(1L); }",
+            "m",
+        );
+        eprintln!("N2 RESULT s10 {r}");
+    }
+    #[test]
+    fn zz_n2_s12_nontemplate_friend_first_then_default() {
+        let r = dump(
+            "s12",
+            "struct F { friend long k(int, long); };
+            long k(int, long b = 1) { return b; }",
+            "k",
+        );
+        eprintln!("N2 RESULT s12 {r}");
+    }
+    #[test]
+    #[should_panic(
+        expected = "friend declaration specifying a default argument must be the only declaration"
+    )]
+    fn zz_n2_s13_class_template_friend_definition_then_redecl() {
+        let r = dump(
+            "s13",
+            "template<class T> struct F { friend long g(T, long b = 1) { return b; } };
+            F<int> x;
+            long g(int, long);
+            long use() { return g(1, 2L); }",
+            "g",
+        );
+        eprintln!("N2 RESULT s13 {r}");
+    }
+    #[test]
+    fn zz_n2_s14_class_template_friend_definition_after_decl() {
+        let r = dump(
+            "s14",
+            "long g(int, long);
+            template<class T> struct F { friend long g(T, long b = 1) { return b; } };
+            F<int> x;",
+            "g",
+        );
+        eprintln!("N2 RESULT s14 {r}");
+    }
+    #[test]
+    fn zz_n2_s15_friend_spec_in_class_template() {
+        let r = dump(
+            "s15",
+            "template<class T> long f(T, long b = 1L) { return b; }
+            template<class U> struct F { friend long f<>(int, long); };
+            F<char> x;
+            template<> long f<int>(int, long b) { return b; }",
+            "f",
+        );
+        eprintln!("N2 RESULT s15 {r}");
+    }
+    #[test]
+    #[should_panic(expected = "default arguments cannot be added to an out-of-line definition")]
+    fn zz_n2_s16_out_of_line_class_template_member_adds_default() {
+        let r = dump(
+            "s16",
+            "template<class T> struct S { long m(T, long b); };
+            template<class T> long S<T>::m(T, long b = 1) { return b; }
+            template<> long S<int>::m(int, long b) { return b; }",
+            "m",
+        );
+        eprintln!("N2 RESULT s16 {r}");
+    }
+}
