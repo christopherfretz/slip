@@ -150,7 +150,65 @@ pub(super) fn check(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Reason, site};
     use super::*;
+
+    #[test]
+    fn wp495_record_sides_rejects_a_mover_absent_from_the_image() {
+        use super::super::{Counts, EditSet, ResultOfPass, Value, Winner, record_sides};
+        use slip_model::{migrate::MigrateRule, transform::Ownership};
+        use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
+
+        // Start with an empty basis and supply the provisional partition
+        // directly. Only b has a declaration write in the winning image.
+        struct Empty;
+        impl slip_reduce::Shards for Empty {
+            fn len(&self) -> usize {
+                0
+            }
+            fn observer(&self, _: usize) -> Digest {
+                unreachable!()
+            }
+            fn open(&self, _: usize) -> Result<Option<Vec<u8>>, String> {
+                unreachable!()
+            }
+        }
+        let mut options = FoldOptions::new(
+            MigrateRule::parse("legacy", "acme").unwrap(),
+            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] },
+            Wraps::Wired,
+            Derived::Unwired,
+        );
+        let mut partition = fold(&Empty, &BTreeMap::new(), &NoFiles, &mut options).unwrap();
+        let (a, b) = (Digest([1; 32]), Digest([2; 32]));
+        partition.mover_units = vec![a, b];
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../../slip_model/tests/golden/editset.json"
+        ))
+        .unwrap();
+        let set = EditSet::from_json(&json).unwrap();
+        let result = ResultOfPass {
+            census: Census { held: BTreeMap::new(), applied: BTreeSet::from([b]) },
+            winner: Some(Winner {
+                set_id: slip_model::hash::content_digest(&set.to_bytes()),
+                set,
+                final_image: None,
+                sites: BTreeSet::new(),
+                rejected: None,
+            }),
+            stop: "refusal_free".into(),
+            pins: BTreeSet::new(),
+            counts: Counts::default(),
+            report: Value::Null,
+            explain: String::new(),
+            gate: None,
+            frozen: vec![],
+            withdrawn: BTreeSet::new(),
+        };
+        let err = record_sides(&mut partition, &result, &mut BTreeMap::new()).unwrap_err();
+        assert!(err.contains("internal error: 2 reported movers, 1 moved by image"), "{err}");
+        assert!(err.contains(&format!("first report-only {a}, image-only -")), "{err}");
+    }
 
     #[test]
     fn wp495_corrupt_movers_are_an_internal_error_even_at_equal_counts() {
@@ -166,15 +224,16 @@ mod tests {
         assert!(check(&[b], &applied, &[], &owned).is_err());
     }
 
-    #[test]
-    fn wp495_a_reference_write_never_covers_a_missing_external_declarator() {
+    const KEY: Digest = Digest([7; 32]);
+    const FILE: &[u8] = b"/f.cpp";
+
+    fn outside_declarator() -> (Physical, Ladders, Overlay) {
         use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
         use slip_reduce::fold::DeclarationRoot;
-        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Rung};
 
-        let file = b"/f.cpp".to_vec();
-        let key = Digest([7; 32]);
-        let units = BTreeSet::from([key]);
+        let file = FILE.to_vec();
+        let units = BTreeSet::from([KEY]);
         let mut table = Physical::default();
         table.roots.insert(
             file.clone(),
@@ -185,27 +244,25 @@ mod tests {
                 sites: Spans::from([(10, 16)]),
             }],
         );
-        table.outside.insert(file.clone(), units.clone());
-        let mut names = Declarators::default();
-        names.direct.insert(file.clone(), BTreeMap::from([(key, Spans::from([(40, 49)]))]));
+        table.outside.insert(file.clone(), units);
         let mut proposals = Proposals::default();
         let mut spans = Vec::new();
         // The root, an out-of-line definition, and a reference all name
         // the same key. The last cannot back up the second.
         for (lo, hi) in [(10, 16), (40, 49), (75, 84)] {
             proposals.add(Proposal {
-                site: Site::Range(Range { path: file.clone(), lo, hi }),
+                site: site(FILE, lo, hi),
                 rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
-                subjects: vec![key],
+                subjects: vec![KEY],
                 unit: vec![],
             });
             spans.push(OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo, post_hi: hi });
         }
-        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
-        let mut image = Overlay {
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let image = Overlay {
             edits: Digest([0; 32]),
             files: vec![OverlayFile {
-                path: file.clone(),
+                path: file,
                 pre: Content { content: Digest([1; 32]), size: 90 },
                 post: Content { content: Digest([2; 32]), size: 90 },
                 spans,
@@ -215,16 +272,75 @@ mod tests {
             spelling_roles: vec![],
             residue: vec![],
         };
+        (table, ladders, image)
+    }
+
+    #[test]
+    fn wp495_a_reference_write_never_covers_a_missing_external_declarator() {
+        let (table, mut ladders, mut image) = outside_declarator();
+        let file = FILE.to_vec();
+        let units = BTreeSet::from([KEY]);
+        let mut names = Declarators::default();
+        names.direct.insert(file, BTreeMap::from([(KEY, Spans::from([(40, 49)]))]));
         let complete = Census::measure(&table, &names, &ladders, Some(&image));
         assert_eq!(complete.applied, units);
         assert!(complete.held.is_empty());
         image.files[0].spans.remove(1);
         let partial = Census::measure(&table, &names, &ladders, Some(&image));
         assert!(partial.applied.is_empty() && partial.held.is_empty());
-        assert!(check(&[key], &partial.applied, &[], &units).is_err());
-        ladders.undo(&Site::Range(Range { path: file, lo: 40, hi: 49 }));
+        assert!(check(&[KEY], &partial.applied, &[], &units).is_err());
+        ladders.undo(&site(FILE, 40, 49));
         let held = Census::measure(&table, &names, &ladders, Some(&image));
-        assert_eq!(held.held[&key], "rung_zero");
+        assert_eq!(held.held[&KEY], "rung_zero");
         assert!(held.applied.is_empty());
+    }
+
+    // Only the opening and a reference were edited. A kept outside
+    // declarator can follow the opening only through a known moving binding.
+    fn kept_outside(found: Vec<(Option<Digest>, Side)>) -> Census {
+        let (table, mut ladders, mut image) = outside_declarator();
+        image.files[0].spans.remove(1);
+        // A second reading refused to spell this name. If the keep
+        // cannot follow its binding, the refusal must hold the unit.
+        let at = site(FILE, 40, 49);
+        ladders.undo(&at);
+        ladders.sites.get_mut(&at).unwrap().reasons.insert(Reason::SpellRejected);
+        let mut names = Declarators::default();
+        names.observe(&SiteProposal {
+            path: FILE.to_vec(),
+            lo: 40,
+            hi: 49,
+            proposal: "keep".into(),
+            declaration: Some(KEY),
+            retained_spelling: None,
+            found_breaks_h: false,
+            found,
+            found_refused: false,
+            demanded: vec![],
+            head: None,
+        });
+        Census::measure(&table, &names, &ladders, Some(&image))
+    }
+
+    #[test]
+    fn wp495_kept_declarator_with_a_staying_binding_holds_the_unit() {
+        let moving = kept_outside(vec![(Some(KEY), Side::M)]);
+        assert_eq!(moving.applied, BTreeSet::from([KEY]));
+        assert!(moving.held.is_empty());
+        for found in [
+            vec![(Some(KEY), Side::S)],
+            vec![(Some(KEY), Side::M), (Some(Digest([8; 32])), Side::S)],
+        ] {
+            let stayed = kept_outside(found);
+            assert_eq!(stayed.held[&KEY], "spell_rejected");
+            assert!(stayed.applied.is_empty());
+        }
+    }
+
+    #[test]
+    fn wp495_kept_declarator_without_a_binding_holds_the_unit() {
+        let unknown = kept_outside(vec![]);
+        assert_eq!(unknown.held[&KEY], "spell_rejected");
+        assert!(unknown.applied.is_empty());
     }
 }
