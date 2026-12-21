@@ -134,8 +134,10 @@ fn wp509_first_and_follow_pin_chains_keep_emission_order_and_closure_edges() {
         assert!(rows(element, "keys").contains(pin.get("key").unwrap()));
         assert_eq!(get_u64(element, "helped"), Some(1));
         let skipped = rows(element, "skipped");
-        assert_eq!(skipped.len(), 3);
-        for (row, kind) in skipped.iter().zip(["wrap", "forwarder", "co_location"]) {
+        assert_eq!(skipped.len(), 4);
+        for (row, kind) in
+            skipped.iter().zip(["wrap", "forwarder", "old_spelling_alias", "co_location"])
+        {
             assert_eq!(get_str(row, "kind"), Some(kind));
             assert!(!get_str(row, "reason").unwrap().is_empty());
         }

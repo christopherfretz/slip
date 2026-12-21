@@ -57,7 +57,9 @@ impl Run {
             main,
             "",
             &files,
-            &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+            // Isolate the argument ladder and its fallback pin. WP-514
+            // can otherwise offer an import once the write is exhausted.
+            &["--site-ladders", "--no-old-spelling-aliases", "--rounds-dir", dir.to_str().unwrap()],
             |db| {
                 if reverse {
                     write_cdb(
