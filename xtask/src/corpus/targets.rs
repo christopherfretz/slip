@@ -802,9 +802,6 @@ fn plan_excluded_entries(
 
     let mut excluded = BTreeMap::new();
     for ex in &plan.excluded {
-        if ex.configuration != 0 {
-            continue;
-        }
         if let Some(label) = left_out_label(ex) {
             excluded.insert(ex.entry, label);
         }
@@ -833,7 +830,7 @@ pub fn db_entries_left_out_text(left_out: &[LeftOutEntry]) -> Option<String> {
 /// Logs the entries left out by the interim planner-backed database filter.
 pub fn log_left_out(out: &mut dyn Write, left_out: &[LeftOutEntry]) {
     if let Some(tag) = db_entries_left_out_text(left_out) {
-        say(out, &format!("database filter: {tag} (interim unsupported-language filter)"));
+        say(out, &format!("database filter: {tag} (interim planner-backed filter)"));
         for entry in left_out {
             say(out, &format!("  left out ({}): {}", entry.language, entry.path));
         }

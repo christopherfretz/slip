@@ -7284,7 +7284,7 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
 
 /// WP-481 F2 (M8): `targets::run` closure path (`--no-tests`) leaves out `.S`
 /// entries excluded by `slip plan` from the closure database, logs each
-/// left-out path, and reports `db_entries_left_out=1(assembler-with-cpp)` on
+/// left-out path, and reports `db_entries_left_out=1(not_a_compile)` on
 /// the outcomes line, target line, and result JSON.
 #[test]
 fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
@@ -7394,7 +7394,7 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
 
 /// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries
 /// excluded by `slip plan`, logs each left-out path, and reports
-/// `db_entries_left_out=1(assembler-with-cpp)` on the outcomes line, target
+/// `db_entries_left_out=1(not_a_compile)` on the outcomes line, target
 /// line, and result JSON.
 #[test]
 fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {

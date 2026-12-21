@@ -3896,3 +3896,80 @@ fn wp481_plan_filter_leaves_out_only_not_a_compile_and_unsupported_language() {
         "plan-filter scratch dir was not removed"
     );
 }
+
+/// WP-481 r3 F5 (kills mutant D: dropping `ex.detail.is_empty() ||` in
+/// `left_out_label`): `slip plan` excludes `c++ -x "" -c a.cpp` as
+/// `unsupported_language` with an empty detail; the left-out label must fall
+/// back to `unsupported_language`, never an empty `()`.
+#[test]
+fn wp481_plan_filter_empty_x_value_is_labelled_unsupported_language() {
+    let f = Fixture::empty("wp481-r3-empty-x");
+    let src = f.path("src");
+    let build = f.path("build");
+    let work = f.path("work");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&build).unwrap();
+    let a = src.join("a.cpp");
+    std::fs::write(&a, "int a = 1;\n").unwrap();
+    let a_s = json_escape(&a.display().to_string());
+    let db = format!(
+        "[\n  {{\"directory\":\"{}\",\"arguments\":[\"c++\",\"-x\",\"\",\"-c\",\"{a_s}\"],\"file\":\"{a_s}\"}}\n]\n",
+        json_escape(&build.display().to_string()),
+    );
+    let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
+    let res = xtask::corpus::targets::filter_database_with_plan(
+        host_slip_exe(),
+        db.as_bytes(),
+        &src,
+        &units,
+        &work,
+    )
+    .unwrap();
+    assert_eq!(
+        res.left_out,
+        vec![xtask::corpus::targets::LeftOutEntry {
+            path: "a.cpp".to_owned(),
+            language: "unsupported_language".to_owned(),
+        }]
+    );
+    assert_eq!(
+        xtask::corpus::targets::db_entries_left_out_text(&res.left_out).as_deref(),
+        Some("db_entries_left_out=1(unsupported_language)")
+    );
+    let (_, sliced) = xtask::corpus::targets::filter_database_paths_with_plan(
+        host_slip_exe(),
+        db.as_bytes(),
+        &[src.display().to_string()],
+        &work,
+    )
+    .unwrap();
+    assert_eq!(sliced.len(), 1, "{sliced:?}");
+    assert_eq!(sliced[0].language, "unsupported_language");
+}
+
+/// WP-481 r3 F5 (kills mutant G: removing the `!matches!(ran.status, 0 | 1)`
+/// error check in `plan_excluded_entries`): when `slip plan` fails on an
+/// unreadable database (exit 3, `not JSON`), the filter must report `slip plan`
+/// failed with its exit status and stderr rather than only missing a plan line.
+#[test]
+fn wp481_plan_filter_failure_reports_exit_status_and_stderr() {
+    let f = Fixture::empty("wp481-r3-plan-fails");
+    let work = f.path("work");
+    let src = f.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let db = br#"[{"directory":"/c/build" "file":"/c/src/a.cpp"}]"#;
+    let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
+    let err =
+        xtask::corpus::targets::filter_database_with_plan(host_slip_exe(), db, &src, &units, &work)
+            .unwrap_err();
+    assert!(err.contains("`slip plan` failed (exit 3)"), "{err}");
+    assert!(err.contains("not JSON"), "{err}");
+    let err = xtask::corpus::targets::filter_database_paths_with_plan(
+        host_slip_exe(),
+        db,
+        &[String::new()],
+        &work,
+    )
+    .unwrap_err();
+    assert!(err.contains("`slip plan` failed (exit 3)") && err.contains("not JSON"), "{err}");
+}
