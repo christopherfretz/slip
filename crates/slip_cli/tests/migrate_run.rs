@@ -2522,6 +2522,8 @@ mod wp500_opening;
 mod wp501_census;
 #[path = "migrate_run/wp511_alias.rs"]
 mod wp511_alias;
+#[path = "migrate_run/zz_wp511_review.rs"]
+mod zz_wp511_review;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
