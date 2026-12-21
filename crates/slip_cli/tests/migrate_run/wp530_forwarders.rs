@@ -403,3 +403,50 @@ fn wp530_header_forwarder_keeps_spelling_indices_when_a_reader_is_added() {
     }
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
 }
+
+// The macro holds f in legacy for one pass, so its dependent call needs
+// pick's forwarder. Then f and the using-declaration can move together.
+// The insertion has no local candidate role to project in this case.
+#[test]
+fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
+    const OLD: &str = "namespace legacy { using ::acme::pick; }";
+    const NEW: &str = "namespace acme { using ::acme::pick; }";
+    let root = test_root("wp530-move");
+    let declared = root.join("declared");
+    let defs = "namespace legacy { inline int pick(int){return 1;} }\n\
+                namespace legacy { template<class T> int f(T* x){return pick(*x);} }\n";
+    let summary = run_with_options(
+        &root,
+        "6",
+        &shared_reader(""),
+        "",
+        &[
+            ("b.cpp", &shared_reader("int h();")),
+            ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+            ("defs.h", defs),
+        ],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let keys = creation(&rounds_of(&summary)[0], OLD);
+    provenance(&summary, &[(1, &keys)]);
+    let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
+    let header = root.join("src/defs.h");
+    let lo = import_offset(&store, &bank(&store, first, &keys), &header, OLD) as u64;
+    let hi = lo + OLD.len() as u64;
+    import_offset(&store, &bank(&store, second, &keys), &header, NEW);
+    let ladder = rounds_of(&summary)[1].get("site_ladders").unwrap();
+    let accepted = rows(ladder, "blame").last().unwrap();
+    assert_eq!(get_u64(accepted, "verify_round"), get_u64(second, "judge_round"));
+    let raw = store.read_object(Object::Overlay, &id(accepted, "overlay")).unwrap().unwrap();
+    let local = Overlay::from_bytes(&raw).unwrap();
+    let file = local.find(header.as_os_str().as_bytes()).unwrap();
+    assert!(local.files[file].spans.iter().any(|s| s.pre_lo >= lo && s.pre_hi <= hi));
+    assert!(!local.spelling_roles.iter().any(|r| {
+        local.spellings[r.spelling as usize].file as usize == file && r.pre_lo < hi && lo < r.pre_hi
+    }));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains(OLD));
+    assert!(patch.contains("namespace acme { template<class T> int f(T* x){return pick(*x);} }"));
+    publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], NEW);
+}
