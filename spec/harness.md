@@ -2005,11 +2005,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   message starts `stay_not_honoured: `, counted under the rest of the
   message, an object from note to count).
   **Published counts (WP-496).** Earlier rounds describe the fold at that
-  round. The final round and the summary describe the image the ordinary
-  driver published. Before writing a changed image, check every mover key
+  round. The final round and the summary describe the published image.
+  Before writing a changed image, check every mover key
   against the union of the final edit set's replacement and insertion
   subjects. Missing coverage is an internal error reporting the number of
   movers and the number covered. Other subjects can have writes too.
+
+  With site ladders, read the winning selection independently of that
+  check. A planned mover observed only at base rungs stays. When a pin
+  restored a shared write, the final stay explanation records
+  `shared_write`, the site and the responsible pin. A later selection of
+  a write for that subject supersedes that explanation. A selected mover
+  missing from the final writes still fails the check.
 
   With no changed file, the final round has zero movers. Its stayers are
   all owned units under `--from`. The same counts appear in the summary's
@@ -2022,12 +2029,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   survey ownership rows, with the same file-scoped keys for local entities
   as in the fold. Readers without facts provide no evidence of further units.
   Failures that return before a summary, including invalid arguments or an
-  interruption, do not produce a movement result.
+  interruption, do not produce a movement result. Save the attempted
+  round before publication so a failed publication retains its diagnostic
+  record. On a completed run without changes, replace the final record
+  with the published counts.
 
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.
   The outcome line, the target's `moved_owned`, the result and the history
-  point use these published counts. Earlier history lines remain as recorded.
+  point use these published counts. Moved and stayed witnesses use the
+  same projection, including for legacy summaries. Written declarations
+  retain their own denominator with zero movers on an unpublished run.
+  Earlier history lines remain as recorded.
 
   Each round also writes the stay explanation `stay-explain.<round>` into
   its store (kept with `--keep`; diagnostic, read by nothing): a line

@@ -95,9 +95,11 @@ fn wp496_ladder_restoring_the_opening_keeps_the_array_with_the_pointer() {
     };
     assert_eq!(row("S6\tpin\t")[3], index.to_string());
     let held = row("-\tshared_write\t");
+    assert_eq!(held[2], "legacy::detail::data");
     assert_eq!(held[3], data.to_string());
     let via = held[4].strip_prefix("via=1:").unwrap();
-    assert_eq!(via.rsplit('=').next().unwrap(), index.to_string());
+    assert_eq!(via, format!("legacy::detail::index={index}"));
+    assert!(held[5].ends_with("m.cpp@10"), "{stay}");
 }
 
 #[test]

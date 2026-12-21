@@ -1003,7 +1003,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
             let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64;
+            let held = pin_count + result.withdrawn.len() as u64 + result.held.len() as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -1062,10 +1062,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut reported,
                 &sweep_pins,
                 &result.withdrawn,
+                &result.held,
                 moved,
                 identity,
                 &mut pinned_by,
             );
+            write_store_file_atomic(
+                &store,
+                &format!("stay-explain.{round}"),
+                stay_explain_text(&reported).as_bytes(),
+            )?;
             if !result.frozen.is_empty() {
                 let explanation = &mut reported.frozen_explain;
                 explanation.observers.extend(result.frozen);
@@ -3249,13 +3255,7 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
-        (
-            "stayer_census",
-            unpublished.map_or_else(
-                || final_fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
-                |s| s.census(final_fold).json(),
-            ),
-        ),
+        ("stayer_census", census_json(final_fold, pinned_by, unpublished)),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
@@ -3403,6 +3403,17 @@ fn policy_report_json(fold: &FoldOutput, unpublished: Option<&Unpublished<'_>>) 
     Value::Array(entries)
 }
 
+fn census_json(
+    fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    unpublished: Option<&Unpublished<'_>>,
+) -> Value {
+    unpublished.map_or_else(
+        || fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
+        |s| s.census(fold).json(),
+    )
+}
+
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
@@ -3438,7 +3449,7 @@ fn stayer_census(
     let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
     let written =
         fold.physical.as_ref().map(|table| table.census(&fold.mover_units, &fold.stayer_units));
-    StayerCensus { movers, stayers, by_rule, pinned, written }
+    StayerCensus { written, movers, stayers, by_rule, pinned }
 }
 
 /// `movers / (movers + stayers)` in percent, to one decimal (WP-404); null with neither.

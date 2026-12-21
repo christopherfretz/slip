@@ -134,6 +134,7 @@ pub(super) struct ResultOfPass {
     pub gate: Option<publication::Verdict>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub held: BTreeMap<Digest, Hold>,
 }
 
 /// A confirmed slot answers only the corresponding binding. A kept
@@ -223,8 +224,18 @@ pub(super) struct Projection {
     checked_slots: BTreeMap<Site, SiteAnswer>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
     pins: BTreeSet<Digest>,
+    reset_by: BTreeMap<Site, Digest>,
     steps: u64,
     explain: String,
+}
+
+/// A subject left at base by the winning selection, with the site
+/// and, for a shared write, the pin which actually reset it.
+#[derive(Debug)]
+pub(super) struct Hold {
+    site: Site,
+    pin: Option<Digest>,
+    reason: &'static str,
 }
 
 fn coordinates(at: &Site) -> (&[u8], u64, u64, Value) {
@@ -447,6 +458,15 @@ impl Projection {
                     restored.insert(s, cause);
                 }
             }
+            if self.ladders.sites[s].number() != 0 {
+                if let Some(id) = self.ladders.sites[s].unit {
+                    for member in &self.ladders.units[&id] {
+                        self.reset_by.insert(member.clone(), *key);
+                    }
+                } else {
+                    self.reset_by.insert(s.clone(), *key);
+                }
+            }
             self.ladders.undo(s);
         }
         let (_, settled) = self.trials.settle_openings(&mut self.ladders);
@@ -465,6 +485,42 @@ impl Projection {
                 });
             self.record_pin(key, cause);
         }
+    }
+
+    // Read the winning cursors, independently of the reduced edit set.
+    // One selected write suffices here. The publication check must still
+    // catch a selected subject dropped by reduction, or an unknown key.
+    fn base_only(&self, movers: &BTreeSet<Digest>) -> BTreeMap<Digest, Hold> {
+        let selected: BTreeSet<_> = self
+            .ladders
+            .sites
+            .values()
+            .filter(|l| l.number() != 0)
+            .flat_map(|l| l.subjects.iter().copied())
+            .collect();
+        let mut held = BTreeMap::<Digest, Hold>::new();
+        for (at, l) in &self.ladders.sites {
+            if l.number() != 0 {
+                continue;
+            }
+            let pin = self.reset_by.get(at).copied();
+            for &key in l.subjects.intersection(movers) {
+                if selected.contains(&key)
+                    || self.pins.contains(&key)
+                    || self.withdrawal.entities.contains(&key)
+                    || held.get(&key).is_some_and(|h| h.pin.is_some() || pin.is_none())
+                {
+                    continue;
+                }
+                let reason = if pin.is_some() {
+                    "shared_write"
+                } else {
+                    l.reasons.first().map_or("base", |r| r.name())
+                };
+                held.insert(key, Hold { site: at.clone(), pin, reason });
+            }
+        }
+        held
     }
 
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
@@ -790,7 +846,8 @@ impl Projection {
                 break;
             }
         }
-        Ok(self.finish(winner, stop, counts, terminal, gate))
+        let held = if stop == "refusal_free" { self.base_only(&movers) } else { BTreeMap::new() };
+        Ok(self.finish(winner, stop, counts, terminal, gate, held))
     }
 
     fn finish(
@@ -800,6 +857,7 @@ impl Projection {
         counts: Counts,
         terminal: Option<u64>,
         gate: Option<publication::Verdict>,
+        held: BTreeMap<Digest, Hold>,
     ) -> ResultOfPass {
         if winner.is_none() {
             // No speculative write is the pass result after abandonment.
@@ -820,6 +878,7 @@ impl Projection {
             report,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            held,
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
             gate,
@@ -951,14 +1010,19 @@ pub(super) fn record_sides(
     fold: &mut slip_reduce::fold::FoldOutput,
     pins: &BTreeSet<Digest>,
     withdrawn: &BTreeSet<Digest>,
+    held: &BTreeMap<Digest, Hold>,
     moved: bool,
     identity: bool,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
 ) {
+    let label = |key: &Digest| {
+        fold.physical.as_ref().and_then(|t| t.label(key)).unwrap_or_default().to_owned()
+    };
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
-        if moved && !pinned && !frozen {
+        let cause = held.get(&key);
+        if moved && !pinned && !frozen && cause.is_none() {
             continue;
         }
         if pinned {
@@ -967,13 +1031,15 @@ pub(super) fn record_sides(
         fold.stayer_units.push(key);
         fold.stay_why.push(slip_reduce::fold::StayWhy {
             key,
-            name: String::new(),
+            name: label(&key),
             rule: if frozen {
                 Some(slip_model::migrate::StayReason::S8Frozen)
             } else {
                 pinned.then_some(slip_model::migrate::StayReason::S6Pin)
             },
-            arm: if pinned {
+            arm: if let Some(h) = cause {
+                h.reason
+            } else if pinned {
                 "pin"
             } else if frozen {
                 "verify_rejected"
@@ -983,14 +1049,19 @@ pub(super) fn record_sides(
                 "abandoned"
             }
             .into(),
-            via: Vec::new(),
-            via_count: 0,
-            at: None,
+            via: cause.and_then(|h| h.pin).map(|pin| (pin, label(&pin))).into_iter().collect(),
+            via_count: u64::from(cause.is_some_and(|h| h.pin.is_some())),
+            at: cause.map(|h| {
+                let (path, lo, _, _) = coordinates(&h.site);
+                (path.to_vec(), lo)
+            }),
         });
     }
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| moved && !pins.contains(key) && !withdrawn.contains(key));
+    fold.mover_units.retain(|key| {
+        moved && !pins.contains(key) && !withdrawn.contains(key) && !held.contains_key(key)
+    });
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
@@ -1232,6 +1303,38 @@ mod physical_tests {
         assert_eq!(p.trials.records.len(), 1);
         assert_eq!(p.trials.records[0].get("kind").unwrap().as_str(), Some("no_subject"));
         assert!(p.pins.is_empty() && p.evidence.is_empty());
+    }
+
+    #[test]
+    fn wp496_reselected_shared_write_releases_the_unpinned_member() {
+        let movers = BTreeSet::from([MOVING, OTHER]);
+        let opening = site(FILE, 10, 16);
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: opening.clone(),
+            rungs: vec![
+                (0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())])),
+                (2, Rung::replace(vec![Piece::Literal(b"acme_v2".to_vec())])),
+            ],
+            subjects: vec![MOVING, OTHER],
+            unit: vec![],
+        });
+        // A second observation stays at base throughout. It cannot
+        // outweigh the opening when the opening is written again.
+        offers.observe(site(FILE, 120, 126), &[OTHER], Reason::None);
+        let mut p = Projection {
+            ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
+            ..Projection::default()
+        };
+        assert!(p.base_only(&movers).is_empty());
+        p.pins.insert(MOVING);
+        p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new());
+        assert_eq!(p.base_only(&movers)[&OTHER].pin, Some(MOVING));
+        // A fresh selection can propose the write again. The earlier
+        // reset remains in the trace but no longer holds the neighbour.
+        assert!(p.ladders.advance(&opening));
+        assert_eq!(p.ladders.sites[&opening].number(), 2);
+        assert!(p.base_only(&movers).is_empty());
     }
 
     fn shared_opening() -> (Projection, Physical) {
