@@ -1111,6 +1111,7 @@ fn map_shard_migrate_plan(
             let census =
                 mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular).chain(judge).chain(census) {
+                // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)

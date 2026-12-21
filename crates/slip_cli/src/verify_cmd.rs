@@ -609,6 +609,7 @@ pub(crate) fn diagnostic_dir(
 /// A temporary file in the directory of `path`: `.<name>.<pid>.tmp`.
 pub(crate) fn beside(path: &Path) -> PathBuf {
     let name = path.file_name().map_or_else(|| "report".into(), |n| n.to_string_lossy());
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = format!(".{name}.{}.tmp", std::process::id());
     match path.parent() {
         Some(dir) => dir.join(tmp),
