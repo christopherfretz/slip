@@ -245,7 +245,14 @@ fn closure(defs: &str, subject: &str, kind: Option<&str>) {
          int main(){{return sizeof(XX_TYPE({subject}));}}\nnamespace legacy {{ int spare; }}\n"
     );
     let root = test_root("wp509-closure");
-    let summary = run_with_options(&root, "6", &source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "6",
+        &source,
+        "",
+        &[],
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let pins = rows(report(&summary), "pins");
     assert_eq!(pins.len(), 1 + usize::from(kind.is_some()), "{pins:?}");

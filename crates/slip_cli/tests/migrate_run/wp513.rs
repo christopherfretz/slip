@@ -340,7 +340,8 @@ fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
     // The argument was read at base after withdrawal. WP-514 retains
     // the keep reading even when this reader supplied no candidate.
     assert!(matches!(recheck.get("run_wide"), None | Some(Value::Null)));
-    assert_eq!(get_str(site, "comparison"), Some("confirmed"));
+    assert_eq!(get_str(site, "comparison"), Some("reader"));
+    assert_eq!(get_str(final_site, "comparison"), Some("confirmed"));
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
     assert!(get_str(&run.summary, "overlay").is_some());
     assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
