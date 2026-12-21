@@ -168,7 +168,70 @@ fn wp511_off_falls_through_to_the_existing_pin() {
 }
 
 #[test]
-fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
+fn wp516_outer_declaration_still_hides_both_imported_overloads() {
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let root = test_root("wp516-hidden");
+    let reader = "#include \"def.h\"\n\
+                  namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }\n";
+    let result = run(&root, &format!("{RESIDENT}{FN}"), CALL, "", &[("third.cpp", reader)], false);
+    let ladder = report(&result);
+    let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
+    assert_eq!(rows(alias, "shadows").len(), 2);
+    assert_eq!(declared_keys(&root).len(), 3);
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
+    let gate = rows(&result, "rounds")[0].get("publication").unwrap();
+    let shards = wp515::shards(&root, &result, get_u64(gate, "verify_round").unwrap());
+    assert_eq!(shards.len(), 2);
+    for (unit, shard) in rows(&result, "units").iter().zip(shards) {
+        let verdict = shard.verdict.unwrap();
+        if get_str(unit, "main_path").unwrap().ends_with("/m.cpp") {
+            assert_eq!(verdict.kind, VerdictKind::Verified);
+            continue;
+        }
+        assert_eq!(verdict.kind, VerdictKind::Mismatch);
+        assert_eq!(verdict.total, 2);
+        let tier = shard.by_outcome.unwrap();
+        let [waiver] = tier.waived.as_slice() else { panic!("{tier:?}") };
+        assert_eq!(waiver.cause, "nomination/clear");
+        assert_eq!(waiver.kind, "using_directive");
+        assert_eq!(waiver.keys, 2);
+        assert_eq!(tier.nominations[0].sites[0].witnesses, 0);
+    }
+
+    // Only the header changed. In both images the inner call must select
+    // outer::Name(double) directly, before lookup reaches the directive.
+    let vfs = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
+    let [dir] = rows(&vfs, "roots") else { panic!("{vfs:?}") };
+    let [file] = rows(dir, "contents") else { panic!("{dir:?}") };
+    assert_eq!(get_str(file, "name"), Some("def.h"));
+    let pre = fs::read_to_string(root.join("src/def.h")).unwrap();
+    let post = fs::read_to_string(get_str(file, "external-contents").unwrap()).unwrap();
+    assert!(post.contains("using ::acme::Name;"));
+    for header in [&pre, &post] {
+        let files = [("third.cpp", reader), ("def.h", header.as_str())];
+        let snippet = Snippet { files: &files, main: "third.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let refs = &p.ast.written_refs;
+            let position = |loc| p.sm.offset_of(loc).map(|(f, n)| (p.path(f), n as usize));
+            let at = |pattern| Some((Some("third.cpp"), reader.find(pattern).unwrap()));
+            let (id, call) =
+                refs.iter().find(|(_, r)| position(r.range.lo) == at("Name(2.5)")).unwrap();
+            assert!(refs.routes_complete(id));
+            let [route] = refs.routes(id) else { panic!("{call:?}") };
+            assert!(refs.route_selected(id, route));
+            assert_eq!(Some(route.found), call.entity);
+            assert!(refs.route_udirs(route).is_empty());
+            assert_eq!(position(p.ast.decls.get(route.found).loc()), at("Name(double)"));
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn wp511_full_judge_rejects_overload_adl_ambiguity_and_conflicts() {
     for (tag, pre, post, policy, reader, expected) in [
         (
             "overload",
@@ -185,14 +248,6 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
             "stay legacy::Arg\n",
             "int Name(...); int test(legacy::Arg a){return Name(a);}",
             "binding",
-        ),
-        (
-            "hidden",
-            RESIDENT,
-            "",
-            "",
-            "namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }",
-            "Removed",
         ),
         (
             "ambiguous",
