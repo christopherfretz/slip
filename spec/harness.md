@@ -2034,6 +2034,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   through the old namespace. Each considered but unoffered repair has
   its own kind and reason in the attempt's `skipped` array.
 
+  [WP-516](landed/migrate/WP-516.md) lists every observed shadow and
+  target of a created import. The summary and harness line count
+  `created_rechecks` and `widening_count`. Each published widening
+  appears in the summary's `widening` array and a separate text line.
+
   **Ladder counts (WP-495, WP-501).** For each owned unit in a published
   image, use the declarations in the final post-image judgment. The unit
   moved if the judgment saw it in the destination namespace and every
@@ -2048,8 +2053,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   Each ladder comparison takes these observations from the existing
   digest walk. A temporary, uncapped table per observer stores the plan
   and exact verify shard ids, a row count and one sorted key and side
-  per unit in either namespace (33 bytes per row). The coordinator
-  combines sides by conjunction. The table has the same lifetime and
+  per unit in either namespace (33 bytes per row). A counted tail
+  holds inserted import groups with each shadow and its target.
+  The driver combines sides by conjunction. The table has the same lifetime and
   attempt, observer, round and image checks as the diagnostic files.
   An absent, stale or incomplete table gives no positive evidence of
   movement. The round reports `placement_missing` and unexplained stays

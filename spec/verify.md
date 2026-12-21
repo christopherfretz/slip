@@ -5337,15 +5337,17 @@ enumerator takes that chain from its enclosing enum. Presence among the
 candidates, a lookup that bypasses the import and a target that stayed
 in another namespace supply no such evidence.
 
-The run groups sightings by rule and both keys. For a sighting to count,
-comparison must have consumed both created exemptions. The pair is used
-if at least one such reader selected the import and verified, including
-verification by outcome. Comparison still checks the binding against the
-pre-image. A changed binding remains a reader finding. A shared header
-can declare the import for every reader even if only one uses the name,
-so a single verified lookup suffices, in any order. For each counted
-sighting of a used pair, subtract just those two entities from the raw
-direct count and its reported names. An unused import stays direct.
+The run groups sightings by rule and declaration key
+([WP-516](landed/migrate/WP-516.md)). A sighting of a shadow counts
+only if comparison consumed both its exemption and the declaration's.
+The group is used if at least one such reader selected that shadow and
+verified, including verification by outcome. Comparison still checks the
+binding against the pre-image. A changed binding remains a reader finding.
+A shared header can declare the import for every reader even if only
+one uses the name, so a single verified lookup suffices, in any order.
+For each reader with counted sightings of a used group, subtract the
+declaration once and each counted shadow once from the raw direct count
+and its reported names. An unused import stays direct.
 This rule changes neither a reader verdict nor the treatment of a kept
 or changed exemption.
 
@@ -5734,9 +5736,11 @@ the level their chain climbs.
 
 ### 9.3 What is added to the run (§7)
 
-**Created import evidence** (WP-512). Each reported key must be declared
-created, occur at most once per rule and account for one keyed direct
-name of that rule or one of its unsampled direct entities. An inconsistent
+**Created import evidence** (WP-512, WP-516). Rows of one rule may
+share the declaration key when listing its distinct shadows. Count the
+declaration once. Each counted key must be declared created, occur at
+most once per rule and account for one keyed direct name of that rule
+or one of its unsampled direct entities. An inconsistent
 shard fails the observer. An absent list gives no evidence. Apply §9.2
 before testing the run for stale pairs. When all selected readers
 verify and no other finding remains, the aggregate verifies, by outcome
