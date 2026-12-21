@@ -533,12 +533,9 @@ pub(super) fn argument_offer(
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     let anchor = anchor_piece(ask, keys, false).ok()?;
     let form = Form::from(rung);
-    let (lead, path) = if rung == Rung::Reroot {
-        reroot(ask, global).ok()?
-    } else {
-        let image = image_path(ask, Side::M, view).ok()?;
-        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?
-    };
+    let image = image_path(ask, Side::M, view).ok()?;
+    let (lead, path) =
+        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
     let spelling = JudgeSpelling {
         spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
         check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },

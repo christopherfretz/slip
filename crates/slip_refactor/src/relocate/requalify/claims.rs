@@ -632,13 +632,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut judge_views = HashMap::new();
         if builder.judge_sites.is_some() {
             for row in &rows {
-                // Reroot describes the route, not the side of the found
-                // declaration. Read that side before offering an argument.
-                let reroot = builder.site_ladders && row.proposal == Proposal::Reroot;
                 if matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
                     && row.head.is_none()
                     && row.site.is_some()
-                    && (row.site != row.landing || reroot)
+                    && row.site != row.landing
                     && !t0_readings.contains_key(&row.id)
                     && let Some(view) = classifier.found_view(row.id, &mut world)
                 {
@@ -951,8 +948,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
                             let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
-                            let judge_target =
-                                judge_target(rung, (view_side, view), row.id, &judge_views);
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -1025,20 +1020,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
-                            // WP-513. A kept spelling needs no proposal. The only
-                            // additional write is the moving argument's failed edit.
+                            // WP-513. Only a direct spelling has a lookup prediction
+                            // to relax. A reroot already uses the written path and
+                            // the same token and splice checks as the offer.
                             if builder.site_ladders
                                 && builder.judge_sites.is_some()
                                 && let Err(why) = &planned
-                                && site_reads.get(&site).is_some_and(|s| {
-                                    s.argument_offer(tier, judge_target.map(|(side, _)| side))
-                                })
+                                && let Proposal::Spell { side, view } = row.proposal
+                                && site_reads
+                                    .get(&site)
+                                    .is_some_and(|s| s.argument_offer(tier, side))
                                 && let Some(candidate) =
                                     spell::argument_offer(&ask, keys, rung, view, *why)
                             {
                                 argument_offers.insert(row.id, candidate);
                             }
                             if collect {
+                                let judge_target = if rung == spell::Rung::Reroot {
+                                    judge_views.get(&row.id).copied()
+                                } else {
+                                    Some((view_side, view))
+                                };
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -3112,17 +3114,6 @@ impl Guard {
     const USE_UNRECORDED: Guard = Guard { reason: Reason::Crossing, cause: "use_unrecorded" };
 }
 
-// Reroot describes a route. Its nominal side and view are placeholders,
-// including when only a macro argument can make a judge proposal.
-fn judge_target(
-    rung: spell::Rung,
-    route: (Side, DeclId),
-    anchor: WrittenRefId,
-    views: &HashMap<WrittenRefId, (Side, DeclId)>,
-) -> Option<(Side, DeclId)> {
-    if rung == spell::Rung::Reroot { views.get(&anchor).copied() } else { Some(route) }
-}
-
 /// What Kiln's fates show of one tier-1 site (WP-374) or tier-2 site
 /// (WP-373, [`body_fates`]) in one observer (design macro-sites §1.2 (C),
 /// (P), (S), §6 A3, §1.4).
@@ -3141,11 +3132,8 @@ struct SiteFates {
 impl SiteFates {
     // Both arguments and replacement-list tokens can carry a stringizer.
     // Only argument records with all copies accounted for can supply a write.
-    fn argument_offer(&self, tier: Tier, side: Option<Side>) -> bool {
-        tier == Tier::MacroArgument
-            && side == Some(Side::M)
-            && self.guard.is_none()
-            && self.stringized()
+    fn argument_offer(&self, tier: Tier, side: Side) -> bool {
+        tier == Tier::MacroArgument && side == Side::M && self.guard.is_none() && self.stringized()
     }
 
     fn stringized(&self) -> bool {
@@ -4065,100 +4053,22 @@ using namespace legacy::fs;
     }
 
     #[test]
-    fn wp513_reroot_argument_follows_the_found_view_even_without_a_file_offer() {
-        use crate::case_scratch::Scratch;
-        use slip_kiln::{ParseOptions, tree::Tree};
-
-        let scratch = Scratch::in_test_root_or_temp("wp513-reroot").unwrap();
-        let source = b"namespace legacy { int v; }\n#define CHECK(x) const char *s = #x; int w = x;\nCHECK(legacy::v)\n";
-        let tree = Tree::new(&scratch, "reroot", &[("m.cpp", source)]).unwrap();
-        let observer = tree.observer("m.cpp", "c++20", &[]);
-        let mut options = ParseOptions::default();
-        options.pp_record = true;
-        options.written = true;
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let (_, ran) = tree
-            .parse(&observer, &options, |unit| {
-                assert_eq!(unit.errors(), 0);
-                let file = unit.main_file().unwrap();
-                let input = &unit.inputs()[0];
-                let own = Ownership {
-                    owned: vec![input.path.clone()],
-                    readonly: vec![],
-                    rebuilt: vec![],
-                };
-                let mut builder = MigrateClaimBuilder::new();
-                let root = unit.ast().namespace_defs().next().unwrap().name.unwrap();
-                let offset = |at| u64::from(unit.sm().offset_of(at).unwrap().1);
-                builder
-                    .push_replace(
-                        file,
-                        offset(root.lo),
-                        offset(root.hi),
-                        vec![Piece::Literal(b"acme".to_vec())],
-                        vec![],
-                        tiers::T0,
-                        None,
-                        &|id| (id == file).then(|| input.clone()),
-                    )
-                    .unwrap();
-                let mut world = World::build(unit, &rule, &own, &builder).unwrap();
-                let classifier = Classifier::with_after_image(
-                    unit,
-                    &rule,
-                    HashMap::new(),
-                    HashSet::new(),
-                    vec![],
-                    HashSet::new(),
-                    HashSet::new(),
-                );
-                let rows = classifier
-                    .rows(
-                        &mut world,
-                        &mut FileCache::new(&own, &|_| input.path.clone()),
-                        &mut NsCache::new(&rule),
-                    )
-                    .unwrap()
-                    .rows;
-                let row = rows
-                    .iter()
-                    .find(|row| row.proposal == Proposal::Reroot && row.landing.is_some())
-                    .unwrap();
-                assert!(row.body.is_none());
-                let fates = site_fates(unit, unit.ast(), &[row.id]);
-                let moving = classifier.found_view(row.id, &mut world).unwrap();
-                assert_eq!(moving.0, Side::M);
-                let views = HashMap::from([(row.id, moving)]);
-                // The spelling walk supplies the stay-side placeholder for a
-                // reroot. Only the declaration in the measured plan moves.
-                let route = (Side::S, unit.ast().tu);
-                let target = judge_target(spell::Rung::Reroot, route, row.id, &views);
-                assert_eq!(target, Some(moving));
-                assert!(fates.argument_offer(Tier::MacroArgument, target.map(|v| v.0)));
-                let absent = judge_target(spell::Rung::Reroot, moving, row.id, &HashMap::new());
-                assert!(!fates.argument_offer(Tier::MacroArgument, absent.map(|v| v.0)));
-            })
-            .unwrap();
-        ran.unwrap();
-    }
-
-    #[test]
     fn wp513_only_a_recorded_stringized_argument_can_offer() {
         let mut fates = SiteFates::default();
-        assert!(!fates.argument_offer(Tier::MacroArgument, Some(Side::M)));
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
         fates.notes.insert(b"stringized CHECK".to_vec());
-        assert!(fates.argument_offer(Tier::MacroArgument, Some(Side::M)));
-        assert!(!fates.argument_offer(Tier::MacroBody, Some(Side::M)));
-        assert!(!fates.argument_offer(Tier::File, Some(Side::M)));
-        for side in [Some(Side::S), Some(Side::Out), None] {
+        assert!(fates.argument_offer(Tier::MacroArgument, Side::M));
+        assert!(!fates.argument_offer(Tier::MacroBody, Side::M));
+        assert!(!fates.argument_offer(Tier::File, Side::M));
+        for side in [Side::S, Side::Out] {
             assert!(!fates.argument_offer(Tier::MacroArgument, side));
         }
         for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
             fates.guard = Some(Guard::of_block(block));
-            assert!(!fates.argument_offer(Tier::MacroArgument, Some(Side::M)), "{block:?}");
+            assert!(!fates.argument_offer(Tier::MacroArgument, Side::M), "{block:?}");
         }
         fates.guard = Some(Guard::USE_UNRECORDED);
-        assert!(!fates.argument_offer(Tier::MacroArgument, Some(Side::M)));
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
     }
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record

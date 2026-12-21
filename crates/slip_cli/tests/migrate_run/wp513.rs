@@ -480,3 +480,39 @@ fn wp513_paste_on_the_last_argument_token_in_another_reader_excludes_the_offer()
         assert!(fs::read(run.root.join("final.patch")).unwrap().is_empty());
     }
 }
+
+#[test]
+fn wp513_qualified_argument_keeps_its_mapped_reroot() {
+    for (before, after) in
+        [("legacy::KnownBits", "acme::KnownBits"), ("::legacy::KnownBits", "::acme::KnownBits")]
+    {
+        let call = CALL.replace("KnownBits", before);
+        let run = Run::map("wp513-reroot", "", EXPECT, &call, None);
+        let [site] = run.stringized()[..] else { panic!() };
+        assert_eq!(rows(site, "classes").len(), 1, "{site:?}");
+        assert_eq!(get_u64(site, "candidates"), Some(1));
+        assert_eq!(get_u64(site, "rung"), Some(1));
+        assert_eq!(get_str(site, "comparison"), Some("reader"));
+        assert!(rows(site, "refutations").is_empty());
+        assert!(rows(report(&run.summary), "pins").is_empty());
+        let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+        assert!(patch.contains(&format!("EXPECT_EQ({after}::shl(1,2), 2)")), "{patch}");
+    }
+}
+
+#[test]
+fn wp513_refused_reroot_cannot_offer_the_same_invalid_tokens() {
+    let call = CALL.replace("KnownBits", "legacy/*gap*/::KnownBits");
+    let run = Run::map("wp513-reroot-gap", "", EXPECT, &call, None);
+    let [site] = run.stringized()[..] else { panic!() };
+    assert!(
+        rows(site, "classes").iter().any(|v| v.as_str() == Some("comment_in_name")),
+        "{site:?}"
+    );
+    assert_eq!(get_u64(site, "candidates"), Some(0));
+    assert_eq!(get_u64(site, "rung"), Some(0));
+    assert_eq!(get_u64(&rows(site, "refutations")[0], "rung"), Some(0));
+    assert_eq!(rows(report(&run.summary), "pins").len(), 1);
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(run.root.join("final.patch")).unwrap().is_empty());
+}
