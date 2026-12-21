@@ -474,6 +474,49 @@ pub(crate) fn fold(
         }
         at = end;
     }
+    // Judge-generated insertion proposals share the exact map's file
+    // table and the usual insertion checks, without changing its basis id.
+    if let Some(ladders) = ctx.shards.site_ladders() {
+        for slot in &ladders.repairs {
+            let Ok(file) = edits.files.binary_search_by(|f| f.path.cmp(&slot.path)) else {
+                continue;
+            };
+            let ladder = &ladders.sites[&crate::ladder::Site::Insert(slot.clone())];
+            let crate::ladder::Rung::Write { token: Some(token), pieces } = ladder.chosen() else {
+                continue;
+            };
+            if !ctx.request.ownership.is_owned(&slot.path)
+                || token.lo >= token.hi
+                || token.hi > edits.files[file].size
+                || slot.at > edits.files[file].size
+            {
+                return Err("invalid migration repair placement".into());
+            }
+            put(
+                records,
+                Key::InsertClaim {
+                    site: slot.clone(),
+                    entry: IEntry::Claim {
+                        stance: InsertStance::Insert,
+                        token: Some(*token),
+                        pieces: pieces.clone(),
+                    },
+                },
+                Val::Claim(ClaimVal {
+                    subjects: ladder.subjects.iter().copied().collect(),
+                    tiers: slip_model::edits::tiers::T0,
+                    macro_site: None,
+                    reason: Reason::None,
+                    notes: vec![],
+                    votes: 1,
+                    sample: Sample::one(index),
+                    single: Sample::one(index),
+                    pins: None,
+                    vocab,
+                }),
+            )?;
+        }
+    }
     // Insertion claims are sorted by `(file, at, side, rank)` first (§4.7):
     // the claims of one insertion site are adjacent.
     let mut iat = 0;
