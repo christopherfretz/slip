@@ -31,6 +31,8 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 #[derive(Default)]
 pub(super) struct Survey {
     pub directives: DirectivePaths,
+    pub alias_slots: BTreeSet<Site>,
+    pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -249,6 +251,22 @@ impl<'a> Index<'a> {
                     }
                 }
             }
+            if !edited && let Site::Range(r) = site {
+                for &(lo, hi) in survey.old_components.get(r).into_iter().flatten() {
+                    let kept = image
+                        .find(path)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((a, b)) = kept {
+                        this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
+                        this.post.entry(path).or_default().push(Interval {
+                            lo: a,
+                            hi: b,
+                            site,
+                            edited,
+                        });
+                    }
+                }
+            }
             this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
@@ -330,6 +348,17 @@ impl<'a> Index<'a> {
                 Kind::Subject | Kind::Caret => 0,
                 Kind::Frame => 1,
                 Kind::Declaration => {
+                    // A later conflict can point only to the import in
+                    // a declaration note. The import is an actual edit
+                    // with recorded origins, unlike a bare declaration.
+                    for row in self.post.get(at.path).into_iter().flatten() {
+                        if row.edited
+                            && self.survey.alias_slots.contains(row.site)
+                            && at.names(row.lo, row.hi)
+                        {
+                            found.edited.entry(2).or_default().insert(row.site.clone());
+                        }
+                    }
                     self.declaration(&mut found, at);
                     continue;
                 }
