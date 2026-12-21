@@ -463,6 +463,15 @@ impl Isolation {
     }
 }
 
+impl Audit {
+    // A direct singleton vote already advances the original repair order.
+    // No sibling needs protecting and another rollback repeats the comparison.
+    fn spent_single(&self, round: u64) -> bool {
+        matches!(self.measured.as_slice(), [id] if
+            self.elements[*id].requesters.values().any(|r| r.spent == Some(round)))
+    }
+}
+
 impl Projection {
     pub(in crate::migrate_run) fn project_isolation(&mut self, pins: &[Digest]) -> bool {
         let Some(mut q) = self.trace.isolation.take() else { return false };
@@ -554,7 +563,19 @@ impl Projection {
                 self.trace.decisions.decided.insert((e.origin.clone(), e.kind));
                 target.retain(|k| !e.keys.contains(k));
             }
-            let missing_view = e.change.as_ref().and_then(|slot| self.missing_view.remove(slot));
+            // A rejected retarget has the original range as its requester.
+            // Run the same nomination continuation as the ordinary rollback.
+            let missing_view = e.change.as_ref().and_then(|slot| {
+                self.missing_view.remove(slot).or_else(|| {
+                    (matches!(slot, Site::Range(_))
+                        && (blame.failures.get(slot) == Some(&"directive_pair")
+                            || e.kind == "directive_retarget"
+                                && e.requesters.values().any(|r| r.spent == Some(self.last_round))
+                                && !(self.guards.contains_key(slot)
+                                    && self.splits.get(slot).is_some_and(|p| p.len() == 1))))
+                    .then(|| slot.clone())
+                })
+            });
             let direct = missing_view.is_some() || e.direct_rejection(blame, &original.projected);
             for slot in &f.slots {
                 self.ladders.undo(slot);
@@ -800,6 +821,7 @@ impl Projection {
         }
         let audit = &self.trace.ledger.audit;
         let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
+        let spent_single = audit.spent_single(self.last_round);
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
             && (grew
                 || !blame.newly_rejected.is_empty()
@@ -808,7 +830,8 @@ impl Projection {
                     .iter()
                     .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
         if !audit.measured.is_empty()
-            && (fresh_failed || (ongoing.is_none() && (grew || !blame.uncharged.is_empty())))
+            && (fresh_failed
+                || (ongoing.is_none() && ((grew && !spent_single) || !blame.uncharged.is_empty())))
         {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.

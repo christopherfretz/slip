@@ -156,13 +156,19 @@ impl Projection {
                 {
                     self.trace.context.insert(at.clone(), parents.clone());
                 }
-                let observers = readers
-                    .iter()
-                    .filter_map(|(&reader, visible)| {
-                        (!visible.is_disjoint(&parents)).then_some(reader)
-                    })
-                    .collect();
-                audit.context_readers.insert((round, origin.clone()), observers);
+                if blame.sites.get(at).is_none_or(|s| s.readers.is_empty()) {
+                    let observers = tracks
+                        .iter()
+                        .filter(|t| t.inputs.contains(coordinates(at).0))
+                        .filter(|t| {
+                            readers
+                                .get(&t.observer)
+                                .is_some_and(|visible| !visible.is_disjoint(&parents))
+                        })
+                        .map(|t| t.observer)
+                        .collect();
+                    audit.context_readers.insert((round, origin.clone()), observers);
+                }
                 audit.contexts.insert((round, origin), parents);
             }
         }
@@ -177,13 +183,6 @@ impl Projection {
             let origin = Origin::Unit(key);
             let parents = audit.dependencies(&origin, &visible);
             if !parents.is_empty() {
-                let observers = readers
-                    .iter()
-                    .filter_map(|(&reader, visible)| {
-                        (!visible.is_disjoint(&parents)).then_some(reader)
-                    })
-                    .collect();
-                audit.context_readers.insert((round, origin.clone()), observers);
                 audit.contexts.insert((round, origin), parents);
             }
         }
@@ -257,12 +256,7 @@ impl Audit {
 
     // Dependency loss is a withdrawal of a proposal. Recording the cause
     // must never enable the separate file-reset phase or freeze a reader.
-    pub(super) fn withdraw_child(
-        &mut self,
-        id: usize,
-        missing: &Parents,
-        report: &mut withdraw::Withdrawal,
-    ) {
+    pub(super) fn withdraw_child(&mut self, id: usize, missing: &Parents) {
         let e = &self.elements[id];
         let mut readers = e.signals.readers.clone();
         for &parent in missing {
@@ -276,7 +270,7 @@ impl Audit {
             }
         }
         debug_assert!(!missing.is_empty() && !readers.is_empty());
-        report.dependent_events.push(json_obj(vec![
+        self.dependencies.events.push(json_obj(vec![
             ("cause", Value::Str("missing_parent".into())),
             ("verify_round", json_u64(self.judged)),
             ("evidence_round", json_u64(e.evidence_round)),
@@ -284,7 +278,7 @@ impl Audit {
             ("parents", ids(missing)),
             ("readers", keys(&readers)),
         ]));
-        report.dependent_readers.extend(readers);
+        self.dependencies.readers.extend(readers);
         self.elements[id].state = "withdrawn";
     }
 
@@ -327,9 +321,15 @@ impl Audit {
             .groups(ids)
             .into_iter()
             .partition(|g| g.iter().any(|&id| self.elements[id].useful()));
-        for group in helpful {
-            decisions.schedule.enqueue(decisions.pass, &group);
-        }
+        // With no lower-priority sibling, keep the fair bisection.
+        let groups = if groups.is_empty() {
+            helpful
+        } else {
+            for group in helpful {
+                decisions.schedule.enqueue(decisions.pass, &group);
+            }
+            groups
+        };
         let (left, right) = groups.split_at(groups.len() / 2);
         for half in [left, right].into_iter().filter(|half| !half.is_empty()) {
             let batch: Vec<_> = half.iter().flatten().copied().collect();
@@ -390,7 +390,7 @@ impl Projection {
                 continue;
             }
             let missing = e.birth.difference(&present).copied().collect();
-            audit.withdraw_child(id, &missing, &mut self.withdrawal);
+            audit.withdraw_child(id, &missing);
             let e = &audit.elements[id];
             changed = true;
             if e.is_pin() {

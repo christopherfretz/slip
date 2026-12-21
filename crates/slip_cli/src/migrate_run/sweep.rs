@@ -1225,7 +1225,7 @@ impl Projection {
             ),
             ("blame", self.trace.widening.report(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
-            ("withdrawal", self.withdrawal.json()),
+            ("withdrawal", self.withdrawal.json(&self.trace.ledger.audit.dependencies)),
             ("shared_writes", evidence::keys(&self.shared_writes)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("step_back_rounds", json_u64(self.steps)),

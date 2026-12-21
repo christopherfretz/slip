@@ -98,6 +98,11 @@ fn remainder(root: &Path, result: &Value, files: &[&str]) -> String {
     let ladder = report(result);
     let passes = rows(ladder, "blame");
     assert!((2..=5).contains(&passes.len()), "{passes:?}");
+    verified_remainder(root, result, files)
+}
+
+fn verified_remainder(root: &Path, result: &Value, files: &[&str]) -> String {
+    let passes = rows(report(result), "blame");
     assert_eq!(get_str(result, "stop_reason"), Some("refusal_free"));
     assert!(get_str(result, "overlay").is_some());
     let last = passes.last().unwrap();
@@ -145,7 +150,18 @@ namespace legacy { int spare(){return 4;} }
     }));
     spent_at(ladder, "forwarder", at);
     assert_eq!(rows(ladder, "pins").len(), 1);
-    let patch = remainder(&root, &result, &["m.cpp"]);
+    // WP-534 gives the helpful retarget its own trial before co-location
+    // replans and the missing namespace is retargeted again.
+    let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 7);
+    assert_eq!(get_str(passes[2].get("isolation").unwrap(), "stage"), Some("control"));
+    assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("accepted"));
+    let [solo] = rows(&passes[3], "trial_elements") else { panic!() };
+    let retarget = &rows(ladder, "elements")[get_u64(solo, "element").unwrap() as usize];
+    assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+    assert_eq!(get_u64(solo, "helped"), Some(1));
+    assert_eq!(get_u64(solo, "harmed"), Some(0));
+    let patch = verified_remainder(&root, &result, &["m.cpp"]);
     assert!(!patch.contains("using ::acme::f;"));
 }
 
@@ -597,7 +613,21 @@ namespace legacy { inline int anchor(){return 4;} }
     assert_eq!(cost.get("reader"), Some(bad));
     assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
     assert_eq!(get_str(trial, "state"), Some("refuted"));
-    assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    // The old requester stays rejected. Its two new findings point
+    // directly into the import. Only Third.cpp is newly rejected.
+    let requester = unit(&result, "/m.cpp").get("observer").unwrap();
+    let harmed = rows(trial, "harmed_readers");
+    assert_eq!(harmed.len(), 2);
+    assert!(harmed.contains(bad) && harmed.contains(requester));
+    let added: Vec<_> = harm.iter().filter(|r| r.get("reader") == Some(requester)).collect();
+    assert_eq!(added.len(), 2);
+    for r in added {
+        let target = r.get("target").unwrap();
+        assert!(get_str(target, "path").unwrap().ends_with("/def.h"));
+        assert_eq!(get_u64(target, "lo"), get_u64(target, "hi"));
+        assert!(get_str(target, "slot").is_some());
+        assert_eq!(get_str(r.get("evidence").unwrap(), "kind"), Some("Added"));
+    }
     let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
     assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
     let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);

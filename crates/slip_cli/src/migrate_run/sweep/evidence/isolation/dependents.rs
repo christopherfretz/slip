@@ -190,7 +190,7 @@ impl Isolation {
                     let e = &mut audit.elements[id];
                     if e.state != "refuted" {
                         if gone {
-                            audit.withdraw_child(id, &missing, &mut p.withdrawal);
+                            audit.withdraw_child(id, &missing);
                         } else {
                             e.state = "parked";
                         }

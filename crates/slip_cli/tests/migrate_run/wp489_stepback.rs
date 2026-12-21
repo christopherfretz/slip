@@ -235,7 +235,13 @@ fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
     let ladder = report(&after.summary);
     assert!(rows(ladder, "pins").is_empty());
     assert!(rows(ladder, "replans").is_empty());
-    assert_eq!(rows(ladder, "blame").len(), 3);
+    // WP-534 measures the rollback and the isolated yaml retarget
+    // between the failed pair of retargets and the final guard.
+    let passes = rows(ladder, "blame");
+    assert_eq!(passes.len(), 5);
+    assert_eq!(rows(&passes[2], "refutations"), rows(&passes[0], "refutations"));
+    assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("accepted"));
+    assert_eq!(rows(&passes[3], "trial_elements").len(), 1);
     assert_eq!(get_u64(ladder, "guard_count"), Some(1));
     assert!(
         after

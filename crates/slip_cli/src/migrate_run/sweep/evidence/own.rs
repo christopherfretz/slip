@@ -1,7 +1,7 @@
 //! Compare the same observer's votes at the same pre-image sites. Diagnostic
 //! prose and the order in which the parser surfaced errors play no part.
 use super::*;
-use slip_model::migrate::UnitRef;
+use slip_model::migrate::{RouteKind, UnitRef};
 
 fn subjects(origin: &Origin, ladders: &Ladders, table: &Physical) -> BTreeSet<Digest> {
     let mut result = BTreeSet::new();
@@ -24,6 +24,13 @@ fn subjects(origin: &Origin, ladders: &Ladders, table: &Physical) -> BTreeSet<Di
                     for route in &row.routes {
                         if let UnitRef::Keyed(key) = route.found {
                             result.insert(key);
+                        }
+                        if let RouteKind::OrdUdir { directives } = &route.kind {
+                            for d in directives {
+                                if let UnitRef::Keyed(key) = d {
+                                    result.insert(*key);
+                                }
+                            }
                         }
                     }
                 }
@@ -52,6 +59,8 @@ impl Audit {
         if both.is_empty() || trial.is_empty() {
             return;
         }
+        let observed: BTreeSet<_> =
+            both.iter().chain(previous.rejected.intersection(&current.accepted)).copied().collect();
         let origins = |round| {
             self.signals
                 .range((round, Origin::Reader(Digest([0; 32])))..)
@@ -75,7 +84,7 @@ impl Audit {
             });
             let name = |key: &Digest| table.names.get(key).map(|(scope, d)| (scope, &d.name));
             let names: BTreeSet<_> = keys.iter().filter_map(name).collect();
-            e.signals.helped.retain(|reader| !both.contains(reader));
+            e.signals.helped.retain(|reader| !observed.contains(reader));
             for (&origin, participants) in &sites {
                 if !e.requesters.contains_key(origin)
                     && write.as_ref() != Some(origin)
@@ -90,7 +99,7 @@ impl Audit {
                 for (rows, other, growth) in [(before, after, false), (after, before, true)] {
                     for (key, n) in rows.into_iter().flatten() {
                         let reader = key.0;
-                        if both.contains(&reader)
+                        if observed.contains(&reader)
                             && other.and_then(|o| o.get(key)).is_none_or(|m| n > m)
                         {
                             if growth {
