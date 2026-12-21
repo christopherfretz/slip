@@ -316,6 +316,7 @@ fn patch_tmp(file: &Path, pid: u32) -> Option<PathBuf> {
 /// removed (whether their process is alive cannot be told portably).
 pub(crate) fn patch_leftovers(file: &Path) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let (Some(name), Some(mine)) = (file.file_name(), patch_tmp(file, std::process::id())) else {
         return Vec::new();
     };
@@ -383,6 +384,7 @@ fn write_patch_with(
             )));
         }
     }
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = patch_tmp(file, std::process::id()).ok_or_else(|| {
         CommandError::Usage(format!("`--patch`: `{}` is not a file name", file.display()))
     })?;

@@ -56,7 +56,7 @@ impl Round {
         }
     }
 
-    pub(in crate::migrate_run) fn issue_stop(&self) -> Option<&'static str> {
+    pub(in super::super) fn issue_stop(&self) -> Option<&'static str> {
         crate::migrate_run::issues::unplaced(
             self.unplaced.contains("ownership"),
             self.unplaced.contains("spelling"),

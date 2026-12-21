@@ -1125,6 +1125,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 .stay_set
                                 .local_kept
                                 .retain(|l| !units.contains(&local_unit_key(&l.key, &l.file)));
+                            #[cfg(test)]
+                            if pass == 2 && std::env::var("WP530_CASE").as_deref() == Ok("abandon")
+                            {
+                                // Simulate a pass-1 stayer arriving without its creation link.
+                                cumulative.stay_set.kept.push(*units.first().unwrap());
+                            }
                             let declared = build_declared_with_repairs(
                                 &rule,
                                 &ownership,
@@ -1844,6 +1850,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let mut checked =
             passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+        #[cfg(test)]
+        passes::driver::challenge(
+            &basis,
+            &mut frames,
+            current,
+            &mut checked,
+            &rule,
+            &strict_surveys,
+        )?;
         pass_log.sweeps += 1;
         if !checked.clean {
             let repaired = passes::replay(
@@ -4153,6 +4168,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .ok_or_else(|| Failure::Input(format!("{}: not a file path", path.display())))?;
     let mut tmp_name = std::ffi::OsString::from(".");
     tmp_name.push(name);
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     tmp_name.push(format!(".slip-tmp.{}", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
     fs::write(&tmp, bytes).map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))?;

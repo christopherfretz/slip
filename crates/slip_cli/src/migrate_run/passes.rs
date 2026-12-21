@@ -1,5 +1,7 @@
 //! Banked migration passes. A worker always sees one image over the source tree.
 mod creations;
+#[cfg(test)]
+pub(super) mod driver;
 pub(super) use creations::Creations;
 use slip_model::declared::Declared;
 use slip_model::editset::ProvenanceSite;
