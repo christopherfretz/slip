@@ -5066,22 +5066,60 @@ fn wp492_inconsistent_tier_fails_the_run_instead_of_dropping_the_report() {
     assert_judge_run_error(&fx);
 }
 
+// harness.md §6.6. Keep the observer counts and the tier's key count
+// consistent so the classification depends on the evidence in this row.
+fn nomination_report(findings: i128, indeterminate: i128) -> Value {
+    let row = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("mismatch".into())),
+        ("message", Value::Str("nomination".into())),
+        ("findings", Value::Int(findings)),
+        ("indeterminate", Value::Int(indeterminate)),
+    ]);
+    let mut report = verify_report(&["a"], 1, 0, "not_verified", false, vec![row]);
+    *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
+        ("observer", Value::Str("a".into())),
+        ("keys", Value::Int(findings)),
+    ])]);
+    report
+}
+
+#[test]
+fn wp492_zero_findings_cannot_clear_a_strict_notes_mismatch() {
+    let a = summary_unit("a");
+    assert!(parse_fixture_verdicts(&nomination_report(1, 1), &[&a]).is_some());
+    assert!(parse_fixture_verdicts(&nomination_report(0, 0), &[&a]).is_none());
+}
+
+#[test]
+fn wp492_pairs_cannot_share_their_keys_crosswise() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(4, 2);
+    add_pair(&mut report, vec![directive(1, 2, 3), directive(1, 2, 4)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_some());
+    add_pair(&mut report, vec![directive(1, 2, 3), directive(2, 1, 4)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+}
+
+#[test]
+fn wp492_no_direct_findings_require_an_absent_nomination_list() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(4, 4);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_some());
+    add_pair(&mut report, vec![]);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    *edit_field(&mut rows[0], "nominations") = Value::Int(0);
+    *edit_field(&mut rows[0], "nominations_clear") = Value::Int(0);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+}
+
 #[test]
 fn wp492_only_the_exact_clear_pairs_are_eligible_in_both_report_forms() {
     let a = summary_unit("a");
     let edited = [&a];
     let make = |sites| {
-        let row = object(&[
-            ("observer", Value::Str("a".into())),
-            ("state", Value::Str("mismatch".into())),
-            ("message", Value::Str("nomination".into())),
-            ("findings", Value::Int(4)),
-            ("indeterminate", Value::Int(2)),
-        ]);
-        let mut report = verify_report(&["a"], 1, 0, "not_verified", false, vec![row]);
-        *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
-        *edit_field(&mut report, "verified_by_outcome") =
-            Value::Array(vec![object(&[("observer", Value::Str("a".into()))])]);
+        let mut report = nomination_report(4, 2);
         add_pair(&mut report, sites);
         report
     };
@@ -5316,6 +5354,12 @@ fn wp420_pattern_outcome_needs_coverage_and_residue() {
         *edit_field(&mut invalid, flag) = Value::Bool(flag == "strict_patterns");
         assert!(parse_fixture_verdicts(&invalid, &edited).is_none(), "{flag}");
     }
+
+    // WP-492, harness §6.6. A pattern-only waiver has no finding keys
+    // with which to account for even one cleared nomination pair.
+    let Value::Array(tier) = edit_field(&mut report, "verified_by_outcome") else { unreachable!() };
+    *edit_field(&mut tier[0], "nominations") = Value::Array(vec![directive(1, 2, 17)]);
+    assert!(parse_fixture_verdicts(&report, &edited).is_none());
 }
 
 /// `spec/harness.md` §6.6 (WP-342): the classifier puts an outcome-tier
