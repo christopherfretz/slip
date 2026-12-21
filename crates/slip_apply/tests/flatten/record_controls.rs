@@ -497,3 +497,6 @@ fn wp464_refusal_cannot_keep_an_instance_in_another_file() {
         assert!(flat.instances.is_empty());
     }
 }
+
+#[path = "file_keys.rs"]
+mod file_keys;
