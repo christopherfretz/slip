@@ -907,6 +907,10 @@ fn overlay_walk<'o>(
                     return (read, missing, None);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                // A diagnosed parse discards even a stack error below. Check
+                // entry here, where a skipped and a discarded walk differ.
+                #[cfg(test)]
+                assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -2931,6 +2935,10 @@ fn still_there_with(
 use crate::case_scratch;
 
 #[cfg(test)]
+#[path = "../tests/common/wp504_overlay.rs"]
+mod wp504_overlay;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -3052,6 +3060,50 @@ mod tests {
                 .unwrap();
         let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn wp504_diagnosed_overlay_never_enters_the_digest() {
+        let (dir, store) = test_store("wp504-overlay");
+        let path = dir.join("r.cpp");
+        let pre = "struct C { int x,y; C() : x(1), y(2) {} };";
+        let post = "struct C { int x,y; C() : x(1), missing(2) {} };";
+        std::fs::write(&path, pre).unwrap();
+        let (id, overlay) = wp504_overlay::publish(&store, &path, pre, post);
+        let file = &overlay.files[0];
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++17".to_vec(), file.path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: file.path.clone(),
+                size: file.pre.size,
+                content: file.pre.content,
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let declared = Declared::none();
+        let params = Params {
+            closed_world: false,
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::overlay(id, overlay.into()),
+            limit: 1,
+            locate: 1,
+        };
+        let (shard, output, through) =
+            step_1(&store, &params, &observer, 0, Detail::None, None, &[], None).unwrap();
+        assert_eq!(shard.binding.unwrap().overlay, Some(id));
+        assert_eq!(shard.outcome.status, Status::Diagnosed);
+        assert_eq!(shard.outcome.errors, 1);
+        assert!(output.is_none() && through.is_none());
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
