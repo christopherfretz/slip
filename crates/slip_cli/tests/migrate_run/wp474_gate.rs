@@ -586,3 +586,6 @@ fn wp492_clear_shared_retry_and_pin_limit() {
         }
     }
 }
+
+#[path = "zz_wp492r4_gate.rs"]
+mod zz_wp492r4_gate;
