@@ -944,10 +944,22 @@ impl Projection {
         true
     }
 
-    fn cancel_incomplete_control(&mut self, q: &Isolation, blame: &mut blame::Round) {
-        self.trace.ledger.audit.measured.clear();
-        self.cancel_incomplete_trials(&[]);
-        blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+    fn incomplete_control(
+        &mut self,
+        ongoing: Option<&Isolation>,
+        blame: &mut blame::Round,
+    ) -> bool {
+        if !self.trace.ledger.complete
+            && let Some(q) = ongoing
+            && q.active.is_empty()
+            && !q.fresh
+        {
+            self.trace.ledger.audit.measured.clear();
+            self.cancel_incomplete_trials(&[]);
+            blame.isolation = Some(q.row(self, "incomplete", &BTreeSet::new()));
+            return true;
+        }
+        false
     }
 
     pub(in super::super) fn isolate(
@@ -961,12 +973,7 @@ impl Projection {
     ) -> bool {
         self.trace.decisions.schedule.observed();
         let mut ongoing = self.trace.isolation.take();
-        if !self.trace.ledger.complete
-            && let Some(q) = &ongoing
-            && q.active.is_empty()
-            && !q.fresh
-        {
-            self.cancel_incomplete_control(q, blame);
+        if self.incomplete_control(ongoing.as_deref(), blame) {
             return false;
         }
         if let Some(q) = ongoing.as_mut() {
