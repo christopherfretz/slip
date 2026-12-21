@@ -6123,3 +6123,6 @@ mod case_scratch;
 
 #[path = "verify_job/wp493.rs"]
 mod wp493;
+
+#[path = "verify_job/wp487.rs"]
+mod wp487;
