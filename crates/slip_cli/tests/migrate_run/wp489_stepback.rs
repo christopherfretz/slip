@@ -350,12 +350,19 @@ namespace legacy { int spare() { return 42; } }
     assert_eq!(second.get("verify_round"), b.get("verify_round"));
     assert_eq!(terminal.get("verify_round"), ladder.get("terminal_verify_round"));
     assert_ne!(first.get("pins"), second.get("pins"));
+    assert_eq!(get_u64(ladder, "step_back_rounds"), Some(2));
+    let explain = fs::read_to_string(root.join("after/pins-explain.3")).unwrap();
+    assert_eq!(explain.lines().count(), 2);
     let pins = rows(ladder, "pins");
     assert_eq!(pins.len(), 2);
     for (step, token) in [(first, "legacy::a"), (second, "b());")] {
         let lo = source.find(token).unwrap() as u64;
         let pin = pins.iter().find(|p| get_u64(p, "lo") == Some(lo)).unwrap();
         assert_eq!(pin.get("verify_round"), step.get("verify_round"));
+        assert!(
+            explain.lines().any(|line| line.split('\t').nth(1) == get_str(pin, "key")),
+            "{explain}"
+        );
         assert_eq!(get_u64(pin, "rung"), Some(0));
     }
     assert_eq!(after.edits.round, 3);
@@ -414,4 +421,52 @@ pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) 
     assert_eq!(run.tiers.len(), 2);
     assert!(run.tiers.values().all(|t| *t == (VerdictKind::Verified, false)));
     run.summary
+}
+
+/// The same judgment asks for a wrap of S and a pin of f. Only f is
+/// settled. The fresh map must try the wrap again before it can count.
+#[test]
+fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
+    let root = test_root("wp489-mixed");
+    let src = "namespace acme { using S=int; }\n\
+        namespace legacy { struct S { int v; int get() const { return v; } }; int other(){return 0;} }\n\
+        int main(){return legacy::other();}\n";
+    let other = "namespace legacy { int f() { return 0; } }\n\
+        #define XX(x) (#x, x)\n\
+        int call() { return XX(legacy::f()); }\n";
+    let summary = run_with_options(&root, "4", src, "", &[("b.cpp", other)], &["--site-ladders"]);
+    let ledger = report(&summary);
+    let [step] = rows(ledger, "replans") else { panic!("{ledger:?}") };
+    let [pin] = rows(step, "pins") else { panic!("{step:?}") };
+    let wraps: Vec<_> =
+        rows(ledger, "repairs").iter().filter(|r| get_str(r, "kind") == Some("wrap")).collect();
+    assert_eq!(wraps.len(), 2, "{ledger:?}");
+    assert_eq!(step.get("verify_round"), wraps[0].get("verify_round"));
+    assert_ne!(step.get("verify_round"), wraps[1].get("verify_round"));
+    assert_eq!(rows(wraps[0], "keys"), rows(wraps[1], "keys"));
+    assert!(!rows(wraps[0], "keys").contains(pin));
+    let [hard_pin, applied] = rows(ledger, "pins") else { panic!("{ledger:?}") };
+    assert_eq!(hard_pin.get("key"), Some(pin));
+    assert_eq!(get_str(hard_pin, "repair"), Some("hard_pin"));
+    assert_eq!(applied.get("key"), rows(wraps[1], "keys").first());
+    assert_eq!(get_str(applied, "repair"), Some("wrap"));
+    assert_eq!(applied.get("verify_round"), wraps[1].get("verify_round"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let added = patch
+        .lines()
+        .filter(|l| l.starts_with('+'))
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(added.contains("namespace legacy { struct S"), "{patch}");
+    assert!(added.contains("namespace acme { int other()"), "{patch}");
+    assert!(!patch.contains("+++ b.cpp"), "{patch}");
+    wp343_compile_image(
+        "wp489-mixed",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
 }

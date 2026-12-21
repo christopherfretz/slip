@@ -251,7 +251,12 @@ fn wp471_unobserved_only_advances_an_independent_write_with_budget() {
         // choice must not undo both members of an atomic unit.
         assert!(!p.discard_unobserved(limit));
         p.checked_slots.insert(trial.clone(), SiteAnswer::Unobserved);
+        let discarded = p.ladders.sites[&trial].chosen().clone();
         assert!(p.discard_unobserved(limit));
+        // Only the final choice must retain the exact independent write
+        // to suppress it if the planner returns the same proposal.
+        let resets = limit.then_some((trial.clone(), discarded)).into_iter().collect();
+        assert_eq!(p.trace.terminal_resets, resets);
         assert_eq!(p.steps, 1);
         assert_eq!(p.ladders.sites[&trial].number(), next);
         for at in [&confirmed, &left, &right] {

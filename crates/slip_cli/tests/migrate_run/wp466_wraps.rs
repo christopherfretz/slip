@@ -34,6 +34,9 @@ fn wrapped(tag: &str, src: &str, runs: usize, nkeys: usize) -> String {
     let [wrap, diagnostic] = repairs else { panic!("{repairs:?} {patch}") };
     assert_eq!(get_str(diagnostic, "kind"), Some("no_subject"));
     assert!(rows(diagnostic, "keys").is_empty());
+    let [skip] = rows(diagnostic, "skipped") else { panic!("{diagnostic:?}") };
+    assert_eq!(get_str(skip, "kind"), Some("wrap"));
+    assert_eq!(get_str(skip, "reason"), Some("covered_by_same_round_wrap"));
     assert_eq!(get_str(wrap, "kind"), Some("wrap"), "{repairs:?} {patch}");
     assert_eq!(
         patch

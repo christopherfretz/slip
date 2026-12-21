@@ -351,3 +351,86 @@ fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
     assert!(table.wrap_runs(FILE, &row, &row.keys).is_none());
     assert_eq!(table.census(&[MOVING], &[]), (0, 0));
 }
+
+/// A renamed opening covers MOVING only if the two exact insertions from
+/// this trial survived reduction and landed in the corresponding image.
+#[test]
+fn wp489_wrap_census_requires_both_original_cuts_in_the_winning_image() {
+    use slip_model::edits::{Piece, Side, TokenRange, tiers};
+    use slip_model::editset::InsertEdit;
+    use slip_model::overlay::OverlaySpan;
+
+    type Break = fn(&mut EditSet, &mut Overlay);
+    let (p, _) = wrapped();
+    let mut set = publication::tests::golden_set();
+    let mut image = publication::tests::image(&set);
+    set.edits.clear();
+    set.files = vec![slip_model::FileRef { path: FILE.to_vec(), size: 150, content: MOVING }];
+    let insert = |at, side, lo, hi, ns| InsertEdit {
+        file: 0,
+        at,
+        side,
+        rank: 1,
+        token: TokenRange { lo, hi },
+        pieces: vec![Piece::Literal(format!("}} namespace {ns} {{ ").into_bytes())],
+        subjects: vec![MOVING],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![],
+    };
+    set.insertions.edits =
+        vec![insert(25, Side::Before, 25, 28, "legacy"), insert(51, Side::After, 50, 51, "acme")];
+    let file = &mut image.files[0];
+    file.path = FILE.to_vec();
+    file.pre = Content { size: 150, content: MOVING };
+    file.post = Content { size: 190, content: HELD };
+    file.spans = vec![
+        OverlaySpan { pre_lo: 25, pre_hi: 25, post_lo: 25, post_hi: 46 },
+        OverlaySpan { pre_lo: 51, pre_hi: 51, post_lo: 72, post_hi: 91 },
+    ];
+    let held = |set: &EditSet, image: &Overlay| p.trials.wrapped_in(set, image);
+    assert_eq!(held(&set, &image), BTreeSet::from([MOVING]));
+
+    // A run joined to a neighbouring replacement may enclose the cut.
+    let mut joined = image.clone();
+    joined.files[0].spans[0].pre_lo -= 1;
+    joined.files[0].spans[0].pre_hi += 1;
+    assert_eq!(held(&set, &joined), BTreeSet::from([MOVING]));
+
+    let twins: &[(&str, Break)] = &[
+        ("one cut", |s, _| {
+            s.insertions.edits.pop();
+        }),
+        ("another source", |s, _| s.files[0].path.push(b'x')),
+        ("size", |s, _| s.files[0].size += 1),
+        ("digest", |s, _| s.files[0].content = OTHER),
+        ("offset", |s, _| s.insertions.edits[1].at += 1),
+        ("side", |s, _| s.insertions.edits[1].side = Side::Before),
+        ("rank", |s, _| s.insertions.edits[1].rank += 1),
+        ("anchor", |s, _| s.insertions.edits[1].token.lo -= 1),
+        ("subject", |s, _| s.insertions.edits[1].subjects = vec![OTHER]),
+        ("text", |s, _| s.insertions.edits[1].pieces = vec![Piece::Literal(b"other".to_vec())]),
+        ("another image", |_, i| i.files[0].path.push(b'x')),
+        ("unchanged", |_, i| i.files[0].post = i.files[0].pre),
+        ("no landing", |_, i| {
+            i.files[0].spans.pop();
+        }),
+        ("to the right", |_, i| {
+            i.files[0].spans[1].pre_lo += 1;
+            i.files[0].spans[1].pre_hi += 1;
+        }),
+        ("to the left", |_, i| {
+            i.files[0].spans[1].pre_lo -= 1;
+            i.files[0].spans[1].pre_hi -= 1;
+        }),
+        ("short", |_, i| i.files[0].spans[1].post_hi -= 1),
+    ];
+    for (why, change) in twins {
+        let (mut s, mut i) = (set.clone(), image.clone());
+        change(&mut s, &mut i);
+        assert!(held(&s, &i).is_empty(), "{why}");
+    }
+}
