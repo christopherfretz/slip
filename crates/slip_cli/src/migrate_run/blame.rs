@@ -740,4 +740,61 @@ mod tests {
         next.coverage(&Evidence::new());
         assert!(next.can_accept());
     }
+
+    #[test]
+    fn wp465_only_the_units_unique_own_tag_can_request_a_cut() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                cut_short: false,
+                diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
+            },
+        )]);
+        for (reader, ordinal, writer, shared, multiple, permit) in [
+            (READER, 0, KEY, false, false, true),
+            (KEY, 0, KEY, false, false, false),
+            (READER, 1, KEY, false, false, false),
+            (READER, 0, READER, false, false, false),
+            (READER, 0, KEY, true, false, false),
+            (READER, 0, KEY, false, true, false),
+        ] {
+            let mut round = Round::default();
+            let mut tags = BTreeSet::from([(writer, range(2))]);
+            if multiple {
+                tags.insert((writer, range(4)));
+            }
+            let subjects = &mut ladders.sites.get_mut(&range(2)).unwrap().subjects;
+            *subjects = BTreeSet::from([KEY]);
+            if shared {
+                subjects.insert(READER);
+            }
+            round.tags.insert((reader, ordinal), tags);
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit);
+            assert_eq!(round.failures.contains_key(&range(2)), permit);
+        }
+    }
 }
