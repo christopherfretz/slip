@@ -257,6 +257,7 @@ type HeadObligations = BTreeSet<(Vec<u8>, u64, Vec<u8>, Digest)>;
 #[derive(Clone, Debug, Default)]
 struct UnitRound {
     round: u64,
+    withdrawal_start: Option<u64>,
     refusal_reasons: BTreeSet<String>,
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
@@ -1243,7 +1244,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
                 if let Some(t) = tracks.iter_mut().find(|t| t.observer == row.observer) {
-                    t.refuse(publication::FROZEN_CAUSE.into());
+                    t.refuse(row.failure.cause.clone());
+                    if row.failure.cause == publication::WITHDRAWAL_CASCADE {
+                        t.rounds.last_mut().expect("current map").withdrawal_start =
+                            result.withdrawal_start;
+                    }
                 }
             }
             let mut rs = RoundSummary {
@@ -4085,7 +4090,7 @@ fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {
 }
 
 fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailure>) -> Value {
-    json_obj(vec![
+    let mut fields = vec![
         ("observer", Value::Str(t.observer.to_string())),
         ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
         ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
@@ -4105,7 +4110,11 @@ fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailu
         ("final_map_failed", Value::Bool(t.final_map_failure().is_some())),
         ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
         ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
-    ])
+    ];
+    if let Some(start) = t.rounds.last().and_then(|r| r.withdrawal_start) {
+        fields.push(("withdrawal_start_verify_round", json_u64(start)));
+    }
+    json_obj(fields)
 }
 
 fn unit_round_json(round: &UnitRound) -> Value {

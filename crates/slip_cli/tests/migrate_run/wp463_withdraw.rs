@@ -181,6 +181,8 @@ const SPLIT_INPUTS: [(&str, &str); 5] = [
     ),
 ];
 
+/// WP-500's two-reader cascade is a refuted ledger element. Its
+/// diagnostic belongs to the trial, not to the original request.
 #[test]
 fn wp518_withdrawal_does_not_break_clean_readers() {
     let root=test_root("wp518-withdraw-cascade");
