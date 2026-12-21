@@ -719,21 +719,20 @@ impl Projection {
     }
 
     // A declaration-identity constraint survives a fresh plan. Sharing the
-    // current map's write only forces a reset in this projection. Keep the
-    // sets disjoint even if a later judgment pins a previously reset key.
+    // current map's write only forces a reset in this projection.
     fn hold_ties(&mut self, table: &Physical, movers: &BTreeSet<Digest>, round: u64) {
         if self.pins.is_empty() {
             return;
         }
         let identities = table
             .close(self.pins.iter().filter(|key| !self.trials.pending.contains_key(key)).copied());
-        let repairs = identities
-            .intersection(movers)
-            .filter(|k| !self.withdrawal.entities.contains(k))
-            .map(|&k| (k, "same_side"))
-            .collect();
+        let repairs = identities.intersection(movers).map(|&k| (k, "same_side")).collect();
         self.pin_related(&repairs, round);
-        self.shared_writes.retain(|key| !self.pins.contains(key));
+        // A settled pin forces a fresh map before another choice. After
+        // withdrawal only repair_recheck can pin, and its live set excludes
+        // both withdrawn units and writes already reset on this map.
+        debug_assert!(self.pins.is_disjoint(&self.withdrawal.entities));
+        debug_assert!(self.pins.is_disjoint(&self.shared_writes));
         let (reset, _, _) = self.close_writes(&BTreeMap::new(), table, movers, identities);
         self.shared_writes.extend(reset);
     }
