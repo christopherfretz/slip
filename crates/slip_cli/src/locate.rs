@@ -510,7 +510,7 @@ fn first_mark(t: &Trace, what: &str) -> Site {
 
 /// The first offset at which `a` and `b` differ; the length of the
 /// shorter if one is a prefix of the other.
-fn first_difference(a: &[u8], b: &[u8]) -> u64 {
+pub(crate) fn first_difference(a: &[u8], b: &[u8]) -> u64 {
     let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     n as u64
 }

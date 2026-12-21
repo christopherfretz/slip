@@ -115,8 +115,7 @@ impl Trials {
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
-        let mut keys: BTreeSet<_> =
-            self.applied(set).flat_map(|slot| self.keys(&slot)).collect();
+        let mut keys: BTreeSet<_> = self.applied(set).flat_map(|slot| self.keys(&slot)).collect();
         for (_, anchor) in self.live_anchors(set) {
             keys.extend(&anchor.created);
         }
