@@ -74,12 +74,17 @@ def main():
     parser.add_argument("--all-judgments", action="store_true")
     args = parser.parse_args()
     store = args.store
+    if not (store / "shards").is_dir() or not (store / "blobs").is_dir():
+        parser.error(f"{store} is not a migration store. Pass the directory containing shards "
+                     "and blobs, typically <kept dir>/migrate-store.")
     candidates = [p / n for p in (store.parent, store) for n in ("summary.json", "summary")]
     summary = args.summary or next((p for p in candidates if p.is_file()), None)
     if not summary:
         parser.error("specify --summary FILE when the summary is not beside the store")
     data = json.loads(summary.read_bytes())
     plan = identifier(data["plan"])
+    if not (store / "shards" / plan / "map.0").is_dir():
+        parser.error(f"no map.0 survey in {store} for plan {plan}. Check STORE and --summary.")
     rounds = {int(r["round"]): r for r in data["rounds"]}
 
     def dump(path):
