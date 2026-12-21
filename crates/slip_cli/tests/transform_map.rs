@@ -1477,3 +1477,13 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     let id = id.to_string();
     t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
 }
+
+#[path = "transform_map/zz_review_291_r4.rs"]
+mod zz_review_291_r4;
+#[path = "transform_map/zz_review_291_r5.rs"]
+mod zz_review_291_r5;
+#[path = "transform_map/zz_review_291_r6.rs"]
+mod zz_review_291_r6;
+use zz_review_291_r6::{assert_site_accepted, assert_site_refused, site_refused, site_tree};
+#[path = "transform_map/zz_review_291_r7.rs"]
+mod zz_review_291_r7;
