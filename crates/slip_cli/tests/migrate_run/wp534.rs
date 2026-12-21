@@ -44,15 +44,17 @@ fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
     assert_eq!(get_u64(vote, "helped"), Some(1));
     assert_eq!(get_u64(vote, "harmed"), Some(0));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    for (token, name, pass) in [
-        ("legacy::StringLiteral", "StringLiteral", 0),
-        ("AttributeSet", "AttributeSet", 1),
-        ("Attribute{}", "Attribute", 3),
+    // WP-521 widens both masked names from the first request in this stack.
+    for (token, name, widened) in [
+        ("legacy::StringLiteral", "StringLiteral", false),
+        ("AttributeSet", "AttributeSet", true),
+        ("Attribute{}", "Attribute", true),
     ] {
         let offset = generated.find(token).unwrap() as u64;
         let repair =
             rows(ladder, "repairs").iter().find(|r| get_u64(r, "lo") == Some(offset)).unwrap();
-        assert_eq!(repair.get("verify_round"), passes[pass].get("verify_round"));
+        assert_eq!(repair.get("verify_round"), passes[0].get("verify_round"));
+        assert_eq!(repair.get("widened_from").is_some(), widened);
         assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
         assert_eq!(patch.matches(&format!("using ::acme::{name};")).count(), 1);
     }
