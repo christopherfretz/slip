@@ -331,6 +331,11 @@ pub fn check_overlay_spellings(
     }
     let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
     let mut check = Check::new(unit, input, walk);
+    let by_index: HashMap<_, _> = overlay
+        .into_iter()
+        .flat_map(|(_, edits)| edits)
+        .map(|edit| (edit.claim_id, edit))
+        .collect();
     let spellings = obligations
         .iter()
         .enumerate()
@@ -342,28 +347,26 @@ pub fn check_overlay_spellings(
                 Some(Requirement::Role(role)) => Some(role),
                 None => None,
             };
-            let mut ids = Vec::new();
-            let answer = check.one(&placed, ob, role, overlay.map(|_| &mut ids));
-            if answer != Spelling::Holds || ids.is_empty() {
-                return answer;
-            }
-            let edit = overlay.and_then(|(indices, edits)| {
-                let index = *indices.get(i)?;
-                edits.iter().find(|e| {
-                    e.claim_id == index
-                        && e.file == ob.file
+            let edit = overlay
+                .and_then(|(indices, _)| indices.get(i))
+                .and_then(|index| by_index.get(index))
+                .filter(|e| {
+                    e.file == ob.file
                         && e.post_lo == u64::from(ob.lo)
                         && e.post_hi == u64::from(ob.hi)
                         && e.key == ob.key
-                })
-            });
-            let Some(edit) = edit else {
-                return Spelling::Fails {
-                    found: None,
-                    found_name: UNRESOLVED_DEPENDENT.to_owned(),
-                };
-            };
-            paired.defer(&mut check, i, edit, ids)
+                });
+            let mut ids = Vec::new();
+            let answer = check.one(&placed, ob, role, edit.map(|_| &mut ids));
+            if let Some(edit) = edit
+                && matches!(answer, Spelling::Holds | Spelling::NotSeen)
+            {
+                // A direct post-image answer can replace a dependent
+                // pre-image answer. Only the paired parse can rule that out.
+                paired.defer(&mut check, i, edit, ids, answer)
+            } else {
+                answer
+            }
         })
         .collect();
     let heads = if heads.is_empty() {
@@ -1125,9 +1128,15 @@ fn takes_part(role: Role) -> bool {
 /// equal ones the references in the table's order, then the names
 /// without a referent in the table's order).
 fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
+    place_names(unit, input, written::written_refs(unit))
+}
+
+/// The pre-image comparison only needs the dependent entries. It uses
+/// the same placement and unit order without collecting ordinary names.
+fn place_names(unit: &Unit<'_>, input: &Input<'_>, resolved: Vec<WrittenRef>) -> Vec<Placed> {
     type Name = (Span, Option<DeclId>, bool, Role, Option<Loc>, Option<WrittenRefId>);
     let sm = unit.sm();
-    let mut names: Vec<Name> = written::written_refs(unit)
+    let mut names: Vec<Name> = resolved
         .into_iter()
         .filter(|r| takes_part(r.role))
         .map(|r| (r.name, Some(r.referent), false, r.role, Some(r.first), None))

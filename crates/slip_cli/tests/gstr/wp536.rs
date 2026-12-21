@@ -284,3 +284,11 @@ fn wp536_a_second_expansion_with_a_different_direct_referent_still_vetoes() {
     assert_eq!(section.failed.len(), 1, "{section:?}");
     assert_eq!(section.failed[0].found, Some(other));
 }
+
+#[test]
+fn wp536_an_unseen_post_name_cannot_erase_a_pre_image_pattern() {
+    // A functional cast has no callee written reference. The observer
+    // still read a dependent call before the edit.
+    let (shard, _) = compare("wp536-cast", "", "int", vec![]);
+    failed(&shard, "missing post-image dependent reference");
+}

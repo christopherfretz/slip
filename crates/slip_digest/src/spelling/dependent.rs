@@ -6,7 +6,7 @@ use slip_kiln::kiln::ast::written_refs::REF_UNRESOLVED;
 
 use super::{
     Check, Digest, Input, MarkableEdit, Placed, ReadOnly, Role, RuleTable, Spelling, Unit,
-    WalkInputs, WrittenRefId, placed_refs,
+    WalkInputs, WrittenRefId, place_names,
 };
 
 /// The post-image evidence for the dependent spelling checks of one observer.
@@ -92,7 +92,7 @@ impl Site {
             p.path == self.edit.file
                 && u64::from(p.hi) == self.edit.pre_hi
                 && u64::from(p.lo) >= self.edit.pre_lo
-                && p.referent.is_none()
+                && p.dependent.is_some()
         });
         let mut never = 0;
         for post in &self.post {
@@ -117,13 +117,15 @@ impl DependentChecks {
         index: usize,
         edit: &MarkableEdit,
         ids: Vec<WrittenRefId>,
+        direct: Spelling,
     ) -> Spelling {
+        let direct_only = ids.is_empty();
         let post = ids.into_iter().map(|id| check.lookup(id)).collect::<Result<_, _>>();
         match post {
             Err(cause) => failed(cause),
             Ok(post) => {
                 self.sites.push(Site { index, edit: edit.clone(), post });
-                failed("awaiting pre-image")
+                if direct_only { direct } else { failed("awaiting pre-image") }
             }
         }
     }
@@ -150,7 +152,7 @@ impl DependentChecks {
         {
             return never;
         }
-        let placed = placed_refs(unit, input);
+        let placed = place_names(unit, input, Vec::new());
         let rules = RuleTable::empty();
         let mut check = Check::new(
             unit,
@@ -167,6 +169,9 @@ impl DependentChecks {
             let Some(answer) = answers.get_mut(site.index) else { continue };
             *answer = match site.compare(&mut check, &placed) {
                 Err(cause) => failed(cause),
+                // No dependent answer on either side. Preserve the
+                // ordinary answer, including an unseen spelling.
+                Ok(_) if site.post.is_empty() => continue,
                 Ok(count) => {
                     if count != 0 {
                         never.push((site.edit.claim_id, count));

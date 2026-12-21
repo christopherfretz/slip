@@ -10,9 +10,9 @@
 //! condition 5, `docs/wp/WP-369.md`):
 //!
 //! - an obligation on a name in a replacement list is answered by the
-//!   reference of every expansion of the definition: it holds when each has
-//!   the obligation's key, fails when one has another key or is
-//!   unresolved, and is unseen when the definition is never expanded;
+//!   reference of every expansion of the definition. Each resolved answer
+//!   must have the key and each dependent comparison must hold. A definition
+//!   never expanded gives no answer;
 //! - a name in a replacement list that gtest stringises (`F` shape) is a
 //!   note, and one that only `XSTR` stringises is strict;
 //! - a redefinition left unedited beside an edited one is not verified;
@@ -92,8 +92,7 @@ fn vr_oblig_t2_no_rules_spelled_body_obligation_verifies() {
 
 /// §10.2: one expansion's reference with another key fails the obligation
 /// (`HANDLE` expanded in `legacy` and in `other`, where `handle_it` is
-/// `other::handle_it`), and so does an unresolved one (a dependent call in
-/// a template). The edit is a spelled no-op, so nothing else differs.
+/// `other::handle_it`). The edit is a spelled no-op, so nothing else differs.
 #[test]
 fn vr_oblig_t2_one_expansion_other_key_fails() {
     let src = "\
@@ -116,8 +115,12 @@ namespace other { int b(int x) { return HANDLE(x); } }
     // keeps the run from verifying.
     assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
     assert_ne!(run.rep.verdict(), RunVerdict::Verified);
+}
 
-    // Unresolved: the second expansion is a dependent call.
+/// The second expansion is an uninstantiated dependent call. The bare
+/// name has a recorded empty lookup with ADL pending in both images.
+#[test]
+fn wp536_one_concrete_and_one_uninstantiated_expansion() {
     let src = "\
 namespace legacy { int handle_it(int x); }
 #define HANDLE(x) handle_it(x)
@@ -130,8 +133,33 @@ template <class T> int t(T x) { return HANDLE(x); }
         ("handle_it", 1, "handle_it", Some("legacy::handle_it(int)")),
     ];
     let run = run_v1_one("t2-unresolved", src, &edits);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+    assert!(run.rep.to_text().contains("spelling never_instantiated"));
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+
+    // A single qualified function resolves directly in both post-image
+    // expansions. Its matching key cannot erase the pre-image pattern.
+    let mut direct = edits;
+    direct[2].2 = "acme::handle_it";
+    let run = run_v1_one("t2-dependent-to-direct", src, &direct);
     assert_eq!(spellings(&run, "a.cpp"), (1, 0, 1));
-    assert_eq!(run.shard("a.cpp").spellings.as_ref().unwrap().failed[0].found, None);
+    let failed = &run.shard("a.cpp").spellings.as_ref().unwrap().failed[0];
+    assert_eq!(failed.found, None);
+    assert!(failed.name.contains("missing post-image dependent reference"), "{failed:?}");
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified);
+
+    // Keep the call dependent after qualification with an overload
+    // set. The concrete selection stays the same. The pattern now has
+    // two definition-time candidates where it previously had none.
+    let overloaded =
+        src.replace("int handle_it(int x);", "int handle_it(int x); int handle_it(long);");
+    let mut qualified = edits;
+    qualified[2] = ("handle_it", 2, "acme::handle_it", Some("legacy::handle_it(int)"));
+    let run = run_v1_one("t2-qualified-dependent", &overloaded, &qualified);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 0, 1));
+    let failed = &run.shard("a.cpp").spellings.as_ref().unwrap().failed[0];
+    assert_eq!(failed.found, None);
+    assert!(failed.name.contains("definition-time found set"), "{failed:?}");
     assert_ne!(run.rep.verdict(), RunVerdict::Verified);
 }
 

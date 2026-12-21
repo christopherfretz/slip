@@ -3502,8 +3502,9 @@ changed files from the store, leaving the files on disk untouched.
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
    has an indeterminate unit, the verdict is `verified` and the job ends,
-   except for a pending dependent spelling (§10.2). In that case run
-   step 4 with empty `G`. After its guards pass, finish the spelling check
+   except when the observer has an edited ordinary spelling to pair
+   (§10.2). In that case run step 4 with empty `G`. After its guards pass,
+   finish the spelling check
    and return `verified` without steps 5 and 6.
 4. Otherwise, with `G` as §4.1 gives it, parse the **pre-image**: the
    observer's own command, digested with no rules, real paths as subject
@@ -6546,9 +6547,11 @@ file is in the parse's `inputs`:
    hole).
 
 **Dependent answers ([WP-536](landed/verify/WP-536.md)).** For an ordinary
-spelling, pair the dependent references answering its exact edit with
-those answering the corresponding pre-image range in this observer.
-Require the same written roles and definition-time declaration keys and
+spelling, compare the dependent references answering the exact edit in
+both images of this observer. Inspect the pre-image even when the post
+answer is a matching direct reference or no reference. A dependent
+answer on just one side fails. When neither side has a dependent answer,
+keep the ordinary result. For paired dependent answers require the same written roles and definition-time declaration keys and
 the same ADL-pending state. Require the same instantiation keys and, for
 each key, the same selected callee key. Use rule 4's ownership and key
 mapping on the post side. Retain the actual selected specialization.
