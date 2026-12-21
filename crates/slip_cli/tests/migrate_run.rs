@@ -2542,6 +2542,8 @@ mod wp517;
 mod wp518;
 #[path = "migrate_run/wp520.rs"]
 mod wp520;
+#[path = "migrate_run/zz_wp520_probe.rs"]
+mod zz_wp520_probe;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
