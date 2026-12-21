@@ -567,7 +567,10 @@ impl World {
         } else {
             Vec::new()
         };
-        let res = TransformResult {
+        let mut res = TransformResult {
+            unparsed_observers: Vec::new(),
+            allowance_unused: Vec::new(),
+            unverified_by_unparsed: Vec::new(),
             scheme: 1,
             plan,
             round: 1,
@@ -577,7 +580,7 @@ impl World {
             overlay,
             state: r.state,
             partial: false,
-            allow_unparsed: true,
+            allow_unparsed: false,
             verdict,
             tally,
             agreement: Vec::new(),
@@ -590,6 +593,30 @@ impl World {
             run_reasons: Vec::new(),
             limits: Vec::new(),
         };
+        if r.state == State::VerifiedByOutcome {
+            // The by-outcome fixture has one compared observer. The others have
+            // map diagnostics, each with an explicit allowance.
+            res.verdict = Some(RunVerdict::NotVerified);
+            res.allow_unparsed = true;
+            for (name, _, message) in &r.map_outcomes {
+                let main = self.src.join(name).as_os_str().as_encoded_bytes().to_vec();
+                let o = plan_obj.observers.iter().find(|o| o.main.path == main).unwrap();
+                res.unparsed_observers.push(result::UnparsedObserver {
+                    observer: o.id,
+                    main,
+                    diagnostic: (*message).to_owned(),
+                    allowed: true,
+                });
+            }
+            let unparsed = res.unparsed_observers.len() as u64;
+            res.tally = Tally {
+                selected: 1 + unparsed,
+                unparsed,
+                mismatch: 1,
+                by_outcome: 1,
+                ..Tally::default()
+            };
+        }
         let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
         let phase = |phase: Phase, started: u64, rss: u64| {
             let jobs: Vec<Job> = if phase == Phase::Map {
@@ -1017,11 +1044,10 @@ fn s6_5_rename_verifies() {
     assert!(calls[0].starts_with("--version"), "{}", calls[0]);
     assert!(calls[1].starts_with("parse --db "), "{}", calls[1]);
     assert!(calls[1].contains(&format!("--store {dir}/stores/census -j 2")), "{}", calls[1]);
+    assert!(!log.contains("--allow-unparsed"), "{log}");
     let first = calls[2];
     assert!(first.starts_with("rename --from lib::f --to h --db "), "{first}");
-    for word in
-        ["--allow-unparsed", "--allow-residue", "--candidate-patch", "--relative-to", "-j 2"]
-    {
+    for word in ["--allow-residue", "--candidate-patch", "--relative-to", "-j 2"] {
         assert!(first.contains(word), "{first}");
     }
     assert!(first.contains(&format!("--owned {}", w.src.display())), "{first}");
@@ -2081,6 +2107,40 @@ fn s6_5_coverage_ok() {
         "check coverage: ok (2 of 3 observers ok (1 expected unparsed), 0 not_a_compile)"
     );
     assert!(out.ends_with("corpus rename: ok\n"), "{out}");
+}
+
+#[test]
+fn wp545_rename_allows_only_declared_paths_in_each_tree() {
+    if !tools_present() {
+        return;
+    }
+    let corpora = format!(
+        r#"{CORPORA}expected_unparsed = ["diagnosed:b.cpp:configuration", "diagnosed:bad.cpp:syntax error"]
+"#
+    );
+    let w = World::with_corpora("rename-allow-paths", &corpora);
+    let mut run = Run1::of(State::VerifiedByOutcome);
+    run.map_outcomes = vec![
+        ("b.cpp", Status::Diagnosed, "b.cpp:1:1: error: missing type"),
+        ("bad.cpp", Status::Diagnosed, "bad.cpp:1:9: error: expected ')'"),
+    ];
+    w.records(&run);
+    let (result, out) = w.run(&["--build", "--expect", "verified_by_outcome"]);
+    assert!(matches!(result, Ok(true)), "{result:?}\n{out}");
+    let log = w.log();
+    let calls: Vec<_> = log.lines().filter(|l| l.starts_with("rename ")).collect();
+    assert_eq!(calls.len(), 2, "{log}");
+    for (call, root) in
+        calls.into_iter().zip([w.src.clone(), w.src.parent().unwrap().join("rename-copy")])
+    {
+        let args: Vec<_> = call.split_whitespace().collect();
+        let allowed: Vec<_> = args
+            .windows(2)
+            .filter(|a| a[0] == "--allow-unparsed")
+            .map(|a| PathBuf::from(a[1]))
+            .collect();
+        assert_eq!(allowed, [root.join("b.cpp"), root.join("bad.cpp")], "{call}");
+    }
 }
 
 // §6.5 (WP-169 case b): an observer not `ok` beyond the expected list fails

@@ -1206,6 +1206,7 @@ slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            [--estimate-base <size>] [--estimate-per-byte <n>]
            [--worker-jobs <n>] [--worker-stack <size>]
 slip verify --plan <id or file> [--round <n>] [--declared <file>]
+           [--allow-unparsed <path>]… [--allow-unparsed-file <file>]
            [--root <dir>]… [--post <dir>]… [--findings <n>] [--locate <n>] [--report <file>]
            [--store <dir>] [-j <n>] [--only <substring>]… [--limit <n>]
            [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
@@ -1228,12 +1229,12 @@ slip rename --from <qualified name> --to <identifier> [--kind function|variable]
            --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
            [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
            [--report <file>]
-           [--allow-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
+           [--allow-residue] [--allow-unparsed <path>]… [--allow-unparsed-file <file>] [--allow-partial] [--allow-errors]
            [--residue-ext <list>] [--findings <n>] [--locate <n>]
            [the store, selection, memory, timeout and worker options of `parse`]
 slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
 slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
-           [--report <file>] [--allow-unparsed] [--residue-ext <list>]
+           [--report <file>] [--allow-unparsed <path>]… [--allow-unparsed-file <file>] [--residue-ext <list>]
            [--candidate-patch <file> [--relative-to <dir>]] [--findings <n>] [--locate <n>]
            [the store, selection, memory, timeout and worker options of `parse`]
 slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
@@ -1677,6 +1678,17 @@ blobs its observer reads (`Loaded`) and parses the post-image with them
 image is `Err` (`spec/landed/exec/WP-074.md` §2).
 
 ### 8.7 `verify`
+
+**Named map failures (WP-545).** On `verify`, `rename` and `check`,
+`--allow-unparsed <path>` may repeat. `--allow-unparsed-file <file>`
+adds one path per nonempty line, with LF or CRLF endings. The union
+matches the exact bytes of a plan observer's main path. There are no
+patterns or suffixes. Supplying a bare option or a path absent from
+the plan is a usage error. Only selected observers enter the report.
+Each invocation of `check` must supply its own allowances, independent
+of any earlier run. `plan` and `map` take neither option. `apply` uses
+the stored result and prints its named limits. See `verify.md` §7 and
+`edits.md` §8.5.
 
 Runs the verify phase (`spec/verify.md` §5) for one round over the
 observers of a plan, and prints the run's report (`spec/verify.md` §7).

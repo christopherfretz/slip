@@ -8,7 +8,7 @@ use crate::ownership::Pending;
 use crate::result::{
     Category, FailedSpelling, FailedTokenRow, Limit, LimitKind, Residue, RunReason, RunVerdict,
     SCHEME, Spellings, Stale, State, Tally, TokenSummary, Tokens, TransformResult,
-    UnwitnessedPattern, Why, residue_reasons,
+    UnparsedObserver, UnwitnessedPattern, Why, residue_reasons,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -81,6 +81,7 @@ impl Enumeration for RunReason {
         (RunReason::OwnershipPending, 6, "ownership_pending"),
         (RunReason::PatternPremiseIncomplete, 7, "pattern_premise_incomplete"),
         (RunReason::PatternResidue, 8, "pattern_residue"),
+        (RunReason::Unparsed, 9, "unparsed"),
     ];
     const UNLISTED: &'static str = "unlisted RunReason value";
     const EXPECTED: &'static str = "expected one of \"no_observer\", \"partial\", \"stale\", \
@@ -158,7 +159,7 @@ impl State {
 
 impl RunReason {
     /// Every value, in code order.
-    pub const ALL: [RunReason; 9] = [
+    pub const ALL: [RunReason; 10] = [
         RunReason::NoObserver,
         RunReason::Partial,
         RunReason::Stale,
@@ -168,6 +169,7 @@ impl RunReason {
         RunReason::OwnershipPending,
         RunReason::PatternPremiseIncomplete,
         RunReason::PatternResidue,
+        RunReason::Unparsed,
     ];
 
     /// The name of `spec/verify.md` §7.4 (`no_observer`, …), as in JSON
@@ -182,6 +184,7 @@ impl RunReason {
 
 #[derive(Clone, Copy, Debug)]
 enum Loc {
+    MapCoverage,
     Scheme,
     Declared,
     Overlay,
@@ -254,6 +257,7 @@ impl Loc {
     fn path(self) -> String {
         const S: &str = "sections.result";
         match self {
+            Loc::MapCoverage => format!("{S}.unparsed_observers"),
             Loc::Scheme => format!("{S}.scheme"),
             Loc::Declared => format!("{S}.declared"),
             Loc::Overlay => format!("{S}.overlay"),
@@ -311,8 +315,17 @@ fn needs_v6(x: &TransformResult) -> bool {
     !x.limits.is_empty()
 }
 
+fn needs_v7(x: &TransformResult) -> bool {
+    !x.unparsed_observers.is_empty()
+        || !x.allowance_unused.is_empty()
+        || !x.unverified_by_unparsed.is_empty()
+        || x.run_reasons.contains(&RunReason::Unparsed)
+}
+
 fn version_of(x: &TransformResult) -> u32 {
-    if needs_v6(x) {
+    if needs_v7(x) {
+        7
+    } else if needs_v6(x) {
         6
     } else if needs_v5(x) {
         5
@@ -576,7 +589,46 @@ fn by_outcome_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'sta
     if !needs_v5(x) && !rr.is_empty() {
         return Some((Loc::RunReasons(0), "a result not verified by outcome has a run reason"));
     }
-    limits_violation(x, version)
+    limits_violation(x, version).or_else(|| coverage_violation(x, version))
+}
+
+fn coverage_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
+    if (version >= 7) != needs_v7(x) {
+        return Some((Loc::MapCoverage, "map coverage does not match the version"));
+    }
+    if version < 7 {
+        return None;
+    }
+    let rows = &x.unparsed_observers;
+    if rows.len() as u64 != x.tally.unparsed {
+        return Some((Loc::MapCoverage, "unparsed count differs from named observers"));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    if rows.iter().any(|r| {
+        !ids.insert(r.observer)
+            || !is_file_path(&r.main)
+            || r.diagnostic.is_empty()
+            || r.diagnostic.len() > MESSAGE_MAX
+    }) {
+        return Some((Loc::MapCoverage, "invalid or repeated unparsed observer"));
+    }
+    let allowed =
+        rows.iter().all(|r| r.allowed) && (!rows.is_empty() || !x.allowance_unused.is_empty());
+    if x.allow_unparsed != allowed {
+        return Some((Loc::MapCoverage, "allowance does not match named observers"));
+    }
+    for paths in [&x.allowance_unused, &x.unverified_by_unparsed] {
+        if ascending(paths).is_some() || paths.iter().any(|p| !is_file_path(p)) {
+            return Some((
+                Loc::MapCoverage,
+                "map coverage paths must be ordered, unique file paths",
+            ));
+        }
+    }
+    if rows.is_empty() && !x.unverified_by_unparsed.is_empty() {
+        return Some((Loc::MapCoverage, "unverified file without an unparsed observer"));
+    }
+    None
 }
 
 /// What version 6 adds (`spec/edits.md` §8.5, WP-290): `limits`, strictly
@@ -763,10 +815,15 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
             enc_enum(&mut e, r);
         }
     }
+    encode_limits(&mut e, x, version);
+    seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
+}
+
+fn encode_limits(e: &mut Encoder, x: &TransformResult, version: u32) {
     if version >= 6 {
         e.count(x.limits.len());
         for l in &x.limits {
-            enc_enum(&mut e, l.kind);
+            enc_enum(e, l.kind);
             e.digest(&l.observer).count(l.pending.causes.len());
             for c in &l.pending.causes {
                 e.str(c);
@@ -774,11 +831,23 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
             e.bytes(&l.pending.file).uv(l.pending.line).uv(l.pending.column);
         }
     }
-    seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
+    if version >= 7 {
+        e.count(x.unparsed_observers.len());
+        for row in &x.unparsed_observers {
+            e.digest(&row.observer).bytes(&row.main).str(&row.diagnostic).bool(row.allowed);
+        }
+        for paths in [&x.allowance_unused, &x.unverified_by_unparsed] {
+            e.count(paths.len());
+            for path in paths {
+                e.bytes(path);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 struct Offsets {
+    coverage_at: usize,
     scheme: usize,
     declared: usize,
     overlay: usize,
@@ -810,6 +879,7 @@ struct Offsets {
 impl Offsets {
     fn of(&self, l: Loc) -> usize {
         match l {
+            Loc::MapCoverage => self.coverage_at,
             Loc::Scheme => self.scheme,
             Loc::Declared => self.declared,
             Loc::Overlay => self.overlay,
@@ -1038,8 +1108,27 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
     } else {
         Vec::new()
     };
+    o.coverage_at = d.offset();
+    let (unparsed_observers, allowance_unused, unverified_by_unparsed) = if opened.version >= 7 {
+        let rows = dec_list(d, None, |d| {
+            Ok(UnparsedObserver {
+                observer: d.digest()?,
+                main: d.bytes()?.to_vec(),
+                diagnostic: d.str()?.to_owned(),
+                allowed: d.bool()?,
+            })
+        })?;
+        let unused = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
+        let unverified = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
+        (rows, unused, unverified)
+    } else {
+        Default::default()
+    };
     section.finish()?;
     let x = TransformResult {
+        unparsed_observers,
+        allowance_unused,
+        unverified_by_unparsed,
         scheme,
         plan,
         round,
@@ -1179,6 +1268,34 @@ const FIELDS_V6: [&str; 21] = [
     "run_reasons",
     "limits",
 ];
+const FIELDS_V7: [&str; 25] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "edits",
+    "declared",
+    "overlay",
+    "state",
+    "partial",
+    "allow_unparsed",
+    "verdict",
+    "tally",
+    "agreement",
+    "unused",
+    "spellings",
+    "residue",
+    "exempt",
+    "tokens",
+    "unwitnessed_patterns",
+    "run_reasons",
+    "limits",
+    "unparsed_observers",
+    "unparsed_allowed",
+    "allowance_unused",
+    "unverified_by_unparsed",
+];
+const MAP_ROW: [&str; 4] = ["observer", "main", "diagnostic", "state"];
 const LIMIT: [&str; 6] = ["limit", "observer", "causes", "file", "line", "column"];
 /// The tally of version 5: [`TALLY`] and `by_outcome`.
 const TALLY_V5: [&str; 12] = [
@@ -1380,6 +1497,38 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             .collect();
         members.push(("limits", Value::Array(limits)));
     }
+    if version >= 7 {
+        let rows = x
+            .unparsed_observers
+            .iter()
+            .map(|row| {
+                let state = if row.allowed { "unparsed_allowed" } else { "unparsed" };
+                record(
+                    MAP_ROW,
+                    [
+                        json_digest(&row.observer),
+                        json_bytes(&row.main),
+                        Value::Str(row.diagnostic.clone()),
+                        Value::Str(state.into()),
+                    ],
+                )
+            })
+            .collect();
+        members.push(("unparsed_observers", Value::Array(rows)));
+        let paths = x
+            .unparsed_observers
+            .iter()
+            .filter(|row| row.allowed)
+            .map(|row| json_bytes(&row.main))
+            .collect();
+        members.push(("unparsed_allowed", Value::Array(paths)));
+        for (name, paths) in [
+            ("allowance_unused", &x.allowance_unused),
+            ("unverified_by_unparsed", &x.unverified_by_unparsed),
+        ] {
+            members.push((name, Value::Array(paths.iter().map(|path| json_bytes(path)).collect())));
+        }
+    }
     let result = super::common::object(members);
     render_container(TransformResult::KIND, version, &NAMES, vec![("result", result)], extras)
 }
@@ -1401,6 +1550,9 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("result");
+    let mut unparsed_observers = Vec::new();
+    let mut allowance_unused = Vec::new();
+    let mut unverified_by_unparsed = Vec::new();
     let (
         [
             scheme,
@@ -1448,7 +1600,38 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             unwitnessed,
             run_reasons,
             limits,
-        ] = read_record(section, &at, FIELDS_V6)?;
+        ] = if s.version >= 7 {
+            let [fields @ .., rows, allowed, unused_paths, unverified] =
+                read_record(section, &at, FIELDS_V7)?;
+            unparsed_observers = read_list(rows, &at.key("unparsed_observers"), |v, at| {
+                let [observer, main, diagnostic, state] = read_record(v, at, MAP_ROW)?;
+                Ok(UnparsedObserver {
+                    observer: read_digest(observer, &at.key("observer"))?,
+                    main: read_bytes(main, &at.key("main"))?,
+                    diagnostic: read_str(diagnostic, &at.key("diagnostic"))?.to_owned(),
+                    allowed: match read_str(state, &at.key("state"))? {
+                        "unparsed_allowed" => true,
+                        "unparsed" => false,
+                        _ => return Err(at.key("state").error("unknown map coverage state")),
+                    },
+                })
+            })?;
+            let paths = read_list(allowed, &at.key("unparsed_allowed"), read_bytes)?;
+            if !paths
+                .iter()
+                .eq(unparsed_observers.iter().filter(|row| row.allowed).map(|row| &row.main))
+            {
+                return Err(at
+                    .key("unparsed_allowed")
+                    .error("allowance list does not match observer rows"));
+            }
+            allowance_unused = read_list(unused_paths, &at.key("allowance_unused"), read_bytes)?;
+            unverified_by_unparsed =
+                read_list(unverified, &at.key("unverified_by_unparsed"), read_bytes)?;
+            fields
+        } else {
+            read_record(section, &at, FIELDS_V6)?
+        };
         (
             [
                 scheme,
@@ -1663,6 +1846,9 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
         state: read_enum(state, &at.key("state"))?,
         partial: read_bool(partial, &at.key("partial"))?,
         allow_unparsed: read_bool(allow_unparsed, &at.key("allow_unparsed"))?,
+        unparsed_observers,
+        allowance_unused,
+        unverified_by_unparsed,
         verdict: read_opt(verdict, &at.key("verdict"), read_enum)?,
         tally: Tally {
             selected,
@@ -1816,6 +2002,9 @@ mod tests {
     fn needs_v3_and_encode_preserve_failed_rows_without_summaries() {
         let d = |b: u8| Digest([b; 32]);
         let x = TransformResult {
+            unparsed_observers: Vec::new(),
+            allowance_unused: Vec::new(),
+            unverified_by_unparsed: Vec::new(),
             scheme: SCHEME,
             plan: d(1),
             round: 1,

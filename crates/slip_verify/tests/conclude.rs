@@ -1763,3 +1763,26 @@ fn s8_5_wp290_limits_out_of_digest_order_are_stored_ascending() {
         result
     );
 }
+
+#[test]
+fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() {
+    let s = set(SetFacts { unparsed: 1, ..Default::default() });
+    let mut run = outcome_run(&s, vec![]);
+    run.plan_observers = 3;
+    let mut r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
+    let mut map = slip_verify::run::coverage::MapCoverage::default();
+    let mut gap = run.unparsed(7, Status::Diagnosed, "bad.cpp:3:4: unknown type");
+    gap.observer = s.unparsed[0];
+    map.observe(2, b"/bad.cpp", &gap, &[b"/bad.cpp".to_vec()].into(), None);
+    let row = map.result.rows[&2].clone();
+    r.map_coverage(map.result);
+    assert_eq!(r.acceptance().run, Tier::ByOutcome);
+    assert_eq!(r.acceptance().counts(), [1, 1, 0]);
+    let (c, mut result) = outcome_result(&s, &r, true, &[]);
+    result.unparsed_observers.push(row);
+    assert_eq!(c.state, State::VerifiedByOutcome);
+    assert_eq!((c.tally.selected, c.tally.unparsed, c.tally.never_parsed), (3, 1, 0));
+    assert!(permits(&result, &s, Allow::default()));
+    result.unparsed_observers[0].observer = d(0x86);
+    assert!(!permits(&result, &s, ALL_ALLOWED));
+}

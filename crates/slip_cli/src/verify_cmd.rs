@@ -217,6 +217,20 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     })
 }
 
+/// Set the worker premise only when the selected maps actually parsed.
+/// A missing map still goes through the usual worker and report checks.
+fn complete_maps(store: &Store, plan: &Digest, round: u64, selected: &[Observer]) -> Result<bool> {
+    for o in selected {
+        if !matches!(
+            map_status(store, plan, round, &o.id, None)?,
+            Some(MapShard::Read { status: Status::Ok, .. })
+        ) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards.
@@ -232,10 +246,12 @@ pub(crate) fn verify_pass(
     migration: bool,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
+    let allowed = a.unparsed.resolve(plan)?;
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile)
+        && (migration || complete_maps(store, &plan_id, pre_round, selected)?);
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
@@ -273,6 +289,87 @@ pub(crate) fn verify_pass(
     };
 
     // The report (§7.1), observer by observer in plan order.
+    let mut report = start_report(
+        a,
+        (plan, plan_id),
+        (declared, declared_id),
+        image,
+        &summary.run_path,
+        pre_round,
+        migration,
+        closed_world,
+    );
+    let positions: HashMap<Digest, u64> =
+        plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
+    let last = last_shards(&summary.run);
+    let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
+    let overlay = image.overlay_of().map(|(_, ov)| ov);
+    let mut coverage = slip_verify::run::coverage::MapCoverage::default();
+    let mut ownership_fold = OwnershipFolder::new(store);
+    for o in selected {
+        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        let (map, pre) = if needs_map(migration, &report, verify.as_ref()) {
+            map_status_and_shard(store, &plan_id, pre_round, &o.id, Some(&mut report))?
+        } else {
+            (None, None)
+        };
+        let position = positions[&o.id];
+        if !migration && let Some(pre) = pre.as_deref() {
+            let gap = report.map_gap(&o.id, map, verify.as_ref());
+            if gap || pre.outcome.status == Status::Ok {
+                coverage.observe(position, &o.main.path, pre, &allowed, overlay);
+            }
+            if gap {
+                coverage.gap_post(position, verify.as_ref());
+                continue;
+            }
+        }
+        ownership_fold
+            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
+            .map_err(input)?;
+        if let (Some(sidecars), Some(shard)) = (&sidecars, &verify)
+            && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
+        {
+            let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
+            report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
+        }
+        report.directory_at(position, &o.command.directory);
+    }
+    report.map_coverage(coverage.result);
+    let peak = ownership_fold
+        .finish(&mut report, ownership_limit(a, migration), &|pos| {
+            plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
+        })
+        .map_err(input)?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
+
+    Ok((summary, report))
+}
+
+/// Standalone verification names every selected map gap. Migration needs
+/// the map for a comparison or for residue grading, including failed jobs.
+fn needs_map(migration: bool, report: &Report, verify: Option<&Shard>) -> bool {
+    !migration
+        || report.has_residue_paths()
+        || verify.is_some_and(|s| {
+            matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+        })
+}
+
+/// Bind the report to the same inputs and effective premise as the workers.
+#[allow(clippy::too_many_arguments)]
+fn start_report(
+    a: &VerifyArgs,
+    (plan, plan_id): (&slip_model::Plan, Digest),
+    (declared, declared_id): (&Declared, Digest),
+    image: &Image,
+    run_path: &Path,
+    pre_round: u64,
+    migration: bool,
+    closed_world: bool,
+) -> Report {
     let header = Header {
         plan: plan_id,
         round: a.round,
@@ -282,7 +379,7 @@ pub(crate) fn verify_pass(
         limit: a.findings,
         locate: a.locate,
         plan_observers: plan.observers.len() as u64,
-        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
+        run: args::os_bytes(run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
@@ -301,45 +398,7 @@ pub(crate) fn verify_pass(
         // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
         report.strict_strings();
     }
-    let positions: HashMap<Digest, u64> =
-        plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
-    let last = last_shards(&summary.run);
-    let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
-    let mut ownership_fold = OwnershipFolder::new(store);
-    for o in selected {
-        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
-        // The comparison needs a map for parsed or diagnosed post-images.
-        // Residue grading also uses the pre-image when the post job failed.
-        let map = if report.has_residue_paths()
-            || verify.as_ref().is_some_and(|s| {
-                matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
-            }) {
-            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
-        } else {
-            None
-        };
-        let position = positions[&o.id];
-        ownership_fold
-            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
-            .map_err(input)?;
-        if let (Some(sidecars), Some(shard)) = (&sidecars, &verify)
-            && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
-        {
-            let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
-            report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
-        }
-        report.directory_at(position, &o.command.directory);
-    }
-    let peak = ownership_fold
-        .finish(&mut report, ownership_limit(a, migration), &|pos| {
-            plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
-        })
-        .map_err(input)?;
-    if report.has_rules() {
-        report.set_ownership_counters(peak.counters());
-    }
-
-    Ok((summary, report))
+    report
 }
 
 // The in-process planner needs every made key for repair. Standalone

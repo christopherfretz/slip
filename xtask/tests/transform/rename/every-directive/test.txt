@@ -14,7 +14,7 @@ readonly: dep
 allow: errors
 allow: partial
 allow: residue
-allow: unparsed
+allow: unparsed b.cpp
 oracle: no-clang kiln only
 oracle: no-back the inverse is refused
 timeout: 30

@@ -27,6 +27,7 @@ pub mod ownership_fold;
 mod survey_key;
 pub mod transform;
 pub mod units;
+mod unparsed;
 pub mod verify_cmd;
 mod verify_diagnostics;
 pub mod verify_job;

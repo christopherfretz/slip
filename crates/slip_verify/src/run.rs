@@ -47,6 +47,7 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
+pub mod coverage;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -1180,6 +1181,7 @@ type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
+    coverage: coverage::Coverage,
     header: Header,
     /// The number of rules of `Declared.rules`.
     rules: usize,
@@ -1416,6 +1418,7 @@ impl Report {
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
+            coverage: coverage::Coverage::default(),
             selected: 0,
             positions: BTreeSet::new(),
             observers: BTreeSet::new(),
@@ -3258,7 +3261,7 @@ impl Report {
             || !self.strings_by_outcome.is_empty()
         {
             RunVerdict::NotVerified
-        } else if self.selected > 0 && self.all_good {
+        } else if self.selected > self.unparsed_count() && self.all_good {
             RunVerdict::Verified
         } else {
             RunVerdict::Incomplete
@@ -3284,7 +3287,12 @@ impl Report {
     /// IDs in a verified or unchanged observer state, before the agreement
     /// and run-wide gates. The migration harness reports these explicitly.
     pub fn accepting_observers(&self) -> Vec<Digest> {
-        let rejected: BTreeSet<_> = self.not_verified.values().map(|item| item.observer).collect();
+        let rejected: BTreeSet<_> = self
+            .not_verified
+            .values()
+            .map(|item| item.observer)
+            .chain(self.coverage.rows.values().map(|item| item.observer))
+            .collect();
         self.observers.iter().filter(|id| !rejected.contains(*id)).copied().collect()
     }
 
@@ -3648,6 +3656,9 @@ impl Report {
         }
         if self.has_one_sided_derived() {
             members.push(("one_sided_derived", self.one_sided_derived_json()));
+        }
+        if !self.coverage.is_empty() {
+            members.push(("acceptance", self.acceptance().to_json()));
         }
         members.push(("run", bytes(&h.run)));
         obj(members)
@@ -4548,6 +4559,9 @@ impl Report {
             let _ = writeln!(out, "image {} => {}", path(s), path(p));
         }
         let _ = writeln!(out, "selected {} of {}", self.selected, h.plan_observers);
+        if !self.coverage.is_empty() {
+            let _ = writeln!(out, "{}", self.acceptance().tier_line());
+        }
         for s in State::ALL {
             let _ = writeln!(out, "observer {} {}", s.name(), self.states[s.index()]);
         }
@@ -5507,6 +5521,7 @@ impl Report {
     /// the report)`. Each ends in a newline.
     pub fn error_lines(&self) -> String {
         let mut out = String::new();
+        self.coverage.errors(&mut out);
         for n in self.not_verified.values().take(TEXT_MAX) {
             let message = if n.state == State::Mismatch {
                 format!("{} finding(s), {} indeterminate", n.findings, n.indeterminate)

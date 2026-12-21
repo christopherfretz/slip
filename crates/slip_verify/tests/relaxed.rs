@@ -1936,6 +1936,9 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
     assert_eq!(c.unwitnessed_patterns, p.unwitnessed);
 
     let res = TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: set.plan,
         round: set.round,

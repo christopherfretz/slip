@@ -479,6 +479,7 @@ pub(crate) fn main(
     let (result, _) = load_result(&store, result_id).map_err(failure)?;
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
+    let _ = out.write_all(slip_verify::run::coverage::Coverage::stored_lines(&result).as_bytes());
     limit_lines(&store, &result, out);
     let allow =
         Allow { residue: a.allow_residue, errors: a.allow_errors, partial: a.allow_partial };

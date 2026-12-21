@@ -44,6 +44,10 @@ pub fn result_summary(
     scanned: bool,
     out: &mut dyn Write,
 ) {
+    if report.is_none() {
+        let _ =
+            out.write_all(slip_verify::run::coverage::Coverage::stored_lines(result).as_bytes());
+    }
     if result.verdict.is_some() {
         let t = &result.tally;
         let _ = writeln!(

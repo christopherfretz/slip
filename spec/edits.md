@@ -2478,11 +2478,11 @@ verify phase, and the result's state is `refused`.
 
 ### 8.2 Which observers are parsed again
 
-The verify phase **selects** the run's selected observers whose map
-shard of the round is `ok`; those are the observers `verify.md` §7 gives
-a state. (An unparsed observer is counted by the result, §8.5, and has no
-state there.) An observer whose run of the transform failed (§4.6) is
-selected like any other.
+The verify report includes **all** selected observers in plan order.
+Only those whose map shard of the round is `ok` can be compared,
+including an observer whose transform failed (§4.6). An unparsed
+observer gets a named map coverage row (`verify.md` §7). The result
+tally counts it once under `unparsed`, outside its seven verify counts.
 
 Every one of them gets a verify job when the declared rules are not
 empty. The post-image of an observer that read no overlay file is its
@@ -2625,7 +2625,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, 4, 5 or 6, deterministic. One required section `result`
+Kind `RSLT`, version 2 through 7, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2658,6 +2658,19 @@ or any other). A reader reads versions 2 to 5 as `limits` empty and
 refuses a version-6 container with empty `limits`. A limit is no
 reason: `permits` does not read it, and `apply` prints it (§10.5).
 
+Version 7 (WP-545) takes precedence over the earlier writer rules
+when one of the three map coverage lists is nonempty or the
+stored reasons include `unparsed`. It
+contains the version 6 fields, possibly with empty `limits`. Older
+results read with empty coverage lists. A newly concluded result lists
+each map gap once in plan order, including on refusal or interruption.
+The count must equal `tally.unparsed`, observer ids must be distinct,
+and the original map diagnostic must be nonempty. The two path lists
+are strictly ascending. JSON encodes the allowed bit as `state`
+(`unparsed_allowed` or `unparsed`) and repeats the allowed main paths
+as `unparsed_allowed` in row order. Readers check that projection and
+the aggregate allowance against the rows.
+
 ```
 Result := scheme:    uv               1
           plan:      digest
@@ -2668,7 +2681,7 @@ Result := scheme:    uv               1
           overlay:   opt<digest>
           state:     State
           partial:   bool             the run selected fewer observers than the plan has
-          allow_unparsed: bool        the run was given --allow-unparsed
+          allow_unparsed: bool        a named allowance was used or unused and all gaps are allowed
           verdict:   opt<RunVerdict>  the verify phase's verdict (verify.md §7, §9.3); absent if the
                                       phase did not run or did not finish
           tally:     Tally
@@ -2683,6 +2696,11 @@ Result := scheme:    uv               1
                                       ascending; permits needs it empty
           limits:    list<Limit>      version 6 (WP-290): what the run knowingly does not check (verify.md
                                       §7.4, §9.3); strictly ascending by (kind, observer); permits does not read it
+
+          unparsed_observers: list<MapGap>   version 7
+          allowance_unused: list<bytes>       version 7
+          unverified_by_unparsed: list<bytes> version 7
+MapGap := observer: digest, main: bytes, diagnostic: str, allowed: bool
 
 Limit := kind: LimitKind, observer: digest,
          causes: list<str>, file: bytes, line: uv, column: uv   section 44 of the observer (model.md §8): causes
@@ -2699,7 +2717,7 @@ Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
 
 RunReason := no_observer = 0 | partial = 1 | stale = 2 | spelling = 3 | kept_rejected = 4
            | ownership_conflict = 5 | ownership_pending = 6 | pattern_premise_incomplete = 7
-           | pattern_residue = 8          verify.md §7.4
+           | pattern_residue = 8 | unparsed = 9     verify.md §7.4
 
 RunVerdict := verified = 0 | not_verified = 1 | incomplete = 2
 
@@ -2795,8 +2813,7 @@ The state is the first that applies:
    obligation failed or was seen by no observer (`verify.md` §9.3); and
    the run is not accepted by outcome (`verify.md` §7.4, WP-284).
 3. `incomplete`: the verdict is `incomplete` or absent (the run was
-   cancelled); or `unparsed` is not 0 and the run was not given
-   `--allow-unparsed` (`not_verified` instead for a run accepted by
+   cancelled); or a map gap has no explicit allowance (`not_verified` instead for a run accepted by
    outcome: its verdict). (The temporary condition on unchecked namespace
    rules was removed by WP-111: a namespace rule is checked by §9.2's
    counts.)
@@ -2848,9 +2865,8 @@ observer `verified` or `unchanged`, and some observer `verified`,
 is permitted). The result holds no `ownership`, `kept` or pattern fact
 of its own: its `run_reasons`, empty, stand for them, and conclude
 writes `verified_by_outcome` only from a run whose §7.4 tier is
-`by_outcome`, so none of them is ever read from the verdict alone. Under
-`--allow-unparsed` the main file of every unparsed observer is scanned as
-a file no observer read.
+`by_outcome`, so none of them is ever read from the verdict alone. The residue scan treats each explicitly allowed unparsed
+main as a file no observer read.
 
 A state other than `verified` withdraws nothing from the store: the
 overlay and the shards stay, for the report and for diagnosis. **Repair**

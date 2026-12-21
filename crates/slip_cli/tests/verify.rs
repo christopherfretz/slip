@@ -530,6 +530,11 @@ fn s7_unverifiable_without_a_map_shard() {
     assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
     assert_eq!(out.stderr_lines(), [format!("slip: unverifiable: {u1}: pre-image: no map shard")]);
+    // No shard means no evidence of a parse failure to allow.
+    let (named, report) = f.verify_report(&plan, &["--allow-unparsed", &u1]);
+    assert_verdict(&named, &report, "incomplete");
+    assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
+    assert_eq!(named.stderr_lines(), out.stderr_lines());
 }
 
 // spec/verify.md §7 `failed`, spec/exec.md §5.4: a worker killed for its
@@ -576,6 +581,13 @@ fn s7_failed_by_the_memory_cap() {
     assert_eq!(shard.outcome.status, Status::Failed);
     let last = Fixture::run_record(&out).jobs.into_iter().rfind(|j| j.observer == o1).unwrap();
     assert_eq!(last.shard, Some(id), "the failed shard is this run's");
+    // Its map was good. Naming it cannot excuse a later worker failure.
+    args.extend(["--allow-unparsed", &u1]);
+    let (named, report) = f.verify_report(&plan, &args);
+    assert_verdict(&named, &report, "incomplete");
+    assert_eq!(states(&report), [0, 0, 0, 0, 0, 0, 1]);
+    assert!(named.stderr.contains(&format!("slip: failed: {u1}: ")), "{named:?}");
+    assert_eq!(get(&report, "acceptance.allowance_unused"), &Value::Array(vec![Value::Str(u1)]));
 }
 
 // spec/exec.md §8.7: a run over an empty selection is incomplete, with the
