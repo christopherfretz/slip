@@ -323,3 +323,50 @@ fn wp534_same_nominee_at_equal_offsets_has_two_distinct_requesters() {
         assert_eq!(get_u64(vote, "harmed"), Some(0));
     }
 }
+
+#[test]
+fn wp534_mixed_progress_bisects_twenty_six_imports_and_refutes_only_the_overload() {
+    use std::fmt::Write as _;
+    let root = test_root("wp534-mixed-progress");
+    let mut def = String::from(
+        "struct Base {}; struct Child : Base {};\n\
+         namespace acme { constexpr int Name(Child){return 2;} }\n\
+         namespace legacy { inline int Name(int){return 1;} }\n\
+         namespace legacy { inline int anchor(){return 4;} }\n",
+    );
+    for i in 0..25 {
+        writeln!(def, "namespace legacy {{ struct T{i} {{ int i; }}; }}").unwrap();
+    }
+    // T24 is predicted because the parser stops at T23. One unproven
+    // sibling used to turn all 25 useful components into singleton trials.
+    let mut uses = String::new();
+    for i in 0..23 {
+        writeln!(uses, "legacy::T{i} value{i};").unwrap();
+    }
+    uses.push_str("int l=legacy::Name(42);\nint number=legacy::T23{sizeof(legacy::T24)}.i;\n");
+    let check = "constexpr int Name(Base){return 1;}\nconstexpr int v=Name(Child{});\nstatic_assert(v==1);\n";
+    let third = format!("#include \"def.h\"\nusing namespace legacy;\n{check}");
+    let summary = run_with_options(
+        &root,
+        "20",
+        &format!("{MAIN}{check}"),
+        "stay legacy::anchor\n",
+        &[("def.h", &def), ("third.cpp", &third), ("gen.inc", &uses)],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let ladder = report(&summary);
+    let passes = rows(ladder, "blame");
+    let halves = rows(passes[1].get("isolation").unwrap(), "queued");
+    assert_eq!(halves.iter().map(|h| h.as_array().unwrap().len()).collect::<Vec<_>>(), [13, 13]);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(14));
+    assert_eq!(passes.len(), 18);
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+    assert_eq!(get_u64(&summary, "alias_count"), Some(25));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    for i in 0..25 {
+        assert!(patch.contains(&format!("using ::acme::T{i};")));
+    }
+    assert!(!patch.contains("using ::acme::Name;"));
+    assert_eq!(get_str(&rows(ladder, "elements")[23], "state"), Some("refuted"));
+}
