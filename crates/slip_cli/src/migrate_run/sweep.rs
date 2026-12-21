@@ -362,6 +362,7 @@ struct Predecessor {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    differences: evidence::difference::History,
     context: BTreeMap<Site, evidence::birth::Parents>,
     rechecking_context: bool,
     scheduled_without_context: u64,
@@ -1495,18 +1496,23 @@ impl Projection {
     // Commit after the decisions for this comparison and before any
     // further map or judge work. A killed writer leaves earlier files intact.
     fn flush(
-        &self,
+        &mut self,
         basis: &Basis<'_>,
         round: u64,
         counts: &Counts,
         terminal: Option<u64>,
     ) -> Result<()> {
         let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
-        let doc = json_obj(vec![
+        let mut doc = json_obj(vec![
             ("map_round", json_u64(basis.round)),
             ("verify_round", json_u64(round)),
             ("site_ladders", self.report(counts.passes.len() as u64, terminal)),
         ]);
+        if let (Value::Object(fields), Some(difference)) =
+            (&mut doc, self.trace.differences.latest.take())
+        {
+            fields.push(("input_changes".into(), difference));
+        }
         let text = slip_model::json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("site ladders {round}: {e}")))?;
         super::write_file_atomic(&dir.join(format!("site-ladders-{round}.json")), text.as_bytes())
@@ -1773,6 +1779,9 @@ impl Projection {
                     driver.compare_imports(overlay_id, round, created, |round, created| {
                         // A missing shadow on a repeat cannot survive from the first comparison.
                         let mut evidence = crate::verify_diagnostics::Evidence::new();
+                        if basis.args.rounds_dir.is_some() {
+                            evidence.inputs = Some(Arc::default());
+                        }
                         let declared = if let Some(initial) = first.take() {
                             initial
                         } else {
@@ -1828,6 +1837,7 @@ impl Projection {
             pending = Some(round);
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            self.differences(basis.selected, &verdict, &overlay, &set, &report, &evidence);
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {

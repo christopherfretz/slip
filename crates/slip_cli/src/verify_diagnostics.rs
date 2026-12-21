@@ -77,6 +77,8 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 /// capped section 48 samples or alter the judge verdict if it is absent.
 #[derive(Default)]
 pub(crate) struct Evidence {
+    /// Per-image files for the optional per-judgment report only.
+    pub inputs: Option<std::sync::Arc<inputs::Readers>>,
     /// Content ids of the pre-image maps read by this comparison. A
     /// diagnosed post-image has no verdict of its own to carry this id.
     pub pre_shards: std::collections::BTreeMap<Digest, Digest>,
@@ -106,6 +108,7 @@ impl Evidence {
     }
 }
 
+pub(crate) mod inputs;
 mod routes;
 pub(crate) use routes::{intersects, read_routes};
 mod placement;
@@ -217,7 +220,7 @@ pub(crate) fn read_ladder(
         }
     }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics, openings, routes: Vec::new() })
+    Some(UnitEvidence { cut_short, diagnostics, openings, ..UnitEvidence::default() })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the

@@ -8,6 +8,10 @@ use slip_model::wire::Encoder;
 pub(in crate::migrate_run) struct Rows(BTreeMap<Digest, BTreeMap<Digest, usize>>);
 
 impl Rows {
+    pub(in crate::migrate_run) fn same(&self, reader: &Digest, other: &Self) -> bool {
+        self.0.get(reader) == other.0.get(reader)
+    }
+
     fn record(&mut self, reader: Digest, row: &Encoder) -> Digest {
         let id = tagged_digest("slip.ladder.rejection.v1", row.as_bytes());
         *self.0.entry(reader).or_default().entry(id).or_default() += 1;
@@ -43,7 +47,12 @@ impl Rows {
         self.record(id, &row)
     }
 
-    pub(super) fn finding(&mut self, id: Digest, f: &Finding, image: &Overlay) -> Digest {
+    pub(in crate::migrate_run) fn finding(
+        &mut self,
+        id: Digest,
+        f: &Finding,
+        image: &Overlay,
+    ) -> Digest {
         let mut row = Encoder::new();
         row.u8(1).u8(f.kind as u8).bytes(&f.file);
         for key in [f.key, f.pre, f.post] {

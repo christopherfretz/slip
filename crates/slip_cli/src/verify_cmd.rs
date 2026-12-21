@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
@@ -270,11 +271,21 @@ pub(crate) fn verify_pass(
         worker.args.push("--closed-world".into());
     }
     if let Some(evidence) = &mut evidence {
+        let inputs = evidence.inputs.is_some();
         **evidence = crate::verify_diagnostics::Evidence::new();
+        if inputs {
+            evidence.inputs = Some(Arc::default());
+        }
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
+    if evidence.as_ref().is_some_and(|e| e.inputs.is_some())
+        && let Some(dir) = &diagnostics
+    {
+        // This optional channel cannot affect whether a job has a verdict.
+        let _ = std::fs::create_dir(dir.join("inputs"));
+    }
     let extra = JobExtra {
         transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
@@ -421,15 +432,18 @@ fn collect_ladder(
     verify: Option<&mut Shard>,
 ) {
     let Some(shard) = verify else { return };
+    let same_image = shard.observer == observer
+        && shard.round == round
+        && shard.phase == Phase::Verify
+        && shard.binding == Some(binding);
     let bound = sidecars
-        .filter(|s| {
-            s.single.get(&observer) == Some(&true)
-                && shard.observer == observer
-                && shard.round == round
-                && shard.phase == Phase::Verify
-                && shard.binding == Some(binding)
-        })
+        .filter(|s| same_image && s.single.get(&observer) == Some(&true))
         .zip(last.get(&observer).copied().flatten());
+    if same_image && let Some(inputs) = evidence.inputs.as_mut().and_then(Arc::get_mut) {
+        let missed =
+            bound.and_then(|(s, id)| crate::verify_diagnostics::inputs::read(s.dir, s.plan, id));
+        inputs.observe(shard, missed.as_deref());
+    }
     let routes =
         bound.and_then(|(s, id)| crate::verify_diagnostics::read_routes(s.dir, s.plan, id, shard));
     if let Some(verdict) = &mut shard.verdict {
@@ -1086,6 +1100,7 @@ mod tests {
                 Diagnostic { message: "first error".into(), sites: vec![first] },
                 Diagnostic { message: "locationless".into(), sites: vec![] },
             ],
+            ..UnitEvidence::default()
         };
         let read = |jobs, expected| {
             let run = record(jobs);

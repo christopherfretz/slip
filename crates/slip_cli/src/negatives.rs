@@ -27,9 +27,12 @@ use crate::image::{Resolver, show_path};
 /// no `..` taken, so the path names what the kernel would reach from it
 /// when the guard looks, wherever its links then lead.
 pub fn places(directory: &[u8], lookups: &Lookups) -> Vec<Vec<u8>> {
+    missed_places(directory, &lookups.missed)
+}
+
+pub(crate) fn missed_places(directory: &[u8], misses: &[(String, String)]) -> Vec<Vec<u8>> {
     let base = Path::new(OsStr::from_bytes(directory));
-    let mut out: Vec<Vec<u8>> =
-        lookups.missed.iter().map(|(d, n)| place(&base.join(d).join(n))).collect();
+    let mut out: Vec<Vec<u8>> = misses.iter().map(|(d, n)| place(&base.join(d).join(n))).collect();
     out.sort_unstable();
     out.dedup();
     out

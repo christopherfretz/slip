@@ -4,6 +4,7 @@ use super::ledger::{Baseline, SiteId};
 
 pub(super) mod birth;
 mod carry;
+pub(super) mod difference;
 mod hard_pins;
 mod identity;
 pub(super) mod isolation;
