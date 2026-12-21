@@ -40,6 +40,15 @@ impl Task for Probe {
         if job.phase != Phase::Verify || !job.observer.main.path.ends_with(b"/m.cpp") {
             return Ok(shard);
         }
+        if let Some(extension) = self.mode.strip_prefix("wp529_missing_") {
+            // Only the rollback loses its evidence, before the worker
+            // replies. A new comparison gets its own complete sidecar.
+            if job.round == START + 2 {
+                let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+                fs::remove_file(self.diagnostics.join(format!("{id}.{extension}"))).unwrap();
+            }
+            return Ok(shard);
+        }
         if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
             // Keep the original missing-attribution control. Deliver the
             // actual diagnostic without its sites to force the terminal
@@ -167,17 +176,25 @@ fn main() -> ExitCode {
         "changed_post",
         "wrong_map",
         "matching_map",
+        "wp529_missing_ladder",
+        "wp529_missing_points",
     ] {
+        let name =
+            if mode.starts_with("wp529_") { mode.to_owned() } else { format!("wp463_{mode}") };
         if let Some(filter) = args.iter().find(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
-            && !format!("wp463_{mode}").contains(filter.to_str().unwrap())
+            && !name.contains(filter.to_str().unwrap())
         {
             continue;
         }
         if args.iter().any(|a| a == "--list") {
-            println!("wp463_{mode}: test");
+            println!("{name}: test");
         } else if !args.iter().any(|a| a == "--ignored") {
-            check(mode);
-            println!("test wp463_{mode} ... ok");
+            if mode.starts_with("wp529_") {
+                wp529::check(mode);
+            } else {
+                check(mode);
+            }
+            println!("test {name} ... ok");
         }
     }
     ExitCode::SUCCESS
@@ -401,3 +418,6 @@ fn assert_retirement(
 fn rows<'a>(v: &'a Value, name: &str) -> &'a [Value] {
     v.get(name).unwrap().as_array().unwrap()
 }
+
+#[path = "wp463_retirement/wp529.rs"]
+mod wp529;

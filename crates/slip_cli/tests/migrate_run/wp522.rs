@@ -61,7 +61,7 @@ fn checkpoint(root: &Path, pass: &Value) -> Value {
     json::parse(&fs::read(path).unwrap()).unwrap().get("site_ladders").unwrap().clone()
 }
 
-fn schedule(snapshot: &Value) -> Vec<(Vec<u64>, u64, u64, u64, &str)> {
+pub(super) fn schedule(snapshot: &Value) -> Vec<(Vec<u64>, u64, u64, u64, &str)> {
     rows(snapshot, "pin_schedule")
         .iter()
         .map(|entry| {

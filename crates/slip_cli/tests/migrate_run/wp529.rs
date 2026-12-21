@@ -4,86 +4,21 @@ use super::*;
 
 const FIRST: u64 = 1 << 63;
 
-// The rebuilt file needs the old names. Each alias also imports a better
-// overload visible only in third.cpp. The static_assert there fails on a
-// separate variable, so the diagnostic has no route to the responsible alias.
+#[path = "wp529_fixture.rs"]
+mod fixture;
+
 fn fixture(root: &Path, names: usize) {
+    fixture::sources(root, names);
     let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    let mut header = String::from(
-        "struct Base {}; struct Child : Base {};\nnamespace legacy { inline int anchor(){return 4;} }\n",
-    );
-    let mut generated = String::new();
-    let mut third = String::from("#define THIRD\n#include \"def.h\"\nusing namespace legacy;\n");
-    for i in 0..names {
-        writeln!(
-            header,
-            "#ifdef THIRD\nnamespace acme {{ constexpr int Name{i}(Child){{return 2;}} }}\n#endif\n\
-             namespace legacy {{ inline int Name{i}(int){{return 1;}} }}"
-        )
-        .unwrap();
-        writeln!(generated, "int value{i}=legacy::Name{i}(42);").unwrap();
-        writeln!(
-            third,
-            "constexpr int Name{i}(Base){{return 1;}}\nconstexpr int v{i}=Name{i}(Child{{}});\nstatic_assert(v{i}==1);"
-        ).unwrap();
-    }
-    fs::write(src.join("def.h"), header).unwrap();
-    fs::write(src.join("gen.inc"), generated).unwrap();
-    fs::write(src.join("third.cpp"), third).unwrap();
-    fs::write(
-        src.join("m.cpp"),
-        "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
-    )
-    .unwrap();
-    fs::write(root.join("policy"), "stay legacy::anchor\n").unwrap();
     write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp", "third.cpp"]);
 }
 
 fn command(root: &Path, dir: &Path, budget: usize, reuse: bool) -> std::process::Command {
-    fs::create_dir_all(dir).unwrap();
-    let src = root.join("src");
-    let mut cmd = proc::program(slip_bin());
-    cmd.env("SLIP_HARNESS", "1").env_remove("SLIP_TEST_NO_RESTORE_REUSE");
-    if !reuse {
-        cmd.env("SLIP_TEST_NO_RESTORE_REUSE", "1");
-    }
-    cmd.args([
-        "migrate",
-        "run",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "-j",
-        "1",
-        "--site-ladders",
-        "--judge-rounds",
-    ])
-    .arg(budget.to_string())
-    .arg("--db")
-    .arg(src.join("compile_commands.json"))
-    .arg("--owned")
-    .arg(&src)
-    .arg("--policy")
-    .arg(root.join("policy"))
-    .arg("--rebuilt")
-    .arg(src.join("gen.inc"))
-    .arg("--store")
-    .arg(dir.join("store"))
-    .arg("--rounds-dir")
-    .arg(dir.join("rounds"))
-    .arg("--summary")
-    .arg(dir.join("summary.json"))
-    .arg("--patch")
-    .arg(dir.join("final.patch"))
-    .arg("--relative-to")
-    .arg(&src);
-    cmd
+    fixture::command(proc::program(slip_bin()), root, dir, budget, reuse)
 }
 
-fn run(root: &Path, dir: &Path, budget: usize, reuse: bool) -> Value {
-    let output = command(root, dir, budget, reuse).output().unwrap();
+fn run(root: &Path, dir: &Path, budget: usize, reuse: bool, passes: &str) -> Value {
+    let output = command(root, dir, budget, reuse).args(["--passes", passes]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
@@ -166,11 +101,23 @@ fn published_image(dir: &Path, summary: &Value) -> (Vec<u8>, Vec<Vec<u8>>) {
 
 fn compare(root: &Path, names: usize, steps: usize, hits: &[(usize, usize)]) -> Value {
     fixture(root, names);
+    compare_runs(root, names, steps, hits, "1").0
+}
+
+fn compare_runs(
+    root: &Path,
+    pins: usize,
+    steps: usize,
+    hits: &[(usize, usize)],
+    passes: &str,
+) -> (Value, Value) {
     let on = root.join("on");
     let off = root.join("off");
-    // Give each run exactly as much budget as its physical comparisons cost.
-    let reused = run(root, &on, steps - hits.len(), true);
-    let fresh = run(root, &off, steps, false);
+    // The final failed trial must have room to schedule the restore,
+    // even if that restore ends up spending no comparison.
+    let final_hit = hits.last().is_some_and(|&(step, _)| step == steps);
+    let reused = run(root, &on, steps - hits.len() + usize::from(final_hit), true, passes);
+    let fresh = run(root, &off, steps, false, passes);
     check_steps(&on, &reused, steps, hits);
     check_steps(&off, &fresh, steps, &[]);
     for key in [
@@ -184,7 +131,7 @@ fn compare(root: &Path, names: usize, steps: usize, hits: &[(usize, usize)]) -> 
     ] {
         assert_eq!(reused.get(key).unwrap(), fresh.get(key).unwrap(), "{key}");
     }
-    assert_eq!(get_u64(&reused, "pins_added"), Some(names as u64));
+    assert_eq!(get_u64(&reused, "pins_added"), Some(pins as u64));
     assert_eq!(published_image(&on, &reused), published_image(&off, &fresh));
     let patch = fs::read(on.join("final.patch")).unwrap();
     assert!(!patch.is_empty());
@@ -194,7 +141,7 @@ fn compare(root: &Path, names: usize, steps: usize, hits: &[(usize, usize)]) -> 
     strip_accounting(&mut a);
     strip_accounting(&mut b);
     assert_eq!(a, b, "ledger, element outcomes, blame and pins");
-    reused
+    (reused, fresh)
 }
 
 #[test]
@@ -263,8 +210,112 @@ fn wp529_restart_after_control_judges_that_control_again() {
     };
     let interrupted = started();
     // Same inputs, store and checkpoints, but the comparison was in memory.
-    let summary = run(&root, &dir, 5, true);
+    let summary = run(&root, &dir, 5, true, "1");
     assert_eq!(Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap(), plan);
     assert_ne!(started(), interrupted);
     check_steps(&dir, &summary, 6, &[(5, 3)]);
+}
+
+#[test]
+fn wp529_a_split_after_two_restores_keeps_its_turns_and_deadlines() {
+    use super::wp522::schedule;
+
+    let root = test_root("wp529-deadlines");
+    let summary = compare(&root, 5, 18, &[(6, 3), (9, 3), (13, 10), (17, 14)]);
+    let passes = rows(report(&summary), "blame");
+    for (i, pass) in passes.iter().enumerate() {
+        let round = get_u64(pass, "verify_round").unwrap();
+        let read =
+            |run| json::parse(&fs::read(checkpoint(&root.join(run), round)).unwrap()).unwrap();
+        let on = read("on");
+        let off = read("off");
+        let ladder = on.get("site_ladders").unwrap();
+        assert_eq!(
+            ladder.get("pin_schedule"),
+            off.get("site_ladders").unwrap().get("pin_schedule"),
+            "driver step {}",
+            i + 1
+        );
+        // The fifth name leaves one pair still to split after two hits.
+        // Its rollback and the fresh pin turn move both reservations back
+        // one step without resetting the deadlines fixed at the split.
+        match i + 1 {
+            12 => assert_eq!(
+                schedule(ladder),
+                [(vec![3], 12, 14, 16, "split"), (vec![4], 12, 15, 18, "split")]
+            ),
+            13 => assert_eq!(
+                schedule(ladder),
+                [(vec![3], 12, 15, 16, "rollback"), (vec![4], 12, 16, 18, "rollback")]
+            ),
+            14..=16 => {
+                let [trial] = rows(pass, "trial_elements") else { panic!("expected one trial") };
+                assert_eq!(get_u64(trial, "element"), Some([12, 3, 4][i - 13]));
+            }
+            _ => (),
+        }
+    }
+}
+
+#[test]
+fn wp529_clean_restore_publishes_and_banks_the_worker_round() {
+    for passes in ["2", "1"] {
+        let root = test_root("wp529-bank");
+        let src = root.join("src");
+        fixture::sources(&root, 1);
+        // Keeping T0 also keeps the directive in legacy. That gives the
+        // generated call a path to Name0 without the redundant alias, which
+        // still breaks third.cpp. Only the pin survives isolation.
+        let header = fs::read_to_string(src.join("def.h")).unwrap();
+        fs::write(
+            src.join("def.h"),
+            format!(
+                "namespace acme {{ inline int leftover() {{return 3;}} }}\n{header}\
+             #ifndef THIRD\nnamespace legacy {{ using namespace acme; struct T0 {{}}; }}\n#endif\n"
+            ),
+        )
+        .unwrap();
+        let generated = fs::read_to_string(src.join("gen.inc")).unwrap();
+        fs::write(src.join("gen.inc"), format!(
+            "#ifdef PIN\nnamespace legacy {{ static_assert(sizeof(T0)>0); }}\n#else\n{generated}#endif\n"
+        )).unwrap();
+        fs::write(src.join("pin.cpp"), "#define PIN\n#include \"def.h\"\n#include \"gen.inc\"\n")
+            .unwrap();
+        write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp", "third.cpp", "pin.cpp"]);
+        let (on, off) = compare_runs(&root, 1, 6, &[(6, 4)], passes);
+        for (dir, summary, source) in [("on", &on, FIRST + 3), ("off", &off, FIRST + 5)] {
+            let steps = rows(report(summary), "blame");
+            assert!(rows(&steps[3], "refutations").is_empty());
+            assert_eq!(get_str(steps[3].get("isolation").unwrap(), "stage"), Some("accepted"));
+            assert_eq!(get_str(steps[4].get("isolation").unwrap(), "stage"), Some("harm"));
+            assert_eq!(get_str(steps[5].get("isolation").unwrap(), "stage"), Some("restored"));
+            assert_eq!(steps[3].get("overlay"), summary.get("overlay"));
+            let gate = rows(summary, "rounds")[0].get("publication").unwrap();
+            assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+            assert_eq!(get_u64(gate, "verify_round"), Some(source));
+            if passes == "2" {
+                let [first, next] = rows(summary, "passes") else { panic!("expected two passes") };
+                assert_eq!(get_str(first, "state"), Some("banked"));
+                assert_eq!(get_u64(first, "judge_round"), Some(source));
+                assert_eq!(get_str(next, "state"), Some("no_advance"));
+                assert_eq!(next.get("image"), first.get("image"));
+                assert_eq!(first.get("image"), rows(&on, "passes")[0].get("image"));
+                let id = Digest::from_hex(get_str(first, "image").unwrap()).unwrap();
+                let store = Store::open(&root.join(dir).join("store"), Access::Shared).unwrap();
+                let bytes = store.read_object(Object::Image, &id).unwrap().unwrap();
+                let bank = slip_model::ImageObject::from_bytes(&bytes).unwrap();
+                assert_eq!(bank.pass, 1);
+                let overlay = |key| {
+                    let bytes = store.read_object(Object::Overlay, &key).unwrap().unwrap();
+                    Overlay::from_bytes(&bytes).unwrap()
+                };
+                // The bank rebinds the judged overlay to the flattened
+                // edit set. Every other byte must still match the winner.
+                let mut expected =
+                    overlay(Digest::from_hex(get_str(summary, "overlay").unwrap()).unwrap());
+                expected.edits = bank.flat;
+                assert_eq!(overlay(bank.overlay), expected);
+            }
+        }
+    }
 }

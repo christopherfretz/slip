@@ -1097,10 +1097,11 @@ mod tests {
                 (observer, 0, expected),
                 Some(&mut diagnosed.clone()),
             );
-            evidence.diagnosed.remove(&observer).unwrap()
+            (evidence.diagnosed.remove(&observer).unwrap(), evidence.incomplete)
         };
         let good = || vec![job(observer, Some(id))];
-        let lost = |data: UnitEvidence| {
+        let lost = |(data, incomplete): (UnitEvidence, bool)| {
+            assert!(incomplete, "missing diagnostic transport must prevent control reuse");
             assert!(data.cut_short);
             assert_eq!(data.diagnostics.len(), 2);
             assert!(data.diagnostics.iter().all(|diagnostic| diagnostic.sites.is_empty()));
@@ -1108,7 +1109,7 @@ mod tests {
 
         lost(read(good(), binding));
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
-        assert_eq!(read(good(), binding), unit);
+        assert_eq!(read(good(), binding), (unit.clone(), false));
         lost(read(good(), Binding { overlay: None, ..binding }));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
         lost(read(vec![evicted, job(observer, Some(id))], binding));
@@ -1120,7 +1121,7 @@ mod tests {
         lost(read(good(), binding));
         unit.openings.clear();
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
-        assert_eq!(read(good(), binding), unit);
+        assert_eq!(read(good(), binding), (unit.clone(), false));
         unit.diagnostics[0].sites[0].hi = 9;
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), binding));

@@ -26,10 +26,7 @@ impl Snapshot {
         evidence: &Evidence,
     ) -> Option<Self> {
         let shards = &evidence.pre_shards;
-        if shards.is_empty()
-            || shards.len() != readers.len()
-            || !readers.iter().all(|o| shards.contains_key(&o.id))
-        {
+        if shards.is_empty() || !readers.iter().all(|o| shards.contains_key(&o.id)) {
             return None;
         }
         Some(Self { plan, pre, shards: shards.clone() })
