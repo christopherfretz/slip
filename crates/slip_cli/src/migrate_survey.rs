@@ -517,6 +517,7 @@ mod tests {
                     cpu_ns: 1,
                     peak_rss,
                     estimate: 0,
+                    verify: None,
                 })
                 .collect(),
         };

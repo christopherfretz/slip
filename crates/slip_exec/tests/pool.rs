@@ -464,6 +464,7 @@ fn s5_4_every_row_retry_and_logs() {
         "abort",
         "garbage",
         "wrong-observer",
+        "wrong-work",
         "no-shard",
         "hang",
         "late-output",
@@ -495,8 +496,16 @@ fn s5_4_every_row_retry_and_logs() {
     assert_eq!(ends("diagnosed"), [(1, End::Completed)]);
     assert_eq!(shard_of(store, by["diagnosed"]).outcome.status, Status::Diagnosed);
 
-    let crashes =
-        ["fail:boom", "panic", "exit:3", "abort", "garbage", "wrong-observer", "no-shard"];
+    let crashes = [
+        "fail:boom",
+        "panic",
+        "exit:3",
+        "abort",
+        "garbage",
+        "wrong-observer",
+        "wrong-work",
+        "no-shard",
+    ];
     for b in crashes {
         assert_eq!(ends(b), [(1, End::Crashed), (2, End::Crashed)], "{b}: retried once");
         let shard = shard_of(store, by[b]);
@@ -517,6 +526,9 @@ fn s5_4_every_row_retry_and_logs() {
     assert!(abort.contains("signal: 9"), "{abort}");
     assert!(abort.ends_with("slip-fake-worker: abort"), "{abort}");
     assert!(message("garbage").starts_with("protocol violation: unreadable output"));
+    assert!(
+        message("wrong-work").starts_with("protocol violation: verify work for a non-verify job")
+    );
     let wrong = message("wrong-observer");
     assert!(wrong.starts_with("protocol violation: Done for observer"), "{wrong}");
     assert!(message("no-shard").contains("which is not in the store"), "{}", message("no-shard"));
@@ -529,8 +541,8 @@ fn s5_4_every_row_retry_and_logs() {
     let hang_job = &records_of(&s.run, by["hang"])[0];
     assert!(hang_job.wall_ns >= 3_000_000_000, "{}", hang_job.wall_ns);
 
-    assert_eq!(s.statuses, [2, 1, 0, 8]);
-    assert_eq!(s.ends, [3, 14, 0, 1, 0]);
+    assert_eq!(s.statuses, [2, 1, 0, 9]);
+    assert_eq!(s.ends, [3, 16, 0, 1, 0]);
     // WP-018: the outcomes hold the first line of a message of several.
     let outcome = |b: &str| s.outcomes.iter().find(|x| x.observer == by[b].id).unwrap().clone();
     assert!(message("exit:3").contains('\n'));
@@ -661,6 +673,50 @@ fn s5_2_job_extra_reaches_the_worker() {
     }
 }
 
+/// §5.2, model §9: worker reuse, an unmeasured success, and the
+/// coordinator's failed shard must preserve which work was measured.
+#[test]
+fn s5_2_pool_publishes_verify_work_for_the_reporting_attempt_only() {
+    use slip_model::VerifyWork;
+    let dir = scratch("verify-work");
+    let obs = observers(&["measured:cold", "measured:warm", "ok", "fail:boom"]);
+    let mut opts = options(1, config(0, None));
+    opts.worker_jobs = 4;
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::Real);
+    let r =
+        run_bounded_with(open(&dir), &obs, Phase::Verify, &extra, &fake_worker(4), &opts, &sampler);
+    let s = r.result.unwrap();
+    let published = RunRecord::from_bytes(&fs::read(&s.run_path).unwrap()).unwrap();
+    assert_eq!(published, s.run);
+    let measured =
+        |i| records_of(&published, &obs[i]).into_iter().map(|j| j.verify).collect::<Vec<_>>();
+    assert_eq!(
+        measured(0),
+        [Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 })]
+    );
+    assert_eq!(
+        measured(1),
+        [Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 })]
+    );
+    assert_eq!(measured(2), [None]);
+    assert_eq!(measured(3), [None, None]);
+
+    let r = run_bounded_with(
+        r.store,
+        &obs[..2],
+        Phase::Map,
+        &JobExtra::default(),
+        &fake_worker(4),
+        &opts,
+        &sampler,
+    );
+    let map = r.result.unwrap().run;
+    assert!(map.jobs.iter().all(|j| j.end == End::Completed && j.verify.is_none()));
+    assert!(map.to_json().get("sections").unwrap().get("verify").is_none());
+}
+
 /// §5.2, §5.7: `run_with` refuses, before any worker is started, a map
 /// phase with a `post`, a verify phase with a `transform`, and a verify
 /// phase without a `post` (so `run` refuses phase `verify`): `Refused`,
@@ -760,7 +816,7 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 1, not 4",
+            "protocol violation: Ready for protocol 1, not 5",
         ),
         (
             WorkerCommand {

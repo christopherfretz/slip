@@ -2188,26 +2188,14 @@ int use() { return hdr_a() + hdr_b(); }
             rec(true, true, true, true, false, false, true)
         );
 
-        // 9c. Verify pre_image (Step 4): never decl_extents, odr_uses, or lookups
+        // 9c. Verify pre_image (Step 4): lookup facts for snapshot admission
         assert_eq!(
             crate::verify_job::pre_image_parse_options(&empty, &[]).effective_recording(),
-            rec(true, true, false, false, false, false, false)
+            rec(true, true, false, false, false, false, true)
         );
         assert_eq!(
             crate::verify_job::pre_image_parse_options(&ns_decl, &[]).effective_recording(),
-            rec(true, true, false, true, false, false, false)
-        );
-
-        // 9d. Verify overlay_again (Step 6): never decl_extents, odr_uses, or lookups
-        assert_eq!(
-            crate::verify_job::overlay_again_parse_options(&empty, &loaded_ob)
-                .effective_recording(),
-            rec(true, true, false, false, false, false, false)
-        );
-        assert_eq!(
-            crate::verify_job::overlay_again_parse_options(&ns_decl, &loaded_ob)
-                .effective_recording(),
-            rec(true, true, false, true, false, false, false)
+            rec(true, true, false, true, false, false, true)
         );
     }
 

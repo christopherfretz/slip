@@ -24,6 +24,7 @@ use slip_exec::worker::{
 use slip_model::wire::ErrorKind;
 use slip_model::{
     Command as Cmd, Digest, FileRef, Language, Observer, Origin, Outcome, Phase, Shard, Status,
+    VerifyWork,
 };
 
 // ---------------------------------------------------------------------------
@@ -120,9 +121,16 @@ fn s5_2_messages_hand_written_bytes() {
             ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) }).encode(),
             hex(&["03 07 ac 02", &rep("55", 32)]),
         ),
-        (ToCoordinator::Ready { protocol: 4, tool: "t".into() }.encode(), hex(&["01 04 01 74"])),
+        (ToCoordinator::Ready { protocol: 5, tool: "t".into() }.encode(), hex(&["01 05 01 74"])),
         (
-            ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 300 }.encode(),
+            ToCoordinator::Done {
+                observer: d(1),
+                shard: d(2),
+                cpu_ns: 3,
+                peak_rss: 300,
+                verify: None,
+            }
+            .encode(),
             hex(&["02", &rep("01", 32), &rep("02", 32), "03 ac 02"]),
         ),
         (
@@ -139,6 +147,31 @@ fn s5_2_messages_hand_written_bytes() {
         ToWorker::decode(&cases[2].1).unwrap(),
         ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) })
     );
+}
+
+/// §5.2: tag 4 extends a Done with the measured work. A truncated
+/// measured completion must never decode as an unmeasured one.
+#[test]
+fn s5_2_verify_done_bytes() {
+    let message = ToCoordinator::Done {
+        observer: d(1),
+        shard: d(2),
+        cpu_ns: 3,
+        peak_rss: 300,
+        verify: Some(VerifyWork { frontend_runs: 128, pre_cached: false, snapshot_bytes: 4096 }),
+    };
+    let mut bytes = hex(&["04", &rep("01", 32), &rep("02", 32), "03 ac 02 80 01 00 80 20"]);
+    assert_eq!(message.encode(), bytes);
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap(), message);
+    for n in 0..bytes.len() {
+        assert_eq!(ToCoordinator::decode(&bytes[..n]).unwrap_err().kind, ErrorKind::Truncated);
+    }
+    // A redundant last group in snapshot_bytes, then a non-boolean pre_cached.
+    *bytes.last_mut().unwrap() = 0;
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
+    bytes.truncate(bytes.len() - 3);
+    bytes.extend_from_slice(&[2, 0]);
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
 }
 
 #[test]
@@ -164,7 +197,13 @@ fn s5_2_messages_round_trip() {
     }
     let to_coordinator = [
         ToCoordinator::Ready { protocol: PROTOCOL, tool: "slip 0.0.0".into() },
-        ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: u64::MAX, peak_rss: 0 },
+        ToCoordinator::Done {
+            observer: d(1),
+            shard: d(2),
+            cpu_ns: u64::MAX,
+            peak_rss: 0,
+            verify: None,
+        },
         ToCoordinator::Failed { observer: d(3), message: "ünïcode\nline".into() },
         ToCoordinator::Failed { observer: d(3), message: String::new() },
     ];
@@ -176,7 +215,7 @@ fn s5_2_messages_round_trip() {
 /// §5.2 "Protocol 3": the last three fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 4);
+    assert_eq!(PROTOCOL, 5);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -390,7 +429,7 @@ fn s5_2_messages_rejected() {
         let e = ToWorker::decode(&bytes).unwrap_err();
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 0));
     }
-    for bytes in [hex(&["00"]), hex(&["04"])] {
+    for bytes in [hex(&["00"]), hex(&["05"])] {
         let e = ToCoordinator::decode(&bytes).unwrap_err();
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 0));
     }
@@ -403,7 +442,9 @@ fn s5_2_messages_rejected() {
     for n in 1..w.len() {
         assert!(ToWorker::decode(&w[..n]).is_err(), "prefix {n} of a Job decoded");
     }
-    let c = ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 4 }.encode();
+    let c =
+        ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 4, verify: None }
+            .encode();
     for n in 1..c.len() {
         assert_eq!(ToCoordinator::decode(&c[..n]).unwrap_err().kind, ErrorKind::Truncated);
     }
@@ -568,6 +609,35 @@ fn s5_2_serve_in_process() {
         assert_eq!(Shard::from_bytes(&bytes).unwrap(), ok_shard(j));
     }
     assert!(fs::read_dir(s.join("tmp")).unwrap().next().is_none());
+}
+
+/// A cache hit changes the measured work, never the deterministic shard.
+#[test]
+fn s5_2_serve_verify_measurements_are_job_local_and_leave_the_shard_unchanged() {
+    let s = scratch("verify-work");
+    let j = Job { phase: Phase::Verify, ..job(&s, "ok") };
+    let id = slip_model::formats::content_id(&ok_shard(&j).to_bytes()).unwrap();
+    let expected = [
+        Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 }),
+        Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 }),
+        None,
+    ];
+    let mut reports = expected.into_iter();
+    let task = Make(move |j: &Job| {
+        if let Some(work) = reports.next().unwrap() {
+            slip_exec::worker::set_verify_work(work);
+        }
+        Ok(ok_shard(j))
+    });
+    let input = frames(&vec![ToWorker::Job(Box::new(j)); 3]);
+    let mut out = Vec::new();
+    serve(task, &options(3), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 4);
+    for (answer, want) in got[1..].iter().zip(expected) {
+        let ToCoordinator::Done { shard, verify, .. } = answer else { panic!("{answer:?}") };
+        assert_eq!((*shard, *verify), (id, want));
+    }
 }
 
 #[test]
