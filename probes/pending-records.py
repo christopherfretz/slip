@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""WP-553. Read a retained migration store, one JSON line per pending refutation.
+
+python3 pending-records.py STORE /path/to/slip [--summary FILE]
+Uses the exact verification shard's binding to select the overlay. The
+default input ID and edit span lists cover the opener and its definition
+files. Pass --all-inputs to include every file seen by that observer.
+Output includes original paths. Keep it with the store.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
+        raise ValueError(f"invalid record id {value!r}")
+    return value
+
+
+def groups(blob):
+    """Decode the section 52 blob as encoded in migrate_run/pending.rs."""
+    pos = 0
+
+    def uv():
+        nonlocal pos
+        value = 0
+        for shift in range(0, 64, 7):
+            byte = blob[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128 and value < 1 << 64:
+                return value
+        raise ValueError("invalid unsigned integer")
+
+    def string():
+        nonlocal pos
+        n = uv()
+        pos += n
+        if pos > len(blob):
+            raise ValueError("short byte string")
+        return blob[pos - n:pos].decode("utf-8", "surrogateescape")
+
+    def span():
+        return [string(), uv(), uv()]
+
+    rows = []
+    for _ in range(uv()):
+        op, line, column, unknown = span(), uv(), uv(), uv()
+        if unknown not in (0, 1):
+            raise ValueError("invalid unknown flag")
+        rows.append(dict(opener=op, line=line, column=column, unknown=bool(unknown),
+                         causes=[string() for _ in range(uv())],
+                         definitions=[span() for _ in range(uv())]))
+    if pos != len(blob):
+        raise ValueError("trailing bytes in section 52 blob")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("store", type=Path)
+    parser.add_argument("slip", type=Path)
+    parser.add_argument("--summary", type=Path)
+    parser.add_argument("--all-inputs", action="store_true")
+    args = parser.parse_args()
+    store = args.store
+    candidates = [p / n for p in (store.parent, store) for n in ("summary.json", "summary")]
+    summary = args.summary or next((p for p in candidates if p.is_file()), None)
+    if not summary:
+        parser.error("specify --summary FILE when the summary is not beside the store")
+    data = json.loads(summary.read_bytes())
+    plan = identifier(data["plan"])
+    rounds = {int(r["round"]): r for r in data["rounds"]}
+
+    def dump(path):
+        return json.loads(subprocess.check_output([args.slip.resolve(), "dump", path]))["sections"]
+
+    def shard(phase, number, observer):
+        path = store / "shards" / plan / f"{phase}.{number}" / f"{observer}.shard"
+        sections = dump(path)
+        h = sections["header"]
+        if (h["observer"], h["phase"], int(h["round"])) != (observer, phase, number):
+            raise ValueError(f"shard header mismatch at {path}")
+        return sections
+
+    @lru_cache(maxsize=1)
+    def overlay_files(overlay):
+        image = dump(store / "overlays" / f"{identifier(overlay)}.ovly")["overlay"]
+        return {f["path"]: [[int(s[k]) for k in ("pre_lo", "pre_hi", "post_lo", "post_hi")]
+                            for s in f["spans"]] for f in image["files"]}
+
+    def evidence(sections):
+        sites = sections.get("pending_sites")
+        rows = groups((store / "blobs" / identifier(sites)).read_bytes()) if sites else None
+        return {"44": sections.get("ownership_pending"), "52": sites, "groups": rows}
+
+    def record(row):
+        observer = identifier(row["observer"])
+        gate = rounds[int(row["round"])]["publication"]
+        verify = int(gate["verify_round"])
+        pre = shard("map", 0, observer)
+        post = shard("verify", verify, observer)
+        binding = post["binding"]
+        overlay = binding["overlay"]
+        spans = overlay_files(overlay)
+        before, after = evidence(pre), evidence(post)
+        paths = {row["place"]["file"]}
+        for side in (before, after):
+            for g in side["groups"] or []:
+                paths.add(g["opener"][0])
+                paths.update(d[0] for d in g["definitions"])
+        a, b = ({f["path"]: f["content"] for f in s["inputs"]} for s in (pre, post))
+        all_paths = a.keys() | b.keys()
+        changed = sorted(p for p in all_paths if a.get(p) != b.get(p))
+        if args.all_inputs:
+            paths.update(all_paths)
+        return dict(refutation=row, verify_round=verify, overlay=overlay,
+                    declared=binding["declared"], survey=before, judged=after,
+                    inputs_changed=changed,
+                    files={p: dict(pre=a.get(p), post=b.get(p), spans=spans.get(p, []))
+                           for p in sorted(paths)})
+
+    errors = total = 0
+    for row in data["refutations"]:
+        if row["cause"] != "ownership_pending":
+            continue
+        total += 1
+        try:
+            result = record(row)
+        except (KeyError, IndexError, OSError, ValueError, TypeError, subprocess.CalledProcessError) as exc:
+            result = dict(refutation=row, error=str(exc))
+            errors += 1
+        print(json.dumps(result, separators=(",", ":")), flush=True)
+    print(f"{total} pending refutations, {errors} unreadable", file=sys.stderr)
+    return int(errors != 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
