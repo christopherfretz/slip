@@ -104,6 +104,28 @@ impl Driver {
         Ok(round)
     }
 
+    /// Only the advertisement can change on a repeat. The caller closes
+    /// over one frozen overlay, its obligations and the same set of readers.
+    pub fn compare_imports<T>(
+        &mut self,
+        image: Digest,
+        mut round: u64,
+        mut advertised: BTreeSet<Digest>,
+        mut compare: impl FnMut(u64, &BTreeSet<Digest>) -> Result<(T, BTreeSet<Digest>)>,
+    ) -> Result<std::ops::ControlFlow<&'static str, (u64, T)>> {
+        loop {
+            let (result, actual) = compare(round, &advertised)?;
+            if advertised == actual {
+                return Ok(std::ops::ControlFlow::Continue((round, result)));
+            }
+            if !self.import_rechecks.insert(image) {
+                return Ok(std::ops::ControlFlow::Break("created_set_not_stable"));
+            }
+            advertised = actual;
+            round = self.take_gate_round()?;
+        }
+    }
+
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
         std::mem::take(&mut self.pending_pairs).into_keys()
     }
@@ -775,6 +797,28 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp516_a_second_change_never_gets_a_third_comparison() {
+        let mut driver = Driver::default();
+        let image = Digest([1; 32]);
+        let round = driver.take_round().unwrap();
+        let mut reads = 0;
+        let answer = driver
+            .compare_imports(image, round, BTreeSet::new(), |at, keys| {
+                assert_eq!(at, round + reads);
+                assert_eq!(keys.len() as u64, reads);
+                reads += 1;
+                assert!(reads <= 2, "a second retry was permitted");
+                let mut actual = keys.clone();
+                actual.insert(Digest([reads as u8; 32]));
+                Ok(((), actual))
+            })
+            .unwrap();
+        assert_eq!(answer, std::ops::ControlFlow::Break("created_set_not_stable"));
+        assert_eq!(reads, 2);
+        assert_eq!(driver.import_rechecks, BTreeSet::from([image]));
+    }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {

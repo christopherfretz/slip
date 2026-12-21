@@ -1116,7 +1116,7 @@ impl Projection {
         let mut transition = Transition::default();
         let mut pending = None;
         // The terminal reset gets a confirmation, never another choice.
-        'sweep: loop {
+        loop {
             if let Some(round) = pending.take() {
                 self.flush(basis, round, &counts, terminal)?;
             }
@@ -1277,42 +1277,39 @@ impl Projection {
             // EDTS NoEdit is an identity image. The judge and the emitted
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
-            let mut created = self.trials.created(&set);
-            let mut round = if recheck || pass == budget {
+            let created = self.trials.created(&set);
+            let round = if recheck || pass == budget {
                 driver.take_gate_round()?
             } else {
                 driver.take_round()?
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             let mut cpu = 0;
-            let (report, checked) = loop {
-                let declared = declare(applied, &created)?;
-                let declared_id =
-                    basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-                judges += 1;
-                let (report, checked, cost) = basis.compare(
-                    round,
-                    (overlay_id, &image),
-                    (&declared, declared_id),
-                    &sites,
-                    Some(&mut evidence),
-                    err,
-                )?;
-                cpu += cost;
-                self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
-                let actual = self.trials.created(&set);
-                if created == actual {
-                    break (report, checked);
-                }
-                // An extra comparison only changes the declared additions.
-                // It cannot spend another repair choice or change the image.
-                if !driver.import_rechecks.insert(overlay_id) {
+            let comparison =
+                driver.compare_imports(overlay_id, round, created, |round, created| {
+                    let declared = declare(applied, created)?;
+                    let declared_id =
+                        basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
+                    judges += 1;
+                    let (report, checked, cost) = basis.compare(
+                        round,
+                        (overlay_id, &image),
+                        (&declared, declared_id),
+                        &sites,
+                        Some(&mut evidence),
+                        err,
+                    )?;
+                    cpu += cost;
+                    self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
+                    Ok(((report, checked), self.trials.created(&set)))
+                })?;
+            let (round, (report, checked)) = match comparison {
+                std::ops::ControlFlow::Continue(ok) => ok,
+                std::ops::ControlFlow::Break(reason) => {
                     gate = None;
-                    stop = "created_set_not_stable";
-                    break 'sweep;
+                    stop = reason;
+                    break;
                 }
-                created = actual;
-                round = driver.take_gate_round()?;
             };
             if recheck {
                 self.withdrawal.rechecks.push(round);
