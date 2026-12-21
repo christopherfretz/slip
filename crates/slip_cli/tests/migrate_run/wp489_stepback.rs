@@ -322,6 +322,42 @@ fn wp489_macro_opens_namespace_and_specializes() {
 }
 
 #[test]
+fn wp489_first_image_after_replan_uses_the_new_ordinary_set() {
+    let root = test_root("wp489-first-image");
+    let source = r"#define XX(x) (#x, x)
+namespace legacy { int f() { return 0; } }
+int main() { return XX(legacy::f()); }
+namespace legacy { int spare() { return 42; } }
+";
+    let run = |policy| {
+        let summary = run_with_options(&root, "2", source, policy, &[], &["--site-ladders"]);
+        capture(&root, summary, &[])
+    };
+    let after = run("");
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    let before = run("stay legacy::f\n");
+    let ladder = report(&after.summary);
+    let [pin, first] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let [replan] = rows(ladder, "replans") else { panic!("{ladder:?}") };
+    assert_eq!(replan.get("verify_round"), pin.get("verify_round"));
+    assert_ne!(id(pin, "overlay"), id(first, "overlay"));
+    assert_eq!(after.edits.round, 2);
+
+    // The pre-pinned map succeeded on its first projection. Give that
+    // ordinary set the new map's provenance (validated by capture) and
+    // require its exact overlay ID on the very next judgment after the pin.
+    assert_eq!(rows(report(&before.summary), "blame").len(), 1);
+    assert_eq!(before.edits.round, 1);
+    let mut expected = before.edits;
+    expected.round = after.edits.round;
+    expected.basis = after.edits.basis;
+    let mut overlay = before.overlay;
+    overlay.edits = content_id(&expected.to_bytes()).unwrap();
+    assert_eq!(overlay.edits, after.overlay.edits);
+    assert_eq!(content_id(&overlay.to_bytes()).unwrap(), id(first, "overlay"));
+}
+
+#[test]
 fn wp489_stringized_pin_replans_the_whole_edit_set() {
     let root = test_root("wp489-stringized");
     let source = r"namespace legacy { int f() { return 0; } }
