@@ -143,6 +143,7 @@ impl Transition {
         if let Some(round) = before.batch.evidence_round {
             p.trace.ledger.audit.rollback(round);
         }
+        p.restored = true;
         p.ladders = before.ladders;
         p.pins = before.pins;
         p.shared_writes = before.shared_writes;
