@@ -1889,6 +1889,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 
