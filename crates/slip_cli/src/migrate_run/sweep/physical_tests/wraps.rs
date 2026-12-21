@@ -266,7 +266,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         let mut verdict = publication::Verdict::default();
         verdict.rejected.entry(HELD).or_default().points.push((0, offset));
         let mut failures = BTreeMap::new();
-        p.attribute(&verdict, &overlay, &Default::default(), &mut failures);
+        p.attribute(&verdict, &overlay, &BTreeMap::new(), &mut failures);
         assert_eq!(failures.contains_key(&origin), hits);
     }
     // A replacement of this brace invalidates the extent, even without a
@@ -277,7 +277,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         file.spans.push(OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo + 38, post_hi: lo + 40 });
         file.post.size += 2 - (hi - lo);
         let mut failures = BTreeMap::new();
-        p.attribute(&publication::Verdict::default(), &image, &Default::default(), &mut failures);
+        p.attribute(&publication::Verdict::default(), &image, &BTreeMap::new(), &mut failures);
         assert_eq!(failures.contains_key(&origin), lost, "{lo}..{hi}");
     }
 }

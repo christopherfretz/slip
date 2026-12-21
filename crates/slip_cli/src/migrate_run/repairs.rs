@@ -41,6 +41,15 @@ struct Wrap {
     halves: BTreeSet<Site>,
 }
 
+impl Wrap {
+    fn contains(&self, r: &Range) -> bool {
+        self.slots.chunks_exact(2).any(|pair| {
+            let (lead, trail) = (&pair[0].0, &pair[1].0);
+            lead.path == r.path && lead.at <= r.lo && r.hi <= trail.at
+        })
+    }
+}
+
 pub(super) struct Choice {
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
@@ -283,10 +292,7 @@ impl Trials {
                     w.round == round
                         && keys.is_subset(&w.closed)
                         && keys.iter().all(|k| self.pending.contains_key(k))
-                        && w.slots.chunks_exact(2).any(|pair| {
-                            let (lead, trail) = (&pair[0].0, &pair[1].0);
-                            lead.path == r.path && lead.at <= r.lo && r.hi <= trail.at
-                        })
+                        && w.contains(r)
                 })
             {
                 keys.clear();
