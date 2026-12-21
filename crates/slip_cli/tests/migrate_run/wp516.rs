@@ -6,6 +6,7 @@ use slip_digest::{Input, ReadOnly, records::records};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::keys::{KeyKind, RuleTable};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 const MOVED: &str = "namespace legacy {constexpr int choose(long){return 1;}}";
 const RESIDENT: &str = "namespace acme {constexpr int choose(int){return 2;}}";
@@ -62,7 +63,10 @@ fn wp516_template_and_two_residents_list_each_actual_target() {
     ] {
         let root = test_root(&format!("wp516-{tag}"));
         let header = format!("{residents}\n{MOVED}");
-        let body = (0..calls).map(|i| format!("int v{i}=choose(1L);\n")).collect::<String>();
+        let mut body = String::new();
+        for i in 0..calls {
+            writeln!(body, "int v{i}=choose(1L);").unwrap();
+        }
         let result = trial(&root, &header, &body, &[]);
         let [alias] = rows(report(&result), "aliases") else { panic!("{result:?}") };
         check_trial(&header, alias, count);
