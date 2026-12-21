@@ -1363,12 +1363,13 @@ fn whole_unit(
 pub(crate) fn directives(
     w: &mut Walk<'_>,
     written: &[crate::units::Written],
+    gaps: &HashMap<DeclId, crate::nominations::Source>,
 ) -> BTreeMap<Digest, Option<Vec<crate::DirectiveOccurrence>>> {
     let mut out = BTreeMap::new();
     for u in written.iter().filter(|u| u.kind == KeyKind::UsingDirective) {
         let list = out.entry(u.key).or_insert_with(|| Some(Vec::new()));
         if let Some(items) = list {
-            if let Some(occurrence) = directive_occurrence(w, u) {
+            if let Some(occurrence) = directive_occurrence(w, u, gaps) {
                 items.push(occurrence);
             } else {
                 *list = None;
@@ -1381,6 +1382,7 @@ pub(crate) fn directives(
 fn directive_occurrence(
     w: &mut Walk<'_>,
     u: &crate::units::Written,
+    gaps: &HashMap<DeclId, crate::nominations::Source>,
 ) -> Option<crate::DirectiveOccurrence> {
     let d = u.entity?;
     if u.cause().is_some()
@@ -1419,7 +1421,13 @@ fn directive_occurrence(
     } else {
         (u.key, false)
     };
-    Some(crate::DirectiveOccurrence { whole, moved_parent, site, evidence: None })
+    Some(crate::DirectiveOccurrence {
+        whole,
+        moved_parent,
+        site,
+        evidence: None,
+        gap: gaps.get(&d).cloned(),
+    })
 }
 
 /// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace

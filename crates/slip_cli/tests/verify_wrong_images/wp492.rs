@@ -217,6 +217,17 @@ fn wp492_inexact_defaulted_comparison_refuses() {
     c.refused();
     assert_eq!(c.count("nomination_gap.unrecorded_candidates"), 2);
     assert_eq!(c.result.findings.len(), 2);
+    assert!(
+        c.shards[0]
+            .verdict
+            .as_ref()
+            .unwrap()
+            .findings
+            .iter()
+            .all(|f| { f.name.contains("inexact witness list") && f.name.contains("a.cpp@") }),
+        "{:?}",
+        c.result.findings
+    );
 }
 
 #[test]
