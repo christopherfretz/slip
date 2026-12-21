@@ -322,7 +322,11 @@ fn wp476_every_choice_refutes_and_confirmation_stays_within_the_bound() {
     let [first, next] = rows(&result, "passes") else { panic!() };
     assert_eq!(get_str(first, "state"), Some("banked"));
     assert_eq!(get_str(next, "state"), Some("no_advance"));
-    assert_eq!(get_u64(&result, "sweeps"), Some(10));
+    // Each pass tries the widened forwarder once. Both repeats must
+    // be charged without spending another choice on the same image.
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
+    assert_eq!(get_u64(&result, "widening_count"), Some(0));
+    assert_eq!(get_u64(&result, "sweeps"), Some(12));
     let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
     let (confirmation, choices) = rows(ladder, "blame").split_last().unwrap();
