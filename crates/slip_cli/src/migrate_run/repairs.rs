@@ -51,6 +51,7 @@ impl Wrap {
 }
 
 pub(super) struct Choice {
+    pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
@@ -345,14 +346,16 @@ impl Trials {
                 kind = "macro_body";
             }
         }
-        let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        let direct = keys;
+        let keys: BTreeSet<_> =
+            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { kind, keys, trial: false };
+                return Choice { direct, kind, keys, trial: false };
             }
         }
         let (path, lo, hi) = match at {
@@ -370,7 +373,7 @@ impl Trials {
             ("created", Value::Array(added)),
             ("text", Value::Str(spelling)),
         ]));
-        Choice { kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
+        Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
     }
 }
 

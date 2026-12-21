@@ -457,6 +457,7 @@ fn run_wide(
 #[derive(Clone, Default)]
 pub(super) struct Signals {
     pub readers: BTreeSet<Digest>,
+    pub helped: BTreeSet<Digest>,
     pub first: Option<bool>,
     pub vote: bool,
 }
@@ -465,9 +466,9 @@ impl Signals {
     pub fn quality(&self) -> super::sweep::ledger::Quality {
         use super::sweep::ledger::Quality;
         match (self.vote, self.first) {
-            (true, _) | (_, None) => Quality::Vote,
+            (true, _) => Quality::Vote,
             (_, Some(true)) => Quality::Root,
-            (_, Some(false)) => Quality::Follow,
+            (_, Some(false) | None) => Quality::Follow,
         }
     }
 }
@@ -477,6 +478,8 @@ pub(super) struct Round {
     pub sites: BTreeMap<Site, Signals>,
     pub declarations: BTreeMap<Digest, Signals>,
     pub first: BTreeMap<Digest, Target>,
+    pub newly_rejected: Vec<Value>,
+    pub elements: Vec<Value>,
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
@@ -509,7 +512,10 @@ impl Round {
         };
         if let Some(signals) = signals {
             signals.readers.extend(reader);
-            signals.vote |= reason != "diagnostic";
+            if matches!(reason, "finding" | "binding" | "spelling") {
+                signals.vote = true;
+                signals.helped.extend(reader);
+            }
         }
         let value = match target {
             Target::Edited(site) | Target::Unedited(site) => {
@@ -608,6 +614,9 @@ impl Round {
             };
             if let Some(signals) = signals {
                 signals.first = Some(first || signals.first == Some(true));
+                if first {
+                    signals.helped.insert(id);
+                }
             }
             let mut detail = diagnostic_detail(d);
             if let Value::Object(fields) = &mut detail {
@@ -647,6 +656,8 @@ impl Round {
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
             ("run_wide", evidence),
+            ("newly_rejected", Value::Array(std::mem::take(&mut self.newly_rejected))),
+            ("trial_elements", Value::Array(std::mem::take(&mut self.elements))),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),

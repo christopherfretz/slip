@@ -214,6 +214,7 @@ pub(crate) struct Baseline {
 
 #[derive(Default)]
 pub(crate) struct Ledger {
+    pub(super) audit: evidence::Audit,
     pub refuted: BTreeMap<Choice, Refutation>,
     pub confirmed: BTreeMap<Choice, u64>,
     pub previous: Option<Baseline>,
@@ -309,7 +310,7 @@ impl Projection {
         checked: &MigrationReport,
         verdict: &publication::Verdict,
         base_readers: &BTreeSet<Digest>,
-        blame: &blame::Round,
+        blame: &mut blame::Round,
         overlay: Digest,
     ) {
         let ledger = &mut self.trace.ledger;
@@ -326,16 +327,14 @@ impl Projection {
             if ledger.refuted.contains_key(&choice) {
                 repeats += 1;
             }
-            if let Some(&reason) = blame.failures.get(at) {
+            if blame.failures.contains_key(at) {
                 refuted.insert(choice.site.clone());
                 let quality = if self.checked_slots.get(at) == Some(&SiteAnswer::Refuted) {
                     Quality::Vote
                 } else if let Some(row) = blame.sites.get(at) {
                     row.quality()
-                } else if reason == "diagnostic" {
-                    Quality::Follow
                 } else {
-                    Quality::Vote
+                    Quality::Follow
                 };
                 learned.push((choice, quality));
             } else if self.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) {
@@ -377,6 +376,7 @@ impl Projection {
             verify_round: round,
             score,
         };
+        ledger.audit.measure(ledger.previous.as_ref(), &current, blame, &self.ladders, table);
         if uncertain.is_empty() && ledger.best.as_ref().is_none_or(|b| score < b.score) {
             ledger.best = Some(current.clone());
         }

@@ -25,6 +25,7 @@ use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
 mod directives;
+mod evidence;
 pub(super) mod ledger;
 mod transition;
 mod withdraw;
@@ -472,7 +473,8 @@ impl PinCause<'_> {
 
 impl Projection {
     fn record_pin(&mut self, key: Digest, cause: PinCause<'_>) {
-        let (record, line) = cause.record(key, self.class_json(cause.at));
+        let (mut record, line) = cause.record(key, self.class_json(cause.at));
+        self.trace.ledger.audit.settled(key, &mut record);
         self.evidence.push(record);
         self.explain.push_str(&line);
     }
@@ -666,7 +668,8 @@ impl Projection {
                 .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
                 .collect();
             let direct = subjects.clone();
-            let (keys, kind) = if let Some(cx) = context {
+            let (keys, kind, element) = if let Some(cx) = context {
+                let before = self.trials.records.len();
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -677,12 +680,24 @@ impl Projection {
                     round,
                 );
                 changed |= choice.trial;
+                let element = self.trials.records.get(before).map(|record| {
+                    self.trace.ledger.audit.propose(
+                        round,
+                        &Source::Site(at.clone()),
+                        choice.kind,
+                        &choice.direct,
+                        &choice.keys,
+                        record,
+                        cx.table,
+                        &self.ladders,
+                    )
+                });
                 if choice.kind == "forwarder" {
                     continue;
                 }
-                (choice.keys, choice.kind)
+                (choice.keys, choice.kind, element)
             } else {
-                (subjects, "hard_pin")
+                (subjects, "hard_pin", None)
             };
             self.impacts.push(Impact { source: Source::Site(target), kind, keys: keys.clone() });
             changed |= number != 0;
@@ -695,7 +710,11 @@ impl Projection {
                 if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
                     adopted.insert(key, cause);
                     if kind == "wrap" {
-                        self.trials.pending.insert(key, cause.record(key, self.class_json(at)));
+                        let (mut record, line) = cause.record(key, self.class_json(at));
+                        if let Some(id) = element {
+                            self.trace.ledger.audit.pin(id, key, &mut record);
+                        }
+                        self.trials.pending.insert(key, (record, line));
                     } else {
                         // The identity closure is part of the same atomic
                         // repair. Only direct subjects own the diagnostic.
@@ -711,7 +730,12 @@ impl Projection {
                                 ("unit", Value::Bool(true)),
                             ]));
                         } else {
-                            self.record_pin(key, cause);
+                            let (record, line) = cause.record(key, self.class_json(at));
+                            self.evidence.push(record);
+                            self.explain.push_str(&line);
+                        }
+                        if let (Some(id), Some(row)) = (element, self.evidence.last_mut()) {
+                            self.trace.ledger.audit.pin(id, key, row);
                         }
                     }
                     changed |= added;
@@ -969,6 +993,7 @@ impl Projection {
         let guards = self.live_guards();
         json_obj(vec![
             ("ledger", self.trace.ledger.report()),
+            ("elements", self.trace.ledger.audit.json()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
@@ -1066,6 +1091,7 @@ impl Projection {
                 for (key, _) in std::mem::take(&mut self.trials.pending) {
                     self.pins.remove(&key);
                 }
+                self.trace.ledger.audit.remove_unjudged();
                 self.replan(basis.round, basis_id, round);
                 self.trace.counts = counts;
                 self.trace.blame = self.blame;
@@ -1255,7 +1281,7 @@ impl Projection {
                     &checked,
                     &verdict,
                     &BTreeSet::new(),
-                    &blame,
+                    &mut blame,
                     overlay_id,
                 );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
@@ -1286,7 +1312,7 @@ impl Projection {
                     &checked,
                     &verdict,
                     &BTreeSet::new(),
-                    &blame,
+                    &mut blame,
                     overlay_id,
                 );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
@@ -1308,6 +1334,7 @@ impl Projection {
                         &bindings,
                         &base_readers,
                         &self.ladders,
+                        &mut blame.sites.entry(at.physical()).or_default().helped,
                     );
                 }
             }
@@ -1353,7 +1380,7 @@ impl Projection {
                 &checked,
                 &verdict,
                 &base_readers,
-                &blame,
+                &mut blame,
                 overlay_id,
             );
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
@@ -1620,6 +1647,16 @@ impl Projection {
                 ("created", Value::Array(vec![])),
                 ("text", Value::Str(String::new())),
             ]));
+            let id = self.trace.ledger.audit.propose(
+                round,
+                &Source::Unit(target),
+                "hard_pin",
+                &BTreeSet::from([target]),
+                &keys,
+                self.trials.records.last().unwrap(),
+                context.table,
+                &self.ladders,
+            );
             self.impacts.push(Impact {
                 source: Source::Unit(target),
                 kind: "hard_pin",
@@ -1640,6 +1677,7 @@ impl Projection {
                         ("classes", Value::Array(vec![Value::Str("unit".into())])),
                         ("target", Value::Str(target.to_string())),
                     ]));
+                    self.trace.ledger.audit.pin(id, key, self.evidence.last_mut().unwrap());
                 }
             }
         }

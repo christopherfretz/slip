@@ -20,6 +20,7 @@ pub struct Physical {
     /// the same subjects. Used to join a primary to a body specialisation.
     pub root_names: BTreeSet<Range>,
     links: Links,
+    edge_kinds: BTreeMap<(Digest, Digest), &'static str>,
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
     pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
@@ -78,6 +79,8 @@ impl Physical {
         readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
         links: &Links,
+        shared: &BTreeSet<(Digest, Digest)>,
+        friends: &std::collections::HashSet<(Digest, Digest)>,
         holds: &[(Vec<u8>, HoldRow)],
     ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
         let rule = &options.rule;
@@ -89,7 +92,26 @@ impl Physical {
         }
         for (&a, bs) in links {
             for &b in bs {
+                use slip_model::designator::DesignatorHow;
+                use slip_model::keys::KeyKind;
                 self.tie(a, b);
+                let pair = super::unordered_link(a, b);
+                let how =
+                    |key| entities.get(key).and_then(|e| e.designator.as_ref()).map(|d| d.how);
+                let kind = if friends.contains(&pair) {
+                    "friend_first"
+                } else if shared.contains(&pair) {
+                    "shared_text"
+                } else if entities.get(&b).is_some_and(|e| e.kind == KeyKind::DeductionGuide) {
+                    "guide"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::BlockFirst)) {
+                    "block_scope"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::FriendFirst)) {
+                    "friend_first"
+                } else {
+                    "primary_specialization"
+                };
+                self.edge_kinds.insert(pair, kind);
             }
         }
         for (file, row) in holds {
@@ -196,6 +218,31 @@ impl Physical {
     pub fn tie(&mut self, primary: Digest, dependent: Digest) {
         self.links.entry(primary).or_default().insert(dependent);
         self.links.entry(dependent).or_default().insert(primary);
+    }
+
+    /// One shortest path to every indirect key. The graph and its
+    /// traversal are independent of the proposed repair order.
+    pub fn closure_edges(
+        &self,
+        roots: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, (Digest, &'static str)> {
+        let mut edges = BTreeMap::new();
+        let mut todo: std::collections::VecDeque<_> = roots.iter().copied().collect();
+        let mut seen = roots.clone();
+        while let Some(from) = todo.pop_front() {
+            for &to in self.links.get(&from).into_iter().flatten() {
+                if seen.insert(to) {
+                    let kind = self
+                        .edge_kinds
+                        .get(&super::unordered_link(from, to))
+                        .copied()
+                        .unwrap_or("primary_specialization");
+                    edges.insert(to, (from, kind));
+                    todo.push_back(to);
+                }
+            }
+        }
+        edges
     }
 
     /// Close a single judge repair without consulting any other site's ties.
