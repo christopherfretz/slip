@@ -844,6 +844,48 @@ impl Projection {
         self.select_best(pins);
     }
 
+    fn requires_split(&self, blame: &blame::Round, isolating: bool, fresh: bool) -> bool {
+        let audit = &self.trace.ledger.audit;
+        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
+        let spent_single = audit.spent_single(self.last_round);
+        let fresh_failed = fresh
+            && (grew
+                || !blame.new_unlocated.is_empty()
+                || !blame.newly_rejected.is_empty()
+                || audit
+                    .measured
+                    .iter()
+                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
+        !audit.measured.is_empty()
+            && (fresh_failed
+                || (!isolating
+                    && ((grew && !spent_single)
+                        || !blame.uncharged.is_empty()
+                        || !blame.new_unlocated.is_empty())))
+    }
+
+    fn start_subset(&mut self, q: &mut Isolation) -> bool {
+        // Count actual controls and probes, excluding restores and unrelated fresh turns.
+        if !q.fresh && (q.control.is_none() || !q.active.is_empty()) {
+            q.comparisons += 1;
+        }
+        let fresh = std::mem::take(&mut q.fresh);
+        if fresh {
+            q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
+            for &id in &q.active {
+                self.trace.ledger.audit.elements[id].isolation = Some(Evidence {
+                    round: self.last_round,
+                    uncharged: BTreeSet::new(),
+                    state: "fresh_turn",
+                    control: q.control().map(|c| (c.verify_round, c.overlay)),
+                    since: q.accepted.clone(),
+                });
+            }
+        }
+        self.trace.ledger.audit.measured.clear();
+        fresh
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
@@ -868,23 +910,7 @@ impl Projection {
         {
             ledger.audit.advance_readers(current, steps.take().unwrap(), blame);
         }
-        let audit = &self.trace.ledger.audit;
-        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
-        let spent_single = audit.spent_single(self.last_round);
-        let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
-            && (grew
-                || !blame.new_unlocated.is_empty()
-                || !blame.newly_rejected.is_empty()
-                || audit
-                    .measured
-                    .iter()
-                    .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
-        if !audit.measured.is_empty()
-            && (fresh_failed
-                || (ongoing.is_none()
-                    && ((grew && !spent_single)
-                        || !blame.uncharged.is_empty()
-                        || !blame.new_unlocated.is_empty())))
+        if self.requires_split(blame, ongoing.is_some(), ongoing.as_ref().is_some_and(|q| q.fresh))
         {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.
@@ -898,24 +924,7 @@ impl Projection {
         let Some(mut q) = ongoing else {
             return false;
         };
-        // Count actual controls and probes, excluding restores and unrelated fresh turns.
-        if !q.fresh && (q.control.is_none() || !q.active.is_empty()) {
-            q.comparisons += 1;
-        }
-        let fresh = std::mem::take(&mut q.fresh);
-        if fresh {
-            q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
-            for &id in &q.active {
-                self.trace.ledger.audit.elements[id].isolation = Some(Evidence {
-                    round: self.last_round,
-                    uncharged: BTreeSet::new(),
-                    state: "fresh_turn",
-                    control: q.control().map(|c| (c.verify_round, c.overlay)),
-                    since: q.accepted.clone(),
-                });
-            }
-        }
-        self.trace.ledger.audit.measured.clear();
+        let fresh = self.start_subset(&mut q);
         if q.control.is_some()
             && q.active.is_empty()
             && !fresh
