@@ -7,8 +7,8 @@ relative to the corpus source root.
 
 | file | Slip | Kiln | passes |
 |---|---|---|---|
-| `slip-d2da211b3.json` | d2da211b3543 | 107764d22 | 2-5 |
-| `slip-1e5d163221c9.json` | 1e5d163221c9 | 107764d22 | added as its passes arrive |
+| `slip-d2da211b3.json` | d2da211b3543 | 107764d22 | 2-8 |
+| `slip-1e5d163221c9.json` | 1e5d163221c9 | 107764d22 | 1 (more as its passes arrive) |
 
 ## Layout
 

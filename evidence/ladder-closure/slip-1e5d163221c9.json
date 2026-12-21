@@ -1,0 +1,113 @@
+{
+ "passes": {
+  "1": {
+   "isolation": {
+    "added_evidence": []
+   },
+   "pin_schedule": null,
+   "judge_rounds_used": 1,
+   "pins": 0,
+   "pending_pins": 0,
+   "context_missing": 0,
+   "rejected_readers": [
+    {
+     "reader": "0b980e69ba9d",
+     "tu": "llvm/lib/IR/Function.cpp",
+     "refutations": 564,
+     "first_diagnostic": {
+      "message": "no type named 'StringLiteral' in namespace 'llvm'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+       "lo": 1818
+      }
+     }
+    },
+    {
+     "reader": "93073d9e052d",
+     "tu": "llvm/unittests/Support/ErrorTest.cpp",
+     "refutations": 4,
+     "first_diagnostic": {
+      "message": "finding",
+      "blame": "unattributed",
+      "at": null
+     }
+    },
+    {
+     "reader": "c65d95ecafbf",
+     "tu": "llvm/lib/Support/Path.cpp",
+     "refutations": 2,
+     "first_diagnostic": {
+      "message": "finding",
+      "blame": "unattributed",
+      "at": null
+     }
+    },
+    {
+     "reader": "2bf6bf1269f6",
+     "tu": "llvm/unittests/Support/KnownBitsTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/unittests/Support/KnownBitsTest.h",
+       "lo": 693
+      }
+     }
+    },
+    {
+     "reader": "2e9ecff745fe",
+     "tu": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "unedited",
+      "at": {
+       "path": "llvm/lib/Demangle/MicrosoftDemangleNodes.cpp",
+       "lo": 682
+      }
+     }
+    },
+    {
+     "reader": "3f6f1a092e91",
+     "tu": "llvm/unittests/ADT/HashBuilderTest.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "finding",
+      "blame": "edited",
+      "at": null
+     }
+    },
+    {
+     "reader": "4ab5b4d1aa82",
+     "tu": null,
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "expected namespace name",
+      "blame": "edited",
+      "at": {
+       "path": "llvm/lib/Support/YAMLTraits.cpp",
+       "lo": 1084
+      }
+     },
+     "tu_inferred": "llvm/lib/Support/YAMLTraits.cpp"
+    },
+    {
+     "reader": "4ddd0c320f92",
+     "tu": "llvm/lib/TargetParser/AArch64TargetParser.cpp",
+     "refutations": 1,
+     "first_diagnostic": {
+      "message": "no member named 'FMVInfo' in namespace 'llvm::AArch64'",
+      "blame": "unedited",
+      "at": {
+       "path": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+       "lo": 18129
+      }
+     }
+    }
+   ]
+  }
+ },
+ "elements": []
+}
