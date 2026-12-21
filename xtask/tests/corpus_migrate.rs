@@ -2784,6 +2784,8 @@ fn wp404_moved_pct_and_stayer_census() {
     assert!(transcript.contains("): moved=88.1%(37/42) wrong=0 "), "{transcript}");
     let point = read_json(&history_path(&fx.repo, "mini"));
     assert_eq!(get_field(&point, "moved_pct"), Some(&Value::Float(88.1)));
+    assert!(point.get("written_declarations").is_none());
+    assert!(!transcript.contains("moved_written="));
     let result = fixture_result(&fx);
     assert_eq!(get_field(&result, "moved_pct"), Some(&Value::Float(88.1)));
     let path = fx.stage.join("summary.json");
@@ -7054,6 +7056,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -8348,6 +8351,14 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         let fx = target_fixture();
         let path = fx.stage.join("summary.json");
         let mut summary = read_json(&path);
+        // WP-466. Distinct denominators catch a mixed ratio in either direction.
+        let written = object(&[
+            ("movers", Value::Int(2)),
+            ("stayers", Value::Int(1)),
+            ("moved_pct", Value::Float(66.7)),
+        ]);
+        *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
+            written.clone();
         *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
         *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
         *edit_field(&mut summary, "rounds_run") = Value::Int(1);
@@ -8390,17 +8401,27 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         let transcript = String::from_utf8(out).unwrap();
         let line = transcript.lines().find(|l| l.starts_with(prefix)).unwrap();
         assert!(line.contains("site_ladders=true judge_rounds=2"), "{line}");
+        assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
         assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
         let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
         let table = if target {
-            targets::render_table(&BTreeMap::from([("mini-all".into(), points)]))
+            let histories = BTreeMap::from([("mini-all".into(), points)]);
+            let svg = targets::render_svg(&histories);
+            assert!(
+                svg.contains("moved % (owned entities)")
+                    && svg.contains("moved % (written declarations)")
+            );
+            targets::render_table(&histories)
         } else {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
+            assert_eq!(doc.get("written_declarations"), Some(&written));
+            assert_eq!(doc.get("moved_pct"), Some(&Value::Float(88.1)));
             assert_eq!(doc.get("site_ladders"), Some(&Value::Bool(true)));
             assert_eq!(get_u64(&doc, "judge_rounds"), Some(2));
             assert_eq!(get_u64(&doc, "judge_rounds_limit"), Some(7));
@@ -8428,5 +8449,98 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
     assert_eq!(
         targets::parse_run_args(&strs(&["mini", "--judge-rounds", "0"])).unwrap().judge_rounds,
         Some(0)
+    );
+}
+
+/// WP-466. A written census cannot borrow the entity share, even when
+/// all entity counts and the pin inventory still balance.
+#[test]
+fn wp466_written_share_uses_only_written_counts() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") = object(&[
+        ("movers", Value::Int(2)),
+        ("stayers", Value::Int(1)),
+        ("moved_pct", Value::Float(88.1)),
+    ]);
+    write_json(&path, &summary);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("written_declarations.moved_pct"))
+    );
+    *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") = object(&[
+        ("movers", Value::Int(0)),
+        ("stayers", Value::Int(0)),
+        ("moved_pct", Value::Null),
+    ]);
+    write_json(&path, &summary);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    assert!(String::from_utf8(out).unwrap().contains("moved=88.1%(37/42) moved_written=- "));
+}
+
+/// WP-480 r4 (F8): the F5 refusal is scoped strictly to `Status::Diagnosed`
+/// verify shards (the only status with migration diagnostic sidecars). A
+/// `Status::Rejected` verify shard with `errors > 0` (driver error) has no
+/// sidecar and must NOT be refused by `--iteration`. Kills the mutant that
+/// drops `shard.outcome.status == Status::Diagnosed` from
+/// `reject_diagnosed_shard`.
+#[test]
+fn wp480_iteration_rejected_verify_shard_with_errors_is_not_refused() {
+    use xtask::corpus::iteration::TOOL_JUDGE_PRE_ROUND;
+
+    let fx = MigrateFixture::new(false);
+    let verify_round = TOOL_JUDGE_PRE_ROUND + 1;
+    install_tool_judge_verify_artifacts(&fx, verify_round, false, false);
+
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let plan_id = Digest::from_hex(get_field(&summary, "plan").unwrap().as_str().unwrap()).unwrap();
+    let store_dir = fx.stage.join("store");
+    let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    let obs = plan.observers[0].id;
+    let raw = store.read_shard(&plan_id, Phase::Verify, verify_round, &obs).unwrap().unwrap();
+    let mut shard = slip_model::Shard::from_bytes(&raw).unwrap();
+    shard.outcome.status = slip_model::Status::Rejected;
+    shard.outcome.errors = 1;
+    shard.outcome.message = "drv: unsupported option".to_owned();
+    shard.digests = None;
+    shard.names = None;
+    shard.verdict = None;
+    shard.ownership = None;
+    shard.validate().expect("rejected verify shard valid");
+    let new_bytes = shard.to_bytes();
+    let new_id = slip_model::formats::content_id(&new_bytes).unwrap();
+    store.publish_shard(&plan_id, Phase::Verify, verify_round, &obs, &new_bytes).unwrap();
+    drop(store);
+
+    let runs_dir = store_dir.join("runs").join(plan_id.to_string());
+    let run_path = fs::read_dir(&runs_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&format!("verify.{verify_round}.")))
+        })
+        .unwrap();
+    let mut rec = RunRecord::from_bytes(&fs::read(&run_path).unwrap()).unwrap();
+    for job in &mut rec.jobs {
+        if job.observer == obs {
+            job.shard = Some(new_id);
+        }
+    }
+    fs::write(&run_path, rec.to_bytes()).unwrap();
+
+    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
+    opts.iteration = true;
+    let mut out = Vec::new();
+    let res =
+        migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out);
+    let msg = format!("{res:?}");
+    assert!(
+        !msg.contains("Diagnosed"),
+        "a Rejected verify shard must not hit the Diagnosed refusal: {msg}"
     );
 }

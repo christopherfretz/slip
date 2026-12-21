@@ -2056,7 +2056,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   judge's stringized split), `source=judge_pair` (class
   `directive_visibility_unknown`, a judge directive pair) and
   `source=verify_gate` (class `verify_rejected`, an edit under a reader the
-  publication gate rejected). A pin none of these names is `unattributed`
+  publication gate rejected, or a unit refuted by the ownership fold or a
+  spelling obligation). For these unit pins the run's `refutations` list
+  records the specific cause, evidence and adopted key
+  ([WP-477](landed/migrate/WP-477.md)). A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
   With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
   caller set it) each round also writes the refusal-chain census
