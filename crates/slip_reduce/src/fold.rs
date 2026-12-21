@@ -277,6 +277,7 @@ impl fmt::Debug for FoldOptions {
         let names: Vec<&str> = self.rules.iter().map(|r| r.name()).collect();
         f.debug_struct("FoldOptions")
             .field("physical_only", &self.physical_only)
+            .field("judged_pins", &self.judged_pins)
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
