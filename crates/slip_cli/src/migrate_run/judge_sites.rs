@@ -809,7 +809,7 @@ impl Offers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1168,7 +1168,7 @@ mod tests {
         assert_eq!(offered(&offers), 0);
     }
 
-    fn verified_reader(
+    pub(in crate::migrate_run) fn verified_reader(
         observer: Digest,
         header: &slip_verify::run::Header,
         overlay: Digest,
