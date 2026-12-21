@@ -268,8 +268,7 @@ fn wp535_rebuilt_definition_through_a_directive_keeps_the_function_in_its_namesp
             && get_u64(r, "lo") == Some(at)
             && rows(r, "skipped").iter().any(|s| {
                 get_str(s, "kind") == Some("old_spelling_alias")
-                    && get_str(s, "reason") == Some("no_uneditable_old_name")
-                    && get_str(s, "cause") == Some("declarator_id")
+                    && get_str(s, "reason") == Some("already_tried")
             })
     }));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();

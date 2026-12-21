@@ -70,11 +70,6 @@ impl Projection {
             }
             let origin = Origin::of(&Source::Site(at.clone()), &self.ladders);
             for &reader in &signals.readers {
-                if !blame.new_unlocated.contains(&reader)
-                    && !audit.advances.pending.contains_key(&reader)
-                {
-                    continue;
-                }
                 if result.contains_key(&reader)
                     || audit
                         .advances
@@ -83,7 +78,11 @@ impl Projection {
                         .is_some_and(|steps| steps.iter().any(|(_, s, _)| s == at))
                     || audit.elements.iter().any(|e| {
                         e.requesters.get(&origin).is_some_and(|r| {
-                            r.spent.is_none() && r.signals.readers.contains(&reader)
+                            r.spent.is_none()
+                                && audit
+                                    .signals
+                                    .get(&(r.round, origin.clone()))
+                                    .is_some_and(|s| s.readers.contains(&reader))
                         })
                     })
                 {
