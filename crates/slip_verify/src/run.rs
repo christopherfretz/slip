@@ -382,9 +382,10 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }
         }
+        let witnessed = b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64;
         if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
-            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(2 * pairs)
-            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 0
+            || counter(shard, NOMINATIONS_CLEAR_COUNTER).unwrap_or(0) != 2 * (pairs - witnessed)
+            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 2 * witnessed
             || shard
                 .counters
                 .iter()
@@ -763,6 +764,7 @@ struct NotVerified {
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
     /// findings are all of them is not a definite rejection.
     nominations_clear: u64,
+    witnessed_same: u64,
     /// When the tier refused the observer: what each rule did not waive,
     /// its shard's `causes` section's `not_waived` (WP-279).
     not_waived: Vec<NotWaived>,
@@ -1824,6 +1826,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                witnessed_same: 0,
                 consequence: 0,
                 consequence_only: false,
                 not_waived: Vec::new(),
@@ -2589,6 +2592,9 @@ impl Report {
                 direct,
                 nominations,
                 nominations_clear,
+                witnessed_same: ours.and_then(|s| s.by_outcome.as_ref()).map_or(0, |b| {
+                    2 * b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64
+                }),
                 not_waived,
                 classes,
                 overlay_read: None,
@@ -2660,6 +2666,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                witnessed_same: 0,
                 consequence: 0,
                 consequence_only: false,
                 not_waived: Vec::new(),
@@ -3959,14 +3966,26 @@ impl Report {
                         .iter()
                         .flat_map(|pair| {
                             pair.sites.iter().map(|site| {
-                                obj(vec![
+                                let mut fields = vec![
                                     ("removed", digest(&pair.removed)),
                                     ("added", digest(&pair.added)),
                                     ("file", bytes(&site.file)),
                                     ("line", uv(site.line)),
                                     ("column", uv(site.column)),
-                                    ("witnesses", uv(0)),
-                                ])
+                                    ("witnesses", uv(site.witnesses)),
+                                ];
+                                if pair.witnessed_same() {
+                                    fields.push(("witnessed_same", Value::Bool(true)));
+                                    fields.push((
+                                        "candidates_widened",
+                                        uv(site.widened.len() as u64),
+                                    ));
+                                    fields.push((
+                                        "aliases",
+                                        Value::Array(site.widened.iter().map(digest).collect()),
+                                    ));
+                                }
+                                obj(fields)
                             })
                         })
                         .collect();
@@ -4032,12 +4051,23 @@ impl Report {
                     for site in &pair.sites {
                         let _ = writeln!(
                             out,
-                            "nomination {} {}:{}:{} witnesses 0",
+                            "nomination {} {}:{}:{} witnesses {}",
                             path(&w.main),
                             path(&site.file),
                             site.line,
-                            site.column
+                            site.column,
+                            site.witnesses
                         );
+                        if pair.witnessed_same() {
+                            let _ = writeln!(
+                                out,
+                                "  witnessed_same candidates_widened {}",
+                                site.widened.len()
+                            );
+                            for alias in &site.widened {
+                                let _ = writeln!(out, "  alias {alias}");
+                            }
+                        }
                     }
                 }
             }
@@ -4059,6 +4089,9 @@ impl Report {
                 ];
                 if n.nominations > 0 {
                     fields.push(("nominations", uv(n.nominations)));
+                }
+                if n.witnessed_same > 0 {
+                    fields.push(("witnessed_same", uv(n.witnessed_same)));
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));

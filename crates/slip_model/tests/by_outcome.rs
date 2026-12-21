@@ -344,7 +344,8 @@ fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
         Waived { cause: "nomination/clear".into(), kind: "using_directive".into(), keys: 2 },
         Waived { cause: "substitution/diverged".into(), kind: "class".into(), keys: 1 },
     ];
-    let site = DirectiveSite { file: vec![0xff], line: 3, column: 4 };
+    let site =
+        DirectiveSite { witnesses: 0, widened: Vec::new(), file: vec![0xff], line: 3, column: 4 };
     b.nominations.push(ClearedNomination {
         removed: d(1),
         added: d(2),

@@ -2644,7 +2644,13 @@ fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
         nominations: vec![ClearedNomination {
             removed: key(9),
             added: key(10),
-            sites: vec![DirectiveSite { file: b"d.h".to_vec(), line: 7, column: 3 }],
+            sites: vec![DirectiveSite {
+                witnesses: 0,
+                widened: Vec::new(),
+                file: b"d.h".to_vec(),
+                line: 7,
+                column: 3,
+            }],
         }],
     });
     for name in [NOMINATIONS_COUNTER, NOMINATIONS_CLEAR_COUNTER, "verify.outcome.waived"] {

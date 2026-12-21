@@ -240,6 +240,7 @@ mod local;
 mod macro_walk;
 pub mod map;
 mod names;
+pub mod nominations;
 mod ns_refs;
 mod operands;
 mod order;
@@ -409,6 +410,7 @@ pub struct DirectiveOccurrence {
     /// The rule mapped the enclosing namespace of this partial reading.
     pub moved_parent: bool,
     pub site: slip_model::verdict::DirectiveSite,
+    pub evidence: Option<nominations::Evidence>,
 }
 
 /// What a walk produces.

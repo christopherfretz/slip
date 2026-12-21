@@ -2233,6 +2233,14 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
+    let witnessed = output
+        .nomination_witnesses
+        .iter()
+        .filter_map(|(key, answer)| {
+            matches!(answer, crate::NominationWitnesses::Witnessed(_)).then_some(*key)
+        })
+        .collect();
+    crate::nominations::collect(&mut w, &written, &mut output, &witnessed);
     f(&mut w, &written, output)
 }
 

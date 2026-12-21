@@ -162,13 +162,24 @@ pub struct ClearedNomination {
     pub sites: Vec<DirectiveSite>,
 }
 
-/// A written directive with an exact, empty Kiln witness list.
+impl ClearedNomination {
+    /// The pair was proved by comparing witnessed uses (WP-515).
+    pub fn witnessed_same(&self) -> bool {
+        self.sites.iter().any(|s| s.witnesses != 0)
+    }
+}
+
+/// A written directive with an exact Kiln witness list.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DirectiveSite {
     /// Post-image subject path and physical location, one-based.
     pub file: Vec<u8>,
     pub line: u64,
     pub column: u64,
+    /// Number of lookup sites compared. Zero on the WP-492 clear path.
+    pub witnesses: u64,
+    /// The created using key for each use whose candidate set changed.
+    pub widened: Vec<Digest>,
 }
 
 impl ByOutcome {

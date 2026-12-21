@@ -370,11 +370,10 @@ pub fn by_outcome_with_nominations(
         }
         *templates.entry(clip(&shown.template)).or_insert(0) += 1;
     }
-    if !nominations.is_empty() {
-        census.insert(
-            ("nomination/clear".into(), "using_directive".into()),
-            2 * nominations.len() as u64,
-        );
+    for pair in nominations {
+        let cause =
+            if pair.witnessed_same() { "nomination/witnessed_same" } else { "nomination/clear" };
+        *census.entry((cause.into(), "using_directive".into())).or_default() += 2;
     }
     let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
     let mut top: Vec<WaivedTemplate> =

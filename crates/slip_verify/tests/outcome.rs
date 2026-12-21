@@ -855,7 +855,13 @@ fn wp492_clear_pair_preserves_preconditions_and_each_other_finding() {
     let pair = ClearedNomination {
         removed: d(8),
         added: d(9),
-        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+        sites: vec![DirectiveSite {
+            witnesses: 0,
+            widened: Vec::new(),
+            file: b"a.h".to_vec(),
+            line: 1,
+            column: 1,
+        }],
     };
     let run = |c: &Case| {
         let pre = Image { keys: &c.pre, groups: &[&c.pre_group], counters: &c.pre_counters };

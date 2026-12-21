@@ -8,6 +8,7 @@
 //!              templates_more: uv               0 unless templates has 16
 //!              nominations: list<Pair>         absent when empty
 //! Pair      := removed: digest, added: digest, sites: list<DirectiveSite>
+//! If any pair is witnessed, append witnesses: uv and widened: list<digest> for each site in order.
 //! DirectiveSite := file: bytes, line: uv, column: uv
 //! Waived    := cause: str, kind: str, keys: uv  each string 1 to 4096 bytes; keys 1 to `keys`
 //! Template  := name: str, keys: uv              name at most 4096 bytes; keys 1 to `keys`
@@ -115,17 +116,32 @@ pub(super) fn violation(
         }
         if n.sites.is_empty()
             || !n.sites.is_sorted()
-            || n.sites.iter().any(|s| s.file.is_empty() || s.line == 0 || s.column == 0)
+            || n.sites.iter().any(|s| {
+                s.file.is_empty()
+                    || s.line == 0
+                    || s.column == 0
+                    || s.widened.len() as u64 > s.witnesses
+            })
         {
             return Some((Loc::Nomination(i), "missing, invalid or unordered directive sites"));
         }
     }
-    let cleared =
-        b.waived.iter().find(|w| w.cause == "nomination/clear" && w.kind == "using_directive");
-    if direct > b.keys || cleared.map_or(0, |w| w.keys) != direct {
-        return Some((Loc::Section, "nomination pairs disagree with waived keys"));
+    let witnessed = 2 * b.nominations.iter().filter(|n| n.witnessed_same()).count() as u64;
+    let mut causes = 0;
+    for (cause, expected) in
+        [("nomination/clear", direct - witnessed), ("nomination/witnessed_same", witnessed)]
+    {
+        let actual = b
+            .waived
+            .iter()
+            .find(|w| w.cause == cause && w.kind == "using_directive")
+            .map_or(0, |w| w.keys);
+        if direct > b.keys || actual != expected {
+            return Some((Loc::Section, "nomination pairs disagree with waived keys"));
+        }
+        causes += usize::from(actual != 0);
     }
-    if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != 1) {
+    if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != causes) {
         return Some((Loc::Section, "other waivers beside a nomination-only census"));
     }
     if (direct < b.keys && b.templates.is_empty()) || b.templates.len() > ByOutcome::TEMPLATES_MAX {
@@ -185,6 +201,14 @@ pub(super) fn encode(e: &mut Encoder, b: &ByOutcome) {
                 e.bytes(&s.file).uv(s.line).uv(s.column);
             }
         }
+        if b.nominations.iter().any(ClearedNomination::witnessed_same) {
+            for site in b.nominations.iter().flat_map(|n| &n.sites) {
+                e.uv(site.witnesses).count(site.widened.len());
+                for key in &site.widened {
+                    e.digest(key);
+                }
+            }
+        }
     }
 }
 
@@ -229,12 +253,28 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(ByOutcome, Offsets)> {
                 removed: d.digest()?,
                 added: d.digest()?,
                 sites: dec_list(d, None, |d| {
-                    Ok(DirectiveSite { file: d.bytes()?.to_vec(), line: d.uv()?, column: d.uv()? })
+                    Ok(DirectiveSite {
+                        witnesses: 0,
+                        widened: Vec::new(),
+                        file: d.bytes()?.to_vec(),
+                        line: d.uv()?,
+                        column: d.uv()?,
+                    })
                 })?,
             })
         })?;
         if nominations.is_empty() {
             return Err(malformed(at, "empty nominations must be omitted"));
+        }
+    }
+    if d.remaining() != 0 {
+        let at = d.offset();
+        for site in nominations.iter_mut().flat_map(|n| &mut n.sites) {
+            site.witnesses = d.uv()?;
+            site.widened = dec_list(d, None, |d| d.digest().map_err(Into::into))?;
+        }
+        if !nominations.iter().any(ClearedNomination::witnessed_same) {
+            return Err(malformed(at, "empty witness evidence must be omitted"));
         }
     }
     Ok((ByOutcome { keys, waived, templates, templates_more, nominations }, o))
@@ -282,11 +322,21 @@ pub(super) fn render(b: &ByOutcome) -> Value {
                                     n.sites
                                         .iter()
                                         .map(|s| {
-                                            object(vec![
+                                            let mut fields = vec![
                                                 ("file", json_bytes(&s.file)),
                                                 ("line", json_uv(s.line)),
                                                 ("column", json_uv(s.column)),
-                                            ])
+                                            ];
+                                            if s.witnesses > 0 {
+                                                fields.push(("witnesses", json_uv(s.witnesses)));
+                                                fields.push((
+                                                    "widened",
+                                                    Value::Array(
+                                                        s.widened.iter().map(json_digest).collect(),
+                                                    ),
+                                                ));
+                                            }
+                                            object(fields)
                                         })
                                         .collect(),
                                 ),
@@ -311,8 +361,29 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<ByOutcome> {
                 removed: read_digest(removed, &at.key("removed"))?,
                 added: read_digest(added, &at.key("added"))?,
                 sites: read_list(sites, &at.key("sites"), |v, at| {
-                    let [file, line, column] = read_record(v, at, ["file", "line", "column"])?;
+                    let (file, line, column, witnesses, widened) = if v.get("witnesses").is_some() {
+                        let [file, line, column, count, keys] =
+                            read_record(v, at, ["file", "line", "column", "witnesses", "widened"])?;
+                        let count = read_uv(count, &at.key("witnesses"))?;
+                        if count == 0 {
+                            return Err(at
+                                .key("witnesses")
+                                .error("zero witnesses must be omitted"));
+                        }
+                        (
+                            file,
+                            line,
+                            column,
+                            count,
+                            read_list(keys, &at.key("widened"), read_digest)?,
+                        )
+                    } else {
+                        let [file, line, column] = read_record(v, at, ["file", "line", "column"])?;
+                        (file, line, column, 0, Vec::new())
+                    };
                     Ok(DirectiveSite {
+                        witnesses,
+                        widened,
                         file: read_bytes(file, &at.key("file"))?,
                         line: read_uv(line, &at.key("line"))?,
                         column: read_uv(column, &at.key("column"))?,
