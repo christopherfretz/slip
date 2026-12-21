@@ -284,6 +284,26 @@ DECL(int)
 }
 
 #[test]
+fn wp502_definition_pin_gets_a_terminal_comparison_at_the_ceiling() {
+    let root = test_root("wp502-definition-limit");
+    let source = "namespace acme { struct Conflict {}; }\n#define DECL(T) namespace legacy { struct Conflict { T field; }; }\nDECL(int)\n";
+    let s = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let r = report(&s);
+    let [first, last] = rows(r, "blame") else { panic!("{r:?}") };
+    assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"), "{r:?}");
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(last, "sites_refuted"), Some(0));
+    assert_eq!(r.get("terminal_verify_round"), last.get("verify_round"));
+    assert_eq!(s.get("overlay"), last.get("overlay"));
+    assert_ne!(s.get("overlay"), first.get("overlay"));
+    let [pin] = rows(r, "pins") else { panic!("{r:?}") };
+    assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+    assert_eq!(get_u64(pin, "rung"), Some(1));
+    assert_eq!(get_u64(r, "judge_rounds"), Some(1));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
 fn wp468_qualified_declarator() {
     let (s, p) = fixture(
         "wp468-declarator",
@@ -476,12 +496,16 @@ SPEC(int)
     let result = report(&s);
     let def = &rows(result, "macro_definitions")[0];
     // The proposal lives on map zero. Replanning with the whole
-    // definition pinned records a physical stay and offers no such site.
+    // definition pinned records a physical stay and only the base rung.
     assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"));
     assert_eq!(get_str(def, "reason"), Some("physical_stay"));
     assert_eq!(rows(def, "subjects").len(), 2);
     assert!(patch.is_empty(), "{patch}");
-    assert!(rows(result, "sites").iter().all(|r| get_u64(r, "lo") != get_u64(def, "lo")));
+    let held =
+        rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
+    assert_eq!(get_u64(held, "rung"), Some(0));
+    assert_eq!(get_u64(held, "candidates"), Some(0));
+    assert_eq!(get_u64(&rows(held, "refutations")[0], "rung"), Some(1));
     let [trial, last] = rows(result, "blame") else { panic!() };
     let [collision] = rows(trial, "refutations") else { panic!() };
     assert_eq!(get_str(collision, "blame"), Some("edited"));

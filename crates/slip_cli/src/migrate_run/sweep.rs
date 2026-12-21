@@ -114,11 +114,11 @@ impl Sweep {
         let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
         let mut by_primary = BTreeMap::<Digest, Vec<Site>>::new();
         for (range, body) in &table.bodies.sites {
-            if body
+            let declared = body
                 .observations
                 .iter()
-                .any(|row| matches!(&row.delivery, Delivery::Opening(_) | Delivery::Declarator(_)))
-            {
+                .any(|row| matches!(&row.delivery, Delivery::Opening(_) | Delivery::Declarator(_)));
+            if declared {
                 self.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
             }
             let mut reason = body.reason.as_deref();
@@ -127,12 +127,20 @@ impl Sweep {
             }
             let at = Site::Range(range.clone());
             let mut invocations = vec![];
-            if reason.is_none() {
+            // An eligible definition made stationary by a pin still
+            // supplies a comparison point. In particular, the fresh map
+            // can have no other claim from which to recover the input
+            // file for the identity overlay. The same holds for a run
+            // started with that pin. Never offer another body write.
+            if reason.is_none() || (declared && body.reason.is_none()) {
                 let owner = self
                     .readers
                     .get(&range.path)
                     .ok_or_else(|| Failure::Input("missing body definition reader".into()))?;
                 self.bodies.insert(range.clone(), *owner);
+                self.proposals.observe(at.clone(), &[], Reason::None);
+            }
+            if reason.is_none() {
                 for key in body.subjects.difference(&body.owned_entities) {
                     by_primary.entry(*key).or_default().push(at.clone());
                 }
