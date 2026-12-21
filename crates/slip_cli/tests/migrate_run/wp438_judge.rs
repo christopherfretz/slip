@@ -50,18 +50,10 @@ pub(super) fn run_with_options(
         }
     }
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
-    let mut args = os(&[
-        "migrate",
-        "run",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "-j",
-        "1",
-        "--judge-rounds",
-        limit,
-    ]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    if !limit.is_empty() {
+        args.extend(os(&["--judge-rounds", limit]));
+    }
     args.extend(os(options));
     let summary = root.join("summary.json");
     let policy_file = root.join("policy");
@@ -358,10 +350,43 @@ fn wp438_guarded_pair_with_broken_moved_assertion_stays_unapplied() {
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+fn snapshot_passes(tag: &str, source: &str, options: &[&str]) -> Vec<Vec<slip_model::VerifyWork>> {
+    let root = test_root(tag);
+    // The second reader's default argument (the WP-342 control) needs
+    // a detailed walk on every pass, even after the other calls are repaired.
+    let other = "namespace legacy::support {
+inline int g() { return 1; }
+}
+template<class T> constexpr bool empty_v() { return __is_empty(T); }
+template<class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
+template<class H, bool = is_empty<H>::value> struct Head { H head; };
+struct X { int n; };
+int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }
+";
+    // Leave the default budget in effect, even for a one-pass run.
+    let s = run_with_options(&root, "", source, "", &[("other.cpp", other)], options);
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"), "{tag}");
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan = Digest::from_hex(get_str(&s, "plan").unwrap()).unwrap();
+    let passes = get_field(&s, "judge_passes").unwrap().as_array().unwrap();
+    assert!(!store.root().join("verify-pre").exists());
+    assert!(fs::read_dir(store.root().join("tmp")).unwrap().next().is_none());
+    passes
+        .iter()
+        .map(|pass| {
+            let round = get_u64(pass, "verify_round").unwrap();
+            let bytes = store.latest_run_of_round(&plan, Phase::Verify, round).unwrap().unwrap();
+            let run = RunRecord::from_bytes(&bytes).unwrap();
+            assert_eq!(run.jobs.len(), 2);
+            run.jobs.iter().map(|job| job.verify.unwrap()).collect()
+        })
+        .collect()
+}
+
 #[test]
 #[cfg(target_os = "linux")]
-fn wp483_second_reader_hits_only_inside_the_three_pass_judge() {
-    let root = test_root("wp483-judge");
+fn wp483_ordinary_snapshots_start_on_the_second_actual_pass() {
     let source = "namespace legacy::detail {
 template<class T> int pick(T t) { return int(t); }
 int pick(int t) { return t; }
@@ -376,35 +401,39 @@ template<class T> int call(T t) { return legacy::detail::pick(t); }
 }
 int main() { return first::call(21) + second::call(21) - 42; }
 ";
-    // The two shadows force three distinct images. The other reader's
-    // default argument (the WP-342 control) needs a detailed walk each
-    // time, even after the first reader's calls have been repaired.
-    let other = "namespace legacy::support {
-inline int g() { return 1; }
+    let two = source.replace("struct acme {};", "");
+    let one =
+        two.replace("namespace acme::detail { inline int pick(int t) { return t + 1; } }", "");
+    for (tag, src, n) in [
+        ("wp483-once", one.as_str(), 1),
+        ("wp483-twice", two.as_str(), 2),
+        ("wp483-judge", source, 3),
+    ] {
+        let jobs = snapshot_passes(tag, src, &[]);
+        assert_eq!(jobs.len(), n, "{tag}: {jobs:?}");
+        assert!(jobs[0].iter().any(|w| w.frontend_runs == 2));
+        assert!(jobs[0].iter().all(|w| w.snapshot_bytes == 0 && !w.pre_cached), "{tag}: {jobs:?}");
+        if n >= 2 {
+            assert!(jobs[1].iter().any(|w| w.snapshot_bytes > 32));
+            assert!(jobs[1].iter().all(|w| !w.pre_cached));
+        }
+        if n == 3 {
+            assert_eq!(jobs[2].iter().filter(|w| w.pre_cached).count(), 1);
+            assert!(jobs[2].iter().all(|w| w.snapshot_bytes == 0));
+        }
+    }
 }
-template<class T> constexpr bool empty_v() { return __is_empty(T); }
-template<class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
-template<class H, bool = is_empty<H>::value> struct Head { H head; };
-struct X { int n; };
-int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_ladder_second_pass_reuses_the_first_snapshot() {
+    let source = r"namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let s = run(&root, "3", source, "", &[("other.cpp", other)]);
-    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let plan = Digest::from_hex(get_str(&s, "plan").unwrap()).unwrap();
-    let passes = get_field(&s, "judge_passes").unwrap().as_array().unwrap();
-    assert_eq!(passes.len(), 3);
-    let hits: Vec<_> = passes
-        .iter()
-        .map(|pass| {
-            let round = get_u64(pass, "verify_round").unwrap();
-            let bytes = store.latest_run_of_round(&plan, Phase::Verify, round).unwrap().unwrap();
-            let run = RunRecord::from_bytes(&bytes).unwrap();
-            assert_eq!(run.jobs.len(), 2);
-            run.jobs.iter().filter(|job| job.verify.unwrap().pre_cached).count()
-        })
-        .collect();
-    assert_eq!(hits, [0, 1, 1]);
-    assert!(!store.root().join("verify-pre").exists());
-    assert!(fs::read_dir(store.root().join("tmp")).unwrap().next().is_none());
+    let jobs = snapshot_passes("wp483-ladder", source, &["--site-ladders"]);
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(jobs[0].iter().any(|w| w.snapshot_bytes > 32 && !w.pre_cached));
+    assert!(jobs[1].iter().any(|w| w.pre_cached && w.frontend_runs == 1 && w.snapshot_bytes == 0));
 }

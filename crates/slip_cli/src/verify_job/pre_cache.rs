@@ -106,7 +106,7 @@ pub(super) fn run(
     params: &Params,
     pre: &Pre,
     mut opts: ParseOptions<'_>,
-    cached: &mut bool,
+    work: &mut slip_model::VerifyWork,
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
     opts.lookups = true;
@@ -125,7 +125,7 @@ pub(super) fn run(
             |unit| walk(unit, &<[u8]>::to_vec),
         )
     {
-        *cached = true;
+        work.pre_cached = true;
         return Ok(Ok(parsed.ok_or("the saved pre-image walk did not run")??));
     }
     let (shard, ran) = params.image.parse_unit(
@@ -160,7 +160,7 @@ pub(super) fn run(
     }
     if let (Some((cache, id)), Some(snapshot)) = (entry, bytes) {
         // A full disk or a read-only store loses the optimisation alone.
-        let _ = cache.publish(&id, snapshot);
+        work.snapshot_bytes = cache.publish(&id, snapshot).unwrap_or_default();
     }
     Ok(Ok(parsed))
 }
@@ -261,7 +261,7 @@ mod tests {
         // Exercise the real reader, writer and front end. The callback
         // observes the requested recording and returns an empty comparison.
         fn check_run(&self, opts: ParseOptions<'_>, expect_hit: bool) {
-            let mut cached = false;
+            let mut work = slip_model::VerifyWork::default();
             let before = slip_kiln::observer_frontend_runs();
             let result = run(
                 &self.store,
@@ -269,7 +269,7 @@ mod tests {
                 &self.params,
                 &self.pre,
                 opts,
-                &mut cached,
+                &mut work,
                 |unit, _| {
                     assert_eq!(unit.pp_record().is_some(), opts.pp_record);
                     let comparison =
@@ -284,7 +284,13 @@ mod tests {
             )
             .unwrap();
             assert!(result.is_ok());
-            assert_eq!(cached, expect_hit);
+            assert_eq!(work.pre_cached, expect_hit);
+            if expect_hit || self.store.verify_pre().is_none() {
+                assert_eq!(work.snapshot_bytes, 0);
+            } else {
+                let entry = self.store.verify_pre().unwrap().read(&self.id(opts)).unwrap().unwrap();
+                assert_eq!(work.snapshot_bytes, entry.len() as u64 + 32);
+            }
             assert_eq!(slip_kiln::observer_frontend_runs() - before, u64::from(!expect_hit));
         }
     }

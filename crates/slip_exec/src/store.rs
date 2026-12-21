@@ -668,10 +668,12 @@ impl VerifyPre<'_> {
     /// Publish the completed pre-image of a verify job atomically. The
     /// trailer binds the whole snapshot to the request, so moving a valid
     /// entry under another key or truncating it is a cache miss.
-    pub fn publish(&self, key: &Digest, mut snapshot: Vec<u8>) -> Result<()> {
+    /// Return the published byte count, including the trailer.
+    pub fn publish(&self, key: &Digest, mut snapshot: Vec<u8>) -> Result<u64> {
         let sum = verify_pre_digest(key, &snapshot);
         snapshot.extend_from_slice(sum.as_bytes());
-        self.store.inner.publish(&self.dir.join(key.to_string()), &snapshot)
+        self.store.inner.publish(&self.dir.join(key.to_string()), &snapshot)?;
+        Ok(snapshot.len() as u64)
     }
 
     /// Read a complete, matching entry only. Missing and damaged entries

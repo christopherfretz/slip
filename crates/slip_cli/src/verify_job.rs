@@ -384,7 +384,7 @@ fn compare_live(
     }
     let parsed = pre_image(
         walk.store,
-        &mut walk.work.pre_cached,
+        walk.work,
         observer,
         params,
         &pre,
@@ -1166,7 +1166,7 @@ fn spellings_section(
 )]
 fn pre_image(
     store: &Store,
-    cached: &mut bool,
+    work: &mut slip_model::VerifyWork,
     observer: &Observer,
     params: &Params,
     pre: &Pre,
@@ -1206,7 +1206,7 @@ fn pre_image(
     base.written = true;
     let parse_opts = parse_options_with_edits(&params.declared, base, edits);
     let parsed =
-        pre_cache::run(store, observer, params, pre, parse_opts, cached, |unit, subject| {
+        pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 with_input(unit, subject, |input| {

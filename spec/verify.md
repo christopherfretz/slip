@@ -3508,12 +3508,13 @@ For this key the only source of the executable digest is the optional
 the identity against its running executable. A missing message, an
 unsupported host or a failed identity check bypasses both cache reads
 and writes. An independently computed local digest is insufficient.
-The judge enables the cache only as it begins a verification pass with
-budget for at least one more. The run can then reuse its already pinned
-identity in later judge and publication checks. The ordinary publication
-path and a judge limited to one pass never enable it. With the cache
-disabled the worker does not serialize a snapshot. Standalone verification
-requests no binary hash.
+The ordinary migration driver enables snapshots when its second actual
+judge pass starts. The count spans planning rounds and excludes publication
+checks. A remaining budget alone never enables the cache. The site-ladder
+driver enables snapshots on its first choosing pass so its next image can
+reuse them. Later judge and publication checks in that run may use the
+cache with the already pinned identity. When disabled, the worker skips
+serialization entirely. Standalone verification requests no binary hash.
 
 A writer requires a successful, error-free parse. Its own input list and
 lookup records must match the map evidence used for the key. The reader

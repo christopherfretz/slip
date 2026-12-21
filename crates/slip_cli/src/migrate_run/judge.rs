@@ -93,18 +93,30 @@ impl Driver {
         Ok(round)
     }
 
-    /// A publication check alone cannot reuse a snapshot. Only opt in
-    /// once a real judge pass has another pass available.
-    fn take_judge_round(&mut self, store: &Store, pass: u64, budget: u64) -> Result<u64> {
+    fn judge_passes(&self) -> u64 {
+        self.next_round - FIRST_JUDGE_ROUND - self.gate_rounds
+    }
+
+    /// Ordinary runs often finish on their first pass, regardless of the
+    /// configured limit. Count actual judge passes across planning rounds.
+    fn take_judge_round(&mut self, store: &Store) -> Result<u64> {
         let round = self.take_round()?;
-        if pass == 1 && budget > 1 {
+        if self.judge_passes() == 2 {
             let _ = store.enable_verify_pre();
         }
         Ok(round)
     }
 
-    /// The next internal verify round of a judge pass.
-    pub(super) fn take_round(&mut self) -> Result<u64> {
+    /// Ladder runs normally compare successive images of the same plan.
+    pub(super) fn take_ladder_round(&mut self, store: &Store) -> Result<u64> {
+        let round = self.take_round()?;
+        if self.judge_passes() == 1 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -253,7 +265,7 @@ impl Basis<'_> {
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND - driver.gate_rounds;
+        let spent = driver.judge_passes();
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
             return Ok((None, counts));
@@ -337,7 +349,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.take_judge_round(self.store, pass_number, budget)?;
+            let round = driver.take_judge_round(self.store)?;
             let (report, checked, verify_cpu_ns) =
                 self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
             let mut pass = Pass {
@@ -768,17 +780,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wp483_only_a_repeating_judge_enables_pre_images() {
+    fn wp483_publication_gates_do_not_advance_the_ordinary_cache() {
         let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("judge-cache").unwrap();
         let store = Store::open(scratch.as_ref(), slip_exec::store::Access::Exclusive).unwrap();
         let mut driver = Driver::default();
         driver.take_gate_round().unwrap();
         assert!(store.verify_pre().is_none());
-        driver.take_judge_round(&store, 1, 1).unwrap();
+        driver.take_judge_round(&store).unwrap();
+        driver.take_gate_round().unwrap();
         assert!(store.verify_pre().is_none());
-        driver.take_judge_round(&store, 1, 2).unwrap();
+        driver.take_judge_round(&store).unwrap();
         assert!(store.verify_pre().is_some());
-        driver.take_judge_round(&store, 2, 2).unwrap();
+        driver.take_gate_round().unwrap();
         assert!(store.verify_pre().is_some());
     }
 

@@ -210,6 +210,14 @@ fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+fn fake_verify_work(pre_cached: bool) -> slip_model::VerifyWork {
+    slip_model::VerifyWork {
+        frontend_runs: if pre_cached { 1 } else { 2 },
+        pre_cached,
+        snapshot_bytes: if pre_cached { 0 } else { 4096 },
+    }
+}
+
 fn behave(job: &Job) -> Result<Shard, String> {
     let argv = &job.observer.command.argv;
     let arg = |i: usize| argv.get(i).map(|a| String::from_utf8_lossy(a).into_owned());
@@ -219,12 +227,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
     match name {
         "ok" => Ok(ok_shard(job)),
         "measured" => {
-            let pre_cached = value == "warm";
-            slip_exec::worker::set_verify_work(slip_model::VerifyWork {
-                frontend_runs: if pre_cached { 1 } else { 2 },
-                pre_cached,
-                snapshot_bytes: if pre_cached { 0 } else { 4096 },
-            });
+            slip_exec::worker::set_verify_work(fake_verify_work(value == "warm"));
             Ok(ok_shard(job))
         }
         "diagnosed" => {
