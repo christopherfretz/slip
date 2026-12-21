@@ -125,6 +125,10 @@ pub trait Shards: Sync {
     fn claim_alternatives(&self, _index: usize) -> &[ClaimAlternative] {
         &[]
     }
+    /// WP-463 choices on these exact map shards, in their base coordinates.
+    fn site_ladders(&self) -> Option<&ladder::Ladders> {
+        None
+    }
     /// Permit a migration judge to parse surviving explicit groups even
     /// when an unrelated refusal prevents publishing an indivisible set.
     fn judge_preview(&self) -> bool {
@@ -746,7 +750,7 @@ fn reduce_with_window_hook_inner(
         if residue.is_some() {
             return Err(ReduceError::Options("residue requires an indivisible migration".into()));
         }
-        if shards.judge_preview() {
+        if shards.judge_preview() || shards.site_ladders().is_some() {
             return Err(ReduceError::Options(
                 "a judge preview requires an indivisible migration".into(),
             ));
@@ -873,7 +877,11 @@ fn run(
     // The stream.
     let mut builder = Builder::default();
     {
-        let mut cx = Context { selected: &selection.selected, ties: &mut joined.ties };
+        let mut cx = Context {
+            selected: &selection.selected,
+            ties: &mut joined.ties,
+            ladders: shards.site_ladders(),
+        };
         if let Some((k, v)) = first {
             builder.push(k, v, &mut cx).map_err(ReduceError::Io)?;
             while let Some((k, v)) = reader.next().map_err(ReduceError::Io)? {

@@ -94,7 +94,7 @@ impl Driver {
     }
 
     /// The next internal verify round of a judge pass.
-    fn take_round(&mut self) -> Result<u64> {
+    pub(super) fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -195,6 +195,7 @@ impl Pass {
 }
 
 pub(super) struct Winner {
+    pub carried: Option<publication::Verdict>,
     pub set_id: Digest,
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
@@ -327,55 +328,11 @@ impl Basis<'_> {
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_round()?;
-            let args = VerifyArgs {
-                plan: OsString::from(self.plan_id.to_string()),
-                round,
-                declared: None,
-                image: ImageArgs::default(),
-                overlay: Some(overlay_id),
-                findings: DEFAULT_FINDINGS,
-                locate: DEFAULT_LOCATE,
-                report: None,
-                strict_names: false,
-                strict_strings: false,
-                strict_patterns: true,
-                harness_selection: None,
-                run: self.args.run.clone(),
-            };
-            let (verification, report) = crate::verify_cmd::verify_pass(
-                &args,
-                self.store,
-                (self.plan, self.plan_id),
-                (declared, *declared_id),
-                &image,
-                self.selected,
-                FIRST_JUDGE_ROUND,
-                true,
-                err,
-            )?;
-            let checked = report
-                .migration_verdicts(JudgeInput {
-                    plan: self.plan_id,
-                    declared: *declared_id,
-                    round,
-                    overlay: overlay_id,
-                    sites: &sites,
-                })
-                .ok_or_else(|| {
-                    Failure::Input("migration judge is missing its exact-image report".into())
-                })?;
-            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
-            let rechecked = driver.limit_pair_fallback(
-                &mut repairs,
-                self.directive_fallback,
-                pass_number,
-                budget,
-                &checked,
-                self.tracks,
-            );
+            let (report, checked, verify_cpu_ns) =
+                self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
             let mut pass = Pass {
                 verify_round: round,
-                verify_cpu_ns: verification.run.jobs.iter().map(|job| job.cpu_ns).sum(),
+                verify_cpu_ns,
                 overlay: overlay_id,
                 preview,
                 classes: classes_of(self.ordinary, choices.keys(), &classes),
@@ -386,6 +343,33 @@ impl Basis<'_> {
                 blinded: 0,
                 unattributed: checked.unattributed.clone(),
             };
+            // A partial comparison cannot drive a fallback, a pin or even a
+            // preview. Return the attempted image to the publication gate.
+            let mut verdict =
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            if !verdict.missing.is_empty() {
+                counts.passes.push(pass);
+                return Ok((
+                    Some(Winner {
+                        carried: None,
+                        set_id,
+                        set,
+                        final_image: None,
+                        sites: choices.into_keys().collect(),
+                        rejected: Some((overlay, verdict)),
+                    }),
+                    counts,
+                ));
+            }
+            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
+            let rechecked = driver.limit_pair_fallback(
+                &mut repairs,
+                self.directive_fallback,
+                pass_number,
+                budget,
+                &checked,
+                self.tracks,
+            );
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
             let mut exhausted = false;
@@ -431,8 +415,10 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
-                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+                let carried =
+                    (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
+                let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
                     self.publish(&set, set_id)?;
@@ -441,7 +427,10 @@ impl Basis<'_> {
                     counts.post = pass.post;
                 }
                 let sites = choices.into_keys().collect();
-                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
+                return Ok((
+                    Some(Winner { carried, set_id, set, final_image, sites, rejected }),
+                    counts,
+                ));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -472,6 +461,7 @@ impl Basis<'_> {
                     Some(Winner {
                         set_id,
                         set,
+                        carried: None,
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
                         rejected: None,
@@ -481,6 +471,58 @@ impl Basis<'_> {
             }
         }
         Ok((None, counts))
+    }
+
+    /// Compare one exact image. Both migration drivers use this boundary.
+    pub(super) fn compare(
+        &self,
+        round: u64,
+        image: (Digest, &Image),
+        declaration: (&Declared, Digest),
+        sites: &[CandidateSite],
+        err: &mut dyn Write,
+    ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
+        let (overlay_id, image) = image;
+        let (declared, declared_id) = declaration;
+        let args = VerifyArgs {
+            plan: OsString::from(self.plan_id.to_string()),
+            round,
+            declared: None,
+            image: ImageArgs::default(),
+            overlay: Some(overlay_id),
+            findings: DEFAULT_FINDINGS,
+            locate: DEFAULT_LOCATE,
+            report: None,
+            strict_names: false,
+            strict_strings: false,
+            strict_patterns: true,
+            harness_selection: None,
+            run: self.args.run.clone(),
+        };
+        let (verification, report) = crate::verify_cmd::verify_pass(
+            &args,
+            self.store,
+            (self.plan, self.plan_id),
+            (declared, declared_id),
+            image,
+            self.selected,
+            FIRST_JUDGE_ROUND,
+            true,
+            err,
+        )?;
+        let checked = report
+            .migration_verdicts(JudgeInput {
+                plan: self.plan_id,
+                declared: declared_id,
+                round,
+                overlay: overlay_id,
+                sites,
+            })
+            .ok_or_else(|| {
+                Failure::Input("migration judge is missing its exact-image report".into())
+            })?;
+
+        Ok((report, checked, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
 
     fn reduce(
@@ -499,14 +541,14 @@ impl Basis<'_> {
             self.request,
             self.args.run.jobs.unwrap_or(1).max(1),
             None,
-            Some(&JudgeClaims { alternatives: &alternatives, preview }),
+            Some(&JudgeClaims { alternatives: &alternatives, preview, ladders: None }),
             Some(self.withheld),
         )
         .map_err(crate::transform::failure)?;
         Ok((id, set))
     }
 
-    fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
+    pub(super) fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
         let stored = self
             .store
             .publish_object(Object::EditSet, &set.to_bytes())
@@ -784,6 +826,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: pre,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -806,6 +849,7 @@ mod tests {
             unattributed: BTreeSet::from([post]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([pre, post]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let mut counts = Counts::default();
@@ -829,6 +873,7 @@ mod tests {
         let track = |observer, path: Vec<u8>| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path]),
             refusal_reasons: BTreeSet::new(),
@@ -849,6 +894,7 @@ mod tests {
             unattributed: BTreeSet::from([other]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let pass = Pass {
@@ -888,6 +934,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: reader,
             main_path: prior.0.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([prior.0.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -905,6 +952,7 @@ mod tests {
             unattributed: BTreeSet::from([reader]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
         };
         let mut driver = Driver::default();
@@ -1029,6 +1077,7 @@ mod tests {
         let track = |observer| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -1047,6 +1096,7 @@ mod tests {
             unattributed: BTreeSet::new(),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([r1, r2]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
 
