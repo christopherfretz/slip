@@ -6,7 +6,6 @@ use slip_digest::{Input, ReadOnly, records::records};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::keys::{KeyKind, RuleTable};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 const MOVED: &str = "namespace legacy {constexpr int choose(long){return 1;}}";
 const RESIDENT: &str = "namespace acme {constexpr int choose(int){return 2;}}";
