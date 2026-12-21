@@ -1540,6 +1540,7 @@ impl Projection {
                     );
                 }
             }
+            blame.failed_bindings = bindings;
             self.survey.alias_slots = self.trials.alias_slots();
             blame.attribute(
                 &self.survey,
