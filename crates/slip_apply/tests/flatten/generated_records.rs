@@ -204,7 +204,15 @@ fn disjoint_files(trial: u64) {
         observers: 1,
         first: vec![d(4)],
     });
+    // Search for /b must also skip any edit of /a with overlapping offsets.
+    let later = Place { file: 1, lo, hi };
+    pass.changed.push(Exempt {
+        key: d(5),
+        place: later,
+        in_force: true,
+        ..pass.changed[0].clone()
+    });
     let flat = stage(&files, None, &pass, 1);
-    let [claim] = flat.changed.as_slice() else { panic!("expected one changed claim") };
-    assert_eq!((claim.place, claim.in_force), (place, overlaps));
+    let claims: Vec<_> = flat.changed.iter().map(|c| (c.place, c.in_force)).collect();
+    assert_eq!(claims, [(place, overlaps), (later, true)]);
 }

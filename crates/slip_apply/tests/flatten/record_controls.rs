@@ -349,7 +349,7 @@ fn wp464_new_cancelled_rows_in_range_order() {
 /// The same-pass cancellation check (formats/flat.rs `accounted_insertion`):
 /// a replacement origin of the empty insertion's row must be a nonempty
 /// range counted twice or properly inside another site of ITS OWN pass.
-/// Forge the valid row three ways; each must be rejected.
+/// Vary the containing site by pass and by file in both directions.
 #[test]
 fn wp464_forged_same_pass_cancellations_are_rejected() {
     let out = cancelled_scenario();
@@ -382,16 +382,24 @@ fn wp464_forged_same_pass_cancellations_are_rejected() {
         f.provenance[0].origins.sort();
     }
     let b = other_pass.validate();
-    // (c) A replacement properly inside a site of the right pass but a different file.
-    let mut other_file = other_pass;
-    let live = &mut other_file.flat.as_mut().unwrap().provenance[0];
-    let site = live.origins.iter_mut().find(|s| s.lo == 9).unwrap();
-    (site.pass, site.file) = (2, 0);
-    live.origins.sort();
-    assert!(
-        other_file.validate().is_err(),
-        "a replacement inside another file's site was accepted"
-    );
+    // (c) The containing site must be in the replacement's file, whether
+    // the other file sorts before or after it. Keep a valid witness too.
+    for (replacement, witness) in [(1, 0), (0, 1), (1, 1)] {
+        let mut candidate = other_pass.clone();
+        let flat = candidate.flat.as_mut().unwrap();
+        let origins = &mut flat.cancelled[row].origins;
+        origins.iter_mut().find(|o| o.lo == 10).unwrap().file = replacement;
+        origins.sort();
+        let live = &mut flat.provenance[0];
+        let site = live.origins.iter_mut().find(|s| s.lo == 9).unwrap();
+        (site.pass, site.file) = (2, witness);
+        live.origins.sort();
+        assert_eq!(
+            candidate.validate().is_ok(),
+            replacement == witness,
+            "replacement file {replacement}, witness file {witness}"
+        );
+    }
     assert!(a.is_err(), "a point replacement was accepted");
     assert!(b.is_err(), "a replacement inside another pass's site was accepted");
 }
@@ -447,6 +455,7 @@ fn wp464_point_claim_inside_a_wider_edit_is_not_in_force() {
     );
     f3.validate().unwrap();
 }
+
 /// Pass 1 claims `/a` [2,4) and edits only `/b` [0,10).
 #[test]
 fn wp464_claim_is_not_in_force_through_an_edit_of_another_file() {
@@ -462,4 +471,29 @@ fn wp464_claim_is_not_in_force_through_an_edit_of_another_file() {
     let a = f1.files.iter().position(|f| f.path == b"/a").unwrap() as u64;
     let c: Vec<_> = f1.changed.iter().map(|c| (c.place, c.in_force)).collect();
     assert_eq!(c, vec![(Place { file: a, lo: 2, hi: 4 }, false)], "settle_to_flat");
+}
+
+#[test]
+fn wp464_refusal_cannot_keep_an_instance_in_another_file() {
+    for (kept, path) in [(0, b"/a"), (1, b"/b")] {
+        let (mut one, _, files) = set(
+            &[("/a", b"abcd"), ("/b", b"abcd")],
+            vec![edit(0, 0, 1, vec![lit(b"x")]), edit(1, 0, 1, vec![lit(b"x")])],
+        );
+        one.refusals.push(refusal(kept, 2, 4));
+        one.residue.push(residue(path, 2, 4, "macro_body"));
+        one.validate().unwrap();
+        let base = settle_to_flat(&one, 1, &files).unwrap();
+        let mut next = one;
+        next.files = post_file_refs(&base, &files).unwrap();
+        next.edits = vec![edit(kept, 0, 1, vec![lit(b"y")])];
+        next.round = 2;
+        next.residue.clear();
+        next.refusals = vec![refusal(0, 2, 4), refusal(1, 2, 4)];
+        next.instances.push(seen(7, Place { file: 1 - kept, lo: 2, hi: 4 }));
+        next.validate().unwrap();
+        let flat = flatten(&base, &next, 2, &files).unwrap();
+        assert_eq!(flat.refusals, [refusal(kept, 2, 4)]);
+        assert!(flat.instances.is_empty());
+    }
 }
