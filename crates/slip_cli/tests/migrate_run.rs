@@ -3148,3 +3148,6 @@ mod wp469_using_overload_set;
 
 #[path = "migrate_run/wp499_readers.rs"]
 mod wp499_readers;
+
+#[path = "migrate_run/zz_wp499_attack.rs"]
+mod zz_wp499_attack;

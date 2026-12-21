@@ -578,6 +578,12 @@ mod tests {
         assert_eq!(query(&Closed::default()), Err(PlacementRefusal::ArmsUnclosed));
         let closed = Closed { arms: Allowlist::from([(key, arms)]), ..Closed::default() };
         assert_eq!(query(&closed), Ok(()));
+        // Review probe (zz): the same closed arms, but h.h is read by an
+        // excluded command: the direct cut must hold without assumptions.
+        let h_real = std::fs::canonicalize(tree.root().join("h.h")).unwrap();
+        let mut withheld = closed.clone();
+        withheld.withheld_files.insert(h_real.as_os_str().as_encoded_bytes().to_vec());
+        assert!(query(&withheld).is_err(), "zz_wp499: a withheld file's direct cut used A6");
     }
 
     /// C2: a command that does not read the cut's file, but whose record has
