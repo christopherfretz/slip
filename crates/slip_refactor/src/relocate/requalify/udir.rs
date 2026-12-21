@@ -41,7 +41,7 @@ use slip_kiln::kiln::ast::lookup::LookupKind;
 use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
 use slip_kiln::kiln::ast::written_refs::{
-    QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
+    QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, WrittenRefId,
 };
 use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
 use slip_kiln::kiln::source::symbol::Symbol;
@@ -447,11 +447,8 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
-    for (id, r) in ast.written_refs.iter() {
-        if r.role == RefRole::UsingDirective
-            && let Some(h) = r.enclosing
-            && ast.decls.get(h).kind() == DeclKind::UsingDirective
-        {
+    for (id, _) in ast.written_refs.iter() {
+        if let Some(h) = super::super::holder::using_directive_of(ast, id) {
             out.insert(h, id);
         }
     }
@@ -1262,12 +1259,11 @@ mod tests {
                 let directive = ast
                     .written_refs
                     .iter()
-                    .find_map(|(id, row)| {
-                        (row.role == RefRole::UsingDirective
-                            && written_nomination(unit, id)
-                                .is_some_and(|nomination| nomination.names == [route]))
-                        .then_some(row.enclosing)
-                        .flatten()
+                    .find_map(|(id, _)| {
+                        written_nomination(unit, id)
+                            .is_some_and(|nomination| nomination.names == [route])
+                            .then(|| crate::relocate::holder::using_directive_of(ast, id))
+                            .flatten()
                     })
                     .unwrap();
                 let site = ast.decl_extent(directive).unwrap().name.lo;

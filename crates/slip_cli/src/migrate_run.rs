@@ -65,6 +65,9 @@ use crate::transform::apply::write_patch;
 use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
+use census::{StayerCensus, Unpublished, check_mover_writes};
+
+mod census;
 mod issues;
 mod judge;
 mod judge_pairs;
@@ -123,9 +126,12 @@ struct RoundSummary {
     /// S8-only stayers in this round's basis, before joining new failures.
     s8_units: u64,
     /// Owned units under `--from` the round's basis moves, resp. keeps
-    /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
+    /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C). On a stop
+    /// without publication these count the unchanged image (WP-496).
     movers: u64,
     stayers: u64,
+    /// Final fold counts when its image was withheld.
+    attempted: Option<StayerCensus>,
     /// Distinct pairs tied by the physical text of a friend declaration (WP-304).
     physical_friend_links: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
@@ -433,13 +439,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         return Ok(status::USAGE);
     }
 
-    let complete_placement_population = plan.closed_world
-        && plan.excluded.is_empty()
-        && !selected.is_empty()
-        && selected.len() == plan.observers.len()
-        && tracks.iter().all(|track| track.round0_status == Status::Ok);
-    let mut placement_report =
-        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let round0_statuses: Vec<(&[u8], Status)> =
+        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    let population =
+        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |_| {
+            placement::ExcludedEvidence::None
+        });
+    let mut placement_report = placement::Report::new(a.placement_assumptions, population);
+    placement_report.write_disabled_notice(err);
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -609,6 +616,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     fallback_added: 0,
                     fallback_total: fallback.len() as u64,
                     s8_units: 0,
+                    attempted: None,
                     movers: 0,
                     stayers: 0,
                     physical_friend_links: 0,
@@ -1001,7 +1009,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
             let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64;
+            let held = pin_count + result.withdrawn.len() as u64 + result.held.len() as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -1060,10 +1068,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut reported,
                 &sweep_pins,
                 &result.withdrawn,
+                &result.held,
                 moved,
                 identity,
                 &mut pinned_by,
             );
+            write_store_file_atomic(
+                &store,
+                &format!("stay-explain.{round}"),
+                stay_explain_text(&reported).as_bytes(),
+            )?;
             if !result.frozen.is_empty() {
                 let explanation = &mut reported.frozen_explain;
                 explanation.observers.extend(result.frozen);
@@ -1552,6 +1566,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fallback_added,
             fallback_total: (fallback.len() + judge_driver.pair_origins().count()) as u64,
             s8_units: fold_out.frozen_explain.s8_units,
+            attempted: None,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
@@ -1600,6 +1615,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
+        // Preserve the attempt even if building or publishing its image
+        // fails. A completed run without changes projects this record below.
         write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
 
@@ -1705,21 +1722,24 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     vfs_entries.push((f.path.clone(), real_blob));
                 }
             }
-            if let Some(patch_path) = &a.patch
-                && let Some(refused) =
-                    write_patch(&store, &built, patch_path, a.relative_to.as_deref())
-                        .map_err(crate::transform::failure)?
-            {
-                let (name, _) = crate::transform::apply::refused_name(&refused);
-                return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
-            }
-            if let Some(vfs_path) = &a.vfs {
-                let text = format_vfs_overlay(&vfs_entries)?;
-                write_file_atomic(vfs_path, text.as_bytes())?;
-            }
-            if let Some((decl_path, decl)) = declared {
-                write_file_atomic(decl_path, &decl.to_bytes())?;
-            }
+            publish_files(
+                edit_set,
+                final_fold.as_ref(),
+                &vfs_entries,
+                a.vfs.as_deref(),
+                declared,
+                || {
+                    if let Some(patch_path) = &a.patch
+                        && let Some(refused) =
+                            write_patch(&store, &built, patch_path, a.relative_to.as_deref())
+                                .map_err(crate::transform::failure)?
+                    {
+                        let (name, _) = crate::transform::apply::refused_name(&refused);
+                        return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
+                    }
+                    Ok(())
+                },
+            )?;
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.
@@ -1743,6 +1763,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let text = format_vfs_overlay(&[])?;
             write_file_atomic(vfs_path, text.as_bytes())?;
         }
+    }
+
+    let unpublished = changed_files.is_empty().then(|| {
+        Unpublished::new(&final_stop_reason, final_fold.as_ref(), survey_shards, &blob_store, &rule)
+    });
+    if let (Some(last), Some(stopped)) = (rounds.last_mut(), &unpublished) {
+        stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
+        write_round_record(a.rounds_dir.as_deref(), last)?;
     }
 
     let apply_metrics =
@@ -1790,6 +1818,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &frozen,
             final_fold.as_ref(),
             &pinned_by,
+            unpublished.as_ref(),
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
@@ -1802,9 +1831,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
             if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
         });
+    let assumptions_suffix =
+        placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{assumptions_suffix}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -1812,6 +1843,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if let Some(stopped) = unpublished {
+        let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
+    }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 
@@ -2060,7 +2094,8 @@ struct PinBudget {
 
 impl PinBudget {
     fn of(rounds: &[RoundSummary]) -> Self {
-        let movers = rounds.first().map_or(0, |r| r.movers);
+        let movers =
+            rounds.first().map_or(0, |r| r.attempted.as_ref().map_or(r.movers, |a| a.movers));
         PinBudget {
             pins_added: rounds.iter().map(|r| r.pins_added).sum(),
             budget: movers.div_ceil(50),
@@ -3047,6 +3082,34 @@ fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
     json::write_pretty(&doc).map_err(|e| Failure::Input(format!("vfs overlay: {e}")))
 }
 
+/// Check the final write subjects before any of the public outputs.
+/// Every changed file has one VFS entry, even without a requested VFS.
+fn publish_files(
+    set: &EditSet,
+    final_fold: Option<&FoldOutput>,
+    entries: &[(Vec<u8>, PathBuf)],
+    vfs: Option<&Path>,
+    declared: Option<(&PathBuf, Declared)>,
+    patch: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !entries.is_empty() {
+        let fold = final_fold.ok_or_else(|| {
+            Failure::Input(
+                "migrate run: internal error: published edits without a final fold".into(),
+            )
+        })?;
+        check_mover_writes(&fold.mover_units, set)?;
+    }
+    patch()?;
+    if let Some(path) = vfs {
+        write_file_atomic(path, format_vfs_overlay(entries)?.as_bytes())?;
+    }
+    if let Some((path, decl)) = declared {
+        write_file_atomic(path, &decl.to_bytes())?;
+    }
+    Ok(())
+}
+
 fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()> {
     let Some(dir) = rounds_dir else { return Ok(()) };
     let path = dir.join(format!("round-{}.json", rs.round));
@@ -3130,6 +3193,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("peak_rss_max", json_u64(rs.peaks.max)),
         ("peak_rss_sum", json_u64(rs.peaks.sum)),
     ];
+    if let Some(attempted) = &rs.attempted {
+        fields.push(("attempted", attempted.json()));
+    }
     if rs.physical_friend_links > 0 {
         fields.push(("physical_friend_links", json_u64(rs.physical_friend_links)));
     }
@@ -3250,6 +3316,7 @@ fn render_summary_json(
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    unpublished: Option<&Unpublished<'_>>,
     residue: &[ResidueSite],
     closure: &ClosureCheck,
 ) -> Value {
@@ -3299,9 +3366,9 @@ fn render_summary_json(
         ("macro_pin_none_by_reason", map_to_json(&macro_line.pin_none)),
         ("macro_edited_t1", json_u64(macro_line.edited_t1)),
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
-        ("policy", final_fold.map_or(Value::Null, policy_report_json)),
-        ("sides", final_fold.map_or(Value::Null, sides_json)),
-        ("stayer_census", final_fold.map_or(Value::Null, |f| stayer_census_json(f, pinned_by))),
+        ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
+        ("sides", sides_json(final_fold, unpublished)),
+        ("stayer_census", census_json(final_fold, pinned_by, unpublished)),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
@@ -3379,7 +3446,7 @@ fn residue_json(site: &ResidueSite) -> Value {
 /// (`FoldOutput::stay_why`, the lines of `stay-explain.<round>`). A unit ends kept when
 /// the stay set holds it and moved when it is one of the fold's movers; a unit neither
 /// (no owned unit under `--from`) is held by no rule, `-` and arm `outside`.
-fn policy_report_json(fold: &FoldOutput) -> Value {
+fn policy_report_json(fold: &FoldOutput, unpublished: Option<&Unpublished<'_>>) -> Value {
     use slip_model::migrate::PolicyKind;
     use slip_reduce::fold::PolicyTargetForm;
     let why: BTreeMap<Digest, &slip_reduce::fold::StayWhy> =
@@ -3399,19 +3466,30 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
             let held: Vec<Value> = b
                 .units
                 .iter()
-                .filter(|u| if stay { !why.contains_key(*u) } else { !movers.contains(*u) })
+                .filter(|u| {
+                    if unpublished.is_some_and(|s| s.owned.contains(*u)) {
+                        !stay
+                    } else if stay {
+                        !why.contains_key(*u)
+                    } else {
+                        !movers.contains(*u)
+                    }
+                })
                 .map(|u| {
                     let w = why.get(u);
+                    let (rule, arm) = if let Some(s) = unpublished.filter(|s| s.owned.contains(u)) {
+                        ("stop", s.stop)
+                    } else {
+                        (
+                            w.and_then(|w| w.rule).map_or("-", stay_rule_name),
+                            w.map_or("outside", |w| w.arm.as_str()),
+                        )
+                    };
                     json_obj(vec![
                         ("unit", Value::Str(u.to_string())),
                         ("name", Value::Str(w.map_or_else(String::new, |w| w.name.clone()))),
-                        (
-                            "rule",
-                            Value::Str(
-                                w.and_then(|w| w.rule).map_or("-", stay_rule_name).to_owned(),
-                            ),
-                        ),
-                        ("arm", Value::Str(w.map_or("outside", |w| w.arm.as_str()).to_owned())),
+                        ("rule", Value::Str(rule.to_owned())),
+                        ("arm", Value::Str(arm.to_owned())),
                     ])
                 })
                 .collect();
@@ -3438,6 +3516,17 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
     Value::Array(entries)
 }
 
+fn census_json(
+    fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    unpublished: Option<&Unpublished<'_>>,
+) -> Value {
+    unpublished.map_or_else(
+        || fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
+        |s| s.census(fold).json(),
+    )
+}
+
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
@@ -3447,7 +3536,10 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
 /// pin joined (`pinned_by_class`; a `spell_rejected` site's class names its code,
 /// classes comma-separated when sites of several pinned it). `by_rule` sums to
 /// `stayers`, `pinned_by_class` to `by_rule["S6:pin"]`.
-fn stayer_census_json(fold: &FoldOutput, pinned_by: &BTreeMap<Digest, BTreeSet<String>>) -> Value {
+fn stayer_census(
+    fold: &FoldOutput,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+) -> StayerCensus {
     let why: BTreeMap<Digest, &slip_reduce::fold::StayWhy> =
         fold.stay_why.iter().map(|w| (w.key, w)).collect();
     let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
@@ -3468,25 +3560,9 @@ fn stayer_census_json(fold: &FoldOutput, pinned_by: &BTreeMap<Digest, BTreeSet<S
         }
     }
     let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
-    let mut fields = vec![
-        ("movers", json_u64(movers)),
-        ("stayers", json_u64(stayers)),
-        ("moved_pct", moved_pct_json(movers, stayers)),
-        ("by_rule", map_to_json(&by_rule)),
-        ("pinned_by_class", map_to_json(&pinned)),
-    ];
-    if let Some(table) = &fold.physical {
-        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
-        fields.push((
-            "written_declarations",
-            json_obj(vec![
-                ("movers", json_u64(yes)),
-                ("stayers", json_u64(no)),
-                ("moved_pct", moved_pct_json(yes, no)),
-            ]),
-        ));
-    }
-    json_obj(fields)
+    let written =
+        fold.physical.as_ref().map(|table| table.census(&fold.mover_units, &fold.stayer_units));
+    StayerCensus { written, movers, stayers, by_rule, pinned }
 }
 
 /// `movers / (movers + stayers)` in percent, to one decimal (WP-404); null with neither.
@@ -3499,16 +3575,25 @@ fn moved_pct_json(movers: u64, stayers: u64) -> Value {
     Value::Float((movers as f64 * 1000.0 / all as f64).round() / 10.0)
 }
 
-/// The last round's movers and stayers by unit id (WP-397): what the harness looks a
+/// The published movers and stayers by unit id (WP-397): what the harness looks a
 /// witness's units up in. The movers are `FoldOutput::mover_units`; the stayers are every
 /// unit the stay set holds (`FoldOutput::stay_why`, the keys of `stay-explain.<round>`),
 /// read-only dependencies (S1) included, as the policy report counts a `stay` achieved.
-fn sides_json(fold: &FoldOutput) -> Value {
+fn sides_json(fold: Option<&FoldOutput>, unpublished: Option<&Unpublished<'_>>) -> Value {
     let ids =
         |keys: &[Digest]| Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect());
-    let stayers: Vec<Digest> =
-        fold.stay_why.iter().map(|w| w.key).collect::<BTreeSet<_>>().into_iter().collect();
-    json_obj(vec![("movers", ids(&fold.mover_units)), ("stayers", ids(&stayers))])
+    let mut stayers: BTreeSet<_> =
+        fold.into_iter().flat_map(|f| &f.stay_why).map(|w| w.key).collect();
+    let movers = if let Some(stopped) = unpublished {
+        stayers.extend(&stopped.owned);
+        &[][..]
+    } else {
+        fold.map_or(&[][..], |f| f.mover_units.as_slice())
+    };
+    json_obj(vec![
+        ("movers", ids(movers)),
+        ("stayers", ids(&stayers.into_iter().collect::<Vec<_>>())),
+    ])
 }
 
 fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {
@@ -3678,6 +3763,42 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp496_corrupt_mover_stops_publication_before_the_patch() {
+        let set = publication::tests::golden_set();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let first = set.edits[0].subjects[0];
+        let mut fold = issues::tests::fold_with_movers(&[first]);
+        fold.mover_units.push(content_digest(b"unwritten"));
+        let mut written = false;
+        let result = publish_files(&set, Some(&fold), &entries, None, None, || {
+            written = true;
+            Ok(())
+        });
+        assert!(!written);
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("2 reported movers, 1 covered by final writes"))
+        );
+        fold.mover_units.pop();
+        publish_files(&set, Some(&fold), &entries, None, None, || {
+            written = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(written);
+    }
+
+    #[test]
+    fn wp496_changed_files_require_a_final_fold() {
+        let set = publication::tests::golden_set();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let result = publish_files(&set, None, &entries, None, None, || panic!("unchecked patch"));
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("published edits without a final fold"))
+        );
+        publish_files(&set, None, &[], None, None, || Ok(())).unwrap();
+    }
 
     pub(super) fn track() -> UnitTrack {
         UnitTrack {
