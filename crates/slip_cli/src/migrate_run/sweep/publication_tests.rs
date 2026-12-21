@@ -82,7 +82,7 @@ fn wp471_ownership_blocks_publication_even_when_every_slot_is_confirmed() {
     assert!(!allowed(&result));
 }
 
-fn report() -> Report {
+pub(super) fn report() -> Report {
     Report::new(
         Header {
             plan: Digest([2; 32]),

@@ -918,6 +918,41 @@ mod tests {
         }
     }
 
+    fn point(lo: u32, hi: u32) -> Written {
+        Written {
+            file: FileRef {
+                path: PATH.to_vec(),
+                content: content_digest(POST),
+                size: POST.len() as u64,
+            },
+            lo,
+            hi,
+            kind: Kind::Range,
+        }
+    }
+
+    #[test]
+    fn wp517_only_the_first_diagnostic_can_reject_a_routed_lookup() {
+        use crate::verify_diagnostics::Route;
+
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let route = Route { lookup: point(5, 6), change: point(0, 1), directive: false };
+        let slot = index.route_change(&route.change).unwrap();
+        let votes = |diagnostics| {
+            let evidence = UnitEvidence { diagnostics, ..Default::default() };
+            let mut blame = Round::default();
+            blame.routes(&index, READER, Some(&evidence), &[], std::slice::from_ref(&route));
+            blame.routes
+        };
+        for kind in [Kind::Caret, Kind::Subject] {
+            let at_lookup = diag(&[(kind, 5)]);
+            assert_eq!(votes(vec![at_lookup.clone()])[&slot][&READER], BTreeSet::from([range(2)]));
+            let elsewhere = diag(&[(Kind::Caret, 10)]);
+            assert!(votes(vec![elsewhere, at_lookup]).is_empty());
+        }
+    }
+
     #[test]
     fn wp517_route_requires_the_same_reader_buffer_binding_and_changed_introduction() {
         use crate::verify_diagnostics::Route;
@@ -927,16 +962,6 @@ mod tests {
         image.spellings.push(Obligation { file: 0, lo: 5, hi: 6, key: KEY });
         image.validate().unwrap();
         let index = Index::new(&survey, &image, &ladders, &movers);
-        let point = |lo, hi| Written {
-            file: FileRef {
-                path: PATH.to_vec(),
-                content: content_digest(POST),
-                size: POST.len() as u64,
-            },
-            lo,
-            hi,
-            kind: Kind::Range,
-        };
         let vote = |reader, lookup: Written, change, cut| {
             let mut blame = Round::default();
             blame.failed_bindings.insert(0, BTreeMap::from([(READER, Digest([5; 32]))]));

@@ -275,6 +275,35 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
 }
 
 #[test]
+fn wp510_only_the_newly_adopted_family_can_charge_a_trial() {
+    let (table, ladders) = fixture();
+    let victim = neighbour();
+    let place = SiteId::new(&ladders, &victim, &Rung::Base);
+    for already_stayed in [false, true] {
+        let mut audit = Audit::default();
+        let mut before = image(1, if already_stayed { &[A, PEER] } else { &[] });
+        before.accepted.insert(FIRST);
+        before.confirmed.insert(place.clone());
+        let mut after = image(2, &[A, PEER, B]);
+        after.rejected.insert(FIRST);
+        after.refuted.insert(place.clone());
+        let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+        let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+        let mut blame = blame::Round::default();
+        blame.binding(victim.clone(), false);
+        blame.first.insert(FIRST, blame::Target::Unedited(victim.clone()));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        assert_eq!(audit.elements[a].harmed.contains(&FIRST), !already_stayed);
+        assert!(audit.elements[b].harmed.is_empty());
+        let links = if already_stayed { vec![] } else { vec![json_u64(a as u64)] };
+        for rows in [&blame.traced_sites, &blame.newly_rejected] {
+            let [row] = rows.as_slice() else { panic!("expected one observation") };
+            assert_eq!(row.get("elements"), Some(&Value::Array(links.clone())));
+        }
+    }
+}
+
+#[test]
 fn wp517_findings_charge_new_or_released_keys_once_and_only_in_their_reader() {
     let (table, ladders) = fixture();
     for releasing in [false, true] {
@@ -308,35 +337,6 @@ fn wp517_findings_charge_new_or_released_keys_once_and_only_in_their_reader() {
         }
         assert_eq!(audit.causes.len(), 1);
         assert_eq!(audit.causes.get(&Origin::Unit(B)), Some(&b));
-    }
-}
-
-#[test]
-fn wp510_only_the_newly_adopted_family_can_charge_a_trial() {
-    let (table, ladders) = fixture();
-    let victim = neighbour();
-    let place = SiteId::new(&ladders, &victim, &Rung::Base);
-    for already_stayed in [false, true] {
-        let mut audit = Audit::default();
-        let mut before = image(1, if already_stayed { &[A, PEER] } else { &[] });
-        before.accepted.insert(FIRST);
-        before.confirmed.insert(place.clone());
-        let mut after = image(2, &[A, PEER, B]);
-        after.rejected.insert(FIRST);
-        after.refuted.insert(place.clone());
-        let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
-        let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
-        let mut blame = blame::Round::default();
-        blame.binding(victim.clone(), false);
-        blame.first.insert(FIRST, blame::Target::Unedited(victim.clone()));
-        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
-        assert_eq!(audit.elements[a].harmed.contains(&FIRST), !already_stayed);
-        assert!(audit.elements[b].harmed.is_empty());
-        let links = if already_stayed { vec![] } else { vec![json_u64(a as u64)] };
-        for rows in [&blame.traced_sites, &blame.newly_rejected] {
-            let [row] = rows.as_slice() else { panic!("expected one observation") };
-            assert_eq!(row.get("elements"), Some(&Value::Array(links.clone())));
-        }
     }
 }
 
@@ -396,6 +396,140 @@ fn wp517_split_preserves_a_trial_with_as_much_linked_help_as_harm() {
     assert_eq!(audit.next_batch(&mut decisions, &pins), Some(after.pins));
     assert_eq!(audit.pending, [b]);
     assert_eq!(audit.elements[a].reapplied, 0);
+}
+
+fn retarget_diagnostic(
+    ladders: &mut Ladders,
+) -> (Site, Overlay, crate::verify_diagnostics::Evidence) {
+    use crate::verify_diagnostics::{Diagnostic, Evidence, Kind, Site as Point, UnitEvidence};
+    use slip_model::hash::content_digest;
+    use slip_model::overlay::OverlaySpan;
+    use slip_reduce::ladder::{Piece, Proposal};
+
+    let path = b"/directive.h";
+    let slot = site(path, 16, 22);
+    let Site::Range(range) = &slot else { unreachable!() };
+    let mut proposal = Proposals::default();
+    proposal.add(Proposal {
+        site: slot.clone(),
+        rungs: vec![(1, Rung::replace(vec![Piece::Literal(b"::acme".to_vec())]))],
+        subjects: vec![HELD],
+        unit: vec![],
+    });
+    ladders.sites.extend(proposal.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+    ladders.nominations.insert(range.clone(), THIRD);
+    let content =
+        |bytes: &[u8]| Content { size: bytes.len() as u64, content: content_digest(bytes) };
+    let post = content(b"using namespace ::acme;");
+    let overlay = Overlay {
+        edits: HELD,
+        files: vec![OverlayFile {
+            path: path.to_vec(),
+            pre: content(b"using namespace legacy;"),
+            post,
+            spans: vec![OverlaySpan { pre_lo: 16, pre_hi: 22, post_lo: 16, post_hi: 22 }],
+        }],
+        spellings: vec![],
+        spelling_roles: vec![],
+        heads: vec![],
+        residue: vec![],
+    };
+    overlay.validate().unwrap();
+    let caret = Point {
+        file: slip_model::FileRef { path: path.to_vec(), size: post.size, content: post.content },
+        lo: 18,
+        hi: 18,
+        kind: Kind::Caret,
+    };
+    let mut evidence = Evidence::new();
+    evidence.diagnosed.insert(
+        THIRD,
+        UnitEvidence {
+            diagnostics: vec![Diagnostic { message: "bad nomination".into(), sites: vec![caret] }],
+            ..Default::default()
+        },
+    );
+    (slot, overlay, evidence)
+}
+
+#[test]
+fn wp517_first_diagnostic_on_the_directive_charges_it_without_a_route() {
+    let (table, mut ladders) = fixture();
+    let (slot, overlay, evidence) = retarget_diagnostic(&mut ladders);
+    // Two unrelated, unlinked failures force the pin batch to split.
+    let readers = [FIRST, SECOND, THIRD];
+    let mut checked = publication_tests::checked();
+    checked.parsed_readers.clear();
+    checked.observers = readers
+        .into_iter()
+        .map(|observer| slip_verify::run::migration::MigrationVerdict {
+            observer,
+            ..checked.observers[0].clone()
+        })
+        .collect();
+    let verdict = publication::Verdict {
+        checked: true,
+        verify_round: 2,
+        rejected: readers.into_iter().map(|id| (id, publication::Rejection::default())).collect(),
+        ..Default::default()
+    };
+    let mut p = Projection { ladders, ..Default::default() };
+    let mut before = image(1, &[HELD]);
+    before.accepted.extend(readers);
+    p.trace.ledger.previous = Some(before);
+    let audit = &mut p.trace.ledger.audit;
+    let a = propose(audit, &table, &p.ladders, 1, at(1), A);
+    let b = propose(audit, &table, &p.ladders, 1, at(2), B);
+    audit.nomination(1, &slot, &slot, "directive_retarget", &table, &p.ladders);
+    let id = audit.directives[&slot];
+    let mut blame = blame::Round::default();
+    let live = BTreeSet::new();
+    blame.attribute(
+        &p.survey,
+        &overlay,
+        &p.ladders,
+        &live,
+        &verdict,
+        &publication_tests::report(),
+        &evidence,
+    );
+    assert_eq!(blame.first[&THIRD], blame::Target::Edited(slot.clone()));
+    assert!(blame.routes.is_empty());
+    audit.charge_directives(&p.ladders, &mut blame);
+    p.observe_judgment(
+        1,
+        &table,
+        &[HELD, A, PEER, B],
+        &live,
+        &checked,
+        &verdict,
+        &live,
+        &mut blame,
+        HELD,
+    );
+    let audit = &mut p.trace.ledger.audit;
+    let element = audit.elements[id].json();
+    assert_eq!(element.get("harmed_readers"), Some(&keys(&[THIRD].into())));
+    assert_eq!(element.get("helped"), Some(&json_u64(0)));
+    let rejected = blame
+        .newly_rejected
+        .iter()
+        .find(|r| r.get("reader") == Some(&Value::Str(THIRD.to_string())))
+        .unwrap();
+    assert_eq!(rejected.get("elements"), Some(&Value::Array(vec![json_u64(id as u64)])));
+    // A direct failure spends the directive before the pin-only split.
+    assert_eq!(audit.spent(), json_u64(1));
+    assert_eq!(audit.elements[id].state, "reverted");
+    assert_eq!(p.ladders.sites[&slot].number(), 1);
+    let mut decisions = Decisions::default();
+    let pins =
+        audit.decide(&mut decisions, &[HELD, A, PEER, B].into(), &blame, &p.ladders).unwrap();
+    assert_eq!(pins, [HELD].into());
+    assert_eq!(decisions.halves, [vec![b], vec![a]]);
+    assert_eq!(audit.elements[id].state, "reverted");
+    assert_eq!(audit.elements[id].reapplied, 0);
+    assert!(p.step_nomination(&slot, 1, false, None, 2));
+    assert_eq!(p.ladders.sites[&slot].number(), 0);
 }
 
 #[test]
