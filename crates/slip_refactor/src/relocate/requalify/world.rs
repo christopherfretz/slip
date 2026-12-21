@@ -43,6 +43,30 @@ use super::super::blocks::{
 use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
+/// Namespace members that Kiln can select independently under a partial move.
+pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
+    ast.decls.ids().filter(|&decl| {
+        !(is_synthetic_or_invalid(ast, decl)
+            || ast.decl_extents.get(decl).is_none()
+            || !ast
+                .semantic_parent(decl)
+                .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
+            || ast.in_anonymous_namespace(decl)
+            || matches!(
+                ast.decls.get(decl).kind(),
+                DeclKind::Namespace
+                    | DeclKind::UsingDirective
+                    | DeclKind::StaticAssert
+                    | DeclKind::Empty
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
+            || ast
+                .spec_info(decl)
+                .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization))
+    })
+}
+
 /// Bound on every walk up a context chain.
 const MAX_CTX: usize = 1024;
 
@@ -351,27 +375,8 @@ impl<'u> World<'u> {
     {
         let ast = self.ast;
         let mut placements = HashMap::new();
-        for decl in ast.decls.ids() {
-            if is_synthetic_or_invalid(ast, decl)
-                || ast.decl_extents.get(decl).is_none()
-                || !ast
-                    .semantic_parent(decl)
-                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
-                || ast.in_anonymous_namespace(decl)
-                || matches!(
-                    ast.decls.get(decl).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::UsingDirective
-                        | DeclKind::StaticAssert
-                        | DeclKind::Empty
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-                || ast
-                    .spec_info(decl)
-                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
-                || self.root_of(decl).is_none()
-            {
+        for decl in identity_declarations(ast) {
+            if self.root_of(decl).is_none() {
                 continue;
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
@@ -405,27 +410,8 @@ impl<'u> World<'u> {
         let ast = self.ast;
         let mut placements = HashMap::new();
         let mut conflicts = HashSet::new();
-        for decl in ast.decls.ids() {
-            if is_synthetic_or_invalid(ast, decl)
-                || ast.decl_extents.get(decl).is_none()
-                || !ast
-                    .semantic_parent(decl)
-                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
-                || ast.in_anonymous_namespace(decl)
-                || matches!(
-                    ast.decls.get(decl).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::UsingDirective
-                        | DeclKind::StaticAssert
-                        | DeclKind::Empty
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-                || ast
-                    .spec_info(decl)
-                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
-                || self.root_of(decl).is_none()
-            {
+        for decl in identity_declarations(ast) {
+            if self.root_of(decl).is_none() {
                 continue;
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
