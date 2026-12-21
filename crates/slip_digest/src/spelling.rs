@@ -1785,6 +1785,55 @@ mod tests {
         .unwrap()
     }
 
+    fn single_delivery(body: &str, invocation: &str) -> Spelling {
+        let source = format!(
+            "namespace acme {{ template<class T> int pick(T); template<class T> int pickZ(T); }}
+int log(const char *);
+#define BOTH(c) {body}
+template<class T> int call(T x) {{ return BOTH({invocation}); }}"
+        );
+        parse(&source, |unit, input| {
+            let lo = u32::try_from(source.rfind("acme::pick").unwrap()).unwrap();
+            let hi = lo + 10;
+            let (first, _) = unit
+                .ast()
+                .written_refs
+                .iter()
+                .find(|(_, row)| {
+                    row.role == Role::Expr
+                        && row.flags & slip_kiln::kiln::ast::written_refs::REF_DEPENDENT != 0
+                })
+                .unwrap();
+            let Some(DefinitionKey::Closed(key)) = definition_key(unit, first, None) else {
+                panic!("expected a closed definition set for {body}");
+            };
+            let ob = Obligation { file: b"main.cpp".to_vec(), lo, hi, key };
+            let answers = definition_rows(
+                unit,
+                std::slice::from_ref(&ob),
+                &[Some(Requirement::DefinitionCandidates)],
+            );
+            let rows = &answers[&(lo, hi)];
+            assert_eq!(rows.len(), 1, "{body}");
+            assert_eq!(check_definition_row(unit, rows[0].0, &ob), Spelling::Holds, "{body}");
+            check_definition(unit, input, &ob, &answers)
+        })
+    }
+
+    #[test]
+    fn wp527_a_matching_delivery_cannot_cover_a_stringized_copy() {
+        assert_eq!(single_delivery("(c)", "acme::pick(x)"), Spelling::Holds);
+        assert_eq!(single_delivery("(log(#c), (c))", "acme::pick(x)"), Spelling::NotSeen);
+    }
+
+    #[test]
+    fn wp527_a_matching_delivery_cannot_cover_a_pasted_copy() {
+        // Paste the terminal token. Pasting a qualifier has its own
+        // planner control and would leave this token delivered twice.
+        assert_eq!(single_delivery("(c)(x)", "acme::pick"), Spelling::Holds);
+        assert_eq!(single_delivery("((c)(x) + (c##Z)(x))", "acme::pick"), Spelling::NotSeen);
+    }
+
     #[test]
     fn wp527_every_delivery_needs_its_own_definition_answer() {
         let original = "namespace acme { template<class T> int pick(T); }

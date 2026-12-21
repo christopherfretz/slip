@@ -4287,6 +4287,35 @@ using namespace legacy::fs;
     }
 
     #[test]
+    fn wp527_a_fully_delivered_argument_can_still_have_an_invoked_copy() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+        // The first copy names the function. Expanding the second invokes
+        // the macro named pick before DISCARD drops the other tokens.
+        let source = "namespace legacy { template<class T> int pick(T x) { return x; } }
+#define pick(...) 1
+#define DISCARD(...)
+#define EXPAND(...) DISCARD(__VA_ARGS__)
+#define CHECK(c) (c)(x) EXPAND(c())
+template<class T> int call(T x) { return CHECK(legacy::pick); }";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++17" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let (anchor, _) = p
+                .ast
+                .written_refs
+                .iter()
+                .find(|(_, row)| row.role == RefRole::Expr && row.range.lo.is_macro())
+                .unwrap();
+            let fates = site_fates(p.unit(), p.ast, &[anchor]);
+            assert!(fates.delivered, "{fates:?}");
+            assert_eq!(fates.guard.as_ref().map(|g| g.cause), Some("invoked"));
+            assert!(!fates.stringized());
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn wp513_only_a_recorded_stringized_argument_can_offer() {
         let mut fates = SiteFates::default();
         assert!(!fates.argument_offer(Tier::MacroArgument, Some(Side::M)));
