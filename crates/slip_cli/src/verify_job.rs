@@ -938,7 +938,7 @@ fn overlay_walk<'o>(
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
                 if ladder && missing.is_empty() && unit.errors() != 0 {
-                    openings = crate::verify_diagnostics::namespace_openings(unit);
+                    openings = slip_kiln::diagnostics::namespace_openings(unit);
                 }
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
