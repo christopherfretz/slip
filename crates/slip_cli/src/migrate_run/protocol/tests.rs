@@ -564,3 +564,119 @@ fn wp550_reserve_during_a_split_keeps_the_last_passing_control() {
         2
     );
 }
+
+fn array<'a>(v: &'a slip_model::json::Value, key: &str) -> &'a [slip_model::json::Value] {
+    v.get(key).unwrap().as_array().unwrap()
+}
+
+#[test]
+fn wp550_trace_links_split_and_exact_refutation_to_their_controls() {
+    use slip_model::json::{Value, parse, write_compact};
+    let mut lab = Lab::new(|bits| one(reader(bits != 3, 0, bits)), vec![vec![unit(1), unit(0)]]);
+    let trace = report(&lab.go());
+    let encoded = write_compact(&trace).unwrap();
+    assert_eq!(trace, parse(encoded.as_bytes()).unwrap());
+    assert_eq!(trace.get("stop").unwrap().as_str(), Some("published"));
+    assert_eq!(trace.get("judgments"), Some(&Value::Int(3)));
+    assert_eq!(trace.get("reuses"), Some(&Value::Int(1)));
+    assert!(array(&trace, "states").iter().any(|s| s.as_str() == Some("bisect")));
+    let g = &array(&trace, "generations")[0];
+    assert_eq!(g.get("judgments"), Some(&Value::Int(2)));
+    let proposed = array(g, "proposed");
+    let trials = array(g, "trials");
+    let a = &proposed[0];
+    let b = &proposed[1];
+    assert_ne!(a, b);
+    assert_eq!(a.as_str().unwrap().len(), 64);
+    assert_eq!(array(g, "accepted"), std::slice::from_ref(a));
+    assert_eq!(array(&trace, "forward_accepted"), std::slice::from_ref(a));
+    assert!(array(g, "rejected").is_empty());
+    let split = array(&trials[0], "split");
+    assert_eq!(split[0].as_array(), Some(std::slice::from_ref(a)));
+    assert_eq!(split[1].as_array(), Some(std::slice::from_ref(b)));
+    let r = slip_model::Digest(digest(0)).to_string();
+    assert_eq!(array(trials[0].get("suspects").unwrap(), &r), proposed);
+    assert_eq!(trials[2].get("exact").unwrap().get(&r), Some(b));
+    assert_eq!(trials[2].get("reused"), Some(&Value::Bool(true)));
+    assert_eq!(trials[0].get("image"), trials[2].get("image"));
+    assert_eq!(trials[1].get("image"), trials[2].get("control"));
+    assert_eq!(trials[1].get("image"), g.get("control"));
+    assert_eq!(g.get("control"), trace.get("control"));
+    let units = array(&trace, "units");
+    assert_eq!(units[0].get("id"), Some(a));
+    assert_eq!(units[1].get("id"), Some(b));
+    assert_eq!(units[1].get("state").unwrap().as_str(), Some("refuted"));
+    let last = array(&units[1], "history").last().unwrap();
+    assert_eq!(last.get("control"), g.get("control"));
+    assert_eq!(array(last, "readers"), &[Value::Str(r)]);
+}
+
+#[test]
+fn wp550_trace_unit_id_tracks_only_canonical_delta_content() {
+    let site = digest(1);
+    let step = Delta::Step { site, write: digest(2) };
+    let id = |mut u: Unit| {
+        u.requesters.insert(digest(0), Readers::from([digest(11)]));
+        let mut lab = Lab::new(|_| one(reader(true, 0, 0)), vec![vec![u]]);
+        let trace = report(&lab.go());
+        array(&trace, "units")[0].get("id").unwrap().clone()
+    };
+    let mut reordered = Unit::new([step.clone(), insert(0)]);
+    reordered.requesters.insert(digest(1), Readers::from([digest(12)]));
+    let original = id(Unit::new([insert(0), step.clone()]));
+    assert_eq!(original, id(reordered));
+    assert_ne!(original, id(Unit::new([Delta::Step { site, write: digest(3) }, insert(0)])));
+    assert_ne!(
+        original,
+        id(Unit::new([
+            step.clone(),
+            Delta::Insert { kind: "forwarder", anchor: digest(0), text: digest(0) }
+        ]))
+    );
+    assert_ne!(
+        original,
+        id(Unit::new([
+            step.clone(),
+            Delta::Insert { kind: "import", anchor: digest(0), text: digest(9) }
+        ]))
+    );
+    assert_ne!(
+        original,
+        id(Unit::new([
+            step.clone(),
+            Delta::Insert { kind: "import", anchor: digest(3), text: digest(0) }
+        ]))
+    );
+    assert_ne!(original, id(Unit::one(step)));
+}
+
+#[test]
+fn wp550_trace_generations_keep_their_own_accepted_set_and_row_count() {
+    use slip_model::json::Value;
+    let mut request = unit(0);
+    request.requesters.insert(digest(0), Readers::from([digest(6)]));
+    let mut lab = Lab::new(
+        |bits| {
+            let mut r = reader(false, 0, 6);
+            r.untargeted.insert(digest(bits));
+            one(r)
+        },
+        vec![vec![request]],
+    );
+    let trace = report(&lab.go());
+    let gs = array(&trace, "generations");
+    assert_eq!(gs.len(), 2);
+    assert_eq!(array(&gs[0], "accepted"), array(&gs[0], "proposed"));
+    assert_eq!(gs[0].get("untargeted"), Some(&Value::Int(1)));
+    assert!(array(&gs[1], "accepted").is_empty());
+    assert_eq!(gs[1].get("untargeted"), Some(&Value::Int(0)));
+    assert_eq!(gs[1].get("judgments"), Some(&Value::Int(0)));
+    assert_eq!(gs[1].get("rejected"), trace.get("failure_readers"));
+    let entries = array(&trace, "units");
+    assert_eq!(entries[0].get("state").unwrap().as_str(), Some("withdrawn"));
+    assert_eq!(
+        array(&entries[1], "deltas")[0].get("target"),
+        Some(&array(&entries[0], "deltas")[0])
+    );
+    assert_eq!(trace.get("stop").unwrap().as_str(), Some("rejected"));
+}

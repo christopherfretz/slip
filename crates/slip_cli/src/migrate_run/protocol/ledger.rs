@@ -47,6 +47,9 @@ impl Ledger {
         // B.4 is deliberately narrower than a G5 retry. Only the previously
         // certified compound gets this exception, never its isolated delta.
         for unit in compounds {
+            for delta in &unit.deltas {
+                add_requests(self.requesters.entry(delta.clone()).or_default(), &unit.requesters);
+            }
             Self::merge(&mut units, unit);
         }
         for mut unit in std::mem::take(&mut self.withdrawals).into_iter().chain(proposals) {

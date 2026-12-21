@@ -11,6 +11,9 @@ pub use search::run;
 #[path = "protocol/ledger.rs"]
 mod ledger;
 pub use ledger::{Decision, Ledger};
+#[path = "protocol/report.rs"]
+mod report;
+pub use report::report;
 
 pub type Digest = [u8; 32];
 pub type UnitId = BTreeSet<Delta>;
@@ -70,6 +73,8 @@ pub struct Control<I, E> {
     pub image: I,
     pub id: ImageId,
     pub judgment: Rc<Judgment<E>>,
+    /// Forward-search membership. Terminal file withdrawal can replace parts
+    /// of the image and does not claim to preserve this set of deltas.
     pub accepted: BTreeSet<UnitId>,
 }
 
@@ -163,6 +168,8 @@ pub enum State {
 
 #[derive(Debug, Default)]
 pub struct Trial {
+    pub control: Option<ImageId>,
+    pub split: Option<[BTreeSet<UnitId>; 2]>,
     pub units: BTreeSet<UnitId>,
     pub image: Option<ImageId>,
     pub declined: Option<&'static str>,
@@ -176,6 +183,8 @@ pub struct Trial {
 
 #[derive(Debug, Default)]
 pub struct Generation {
+    pub control: Option<ImageId>,
+    pub accepted: BTreeSet<UnitId>,
     pub proposed: Vec<Unit>,
     pub trials: Vec<Trial>,
     pub judgments: u64,

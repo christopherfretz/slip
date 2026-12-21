@@ -139,6 +139,8 @@ impl<D: Driver> Search<'_, D> {
             }
             generation.judgments = self.out.judgments - before;
             generation.rejected = control.rejected();
+            generation.control = Some(control.id);
+            generation.accepted.clone_from(&control.accepted);
             self.out.generations.push(generation);
             if self.out.stop == Stop::RegressionWithoutDifference {
                 return Ok(false);
@@ -156,6 +158,7 @@ impl<D: Driver> Search<'_, D> {
     ) -> Result<bool, D::Error> {
         self.out.states.push(State::Trial);
         let trial = generation.trials.push_mut(Trial {
+            control: Some(control.id),
             units: batch.iter().map(|u| u.deltas.clone()).collect(),
             ..Trial::default()
         });
@@ -406,7 +409,7 @@ impl<D: Driver> Search<'_, D> {
     }
 }
 
-fn split(batch: &[Unit], trial: &Trial, halves: &mut Vec<Vec<Unit>>) {
+fn split(batch: &[Unit], trial: &mut Trial, halves: &mut Vec<Vec<Unit>>) {
     let mut counts = BTreeMap::new();
     for suspects in trial.suspects.values() {
         for unit in suspects {
@@ -419,7 +422,10 @@ fn split(batch: &[Unit], trial: &Trial, halves: &mut Vec<Vec<Unit>>) {
     suspects.sort_unstable_by(|a, b| {
         counts[&b.deltas].cmp(&counts[&a.deltas]).then_with(|| a.deltas.cmp(&b.deltas))
     });
-    halves.push(suspects.split_off(suspects.len().div_ceil(2)));
+    let second = suspects.split_off(suspects.len().div_ceil(2));
     suspects.append(&mut clean);
+    trial.split =
+        Some([&suspects, &second].map(|half| half.iter().map(|u| u.deltas.clone()).collect()));
+    halves.push(second);
     halves.push(suspects);
 }
