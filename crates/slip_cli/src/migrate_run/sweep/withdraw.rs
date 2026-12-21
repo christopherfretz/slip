@@ -231,10 +231,12 @@ impl Projection {
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
             if let Some(decls) = table.declarations.get(file) {
-                for key in decls.intersection(movers) {
-                    if !self.pins.contains(key) && !self.withdrawal.entities.contains(key) {
-                        roots.insert(*key);
-                        affected.insert(file);
+                for decl in decls {
+                    for key in decl.keys.intersection(movers) {
+                        if !self.pins.contains(key) && !self.withdrawal.entities.contains(key) {
+                            roots.insert(*key);
+                            affected.insert(file);
+                        }
                     }
                 }
             }
@@ -250,7 +252,10 @@ impl Projection {
                 }
                 let file = path(at);
                 let local = files.get_key_value(file);
-                if local.is_none() && l.subjects.is_disjoint(&roots) {
+                if local.is_none()
+                    && l.subjects.is_disjoint(&roots)
+                    && !self.trials.source_in(at, files)
+                {
                     continue;
                 }
                 if let Some((&f, _)) = local {
@@ -279,6 +284,9 @@ impl Projection {
         for at in &removed {
             self.ladders.undo(at);
         }
+        // Withdrawing a different key can return a shared opening to base.
+        // Settle its trial before the next projection and count both halves.
+        let settled = self.settle_reset(verdict.verify_round, "withdrawal", "opening");
         for f in &affected {
             for id in &files[f] {
                 let reader = self.withdrawal.readers.get_mut(id).unwrap();
@@ -287,9 +295,12 @@ impl Projection {
                         .files
                         .push(FrozenFile { path: f.to_vec(), incomplete_blobs: BTreeSet::new() });
                 }
-                if let Some(decls) = table.declarations.get(*f) {
-                    for k in decls.intersection(&keys) {
-                        reader.units.insert(*k, table.names.get(k).cloned().unwrap_or_default());
+                for row in table.declarations.get(*f).into_iter().flatten() {
+                    for k in row.keys.intersection(&keys) {
+                        let name = table.names.get(k).map_or_else(String::new, |(_, d)| {
+                            String::from_utf8_lossy(&d.spelling).into_owned()
+                        });
+                        reader.units.insert(*k, name);
                     }
                 }
             }
@@ -302,7 +313,7 @@ impl Projection {
                 ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
             ),
             ("entities", ids(keys.iter().copied())),
-            ("writes", json_u64(removed.len() as u64)),
+            ("writes", json_u64((removed.len() + settled) as u64)),
             (
                 "files",
                 Value::Array(
@@ -441,7 +452,16 @@ mod tests {
         }
         let mut p = pass.finish(&Offers::default(), &ContestTally::default());
         let mut table = Physical::default();
-        table.declarations.insert(file.clone(), BTreeSet::from([rejected_key]));
+        table.declarations.insert(
+            file.clone(),
+            vec![slip_reduce::fold::Written {
+                lo: 1,
+                hi: 2,
+                keys: BTreeSet::from([rejected_key]),
+                root_name: None,
+                root_close: None,
+            }],
+        );
         let tracks = [track(reader, file)];
         let verdict = publication::Verdict {
             rejected: BTreeMap::from([(reader, publication::Rejection::default())]),
@@ -504,7 +524,16 @@ mod tests {
         assert_eq!(p.ladders.sites[&slot].number(), 0);
         let mut table = Physical::default();
         let path = b"/a".to_vec();
-        table.declarations.insert(path.clone(), BTreeSet::from([target, other]));
+        table.declarations.insert(
+            path.clone(),
+            vec![slip_reduce::fold::Written {
+                lo: 1,
+                hi: 4,
+                keys: BTreeSet::from([target, other]),
+                root_name: None,
+                root_close: None,
+            }],
+        );
         let tracks = [track(reader, path)];
         let movers = BTreeSet::from([target, other, survivor]);
         let verdict = publication::Verdict::default();
@@ -553,7 +582,16 @@ mod tests {
         let mut p = pass.finish(&Offers::default(), &ContestTally::default());
         let mut table = Physical::default();
         table.tie(primary, dependent);
-        table.declarations.insert(b"/private.cpp".to_vec(), BTreeSet::from([dependent]));
+        table.declarations.insert(
+            b"/private.cpp".to_vec(),
+            vec![slip_reduce::fold::Written {
+                lo: 0,
+                hi: 16,
+                keys: BTreeSet::from([dependent]),
+                root_name: None,
+                root_close: None,
+            }],
+        );
         let movers = BTreeSet::from([primary, dependent, other]);
         let files = BTreeMap::from([(b"/private.cpp".as_slice(), BTreeSet::new())]);
         let verdict = publication::Verdict::default();
@@ -597,5 +635,97 @@ mod tests {
         assert_eq!(p.ladders.sites[&survivor].number(), 1);
         assert!(!p.remove_writes(&files, &table, &movers, &verdict, BTreeSet::new()));
         assert_eq!(p.withdrawal.events.len(), 1);
+    }
+
+    #[test]
+    fn wp466_withdrawing_the_origin_removes_a_forwarder_in_another_file() {
+        use slip_model::designator::{Designator, DesignatorHow};
+        use slip_model::edits::{Piece, TokenRange, tiers};
+        use slip_model::editset::InsertEdit;
+        use slip_model::keys::Name;
+        use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
+        use slip_reduce::fold::Written;
+
+        let holder = Digest([1; 32]);
+        let found = Digest([2; 32]);
+        let mut table = Physical::default();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        for (key, name) in [(holder, b"h"), (found, b"f")] {
+            let d = Designator {
+                scope: vec![],
+                name: Name::Identifier(name.to_vec()),
+                spelling: name.to_vec(),
+                how: DesignatorHow::Declared,
+            };
+            table.names.insert(key, (rule.from.clone(), d));
+        }
+        let row = HoldRow {
+            class: HoldClass::HDep,
+            site: 42,
+            holder: Some(UnitRef::Keyed(holder)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(found), kind: RouteKind::OrdNs }],
+        };
+        table.lookups.insert(b"/x".to_vec(), BTreeMap::from([(42, vec![row])]));
+        table.declarations.insert(
+            b"/y".to_vec(),
+            vec![Written {
+                lo: 25,
+                hi: 51,
+                keys: BTreeSet::from([found]),
+                root_name: Some((10, 16)),
+                root_close: Some((90, 91)),
+            }],
+        );
+        let mut pass = Sweep::default();
+        let source = site(b"/x", 42, 43);
+        pass.proposals.observe(source.clone(), &[holder], Reason::None);
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let movers = BTreeSet::from([holder]);
+        assert!(p.step(
+            &BTreeMap::from([(source, "diagnostic")]),
+            1,
+            false,
+            &movers,
+            Some(Context { table: &table, rule: &rule })
+        ));
+        let at = p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
+        let Site::Insert(slot) = &at else { unreachable!() };
+        assert_eq!(slot.path, b"/y");
+        assert_eq!(p.ladders.sites[&at].number(), 1);
+
+        // Only an applied insertion contributes created declaration and shadow keys.
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../../slip_model/tests/golden/editset.json"
+        ))
+        .unwrap();
+        let mut set = EditSet::from_json(&json).unwrap();
+        set.files[0].path = slot.path.clone();
+        set.insertions.edits.push(InsertEdit {
+            file: 0,
+            at: slot.at,
+            side: slot.side,
+            rank: slot.rank,
+            token: TokenRange { lo: 90, hi: 91 },
+            pieces: vec![Piece::Literal(b" namespace acme { using ::legacy::f; } ".to_vec())],
+            subjects: vec![holder],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![found],
+        });
+        assert_eq!(p.trials.created(&set).len(), 2);
+        let files = BTreeMap::from([(b"/x".as_slice(), BTreeSet::new())]);
+        assert!(p.remove_writes(
+            &files,
+            &table,
+            &movers,
+            &publication::Verdict::default(),
+            BTreeSet::new()
+        ));
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        set.insertions.edits.clear();
+        assert!(p.trials.created(&set).is_empty());
     }
 }
