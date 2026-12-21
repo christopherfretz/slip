@@ -82,9 +82,9 @@ impl Projection {
                         .get(&reader)
                         .is_some_and(|steps| steps.iter().any(|(_, s, _)| s == at))
                     || audit.elements.iter().any(|e| {
-                        e.requesters
-                            .get(&origin)
-                            .is_some_and(|r| r.signals.readers.contains(&reader))
+                        e.requesters.get(&origin).is_some_and(|r| {
+                            r.spent.is_none() && r.signals.readers.contains(&reader)
+                        })
                     })
                 {
                     continue;

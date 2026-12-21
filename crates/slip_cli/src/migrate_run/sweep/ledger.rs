@@ -457,6 +457,24 @@ impl Ledger {
 }
 
 impl Projection {
+    fn unlinked_uses(&self, blame: &mut blame::Round, live: &BTreeSet<Digest>) {
+        // A located use is still unlinked when it has neither a
+        // moving subject of its own nor a route through a trial write.
+        // A newly ambiguous resident, for instance, has no winner.
+        for (key, (row, at)) in std::mem::take(&mut blame.unedited_diagnostics) {
+            if self.ladders.sites.get(&at).is_none_or(|l| l.number() == 0)
+                && (!self.ladders.sites.contains_key(&at)
+                    || self.repair_subjects(&at, live).is_empty())
+                && !blame
+                    .routes
+                    .values()
+                    .any(|uses| uses.get(&key.0).is_some_and(|sites| sites.contains(&at)))
+            {
+                blame.unlocated.insert(key, row);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_judgment(
         &mut self,
@@ -470,6 +488,7 @@ impl Projection {
         blame: &mut blame::Round,
         overlay: Digest,
     ) {
+        self.unlinked_uses(blame, live);
         let ledger = &mut self.trace.ledger;
         let round = verdict.verify_round;
         let ids = Identities::new(&self.ladders, table, live).with_context(&self.trace.context);

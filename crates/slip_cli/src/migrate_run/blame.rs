@@ -592,6 +592,7 @@ pub(super) struct Round {
     // Stable diagnostic identities include normalized spans and preserve repeats.
     pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
     pub unlocated: BTreeMap<(Digest, usize), Digest>,
+    pub unedited_diagnostics: BTreeMap<(Digest, usize), (Digest, Site)>,
     pub new_unlocated: BTreeSet<Digest>,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
@@ -848,8 +849,16 @@ impl Round {
                     signals.helped.insert(id);
                 }
             }
-            if target == Target::Unattributed && !unit.cut_short {
-                self.unlocated.insert((id, ordinal), row);
+            if !unit.cut_short {
+                match &target {
+                    Target::Unattributed => {
+                        self.unlocated.insert((id, ordinal), row);
+                    }
+                    Target::Unedited(at) => {
+                        self.unedited_diagnostics.insert((id, ordinal), (row, at.clone()));
+                    }
+                    _ => {}
+                }
             }
             self.add(Some(id), "diagnostic", target, detail);
         }
