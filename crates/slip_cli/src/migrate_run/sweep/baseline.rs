@@ -30,10 +30,40 @@ impl Projection {
         table: &Physical,
         live: &BTreeSet<Digest>,
     ) {
-        let Some(best) = &self.trace.ledger.best else { return };
-        if best.verify_round != self.last_round || self.trace.terminal.is_some() {
+        let ledger = &mut self.trace.ledger;
+        if !ledger.complete || self.trace.terminal.is_some() {
             return;
         }
+        let Some(current) = &ledger.previous else { return };
+        // If this is the earlier candidate's terminal plan we already
+        // know its verdict. A kept pin that cleared its origin is not
+        // a cost. Do not spend the terminal comparison on it again.
+        let prior_terminal = self.trace.saved.as_ref().is_some_and(|saved| {
+            !saved.exhausted.is_empty()
+                && saved
+                    .map_pins
+                    .iter()
+                    .chain(saved.exhausted.iter().flat_map(|pin| &pin.keys))
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    == *pins
+        });
+        if self.trace.replacement.is_some() {
+            if prior_terminal && let Some(saved) = &mut self.trace.saved {
+                // Never silently re-adopt a harmful trial at the limit.
+                saved.exhausted.clear();
+            }
+            return;
+        }
+        if !prior_terminal
+            && ledger.best.as_ref().is_some_and(|b| {
+                (b.score.0, b.score.1, b.score.3)
+                    <= (current.score.0, current.score.1, current.score.3)
+            })
+        {
+            return;
+        }
+        ledger.best = Some(current.clone());
         // Evidence is about this map. A later map may have a different
         // opening, a different family, or no such site at all.
         let ids = ledger::Identities::new(&self.ladders, table, live);

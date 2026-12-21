@@ -203,8 +203,12 @@ impl Projection {
             }
         }
         self.trace.cursor.provisional = blocked;
-        for (at, _) in &retry {
-            blame.failures.remove(at);
+        for (at, rung) in &retry {
+            // A base retry leaves the site available for a write repair
+            // (including a cut that covers a second diagnostic).
+            if rung != &Rung::Base {
+                blame.failures.remove(at);
+            }
         }
         let mut extra = false;
         blame.units.retain(|key, _| {
@@ -285,7 +289,7 @@ mod tests {
             let mut blame = blame::Round::default();
             blame.failures.insert(at.clone(), "diagnostic");
             assert_eq!(p.prepare_retries(&mut blame, &table, &live), retry);
-            assert_eq!(blame.failures.contains_key(&at), can_pin);
+            assert_eq!(!p.trace.cursor.provisional.contains(&at), can_pin);
             assert_eq!(p.ladders.sites[&at].chosen() == &top, retry);
         }
     }

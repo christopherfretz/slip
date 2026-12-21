@@ -115,12 +115,14 @@ fn wp509_first_and_follow_pin_chains_keep_emission_order_and_closure_edges() {
     for pin in pins {
         let root = origin(pin) == first;
         assert!(root || origin(pin) == follow);
-        assert_eq!(pin.get("first_diagnostic"), Some(&Value::Bool(root)));
+        assert_eq!(pin.get("first_diagnostic"), Some(&Value::Bool(true)));
+        let pass = &rows(ladder, "blame")[usize::from(!root)];
+        assert_eq!(pin.get("verify_round"), pass.get("verify_round"));
         let element = &rows(ladder, "elements")[get_u64(pin, "element").unwrap() as usize];
         assert_eq!(element.get("origin"), pin.get("origin"));
         assert_eq!(get_str(element, "kind"), Some("hard_pin"));
         assert!(rows(element, "keys").contains(pin.get("key").unwrap()));
-        assert_eq!(get_u64(element, "helped"), Some(u64::from(root)));
+        assert_eq!(get_u64(element, "helped"), Some(1));
         let skipped = rows(element, "skipped");
         assert_eq!(skipped.len(), 3);
         for (row, kind) in skipped.iter().zip(["wrap", "forwarder", "co_location"]) {
@@ -129,7 +131,7 @@ fn wp509_first_and_follow_pin_chains_keep_emission_order_and_closure_edges() {
         }
         let entry =
             rows(ledger, "refuted").iter().find(|r| r.get("site") == pin.get("origin")).unwrap();
-        assert_eq!(get_str(entry, "quality"), Some(if root { "root" } else { "follow" }));
+        assert_eq!(get_str(entry, "quality"), Some("root"));
     }
 }
 

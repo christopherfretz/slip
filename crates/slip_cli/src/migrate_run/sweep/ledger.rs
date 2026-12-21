@@ -219,6 +219,7 @@ pub(crate) struct Ledger {
     pub confirmed: BTreeMap<Choice, u64>,
     pub previous: Option<Baseline>,
     pub best: Option<Baseline>,
+    pub complete: bool,
     pub would_skip: BTreeMap<u64, u64>,
 }
 
@@ -379,9 +380,7 @@ impl Projection {
         ledger.audit.measure(ledger.previous.as_ref(), &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
         ledger.audit.refuted_trials(failed, &self.ladders);
-        if uncertain.is_empty() && ledger.best.as_ref().is_none_or(|b| score < b.score) {
-            ledger.best = Some(current.clone());
-        }
+        ledger.complete = uncertain.is_empty();
         ledger.previous = Some(current);
     }
 }

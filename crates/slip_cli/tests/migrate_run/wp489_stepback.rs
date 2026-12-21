@@ -549,3 +549,25 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     assert_eq!(rows(report(&before.summary), "blame").len(), 1);
     compare(&stepped, &before);
 }
+
+#[test]
+fn wp510_terminal_plans_the_family_before_judging_the_published_image() {
+    for (tag, extra) in [("single", ""), ("family", "int f(int) { return 1; }")] {
+        let source = format!(
+            "namespace legacy {{ int f() {{ return 0; }} {extra} }}\n#define DROP(...)\n#define XX(x) (#x, DROP(prefix_ ## x) x)\nint main() {{ return XX(legacy::f()); }}\nnamespace legacy {{ int other() {{ return 1; }} }}\n"
+        );
+        let after = pair(
+            &test_root(&format!("wp510-terminal-{tag}")),
+            "1",
+            &source,
+            &[],
+            "",
+            "stay legacy::f\n",
+        );
+        let report = report(&after.summary);
+        assert_eq!(get_u64(report, "judge_rounds"), Some(1));
+        assert_eq!(rows(report, "blame").len(), 2);
+        assert!(rows(report, "pins").iter().all(|p| get_str(p, "reason") == Some("terminal")));
+        assert_eq!(rows(after.summary.get("sides").unwrap(), "movers").len(), 1);
+    }
+}

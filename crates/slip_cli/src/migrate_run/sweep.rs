@@ -1430,13 +1430,13 @@ impl Projection {
                 overlay_id,
             );
             if choosing {
-                self.save_best(&map_pins, &blame, context.table, &live);
                 self.trace.replacement = self.trace.ledger.audit.decide(
                     &mut self.trace.decisions,
                     &map_pins,
                     &blame,
                     &self.ladders,
                 );
+                self.save_best(&map_pins, &blame, context.table, &live);
             }
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
