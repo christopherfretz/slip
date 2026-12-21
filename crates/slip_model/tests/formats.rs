@@ -239,6 +239,7 @@ fn sample_run() -> RunRecord {
                 cpu_ns: 900_000,
                 peak_rss: 1 << 30,
                 estimate: 1 << 29,
+                spelling_work: None,
             },
             Job {
                 observer: d(0x66),
@@ -250,6 +251,7 @@ fn sample_run() -> RunRecord {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: u64::MAX,
+                spelling_work: None,
             },
         ],
     }
@@ -367,7 +369,7 @@ fn raw_shard(s: &Shard) -> Vec<u8> {
     sealed(*b"SHRD", &raw_shard_sections(s))
 }
 
-fn raw_run(r: &RunRecord) -> Vec<u8> {
+fn raw_run_sections(r: &RunRecord) -> Vec<(u64, Vec<u8>)> {
     let x = &r.run;
     let mut s1 = Encoder::new();
     s1.str(&x.tool_slip)
@@ -391,7 +393,11 @@ fn raw_run(r: &RunRecord) -> Vec<u8> {
         };
         s2.uv(j.queued_ns).uv(j.wall_ns).uv(j.cpu_ns).uv(j.peak_rss).uv(j.estimate);
     }
-    sealed(*b"RUNR", &[(1, s1.into_bytes()), (2, s2.into_bytes())])
+    vec![(1, s1.into_bytes()), (2, s2.into_bytes())]
+}
+
+fn raw_run(r: &RunRecord) -> Vec<u8> {
+    sealed(*b"RUNR", &raw_run_sections(r))
 }
 
 fn malformed_at(result: Result<impl std::fmt::Debug, slip_model::wire::Error>) -> usize {
@@ -583,6 +589,7 @@ fn small_run() -> RunRecord {
                 cpu_ns: 4,
                 peak_rss: 0,
                 estimate: 6,
+                spelling_work: None,
             },
             Job {
                 observer: d(0x66),
@@ -594,6 +601,7 @@ fn small_run() -> RunRecord {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                spelling_work: None,
             },
         ],
     }
@@ -1641,4 +1649,78 @@ fn s7_s9_enumeration_names_and_all() {
         let got = v.get("sections").and_then(|x| x.get("outcome")).and_then(|x| x.get("status"));
         assert_eq!(got.and_then(Value::as_str), Some(s.name()));
     }
+}
+
+#[test]
+fn wp536_spelling_work_tracks_completed_verify_jobs_only() {
+    let mut r = sample_run();
+    r.run.phase = Phase::Verify;
+    let old = raw_run(&r);
+    assert_eq!(r.to_bytes(), old);
+    assert!(r.to_json().get("sections").unwrap().get("spelling_work").is_none());
+    assert_eq!(RunRecord::from_bytes(&old).unwrap(), r);
+    let mut retry = r.jobs[0].clone();
+    retry.observer = r.jobs[1].observer;
+    retry.attempt = 3;
+    retry.spelling_work = Some(slip_model::SpellingWork {
+        frontend_runs: 1,
+        eligible: false,
+        extra_pre_parse: false,
+    });
+    r.jobs.push(retry);
+    r.jobs[0].spelling_work = Some(slip_model::SpellingWork {
+        frontend_runs: 300,
+        eligible: true,
+        extra_pre_parse: true,
+    });
+    let mut sections = raw_run_sections(&r);
+    sections.push((65, hex(&["03 01 ac 02 01 01 00 01 01 00 00"])));
+    assert_eq!(r.to_bytes(), sealed(*b"RUNR", &sections));
+    assert_eq!(
+        r.to_json().get("sections").unwrap().get("spelling_work").unwrap(),
+        &parse(
+            r#"[{"frontend_runs":300,"eligible":true,"extra_pre_parse":true},null,{"frontend_runs":1,"eligible":false,"extra_pre_parse":false}]"#
+        )
+    );
+    round_trip_binary_and_json(
+        &r,
+        RunRecord::to_bytes,
+        RunRecord::from_bytes,
+        RunRecord::to_json,
+        RunRecord::from_json,
+    );
+}
+
+#[test]
+fn wp536_spelling_work_rejects_misplaced_and_malformed_rows() {
+    let mut r = sample_run();
+    r.run.phase = Phase::Verify;
+    let invalid = |r: &RunRecord, payload: &[u8], rows: &str| {
+        let mut sections = raw_run_sections(r);
+        sections.push((65, payload.to_vec()));
+        malformed_at(RunRecord::from_bytes(&sealed(*b"RUNR", &sections)));
+        let mut json = r.to_json();
+        members(&mut json, &["sections"]).push(("spelling_work".into(), parse(rows)));
+        assert!(RunRecord::from_json(&json).is_err(), "{rows}");
+    };
+    let zero = r#"[{"frontend_runs":0,"eligible":false,"extra_pre_parse":false},null]"#;
+    invalid(&r, &[1, 0], "[null]");
+    invalid(&r, &[2, 0, 0], "[null,null]");
+    invalid(
+        &r,
+        &[2, 0, 1, 0, 0, 0],
+        r#"[null,{"frontend_runs":0,"eligible":false,"extra_pre_parse":false}]"#,
+    );
+    invalid(
+        &r,
+        &[2, 1, 0, 0, 2, 0],
+        r#"[{"frontend_runs":0,"eligible":false,"extra_pre_parse":2},null]"#,
+    );
+    r.jobs[0].spelling_work = Some(slip_model::SpellingWork::default());
+    assert_eq!(RunRecord::from_bytes(&r.to_bytes()).unwrap(), r);
+    r.jobs[0].shard = None;
+    assert!(r.validate().is_err());
+    r.jobs[0].spelling_work = None;
+    invalid(&r, &[2, 1, 0, 0, 0, 0], zero);
+    invalid(&sample_run(), &[2, 1, 0, 0, 0, 0], zero);
 }

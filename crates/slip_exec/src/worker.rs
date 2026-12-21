@@ -7,6 +7,7 @@
 //! worker's main loop around a [`Task`]. The worker's rules in detail are
 //! `spec/exec.md` §5.5, the interface §5.7.
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -15,13 +16,23 @@ use slip_model::formats::{
     clip_message, decode_observer, decode_phase, encode_observer, encode_phase,
 };
 use slip_model::wire::{self, Decoder, Encoder, ErrorKind};
-use slip_model::{Digest, Observer, Phase, Shard};
+use slip_model::{Digest, Observer, Phase, Shard, SpellingWork};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 4 since WP-464, which added
-/// [`Job::base_image`] after [`Job::files`] (`spec/edits.md` §8, M4).
-pub const PROTOCOL: u64 = 4;
+/// Protocol 6 adds spelling work on completed verify jobs (§5.2).
+pub const PROTOCOL: u64 = 6;
+
+thread_local! {
+    // Each task runs on a fresh thread, even when its worker is reused.
+    static SPELLING_WORK: Cell<Option<SpellingWork>> = const { Cell::new(None) };
+}
+
+/// Report the current job's measured work from its task thread. Only a
+/// completed verify job can return it, independently of the shard bytes.
+pub fn set_spelling_work(work: SpellingWork) {
+    SPELLING_WORK.set(Some(work));
+}
 
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
@@ -100,8 +111,14 @@ pub enum ToWorker {
 pub enum ToCoordinator {
     /// Tag 1: sent once, first.
     Ready { protocol: u64, tool: String },
-    /// Tag 2: the shard, by content id, is in the store.
-    Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64 },
+    /// Tag 2 or 5 (with spelling work): the shard is in the store.
+    Done {
+        observer: Digest,
+        shard: Digest,
+        cpu_ns: u64,
+        peak_rss: u64,
+        spelling_work: Option<SpellingWork>,
+    },
     /// Tag 3.
     Failed { observer: Digest, message: String },
 }
@@ -265,8 +282,15 @@ impl ToCoordinator {
             ToCoordinator::Ready { protocol, tool } => {
                 e.uv(1).uv(*protocol).str(tool);
             }
-            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss } => {
-                e.uv(2).digest(observer).digest(shard).uv(*cpu_ns).uv(*peak_rss);
+            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss, spelling_work } => {
+                e.uv(if spelling_work.is_some() { 5 } else { 2 })
+                    .digest(observer)
+                    .digest(shard)
+                    .uv(*cpu_ns)
+                    .uv(*peak_rss);
+                if let Some(work) = spelling_work {
+                    e.uv(work.frontend_runs).bool(work.eligible).bool(work.extra_pre_parse);
+                }
             }
             ToCoordinator::Failed { observer, message } => {
                 e.uv(3).digest(observer).str(message);
@@ -281,11 +305,20 @@ impl ToCoordinator {
         let at = d.offset();
         let msg = match d.uv()? {
             1 => ToCoordinator::Ready { protocol: d.uv()?, tool: d.str()?.to_owned() },
-            2 => ToCoordinator::Done {
+            tag @ (2 | 5) => ToCoordinator::Done {
                 observer: d.digest()?,
                 shard: d.digest()?,
                 cpu_ns: d.uv()?,
                 peak_rss: d.uv()?,
+                spelling_work: if tag == 5 {
+                    Some(SpellingWork {
+                        frontend_runs: d.uv()?,
+                        eligible: d.bool()?,
+                        extra_pre_parse: d.bool()?,
+                    })
+                } else {
+                    None
+                },
             },
             3 => ToCoordinator::Failed { observer: d.digest()?, message: d.str()?.to_owned() },
             _ => return Err(unknown_tag(at)),
@@ -385,7 +418,7 @@ pub fn serve(
         let peak_known = done == 0 || reset_peak();
         let (answer, panicked) = run_one(&mut task, &job, options.stack_bytes);
         let answer = match answer {
-            Ok(shard) => {
+            Ok(Completed { shard, spelling_work }) => {
                 let cpu_now = proc_cpu_ns();
                 let cpu_ns = match (cpu_before, cpu_now) {
                     (Some(b), Some(n)) => n.saturating_sub(b),
@@ -393,7 +426,13 @@ pub fn serve(
                 };
                 cpu_before = cpu_now;
                 let peak_rss = if peak_known { proc_peak_rss() } else { 0 };
-                ToCoordinator::Done { observer: job.observer.id, shard, cpu_ns, peak_rss }
+                ToCoordinator::Done {
+                    observer: job.observer.id,
+                    shard,
+                    cpu_ns,
+                    peak_rss,
+                    spelling_work,
+                }
             }
             Err(message) => {
                 cpu_before = proc_cpu_ns();
@@ -414,29 +453,39 @@ pub fn serve(
     Ok(())
 }
 
-/// Runs one job on its own thread and publishes its shard. `Ok` is the
-/// shard's content id; the flag says the task panicked.
+struct Completed {
+    shard: Digest,
+    spelling_work: Option<SpellingWork>,
+}
+
+/// Runs one job on its own thread and publishes its shard.
+/// The flag says the task panicked.
 fn run_one(
     task: &mut (impl Task + Send),
     job: &Job,
     stack: usize,
-) -> (Result<Digest, String>, bool) {
+) -> (Result<Completed, String>, bool) {
     let joined = std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .name("slip-job".into())
             .stack_size(stack)
-            .spawn_scoped(s, || task.run(job));
+            .spawn_scoped(s, || {
+                let shard = task.run(job)?;
+                let spelling_work =
+                    if job.phase == Phase::Verify { SPELLING_WORK.take() } else { None };
+                Ok((shard, spelling_work))
+            });
         match spawned {
             Ok(handle) => Ok(handle.join()),
             Err(e) => Err(format!("cannot start the job thread ({stack} bytes of stack): {e}")),
         }
     });
-    let shard = match joined {
+    let (shard, spelling_work) = match joined {
         Ok(Err(payload)) => return (Err(format!("panicked: {}", panic_message(&*payload))), true),
         Err(message) | Ok(Ok(Err(message))) => return (Err(message), false),
         Ok(Ok(Ok(shard))) => shard,
     };
-    (publish(job, &shard), false)
+    (publish(job, &shard).map(|shard| Completed { shard, spelling_work }), false)
 }
 
 /// Checks the task's shard against the job and publishes it.

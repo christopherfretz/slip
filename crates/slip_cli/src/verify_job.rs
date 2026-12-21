@@ -141,7 +141,6 @@ struct PreImage {
 /// or cannot be decoded when `Declared.existing_openings` is not empty; a
 /// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
 /// observer's main file.
-#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
 }
@@ -163,10 +162,23 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None, None, None)
+    verify_caching_diagnostics(
+        store,
+        job,
+        params,
+        published,
+        None,
+        None,
+        None,
+        &mut slip_model::SpellingWork::default(),
+    )
 }
 
-#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the steps of §5.2 in order with instrumentation separate from the shard"
+)]
 pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
@@ -175,6 +187,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
     placement: Option<&mut BTreeMap<Digest, bool>>,
+    work: &mut slip_model::SpellingWork,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -257,6 +270,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let spelling_checks = through.as_mut().and_then(|t| t.spellings.take());
     post.spellings = spelling_checks.as_ref().map(SpellingChecks::section).transpose()?;
     let mut pending = spelling_checks.filter(|checks| !checks.paired.is_empty());
+    work.eligible = pending.is_some();
     post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
         Ok(post.finish(&mut shard, unverifiable(reason, pre_id, rules_id)))
@@ -314,7 +328,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         }
         // A dependent spelling needs the guarded pre-image even where
         // no digest group requires detailed comparison.
-        AtSums::Equal => Vec::new(),
+        AtSums::Equal => {
+            work.extra_pre_parse = true;
+            Vec::new()
+        }
         AtSums::Differing(g) if !g.is_empty() => g,
         AtSums::Differing(_) => {
             // `at_sums` names a group whenever the `tu` digests differ or a
@@ -3424,6 +3441,7 @@ mod tests {
                 Some(&mut capture),
                 None,
                 None,
+                &mut slip_model::SpellingWork::default(),
             )
             .unwrap();
             assert_eq!(shard.outcome.status, Status::Diagnosed);

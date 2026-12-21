@@ -545,6 +545,7 @@ impl Fx {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                spelling_work: None,
             });
         }
         let started = 1_000 + round;

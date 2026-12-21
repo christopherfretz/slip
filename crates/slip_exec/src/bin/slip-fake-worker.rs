@@ -286,6 +286,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
                 observer: other,
                 shard: id,
                 cpu_ns: 0,
+                spelling_work: None,
                 peak_rss: 0,
             })
         }
@@ -293,6 +294,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             observer: job.observer.id,
             shard: content_digest(b"slip-fake-worker: no such shard"),
             cpu_ns: 0,
+            spelling_work: None,
             peak_rss: 0,
         }),
         "late-output" => {

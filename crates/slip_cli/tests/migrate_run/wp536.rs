@@ -19,7 +19,7 @@ fn wp536_shared_body_moves_when_the_ladder_reaches_verification() {
             "10",
             concrete,
             "",
-            &[("t.h", header), ("b.cpp", template)],
+            &[("t.h", header), ("b.cpp", template), ("c.cpp", "int untouched;\n")],
             flags,
         );
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
@@ -37,7 +37,38 @@ fn wp536_shared_body_moves_when_the_ladder_reaches_verification() {
             continue;
         }
         assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+        check_work(&root, get_str(&summary, "plan").unwrap());
         assert!(patch.contains("namespace acme::detail"), "{patch}");
         assert!(patch.contains("INNER(") && patch.contains("acme::detail::take"), "{patch}");
     }
+}
+
+fn check_work(root: &Path, plan: &str) {
+    use slip_exec::store::{Access, Store};
+    use slip_model::{Phase, RunRecord, Shard};
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let mut counts = [0_usize; 2];
+    for file in fs::read_dir(root.join("store/runs").join(plan)).unwrap() {
+        let run = RunRecord::from_bytes(&fs::read(file.unwrap().path()).unwrap()).unwrap();
+        for job in run.jobs {
+            if run.run.phase != Phase::Verify {
+                assert!(job.spelling_work.is_none());
+                continue;
+            }
+            let work = job.spelling_work.unwrap();
+            let bytes = store
+                .read_shard(&run.run.plan, Phase::Verify, run.run.round, &job.observer)
+                .unwrap()
+                .unwrap();
+            let shard = Shard::from_bytes(&bytes).unwrap();
+            let counter = |name| shard.counters.iter().find(|c| c.name == name).unwrap().value;
+            assert_eq!(
+                work.extra_pre_parse,
+                work.eligible && counter("verify.groups.differing") == 0
+            );
+            assert_eq!(work.frontend_runs, 1 + counter("verify.reparsed"));
+            counts[usize::from(work.eligible)] += 1;
+        }
+    }
+    assert_eq!(counts, [1, 2]);
 }

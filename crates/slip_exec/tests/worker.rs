@@ -120,7 +120,14 @@ fn s5_2_messages_hand_written_bytes() {
         (ToWorker::Exit.encode(), hex(&["02"])),
         (ToCoordinator::Ready { protocol: 3, tool: "t".into() }.encode(), hex(&["01 03 01 74"])),
         (
-            ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 300 }.encode(),
+            ToCoordinator::Done {
+                observer: d(1),
+                shard: d(2),
+                cpu_ns: 3,
+                peak_rss: 300,
+                spelling_work: None,
+            }
+            .encode(),
             hex(&["02", &rep("01", 32), &rep("02", 32), "03 ac 02"]),
         ),
         (
@@ -158,7 +165,13 @@ fn s5_2_messages_round_trip() {
     }
     let to_coordinator = [
         ToCoordinator::Ready { protocol: PROTOCOL, tool: "slip 0.0.0".into() },
-        ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: u64::MAX, peak_rss: 0 },
+        ToCoordinator::Done {
+            observer: d(1),
+            shard: d(2),
+            cpu_ns: u64::MAX,
+            peak_rss: 0,
+            spelling_work: None,
+        },
         ToCoordinator::Failed { observer: d(3), message: "ünïcode\nline".into() },
         ToCoordinator::Failed { observer: d(3), message: String::new() },
     ];
@@ -167,10 +180,10 @@ fn s5_2_messages_round_trip() {
     }
 }
 
-/// §5.2 "Protocol 4": the last four fields of `Job`, by hand-written bytes.
+/// §5.2 "Protocol 6": the last four fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 4);
+    assert_eq!(PROTOCOL, 6);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -405,7 +418,14 @@ fn s5_2_messages_rejected() {
     for n in 1..w.len() {
         assert!(ToWorker::decode(&w[..n]).is_err(), "prefix {n} of a Job decoded");
     }
-    let c = ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 4 }.encode();
+    let c = ToCoordinator::Done {
+        observer: d(1),
+        shard: d(2),
+        cpu_ns: 3,
+        peak_rss: 4,
+        spelling_work: None,
+    }
+    .encode();
     for n in 1..c.len() {
         assert_eq!(ToCoordinator::decode(&c[..n]).unwrap_err().kind, ErrorKind::Truncated);
     }
@@ -945,3 +965,24 @@ fn fixture_fake_worker_misbehaviours() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[test]
+fn wp536_measured_verify_completion_preserves_the_work_fields() {
+    let measured = ToCoordinator::Done {
+        observer: d(1),
+        shard: d(2),
+        cpu_ns: 3,
+        peak_rss: 300,
+        spelling_work: Some(slip_model::SpellingWork {
+            frontend_runs: 4,
+            eligible: true,
+            extra_pre_parse: false,
+        }),
+    };
+    let bytes = hex(&["05", &rep("01", 32), &rep("02", 32), "03 ac 02 04 01 00"]);
+    assert_eq!(measured.encode(), bytes);
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap(), measured);
+    for n in 1..bytes.len() {
+        assert!(ToCoordinator::decode(&bytes[..n]).is_err());
+    }
+}

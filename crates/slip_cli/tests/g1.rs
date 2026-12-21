@@ -436,6 +436,7 @@ fn round(
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            spelling_work: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run.to_bytes()).unwrap();

@@ -39,6 +39,18 @@ pub enum End {
     Cancelled = 4,
 }
 
+/// Measured front-end work for a completed verify job. Kept out of SHRD
+/// because this measures work independently of the comparison.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpellingWork {
+    /// Number of front-end invocations actually made.
+    pub frontend_runs: u64,
+    /// An exact ordinary edit requires a two-sided spelling check.
+    pub eligible: bool,
+    /// Equal sums would have avoided the pre-image parse without that check.
+    pub extra_pre_parse: bool,
+}
+
 /// One attempt at one observer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
@@ -57,6 +69,8 @@ pub struct Job {
     pub peak_rss: u64,
     /// Bytes the admission controller reserved for it.
     pub estimate: u64,
+    /// Absent for other phases, failed attempts and older workers.
+    pub spelling_work: Option<SpellingWork>,
 }
 
 /// A run record (`spec/model.md` §9).

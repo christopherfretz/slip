@@ -2,20 +2,34 @@
 
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
-use crate::{Digest, Job, Run, RunRecord};
+use crate::{Digest, End, Job, Phase, Run, RunRecord, SpellingWork};
 
 use super::common::{
-    JResult, Result, dec_enum, dec_list, dec_opt, enc_enum, json_digest, json_enum, json_uv,
-    object, read_digest, read_enum, read_list, read_record, read_str, read_uv,
+    JResult, Result, dec_enum, dec_list, dec_opt, enc_enum, json_digest, json_enum, json_opt,
+    json_uv, malformed, object, read_bool, read_digest, read_enum, read_list, read_opt,
+    read_record, read_str, read_uv,
 };
 use super::{At, Extra, OwnedExtras, SectionName, open, read_container, render_container, seal};
 
 const RUN: u64 = 1;
 const JOBS: u64 = 2;
 
-/// The run record has no invariants beyond its encodings (§9).
-#[allow(clippy::unnecessary_wraps)]
-pub(super) fn check(_: &RunRecord) -> std::result::Result<(), (String, &'static str)> {
+const SPELLING_WORK: u64 = 65;
+
+fn eligible(phase: Phase, job: &Job) -> bool {
+    phase == Phase::Verify && job.end == End::Completed && job.shard.is_some()
+}
+
+const INELIGIBLE: &str = "spelling work requires a completed verify job with a shard";
+const LENGTH: &str = "spelling_work must have one entry per job";
+const EMPTY: &str = "spelling_work has no measurements";
+
+pub(super) fn check(r: &RunRecord) -> std::result::Result<(), (String, &'static str)> {
+    for (i, job) in r.jobs.iter().enumerate() {
+        if job.spelling_work.is_some() && !eligible(r.run.phase, job) {
+            return Err((format!("sections.spelling_work[{i}]"), INELIGIBLE));
+        }
+    }
     Ok(())
 }
 
@@ -45,12 +59,21 @@ pub(super) fn encode(r: &RunRecord, extras: &[Extra<'_>]) -> Vec<u8> {
         };
         jobs.uv(j.queued_ns).uv(j.wall_ns).uv(j.cpu_ns).uv(j.peak_rss).uv(j.estimate);
     }
-    seal(
-        RunRecord::KIND,
-        RunRecord::VERSION,
-        &[(RUN, run.as_bytes()), (JOBS, jobs.as_bytes())],
-        extras,
-    )
+    let mut sections = vec![(RUN, run.as_bytes()), (JOBS, jobs.as_bytes())];
+    let mut spelling_work = Encoder::new();
+    if r.jobs.iter().any(|j| j.spelling_work.is_some()) {
+        spelling_work.count(r.jobs.len());
+        for j in &r.jobs {
+            match j.spelling_work {
+                None => spelling_work.u8(0),
+                Some(w) => {
+                    spelling_work.u8(1).uv(w.frontend_runs).bool(w.eligible).bool(w.extra_pre_parse)
+                }
+            };
+        }
+        sections.push((SPELLING_WORK, spelling_work.as_bytes()));
+    }
+    seal(RunRecord::KIND, RunRecord::VERSION, &sections, extras)
 }
 
 /// `opt<digest>` (§2): `Malformed` at the tag byte unless it is 0 or 1.
@@ -60,9 +83,9 @@ fn dec_opt_digest(d: &mut Decoder<'_>) -> Result<Option<Digest>> {
 
 /// The run record, its unknown ignorable sections and its content id.
 pub(super) fn decode(bytes: &[u8]) -> Result<(RunRecord, Vec<Extra<'_>>, Digest)> {
-    let opened = open(bytes, RunRecord::KIND, RunRecord::VERSION, [RUN, JOBS])?;
+    let opened = open(bytes, RunRecord::KIND, RunRecord::VERSION, [RUN, JOBS, SPELLING_WORK])?;
     let end = opened.end;
-    let [run, jobs] = opened.sections;
+    let [run, jobs, spelling_work] = opened.sections;
 
     let mut d = super::required(run, end, "run record has no run section")?;
     let run = Run {
@@ -81,7 +104,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(RunRecord, Vec<Extra<'_>>, Digest)
     d.finish()?;
 
     let mut d = super::required(jobs, end, "run record has no jobs section")?;
-    let jobs = dec_list(&mut d, None, |d| {
+    let mut jobs = dec_list(&mut d, None, |d| {
         Ok(Job {
             observer: d.digest()?,
             attempt: d.uv()?,
@@ -92,19 +115,44 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(RunRecord, Vec<Extra<'_>>, Digest)
             cpu_ns: d.uv()?,
             peak_rss: d.uv()?,
             estimate: d.uv()?,
+            spelling_work: None,
         })
     })?;
     d.finish()?;
 
+    if let Some(mut d) = spelling_work {
+        let start = d.offset();
+        if d.count()? != jobs.len() {
+            return Err(malformed(start, LENGTH));
+        }
+        for job in &mut jobs {
+            let offset = d.offset();
+            job.spelling_work = dec_opt(&mut d, |d| {
+                Ok(SpellingWork {
+                    frontend_runs: d.uv()?,
+                    eligible: d.bool()?,
+                    extra_pre_parse: d.bool()?,
+                })
+            })?;
+            if job.spelling_work.is_some() && !eligible(run.phase, job) {
+                return Err(malformed(offset, INELIGIBLE));
+            }
+        }
+        d.finish()?;
+        if jobs.iter().all(|j| j.spelling_work.is_none()) {
+            return Err(malformed(start, EMPTY));
+        }
+    }
     Ok((RunRecord { run, jobs }, opened.extras, opened.content_id))
 }
 
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 2] = [
+const NAMES: [SectionName; 3] = [
     SectionName { id: RUN, name: "run", required: true },
     SectionName { id: JOBS, name: "jobs", required: true },
+    SectionName { id: SPELLING_WORK, name: "spelling_work", required: false },
 ];
 
 const RUN_FIELDS: [&str; 11] = [
@@ -175,19 +223,30 @@ pub(super) fn render(r: &RunRecord, extras: &[Extra<'_>]) -> Value {
             )
         })
         .collect();
-    render_container(
-        RunRecord::KIND,
-        RunRecord::VERSION,
-        &NAMES,
-        vec![("run", run), ("jobs", Value::Array(jobs))],
-        extras,
-    )
+    let mut sections = vec![("run", run), ("jobs", Value::Array(jobs))];
+    if r.jobs.iter().any(|j| j.spelling_work.is_some()) {
+        let spelling_work = r
+            .jobs
+            .iter()
+            .map(|j| {
+                json_opt(j.spelling_work.as_ref(), |w| {
+                    object(vec![
+                        ("frontend_runs", json_uv(w.frontend_runs)),
+                        ("eligible", Value::Bool(w.eligible)),
+                        ("extra_pre_parse", Value::Bool(w.extra_pre_parse)),
+                    ])
+                })
+            })
+            .collect();
+        sections.push(("spelling_work", Value::Array(spelling_work)));
+    }
+    render_container(RunRecord::KIND, RunRecord::VERSION, &NAMES, sections, extras)
 }
 
 /// The run record and the unknown ignorable sections of a JSON rendering.
 pub(super) fn read(v: &Value) -> JResult<(RunRecord, OwnedExtras)> {
     let s = read_container(v, RunRecord::KIND, RunRecord::VERSION, &NAMES)?;
-    let [Some(run), Some(jobs)] = s.known else {
+    let [Some(run), Some(jobs), spelling_work] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -210,7 +269,7 @@ pub(super) fn read(v: &Value) -> JResult<(RunRecord, OwnedExtras)> {
         peak_rss_sum: read_uv(peak, &at.key(RUN_FIELDS[10]))?,
     };
 
-    let jobs = read_list(jobs, &sections.key("jobs"), |v, at| {
+    let mut jobs = read_list(jobs, &sections.key("jobs"), |v, at| {
         let [observer, attempt, end, shard, queued, wall, cpu, peak, estimate] =
             read_record(v, at, JOB_FIELDS)?;
         let shard = match shard {
@@ -227,8 +286,34 @@ pub(super) fn read(v: &Value) -> JResult<(RunRecord, OwnedExtras)> {
             cpu_ns: read_uv(cpu, &at.key(JOB_FIELDS[6]))?,
             peak_rss: read_uv(peak, &at.key(JOB_FIELDS[7]))?,
             estimate: read_uv(estimate, &at.key(JOB_FIELDS[8]))?,
+            spelling_work: None,
         })
     })?;
 
+    if let Some(v) = spelling_work {
+        let at = sections.key("spelling_work");
+        let rows = v.as_array().ok_or_else(|| at.error("wrong type: expected an array"))?;
+        if rows.len() != jobs.len() {
+            return Err(at.error(LENGTH));
+        }
+        for (i, (job, v)) in jobs.iter_mut().zip(rows).enumerate() {
+            let at = at.index(i);
+            job.spelling_work = read_opt(v, &at, |v, at| {
+                let [runs, eligible, extra] =
+                    read_record(v, at, ["frontend_runs", "eligible", "extra_pre_parse"])?;
+                Ok(SpellingWork {
+                    frontend_runs: read_uv(runs, &at.key("frontend_runs"))?,
+                    eligible: read_bool(eligible, &at.key("eligible"))?,
+                    extra_pre_parse: read_bool(extra, &at.key("extra_pre_parse"))?,
+                })
+            })?;
+            if job.spelling_work.is_some() && !eligible(run.phase, job) {
+                return Err(at.error(INELIGIBLE));
+            }
+        }
+        if jobs.iter().all(|j| j.spelling_work.is_none()) {
+            return Err(at.error(EMPTY));
+        }
+    }
     Ok((RunRecord { run, jobs }, s.extras))
 }

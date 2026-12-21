@@ -1576,6 +1576,8 @@ impl Task for VerifyTask {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
         let mut placement = BTreeMap::new();
+        let before = slip_kiln::observer_frontend_runs();
+        let mut work = slip_model::SpellingWork::default();
         let shard = verify_caching_diagnostics(
             store,
             job,
@@ -1584,7 +1586,10 @@ impl Task for VerifyTask {
             capture.as_mut(),
             self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
             self.ladders.then_some(&mut placement),
+            &mut work,
         );
+        work.frontend_runs = slip_kiln::observer_frontend_runs() - before;
+        slip_exec::worker::set_spelling_work(work);
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
             // message. A missing sidecar cannot supply attribution.

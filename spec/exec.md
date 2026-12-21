@@ -628,9 +628,10 @@ captured to the attempt's log file.
 |---|---|---|
 | to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>` |
 | to worker | `Exit = 2` | — |
-| to coordinator | `Ready = 1` | `protocol: uv` (4), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (6), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
+| to coordinator | `Done = 5` | the fields of tag 2 followed by `SpellingWork` (model §9) |
 
 Each message starts with its tag as a `uv`.
 
@@ -643,7 +644,11 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
-**Protocol 4.** The protocol number is 4 since WP-464 (M4), which added
+**Protocol 6.** WP-536 adds tag 5 for a completed verify job with
+measured spelling work. Tag 2 remains the completion without measurements.
+Tag 5 for any other phase is a protocol violation. These measurements
+travel with the completion into the run record, independently of the
+deterministic shard. Protocol 4 (WP-464, M4) added
 `base_image: opt<digest>` after `files` on `Job` (`spec/edits.md` §8.7.3;
 protocol 3 added `files`, protocol 2 had `transform` and `post`, and protocol 1
 had none of the four). When present (Map phase only; refused on Verify),
@@ -822,7 +827,7 @@ record, with its attempt number.
   later is killed. `worker_jobs` must not exceed the worker's own limit in
   `args`, or an idle worker may have exited when it is given a job (that
   job then crashes and is retried).
-- **Messages.** The first message must be `Ready` with protocol 2 (its
+- **Messages.** The first message must be `Ready` with protocol 6 (its
   `tool` is not checked). Violations, each a crash of the job the worker
   holds (if any) with the message `protocol violation: <what>`: a frame
   that does not decode or cannot be read, a second `Ready`, any other
@@ -901,17 +906,19 @@ record, with its attempt number.
 `slip_exec::worker`:
 
 ```rust
-pub const PROTOCOL: u64 = 3;
+pub const PROTOCOL: u64 = 6;
 pub const FRAME_MAX: usize = 64 << 20;
 pub struct Job { pub store: Vec<u8>, pub plan: Digest, pub phase: Phase, pub round: u64, pub observer: Observer,
-                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
+                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>,
+                 pub base_image: Option<Digest> }
 pub struct Post { pub pre: u64, pub declared: Digest, pub image: PostImage }
 pub enum PostImage { Tree(Vec<(Vec<u8>, Vec<u8>)>), Overlay(Digest) }   // (subject, post), ascending
 impl Job { pub fn store_path(&self) -> &Path; }
 pub trait Task { fn run(&mut self, job: &Job) -> Result<Shard, String>; }   // §5.1
 pub enum ToWorker { Job(Box<Job>), Exit }
 pub enum ToCoordinator { Ready { protocol: u64, tool: String },
-                         Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64 },
+                         Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64,
+                                spelling_work: Option<SpellingWork> },
                          Failed { observer: Digest, message: String } }
 // encode(&self) -> Vec<u8>; decode(&[u8]) -> Result<Self, wire::Error>, for both
 pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> io::Result<()>;
@@ -937,7 +944,8 @@ pub fn run(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase
            worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
            -> Result<Summary, PoolError>;
 /// `run` with the optional fields of protocol 3, the same for every job of the run. `run` is this with none.
-pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
+pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>,
+                 pub base_image: Option<Digest> }
 pub fn run_with(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64, extra: &JobExtra,
                 worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
                 -> Result<Summary, PoolError>;

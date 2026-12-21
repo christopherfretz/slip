@@ -1835,7 +1835,7 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
-deterministic. All sections are required. A record names its plan, phase,
+deterministic. Sections 1 and 2 are required. A record names its plan, phase,
 round and start time itself, so a reader never takes them from its file
 name (`spec/exec.md` §2, `spec/harness.md` §7).
 
@@ -1843,6 +1843,7 @@ name (`spec/exec.md` §2, `spec/harness.md` §7).
 |---|---|---|
 | 1 | run | `Run` |
 | 2 | jobs | `list<Job>` in completion order |
+| 65 | spelling_work | optional `list<opt<SpellingWork>>` parallel to `jobs` (WP-536) |
 
 ```
 Run := tool_slip:     str
@@ -1873,6 +1874,24 @@ End := completed = 0            the worker returned a shard (whatever its status
      | killed_time = 3          the worker exceeded its time limit
      | cancelled = 4            the run was interrupted
 ```
+
+Section 65 is present exactly when one or more completed verify jobs
+with a shard reported spelling work. Every other attempt has a null
+entry. Its position identifies the command, attempt and CPU time in
+`jobs`. A missing measurement differs from a measured zero. The same
+field names appear in JSON.
+
+```
+SpellingWork := frontend_runs:   uv
+                eligible:        bool
+                extra_pre_parse: bool
+```
+
+Count all observer front-end invocations in the job, including loading
+retries and localisation. A job is eligible when it has an ordinary
+spelling at a unique two-sided edit that still needs the pre-image
+comparison of [WP-536](landed/verify/WP-536.md). `extra_pre_parse` records
+the case where equal sums would otherwise have ended the job at step 3.
 
 ## 10. JSON rendering
 

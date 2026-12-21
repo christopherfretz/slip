@@ -99,6 +99,7 @@ fn verify_trial(
         Some(&mut capture),
         None,
         None,
+        &mut slip_model::SpellingWork::default(),
     )
     .unwrap();
     if diagnosed {
@@ -106,9 +107,17 @@ fn verify_trial(
     } else {
         assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch, "{post}");
     }
-    let plain =
-        verify_caching_diagnostics(store, job, params, &mut HashSet::new(), None, None, None)
-            .unwrap();
+    let plain = verify_caching_diagnostics(
+        store,
+        job,
+        params,
+        &mut HashSet::new(),
+        None,
+        None,
+        None,
+        &mut slip_model::SpellingWork::default(),
+    )
+    .unwrap();
     assert_eq!(shard.to_bytes(), plain.to_bytes());
     let Capture::Ladder(unit) = capture else { unreachable!() };
     if let Some(v) = &shard.verdict {
