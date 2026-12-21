@@ -47,17 +47,14 @@ impl Isolation {
                 continue;
             }
             let choice = choices.choice(&p.ladders, &at, ladder.chosen());
-            let id = audit.propose(
-                self.round,
-                &Source::Site(at.clone()),
-                "spelling_step",
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                &Value::Null,
-                table,
-                &p.ladders,
-            );
-            audit.pending.pop();
+            let Some(id) = audit.reserve_step(self.round, &at, table, &p.ladders) else {
+                p.ladders.retry(&at, &old);
+                continue;
+            };
+            if ids.contains(&id) || !audit.pending.contains(&id) {
+                continue;
+            }
+            audit.pending.retain(|&other| other != id);
             self.frozen.insert(
                 id,
                 Frozen {
@@ -218,5 +215,27 @@ impl Projection {
                 q.frozen.get(id).is_some_and(|f| f.context.is_some() && f.slots.contains(slot))
             })
         })
+    }
+}
+
+impl Audit {
+    fn reserve_step(
+        &mut self,
+        round: u64,
+        at: &Site,
+        table: &Physical,
+        ladders: &Ladders,
+    ) -> Option<usize> {
+        let id = self.propose(
+            round,
+            &Source::Site(at.clone()),
+            "spelling_step",
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &Value::Null,
+            table,
+            ladders,
+        );
+        self.adoptable(id).then_some(id)
     }
 }

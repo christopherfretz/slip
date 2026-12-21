@@ -4,6 +4,7 @@ use super::ledger::{Baseline, SiteId};
 
 pub(super) mod birth;
 mod carry;
+mod identity;
 pub(super) mod isolation;
 use super::*;
 
@@ -160,7 +161,7 @@ pub(super) struct Audit {
     pub(super) stepping: BTreeMap<Site, Rung>,
     stepped: BTreeMap<Site, Rung>,
     elements: Vec<Element>,
-    imports: BTreeMap<SiteId, usize>,
+    owners: identity::Owners,
     directives: BTreeMap<Site, usize>,
     rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
@@ -260,7 +261,19 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
     ) -> usize {
-        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None, None)
+        self.propose_write(
+            round,
+            source,
+            kind,
+            direct,
+            keys,
+            record,
+            table,
+            ladders,
+            None,
+            None,
+            BTreeSet::new(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -276,6 +289,7 @@ impl Audit {
         ladders: &Ladders,
         introduction: Option<&Site>,
         predicted: Option<BTreeSet<Digest>>,
+        mut slots: BTreeSet<Site>,
     ) -> usize {
         let origin = Origin::of(source, ladders);
         let evidence_round = self.request_round(&origin, self.replay.unwrap_or(round));
@@ -296,22 +310,49 @@ impl Audit {
             signals: signals.clone(),
             spent: None,
         };
-        // Several written sites can request the very same applied import.
         if let Some(slot) = introduction {
-            let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
-            if let Some(&owner) = self.imports.get(&key)
-                && matches!(self.elements[owner].state, "trial" | "accepted")
-            {
+            slots.insert(slot.clone());
+        } else if kind == "spelling_step"
+            && let Source::Site(at) = source
+        {
+            slots.insert(at.clone());
+        }
+        if let Some(key) = identity::Identity::new(kind, keys, ladders, slots) {
+            if let Some(&owner) = self.owners.ids.get(&key) {
                 let e = &mut self.elements[owner];
-                if let Some(parents) = self.contexts.get(&(evidence_round, origin.clone())) {
-                    e.birth.extend(parents.iter().filter(|&&id| id != owner));
+                if e.state == "unjudged" {
+                    // A map change discarded the draft before its first
+                    // comparison. Resume that instance, spending no retry.
+                    e.state = "trial";
+                    self.pending.push(owner);
+                } else if self.owners.retry(e) {
+                    e.state = "trial";
+                    e.round = round;
+                    e.evidence_round = evidence_round;
+                    e.reapplied += 1;
+                    e.progress = false;
+                    e.grew = false;
+                    e.harmed.clear();
+                    e.isolation = None;
+                    e.retained = None;
+                    e.signals = signals.clone();
+                    e.birth.clear();
+                    self.pending.push(owner);
+                }
+                if matches!(e.state, "trial" | "accepted") {
+                    if let Some(parents) = self.contexts.get(&(evidence_round, origin.clone())) {
+                        e.birth.extend(parents.iter().filter(|&&id| id != owner));
+                    }
+                    if let Some(at) = introduction {
+                        e.change = Some(at.clone());
+                    }
                 }
                 e.signals.readers.extend(signals.readers);
                 e.signals.helped.extend(signals.helped);
                 e.requesters.entry(origin).or_insert(request);
                 return owner;
             }
-            self.imports.insert(key, id);
+            self.owners.register(id, key);
         }
         self.elements.push(Element {
             retained: None,
@@ -358,8 +399,8 @@ impl Audit {
         kind: &'static str,
         table: &Physical,
         ladders: &Ladders,
-    ) {
-        let id = self.propose(
+    ) -> bool {
+        let id = self.propose_write(
             round,
             &Source::Site(at.clone()),
             kind,
@@ -368,9 +409,15 @@ impl Audit {
             &Value::Null,
             table,
             ladders,
+            Some(slot),
+            None,
+            BTreeSet::new(),
         );
-        self.elements[id].change = Some(slot.clone());
+        if !self.adoptable(id) {
+            return false;
+        }
         self.directives.insert(slot.clone(), id);
+        true
     }
 
     // Replanning can renumber a surviving pair. Keep the ownership of
@@ -427,10 +474,10 @@ impl Audit {
         record: &Value,
         table: &Physical,
         ladders: &Ladders,
-    ) {
+    ) -> bool {
         let previous = self.replay;
         self.replay = self.nomination_evidence(at, round).map(|(round, _)| round);
-        let id = self.propose(
+        let id = self.propose_write(
             round,
             &Source::Site(at.clone()),
             "namespace_anchor",
@@ -439,10 +486,16 @@ impl Audit {
             record,
             table,
             ladders,
+            Some(slot),
+            None,
+            BTreeSet::new(),
         );
         self.replay = previous;
-        self.elements[id].change = Some(slot.clone());
+        if !self.adoptable(id) {
+            return false;
+        }
         self.directives.insert(slot.clone(), id);
+        true
     }
 
     pub(super) fn rejected_placement(&self, at: &Site) -> Option<&BTreeSet<Digest>> {
@@ -568,7 +621,7 @@ impl Audit {
                         | "directive_retarget"
                 )
             {
-                e.state = "reverted";
+                e.state = "unjudged";
                 false
             } else {
                 true

@@ -218,6 +218,9 @@ impl Projection {
                 table,
                 &saved.projected,
             );
+            if !self.trace.ledger.audit.adoptable(id) {
+                continue;
+            }
             for key in pin.keys {
                 if !target.insert(key) {
                     continue;

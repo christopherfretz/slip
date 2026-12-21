@@ -223,17 +223,15 @@ fn wp528_a_second_request_cannot_recreate_a_parked_import_at_a_new_rank() {
     assert_eq!(run.p.trace.ledger.audit.elements.len(), 1);
     assert_eq!(run.p.ladders.sites[&alias].number(), 0);
     assert!(run.p.pins.is_empty());
-    // The reservation is the only obstacle. Without the owner, this is
-    // a real second alias request at the same location with a new rank.
+    // Even without the reservation, a new rank for the same text at
+    // the same anchor is another request on the existing element.
     run.p.trace.decisions.schedule.waiting.clear();
-    assert!(q.try_fresh(&mut run.p, &mut blame, cx, &live));
-    let [first, second] = run.elements() else { panic!("expected two aliases") };
-    assert_eq!(second.kind, "old_spelling_alias");
-    assert_eq!(first.text, second.text);
-    let new = second.change.as_ref().unwrap();
-    assert_ne!(&alias, new);
-    assert_eq!(coordinates(&alias).0, coordinates(new).0);
-    assert_eq!(coordinates(&alias).1, coordinates(new).1);
+    assert!(!q.try_fresh(&mut run.p, &mut blame, cx, &live));
+    let [first] = run.elements() else { panic!("expected one alias") };
+    assert_eq!(first.kind, "old_spelling_alias");
+    assert_eq!(first.requesters.len(), 2);
+    assert_eq!(first.change.as_ref(), Some(&alias));
+    assert!(run.p.trials.alias_slots().is_empty());
 }
 
 #[test]

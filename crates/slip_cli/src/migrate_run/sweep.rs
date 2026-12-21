@@ -890,9 +890,31 @@ impl Projection {
             &self.ladders,
             choice.introduction.as_ref(),
             None,
+            self.trials.wrap_slots(at).into_iter().filter(|_| choice.kind == "wrap").collect(),
         );
         audit.replay = replay;
         Some(id)
+    }
+
+    // The chooser installs text to check available space. A duplicate
+    // that cannot be adopted must leave neither slots nor declarations.
+    fn keep_choice(&mut self, id: Option<usize>, target: &Site, choice: &Choice) -> bool {
+        if choice.kind == "no_subject" || id.is_none_or(|i| self.trace.ledger.audit.adoptable(i)) {
+            return true;
+        }
+        let slots = if choice.kind == "wrap" {
+            self.trials.wrap_slots(target)
+        } else {
+            choice.introduction.iter().cloned().collect()
+        };
+        if !slots.is_empty() {
+            for slot in &slots {
+                self.ladders.undo(slot);
+            }
+            self.trials.park(&slots, &mut self.pins);
+            self.trace.cursor.spend(target, choice.kind);
+        }
+        false
     }
 
     // Collect first, then change all cursors together. An independent
@@ -953,12 +975,15 @@ impl Projection {
                     allow_pin,
                     replay,
                 );
-                changed |= choice.trial;
                 let element = if replay.is_none() {
                     self.record_choice(at, round, request, before, &choice, cx.table)
                 } else {
                     None
                 };
+                if !self.keep_choice(element, &target, &choice) {
+                    continue;
+                }
+                changed |= choice.trial;
                 if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
@@ -1039,7 +1064,7 @@ impl Projection {
         }
         let direct = BTreeSet::from([key]);
         let keys = table.close([key]).intersection(live).copied().collect();
-        self.trace.ledger.audit.propose(
+        let id = self.trace.ledger.audit.propose(
             round,
             &Source::Unit(key),
             "definition_recheck",
@@ -1049,6 +1074,9 @@ impl Projection {
             table,
             &self.ladders,
         );
+        if !self.trace.ledger.audit.adoptable(id) {
+            return false;
+        }
         self.pin_related(&BTreeMap::from([(key, "definition_recheck")]), round);
         self.hold_ties(table, live, round);
         true
@@ -1875,6 +1903,15 @@ impl Projection {
                     continue;
                 }
                 Admission::Isolating => {
+                    if self
+                        .trace
+                        .isolation
+                        .as_ref()
+                        .and_then(|q| q.control())
+                        .is_some_and(|control| control.overlay == overlay_id)
+                    {
+                        self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
+                    }
                     self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                     refutations.append(&mut blame.refutations);
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -1900,6 +1937,9 @@ impl Projection {
                     &blame,
                     &self.ladders,
                 );
+                if self.trace.replacement.is_none() && self.trace.ledger.complete {
+                    self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
+                }
                 self.save_best(&map_pins, &blame, context.table, &live);
             }
             self.retain_accepted(context.table, &live);
@@ -2276,6 +2316,9 @@ impl Projection {
                 context.table,
                 &self.ladders,
             );
+            if !self.trace.ledger.audit.adoptable(id) {
+                continue;
+            }
             self.impacts.push(Impact {
                 source: Source::Unit(target),
                 kind: "hard_pin",

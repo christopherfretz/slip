@@ -228,15 +228,18 @@ impl Projection {
             {
                 return false;
             }
-            if let Some(cx) = context {
-                self.trace.ledger.audit.nomination(
+            if let Some(cx) = context
+                && !self.trace.ledger.audit.nomination(
                     round,
                     at,
                     at,
                     "directive_retarget",
                     cx.table,
                     &self.ladders,
-                );
+                )
+            {
+                self.ladders.undo(at);
+                return self.after_nomination(at, cx, round);
             }
             return true;
         }
@@ -247,14 +250,17 @@ impl Projection {
                 && let Some(cx) = context
                 && let Some(slot) = pair.first().unwrap().try_pair(at, &mut self.ladders, cx.rule)
             {
-                self.trace.ledger.audit.nomination(
+                if !self.trace.ledger.audit.nomination(
                     round,
                     at,
                     &slot,
                     "directive_pair",
                     cx.table,
                     &self.ladders,
-                );
+                ) {
+                    self.ladders.undo(&slot);
+                    return false;
+                }
                 self.paired.insert(slot);
                 self.ladders.undo(at);
                 return true;
@@ -269,15 +275,18 @@ impl Projection {
             && self.splits.get(at).is_some_and(|p| p.len() == 1)
             && self.ladders.advance(at)
         {
-            if let Some(cx) = context {
-                self.trace.ledger.audit.nomination(
+            if let Some(cx) = context
+                && !self.trace.ledger.audit.nomination(
                     round,
                     at,
                     at,
                     "directive_pair",
                     cx.table,
                     &self.ladders,
-                );
+                )
+            {
+                self.ladders.undo(at);
+                return self.after_nomination(at, cx, round);
             }
             self.paired.insert(at.clone());
         } else {
@@ -376,7 +385,10 @@ impl Projection {
                         .sites
                         .extend(offer.reduce(|_, _| Base { rank: 0, start: true }).sites);
                 }
-                audit.nomination(round, &at, &slot, "directive_pair", cx.table, &self.ladders);
+                if !audit.nomination(round, &at, &slot, "directive_pair", cx.table, &self.ladders) {
+                    self.ladders.undo(&slot);
+                    continue;
+                }
                 slot
             };
             for (request, readers) in requests {

@@ -253,14 +253,14 @@ fn wp528_exhausted_body_repairs_keep_the_unrelated_import() {
         let repair =
             rows(ladder, "repairs").iter().find(|r| get_u64(r, "lo") == Some(offset)).unwrap();
         assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
-        if !extra {
-            assert_ne!(repair.get("verify_round"), passes[0].get("verify_round"));
-        } else {
+        if extra {
             let soft = rows(ladder, "repairs")
                 .iter()
                 .find(|r| get_str(r, "text").is_some_and(|v| v.contains("::Bad;")))
                 .unwrap();
             assert_eq!(soft.get("verify_round"), passes[0].get("verify_round"));
+        } else {
+            assert_ne!(repair.get("verify_round"), passes[0].get("verify_round"));
         }
     }
 }

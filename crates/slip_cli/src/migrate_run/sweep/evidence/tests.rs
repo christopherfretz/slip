@@ -1,6 +1,7 @@
 //! WP-510. Drive the controller through its ordinary proposal, comparison
 //! and decision entry points, with a fresh baseline for each judged map.
 use super::*;
+use crate::migrate_run::UnitTrack;
 
 const A: Digest = Digest([1; 32]);
 const B: Digest = Digest([2; 32]);
@@ -248,9 +249,20 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
     let mut audit = Audit::default();
     let mut decisions = Decisions::default();
     let before = image(1, &[]);
-    let mut after = image(2, &[A, PEER]);
+    let mut after = image(2, &[A, PEER, B]);
     let removed = propose(&mut audit, &table, &ladders, 1, at(1), A);
-    let kept = propose(&mut audit, &table, &ladders, 1, neighbour(), PEER);
+    // Use overlapping but distinct sets. Equal sets now have one verdict.
+    let kept = audit.propose(
+        1,
+        &Source::Site(neighbour()),
+        "hard_pin",
+        &BTreeSet::from([PEER, B]),
+        &table.close([PEER, B]),
+        &Value::Null,
+        &table,
+        &ladders,
+    );
+    assert_ne!(removed, kept);
     let mut blame = blame::Round::default();
     blame.binding(at(1), false);
     after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
@@ -639,4 +651,98 @@ fn wp537_existing_pair_keeps_both_nomination_and_routed_request() {
     assert_eq!(pair.signals.readers, BTreeSet::from([FIRST, SECOND]));
     assert!(audit.routed_report().contains("requesters=2"));
     assert!(audit.routed_report().contains("requested by /reader:1..2"));
+}
+
+#[test]
+fn wp541_twenty_requests_share_one_decided_pin_even_after_replanning() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    for i in 0..20 {
+        let id = propose(&mut audit, &table, &ladders, 1, at(i), A);
+        assert_eq!(id, 0);
+        assert!(audit.adoptable(id));
+    }
+    assert_eq!(audit.pending, [0]);
+    assert_eq!(audit.elements[0].requesters.len(), 20);
+    audit.pending.clear();
+    audit.elements[0].state = "reverted";
+    audit.elements[0].harmed.insert(FIRST);
+    let id = propose(&mut audit, &table, &ladders, 2, at(21), PEER);
+    assert_eq!(id, 0);
+    assert!(!audit.adoptable(id));
+    assert_eq!(audit.elements[0].requesters.len(), 21);
+    assert!(audit.pending.is_empty());
+    assert_eq!(propose(&mut audit, &table, &ladders, 2, at(21), B), 1);
+}
+
+#[test]
+fn wp541_same_text_two_anchors_and_changed_reader_only_once() {
+    let (p, table, _) = physical_tests::aliases::queued_alias();
+    let mut ladders = p.ladders;
+    let mut audit = Audit::default();
+    let alias = p.trace.ledger.audit.elements[0].change.clone().unwrap();
+    let Site::Insert(mut other) = alias.clone() else { unreachable!() };
+    other.at += 1;
+    let twin = Site::Insert(other);
+    ladders.sites.insert(twin.clone(), ladders.sites[&alias].clone());
+    let request = |a: &mut Audit, slot: &Site, round| {
+        a.propose_write(
+            round,
+            &Source::Site(at(round)),
+            "old_spelling_alias",
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &Value::Null,
+            &table,
+            &ladders,
+            Some(slot),
+            None,
+            BTreeSet::new(),
+        )
+    };
+    let tracks = [UnitTrack {
+        observer: FIRST,
+        inputs: BTreeSet::from([b"/input".to_vec()]),
+        pending_sites: None,
+        main_path: vec![],
+        round0_status: Status::Ok,
+        refusal_reasons: BTreeSet::new(),
+        proposed_edits_last_round: false,
+        survey_indeterminate: BTreeMap::new(),
+        paired_routes: 0,
+        udir_witness: BTreeMap::new(),
+        rounds: vec![],
+    }];
+    let mut file = OverlayFile {
+        path: b"/other".to_vec(),
+        pre: Content { size: 1, content: A },
+        post: Content { size: 1, content: B },
+        spans: vec![],
+    };
+    audit.control_inputs(&tracks, &[]);
+    assert_eq!(request(&mut audit, &alias, 1), 0);
+    assert_eq!(request(&mut audit, &twin, 1), 1);
+    assert_eq!(audit.pending, [0, 1]);
+    audit.pending.clear();
+    for state in ["reverted", "withdrawn", "refuted"] {
+        audit.elements[0].state = state;
+        audit.elements[0].harmed.insert(FIRST);
+        audit.control_inputs(&tracks, &[file.clone()]);
+        assert_eq!(request(&mut audit, &alias, 2), 0);
+        assert!(!audit.adoptable(0));
+        assert!(audit.pending.is_empty());
+    }
+    file.path = b"/input".to_vec();
+    audit.control_inputs(&tracks, &[file]);
+    assert_eq!(request(&mut audit, &alias, 3), 0);
+    assert_eq!(audit.pending, [0]);
+    assert!(audit.adoptable(0));
+    audit.pending.clear();
+    audit.elements[0].state = "refuted";
+    audit.elements[0].harmed.insert(FIRST);
+    audit.control_inputs(&tracks, &[]);
+    assert_eq!(request(&mut audit, &alias, 4), 0);
+    assert!(!audit.adoptable(0));
+    assert!(audit.pending.is_empty());
+    assert_eq!(audit.elements[0].requesters.len(), 4);
 }
