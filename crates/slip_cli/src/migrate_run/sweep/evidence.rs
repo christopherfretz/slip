@@ -254,16 +254,39 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
-    pub(super) fn nomination_evidence(&self, at: &Site, round:u64) -> Option<(u64, BTreeSet<Digest>)> {
-        let Site::Range(range)=at else {return None};
-        let origin=Origin::Site(SiteId::Range(range.clone()));
+    pub(super) fn alias_opens(&self, trials: &Trials, nominee: &str) -> bool {
+        self.elements.iter().any(|e| {
+            e.kind == "old_spelling_alias"
+                && matches!(e.state, "trial" | "accepted")
+                && e.change.as_ref().and_then(|at| trials.alias_namespace(at)) == Some(nominee)
+        })
+    }
+
+    pub(super) fn rejecting_readers(&self, at: &Site, round: u64) -> Option<&BTreeSet<Digest>> {
+        let Site::Range(r) = at else { return None };
+        let origin = Origin::Site(SiteId::Range(r.clone()));
+        self.signals.get(&(round, origin)).map(|s| &s.readers)
+    }
+
+    pub(super) fn nomination_evidence(
+        &self,
+        at: &Site,
+        round: u64,
+    ) -> Option<(u64, BTreeSet<Digest>)> {
+        let Site::Range(range) = at else { return None };
+        let origin = Origin::Site(SiteId::Range(range.clone()));
         // A guard trial can narrow the failing population. The first
         // rejection established which readers need the original view.
-        if let Some(e)=self.elements.iter().rev().find(|e|e.origin==origin && e.kind=="directive_retarget") {
-            return Some((e.evidence_round,e.signals.readers.clone()));
+        if let Some(e) = self
+            .elements
+            .iter()
+            .rev()
+            .find(|e| e.origin == origin && e.kind == "directive_retarget")
+        {
+            return Some((e.evidence_round, e.signals.readers.clone()));
         }
-        let signals=self.signals.get(&(round,origin))?;
-        Some((round,signals.readers.clone()))
+        let signals = self.signals.get(&(round, origin))?;
+        Some((round, signals.readers.clone()))
     }
 
     pub(super) fn anchor(
@@ -276,7 +299,7 @@ impl Audit {
         ladders: &Ladders,
     ) {
         let previous = self.replay;
-        self.replay = self.nomination_evidence(at,round).map(|(round, _)| round);
+        self.replay = self.nomination_evidence(at, round).map(|(round, _)| round);
         let id = self.propose(
             round,
             &Source::Site(at.clone()),
@@ -288,7 +311,7 @@ impl Audit {
             ladders,
         );
         self.replay = previous;
-        self.elements[id].change=Some(slot.clone());
+        self.elements[id].change = Some(slot.clone());
         self.directives.insert(slot.clone(), id);
     }
 

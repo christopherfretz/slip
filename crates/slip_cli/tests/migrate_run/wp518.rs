@@ -198,3 +198,96 @@ fn wp518_macro_directives_wait_for_kiln_opening_evidence() {
         assert!(!rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
     }
 }
+
+#[test]
+fn wp518_pins_visible_openings_as_one_trial_before_withdrawal() {
+    let root = test_root("wp518-group");
+    let shared =
+        format!("namespace legacy {{ inline int earlier(){{return 1;}} }}\n{SHARED}{LATER}");
+    let result = run_with_options(
+        &root,
+        "8",
+        &format!("{MAIN}{EXTRA}"),
+        "",
+        &[("dep/anchor.h", DEP), ("shared.h", &shared), ("b.cpp", SECOND), ("c.cpp", THIRD)],
+        &["--site-ladders", "--no-namespace-anchors"],
+    );
+    let patch = published(&root, &result, 2);
+    let pin = trial(report(&result), "hard_pin");
+    assert_eq!(rows(pin, "keys").len(), 2);
+    assert_eq!(get_str(pin, "state"), Some("accepted"));
+    assert!(patch.contains("+namespace acme { inline int unrelated()"));
+    assert!(
+        !patch
+            .lines()
+            .any(|s| s.starts_with('+') && (s.contains("earlier(") || s.contains("moving(")))
+    );
+}
+
+#[test]
+fn wp518_rejected_pair_anchors_the_readers_missing_view() {
+    // The old side is visible only to the first reader. The added
+    // directive fails in the second reader before its call can be judged.
+    let root = test_root("wp518-pair");
+    let result = run_with_options(
+        &root,
+        "10",
+        "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\nint x(){return moving();}\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", SECOND),
+            ("c.cpp", EXTRA),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = report(&result);
+    let pair = trial(ladder, "directive_pair");
+    let anchor = trial(ladder, "namespace_anchor");
+    assert_eq!(get_str(pair, "state"), Some("reverted"));
+    assert_eq!(anchor.get("verify_round"), rows(pair, "spent_repairs")[0].get("verify_round"));
+    let reader = rows(&result, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
+        .unwrap();
+    assert_eq!(rows(anchor, "readers"), std::slice::from_ref(reader.get("observer").unwrap()));
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert!(rows(&result, "frozen_observers").is_empty());
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+}
+
+#[test]
+fn wp518_a_live_alias_in_another_reader_cannot_save_the_directive() {
+    let root = test_root("wp518-unseen");
+    let generated = root.join("src/gen.inc");
+    let result = run_with_options(
+        &root,
+        "10",
+        &format!("#include \"def.h\"\n#include \"gen.inc\"\n{MAIN}{EXTRA}"),
+        "",
+        &[
+            ("def.h", "namespace legacy { inline int named(){return 7;} }\n"),
+            ("gen.inc", "int value = legacy::named();\n"),
+            ("dep/anchor.h", DEP),
+            ("shared.h", SHARED),
+            ("b.cpp", SECOND),
+            ("c.cpp", THIRD),
+        ],
+        &["--site-ladders", "--no-namespace-anchors", "--rebuilt", generated.to_str().unwrap()],
+    );
+
+    let patch = published(&root, &result, 1);
+    let ladder = report(&result);
+    let pin = trial(ladder, "hard_pin");
+    // The alias reaches m.cpp, but b.cpp only sees shared.h. Only
+    // the latter reader still needs a pin after the fresh judgment.
+    assert_eq!(rows(pin, "readers").len(), 1);
+    assert_eq!(rows(pin, "keys").len(), 1);
+    assert_eq!(rows(trial(ladder, "directive_retarget"), "readers").len(), 2);
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert!(patch.contains("using ::acme::named;"));
+    assert!(!patch.contains("+namespace acme { inline int moving()"));
+}

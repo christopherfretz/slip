@@ -36,6 +36,7 @@ pub(super) struct Trials {
     aliases: BTreeMap<Site, (Digest, String, String)>,
     shared_anchors: BTreeMap<Site, Site>,
     pub anchors: BTreeMap<Site, super::sweep::anchors::Anchor>,
+    pub requests: BTreeMap<Site, super::sweep::anchors::Request>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -225,6 +226,10 @@ impl Trials {
                 ))
             })
             .collect()
+    }
+
+    pub fn alias_namespace(&self, at: &Site) -> Option<&str> {
+        self.aliases.get(at).map(|(_, _, path)| path.as_str())
     }
 
     pub fn alias_slots(&self) -> BTreeSet<Site> {
@@ -455,6 +460,17 @@ impl Trials {
         round: u64,
         allow_pin: bool,
     ) -> Choice {
+        if let Some(req) = self.requests.get(at) {
+            return self.finish_choice(
+                at,
+                round,
+                "hard_pin",
+                subjects,
+                (cx.table, movers, pins),
+                req.skipped.clone(),
+                None,
+            );
+        }
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
         let mut keys = subjects;
@@ -554,7 +570,7 @@ impl Trials {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_choice(
+    fn finish_choice(
         &mut self,
         at: &Site,
         round: u64,
