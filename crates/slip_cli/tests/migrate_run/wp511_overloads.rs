@@ -30,6 +30,39 @@ fn check(tag: &str, specifier: &str, generated: &str) {
     let first = &repairs[0];
     assert_eq!(get_str(first, "kind"), Some("old_spelling_alias"));
     assert_eq!(get_str(first, "text"), Some(" namespace legacy { using ::acme::Name; } "));
+    if tag == "two" {
+        // Each selected overload now identifies its own opening. Both
+        // sites must be judged and both shadows must be advertised.
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert_eq!(repairs.len(), 2);
+        assert_eq!(rows(ladder, "aliases").len(), 2);
+        assert_eq!(get_u64(&result, "alias_count"), Some(2));
+        assert!(rows(ladder, "pins").is_empty());
+        let mut keys = std::collections::BTreeSet::new();
+        for ((lo, _), (path, header)) in
+            generated.match_indices("legacy::Name").zip([("/a.h", a), ("/b.h", b)])
+        {
+            let repair = repairs.iter().find(|r| get_u64(r, "lo") == Some(lo as u64)).unwrap();
+            assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
+            let slot = repair.get("insertion").unwrap();
+            assert!(get_str(slot, "path").unwrap().ends_with(path));
+            assert_eq!(get_u64(slot, "lo"), Some(header.trim_end().len() as u64));
+            assert_eq!(get_str(slot, "slot"), Some("After/2"));
+            keys.extend(strs(repair, "created"));
+        }
+        assert_eq!(keys.len(), 3);
+        assert_eq!(declared_keys(&root), keys);
+        assert_eq!(patch.matches("using ::acme::Name;").count(), 2);
+        verified_readers(&root, &result);
+        wp343_compile_image(
+            "wp514-two",
+            &root.join("src"),
+            &root.join("vfs.json"),
+            &["m.cpp", "reader.cpp"],
+            &patch,
+        );
+        return;
+    }
     let slot = first.get("insertion").unwrap();
     assert!(get_str(slot, "path").unwrap().ends_with("/b.h"));
     assert_eq!(get_u64(slot, "lo"), Some(b.trim_end().len() as u64));
