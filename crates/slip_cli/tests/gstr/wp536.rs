@@ -135,18 +135,7 @@ fn wp536_shared_nested_body_preserves_both_readers_without_waiving_the_literal()
         let t = fx.observer("pattern.cpp", &[], 1);
         let (_, map_c) = fx.map_and_publish(&c);
         let (_, map_t) = fx.map_and_publish(&t);
-        let key = Fx::parse_pre(&c, |unit, subject| {
-            let end = u32::try_from(header.find("take(e)").unwrap() + 4).unwrap();
-            let reference = slip_kiln::written::written_refs(unit)
-                .into_iter()
-                .find(|r| {
-                    slip_kiln::ranges::file_range_or_why_in(&unit.tokens(), r.name)
-                        .is_ok_and(|fr| fr.hi == end)
-                })
-                .unwrap();
-            let origin = slip_kiln::written::origin(unit, reference.referent);
-            with_input(unit, subject, |input| Keys::new(input).key_id(origin).unwrap()).unwrap()
-        });
+        let key = fx.pre_key(&c, "legacy::detail::take");
         let (ov, id) = fx.build_overlay(
             &[(
                 "t.h",
@@ -217,11 +206,7 @@ fn wp536_selected_specializations_of_one_primary_are_distinct() {
     let fx = Fx::new("wp536-primary", &[("a.cpp", source)]);
     let o = fx.observer("a.cpp", &[], 0);
     fx.map_and_publish(&o);
-    let key = Fx::parse_pre(&o, |unit, subject| {
-        let entry = slip_kiln::written::dependent_names(unit)[0].entry;
-        let decl = unit.ast().written_refs.found_at_definition(entry).unwrap().decls[0].decl;
-        with_input(unit, subject, |input| Keys::new(input).key_id(decl).unwrap()).unwrap()
-    });
+    let key = fx.pre_key(&o, "legacy::take");
     let (ov, id) = fx.build_overlay(
         &[(
             "a.cpp",
