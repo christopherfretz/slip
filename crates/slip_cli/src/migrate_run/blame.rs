@@ -38,7 +38,7 @@ pub(super) struct Survey {
     pub alias_slots: BTreeSet<Site>,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
-    pub pending_sites: BTreeMap<Digest, Option<Digest>>,
+    pub pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
     /// declaration delivered by a definition. All in base coordinates.
@@ -52,7 +52,7 @@ pub(super) struct Survey {
 
 impl Survey {
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
-        self.pending_sites.insert(shard.observer, shard.pending_sites);
+        self.pending_sites.insert(shard.observer, super::pending::Survey::from_shard(shard));
         for f in shard.inputs.iter().flatten() {
             self.files.insert(f.path.clone(), Content { size: f.size, content: f.content });
         }

@@ -223,6 +223,8 @@ pub(super) struct ObserverRow {
     id: Digest,
     state: State,
     post_scope_known: bool,
+    /// Section 52 is independent of the section 44 finding.
+    pending_sites: Option<Digest>,
     /// Indices of overlay files read with the bound post-image content.
     post_files: BTreeSet<usize>,
     /// The ordinary section already accepted by `Report::read_sections`.
@@ -266,7 +268,16 @@ impl ObserverRow {
         } else {
             None
         };
-        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None }
+        let pending_sites = post.and_then(|s| s.pending_sites);
+        Self {
+            id,
+            state,
+            post_scope_known,
+            post_files,
+            spellings,
+            diagnostics: None,
+            pending_sites,
+        }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -615,6 +626,28 @@ impl Report {
     /// open-world comparison of the same parsed image to obtain local tiers.
     /// This report cannot on its own issue those tiers from closed-world rows.
     pub fn migration_verdicts(&self, input: JudgeInput<'_>) -> Option<MigrationReport> {
+        self.migration_verdicts_with_carry(input, &BTreeSet::new())
+    }
+
+    /// Compared observers in plan order, including those with no remaining
+    /// skipped groups. Failed parses cannot witness the loss of an opener.
+    /// An applied group need not also have a section 44 finding.
+    pub fn migration_pending_sites(&self) -> impl Iterator<Item = (Digest, Option<Digest>)> + '_ {
+        self.migration_observers.iter().flat_map(BTreeMap::values).filter_map(|row| {
+            matches!(row.state, State::Verified | State::Mismatch | State::Unchanged)
+                .then_some((row.id, row.pending_sites))
+        })
+    }
+
+    /// Project a migration comparison after matching complete skipped groups
+    /// to their survey. Only observers newly deferred by this image whose
+    /// groups all match may be in `restored`. A merge, missing evidence or
+    /// any other independent reason still determines the migration tier.
+    pub fn migration_verdicts_with_carry(
+        &self,
+        input: JudgeInput<'_>,
+        restored: &BTreeSet<Digest>,
+    ) -> Option<MigrationReport> {
         let entries = self.migration_observers.as_ref()?;
         let readers: BTreeMap<_, _> = entries.values().map(|entry| (entry.id, entry)).collect();
         let overlay = self.overlay.as_deref().filter(|o| {
@@ -668,9 +701,7 @@ impl Report {
                 if stale_observers.contains(&position) {
                     reasons.insert(MigrationReason::Stale);
                 }
-                // §9.3 (WP-290): only under a namespace rule, which the
-                // migration always has; else a limit, as for every consumer.
-                if self.pending_blocks && self.ownership_pending.contains_key(&position) {
+                if self.pending_blocks_at(position, observer, restored) {
                     reasons.insert(MigrationReason::Ownership);
                 }
                 for &(site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
@@ -719,6 +750,19 @@ impl Report {
             parsed_readers,
             unparsed_files,
         })
+    }
+
+    // §9.3 (WP-290): only under a namespace rule. WP-553 excludes
+    // exactly those readers whose original tier was restored.
+    fn pending_blocks_at(
+        &self,
+        position: u64,
+        observer: Digest,
+        restored: &BTreeSet<Digest>,
+    ) -> bool {
+        self.pending_blocks
+            && self.ownership_pending.contains_key(&position)
+            && !restored.contains(&observer)
     }
 
     fn failed_spelling_indices(&self, candidate_only: &BTreeSet<usize>) -> BTreeSet<usize> {

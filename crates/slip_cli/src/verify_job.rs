@@ -241,8 +241,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let ownership = if rules.is_empty() {
         None
     } else {
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
+        shard.pending_sites = crate::migrate_run::pending::publish(
+            store,
+            output.ownership_pending.as_ref().or(output.applied_pending.as_ref()),
+        )?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
         Some(publish_ownership_lists(store, &made, &fixed, published)?)
