@@ -14,7 +14,7 @@ fn rows<'a>(v: &'a Value, name: &str) -> &'a [Value] {
     v.get(name).unwrap().as_array().unwrap()
 }
 
-fn listed(summary: &Value, readers: &[&str]) {
+pub(super) fn listed(summary: &Value, readers: &[&str]) {
     let carried = rows(summary, "carried_pending");
     let count = readers.len() as u64;
     assert_eq!(get_u64(summary, "carried_pending_count"), Some(count));

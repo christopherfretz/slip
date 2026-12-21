@@ -1,7 +1,5 @@
-//! Known WP-477 defect. A skipped include depends on an owned macro.
-//! After rollback the reader and both headers are unchanged, so the
-//! group should be carried. These tests record the current discrepancy
-//! until the ownership fix restores that behavior.
+//! WP-553. A reader withdrawn during rollback keeps its original tier
+//! and the final gate lists the unchanged group on the actual image.
 use super::*;
 
 pub(super) const SKIPPED: &str = "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n";
@@ -14,27 +12,23 @@ fn unchanged_group(root: &Path, summary: &Value) {
     let checked = rounds_of(summary).last().unwrap().get("publication").unwrap();
     assert_eq!(checked.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(checked, "nomination_only"), Some(0));
-    assert_eq!(get_u64(checked, "unverified"), Some(1));
-    let [row] = summary.get("refutations").unwrap().as_array().unwrap() else { panic!() };
-    assert_eq!(get_str(row, "cause"), Some("ownership_pending"));
-    assert_eq!(row.get("pin"), Some(&Value::Null));
-    let place = row.get("place").unwrap();
-    assert!(get_str(place, "file").unwrap().ends_with("/dep/observe.h"));
-    assert_eq!(get_u64(place, "line"), Some(1));
-    assert_eq!(get_u64(place, "column"), Some(1));
+    assert_eq!(get_u64(checked, "unverified"), Some(0));
+    assert!(summary.get("refutations").unwrap().as_array().unwrap().is_empty());
+    wp553_pending::listed(summary, &["/a.cpp"]);
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let a = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/a.cpp")).unwrap();
     assert_eq!(get_str(a, "cause"), Some("nomination_only"));
-    assert_eq!(get_str(row, "observer"), get_str(a, "observer"));
-    assert_eq!(get_u64(summary, "carried_pending_count"), Some(0));
-    assert_eq!(get_str(summary, "stop_reason"), Some("unattributed_ownership"));
-    assert_eq!(get_str(summary, "plan_state"), Some("incomplete"));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(a.get("observer"), unit(summary, "/a.cpp").get("observer"));
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"));
+    assert!(get_str(summary, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let files: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+    assert_eq!(files, ["m.cpp"]);
 }
 
 #[test]
-fn wp492_known_defect_withdrawn_reader_unchanged_group_is_refuted() {
+fn wp492_withdrawn_reader_carries_the_unchanged_group() {
     for judge in ["0", "4"] {
         let root = test_root(&format!("wp492-pending-{judge}"));
         let summary = strict_run(
@@ -52,7 +46,7 @@ fn wp492_known_defect_withdrawn_reader_unchanged_group_is_refuted() {
 }
 
 #[test]
-fn wp492_known_defect_shared_writer_retry_still_refutes_unchanged_group() {
+fn wp492_shared_writer_retry_carries_the_unchanged_group() {
     let root = test_root("wp492-pending-shared");
     let summary = strict_run(
         &root,
@@ -79,16 +73,13 @@ fn wp492_known_defect_shared_writer_retry_still_refutes_unchanged_group() {
     let writer = format!("S6\tpin\tlegacy::shared()\t{key}\t");
     assert!(stay.lines().any(|line| line.starts_with(&writer)), "{stay}");
 
-    let census = summary.get("stayer_census").unwrap();
-    assert_eq!(get_u64(census, "movers"), Some(0));
-    assert_eq!(get_u64(census, "stayers"), Some(5));
-    assert_eq!(get_u64(census.get("by_rule").unwrap(), "stop:unattributed_ownership"), Some(5));
-    assert!(census.get("pinned_by_class").unwrap().as_object().unwrap().is_empty());
+    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+    assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
     unchanged_group(&root, &summary);
 }
 
 #[test]
-fn wp492_known_defect_ordinary_gate_lists_no_carried_row() {
+fn wp492_ordinary_gate_lists_the_carried_row() {
     let (patch, summary) = run(
         "wp492-pending-ordinary",
         &[
@@ -103,7 +94,7 @@ fn wp492_known_defect_ordinary_gate_lists_no_carried_row() {
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(summary.get("refutations").unwrap().as_array().unwrap().is_empty());
-    assert_eq!(get_u64(&summary, "carried_pending_count"), Some(0));
+    wp553_pending::listed(&summary, &["/a.cpp"]);
     nomination_only(&summary);
     assert!(patch.contains(MOVED), "{patch}");
 }
