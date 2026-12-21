@@ -258,3 +258,36 @@ fn wp518_rejected_pair_anchors_the_readers_missing_view() {
     assert!(rows(&result, "frozen_observers").is_empty());
     assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
 }
+
+#[test]
+fn wp518_a_live_alias_in_another_reader_cannot_save_the_directive() {
+    let root = test_root("wp518-unseen");
+    let generated = root.join("src/gen.inc");
+    let result = run_with_options(
+        &root,
+        "10",
+        &format!("#include \"def.h\"\n#include \"gen.inc\"\n{MAIN}{EXTRA}"),
+        "",
+        &[
+            ("def.h", "namespace legacy { inline int named(){return 7;} }\n"),
+            ("gen.inc", "int value = legacy::named();\n"),
+            ("dep/anchor.h", DEP),
+            ("shared.h", SHARED),
+            ("b.cpp", SECOND),
+            ("c.cpp", THIRD),
+        ],
+        &["--site-ladders", "--no-namespace-anchors", "--rebuilt", generated.to_str().unwrap()],
+    );
+
+    let patch = published(&root, &result, 1);
+    let ladder = report(&result);
+    let pin = trial(ladder, "hard_pin");
+    // The alias reaches m.cpp, but b.cpp only sees shared.h. Only
+    // the latter reader still needs a pin after the fresh judgment.
+    assert_eq!(rows(pin, "readers").len(), 1);
+    assert_eq!(rows(pin, "keys").len(), 1);
+    assert_eq!(rows(trial(ladder, "directive_retarget"), "readers").len(), 2);
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert!(patch.contains("using ::acme::named;"));
+    assert!(!patch.contains("+namespace acme { inline int moving()"));
+}

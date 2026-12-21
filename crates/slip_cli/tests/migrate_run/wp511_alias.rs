@@ -302,3 +302,33 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
         assert!(stays.contains(reason), "{stays}");
     }
 }
+
+#[test]
+fn wp518_reverted_directive_uses_the_view_restored_by_the_alias() {
+    let root = test_root("wp518-live");
+    let reader = "#include \"def.h\"\n\
+        namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }\n";
+    let header = format!("namespace acme {{ int exists; }}\n{FN}");
+    let result = run(&root, &header, CALL, "", &[("third.cpp", reader)], false);
+    let ladder = report(&result);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert_eq!(get_u64(&result, "pins_added"), Some(0));
+    assert!(rows(&result, "frozen_observers").is_empty());
+    assert!(
+        rows(ladder, "elements").iter().any(|e| get_str(e, "kind") == Some("directive_retarget")
+            && get_str(e, "state") == Some("reverted"))
+    );
+    assert!(
+        patch.contains("+namespace acme { inline int Name(")
+            && patch.contains("+namespace acme { inline int other(")
+    );
+    assert!(!patch.contains("+++ third.cpp"));
+    wp343_compile_image(
+        "wp518-live",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "third.cpp"],
+        &patch,
+    );
+}

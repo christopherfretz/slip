@@ -203,8 +203,11 @@ impl Projection {
         round: u64,
     ) -> bool {
         if number == 0 {
-            if self.trials.requests.contains_key(at)
-                || limit
+            if let Some(request) = self.trials.requests.get_mut(at) {
+                request.refresh(&self.trace.ledger.audit, at, round);
+                return false;
+            }
+            if limit
                 || self.nominations.get(at).is_none_or(|choices| choices.len() != 1)
                 || !self.ladders.advance(at)
             {

@@ -761,10 +761,11 @@ impl Projection {
             let l = &self.ladders.sites[at];
             let unit = l.unit;
             let number = l.number();
-            let subjects = self.trials.requests.get(at).map_or_else(
-                || self.repair_subjects(at, movers),
-                |req| req.members.intersection(movers).copied().collect(),
-            );
+            let subjects = self
+                .trials
+                .requests
+                .get(at)
+                .map_or_else(|| self.repair_subjects(at, movers), |req| req.pin_subjects(movers));
             let direct = subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
