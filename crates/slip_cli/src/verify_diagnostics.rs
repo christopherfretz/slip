@@ -79,6 +79,7 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 pub(crate) struct Evidence {
     pub diagnosed: Diagnostics,
     pub placement: std::collections::BTreeMap<Digest, bool>,
+    pub imports: std::collections::BTreeSet<slip_digest::records::Import>,
     pub missing: bool,
 }
 

@@ -119,6 +119,50 @@ fn record_options<'a>(
     }
 }
 
+/// One written using-declaration and its mapped (shadow, target) keys.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Import {
+    pub path: Vec<u8>,
+    pub offset: u64,
+    pub declaration: Digest,
+    pub shadows: BTreeSet<(Digest, Digest)>,
+}
+
+/// Evidence from the same post-image walk that supplies the judgment.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub sides: std::collections::BTreeMap<Digest, bool>,
+    pub imports: BTreeSet<Import>,
+}
+
+fn import(w: &mut Walk<'_>, u: &Written, image: &slip_model::overlay::Overlay) -> Option<Import> {
+    let d = u.read?;
+    let (file, pos) = w.sm.offset_of(w.ast.decls.get(d).loc())?;
+    let path = (w.subject_path)(file);
+    let offset = u64::from(pos);
+    let spans = &image.files[image.find(&path)?].spans;
+    let span = spans.get(spans.partition_point(|s| s.post_hi <= offset))?;
+    if span.pre_lo != span.pre_hi || offset < span.post_lo || u.collided || u.cause().is_some() {
+        return None;
+    }
+    let shadows = w
+        .ast
+        .using_named(d)
+        .map(|name| {
+            let KeyRes::Key { id: shadow, kind: KeyKind::UsingShadow, cause: None } =
+                w.key(name.shadow)
+            else {
+                return None;
+            };
+            let KeyRes::Key { id: target, cause: None, .. } = w.key(name.target) else {
+                return None;
+            };
+            Some((shadow, target))
+        })
+        .collect::<Option<_>>()?;
+    Some(Import { path, offset, declaration: u.key, shadows })
+}
+
 /// Run the ordinary post-image digest. In a ladder judge only, retain the
 /// namespace of each declaration under the migration rule, using the same
 /// key, file scoping and namespace identities as the judge. A key seen on
@@ -129,16 +173,23 @@ pub fn digest_with_placement(
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::Relax<'_>>,
-    placement: &mut std::collections::BTreeMap<Digest, bool>,
+    placement: &mut Placement,
+    image: Option<&slip_model::overlay::Overlay>,
 ) -> Output {
     walk::run_relaxed(input, options, kept, relax, |w, written, output| {
-        placement.clear();
+        *placement = Placement::default();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
         // An instantiated friend is a derived digest unit yet has its
         // own entry in the ownership fold. Retain such keys too. Only
         // the caller's owned inventory contributes to the denominator.
         for u in written {
+            if u.kind == KeyKind::UsingDeclaration
+                && let Some(image) = image
+                && let Some(import) = import(w, u, image)
+            {
+                placement.imports.insert(import);
+            }
             if u.kind == KeyKind::Namespace || is_part(u) {
                 continue;
             }
@@ -153,6 +204,7 @@ pub fn digest_with_placement(
                 && let (Some(id), _) = record_unit_id(w, u, false)
             {
                 placement
+                    .sides
                     .entry(id)
                     .and_modify(|moved| *moved &= dest && !source)
                     .or_insert(dest && !source);

@@ -1116,7 +1116,7 @@ impl Projection {
         let mut transition = Transition::default();
         let mut pending = None;
         // The terminal reset gets a confirmation, never another choice.
-        loop {
+        'sweep: loop {
             if let Some(round) = pending.take() {
                 self.flush(basis, round, &counts, terminal)?;
             }
@@ -1277,31 +1277,48 @@ impl Projection {
             // EDTS NoEdit is an identity image. The judge and the emitted
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
-            let created = self.trials.created(&set);
-            let declared = declare(applied, &created)?;
-            let declared_id =
-                basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-            let round = if recheck {
-                let round = driver.take_gate_round()?;
-                self.withdrawal.rechecks.push(round);
-                round
-            } else if pass == budget {
-                let round = driver.take_gate_round()?;
-                terminal = Some(round);
-                round
+            let mut created = self.trials.created(&set);
+            let mut round = if recheck || pass == budget {
+                driver.take_gate_round()?
             } else {
                 driver.take_round()?
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
-            judges += 1;
-            let (report, checked, cpu) = basis.compare(
-                round,
-                (overlay_id, &image),
-                (&declared, declared_id),
-                &sites,
-                Some(&mut evidence),
-                err,
-            )?;
+            let mut cpu = 0;
+            let (report, checked) = loop {
+                let declared = declare(applied, &created)?;
+                let declared_id =
+                    basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
+                judges += 1;
+                let (report, checked, cost) = basis.compare(
+                    round,
+                    (overlay_id, &image),
+                    (&declared, declared_id),
+                    &sites,
+                    Some(&mut evidence),
+                    err,
+                )?;
+                cpu += cost;
+                self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
+                let actual = self.trials.created(&set);
+                if created == actual {
+                    break (report, checked);
+                }
+                // An extra comparison only changes the declared additions.
+                // It cannot spend another repair choice or change the image.
+                if !driver.import_rechecks.insert(overlay_id) {
+                    gate = None;
+                    stop = "created_set_not_stable";
+                    break 'sweep;
+                }
+                created = actual;
+                round = driver.take_gate_round()?;
+            };
+            if recheck {
+                self.withdrawal.rechecks.push(round);
+            } else if pass == budget {
+                terminal = Some(round);
+            }
             pending = Some(round);
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
@@ -1452,6 +1469,10 @@ impl Projection {
             }
             if let Some(reason) = blame.issue_stop() {
                 stop = reason;
+                break;
+            }
+            if clean && !self.trials.observed_all(&set) {
+                stop = "created_import_missing";
                 break;
             }
             if clean {

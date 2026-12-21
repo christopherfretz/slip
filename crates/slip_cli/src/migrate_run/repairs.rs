@@ -15,6 +15,8 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{json_obj, json_u64};
 
+mod imports;
+
 pub(super) const REPAIR_ORDER: [&str; 4] =
     ["wrap", "forwarder", "old_spelling_alias", "co_location"];
 
@@ -26,6 +28,8 @@ pub(super) struct Trials {
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
     created: BTreeMap<Site, [Digest; 2]>,
+    observed: BTreeMap<Site, slip_digest::records::Import>,
+    attempts: BTreeMap<Site, Vec<usize>>,
     aliases: BTreeMap<Site, (Digest, String)>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
@@ -84,7 +88,7 @@ impl Trials {
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
-        self.applied(set).flat_map(|slot| self.created[&slot]).collect()
+        self.applied(set).flat_map(|slot| self.keys(&slot)).collect()
     }
 
     fn applied<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
@@ -106,10 +110,11 @@ impl Trials {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text) = self.aliases.get(&slot)?;
-                let keys = self.created[&slot];
+                let keys = self.keys(&slot);
                 Some((
-                    keys,
+                    [keys[0], self.created[&slot][1]],
                     json_obj(vec![
+                        ("shadows", self.shadows(&slot)),
                         ("entity", Value::Str(entity.to_string())),
                         ("insertion", super::blame::location(&slot)),
                         ("text", Value::Str(text.clone())),
@@ -454,6 +459,7 @@ impl Trials {
                 record.push(("entity", Value::Str(entity.to_string())));
                 record.push(("insertion", super::blame::location(&site)));
             }
+            self.attempts.entry(site.clone()).or_default().push(self.records.len());
             self.created.insert(site, created);
             added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
         }

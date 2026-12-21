@@ -426,9 +426,13 @@ fn collect_ladder(
         })
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
-        evidence.observe(
-            bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id)),
-        );
+        let rows =
+            bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id));
+        let sides = rows.map(|rows| {
+            evidence.imports.extend(rows.imports);
+            rows.sides.into_iter().collect()
+        });
+        evidence.observe(sides);
         if !verdict.findings.is_empty()
             && let Some((s, id)) = bound
         {

@@ -566,6 +566,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_trace = sweep::Trace::default();
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
+    let mut widening = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -1212,6 +1213,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_pins = result.pins;
             sweep_created = result.created;
             aliases.extend(result.aliases);
+            if let Some(winner) = &result.winner {
+                widening.extend(result.trials.widening(&winner.set));
+            }
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
             let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
@@ -2037,6 +2041,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         !frozen.is_empty(),
     );
     let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
+    if overlay_id.is_none() {
+        widening.clear();
+    }
+    let repeats = judge_driver.import_rechecks.len() as u64;
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2074,6 +2082,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
+            fields.push(("created_rechecks".into(), json_u64(repeats)));
+            fields.push(("widening_count".into(), json_u64(widening.len() as u64)));
+            fields.push((
+                "widening".into(),
+                Value::Array(
+                    widening
+                        .iter()
+                        .map(|(declaration, shadow, target)| {
+                            json_obj(vec![
+                                ("declaration", Value::Str(declaration.to_string())),
+                                ("shadow", Value::Str(shadow.to_string())),
+                                ("target", Value::Str(target.to_string())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
         }
         if a.passes > 1 {
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
@@ -2089,9 +2114,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         share = format!(
-            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
-            !a.no_old_spelling_aliases
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} created_rechecks={repeats} widening_count={}",
+            !a.no_old_spelling_aliases,
+            widening.len()
         );
+        for (declaration, shadow, target) in &widening {
+            let _ =
+                writeln!(out, "widening declaration={declaration} shadow={shadow} target={target}");
+        }
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");

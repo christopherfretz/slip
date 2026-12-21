@@ -40,6 +40,7 @@ pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
+    pub import_rechecks: BTreeSet<Digest>,
     /// Rounds the publication gate took from `next_round`: not judge passes,
     /// so not spent from `--judge-rounds`.
     gate_rounds: u64,
@@ -52,6 +53,7 @@ impl Default for Driver {
     fn default() -> Self {
         Self {
             next_round: FIRST_JUDGE_ROUND,
+            import_rechecks: BTreeSet::new(),
             gate_rounds: 0,
             pre_unpublished: None,
             pending_pairs: BTreeMap::new(),
