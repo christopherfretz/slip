@@ -97,14 +97,14 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
         let root = test_root(&format!("wp511-{tag}"));
         let header = format!("namespace legacy {{ {declaration} }}\n");
         let inner = if tag == "nested" { "::inner" } else { "" };
-        let path = format!("legacy{inner}::Name");
+        let qualified = format!("legacy{inner}::Name");
         // Replacing the root in this body would capture the macro parameter.
         let body = format!(
-            "#include \"def.h\"\n#define USE(acme) {path}\n{}\n",
+            "#include \"def.h\"\n#define USE(acme) {qualified}\n{}\n",
             use_site.replace('@', "USE(arg)").replace("value", "item")
         );
         let result =
-            run(&root, &header, &use_site.replace('@', &path), "", &[("b.cpp", &body)], false);
+            run(&root, &header, &use_site.replace('@', &qualified), "", &[("b.cpp", &body)], false);
         let ladder = report(&result);
         assert_eq!(get_u64(&result, "alias_count"), Some(1), "{tag}: {ladder:?}");
         assert!(rows(ladder, "pins").is_empty());
