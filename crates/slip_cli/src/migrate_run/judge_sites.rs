@@ -275,9 +275,9 @@ impl Offers {
                 }
                 continue;
             }
-            let argument = claim.tiers == tiers::T1
-                && claim.stance == Stance::Refuse
-                && claim.notes.iter().any(|n| n.starts_with(b"stringized "));
+            // WP-513 supplies argument proposals for refused claims,
+            // including sites without a stringization note.
+            let argument = claim.tiers == tiers::T1 && claim.stance == Stance::Refuse;
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()
@@ -809,8 +809,82 @@ impl Offers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn wp514_only_an_unambiguous_argument_keep_joins_an_existing_slot() {
+        use slip_refactor::relocate::requalify::JudgeCandidate;
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../slip_model/tests/golden/shard-edits.json"
+        ))
+        .unwrap();
+        let mut map = Shard::from_json(&json).unwrap();
+        let edits = map.edits.as_mut().unwrap();
+        edits.groups.clear();
+        let mut claim = edits.claims[1].clone();
+        claim.stance = Stance::Keep;
+        claim.pieces.clear();
+        claim.tiers = tiers::T1;
+        let file = edits.files[0].clone();
+        let site = Site { file: file.clone(), lo: 20, hi: 21 };
+        let actions = BTreeMap::from([(site.clone(), JudgeAction::Keep)]);
+        let expected = ExpectedBinding {
+            key: Digest([7; 32]),
+            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+        };
+        let keep = JudgeCandidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            expected,
+            check: JudgeCertificate::Plan,
+        };
+        let write = JudgeCandidate {
+            rung: JudgeRung::Rooted,
+            action: JudgeAction::Replace(b"::new_ns::g".to_vec()),
+            expected,
+            check: JudgeCertificate::Plan,
+        };
+        let mut add = |offers: &mut Offers, id, claims, candidates: Vec<JudgeCandidate>| {
+            map.observer = Digest([id; 32]);
+            let edits = map.edits.as_mut().unwrap();
+            edits.claims = claims;
+            map.counters = edits.section_counters();
+            let raw = encode(&[JudgeSite {
+                file: file.clone(),
+                lo: site.lo,
+                hi: site.hi,
+                original: Stance::Keep,
+                start: candidates[0].rung,
+                candidates,
+            }]);
+            offers.add(&map, Digest([id + 10; 32]), &raw).unwrap();
+        };
+        let mut offers = Offers::default();
+        add(&mut offers, 1, vec![claim.clone()], vec![keep.clone()]);
+        assert!(offers.sweep_choices(&actions).is_empty());
+        let mut other = claim.clone();
+        other.stance = Stance::Refuse;
+        add(&mut offers, 2, vec![other.clone()], vec![keep.clone()]);
+        add(&mut offers, 3, vec![claim.clone(), other], vec![keep.clone()]);
+        add(&mut offers, 4, vec![claim.clone()], vec![write.clone()]);
+        add(&mut offers, 5, vec![claim.clone()], vec![keep.clone(), write]);
+        // A T0 keep is an ordinary offer. Only it can open the slot.
+        assert!(offers.readings_only[&site].keys().eq([&Digest([1; 32])]));
+        assert!(offers.by_site.is_empty());
+        claim.tiers = tiers::T0;
+        claim.macro_site = None;
+        add(&mut offers, 6, vec![claim], vec![keep]);
+        let readers = |offers: &Offers| {
+            let choices = offers.sweep_choices(&actions);
+            let choice = &choices[&site];
+            assert_eq!(choice.offers.len(), 1);
+            choice.joined.readings.keys().copied().collect::<Vec<_>>()
+        };
+        assert_eq!(readers(&offers), [Digest([1; 32]), Digest([6; 32])]);
+        offers.withhold(&BTreeSet::from([Digest([1; 32])]));
+        assert_eq!(readers(&offers), [Digest([6; 32])]);
+    }
 
     #[test]
     fn wp471_only_a_refusal_activates_the_keep_readers_alternative() {
@@ -1094,7 +1168,7 @@ mod tests {
         assert_eq!(offered(&offers), 0);
     }
 
-    fn verified_reader(
+    pub(in crate::migrate_run) fn verified_reader(
         observer: Digest,
         header: &slip_verify::run::Header,
         overlay: Digest,

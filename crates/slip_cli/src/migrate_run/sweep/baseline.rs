@@ -11,6 +11,7 @@ pub(super) struct Saved {
     shared: BTreeSet<Digest>,
     failures: Vec<Site>,
     exhausted: Vec<TerminalPin>,
+    resets: Vec<(TerminalPin, Vec<ledger::Choice>)>,
     guards: BTreeMap<Site, (Digest, String)>,
     skipped: BTreeSet<Site>,
 }
@@ -23,6 +24,25 @@ struct TerminalPin {
     keys: BTreeSet<Digest>,
 }
 
+impl Trace {
+    fn direct_refutation(&self, choice: &ledger::Choice) -> bool {
+        matches!(self.quality(choice), Some(ledger::Quality::Vote | ledger::Quality::Root))
+    }
+
+    fn update_resets(&mut self) {
+        // A later judgment can exhaust a saved site's alternatives even
+        // if it loses the score comparison. Update before ranking the
+        // terminal projection, including the harmful-trial check.
+        let Some(mut saved) = self.saved.take() else { return };
+        for (pin, _) in saved.resets.extract_if(.., |(_, missing)| {
+            missing.iter().all(|choice| self.direct_refutation(choice))
+        }) {
+            saved.exhausted.push(pin);
+        }
+        self.saved = Some(saved);
+    }
+}
+
 impl Projection {
     pub(super) fn save_best(
         &mut self,
@@ -31,10 +51,11 @@ impl Projection {
         table: &Physical,
         live: &BTreeSet<Digest>,
     ) {
-        let ledger = &mut self.trace.ledger;
-        if !ledger.complete || self.trace.terminal.is_some() {
+        if !self.trace.ledger.complete || self.trace.terminal.is_some() {
             return;
         }
+        self.trace.update_resets();
+        let ledger = &mut self.trace.ledger;
         let Some(current) = &ledger.previous else { return };
         // If this is the earlier candidate's terminal plan we already
         // know its verdict. A kept pin that cleared its origin is not
@@ -58,16 +79,18 @@ impl Projection {
         }
         if !prior_terminal
             && ledger.best.as_ref().is_some_and(|b| {
-                (b.score.0, b.score.1, b.score.3)
-                    <= (current.score.0, current.score.1, current.score.3)
+                // Judgments arrive in order. Keep the first on a tie.
+                (b.score.0, b.score.1) <= (current.score.0, current.score.1)
             })
         {
             return;
         }
         ledger.best = Some(current.clone());
-        let exhausted = self.terminal_pins(blame, table, live);
+        let mut resets = Vec::new();
+        let exhausted = self.terminal_pins(blame, table, live, &mut resets);
         self.trace.saved = Some(Box::new(Saved {
             exhausted,
+            resets,
             round: self.last_round,
             map_pins: pins.clone(),
             projected: self.ladders.clone(),
@@ -94,6 +117,7 @@ impl Projection {
         blame: &blame::Round,
         table: &Physical,
         live: &BTreeSet<Digest>,
+        resets: &mut Vec<(TerminalPin, Vec<ledger::Choice>)>,
     ) -> Vec<TerminalPin> {
         // Evidence is about this map. A later map may have a different
         // opening, a different family, or no such site at all.
@@ -101,21 +125,13 @@ impl Projection {
         let mut exhausted = Vec::new();
         for at in blame.failures.keys() {
             let l = &self.ladders.sites[at];
-            let strong = |r| {
-                matches!(
-                    self.trace.quality(&ids.choice(&self.ladders, at, r)),
-                    Some(ledger::Quality::Vote | ledger::Quality::Root)
-                )
-            };
-            if !strong(l.chosen()) {
-                continue;
-            }
-            let direct: BTreeSet<_> = if l.chosen() == &Rung::Base {
-                if !l.rungs().iter().all(|(_, r)| strong(r)) {
+            let mut missing = Vec::new();
+            let direct: BTreeSet<_> = if let Some(unit) = l.unit
+                && l.chosen() != &Rung::Base
+            {
+                if !self.trace.direct_refutation(&ids.choice(&self.ladders, at, l.chosen())) {
                     continue;
                 }
-                l.subjects.intersection(live).copied().collect()
-            } else if let Some(unit) = l.unit {
                 // Atomic definition edits may carry actual declarations.
                 // A reference in the same unit is not itself a declaration.
                 self.ladders.units[&unit]
@@ -126,19 +142,32 @@ impl Projection {
                     .filter(|key| live.contains(key))
                     .collect()
             } else {
-                continue;
+                // An independent write resets to base. Keep the saved
+                // map's identities for any alternatives still awaiting a vote.
+                missing.extend(
+                    l.rungs()
+                        .iter()
+                        .map(|(_, r)| ids.choice(&self.ladders, at, r))
+                        .filter(|choice| !self.trace.direct_refutation(choice)),
+                );
+                l.subjects.intersection(live).copied().collect()
             };
             if direct.is_empty() {
                 continue;
             }
             let keys = table.close(direct.iter().copied()).intersection(live).copied().collect();
-            exhausted.push(TerminalPin {
+            let pin = TerminalPin {
                 origin: Source::Site(at.clone()),
                 reason: blame.failures[at],
                 classes: self.class_json(at),
                 direct,
                 keys,
-            });
+            };
+            if missing.is_empty() {
+                exhausted.push(pin);
+            } else {
+                resets.push((pin, missing));
+            }
         }
         for (&key, &reason) in &blame.units {
             if !live.contains(&key)
@@ -255,5 +284,58 @@ impl Projection {
             self.ladders.undo(&at);
         }
         self.settle_reset(saved.round, "terminal", "refuted");
+    }
+}
+
+#[test]
+fn wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context() {
+    use ledger::{Identities, Quality, Refutation};
+    use slip_reduce::ladder::{Piece, Proposal};
+    let table = Physical::default();
+    let key = Digest([14; 32]);
+    let live = BTreeSet::from([key]);
+    let pins = BTreeSet::new();
+    let at = site(b"/file", 7, 8);
+    for (count, same, quality, pin) in [
+        (1, true, Quality::Root, true),
+        (1, true, Quality::Follow, false),
+        (1, false, Quality::Vote, false),
+        (2, true, Quality::Vote, false),
+    ] {
+        let mut sweep = Sweep::default();
+        sweep.proposals.add(Proposal {
+            site: at.clone(),
+            rungs: (0..count)
+                .map(|i| (u32::from(i), Rung::replace(vec![Piece::Literal(vec![b'x' + i])])))
+                .collect(),
+            subjects: vec![key],
+            unit: vec![],
+        });
+        let mut p = sweep.finish(&Offers::default(), &ContestTally::default());
+        let mut blame = blame::Round::default();
+        blame.binding(at.clone(), true);
+        p.last_round = 1;
+        p.observe_judgment(
+            1,
+            &table,
+            &[],
+            &live,
+            &publication_tests::checked(),
+            &publication::Verdict {
+                verify_round: 1,
+                checked: true,
+                ..publication::Verdict::default()
+            },
+            &pins,
+            &mut blame,
+            key,
+        );
+        p.save_best(&pins, &blame, &table, &live);
+        let ids = Identities::new(&p.ladders, &table, if same { &live } else { &pins });
+        let base = ids.choice(&p.ladders, &at, &Rung::Base);
+        p.trace.ledger.refuted.insert(base, Refutation { verify_round: 2, quality });
+        p.trace.update_resets();
+        p.select_at_limit(&pins, &table);
+        assert_eq!(p.trace.replacement, pin.then(|| live.clone()));
     }
 }
