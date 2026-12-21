@@ -79,12 +79,9 @@ fn build_slip_release(
     target_dir: Option<&OsStr>,
     cargo: &OsStr,
 ) -> Result<PathBuf, String> {
+    use slip_exec::process::{Child, Io, Limits};
     let mut cmd = Command::new(cargo);
-    cmd.args(BUILD_ARGS)
-        .current_dir(repo)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+    cmd.args(BUILD_ARGS).current_dir(repo);
     match target_dir.filter(|t| !t.is_empty()) {
         Some(td) => {
             cmd.env("CARGO_TARGET_DIR", td);
@@ -93,11 +90,16 @@ fn build_slip_release(
             cmd.env_remove("CARGO_TARGET_DIR");
         }
     }
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = Child::spawn_command(
+        &mut cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::inherit() },
+        &Limits::default(),
+    )
+    .map_err(|e| {
         format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), BUILD_ARGS.join(" "))
     })?;
     let mut stdout_bytes = Vec::new();
-    let read_res = child.stdout.take().map_or(Ok(0), |mut out| out.read_to_end(&mut stdout_bytes));
+    let read_res = child.take_stdout().map_or(Ok(0), |mut out| out.read_to_end(&mut stdout_bytes));
     let status = child.wait().map_err(|e| {
         format!("cannot wait for `{} {}`: {e}", cargo.to_string_lossy(), BUILD_ARGS.join(" "))
     })?;

@@ -2697,16 +2697,9 @@ fn run_clang_judge(
             let (tx, next, concurrent) = (tx.clone(), &next, &concurrent);
             s.spawn(move || {
                 loop {
-                    if slip_exec::signals::interrupted().is_some() {
-                        break;
-                    }
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(job) = jobs_list.get(i) else { break };
                     let token = pool.acquire();
-                    if slip_exec::signals::interrupted().is_some() {
-                        drop(token);
-                        break;
-                    }
                     let r = run_one_clang(job, identified, vfs, tmp, concurrent);
                     drop(token);
                     if tx.send((job.observer.clone(), r)).is_err() {

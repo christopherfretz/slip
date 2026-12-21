@@ -1020,8 +1020,8 @@ pub(crate) fn closure_selection(
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
     let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
     cmd.args(&args).current_dir(&build);
-    let status = slip_exec::process::Child::spawn(
-        &cmd,
+    let status = slip_exec::process::Child::spawn_command(
+        &mut cmd,
         slip_exec::process::Io {
             stdin: Stdio::null(),
             stdout: Stdio::from(file),

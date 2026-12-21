@@ -2534,16 +2534,9 @@ fn run_units(
             let (tx, next) = (tx.clone(), &next);
             s.spawn(move || {
                 loop {
-                    if slip_exec::signals::interrupted().is_some() {
-                        break;
-                    }
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(u) = units.get(i) else { break };
                     let token = pool.acquire();
-                    if slip_exec::signals::interrupted().is_some() {
-                        drop(token);
-                        break;
-                    }
                     let pair = clang_run(u, identified, None, tmp)
                         .and_then(|pre| Ok((pre, clang_run(u, identified, Some(vfs), tmp)?)));
                     drop(token);

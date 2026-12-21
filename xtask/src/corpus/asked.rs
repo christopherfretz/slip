@@ -235,16 +235,9 @@ pub fn bind_witnesses(
         for _ in 0..max_jobs.max(1).min(jobs.len()) {
             s.spawn(|| {
                 loop {
-                    if slip_exec::signals::interrupted().is_some() {
-                        break;
-                    }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some((w, batch)) = jobs.get(i) else { break };
                     let token = pool.acquire();
-                    if slip_exec::signals::interrupted().is_some() {
-                        drop(token);
-                        break;
-                    }
                     let r = units_once(slip, store, plan, &w.name, batch, timeout);
                     drop(token);
                     match r {

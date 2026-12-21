@@ -72,7 +72,9 @@ fn write_exec(path: &Path, body: &str) {
 fn write_standin_clang(bin_dir: &Path) -> PathBuf {
     fs::create_dir_all(bin_dir).unwrap();
     let path = bin_dir.join("clang++-19");
-    let hold_dir = bin_dir.parent().expect("fixture root").join("clang-hold");
+    let root = bin_dir.parent().expect("fixture root");
+    let hold_dir = root.join("clang-hold");
+    let starts_dir = root.join("clang-starts");
     let body = format!(
         "#!/bin/sh\nPATH=\"${{PATH:-/usr/bin:/bin}}\"\nverbose=; libcxx=; nobuiltin=; probe=\nfor a in \"$@\"; do\n  case \"$a\" in\n    \
          -v) verbose=1 ;;\n    -stdlib=libc++) libcxx=1 ;;\n    -nobuiltininc) nobuiltin=1 ;;\n    \
@@ -80,17 +82,28 @@ fn write_standin_clang(bin_dir: &Path) -> PathBuf {
          echo 'clang version 19.1.7 (stand-in)' >&2\n  \
          printf 'InstalledDir: %s\\n' \"$(dirname \"$(readlink -f \"$0\")\")\" >&2\nfi\n\
          if [ -n \"$probe\" ]; then\n{}  exit 0\nfi\n\
+         starts_dir='{}'\n\
+         if [ -d \"$starts_dir\" ]; then\n\
+           printf '%s\\n' \"$$\" > \"$starts_dir/start.$$\"\n\
+         fi\n\
          hold_dir='{}'\n\
          if [ -d \"$hold_dir\" ]; then\n\
+           slow=0\n\
+           if [ -d \"$starts_dir\" ] && mkdir \"$hold_dir/trapper\" 2>/dev/null; then\n\
+             slow=1\n\
+             trap 'sleep 0.25; exit 0' TERM\n\
+           fi\n\
            sleep 60 &\n\
            g=$!\n\
            tmp=\"$hold_dir/pid.$$.tmp\"\n\
            printf '%s\\n%s\\n' \"$$\" \"$g\" > \"$tmp\"\n\
            mv \"$tmp\" \"$hold_dir/pid.$$\"\n\
            wait\n\
+           if [ \"$slow\" = 1 ]; then exit 0; fi\n\
          fi\n\
          exit 0\n",
         common::standin_probe_sh(),
+        starts_dir.display(),
         hold_dir.display()
     );
     write_exec(&path, &body);
@@ -178,6 +191,10 @@ struct CorpusStopFixture {
 
 impl CorpusStopFixture {
     fn new(name: &str) -> Self {
+        Self::new_with_units(name, 2)
+    }
+
+    fn new_with_units(name: &str, unit_count: usize) -> Self {
         let fx = Fixture::new(name);
         let root = fx.root.clone();
         let corpora = root.join("corpora");
@@ -197,14 +214,8 @@ impl CorpusStopFixture {
         let clangxx = write_standin_clang(&bin_dir);
         write_toolchain_json(&stage, &clangxx);
 
-        let tu1 = ir_lib.join("sample.cpp");
-        let tu2 = ir_lib.join("sample2.cpp");
         let pre_src = "namespace llvm { int sample_fn() { return 1; } }\n";
         let post_src = "namespace mason { int sample_fn() { return 1; } }\n";
-        fs::write(&tu1, pre_src).unwrap();
-        fs::write(&tu2, pre_src).unwrap();
-        let tu1_real = fs::canonicalize(&tu1).unwrap();
-        let tu2_real = fs::canonicalize(&tu2).unwrap();
         let build_real = fs::canonicalize(&layout.build).unwrap();
         let mk_entry = |p: &Path| {
             Value::Object(vec![
@@ -221,13 +232,21 @@ impl CorpusStopFixture {
                 ),
             ])
         };
-        let cdb = Value::Array(vec![mk_entry(&tu1_real), mk_entry(&tu2_real)]);
+        let mut cdb_entries = Vec::with_capacity(unit_count);
+        let mut tu_lines = String::new();
+        for i in 0..unit_count {
+            let name =
+                if i == 0 { "sample.cpp".to_owned() } else { format!("sample{}.cpp", i + 1) };
+            let tu = ir_lib.join(name);
+            fs::write(&tu, pre_src).unwrap();
+            let tu_real = fs::canonicalize(&tu).unwrap();
+            cdb_entries.push(mk_entry(&tu_real));
+            tu_lines.push_str(&tu_real.display().to_string());
+            tu_lines.push('\n');
+        }
+        let cdb = Value::Array(cdb_entries);
         fs::write(layout.database(), json::write_pretty(&cdb).unwrap()).unwrap();
-        fs::write(
-            stage.join("tu_paths.txt"),
-            format!("{}\n{}\n", tu1_real.display(), tu2_real.display()),
-        )
-        .unwrap();
+        fs::write(stage.join("tu_paths.txt"), tu_lines).unwrap();
         fs::write(stage.join("build_path.txt"), build_real.display().to_string()).unwrap();
         fs::write(stage.join("pre.cpp"), pre_src).unwrap();
         fs::write(stage.join("post.cpp"), post_src).unwrap();
@@ -379,6 +398,7 @@ fn publish_dummy_run(
             cpu_ns: 1_000_000,
             peak_rss: 4096,
             estimate: 0,
+            verify: None,
         })
         .collect();
     let run = RunRecord {
@@ -905,8 +925,11 @@ fn wait_for_clang_holds(
 
 /// Stopping `xtask corpus target run` mid-clang-judge (while `xtask` itself holds
 /// a real jobserver FIFO token for the 2nd parallel clang child) forwards `SIGTERM`
-/// to both clang process groups, returns `xtask`'s own held token(s), leaves zero
-/// orphans, and prints the stopped line with exit code 143.
+/// to both clang process groups, leaves zero orphans, leaves the jobserver FIFO
+/// whole, and prints the stopped line with exit code 143.
+///
+/// Note: killing the `signals::release_all()` mutant without thread drop is pinned
+/// directly by `crates/slip_exec/tests/signals.rs::wp524_forwarding_returns_held_tokens_without_drop`.
 #[test]
 fn wp524_corpus_target_run_sigterm_mid_clang_returns_xtask_tokens() {
     let f = CorpusStopFixture::new("wp524-sigterm-mid-clang");
@@ -963,7 +986,8 @@ fn wp524_corpus_target_run_sigterm_mid_clang_returns_xtask_tokens() {
     );
 }
 
-/// Normal run: completes cleanly with identical deterministic outputs and full
+/// Normal run: completes cleanly with identical deterministic outputs (patch,
+/// VFS overlay, and result JSON minus timing/path/host fields) and full
 /// jobserver token pool.
 #[test]
 fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
@@ -983,5 +1007,323 @@ fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
         jobserver::status(&f.fifo).unwrap(),
         POOL_TOKENS,
         "normal run must return every jobserver token"
+    );
+
+    // Pin kept output files (`final.patch`, `vfs.json`, and result JSON) against
+    // fixed golden expectations from the base behaviour (WP-524 F5).
+    let kept_dirs: Vec<PathBuf> =
+        stdout.lines().filter_map(|l| l.strip_prefix("kept ").map(PathBuf::from)).collect();
+    let migrate_work = kept_dirs
+        .iter()
+        .find(|d| d.join("final.patch").is_file() && d.join("vfs.json").is_file())
+        .unwrap_or_else(|| panic!("expected kept migrate work dir in stdout:\n{stdout}"));
+    assert_eq!(
+        fs::read(migrate_work.join("final.patch")).unwrap(),
+        b"",
+        "final.patch must match base golden"
+    );
+
+    let vfs = json::parse(&fs::read(migrate_work.join("vfs.json")).unwrap()).unwrap();
+    assert_eq!(vfs.get("version"), Some(&Value::Int(0)));
+    assert_eq!(vfs.get("case-sensitive"), Some(&Value::Str("true".to_owned())));
+    assert_eq!(vfs.get("use-external-names"), Some(&Value::Bool(false)));
+    let roots = vfs.get("roots").and_then(Value::as_array).unwrap();
+    assert_eq!(roots.len(), 1);
+    let contents = roots[0].get("contents").and_then(Value::as_array).unwrap();
+    let mut vfs_names: Vec<&str> =
+        contents.iter().filter_map(|e| e.get("name").and_then(Value::as_str)).collect();
+    vfs_names.sort_unstable();
+    assert_eq!(vfs_names, vec!["sample.cpp", "sample2.cpp"]);
+
+    let history_file = f.history.join("lib-ir-slice.jsonl");
+    let hist_text = fs::read_to_string(&history_file)
+        .unwrap_or_else(|e| panic!("missing history {}: {e}", history_file.display()));
+    let hist_lines: Vec<&str> = hist_text.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(hist_lines.len(), 1, "expected 1 history record: {hist_text}");
+    let mut rec = json::parse(hist_lines[0].as_bytes()).unwrap();
+    if let Value::Object(fields) = &mut rec {
+        fields.retain(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "wall_ns"
+                    | "peak_rss"
+                    | "peak_rss_max"
+                    | "peak_rss_sum"
+                    | "date"
+                    | "commit"
+                    | "kiln_pin"
+                    | "slip_digest"
+            )
+        });
+        for (k, v) in fields.iter_mut() {
+            if k == "judge"
+                && let Value::Object(jf) = v
+            {
+                jf.retain(|(jk, _)| jk != "wall_s");
+            }
+        }
+    }
+    let expected = json::parse(
+        br#"{
+          "target": "lib-ir-slice",
+          "rounds": 1,
+          "stop_reason": "refusal_free",
+          "plan_state": "complete",
+          "clang_failed": 0,
+          "s8_units": 0,
+          "line_directives": null,
+          "line_shifting_edits": null,
+          "ft1_unbound_pattern_fallback": 0,
+          "status": "ok",
+          "blocked_by_fold": 0,
+          "totals": {
+            "total": 2,
+            "wrong": 0,
+            "broken": 0,
+            "frozen": 0,
+            "verified": 2,
+            "verified_by_outcome": 0,
+            "refused": 0,
+            "verify_rejected": 0,
+            "clang_rejected": 0,
+            "unchanged": 0,
+            "indeterminate": 0
+          },
+          "judged": 2,
+          "judged_by_outcome": 0,
+          "wrong_by_outcome": 0,
+          "top_causes": [],
+          "unobserved_count": 0,
+          "unread_owned_headers_count": 0,
+          "movers": 1,
+          "stayers": 0,
+          "moved_pct": 100.0,
+          "stay_seeds_by_rule": {},
+          "pins_added": 0,
+          "pin_budget": 0,
+          "pins_over_budget": false,
+          "movers_round1": 1,
+          "movers_final": 1,
+          "loss": 0,
+          "stay_seeds_round1": {},
+          "sites_round1": {},
+          "floor": {},
+          "floor_sites": 0,
+          "floor_files": 0,
+          "pins_per_use": [0],
+          "pins_hf_only": [0],
+          "hf_roots": [0],
+          "macro_held": 0,
+          "macro_pin_none": 0,
+          "macro_pin_none_by_reason": {},
+          "macro_edited_t1": 0,
+          "macro_edited_t2": 0,
+          "kept_held": 0,
+          "kept_via": 0,
+          "kept_held_0": 0,
+          "verify_causes": { "causes": [], "not_waived": [] },
+          "verify_blame": { "classes": [], "overlay_read": [] },
+          "closed_world": true,
+          "from": "llvm",
+          "to": "mason",
+          "selection": {
+            "owned": ["src/llvm/include/llvm/IR", "src/llvm/lib/IR"],
+            "readonly": [],
+            "rebuilt": ["build"],
+            "only": ["llvm/lib/IR/"],
+            "max_rounds": 8,
+            "closed_world": true,
+            "target_tests": [],
+            "excluded": []
+          },
+          "judge": {
+            "build": "not_built",
+            "link": "not_built",
+            "met": false,
+            "targets": [],
+            "build_errors": [],
+            "undefined_symbols": [],
+            "cpu_s": null
+          },
+          "met": false
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(rec, expected, "normal-run history/result JSON must match base golden");
+}
+
+/// Stopping `xtask corpus target run` while it is building `slip` (`--slip`
+/// omitted, so `slip_run::build_slip_release` spawns `CARGO`) must forward
+/// `SIGTERM` to the build process group and leave no orphan (WP-524 F2).
+#[test]
+fn wp524_stop_during_slip_build_leaves_no_orphan() {
+    let f = CorpusStopFixture::new("wp524-build-orphan");
+    let cargo = f.fx.root.join("standin-cargo");
+    write_exec(
+        &cargo,
+        &format!(
+            "#!/bin/sh\nsleep 60 &\ng=$!\ntmp=\"${{{STANDIN_READY_ENV}}}.tmp\"\n\
+             printf '%s\\n%s\\n' \"$$\" \"$g\" > \"$tmp\"\nmv \"$tmp\" \"${{{STANDIN_READY_ENV}}}\"\nwait\n"
+        ),
+    );
+    let mut cmd = Command::new(xtask_bin());
+    cmd.args([
+        "corpus",
+        "target",
+        "run",
+        "lib-ir-slice",
+        "--history-dir",
+        &f.history.display().to_string(),
+        "--keep",
+        "-j",
+        "3",
+    ])
+    .env("SLIP_CORPUS_DIR", &f.corpora)
+    .env("MAKEFLAGS", format!("-j --jobserver-auth=fifo:{}", f.fifo.display()))
+    .env("PATH", f.path_env())
+    .env("CARGO", &cargo)
+    .env(STANDIN_READY_ENV, &f.ready_file)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let mut xtask = cmd.spawn().unwrap();
+    let lines = wait_for_ready(&f.ready_file, &mut xtask);
+    let build_pid: u32 = lines[0].parse().unwrap();
+    let grandchild: u32 = lines[1].parse().unwrap();
+    send_signal(xtask.id(), 15);
+    let status = xtask.wait().unwrap();
+    let gone_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < gone_deadline && (proc_alive(build_pid) || proc_alive(grandchild)) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let orphan = proc_alive(build_pid) || proc_alive(grandchild);
+    let _ = Command::new(kill_bin())
+        .args(["-KILL", &build_pid.to_string(), &grandchild.to_string()])
+        .status();
+    assert_eq!(status.code(), Some(143));
+    assert!(
+        !orphan,
+        "the slip build ({build_pid}, grandchild {grandchild}) survived the stop as an orphan"
+    );
+}
+
+/// Stopping `xtask corpus fetch` while `corpus::run_logged` is running a build
+/// or clone command must forward `SIGTERM` to its process group and leave no
+/// orphan (WP-524 F2).
+#[test]
+fn wp524_stop_during_run_logged_leaves_no_orphan() {
+    let f = CorpusStopFixture::new("wp524-run-logged-orphan");
+    let git_bin = f.bin_dir.join("git");
+    write_exec(
+        &git_bin,
+        &format!(
+            "#!/bin/sh\nsleep 60 &\ng=$!\ntmp=\"${{{STANDIN_READY_ENV}}}.tmp\"\n\
+             printf '%s\\n%s\\n' \"$$\" \"$g\" > \"$tmp\"\nmv \"$tmp\" \"${{{STANDIN_READY_ENV}}}\"\nwait\n"
+        ),
+    );
+    // Remove existing src dir so `xtask corpus fetch llvm` enters `run_logged`.
+    let layout = Layout::new(&f.corpora, "llvm");
+    let _ = fs::remove_dir_all(&layout.src);
+
+    let mut cmd = Command::new(xtask_bin());
+    cmd.args(["corpus", "fetch", "llvm"])
+        .env("SLIP_CORPUS_DIR", &f.corpora)
+        .env("PATH", f.path_env())
+        .env(STANDIN_READY_ENV, &f.ready_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut xtask = cmd.spawn().unwrap();
+    let lines = wait_for_ready(&f.ready_file, &mut xtask);
+    let child_pid: u32 = lines[0].parse().unwrap();
+    let grandchild: u32 = lines[1].parse().unwrap();
+    send_signal(xtask.id(), 15);
+    let status = xtask.wait().unwrap();
+    let gone_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < gone_deadline && (proc_alive(child_pid) || proc_alive(grandchild)) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let orphan = proc_alive(child_pid) || proc_alive(grandchild);
+    let _ = Command::new(kill_bin())
+        .args(["-KILL", &child_pid.to_string(), &grandchild.to_string()])
+        .status();
+    assert_eq!(status.code(), Some(143));
+    assert!(
+        !orphan,
+        "run_logged child ({child_pid}, grandchild {grandchild}) survived the stop as an orphan"
+    );
+}
+
+/// Stopping `xtask corpus target run` mid-clang-judge with more queued units
+/// than `-j` (6 units, `-j 2`) must start no further clang processes once the
+/// stop begins and print no `step clang: done` line (WP-524 F3).
+#[test]
+fn wp524_mid_clang_stop_with_queued_units_starts_no_further_work() {
+    let f = CorpusStopFixture::new_with_units("wp524-mid-clang-queued", 6);
+    let hold_dir = f.fx.root.join("clang-hold");
+    let starts_dir = f.fx.root.join("clang-starts");
+    fs::create_dir_all(&hold_dir).unwrap();
+    fs::create_dir_all(&starts_dir).unwrap();
+
+    let mut cmd = Command::new(xtask_bin());
+    cmd.args([
+        "corpus",
+        "target",
+        "run",
+        "lib-ir-slice",
+        "--history-dir",
+        &f.history.display().to_string(),
+        "--keep",
+        "--slip",
+        &f.standin_slip.display().to_string(),
+        "-j",
+        "2",
+    ])
+    .env("SLIP_CORPUS_DIR", &f.corpora)
+    .env("MAKEFLAGS", format!("-j --jobserver-auth=fifo:{}", f.fifo.display()))
+    .env("PATH", f.path_env())
+    .env(STANDIN_MODE_ENV, "normal")
+    .env(STANDIN_READY_ENV, &f.ready_file)
+    .env(STANDIN_STAGE_ENV, &f.stage)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    let mut xtask = cmd.spawn().expect("spawn xtask mid-clang queued");
+    let held = wait_for_clang_holds(&hold_dir, 2, &mut xtask);
+    send_signal(xtask.id(), 15);
+    let out = xtask.wait_with_output().expect("wait xtask");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(143),
+        "expected exit 143:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("step clang: done"),
+        "stopped mid-clang run must not print step clang: done:\n{stdout}"
+    );
+    let starts: Vec<_> = fs::read_dir(&starts_dir).unwrap().flatten().collect();
+    assert_eq!(
+        starts.len(),
+        2,
+        "no further clang process may start after SIGTERM (saw {} starts)",
+        starts.len()
+    );
+    let gone_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < gone_deadline
+        && held.iter().any(|&(p, g)| proc_alive(p) || proc_alive(g))
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for &(p, g) in &held {
+        assert!(!proc_alive(p), "orphan clang {p} survived SIGTERM");
+        assert!(!proc_alive(g), "orphan clang grandchild {g} survived SIGTERM");
+    }
+    assert_eq!(
+        jobserver::status(&f.fifo).unwrap(),
+        POOL_TOKENS,
+        "pool must be whole after mid-clang stop with queued units"
     );
 }

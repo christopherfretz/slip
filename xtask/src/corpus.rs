@@ -387,12 +387,17 @@ pub(crate) fn run_logged(
         .open(log)
         .map_err(|e| format!("cannot open {}: {e}", log.display()))?;
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = cmd
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run {what}: {e}"))?;
+    let mut child = slip_exec::process::Child::spawn_command(
+        cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::from(file),
+            stderr: Stdio::from(err),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {what}: {e}"))?;
+    let status = child.wait().map_err(|e| format!("cannot run {what}: {e}"))?;
     if status.success() {
         return Ok(());
     }
