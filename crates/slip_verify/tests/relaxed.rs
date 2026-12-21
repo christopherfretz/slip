@@ -1579,10 +1579,12 @@ fn verify_shard_with_relaxed(
         relaxed,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -1951,9 +1953,10 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         spellings: c.spellings.clone(),
         residue: Vec::new(),
         exempt: Vec::new(),
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens.clone(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     };
     res.validate().expect("v4 result with unwitnessed_patterns validates");
     assert!(

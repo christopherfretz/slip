@@ -4,10 +4,11 @@
 
 use crate::Digest;
 use crate::json::Value;
+use crate::ownership::Pending;
 use crate::result::{
-    Category, FailedSpelling, FailedTokenRow, Residue, RunReason, RunVerdict, SCHEME, Spellings,
-    Stale, State, Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why,
-    residue_reasons,
+    Category, FailedSpelling, FailedTokenRow, Limit, LimitKind, Residue, RunReason, RunVerdict,
+    SCHEME, Spellings, Stale, State, Tally, TokenSummary, Tokens, TransformResult,
+    UnwitnessedPattern, Why, residue_reasons,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -85,6 +86,24 @@ impl Enumeration for RunReason {
     const EXPECTED: &'static str = "expected one of \"no_observer\", \"partial\", \"stale\", \
          \"spelling\", \"kept_rejected\", \"ownership_conflict\", \"ownership_pending\", \
          \"pattern_premise_incomplete\", \"pattern_residue\"";
+}
+
+impl Enumeration for LimitKind {
+    const TABLE: &'static [(Self, u64, &'static str)] =
+        &[(LimitKind::OpenConfiguration, 0, "open_configuration")];
+    const UNLISTED: &'static str = "unlisted LimitKind value";
+    const EXPECTED: &'static str = "expected \"open_configuration\"";
+}
+
+impl LimitKind {
+    /// Every value, in code order.
+    pub const ALL: [LimitKind; 1] = [LimitKind::OpenConfiguration];
+
+    /// The name of `spec/verify.md` §7.4 (`open_configuration`), as in
+    /// JSON and in the output.
+    pub fn name(self) -> &'static str {
+        Enumeration::name(self)
+    }
 }
 
 impl Category {
@@ -193,6 +212,9 @@ enum Loc {
     UnwitnessedPatternName(usize),
     ByOutcome,
     RunReasons(usize),
+    Limit(usize),
+    LimitCause(usize, usize),
+    LimitLine(usize),
 }
 
 const TALLY: [&str; 11] = [
@@ -262,6 +284,9 @@ impl Loc {
             Loc::UnwitnessedPatternName(i) => format!("{S}.unwitnessed_patterns[{i}].name"),
             Loc::ByOutcome => format!("{S}.tally.by_outcome"),
             Loc::RunReasons(i) => format!("{S}.run_reasons[{i}]"),
+            Loc::Limit(i) => format!("{S}.limits[{i}]"),
+            Loc::LimitCause(i, j) => format!("{S}.limits[{i}].causes[{j}]"),
+            Loc::LimitLine(i) => format!("{S}.limits[{i}].line"),
         }
     }
 }
@@ -280,8 +305,16 @@ fn needs_v5(x: &TransformResult) -> bool {
     x.state == State::VerifiedByOutcome
 }
 
+/// Version 6 (WP-290): only a result with a limit, so every result
+/// without one keeps its bytes and content id.
+fn needs_v6(x: &TransformResult) -> bool {
+    !x.limits.is_empty()
+}
+
 fn version_of(x: &TransformResult) -> u32 {
-    if needs_v5(x) {
+    if needs_v6(x) {
+        6
+    } else if needs_v5(x) {
         5
     } else if needs_v4(x) {
         4
@@ -425,6 +458,10 @@ fn violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
 
 fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
     let ts = &x.tokens.tokens;
+    // Row 4 retains the by-outcome state even with row 5's residue.
+    // Multiple post-image landings can share one listed source edit.
+    let labelled = x.state == State::VerifiedByOutcome
+        && x.residue.iter().any(|r| r.reasons == residue_reasons::NOT_INSTANTIATED);
     for (i, t) in ts.iter().enumerate() {
         if i > 0 && ts[i - 1].token >= t.token {
             return Some((Loc::Token(i), "tokens are not strictly ascending by token"));
@@ -448,7 +485,10 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
                 "reason is present without outcome_only or absent with it",
             ));
         }
-        if matches!(x.state, State::Verified | State::VerifiedByOutcome) && unvouched != 0 {
+        if unvouched != 0
+            && (x.state == State::Verified
+                || (x.state == State::VerifiedByOutcome && (!labelled || t.outcome_only != 0)))
+        {
             return Some((
                 Loc::Token(i),
                 "a verified result has a token that is not vouched or covered",
@@ -532,6 +572,55 @@ fn by_outcome_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'sta
     }
     if version < 5 && needs_v5(x) {
         return Some((Loc::State, "a version below 5 result is verified by outcome"));
+    }
+    if !needs_v5(x) && !rr.is_empty() {
+        return Some((Loc::RunReasons(0), "a result not verified by outcome has a run reason"));
+    }
+    limits_violation(x, version)
+}
+
+/// What version 6 adds (`spec/edits.md` §8.5, WP-290): `limits`, strictly
+/// ascending by `(kind, observer)`, each with the invariants of section 44
+/// (`spec/model.md` §8: at least one cause, each 1 to 4096 bytes, strictly
+/// ascending; `line` 0 exactly when `column` is 0); a result of a lower
+/// version, or without a verdict (no run report), has none, and only a
+/// result with one is of version 6.
+fn limits_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
+    let l = &x.limits;
+    if version < 6 && !l.is_empty() {
+        return Some((Loc::Limit(0), "a version below 6 result has a limit"));
+    }
+    if version == 6 && l.is_empty() {
+        return Some((Loc::Limit(0), "a version 6 result has no limit"));
+    }
+    if x.verdict.is_none() && !l.is_empty() {
+        return Some((Loc::Limit(0), "a result without a verdict has a limit"));
+    }
+    if let Some(i) =
+        (1..l.len()).find(|&i| (l[i - 1].kind, l[i - 1].observer) >= (l[i].kind, l[i].observer))
+    {
+        return Some((Loc::Limit(i), "limits are not strictly ascending by kind and observer"));
+    }
+    for (i, e) in l.iter().enumerate() {
+        let p = &e.pending;
+        if p.causes.is_empty() {
+            return Some((Loc::Limit(i), "a limit with no cause"));
+        }
+        if let Some(j) = p.causes.iter().position(String::is_empty) {
+            return Some((Loc::LimitCause(i, j), "an empty cause"));
+        }
+        if let Some(j) = p.causes.iter().position(|c| c.len() > MESSAGE_MAX) {
+            return Some((Loc::LimitCause(i, j), "longer than 4096 bytes"));
+        }
+        if let Some(j) = (1..p.causes.len()).find(|&j| p.causes[j - 1] >= p.causes[j]) {
+            return Some((Loc::LimitCause(i, j), "causes are not strictly ascending"));
+        }
+        if (p.line == 0) != (p.column == 0) {
+            return Some((
+                Loc::LimitLine(i),
+                "line is 0 and column is not, or column is 0 and line is not",
+            ));
+        }
     }
     None
 }
@@ -674,6 +763,17 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
             enc_enum(&mut e, r);
         }
     }
+    if version >= 6 {
+        e.count(x.limits.len());
+        for l in &x.limits {
+            enc_enum(&mut e, l.kind);
+            e.digest(&l.observer).count(l.pending.causes.len());
+            for c in &l.pending.causes {
+                e.str(c);
+            }
+            e.bytes(&l.pending.file).uv(l.pending.line).uv(l.pending.column);
+        }
+    }
     seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
 }
 
@@ -701,6 +801,10 @@ struct Offsets {
     unwitnessed_pattern: Vec<[usize; 2]>,
     by_outcome: usize,
     run_reasons: Vec<usize>,
+    /// Where `limits` starts (where it would, below version 6).
+    limits_at: usize,
+    /// Per limit: its start, then per cause its start, and `line`.
+    limits: Vec<(usize, Vec<usize>, usize)>,
 }
 
 impl Offsets {
@@ -738,6 +842,9 @@ impl Offsets {
             // A version below 5 has no list: its first element is where
             // it would start.
             Loc::RunReasons(i) => self.run_reasons.get(i).copied().unwrap_or(self.by_outcome),
+            Loc::Limit(i) => self.limits.get(i).map_or(self.limits_at, |l| l.0),
+            Loc::LimitCause(i, j) => self.limits[i].1[j],
+            Loc::LimitLine(i) => self.limits[i].2,
         }
     }
 }
@@ -913,6 +1020,24 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
     } else {
         (0, Vec::new())
     };
+    o.limits_at = d.offset();
+    let limits = if opened.version >= 6 {
+        dec_list(d, None, |d| {
+            let start = d.offset();
+            let kind = dec_enum(d)?;
+            let observer = d.digest()?;
+            let mut causes_at = Vec::new();
+            let causes = dec_list(d, Some(&mut causes_at), |d| d.str().map(str::to_owned))?;
+            let file = d.bytes()?.to_vec();
+            let line_at = d.offset();
+            let line = d.uv()?;
+            let column = d.uv()?;
+            o.limits.push((start, causes_at, line_at));
+            Ok(Limit { kind, observer, pending: Pending { causes, file, line, column } })
+        })?
+    } else {
+        Vec::new()
+    };
     section.finish()?;
     let x = TransformResult {
         scheme,
@@ -935,6 +1060,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         tokens,
         unwitnessed_patterns,
         run_reasons,
+        limits,
     };
     let x = TransformResult { tally: Tally { by_outcome, ..x.tally }, ..x };
     if let Some((l, what)) = violation(&x, opened.version) {
@@ -1030,6 +1156,30 @@ const FIELDS_V5: [&str; 20] = [
     "unwitnessed_patterns",
     "run_reasons",
 ];
+const FIELDS_V6: [&str; 21] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "edits",
+    "declared",
+    "overlay",
+    "state",
+    "partial",
+    "allow_unparsed",
+    "verdict",
+    "tally",
+    "agreement",
+    "unused",
+    "spellings",
+    "residue",
+    "exempt",
+    "tokens",
+    "unwitnessed_patterns",
+    "run_reasons",
+    "limits",
+];
+const LIMIT: [&str; 6] = ["limit", "observer", "causes", "file", "line", "column"];
 /// The tally of version 5: [`TALLY`] and `by_outcome`.
 const TALLY_V5: [&str; 12] = [
     "selected",
@@ -1208,6 +1358,28 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
         let rr = x.run_reasons.iter().map(|&r| json_enum(r)).collect();
         members.push(("run_reasons", Value::Array(rr)));
     }
+    if version >= 6 {
+        let limits = x
+            .limits
+            .iter()
+            .map(|l| {
+                record(
+                    LIMIT,
+                    [
+                        json_enum(l.kind),
+                        json_digest(&l.observer),
+                        Value::Array(
+                            l.pending.causes.iter().map(|c| Value::Str(c.clone())).collect(),
+                        ),
+                        json_bytes(&l.pending.file),
+                        json_uv(l.pending.line),
+                        json_uv(l.pending.column),
+                    ],
+                )
+            })
+            .collect();
+        members.push(("limits", Value::Array(limits)));
+    }
     let result = super::common::object(members);
     render_container(TransformResult::KIND, version, &NAMES, vec![("result", result)], extras)
 }
@@ -1252,7 +1424,57 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
         tokens_v,
         unwitnessed_v,
         run_reasons_v,
-    ) = if s.version >= 5 {
+        limits_v,
+    ) = if s.version >= 6 {
+        let [
+            scheme,
+            plan,
+            round,
+            transform,
+            edits,
+            declared,
+            overlay,
+            state,
+            partial,
+            allow_unparsed,
+            verdict,
+            tally,
+            agreement,
+            unused,
+            spellings,
+            residue,
+            exempt,
+            tokens,
+            unwitnessed,
+            run_reasons,
+            limits,
+        ] = read_record(section, &at, FIELDS_V6)?;
+        (
+            [
+                scheme,
+                plan,
+                round,
+                transform,
+                edits,
+                declared,
+                overlay,
+                state,
+                partial,
+                allow_unparsed,
+                verdict,
+                tally,
+                agreement,
+                unused,
+                spellings,
+                residue,
+                exempt,
+            ],
+            Some(tokens),
+            Some(unwitnessed),
+            Some(run_reasons),
+            Some(limits),
+        )
+    } else if s.version >= 5 {
         let [
             scheme,
             plan,
@@ -1298,6 +1520,7 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             Some(tokens),
             Some(unwitnessed),
             Some(run_reasons),
+            None,
         )
     } else if s.version >= 4 {
         let [
@@ -1344,6 +1567,7 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             Some(tokens),
             Some(unwitnessed),
             None,
+            None,
         )
     } else if s.version >= 3 {
         let [
@@ -1389,9 +1613,10 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             Some(tokens),
             None,
             None,
+            None,
         )
     } else {
-        (read_record(section, &at, FIELDS)?, None, None, None)
+        (read_record(section, &at, FIELDS)?, None, None, None, None)
     };
     let tally_at = at.key("tally");
     let mut t = [0u64; 11];
@@ -1554,6 +1779,24 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             None => Vec::new(),
             Some(rv) => read_list(rv, &at.key("run_reasons"), read_enum)?,
         },
+        limits: match limits_v {
+            None => Vec::new(),
+            Some(lv) => read_list(lv, &at.key("limits"), |v, at| {
+                let [kind, observer, causes, file, line, column] = read_record(v, at, LIMIT)?;
+                Ok(Limit {
+                    kind: read_enum(kind, &at.key("limit"))?,
+                    observer: read_digest(observer, &at.key("observer"))?,
+                    pending: Pending {
+                        causes: read_list(causes, &at.key("causes"), |v, at| {
+                            read_str(v, at).map(str::to_owned)
+                        })?,
+                        file: read_bytes(file, &at.key("file"))?,
+                        line: read_uv(line, &at.key("line"))?,
+                        column: read_uv(column, &at.key("column"))?,
+                    },
+                })
+            })?,
+        },
     };
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
@@ -1604,6 +1847,7 @@ mod tests {
             },
             unwitnessed_patterns: Vec::new(),
             run_reasons: Vec::new(),
+            limits: Vec::new(),
         };
         assert!(needs_v3(&x), "non-empty tokens.failed requires version 3");
         assert_eq!(version_of(&x), 3);

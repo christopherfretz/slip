@@ -503,10 +503,12 @@ impl Fx {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -542,6 +544,7 @@ impl Fx {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             });
         }
         let started = 1_000 + round;
@@ -661,6 +664,7 @@ impl Fx {
             tokens: slip_model::result::Tokens::default(),
             unwitnessed_patterns: vec![],
             run_reasons: Vec::new(),
+            limits: Vec::new(),
         }
     }
 

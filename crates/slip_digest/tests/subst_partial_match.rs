@@ -46,6 +46,8 @@ mod attempt_builtin;
 mod attempt_places;
 #[path = "subst_partial_match/attempts.rs"]
 mod attempts;
+#[path = "subst_partial_match/indeterminate_attempt.rs"]
+mod indeterminate_attempt;
 #[path = "subst_partial_match/recheck_cases.rs"]
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
@@ -255,6 +257,7 @@ fn inspect_std(
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let o = digest(&input, &opts);
@@ -1313,6 +1316,7 @@ fn digest_after_edit(
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         out = Some(digest(&input, &opts));

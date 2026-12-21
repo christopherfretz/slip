@@ -13,6 +13,25 @@ and a repair can each be wrong, and verification is what catches the
 result. So verification takes nothing from them except the **declared
 changes** of §2, which are small, are data, and are printed in the report.
 
+The digest reads local ownership, deferred exception specifications and
+constructor initializer records under [digest.md §4.3](digest.md) and
+[digest-kinds.md §§9.5 and 11.2](digest-kinds.md). A previously
+indeterminate unit for which those records now suffice is compared as
+an ordinary determinate unit. The same comparison applies to each
+content-keyed declaration and its operand unit (§2.4 of `digest.md`).
+No agreement of indeterminacy causes is evidence of equality (WP-475).
+
+**Constructor completeness assumption (WP-504).** Under Kiln
+`spec/ast.md` §8.6, a valid constructor definition with a body and no
+`PatternMemInits` record supplies the complete resolved list, including
+implicit initializers, only if its ctor-initializer has no error. A body,
+a clear `INVALID` flag and a nonempty list together give no such assurance.
+Slip requires zero error diagnostics for the whole translation unit
+on each side. Both `map_unit` and `map_unit_owned` skip the digest walk
+on diagnosed units. A diagnosed image provides no digest for comparison,
+even if both lists have the same entries. This applies to the strict
+stream and to the tree comparison alike.
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image
@@ -2199,7 +2218,12 @@ The observer is **verified** when there is no finding.
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
      digest or flag, fails. (Groups outside `G` hold the same units in
-     both images.)
+     both images.) One exception (WP-299): a key that step 3 lists as an
+     indeterminate failed attempt it decided, whose units are in one image
+     only and are each a failed attempt (flag bit 3), holds R4. The
+     decision is the evidence that the selection the attempt fed is the
+     same in both images; R4 reads the flags again rather than trust the
+     list alone.
    - **R5. Preconditions**, on both shards: the counters
      `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
      are present and 0, and no key of either walk carries a sentinel cause
@@ -2498,7 +2522,14 @@ template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
-the selection it fed is in the holder, and the holder is the same. A key
+the selection it fed is in the holder, and the holder is the same. A
+candidate that fails deduction in one image and is viable but not
+selected in the other (a fail and succeed-unselected pair) leaves a
+failed attempt on its failing side only, since a successful deduction
+leaves no attempt unit: that failed side is discharged when its holder
+is accepted, as any one-sided attempt is (the selection it fed is the
+same, and the holder holds it; WP-289, test
+`wp289_w1u_bound_viable_unselected_is_by_outcome`). A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
@@ -2520,6 +2551,20 @@ Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding. The verify job gives every comparison one,
 with or without a namespace rule (WP-289).
+
+**An indeterminate attempt on one side only** (WP-299,
+`spec/landed/verify/WP-299.md`). Indeterminacy still takes precedence: a
+key with an indeterminate unit is a `derived_indeterminate` finding,
+which this rule never removes, and it counts in neither
+`verify.relaxed.attempts_*` counter. Listing an indeterminate attempt
+requires a namespace rule in step 2r's context. Under that rule, when the
+key's units are all in one image and every one is a failed attempt (flag
+bit 3), the comparison checks its places, holders and outer keys as above.
+When the decision holds, the key is listed
+(`Comparison::indeterminate_attempts`, ascending). Step 5's R4 alone reads
+the list; the finding stays, so the verdict, and the strict count, do not
+move. A key in both images, or with a unit that is no failed attempt, is
+never listed.
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
 a finding names one reason, from a closed list of fifteen
@@ -3400,7 +3445,7 @@ changed files from the store, leaving the files on disk untouched.
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
    has an indeterminate unit, the verdict is `verified` and the job ends.
-4. Otherwise, with `G` as §4.1 gives it, parse the **pre-image**: the
+4. Otherwise, with `G` as §4.1 gives it, parse or restore the **pre-image** using the
    observer's own command, digested with no rules, real paths as subject
    paths, and detail for the groups of `G`. Check, in this order: the
    parse is `ok`; guard G2; its `digests`, unit lists apart, are the pre
@@ -3410,34 +3455,95 @@ changed files from the store, leaving the files on disk untouched.
    verdict from the comparison with `limit` (§6). A `CompareError` here
    is a defect of the walk, not a fact about the subject: the job fails
    (`spec/exec.md` §5.4), it gives no verdict.
-6. If there is a finding and `locate` is not 0, name and localise the
-   first `locate` findings (§6.1) and the first `locate` entries of
-   `one_sided_derived` (the `only_pre` entries from step 4's pre-image
-   parse, the `only_post` entries from step 6's post-image parse). This
-   parses the post-image once more (`verify.reparsed` incremented).
-   Otherwise, if there are no findings (a `verified` verdict),
-   `one_sided_derived` is not empty, and `locate` is not 0: `only_pre`
-   entries are named and located from step 4's pre-image parse, and if
-   any of the first `locate` entries is `only_post`, step 6 parses the
-   post-image once more (`verify.reparsed` incremented, so 2 on a
-   `verified` shard) to name and locate those `only_post` entries. Because
-   `one_sided_derived` is report-only, if the post-image changed during
-   this `verified`-with-`only_post` second parse (failing G3's check that
-   the parse is `ok` with the same `inputs` and `tu` digest as step 1),
-   step 6 omits the post-side names and sites rather than withdrawing the
-   `verified` verdict to `unverifiable`.
+6. When `locate` is positive, name and localise the first `locate`
+   findings (§6.1) and the first `locate` entries of `one_sided_derived`.
+   Step 4 supplies the pre side, including `only_pre` entries. For the
+   post side trace the selected keys on the live unit from step 1 and
+   check G3 (§5.3). With no findings, only an `only_post` entry among
+   the selected entries needs this trace. On that report-only path a
+   failed G3 omits post-side names and sites and keeps `verified`.
 
-The parses of a job run one after another; no two are in memory together.
-A job whose observer verifies at the sums parses once; one that does not
-parses twice, or three times when step 6 parses the post-image again
-(either to localise findings or to name `only_post` one-sided derived keys
-on a `verified` verdict with `locate` not 0).
+**Lifetime of the two images (WP-483).** The job keeps step 1's unit
+alive in Kiln's callback through the comparison and localisation. On
+the overlay path this is the final iteration of Loading (§5.1). Earlier
+iterations can see disk bytes where the edit introduced a new include,
+so they must retry with the missing blobs before any comparison. A tree
+job runs the post front end once. Localisation needs no further parse
+on either path. The completed post shard supplies the outcome, inputs
+and parse counters. Only step 1's walk contributes rule use and ownership.
+
+A job that verifies at the sums needs only the post unit. Otherwise the
+post tree is still resident while step 4 parses or restores the pre unit.
+Both units can contribute to peak memory. On a cold run Kiln executes
+each front end on its own scoped thread with its own stack guard. The
+post callback waits for the nested pre work before tracing the post side.
 
 Steps 0 to 5 decide the verdict's `kind`, `total`, counts and `used`, and
 each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
 `name` and `where` (and the informational `one_sided_derived` names and
 first-mark positions) and can change nothing else, with one exception that
 only withdraws on the finding path: guard G3.
+
+**Reusing the pre-image in step 4 (WP-483).** A job may restore a
+completed Kiln unit from the judge’s scratch space (see `spec/exec.md`
+§2). The entry ends at the parse boundary. It includes the AST, written
+references with keys, source manager, constant evaluator, requested
+preprocessing record, lexer options, main file and buffer-to-input
+indices. Each request still runs the walk for its own `G`, with its own
+ownership, relaxed scope, edits, claims and comparison. This also applies
+to traces and consequence keys selected by the new comparison. The only
+variable front-end recording choice derived from the post request is
+whether the full preprocessing record is needed.
+
+The entry key is `H("slip.verify.pre.v2", ...)` over the following
+encodings in order, using `spec/model.md` §2 and §7.
+
+1. The complete observer including its command.
+2. The key contains the complete environment of the process that parsed.
+   Encode a counted list sorted by name, each name and each value a
+   separate length-prefixed byte string, without Unicode conversion.
+   Duplicate names disable reuse. An absent variable differs from an
+   empty one. Even a variable the driver ignores changes the key.
+   Only the digest of the request is stored as its id.
+3. The running executable’s content digest and the declaration’s rules
+   digest, followed by the preprocessing-record boolean. Written names,
+   substitution keys and lookup recording are on. Declaration extents are off.
+   Other options are at their defaults. Any other combination misses.
+4. The list of input file references including path, size and content
+   digest, the list of negative paths and the found record (places with
+   input indices, then the file-identity classes). All three must exist.
+
+For this key the only source of the executable digest is the optional
+`Image` message of `spec/exec.md` §5.2. The worker must have accepted
+the identity against its running executable. A missing message, an
+unsupported host or a failed identity check bypasses both cache reads
+and writes. An independently computed local digest is insufficient.
+The ordinary migration driver enables snapshots when its second actual
+judge pass starts. The count spans planning rounds and excludes publication
+checks. A remaining budget alone never enables the cache. The site-ladder
+driver enables snapshots on its first choosing pass so its next image can
+reuse them. Later judge and publication checks in that run may use the
+cache with the already pinned identity. When disabled, the worker skips
+serialization entirely. Standalone verification requests no binary hash.
+
+A writer requires a successful, error-free parse. Its own input list and
+lookup records must match the map evidence used for the key. The reader
+checks the whole entry against that key, then rechecks every original
+input’s real path, size and bytes, N1 and N2 **without excluding subject
+roots**, including on an identity job. These checks establish R1 and G2
+for the saved parse. R2 compares the freshly walked sums to the current
+map shard as usual. Missing evidence, an unreadable executable, a damaged
+entry or a failed validation or restore falls back to the ordinary parse
+and its guards. The run record distinguishes that work from a hit.
+
+This is a completed pre-image walk only. It cannot continue compilation,
+make placement or shadow-preprocessing queries, or supply the post-image
+for an edit. Kiln’s written-reference section preserves the miss frame
+`DiscardedNoKey` (§18.9.4), which the by-outcome comparison reads. The
+separate discarded-only marks on substitution keys (§18.14.14) are
+absent after restore at this pin. No pre-image comparison reads them.
+A new consumer of a fact absent after restore must require a fresh parse
+or carry the fact before enabling reuse.
 
 ### 5.3 Guards and reasons
 
@@ -3463,7 +3569,7 @@ only withdraws on the finding path: guard G3.
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
 | R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
-| G3 | step 6 (finding path): the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first (on the report-only `verified`-with-`only_post` path, failing this check omits post-side `one_sided_derived` names and sites instead of withdrawing the `verified` verdict) | `post-image: changed during the job` |
+| G3 | step 6 on the finding path requires the trace's `tu` digest to equal step 1's and the effective post inputs to be unchanged as defined below. On the report-only `only_post` path a failure omits post-side names and sites and keeps `verified` | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);
 `<message>` the outcome's message; a path is written as its bytes where
@@ -3578,8 +3684,22 @@ cut as §6 says.
   verifies when the edit in place is equivalent. When it is not, it is
   `unverifiable`, never `mismatch`, because there is no pre-image left to
   compare units with.
-- **G3**: if the post-image is not the same at the second parse, the job
-  cannot say which image its verdict is about.
+- **G3 (WP-483).** Tracing the retained post unit ties the trace to the
+  bytes actually parsed. A concurrent edit can still make the image on
+  disk differ from those bytes. Before step 4, keep the mapped command,
+  the missed places (§8.6 of `spec/model.md`), the input each successful
+  lookup reached and the classes of inputs that were one file (§8.8).
+  At localisation require the same command, no file at a missed place,
+  and the same bindings and classes. Each disk input must still be a
+  regular file at its recorded real path with its recorded size and
+  content digest. For the overlay, resolve the entries supplied to the
+  final parse again by device and file number. Each overlaid input must
+  still resolve at its real path to an entry with the recorded size and
+  content digest of the checked blob. A disk read must still be a disk
+  read. A file consulted without entering it uses the effective bytes
+  under those same bindings. Failure to establish any of these facts
+  fails G3. The check observes the filesystem at localisation and does
+  not lock it against further writes.
 
 ### 5.4 The post shard
 
@@ -3988,14 +4108,14 @@ from the chain and not from `file`.
 while the parse of step 4 is in memory, after the comparison (which needs
 no syntax tree) has said which keys are wanted (the traced keys, `traced`
 below, which add the keys step 5's blame reads, WP-287, plus the first
-`locate` `only_pre` keys of `one_sided_derived`). The post-image's need its
-syntax tree again: step 6 parses the post-image a second time, digests it
-as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
-names, traces and causes (and on a `verified` verdict with `only_post`
-keys in the first `locate` entries of `one_sided_derived`, does the same
-for those `only_post` keys, omitting post-side names and sites rather
-than withdrawing `verified` if G3 does not hold). With `locate` 0 there
-is no second parse and no finding or one-sided entry has a name.
+`locate` `only_pre` keys of `one_sided_derived`). Step 6 takes the post
+names, traces and causes from the live post unit of step 1. It uses the
+same subject mapping, rules, tokens and active existing openings. The
+trace walk takes detail `all` and names, selects the requested keys and
+checks G3 (§5.3). On a `verified` verdict with `only_post` keys among
+the first `locate` entries it traces just those keys. A failed G3 then
+omits their post names and sites. With `locate` 0 no finding or one-sided
+entry has a name.
 
 **Interface.**
 
@@ -4348,7 +4468,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
-| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again, for findings or for `only_post` entries of `one_sided_derived` on a `verified` verdict with `locate` not 0) |
+| `verify.reparsed` | logical requests for pre-image detail (§5.2 step 4), 0 or 1. This is independent of the cache, the number of overlay loading retries and `locate`. The run record (§9 of `spec/model.md`) counts actual front-end calls |
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
@@ -4487,7 +4607,8 @@ G-str does not accept, §4.4; the findings they cause are listed under
 sites); then the reasons that bar the run and leave the tier as the
 comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
 first observer in plan order that failed it, §10.3) and
-`ownership_pending` (§9.3).
+`ownership_pending` (§9.3: only when the declaration has a namespace
+rule).
 
 **Why a changed string is never strict** (WP-285). G-str (§4.4) proves that
 the only difference at the site is the spelling of a name whose change is
@@ -4521,7 +4642,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `spelling` | an obligation did not pass (§10.3) |
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
-| `ownership_pending` | an observer's ownership is pending (§9.3) |
+| `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
@@ -4570,7 +4691,7 @@ label decides nothing.
 `rename` and `check` print one line after `verify:`:
 
 ```
-tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
+tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
 
 and, only when some observer has a `consequence`, three more:
@@ -4584,6 +4705,18 @@ not accepted: <n> observer(s)
 the first count over `not_accepted` observers whose reasons are
 `consequence` with `only` (and `tier_rule`), the second over the others.
 
+**Limits** (WP-290). Beside the tiers and reasons, `Acceptance.limits`
+lists, in plan order, what the run knowingly does not check and does
+not hold against acceptance. One kind today: `open_configuration`, an
+observer whose shard has section 44 when the declaration has no
+namespace rule (§9.3), with its position, observer, main file and the
+section (causes, opener). A limit is no reason: it changes no tier, and
+no option makes it one. The tier line ends with `; limits
+open_configuration <n>` when there is one; the JSON acceptance has
+`limits` (each `{ "limit", "position", "observer", "main", "causes",
+"file", "line", "column" }`) only then, so a run without one prints and
+renders as before.
+
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
 pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
@@ -4593,8 +4726,10 @@ pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, o
                   StringQualifiedName { sites: u64 } }
 pub struct ObserverAcceptance { pub position: u64, pub observer: Digest, pub main: Vec<u8>,
                                 pub state: State, pub tier: Tier, pub reasons: Vec<Reason> }
+pub enum Limit { OpenConfiguration { position: u64, observer: Digest, main: Vec<u8>,
+                                    pending: slip_model::ownership::Pending } }
 pub struct Acceptance { pub run: Tier, pub observers: Vec<ObserverAcceptance>,
-                        pub reasons: Vec<RunReason> }
+                        pub reasons: Vec<RunReason>, pub limits: Vec<Limit> }
 impl Acceptance {
     pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
     pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
@@ -4602,7 +4737,8 @@ impl Acceptance {
     pub fn consequence_line(&self) -> Option<String>;
     pub fn to_json(&self) -> slip_model::json::Value;
 }
-impl Report { pub fn acceptance(&self) -> Acceptance; }
+impl Report { pub fn acceptance(&self) -> Acceptance; pub fn limits(&self) -> Vec<Limit>; }
+pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::run: any namespace rule
 ```
 
 ## 8. What this does not show
@@ -5632,19 +5768,23 @@ stale, or holds a kept key, exactly as it would be without Rule U.
 - **verified**: at least one observer was selected; every selected
   observer is `verified` or `unchanged`; *no selected observer is stale;
   every obligation passed (§10.3); the ownership fold found no
-  conflict and no unkeyable entry (§9.6); and no observer's shard has an
-  `ownership_pending` section*;
+  conflict and no unkeyable entry (§9.6); and, when the declaration has
+  a namespace rule, no observer's shard has an `ownership_pending`
+  section*;
 - **not verified**: some observer is `mismatch` or `not_parsed`; *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
-  unkeyable entry (§9.6); or some observer's shard (this run's, `ok`,
-  whatever its verdict) has an `ownership_pending` section*;
+  unkeyable entry (§9.6); or the declaration has a namespace rule and
+  some observer's shard (this run's, `ok`, whatever its verdict) has an
+  `ownership_pending` section*;
 - **incomplete**: neither of those.
 
 A stale observer, a failed obligation, an ownership conflict or
-unkeyable entry, and an `ownership_pending` section are facts about the
-post-image, like a `mismatch`: they make the run not verified also when
-other observers are `unverifiable` or `failed`.
+unkeyable entry, and (under a namespace rule) an `ownership_pending`
+section are facts about the post-image, like a `mismatch`: they make the
+run not verified also when other observers are `unverifiable` or
+`failed`. Without a namespace rule an `ownership_pending` section is the
+limit `open_configuration` (below) and bars nothing.
 
 **The ownership causes a translation unit dropped** (section 44, WP-180
 fix round 4, MF-D1). Step 1's walk of the post-image under the run's
@@ -5655,7 +5795,8 @@ of the translation unit, it drops them from `<order>` (`spec/digest.md`
 the first opener (`file`, `line`, `column`; 0, 0 when not located), in
 the shard's `ownership_pending` section. Its verdict is unchanged: a
 `verified` verdict with the section stays `verified` for the observer,
-and the run is not verified by the section (above). The section is
+and, under a namespace rule, the run is not verified by the section
+(above; without one it is a limit, below). The section is
 read from every `ok` shard of this run, whatever its verdict, after the
 shard passes the checks of "This run's shard". Section 44 is critical
 (`spec/model.md` §5): a reader that predates it refuses the shard
@@ -5665,6 +5806,53 @@ it was before the section existed. A consumer that turns the
 observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.
+
+**Section 44 and the declaration: the limit `open_configuration`**
+(WP-290). Whether section 44 bars the run is decided by the trusted base
+from the declaration alone (`slip_verify::run::ownership_pending_blocks`):
+it bars the run when `Declared.rules` holds a rule of kind namespace,
+alone or beside rules of other kinds. No consumer, flag or option
+decides it, and none turns the limit back into a bar. Under a namespace
+rule nothing changes: the section is the run reason `ownership_pending`
+(§7.4), the observer's reason of that name, the migration's reason
+`ownership` (§10.5), and the report's `ownership pending` lines and
+`agreement.ownership_pending` (§9.4), byte for byte as before WP-290.
+Without one, each observer whose shard has the section is a **limit**
+`open_configuration` at the section's opener: it is no reason of the
+observer or of the run, the run's verdict and tier are what the rest of
+the run gives, and the limit is printed by every consumer (`slip verify`,
+`rename`, `check` and `apply`, §9.4, `spec/edits.md` §10.5) and stored in
+the result (`limits`, `spec/edits.md` §8.5), each naming the opener
+(`file:line:column`) and the observer's main file so the user knows
+where to look. Slip does not resolve the skipped inclusion itself
+(where it would lead is the preprocessor's fact, and the section is the
+walk's record of it); it does not refuse at plan time.
+
+What the limit knowingly no longer stops: a read-only dependency header
+holds
+
+```
+#ifdef DEP_WITH_OUR_API
+#include "owned/api.h"
+inline void g() { owned::f(); }
+#endif
+```
+
+in a group no compile command of the run enters. Renaming `owned::f`
+(a function rule, no namespace rule) breaks the dependency's own build
+with `DEP_WITH_OUR_API` on, and neither this run nor the build sees it:
+the group's tokens are never parsed in any observer. When the walk holds
+a cause for the group (§2.1 rule (2): a condition that read an owned or
+influenced macro, a tainted file, or a command-line `-D`/`-U`,
+`kiln/skipped-include-rows`) in a translation unit no rule matched a key
+of, the run reports `limit open_configuration at <dep.h>:1:1 in <main>`.
+Where the walk holds no cause (a macro no build of the run defines or
+undefines) there is no section 44 and no limit: that is §2.1's named
+limit (iii), as before WP-290. Under a namespace rule the same shape
+still bars the run (a namespace move changes every entity under it, and
+the migration keeps its verdicts). A translation unit that matches a
+rule key applies the causes to `<order>` (indeterminate), with or
+without a namespace rule: the limit is only the dropped-cause case.
 
 **Command-line-hidden read-only skipped groups** (section 47, WP-180
 limit (iii) option (c)). Under a non-empty rule table, step 1's walk
@@ -5806,7 +5994,7 @@ Other members, each present only when it applies:
                "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2; name: the least name of a folded `kept_via` row whose key is the kept key or `kept_unfit` row of its index, null without one */
                "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
-                                        "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
+                                        "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4; only under a namespace rule (WP-290, §9.3) */
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
                                     "by_macro": [ { "macro": <name>, "groups": <n> }, … ],  /* top 20 root macros by groups desc, macro name asc; N-g1 */
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
@@ -5817,7 +6005,12 @@ Other members, each present only when it applies:
                                                "tainted": [ <path>, … ], "tainted_more": <n>,
                                                "observers": <n>, "affected_observers": <n>,
                                                "first": <main file> }, … ],
-                                   "cuts_more": <n> } }  /* omitted when empty; section 64 (ignorable) */
+                                   "cuts_more": <n> },  /* omitted when empty; section 64 (ignorable) */
+               "token_cover": [ { "token": <index>, "read": <n>, "vouched": <n>, "covered": <n>,
+                                  "not_instantiated": [ <main file>, … ] }, … ] }  /* omitted when empty; one per declared token some observer compared mapped, ascending by token: the cover check over the verify shards' `token_homes` (section 39); `not_instantiated` lists, in plan order, the observers with an entry that has no row and is not covered (WP-294, `spec/digest.md` §8.2) */
+"limits": [ { "limit": "open_configuration", "position": <n>, "observer": <id>, "main": <path>,
+              "causes": [ <cause>, … ], "file": <path>, "line": <n>, "column": <n> }, … ]
+                                                           WP-290 (§7.4, §9.3): section 44 without a namespace rule; plan order; after "agreement", omitted when empty
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -5852,12 +6045,15 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
   not listed: <n> (see the report)               under a stale line, the entities of its counts the shard did not list (`named_more`)
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
-ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
+ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`; only under a namespace rule (WP-290, §9.3)
+limit open_configuration at <file>:<line>:<column> in <main file>: <causes, ", "> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    WP-290 (§9.3): section 44 without a namespace rule, in plan order; at most 100, then `limit open_configuration: <n> more (see the report)`
 note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
+dependent tokens: compared mapped <n>, not instantiated <k>[ (no observer instantiates them and no verified observer vouches the same copy: residue not_instantiated)]    WP-294; omitted when no observer compared a declared token mapped; the parenthesis only when k > 0
+token not instantiated: #<index> in <main file>       one per token not instantiated and observer in which it is not, at most 100, then `token not instantiated: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)
@@ -6669,8 +6865,9 @@ is pending, until Kiln records a range for it
   subject paths; the identity.
 - `crates/slip_cli/tests/verify_job.rs` — §5.2–§5.4, the task run in
   process on trees the test writes: verified at the sums with one parse
-  (`verify.reparsed` 0); a changed callee (mismatch, two parses or
-  three); a post-image that does not parse; every row of the table of
+  (`verify.reparsed` 0), a changed callee (mismatch, one pre request),
+  an added declaration named and located on the sole post unit,
+  a post-image that does not parse, and every row of the table of
   §5.3, each with its reason, G1 by an absolute `-I` into the subject and
   by a symbolic link, G2 by editing a header between the map phase and
   the job; the post shard without unit lists; the counters; `limit` and
@@ -6681,6 +6878,10 @@ is pending, until Kiln records a range for it
   truth (the subject with the edit applied, mapped); L1 by a failed probe,
   a successful lookup and a lookup from outside both roots; the rules
   applied to the post-image and not to the pre-image.
+- WP-483 checks the final loading iteration in `crates/slip_cli/tests/tasks.rs`
+  with a declaration present only in a late-loaded overlay header. The
+  `verify_job` unit tests exercise G3 under changed lookup targets with
+  identical bytes, a newly successful lookup and a same-size edit.
 - `crates/slip_kiln/tests/lookups.rs` — what Kiln's lookup log holds, each
   form through a real parse: `#include` both forms, `#include_next`,
   `__has_include`, `__has_include_next`, `#embed`, `__has_embed`,
@@ -6962,7 +7163,7 @@ is pending, until Kiln records a range for it
   `wp140_empty_opening_moved_is_a_declared_removal`). The same holds of an
   owned opening that holds only a forward declaration of a dependency
   entity (`owned/owned-forward-then-dependency`).
-- **Indeterminate units cost a second parse.** Every group with an
+- **Indeterminate units need pre-image detail.** Every group with an
   indeterminate unit is in `G` (§4.1), so an observer that has one needs
   unit lists even when nothing changed. Proposed: a map shard stores the
   unit lists of its groups that have an indeterminate unit, which are
@@ -7013,20 +7214,11 @@ is pending, until Kiln records a range for it
 - **Warnings.** A new warning in the post-image is information about the
   edit but not a difference of the program. Whether a run may be asked to
   treat it as a finding.
-- **Memory and the estimate.** The parses of a job run one after another
-  (§5.2), so its peak is that of one parse and the admission estimate of
-  the map job is the right one. `spec/exec.md` §6 takes rule 1 from the
-  latest record *of the same phase*, so the first verify round falls back
-  to rule 2. Proposed: a verify job's estimate is taken from the latest
-  map record when no verify record has the observer.
-- **Three parses.** An observer with a finding is parsed three times when
-  it is localised (post, pre, post). Parsing the pre-image inside the
-  closure of the second post-image parse would make it two, with both
-  syntax trees in memory; whether Kiln's front end can run inside its own
-  closure (thread-local caches, the crash scope of
-  `kiln_driver/src/crash.rs`) is not established. Keeping the first
-  post-image parse alive across the pre-image parse has the same
-  question.
+- **Memory and the estimate.** Step 4 can hold a parsed or restored pre
+  unit alongside the post unit (§5.2). `spec/exec.md` §6 takes rule 1
+  from the latest record of the same phase, so the first verify round
+  falls back to rule 2. Whether the first-round estimate should also
+  use the observer's map peak remains open.
 - **Where a node ends.** A trace has marks for where nodes begin (§6.1).
   With an end offset per node the site would be the innermost node that
   contains the first differing byte, which is exact; it costs a second
@@ -7052,10 +7244,6 @@ is pending, until Kiln records a range for it
   map shards, and can only answer `verified` or, through G2,
   `unverifiable`. A copy of the pre-image kept at map time (or the
   overlay, inverted) would give findings.
-- **The pre-image is parsed again** for every observer that does not
-  verify at the sums. Storing unit lists for owned files at map time
-  (`digest.md` "Open questions") would remove most of those parses and cost
-  shard size; to be measured on the corpus.
 - **Mapping allocates.** `RuleTable::map` encodes each key's match to
   look it up; with a table that is not empty that is one allocation per
   key of the post-image. To be measured on the corpus with the verify job.

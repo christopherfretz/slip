@@ -2231,3 +2231,247 @@ fn check_runs_the_step_lists_step() {
         "{check}"
     );
 }
+
+fn run_rebalance(dir: &Path, extra: &[&str]) -> (bool, String, String) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let out = workflow_script(Command::new("python3"), dir, path)
+        .arg("-I")
+        .arg(repo().join(".github/scripts/rebalance-shards.py"))
+        .arg(dir)
+        .args(extra)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn write_rebalance_fixture(dir: &Path, tail_bound: bool) {
+    let test_bins = ["xtask::test::ci_github", "slip_model::test::keys"];
+    let kiln_bins = [
+        "slip_cli::test::big_multi",
+        "slip_cli::test::small_concurrent",
+        "slip_kiln::test::single_heavy",
+        "slip_digest::test::fast",
+    ];
+    let write_job = |name: &str, rec: &str, times: &str, log: &str, acc: Option<(&str, &str)>| {
+        let jdir = dir.join(format!("gate-{name}"));
+        std::fs::create_dir_all(&jdir).unwrap();
+        std::fs::write(jdir.join("record.json"), rec).unwrap();
+        std::fs::write(jdir.join("slip-ci-times.json"), times).unwrap();
+        std::fs::write(jdir.join("gate.log"), log).unwrap();
+        if let Some((acc_name, acc_body)) = acc {
+            let adir = jdir.join("accounting");
+            std::fs::create_dir_all(&adir).unwrap();
+            std::fs::write(adir.join(acc_name), acc_body).unwrap();
+        }
+    };
+    let test_acc = format!(
+        "{{\"items\": [{}], \"not_in_gate\": []}}\n",
+        test_bins.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
+    );
+    let kiln_acc = format!(
+        "{{\"items\": [{}], \"not_in_gate\": []}}\n",
+        kiln_bins.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
+    );
+    write_job(
+        "test",
+        r#"{"job": "test", "exit_status": 0, "steps": {"test": 10.0}, "cpu_seconds": 50.0, "host": {"nproc": 4}}"#,
+        r#"{"xtask::test::ci_github": 1.2, "slip_model::test::keys": 0.0}"#,
+        "Running xtask/tests/ci_github.rs (/bin/ci_github-1)\ntest a ... ok\n",
+        Some(("test.1-of-1.json", &test_acc)),
+    );
+    let single_sec = if tail_bound { 2000.0 } else { 250.0 };
+    let big_cpu = if tail_bound { 1600.0 } else { 4000.0 };
+    write_job(
+        "kiln-1",
+        r#"{"job": "kiln-1", "exit_status": 0, "steps": {"kiln": 400.0}, "cpu_seconds": 1750.0, "host": {"nproc": 4}}"#,
+        r#"{"slip_cli::test::small_concurrent#1/2": 220.0, "slip_digest::test::fast": 10.0}"#,
+        "    Finished `dev` profile [unoptimized] target(s) in 1m 20s\n\
+         Running crates/slip_cli/tests/small_concurrent.rs (/bin/small_concurrent-1) [shard 1/2]\n\
+         test early ... ok\n\
+         test med has been running for over 60 seconds\n\
+         test slow has been running for over 60 seconds\n\
+         test med ... ok\n\
+         test slow ... ok\n",
+        Some(("kiln.1-of-2.json", &kiln_acc)),
+    );
+    let big_over60: String = (0..8)
+        .map(|i| format!("test t{i} has been running for over 60 seconds\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let big_tests: String =
+        (0..20).map(|i| format!("test t{i} ... ok\n")).collect::<Vec<_>>().concat();
+    let k2_log = format!(
+        "Running crates/slip_cli/tests/big_multi.rs (/bin/big_multi-1)\n\
+         {big_over60}\
+         {big_tests}\
+         Running crates/slip_kiln/tests/single_heavy.rs (/bin/single_heavy-1)\n\
+         test solo has been running for over 60 seconds\n\
+         test solo ... ok\n"
+    );
+    let k2_times = format!(
+        r#"{{"slip_cli::test::big_multi": 800.0, "slip_kiln::test::single_heavy": {single_sec}}}"#
+    );
+    let k2_cpu = 1200.0 + big_cpu + single_sec;
+    write_job(
+        "kiln-2",
+        &format!(
+            r#"{{"job": "kiln-2", "exit_status": 0, "steps": {{"kiln": 950.0}}, "cpu_seconds": {k2_cpu}, "host": {{"nproc": 4}}}}"#
+        ),
+        &k2_times,
+        &k2_log,
+        Some(("kiln.2-of-2.json", &kiln_acc)),
+    );
+    let rt_dir = dir.join("runner-timing");
+    std::fs::create_dir_all(&rt_dir).unwrap();
+    std::fs::write(
+        rt_dir.join("runner-timing.json"),
+        r#"{"run_id": 999999, "created_at": "2026-12-20T16:35:00Z"}"#,
+    )
+    .unwrap();
+}
+
+/// `.github/scripts/rebalance-shards.py` produces a valid `CostTable`, handles
+/// CPU-excess calibration, clippy fixed cost, load-bound vs tail-bound
+/// concurrency, and fails closed on missing or failed artifacts.
+#[test]
+fn rebalance_shards_script_generates_valid_table_and_fails_closed() {
+    let f = Fixture::empty("rebalance-load-bound");
+    write_rebalance_fixture(f.root(), false);
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &[]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("GitHub run 999999"), "{stdout}");
+    assert!(stdout.contains("2026-12-20"), "{stdout}");
+    let t = CostTable::parse(&stdout).unwrap();
+    assert!((t.default - 30.0).abs() < f64::EPSILON);
+    assert!((t.concurrency - 1.0).abs() < f64::EPSILON, "load-bound selects concurrency=1");
+    // 80s clippy * 3.5 effective vCPUs = 280.0
+    assert!((t.fixed["kiln"] - 280.0).abs() < 0.2, "fixed.kiln={}", t.fixed["kiln"]);
+    assert!(t.split.contains("slip_cli::test::big_multi"));
+    assert!(t.split.contains("slip_cli::test::small_concurrent"));
+    assert!(t.split.contains("slip_kiln::test::single_heavy"));
+    assert!(!t.split.contains("slip_digest::test::fast"));
+    // Excess CPU on kiln-2 attributed to big_multi (capped at 4 * 800 = 3200).
+    assert!(t.binaries["slip_cli::test::big_multi"] > 2000.0);
+    // Small concurrent part gives the last-finishing >60s test the full part wall.
+    assert!((t.tests["slip_cli::test::small_concurrent::slow"] - 220.0).abs() < 0.1);
+    assert!(t.tests["slip_cli::test::small_concurrent::med"] >= 60.0);
+    assert!((t.tests["slip_kiln::test::single_heavy::solo"] - 250.0).abs() < 0.1);
+    // Zero-second test binaries clamp to 0.1s.
+    assert!((t.binaries["slip_model::test::keys"] - 0.1).abs() < 0.01);
+
+    // Tail-bound run selects effective concurrency (3.5 on 4 vCPUs).
+    let f_tail = Fixture::empty("rebalance-tail-bound");
+    write_rebalance_fixture(f_tail.root(), true);
+    let (ok, stdout, stderr) = run_rebalance(f_tail.root(), &[]);
+    assert!(ok, "{stderr}");
+    let t_tail = CostTable::parse(&stdout).unwrap();
+    assert!(
+        (t_tail.concurrency - 3.5).abs() < 0.01,
+        "tail-bound concurrency={}",
+        t_tail.concurrency
+    );
+
+    // Fail-closed: non-zero exit status is rejected.
+    let f_bad = Fixture::empty("rebalance-failed-job");
+    write_rebalance_fixture(f_bad.root(), false);
+    std::fs::write(
+        f_bad.path("gate-kiln-1/record.json"),
+        r#"{"job": "kiln-1", "exit_status": 1, "steps": {}, "host": {"nproc": 4}}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_bad.root(), &[]);
+    assert!(!ok && stderr.contains("did not exit 0"), "{stderr}");
+
+    // Fail-closed: missing binary in slip-ci-times.json is rejected.
+    let f_miss = Fixture::empty("rebalance-missing-time");
+    write_rebalance_fixture(f_miss.root(), false);
+    std::fs::write(
+        f_miss.path("gate-test/slip-ci-times.json"),
+        r#"{"xtask::test::ci_github": 1.2}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_miss.root(), &[]);
+    assert!(!ok && stderr.contains("missing from slip-ci-times.json"), "{stderr}");
+}
+
+/// WP-485: when a split binary's named over-60-second tests exceed the
+/// binary's own wall time, the generated binary weight respects the floor
+/// `named_sum + MIN_BINARY_SECONDS * unnamed_cnt` (kills `w = w`).
+#[test]
+fn rebalance_shards_split_binary_floor() {
+    let f = Fixture::empty("rebalance-split-floor");
+    write_rebalance_fixture(f.root(), false);
+    // `slip_cli::test::small_concurrent#1/2` has wall = 220.0s, 2 over-60s
+    // tests (`slow` = 220.0s, `med` = 60.0 + 0.15 * 160.0 = 84.0s) and 1
+    // unnamed test (`early` = 0.1s). Named + unnamed floor = 304.1s > 220.0s.
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &[]);
+    assert!(ok, "{stderr}");
+    let t = CostTable::parse(&stdout).unwrap();
+    let named_sum = t.tests["slip_cli::test::small_concurrent::slow"]
+        + t.tests["slip_cli::test::small_concurrent::med"];
+    let want_floor = named_sum + 0.1;
+    assert!(want_floor > 220.0, "fixture must trigger floor: named_sum={named_sum}");
+    let got = t.binaries["slip_cli::test::small_concurrent"];
+    assert!(
+        (got - want_floor).abs() < 0.05,
+        "split binary weight {got} must equal named+unnamed floor {want_floor} (not raw wall 220.0)"
+    );
+}
+
+/// WP-485: boolean `exit_status: false` (which equals `0` in Python) and
+/// negative durations in `slip-ci-times.json` are both rejected fail-closed.
+#[test]
+fn rebalance_shards_rejects_boolean_exit_status_and_negative_duration() {
+    let f_bool = Fixture::empty("rebalance-bool-exit");
+    write_rebalance_fixture(f_bool.root(), false);
+    std::fs::write(
+        f_bool.path("gate-kiln-1/record.json"),
+        r#"{"job": "kiln-1", "exit_status": false, "steps": {"kiln": 400.0}, "cpu_seconds": 1750.0, "host": {"nproc": 4}}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_bool.root(), &[]);
+    assert!(!ok && stderr.contains("did not exit 0"), "boolean exit_status must fail: {stderr}");
+
+    let f_neg = Fixture::empty("rebalance-neg-duration");
+    write_rebalance_fixture(f_neg.root(), false);
+    std::fs::write(
+        f_neg.path("gate-test/slip-ci-times.json"),
+        r#"{"xtask::test::ci_github": -0.5, "slip_model::test::keys": 0.0}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_neg.root(), &[]);
+    assert!(!ok && stderr.contains("invalid duration"), "negative duration must fail: {stderr}");
+}
+
+/// WP-485: when `runner-timing` is absent, both `--run-id` and `--date` are
+/// required (fail closed instead of writing `unknown` in the header); passing
+/// both yields a fully named header with no `unknown`.
+#[test]
+fn rebalance_shards_requires_run_identity() {
+    let f = Fixture::empty("rebalance-missing-run-id");
+    write_rebalance_fixture(f.root(), false);
+    std::fs::remove_dir_all(f.path("runner-timing")).unwrap();
+
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &[]);
+    assert!(
+        !ok && stderr.contains("missing run identity"),
+        "missing runner-timing without --run-id must fail closed: ok={ok} out={stdout} err={stderr}"
+    );
+
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &["--run-id", "50651096629"]);
+    assert!(
+        !ok && stderr.contains("missing run date"),
+        "missing runner-timing without --date must fail closed: ok={ok} out={stdout} err={stderr}"
+    );
+
+    let (ok, stdout, stderr) =
+        run_rebalance(f.root(), &["--run-id", "50651096629", "--date", "2026-12-20"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Measured: GitHub run 50651096629"), "{stdout}");
+    assert!(stdout.contains("2026-12-20"), "{stdout}");
+    assert!(!stdout.contains("unknown"), "header must not contain `unknown`:\n{stdout}");
+}

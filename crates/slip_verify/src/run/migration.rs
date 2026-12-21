@@ -32,6 +32,9 @@ pub enum SiteAnswer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CandidateReading {
     Answer(SiteAnswer),
+    /// A frozen reader with no changed inputs. Check that its scoped
+    /// post-parse is still at base, even when another reader has a trial.
+    BaseInputs,
     /// The verify worker has checked this reader's expected written role
     /// and key for this slot. The fold checks the slot and reads its answer.
     Slot(usize),
@@ -187,6 +190,9 @@ pub struct MigrationReport {
     /// The original strict run verdict with any D-1 site/coverage failures.
     pub verdict: RunVerdict,
     pub run_wide_failure: bool,
+    /// Failed unconditional obligations, indexed in the judged overlay.
+    /// A candidate-only slot is judged solely through its scoped readers.
+    pub failed_spellings: BTreeSet<usize>,
     /// One row per selected observer, in plan order.
     pub observers: Vec<MigrationVerdict>,
     /// One result per candidate site, parallel to [`JudgeInput::sites`].
@@ -225,6 +231,15 @@ pub(super) struct ObserverRow {
 }
 
 impl ObserverRow {
+    fn at_base(&self, overlay: &OverlayRun) -> bool {
+        self.post_scope_known
+            && matches!(self.state, State::Verified | State::Mismatch | State::Unchanged)
+            && self.post_files.iter().all(|&index| {
+                let file = &overlay.overlay.files[index];
+                file.pre == file.post
+            })
+    }
+
     pub(super) fn new(
         id: Digest,
         state: State,
@@ -266,6 +281,19 @@ impl ObserverRow {
             return SiteAnswer::Refuted;
         }
         SiteAnswer::Unobserved
+    }
+
+    fn refuted_spellings<'a>(
+        &'a self,
+        slots: &'a [slip_model::overlay::Obligation],
+    ) -> impl Iterator<Item = (usize, u64)> + 'a {
+        self.spellings.iter().flat_map(|s| &s.failed).filter_map(|failure| {
+            if self.state != State::Mismatch || failure.found.is_none() {
+                return None;
+            }
+            let slot = slots.get(failure.index as usize)?;
+            self.post_files.contains(&(slot.file as usize)).then_some((slot.file as usize, slot.lo))
+        })
     }
 
     fn saw_spelling(&self, slots: &OrdinarySlots) -> bool {
@@ -415,6 +443,34 @@ impl Report {
         out
     }
 
+    /// Readers whose scoped post-parse saw no changed overlay input.
+    /// Callers retiring a trial must also check their original input set.
+    pub fn migration_base_readers(&self) -> BTreeSet<Digest> {
+        let Some(overlay) = &self.overlay else { return BTreeSet::new() };
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .filter(|row| row.at_base(overlay))
+            .map(|row| row.id)
+            .collect()
+    }
+
+    /// Actual bindings of refuted spelling slots by obligation and reader.
+    /// These are the scoped answers used by the migration site comparison.
+    pub fn migration_refuted_bindings(&self) -> BTreeMap<u64, BTreeMap<Digest, Digest>> {
+        let mut bindings = BTreeMap::<_, BTreeMap<_, _>>::new();
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            if let Some(spellings) = &row.spellings {
+                for failed in &spellings.failed {
+                    if let Some(found) = failed.found {
+                        bindings.entry(failed.index).or_default().insert(row.id, found);
+                    }
+                }
+            }
+        }
+        bindings
+    }
+
     /// Readers bound to this file in the recorded post-image.
     pub fn migration_file_readers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
         let file = self.overlay.as_ref().and_then(|overlay| {
@@ -438,6 +494,20 @@ impl Report {
             .filter(|row| row.state == State::NotParsed)
             .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.points.clone())))
             .collect()
+    }
+
+    /// Definite failed ordinary spellings in each mismatching reader's
+    /// bound post-image. These are repair locations, never a reason to
+    /// reject a reader. Missing coverage and an unresolved slot give none.
+    pub fn migration_refuted_spellings(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {
+        let mut out = BTreeMap::<Digest, Vec<(usize, u64)>>::new();
+        let Some(overlay) = &self.overlay else { return out };
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            for point in row.refuted_spellings(&overlay.overlay.spellings) {
+                out.entry(row.id).or_default().push(point);
+            }
+        }
+        out
     }
 
     /// The keys of each `mismatch` reader's listed direct findings (a
@@ -586,8 +656,12 @@ impl Report {
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
-        let spelling_files =
-            self.failed_spelling_files(overlay, &sites.candidate_only).unwrap_or_else(|| {
+        let failed_spellings = self.failed_spelling_indices(&sites.candidate_only);
+        let spelling_files = failed_spellings
+            .iter()
+            .map(|&i| Some(overlay?.overlay.obligation(i)?.file() as usize))
+            .collect::<Option<BTreeSet<_>>>()
+            .unwrap_or_else(|| {
                 global.insert(MigrationReason::Spelling);
                 BTreeSet::new()
             });
@@ -621,7 +695,9 @@ impl Report {
                 if stale_observers.contains(&position) {
                     reasons.insert(MigrationReason::Stale);
                 }
-                if self.ownership_pending.contains_key(&position) {
+                // §9.3 (WP-290): only under a namespace rule, which the
+                // migration always has; else a limit, as for every consumer.
+                if self.pending_blocks && self.ownership_pending.contains_key(&position) {
                     reasons.insert(MigrationReason::Ownership);
                 }
                 for &(site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
@@ -662,6 +738,7 @@ impl Report {
         Some(MigrationReport {
             verdict,
             run_wide_failure,
+            failed_spellings,
             observers,
             sites: sites.answers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
@@ -669,6 +746,48 @@ impl Report {
             parsed_readers,
             unparsed_files,
         })
+    }
+
+    fn failed_spelling_indices(&self, candidate_only: &BTreeSet<usize>) -> BTreeSet<usize> {
+        self.spellings()
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| !o.passed() && !candidate_only.contains(i))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Readers without a usable verdict, and whether both folds covered the
+    /// whole selection. A diagnosed post-image is a definite rejection. It
+    /// can be repaired, but the image itself has no complete comparison.
+    pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
+        // The two sections are required together on a ruled shard. Only
+        // verified and mismatching readers contribute to either fold. Check
+        // each total against that population, even when both totals are zero.
+        let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
+        let mut compared = 0;
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            match row.state {
+                State::Verified | State::Mismatch => compared += 1,
+                State::NotParsed => {}
+                _ => continue,
+            }
+            missing.remove(&row.id);
+        }
+        if self.has_rules()
+            && (self.rule_use_folded != compared
+                || self.ownership.as_ref().is_none_or(|o| o.folded_observers != compared))
+        {
+            // A discrepancy cannot safely be attributed to just one reader.
+            return (self.observers.iter().copied().collect(), false);
+        }
+        (missing, compared == self.selected)
+    }
+
+    /// A pending opener cannot account for absent ownership lists.
+    pub fn migration_ownership_incomplete(&self) -> bool {
+        self.has_rules()
+            && self.ownership.as_ref().is_none_or(|o| o.folded_observers != self.rule_use_folded)
     }
 
     fn migration_global_reasons(
@@ -686,28 +805,12 @@ impl Report {
         if self.kept_rejected().next().is_some() {
             global.insert(MigrationReason::Stale);
         }
-        if self.has_rules()
-            && self
-                .ownership
-                .as_ref()
-                .is_none_or(|o| o.issue_count() > 0 || o.folded_observers != self.rule_use_folded)
+        if self.migration_ownership_incomplete()
+            || (self.has_rules() && self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0))
         {
             global.insert(MigrationReason::Ownership);
         }
         global
-    }
-
-    fn failed_spelling_files(
-        &self,
-        overlay: Option<&OverlayRun>,
-        candidate_only: &BTreeSet<usize>,
-    ) -> Option<BTreeSet<usize>> {
-        self.spellings()
-            .iter()
-            .enumerate()
-            .filter(|(i, outcome)| !outcome.passed() && !candidate_only.contains(i))
-            .map(|(i, _)| Some(overlay?.overlay.spellings.get(i)?.file as usize))
-            .collect()
     }
 
     fn unattributed_rejections(
@@ -846,6 +949,7 @@ impl<'a> CheckedSites<'a> {
                     && image.kept_post_range(pre.0, pre.1) == Some(post)))
         });
         let mut answer = site_answer(
+            overlay,
             file,
             physical_slots,
             readers,
@@ -887,7 +991,7 @@ impl<'a> CheckedSites<'a> {
         readers: &BTreeMap<Digest, CandidateReading>,
     ) -> bool {
         if !readers.values().all(|reading| match reading {
-            CandidateReading::Answer(_) => true,
+            CandidateReading::Answer(_) | CandidateReading::BaseInputs => true,
             CandidateReading::Slot(index) => {
                 ordinary.is_some_and(|s| s.indices.contains_key(index))
             }
@@ -925,6 +1029,7 @@ fn can_scope(state: State) -> bool {
 }
 
 fn site_answer(
+    overlay: &OverlayRun,
     file: usize,
     slots: Option<&OrdinarySlots>,
     readers: &BTreeMap<Digest, CandidateReading>,
@@ -945,6 +1050,8 @@ fn site_answer(
         }
         let answer = match *reading {
             CandidateReading::Answer(answer) => answer,
+            CandidateReading::BaseInputs if row.at_base(overlay) => SiteAnswer::Confirmed,
+            CandidateReading::BaseInputs => SiteAnswer::Unobserved,
             CandidateReading::Slot(index) => row.spelling_answer(index),
         };
         let read_file = row.post_files.contains(&file);
@@ -982,4 +1089,36 @@ fn provisional_tier(state: State, reasons: &mut BTreeSet<MigrationReason>) -> Mi
     };
     reasons.insert(reason);
     MigrationTier::Unverified
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+    use slip_model::overlay::Obligation;
+    use slip_model::spellings::Failed;
+
+    #[test]
+    fn wp474_refuted_spellings_require_a_bound_answer() {
+        let key = Digest([1; 32]);
+        let other = Digest([2; 32]);
+        let slots = [Obligation { file: 3, lo: 42, hi: 44, key }];
+        let mut row = ObserverRow::new(key, State::Mismatch, None, None);
+        row.post_files.insert(3);
+        let points = |row: &ObserverRow| row.refuted_spellings(&slots).collect::<Vec<_>>();
+        assert!(points(&row).is_empty());
+        row.spellings = Some(Spellings {
+            seen: 1,
+            held: vec![],
+            incomplete: vec![],
+            failed: vec![Failed { index: 0, name: String::new(), found: None }],
+        });
+        assert!(points(&row).is_empty());
+        row.spellings.as_mut().unwrap().failed[0].found = Some(other);
+        assert_eq!(points(&row), [(3, 42)]);
+        row.state = State::Verified;
+        assert!(points(&row).is_empty());
+        row.state = State::Mismatch;
+        row.post_files.clear();
+        assert!(points(&row).is_empty());
+    }
 }

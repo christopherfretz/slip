@@ -92,6 +92,7 @@ fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
             names: true,
             rule_use,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         slip_digest::digest(&input, &options)
@@ -231,6 +232,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 names: true,
                 rule_use: true,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             slip_digest::digest(&input, &options)
@@ -321,6 +323,7 @@ fn wp223_existing_openings_key_agreement_and_inertness() {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -336,6 +339,7 @@ fn wp223_existing_openings_key_agreement_and_inertness() {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -430,6 +434,7 @@ fn wp223_m5_existing_opening_probe_abort_fail_closed() {
                             names: true,
                             rule_use: false,
                             reach_net: false,
+                            tokens: &[],
                             owned_lists: false,
                         },
                     );
@@ -514,6 +519,7 @@ fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
                 names: true,
                 rule_use: true,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -570,6 +576,7 @@ fn digest_target(target: &'static str, rules: &RuleTable, dep: &str, main: &str)
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         slip_digest::digest(&input, &options)

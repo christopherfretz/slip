@@ -134,10 +134,12 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -181,10 +183,12 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -903,6 +907,7 @@ fn s7_1_groups_across_observers_and_their_order() {
     let named_at = |kind, k, file: &str, name: &str| Finding {
         location: Some(Where {
             pre: Site {
+                source: None,
                 file: file.as_bytes().to_vec(),
                 line: 3,
                 column: 7,
@@ -910,6 +915,7 @@ fn s7_1_groups_across_observers_and_their_order() {
                 what: "refers to a::f(int)".into(),
             },
             post: Site {
+                source: None,
                 file: file.as_bytes().to_vec(),
                 line: 3,
                 column: 7,
@@ -1137,6 +1143,7 @@ fn sample() -> Report {
     ];
     let mut r = Report::new(header(image, 6), &declared(&[0x21], &[0x22], &[0x21, 0x23]));
     let call = |what: &str| Site {
+        source: None,
         file: b"/src/app/main.cpp".to_vec(),
         line: 12,
         column: 5,
@@ -1243,6 +1250,7 @@ fn s7_1_text_escapes_paths_and_strings() {
     let image = vec![(nasty.as_bytes().to_vec(), b"/p\xff\n".to_vec())];
     let mut r = Report::new(header(image, 3), &Declared::none());
     let site = Site {
+        source: None,
         file: nasty.as_bytes().to_vec(),
         line: 1,
         column: 2,
@@ -2421,6 +2429,7 @@ fn wp287_blame(
     all.dedup();
     let at = |n: &str| all.iter().position(|m| m == n).unwrap() as u64;
     Blame {
+        attempts: Vec::new(),
         fields: fields
             .iter()
             .map(|&(finding, name)| FindingName { finding, name: at(names[name as usize]) })
@@ -2466,6 +2475,35 @@ fn wp287_a_group_carries_the_field_and_reason_of_the_finding_it_shows() {
     assert_eq!(groups[0].get("field"), Some(&Value::Str("A".into())));
     assert_eq!(groups[0].get("reason"), Some(&Value::Str("X".into())));
     assert!(r.to_text().contains("\n  field A\n  reason X\n"), "{}", r.to_text());
+}
+
+/// A blocker belongs to the displayed finding, including when a later
+/// shard replaces an unnamed finding. No key survives that replacement.
+#[test]
+fn wp493_attempt_keys_follow_the_shown_finding_in_json_and_text() {
+    use slip_model::verdict::AttemptBlame;
+    for (word, reason, holder, outer) in [
+        ("holder", "holder/differs", Some(d(7)), None),
+        ("outer", "outer/unproven", None, Some(d(7))),
+    ] {
+        let mut r = Report::new(header(vec![], 2), &Declared::none());
+        let mut one = mismatch(1, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "")]);
+        let mut b = wp287_blame(&["A"], &[(0, 0)], &[(0, reason)], &[("derived_changed X", 1)]);
+        b.attempts.push(AttemptBlame { finding: 0, holder, outer });
+        one.blame = Some(b);
+        let one = Shard::from_bytes(&one.to_bytes()).unwrap();
+        r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), Some(&Value::Str(d(7).to_string())));
+        assert!(r.to_text().contains(&format!("  reason {reason}\n  {word} {}\n", d(7))));
+        let two = mismatch(2, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "replacement")]);
+        r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), None);
+        assert!(!r.to_text().contains(&format!("  {word} ")));
+    }
 }
 
 /// §7.1 `classes`: per class, the observers whose section has it and the

@@ -532,6 +532,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     crate::own_spelling::write_unit_list(w, &mut s);
     let templated = w.unit.has_templated_stream;
     let (finished, mut causes) = s.finish_unit(UNIT_TAG);
+    w.respell_unit(finished.digest);
     w.restore_unit(saved);
     let hashed = w.hashed(finished);
     let unit_key = Key {

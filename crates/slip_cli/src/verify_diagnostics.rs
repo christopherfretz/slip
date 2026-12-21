@@ -84,6 +84,9 @@ pub(crate) fn write_ladder(
     shard: &Shard,
     unit: &UnitEvidence,
 ) -> std::io::Result<()> {
+    if let Some(verdict) = &shard.verdict {
+        return write_sources(dir, plan, shard, verdict);
+    }
     if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
         return Ok(());
     }
@@ -161,4 +164,72 @@ pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
         })
         .collect();
     UnitEvidence { cut_short: true, diagnostics }
+}
+
+/// Only the verdict's ordinary display fields go into SHRD. Keep Kiln's
+/// source points in verdict order, bound to the shard (including both paths,
+/// the comparison and its binding) and to this invocation's plan.
+fn write_sources(
+    dir: &Path,
+    plan: Digest,
+    shard: &Shard,
+    verdict: &slip_model::verdict::Verdict,
+) -> std::io::Result<()> {
+    if verdict.findings.is_empty() {
+        return Ok(());
+    }
+    let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
+    let mut e = Encoder::new();
+    e.digest(&plan).digest(&id).count(verdict.findings.len());
+    for place in verdict.findings.iter().filter_map(|f| f.location.as_ref()) {
+        for mark in [&place.pre, &place.post] {
+            e.bool(mark.source.is_some());
+            if let Some(p) = mark.source {
+                e.uv(p.offset).uv(p.buffer.size).digest(&p.buffer.content);
+            }
+        }
+    }
+    let path = dir.join(format!("{id}.points"));
+    let tmp = crate::verify_cmd::beside(&path);
+    std::fs::write(&tmp, e.into_bytes())?;
+    std::fs::rename(tmp, path)
+}
+
+/// Install no points until the complete sidecar has decoded. Missing or
+/// damaged evidence leaves the ordinary rejection and display text intact.
+pub(crate) fn restore_sources(
+    dir: &Path,
+    plan: Digest,
+    id: Digest,
+    verdict: &mut slip_model::verdict::Verdict,
+) -> Option<()> {
+    use slip_model::overlay::Content;
+    use slip_model::verdict::SourcePoint;
+
+    let bytes = std::fs::read(dir.join(format!("{id}.points"))).ok()?;
+    let mut d = Decoder::new(&bytes);
+    if d.digest().ok()? != plan
+        || d.digest().ok()? != id
+        || d.count().ok()? != verdict.findings.len()
+    {
+        return None;
+    }
+    let mut points = Vec::new();
+    for place in verdict.findings.iter_mut().filter_map(|f| f.location.as_mut()) {
+        for mark in [&mut place.pre, &mut place.post] {
+            if d.bool().ok()? {
+                let offset = d.uv().ok()?;
+                let buffer = Content { size: d.uv().ok()?, content: d.digest().ok()? };
+                if offset >= buffer.size || mark.file.is_empty() {
+                    return None;
+                }
+                points.push((mark, SourcePoint { offset, buffer }));
+            }
+        }
+    }
+    d.finish().ok()?;
+    for (mark, point) in points {
+        mark.source = Some(point);
+    }
+    Some(())
 }

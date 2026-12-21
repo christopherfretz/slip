@@ -9,6 +9,7 @@ use slip_model::editset::EditSet;
 use slip_model::json::Value;
 use slip_model::keys::Parent;
 use slip_model::migrate::{MigrateRule, RouteKind, UnitRef, namespace_parent};
+use slip_model::overlay::Overlay;
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -21,7 +22,27 @@ pub(super) struct Trials {
     origins: BTreeMap<Site, Site>,
     created: BTreeMap<Site, [Digest; 2]>,
     pub records: Vec<Value>,
-    protected: BTreeMap<Site, BTreeSet<Site>>,
+    wraps: BTreeMap<Site, Wrap>,
+    // Keep tentative adoptions out of the final pin ledger until they survive.
+    pub pending: BTreeMap<Digest, (Value, String)>,
+    unbound: BTreeSet<Site>,
+}
+
+#[derive(Clone)]
+struct Wrap {
+    round: u64,
+    cuts: Vec<(u64, u64)>,
+    opening: Site,
+    close: (u64, u64),
+    closed: BTreeSet<Digest>,
+    halves: BTreeSet<Site>,
+}
+
+impl Wrap {
+    fn contains(&self, r: &Range) -> bool {
+        matches!(&self.opening, Site::Range(opening) if opening.path == r.path)
+            && self.cuts.iter().any(|&(start, end)| start <= r.lo && r.hi <= end)
+    }
 }
 
 pub(super) struct Choice {
@@ -68,8 +89,65 @@ impl Trials {
         })
     }
 
-    pub fn preserves(&self, at: &Site) -> bool {
-        self.protected.values().any(|members| members.contains(at))
+    pub fn preserves(&self, at: &Site, key: &Digest) -> bool {
+        self.wraps
+            .values()
+            .any(|w| w.closed.contains(key) && (&w.opening == at || w.halves.contains(at)))
+    }
+
+    // Restoring the original namespace makes all its close/reopen pairs
+    // redundant. Return each still-tentative pin once, so its ledger row
+    // can credit the operation that actually restored the opening.
+    pub fn settle_openings(&mut self, ladders: &mut Ladders) -> (usize, Vec<(Digest, Site)>) {
+        let mut removed = 0;
+        let mut settled = Vec::new();
+        self.wraps.retain(|_, w| {
+            if ladders.sites[&w.opening].number() != 0 {
+                return true;
+            }
+            for key in &w.closed {
+                if self.pending.remove(key).is_some() {
+                    settled.push((*key, w.opening.clone()));
+                }
+            }
+            removed += w.halves.iter().filter(|at| ladders.sites[*at].number() != 0).count();
+            for half in &w.halves {
+                ladders.undo(half);
+                self.origins.remove(half);
+            }
+            false
+        });
+        (removed, settled)
+    }
+
+    /// A diagnostic may land between sites. Use the applied namespace
+    /// name and the unchanged closing brace to bound the trial in post bytes.
+    pub fn attribute_openings(
+        &self,
+        overlay: &Overlay,
+        points: &BTreeMap<usize, BTreeSet<u64>>,
+        failures: &mut BTreeMap<Site, &'static str>,
+    ) {
+        for (source, w) in &self.wraps {
+            let Site::Range(r) = &w.opening else { continue };
+            let Some(index) = overlay.find(&r.path) else { continue };
+            let file = &overlay.files[index];
+            let Some((_, end)) = file.kept_post_range(w.close.0, w.close.1) else {
+                // A replacement consumed this trial's own closing token.
+                // Its opening can no longer be bounded by the survey.
+                failures.entry(source.clone()).or_insert("repair");
+                continue;
+            };
+            let Some(offsets) = points.get(&index) else { continue };
+            let start = file.spans.partition_point(|span| span.pre_lo < r.lo);
+            if file.spans[start..]
+                .iter()
+                .take_while(|s| s.pre_lo == r.lo)
+                .any(|s| s.pre_hi == r.hi && offsets.range(s.post_lo..end).next().is_some())
+            {
+                failures.entry(source.clone()).or_insert("repair");
+            }
+        }
     }
 
     /// A failed trial has no standing of its own. If the new text
@@ -78,8 +156,9 @@ impl Trials {
         &mut self,
         ladders: &mut Ladders,
         failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
     ) -> bool {
-        let rejected: BTreeSet<_> = self
+        let mut rejected: BTreeSet<_> = self
             .origins
             .iter()
             .filter(|(at, source)| {
@@ -88,8 +167,30 @@ impl Trials {
             })
             .map(|(_, source)| source.clone())
             .collect();
+        // The trial protects the entire opening. Even a refuted unchanged
+        // site with no subject inside it can disprove that protection.
+        for (source, w) in &self.wraps {
+            let Site::Range(r) = &w.opening else { continue };
+            if failures.keys().any(|at| {
+                let (path, pos) = match at {
+                    Site::Range(s) => (&s.path, s.lo),
+                    Site::Insert(s) => (&s.path, s.at),
+                };
+                *path == r.path && (r.lo..w.close.1).contains(&pos)
+            }) {
+                rejected.insert(source.clone());
+            }
+        }
         for source in &rejected {
-            self.protected.remove(source);
+            if let Some(wrap) = self.wraps.remove(source) {
+                for key in wrap.closed {
+                    if !self.wraps.values().any(|w| w.closed.contains(&key))
+                        && self.pending.remove(&key).is_some()
+                    {
+                        pins.remove(&key);
+                    }
+                }
+            }
             failures.entry(source.clone()).or_insert("repair");
         }
         self.origins.retain(|at, source| {
@@ -120,22 +221,36 @@ impl Trials {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Site::Range(r) = at {
-            if ladders.bodies.contains_key(r) {
+            let tag = ladders.sites[at].reasons.contains(&Reason::TagDeclares)
+                || cx.table.tags.get(&r.path).is_some_and(|rows| rows.contains_key(&(r.lo, r.hi)));
+            // A second diagnostic inside the same cut can name the
+            // definition as well as the declaration. Judge both together.
+            if !keys.is_empty()
+                && self.wraps.values().any(|w| {
+                    w.round == round
+                        && keys.is_subset(&w.closed)
+                        && keys.iter().all(|k| self.pending.contains_key(k))
+                        && w.contains(r)
+                })
+            {
+                keys.clear();
+            } else if ladders.bodies.contains_key(r) {
                 kind = "macro_body";
-            } else if ladders.sites[at].reasons.contains(&Reason::TagDeclares)
+            } else if tag
                 && self.attempted.insert((at.clone(), "wrap"))
-                && let Some((key, opening, slots)) = wrap(cx, r, &keys, ladders)
+                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
+                && movers.contains(&key)
+                && (!pins.contains(&key) || self.pending.contains_key(&key))
                 && ladders.insert_repair(&slots, key)
             {
                 keys = BTreeSet::from([key]);
                 kind = "wrap";
-                let protected = self.protected.entry(at.clone()).or_default();
-                protected.insert(opening);
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
-                    protected.insert(s.clone());
+                    trial.halves.insert(s.clone());
                     self.origins.insert(s, at.clone());
                 }
+                self.wraps.insert(at.clone(), trial);
             } else if self.attempted.insert((at.clone(), "forwarder"))
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays)
                 && ladders.insert_repair(std::slice::from_ref(&slot), key)
@@ -155,6 +270,12 @@ impl Trials {
             }
         }
         let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        if kind == "hard_pin" && keys.is_empty() {
+            kind = "no_subject";
+            if !self.unbound.insert(at.clone()) {
+                return Choice { kind, keys, trial: false };
+            }
+        }
         let (path, lo, hi) = match at {
             Site::Range(r) => (&r.path, r.lo, r.hi),
             Site::Insert(i) => (&i.path, i.at, i.at),
@@ -178,7 +299,8 @@ fn wrap(
     r: &Range,
     subjects: &BTreeSet<Digest>,
     ladders: &Ladders,
-) -> Option<(Digest, Site, Vec<Slot>)> {
+    round: u64,
+) -> Option<(Digest, Wrap, Vec<Slot>)> {
     if cx.rule.from.len() != 1 || cx.rule.to.len() != 1 {
         return None;
     }
@@ -186,12 +308,13 @@ fn wrap(
         row.lo <= r.lo && r.hi <= row.hi && row.keys.len() == 1 && !row.keys.is_disjoint(subjects)
     })?;
     let key = *row.keys.first()?;
+    let closed = cx.table.close([key]);
+    let runs = cx.table.wrap_runs(&r.path, row, &closed)?;
     let (lo, hi) = row.root_name?;
     let opening = Site::Range(Range { path: r.path.clone(), lo, hi });
     if ladders.sites.get(&opening)?.number() == 0 {
         return None;
     }
-    let (after, before) = (*cx.table.anchors.get(&r.path)?.get(&(row.lo, row.hi))?)?;
     let slot = |at, side, token, path: &[Vec<u8>]| {
         (
             Insertion { path: r.path.clone(), at, side, rank: 1 },
@@ -199,13 +322,16 @@ fn wrap(
             format!("}} namespace {} {{ ", MigrateRule::format_path(path)).into_bytes(),
         )
     };
+    let cuts = runs.iter().map(|[lead, trail]| (lead.lo, trail.hi)).collect();
+    let mut slots = Vec::with_capacity(2 * runs.len());
+    for [lead, trail] in runs {
+        slots.push(slot(lead.lo, Side::Before, lead, &cx.rule.from));
+        slots.push(slot(trail.hi, Side::After, trail, &cx.rule.to));
+    }
     Some((
         key,
-        opening,
-        vec![
-            slot(row.lo, Side::Before, TokenRange { lo: row.lo, hi: after }, &cx.rule.from),
-            slot(row.hi, Side::After, TokenRange { lo: before, hi: row.hi }, &cx.rule.to),
-        ],
+        Wrap { round, cuts, opening, close: row.root_close?, closed, halves: BTreeSet::new() },
+        slots,
     ))
 }
 

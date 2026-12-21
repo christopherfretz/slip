@@ -732,11 +732,24 @@ pub(super) fn written_declarations(
         if is_synthetic_or_invalid(ast, d)
             || !ns.under_from(ast, d)
             || ast.decls.get(d).kind() == DeclKind::Namespace
-            || super::namespace_scope_unit(ast, keys, d) != keys.entity(d)
         {
             continue;
         }
-        let Ok(key) = keys.unit_id(d) else { continue };
+        // A member defined out of line has a block row owned by its class.
+        // Keep the member's token guards without giving it a second vote
+        // in the independent census, or manufacturing a tag site for it.
+        let key = if super::namespace_scope_unit(ast, keys, d) == keys.entity(d) {
+            let Ok(key) = keys.unit_id(d) else { continue };
+            Some(key)
+        } else if ast
+            .decls
+            .lexical_ctx(d)
+            .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+        {
+            None
+        } else {
+            continue;
+        };
         for e in ast.decl_extents.rows_of(d) {
             let begin = e.full.lo;
             let end = e.full.hi;
@@ -760,13 +773,31 @@ pub(super) fn written_declarations(
                 })
                 .flatten()
                 .unwrap_or_default();
-            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors));
+            // A tag can collide in the new namespace even when its name
+            // needed no spelling proposal. Retain its exact written token
+            // for an eventual diagnostic, without making an edit claim.
+            let node = ast.decls.get(d);
+            let tag = (matches!(node.kind(), DeclKind::CXXRecord | DeclKind::Enum)
+                && !node.loc().is_macro()
+                && anchors != (0, 0))
+                .then(|| {
+                    let (f, a) = sm.offset_of(node.loc())?;
+                    let (g, b) = sm.offset_of(unit.token_end(node.loc())?)?;
+                    (f == file && g == file && lo <= a && a < b && b <= hi)
+                        .then_some((u64::from(a), u64::from(b)))
+                })
+                .flatten()
+                .unwrap_or_default();
+            rows.insert((path, u64::from(lo), u64::from(hi), key, anchors, tag));
         }
     }
     let mut e = slip_model::wire::Encoder::new();
     e.count(rows.len());
-    for (file, lo, hi, key, (after, before)) in rows {
-        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before);
+    for (file, lo, hi, key, (after, before), (a, b)) in rows {
+        e.bytes(&file).uv(lo).uv(hi).uv(after).uv(before).bool(key.is_some());
+        if let Some(key) = key {
+            e.digest(&key).uv(a).uv(b);
+        }
     }
     e.into_bytes()
 }

@@ -108,6 +108,10 @@ pub(crate) struct UnitState {
     /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
     /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
     pub s6_unevaluated: u32,
+    /// The dependent name nodes this unit's stream wrote respelled
+    /// (`tokens.rs`), moved to the walk's record when the unit's stream is
+    /// hashed ([`Walk::respell_unit`]).
+    pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -265,7 +269,9 @@ impl UnitState {
             s6_lambda_requires,
             s6_generic_lambda_body,
             s6_unevaluated,
+            respelled,
         } = self;
+        respelled.clear();
         if locals.capacity() > 256 {
             *locals = FastMap::default();
         } else {
@@ -425,10 +431,10 @@ pub(crate) struct Walk<'a> {
     pub keys_in_progress: crate::pure::InProgress,
     /// The unit digests of content-keyed entities, needed by their keys,
     /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
-    pub content: FastMap<DeclId, (Hashed, u32)>,
+    pub content: FastMap<DeclId, (crate::decl::Content, u32)>,
     /// Per-walk depth-aborted content digests, keyed by `(entity, entry_depth)`
     /// (WP-208 FR1). Swapped with [`ProbeMemos`].
-    pub content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    pub content_abort_memo: FastMap<(DeclId, u32), (crate::decl::Content, crate::pure::Filter)>,
     pub content_in_progress: crate::pure::InProgress,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
     /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
@@ -614,6 +620,10 @@ pub(crate) struct Walk<'a> {
     /// written or read by the walk. `None` unless asked for, so the ordinary
     /// walk allocates nothing and does not touch it.
     pub reach: Option<crate::reach::ReachBits>,
+    /// The dependent name nodes written with their old spelling under
+    /// `Options::tokens` (`tokens.rs`, `spec/digest.md` §8.2); empty
+    /// without tokens.
+    pub(crate) respell: crate::tokens::Respell,
     /// How many references to an entity the walk has written
     /// (`Walk::write_ref`, and a type digest that holds one,
     /// `TypeRef::refs`): an operand is written only if its walk moved it
@@ -938,8 +948,8 @@ pub(crate) struct ProbeMemos {
     depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
     keys_in_progress: crate::pure::InProgress,
     views: HashMap<(DeclId, bool), (KeyRes, u32)>,
-    content: FastMap<DeclId, (Hashed, u32)>,
-    content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    content: FastMap<DeclId, (crate::decl::Content, u32)>,
+    content_abort_memo: FastMap<(DeclId, u32), (crate::decl::Content, crate::pure::Filter)>,
     content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
@@ -1046,6 +1056,7 @@ impl<'a> Walk<'a> {
             names: None,
             const_names: FastMap::default(),
             reach: None,
+            respell: crate::tokens::Respell::default(),
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             subst_counts: crate::subst::Counts::default(),
@@ -1866,7 +1877,7 @@ fn undeduced_ctad(ast: &Ast, mut t: slip_kiln::kiln::ast::QualType) -> bool {
 }
 
 /// Every expression of the translation unit, in Kiln's order.
-fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
+pub(crate) fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
     use slip_kiln::kiln::ast::ExprId;
     (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
 }
@@ -2036,6 +2047,7 @@ fn run_decided<R>(
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
+    w.init_respell(options.tokens);
     let mut written: Vec<Written> = Vec::new();
     // The names digests (digest §9 "The names digest"): by the index in
     // `written` of the entity's unit, which its resolved units' strings
@@ -2138,6 +2150,7 @@ fn run_decided<R>(
         w.subject_path,
     );
     let existing_use = existing_use(&w, options);
+    let token_homes = w.token_homes(&written);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2184,6 +2197,7 @@ fn run_decided<R>(
         fixed,
         rebuilt,
         existing_use,
+        token_homes,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
         attempts: Vec::new(),
@@ -2329,6 +2343,18 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(w, counters);
+    // Dependent names compared mapped (`tokens.rs`): counted only when the
+    // walk was given tokens, so no other walk's output moves.
+    if w.respell.declared {
+        for (name, value) in [
+            ("digest.tokens.at_token", w.respell.at_token),
+            ("digest.tokens.respelled", w.respell.respelled),
+            ("digest.tokens.rows_failed", w.respell.rows_failed),
+            ("digest.tokens.without_rows", w.respell.without_rows),
+        ] {
+            counters.push(slip_model::Counter { name: name.to_owned(), value });
+        }
+    }
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in

@@ -275,6 +275,7 @@ dependencies = [
  "slip_kiln",
  "slip_model",
  "slip_reduce",
+ "slip_verify",
 ]
 
 [[package]]

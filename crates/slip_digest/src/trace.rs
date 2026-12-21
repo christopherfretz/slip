@@ -69,10 +69,12 @@ use std::sync::{Mutex, PoisonError};
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclFlags;
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
+use slip_model::overlay::Content;
+use slip_model::verdict::SourcePoint;
 
 use crate::keys::{Role, info};
 use crate::stream::{Armed, Hook, Recording, Stream, UNIT_TAG};
@@ -92,6 +94,8 @@ pub const WRITTEN_NAME: &str = "written name";
 /// Where the walk began to write a node of a unit's stream (§6.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
+    /// Byte offset in Kiln's expansion buffer, distinct from the stream offset.
+    pub source: Option<SourcePoint>,
     /// The stream's length when the walk began to write the node.
     pub offset: u64,
     /// The variant's name in Kiln's `ExprKind` or `StmtKind`; for a unit's
@@ -163,7 +167,7 @@ pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Trace
         // record a trace-pass panic in `Traced::panicked` without discarding
         // the digest output.
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            traces_into(w, written, keys, &mut traces);
+            traces_into(w, written, keys, |t, _| traces.push(t));
         }))
         .is_err();
         // Stable: of one key and digest, the first written is kept.
@@ -173,14 +177,75 @@ pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Trace
     })
 }
 
-/// Pushes onto `out` the traces of the units of `written` whose key is in
+/// One write to a unit's digest stream. Offsets are byte offsets before
+/// the write. The raw bytes are in the trace, even for a rendered type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub offset: usize,
+    pub kind: &'static str,
+    pub value: String,
+}
+
+/// The requested key's strict streams, sorted by digest, and the digest
+/// of the whole image. A missing key has no streams.
+#[derive(Debug)]
+pub struct Fields {
+    pub tu: Digest,
+    pub units: Vec<(Trace, Vec<Field>)>,
+}
+
+/// Diagnostic replay only (WP-493). Like [`trace`], but also records the
+/// field boundaries in the second writing. Never return a partial trace.
+///
+/// # Errors
+///
+/// A unit of the requested key could not be reproduced byte for byte.
+pub fn fields(input: &Input<'_>, options: &Options<'_>, key: Digest) -> Result<Fields, String> {
+    let options = Options { names: true, ..*options };
+    crate::walk::run_with(input, &options, |w, written, output| {
+        let mut units = Vec::new();
+        let _scope = crate::stream::FieldScope::new();
+        traces_into(w, written, &[key], |t, fields| units.push((t, fields)));
+        units.sort_by_key(|(t, _)| t.digest);
+        units.dedup_by_key(|(t, _)| t.digest);
+        if written.iter().any(|u| {
+            u.key == key && units.binary_search_by_key(&u.digest, |(t, _)| t.digest).is_err()
+        }) {
+            return Err(format!("unit {key} has no stable trace"));
+        }
+        // A site-9 operand can name a specialization by key alone. Give
+        // digest fields the same display names as a trace reference,
+        // including those inside the operand's embedded streams.
+        for (t, fields) in &mut units {
+            for f in fields.iter_mut().filter(|f| f.kind == "digest") {
+                let bytes = &t.stream[f.offset..f.offset + 32];
+                let i = output.names.partition_point(|(k, _)| k.as_bytes().as_slice() < bytes);
+                if let Some((k, name)) = output.names.get(i)
+                    && k.as_bytes() == bytes
+                {
+                    f.kind = "reference";
+                    f.value = slip_model::text_escape::escape(name.as_bytes());
+                }
+            }
+        }
+        Ok(Fields { tu: output.digests.tu, units })
+    })
+}
+
+/// Gives `out` the traces of the units of `written` whose key is in
 /// `keys`, in the order they were written.
-fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut Vec<Trace>) {
+fn traces_into(
+    w: &mut Walk<'_>,
+    written: &[Written],
+    keys: &[Digest],
+    mut out: impl FnMut(Trace, Vec<Field>),
+) {
     if keys.is_empty() {
         return;
     }
     let unit_keys: HashSet<Digest> = written.iter().map(|u| u.key).collect();
     // The second writing of the parts of one owner is one run of its arms.
+    let mut buffers = HashMap::new();
     let mut parts: HashMap<DeclId, Vec<(Written, Recording)>> = HashMap::new();
     for u in written {
         if keys.binary_search(&u.key).is_err() {
@@ -213,7 +278,9 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
         // `<order>`'s operand unit has its site-9 entries' marks.
         let first_only = (u.entity.is_none() && u.operands.is_none())
             || (u.owner().is_none() && content(w, u.entity));
-        out.push(made(w, u, again, first_only, &unit_keys));
+        let mut again = again;
+        let fields = std::mem::take(&mut again.fields);
+        out(made(w, u, again, first_only, &unit_keys, &mut buffers), fields);
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
     }
@@ -417,9 +484,10 @@ fn made(
     rec: Recording,
     first_only: bool,
     unit_keys: &HashSet<Digest>,
+    buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
-    let (file, line, column) = located(w, place(w, u));
-    let mut marks = vec![Mark { offset: 0, node: u.kind.name(), file, line, column }];
+    let (file, line, column, source) = located(w, place(w, u), buffers);
+    let mut marks = vec![Mark { source, offset: 0, node: u.kind.name(), file, line, column }];
     if !first_only {
         let mut names = Names::default();
         for &(offset, node) in &rec.marks {
@@ -435,8 +503,8 @@ fn made(
                 Hook::Decls(e) => (DECLARATIONS, entity_place(w, e)),
                 Hook::Name(loc) => (WRITTEN_NAME, loc),
             };
-            let (file, line, column) = located(w, loc);
-            marks.push(Mark { offset, node, file, line, column });
+            let (file, line, column, source) = located(w, loc, buffers);
+            marks.push(Mark { source, offset, node, file, line, column });
         }
     }
     let refs = rec
@@ -498,11 +566,29 @@ fn made_before_explicit_specialisation(w: &Walk<'_>, d: DeclId) -> bool {
 /// The subject path, line and column of `loc` taken to its outermost
 /// expansion, in the physical file (a `#line` directive does not move it:
 /// the place is for opening the file); empty, 0, 0 if it has none.
-fn located(w: &Walk<'_>, loc: Loc) -> (Vec<u8>, u64, u64) {
-    match w.sm.line_col(loc) {
-        Some(p) => ((w.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
-        None => (Vec::new(), 0, 0),
-    }
+fn located(
+    w: &Walk<'_>,
+    loc: Loc,
+    buffers: &mut HashMap<FileId, Content>,
+) -> (Vec<u8>, u64, u64, Option<SourcePoint>) {
+    let Some(p) = w.sm.line_col(loc) else { return (Vec::new(), 0, 0, None) };
+    let source = source_point(w.sm, loc, buffers).filter(|(file, _)| *file == p.file);
+    ((w.subject_path)(p.file), u64::from(p.line), u64::from(p.col), source.map(|(_, point)| point))
+}
+
+// Offsets refer to the decoded bytes. A replacement character can make this
+// identity differ from the raw input, in which case the judge cannot join it.
+fn source_point(
+    sm: &SourceManager,
+    loc: Loc,
+    buffers: &mut HashMap<FileId, Content>,
+) -> Option<(FileId, SourcePoint)> {
+    let (file, offset) = sm.offset_of(sm.expansion_loc(loc))?;
+    let buffer = *buffers.entry(file).or_insert_with(|| {
+        let bytes = sm.text(file).as_bytes();
+        Content { size: bytes.len() as u64, content: slip_model::hash::content_digest(bytes) }
+    });
+    Some((file, SourcePoint { offset: u64::from(offset), buffer }))
 }
 
 /// The names of node kinds met in one trace, as Kiln's `Debug` prints the
@@ -648,8 +734,94 @@ int v = h(1);
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         }
+    }
+
+    #[test]
+    fn wp465_finding_point_matches_kilns_own_offset_and_buffer() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-buffer").unwrap();
+        let path = dir.join("pattern.h");
+        let raw = b"int a; /*\xff*/ int target = 0;\n";
+        std::fs::write(&path, raw).unwrap();
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).unwrap();
+        assert!(!sm.load_report(file).is_clean());
+        let offset = u32::try_from(sm.text(file).find("target").unwrap()).unwrap();
+        let loc = sm.loc(file, offset);
+        let (id, point) = source_point(&sm, loc, &mut HashMap::new()).unwrap();
+        assert_eq!(sm.offset_of(loc), Some((id, u32::try_from(point.offset).unwrap())));
+        assert_eq!(point.offset, 19);
+        assert_eq!(raw.windows(6).position(|w| w == b"target"), Some(17));
+        assert_ne!(point.buffer.content, slip_model::hash::content_digest(raw));
+        assert_eq!(
+            point.buffer.content,
+            slip_model::hash::content_digest(sm.text(file).as_bytes())
+        );
+    }
+
+    // The field logger starts only after the strict walk, and a
+    // failed second writing must leave no fields or recorder behind.
+    #[test]
+    fn wp493_fields_reproduce_the_ordinary_trace() {
+        with(SRC, |input| {
+            let rules = RuleTable::empty();
+            let opts = options(&rules);
+            let out = crate::digest(input, &opts);
+            let keys = all_keys(&out);
+            let ordinary = trace(input, &opts, &keys);
+            for &key in &keys {
+                let got = fields(input, &opts, key).unwrap();
+                assert_eq!(got.tu, out.digests.tu);
+                assert_eq!(
+                    got.units.iter().map(|(trace, _)| trace).collect::<Vec<_>>(),
+                    ordinary.traces.iter().filter(|t| t.key == key).collect::<Vec<_>>(),
+                );
+                for (t, rows) in got.units {
+                    assert_eq!(rows.first().map(|f| f.offset), Some(0));
+                    assert!(rows.windows(2).all(|w| w[0].offset <= w[1].offset));
+                    assert!(rows.iter().all(|f| f.offset <= t.stream.len()));
+                }
+            }
+            PERTURB.set(true);
+            let unstable = fields(input, &opts, keys[0]);
+            PERTURB.set(false);
+            assert!(unstable.is_err());
+            let before = RECORDERS.get();
+            assert!(crate::digest(input, &opts) == out);
+            assert_eq!(before, RECORDERS.get());
+        });
+    }
+
+    // §8.9. An alias template's operand can name the specialization
+    // holding the type, leaving only the KeyId in the strict stream.
+    #[test]
+    fn wp493_fields_name_referenced_specializations() {
+        let src = "template<class T> struct remove_cv { using type = T; };
+                   template<class T> using remove_cv_t = typename remove_cv<T>::type;
+                   remove_cv_t<char[7]> a; remove_cv_t<char[9]> b;";
+        with(src, |input| {
+            let rules = RuleTable::empty();
+            let opts = options(&rules);
+            let out = crate::digest(input, &opts);
+            let key = out
+                .names
+                .iter()
+                .find(|(_, n)| n == "remove_cv_t::<operands>")
+                .unwrap_or_else(|| panic!("{:?}", out.names))
+                .0;
+            let got = fields(input, &opts, key).unwrap();
+            let names = got.units[0]
+                .1
+                .iter()
+                .filter(|f| f.kind == "reference")
+                .map(|f| f.value.as_str())
+                .collect::<Vec<_>>();
+            for bound in ["[7]", "[9]"] {
+                assert!(names.iter().any(|n| n.contains("char") && n.contains(bound)), "{got:?}");
+            }
+        });
     }
 
     // §6.1 "Traces": tracing changes no digest; every unit of the source

@@ -21,6 +21,7 @@
 //! | `argv[1]` | Behaviour |
 //! |---|---|
 //! | `ok` | a shard with status `ok`, `inputs = [main]`, counter `fake.jobs = 1` and the echo below; `Done` |
+//! | `measured:cold`, `measured:warm` | as `ok`, reporting two runs and 4096 snapshot bytes or a store hit and one run |
 //! | `diagnosed` | a shard with status `diagnosed`, 1 error, message `fake diagnostic`; `Done` |
 //! | `fail:<message>` | the task returns `Err(<message>)`; `Failed` with that message |
 //! | `panic` | the task panics with `fake worker panic`; `Failed` with `panicked: fake worker panic`, then the worker ends (status 0) |
@@ -30,11 +31,12 @@
 //! | `alloc:<MiB>` | allocates `<MiB>` MiB and touches every page, holds it for `argv[2]` milliseconds if present, then as `ok` |
 //! | `sleep:<ms>` | sleeps `<ms>` milliseconds, then as `ok` |
 //! | `garbage` | writes `ff ff ff ff` and `garbage` to standard output (a frame length above any limit) and exits 0 |
+//! | `wrong-work` | reports verify measurements for a map job |
 //! | `wrong-observer` | publishes the `ok` shard, answers `Done` naming another observer (the id with its first byte inverted), exits 0 |
 //! | `no-shard` | answers `Done` with a shard id that is not in the store, without publishing, exits 0 |
 //! | `late-output` | as `ok`; after `serve` returns (on `Exit` or end of input) writes `late output\n` to standard output, exits 0 |
 //!
-//! The worker speaks protocol 2 (`spec/exec.md` §5.2). Every shard it makes
+//! The worker speaks protocol 5 (`spec/exec.md` §5.2). Every shard it makes
 //! echoes the job's two fields of protocol 2 in counters, each present
 //! only when its field is: `fake.transform` (the first byte of the
 //! transform's id); `fake.post.pre`, `fake.post.declared` (the first byte
@@ -118,10 +120,12 @@ fn ok_shard(job: &Job) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -206,6 +210,14 @@ fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+fn fake_verify_work(pre_cached: bool) -> slip_model::VerifyWork {
+    slip_model::VerifyWork {
+        frontend_runs: if pre_cached { 1 } else { 2 },
+        pre_cached,
+        snapshot_bytes: if pre_cached { 0 } else { 4096 },
+    }
+}
+
 fn behave(job: &Job) -> Result<Shard, String> {
     let argv = &job.observer.command.argv;
     let arg = |i: usize| argv.get(i).map(|a| String::from_utf8_lossy(a).into_owned());
@@ -214,6 +226,10 @@ fn behave(job: &Job) -> Result<Shard, String> {
     let (name, value) = behaviour.split_once(':').unwrap_or((&behaviour, ""));
     match name {
         "ok" => Ok(ok_shard(job)),
+        "measured" => {
+            slip_exec::worker::set_verify_work(fake_verify_work(value == "warm"));
+            Ok(ok_shard(job))
+        }
         "diagnosed" => {
             let mut s = ok_shard(job);
             s.outcome = Outcome {
@@ -266,7 +282,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             let _ = out.flush();
             std::process::exit(0)
         }
-        "wrong-observer" => {
+        "wrong-observer" | "wrong-work" => {
             let shard = ok_shard(job);
             let store = Store::open(job.store_path(), Access::Shared)
                 .map_err(|e| format!("cannot open the store: {e}"))?;
@@ -274,13 +290,16 @@ fn behave(job: &Job) -> Result<Shard, String> {
                 .publish_shard(&job.plan, job.phase, job.round, &job.observer.id, &shard.to_bytes())
                 .map_err(|e| format!("cannot publish: {e}"))?;
             drop(store);
-            let mut other = job.observer.id;
-            other.0[0] = !other.0[0];
+            let mut observer = job.observer.id;
+            if name == "wrong-observer" {
+                observer.0[0] = !observer.0[0];
+            }
             answer_and_exit(&ToCoordinator::Done {
-                observer: other,
+                observer,
                 shard: id,
                 cpu_ns: 0,
                 peak_rss: 0,
+                verify: (name == "wrong-work").then(slip_model::VerifyWork::default),
             })
         }
         "no-shard" => answer_and_exit(&ToCoordinator::Done {
@@ -288,6 +307,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             shard: content_digest(b"slip-fake-worker: no such shard"),
             cpu_ns: 0,
             peak_rss: 0,
+            verify: None,
         }),
         "late-output" => {
             LATE.store(true, Ordering::SeqCst);

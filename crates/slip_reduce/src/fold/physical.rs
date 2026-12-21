@@ -6,6 +6,7 @@ use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
 use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
+use slip_model::edits::TokenRange;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +23,9 @@ pub struct Physical {
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     written: ByExtent<BTreeSet<Digest>>,
+    /// Name tokens of owned, file-written tags. Only a judge diagnostic
+    /// on the token can turn one into a new comparison site.
+    pub tags: ByExtent<BTreeSet<Digest>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -64,8 +68,7 @@ impl Physical {
         }
         for (&a, bs) in links {
             for &b in bs {
-                self.links.entry(a).or_default().insert(b);
-                self.links.entry(b).or_default().insert(a);
+                self.tie(a, b);
             }
         }
         for (file, row) in holds {
@@ -168,6 +171,12 @@ impl Physical {
         )
     }
 
+    /// Record the same-side constraint of a primary and its dependent.
+    pub fn tie(&mut self, primary: Digest, dependent: Digest) {
+        self.links.entry(primary).or_default().insert(dependent);
+        self.links.entry(dependent).or_default().insert(primary);
+    }
+
     /// Close a single judge repair without consulting any other site's ties.
     pub fn close(&self, roots: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
         let mut todo: Vec<_> = roots.into_iter().collect();
@@ -216,10 +225,16 @@ impl Physical {
         for _ in 0..d.count()? {
             let path = d.bytes()?;
             let span = (d.uv()?, d.uv()?);
-            let key = d.digest()?;
             let pair = (d.uv()?, d.uv()?);
             let anchors = (pair != (0, 0)).then_some(pair);
-            self.written.entry(path.to_vec()).or_default().entry(span).or_default().insert(key);
+            if d.bool()? {
+                let key = d.digest()?;
+                let tag = (d.uv()?, d.uv()?);
+                if tag != (0, 0) {
+                    self.tags.entry(path.to_vec()).or_default().entry(tag).or_default().insert(key);
+                }
+                self.written.entry(path.to_vec()).or_default().entry(span).or_default().insert(key);
+            }
             self.anchors
                 .entry(path.to_vec())
                 .or_default()
@@ -232,6 +247,57 @@ impl Physical {
                 .or_insert(anchors);
         }
         d.finish()
+    }
+
+    /// The two inventories can see different writers. Walk their union in
+    /// source order, outermost first for equal starts. Only an intervening
+    /// writer outside the physical closure separates consecutive cuts.
+    pub fn wrap_runs(
+        &self,
+        path: &[u8],
+        row: &Written,
+        closed: &BTreeSet<Digest>,
+    ) -> Option<Vec<[TokenRange; 2]>> {
+        let (_, start) = row.root_name?;
+        let (end, _) = row.root_close?;
+        let members = self.declarations.get(path)?.iter().map(|m| ((m.lo, m.hi), &m.keys));
+        let writers =
+            self.written.get(path).into_iter().flatten().map(|(&span, keys)| (span, keys));
+        let mut spans: Vec<_> =
+            members.chain(writers).filter(|&((lo, hi), _)| lo < end && start < hi).collect();
+        spans.sort_unstable_by_key(|&((lo, hi), _)| (lo, std::cmp::Reverse(hi)));
+        let anchors = self.anchors.get(path)?;
+        let mut runs = Vec::new();
+        let mut current: Option<[TokenRange; 2]> = None;
+        let mut other_end = start;
+        for ((lo, hi), keys) in spans {
+            if keys.is_disjoint(closed) {
+                if let Some(run) = current.take() {
+                    if lo < run[1].hi {
+                        return None;
+                    }
+                    runs.push(run);
+                }
+                other_end = other_end.max(hi);
+                continue;
+            }
+            if !keys.is_subset(closed) || lo < other_end || hi > end {
+                return None;
+            }
+            // A contained member needs no insertion of its own.
+            if current.as_ref().is_some_and(|run| hi <= run[1].hi) {
+                continue;
+            }
+            let (after, before) = (*anchors.get(&(lo, hi))?)?;
+            let last = TokenRange { lo: before, hi };
+            if let Some(run) = &mut current {
+                run[1] = last;
+            } else {
+                current = Some([TokenRange { lo, hi: after }, last]);
+            }
+        }
+        runs.extend(current);
+        (!runs.is_empty()).then_some(runs)
     }
 
     /// One vote per physical declaration, even when several entities share

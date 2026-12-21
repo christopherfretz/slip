@@ -64,87 +64,92 @@ impl Walk<'_> {
         own_fn: Option<DeclId>,
     ) {
         s.digest(&t.digest).absorb(t.cause);
+        s.type_field(|| {
+            use slip_kiln::kiln::ast::types::{PrintOptions, print_type};
+            print_type(&self.ast.types, self.ast, written, PrintOptions::CANONICAL)
+        });
         if self.unit_level() {
             crate::own_spelling::left_out_of_type(self, s, written, own_fn);
         }
     }
 
-    /// A conversion-function-id is resolved by its canonical type, but
-    /// substitution also reads the structure Kiln preserves as written
-    /// (WP-4704). In particular, alias arguments must survive even when the
-    /// alias's result is independent of them.
+    /// The operand of a conversion-function-id expression whose target is
+    /// instantiation-dependent (Kiln `ColdExprData::conv_written_type`,
+    /// `spec/landed/digest/WP-467.md`). The name word holds the type the name
+    /// denotes: Kiln interns a conversion name by its canonical type, a
+    /// type key like any other. What substitution reads beyond it is what
+    /// canonicalisation drops: the arguments an alias template
+    /// specialisation is written with, which survive even when the alias's
+    /// result does not use them (WP-336). The operand is the list of those
+    /// specialisations met in the written type, in the order of
+    /// [`Walk::write_conversion_aliases`], each `opt(true)`, closed by
+    /// `opt(false)`. Every other level of the written type (a qualifier, a
+    /// typedef or using type, a class template's specialisation, a pointer
+    /// or a reference) is the type it denotes and writes nothing of its
+    /// own, so a respelling that keeps the denoted type keeps the operand.
     pub(crate) fn write_conversion_written_type(&mut self, s: &mut Stream, q: QualType) {
+        self.write_conversion_aliases(s, q);
+        s.opt(false);
+    }
+
+    /// The alias template specialisations met in written type `q`: through
+    /// pointers, references, qualifiers (a type or dependent qualifier's
+    /// types and prefix), typedef and using types (their underlying type),
+    /// and the arguments of a class template's specialisation or a
+    /// dependent one. Each is written `opt(true)`, its template name and its
+    /// arguments ([`Walk::write_conversion_alias_args`]); the walk does not
+    /// enter an alias's result. A level the walk cannot enter carries
+    /// `spelling/conversion-name`.
+    fn write_conversion_aliases(&mut self, s: &mut Stream, q: QualType) {
         if !self.enter() {
             s.indeterminate(TOO_DEEP);
             return;
         }
-        let quals = Quals::from_bits(q.quals_bits());
-        s.flags(
-            FlagWord::new().bit(quals.is_const()).bit(quals.is_volatile()).bit(quals.is_restrict()),
-        );
-        let types = &self.ast.types;
-        match types.view(q.ty()) {
-            TypeView::Pointer(target) => {
-                s.tag(type_view::POINTER);
-                self.write_conversion_written_type(s, target);
-            }
-            TypeView::LValueRef(target) => {
-                s.tag(type_view::L_VALUE_REF);
-                self.write_conversion_written_type(s, target);
-            }
-            TypeView::RValueRef(target) => {
-                s.tag(type_view::R_VALUE_REF);
-                self.write_conversion_written_type(s, target);
-            }
+        match self.ast.types.view(q.ty()) {
+            TypeView::Pointer(target)
+            | TypeView::LValueRef(target)
+            | TypeView::RValueRef(target) => self.write_conversion_aliases(s, target),
             TypeView::Elaborated { nns, named, .. } => {
-                s.tag(type_view::ELABORATED);
-                self.write_conversion_nns(s, nns);
-                self.write_conversion_written_type(s, named);
+                self.write_conversion_nns_aliases(s, nns);
+                self.write_conversion_aliases(s, named);
             }
-            TypeView::TemplateSpecialization { name, args, underlying: _, alias } => {
-                s.tag(type_view::TEMPLATE_SPECIALIZATION).bool(alias);
+            TypeView::TemplateSpecialization { name, args, underlying: _, alias: true } => {
+                s.opt(true).tag(type_view::TEMPLATE_SPECIALIZATION);
                 self.write_template_name(s, name);
-                self.write_conversion_args(s, args);
+                self.write_conversion_alias_args(s, args);
             }
-            TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
-                s.tag(type_view::DEPENDENT_TEMPLATE_SPECIALIZATION).tag(tag_keyword::row(&keyword));
-                self.write_conversion_nns(s, Some(nns));
-                self.write_sym(s, name);
-                self.write_conversion_args(s, args);
+            TypeView::TemplateSpecialization { args, alias: false, .. } => {
+                self.write_conversion_args_aliases(s, args);
             }
-            TypeView::DependentName { keyword, nns, name } => {
-                s.tag(type_view::DEPENDENT_NAME).tag(tag_keyword::row(&keyword));
-                self.write_conversion_nns(s, Some(nns));
-                self.write_sym(s, name);
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.write_conversion_nns_aliases(s, Some(nns));
+                self.write_conversion_args_aliases(s, args);
             }
-            TypeView::Typedef { decl, underlying } => {
-                s.tag(type_view::TYPEDEF);
-                self.write_ref(s, decl);
-                self.write_conversion_written_type(s, underlying);
+            TypeView::DependentName { nns, .. } => {
+                self.write_conversion_nns_aliases(s, Some(nns));
             }
-            TypeView::Using { shadow, underlying } => {
-                s.tag(type_view::USING);
-                self.write_ref(s, self.ast.strip_shadow(shadow));
-                self.write_conversion_written_type(s, underlying);
+            TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {
+                self.write_conversion_aliases(s, underlying);
             }
             TypeView::Builtin(_)
             | TypeView::Record(_)
             | TypeView::Enum(_)
             | TypeView::CanonTemplateTypeParm { .. }
-            | TypeView::TemplateTypeParm(_) => {
-                s.uv(0);
-                self.write_type(s, q);
-            }
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::InjectedClassName { .. } => {}
             _ => {
-                s.uv(0);
-                self.write_type(s, q);
                 s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
             }
         }
         self.leave();
     }
 
-    fn write_conversion_args(&mut self, s: &mut Stream, args: ArgListId) {
+    /// The arguments of an alias template specialisation met by
+    /// [`Walk::write_conversion_aliases`]: `count`, then per argument its
+    /// `ArgView` tag and its key as a template argument (`write_arg`, the
+    /// type of a type argument by its type digest), a type's own alias
+    /// list (closed by `opt(false)`) after it.
+    fn write_conversion_alias_args(&mut self, s: &mut Stream, args: ArgListId) {
         if !self.enter() {
             s.indeterminate(TOO_DEEP);
             return;
@@ -155,56 +160,79 @@ impl Walk<'_> {
             match arg.view() {
                 ArgView::Type(q) => {
                     s.tag(arg_view::TYPE);
+                    self.write_type(s, q);
                     self.write_conversion_written_type(s, q);
                 }
                 ArgView::Value { ty, value } => {
                     s.tag(arg_view::VALUE);
-                    self.write_conversion_written_type(s, ty);
+                    self.write_type(s, ty);
                     crate::value::value(self, s, value);
+                    self.write_conversion_written_type(s, ty);
                 }
                 ArgView::Pack(pack) => {
                     s.tag(arg_view::PACK);
-                    self.write_conversion_args(s, pack);
+                    self.write_conversion_alias_args(s, pack);
                 }
+                other => self.write_conversion_other_arg(s, other),
+            }
+        }
+        self.leave();
+    }
+
+    /// The alias lists of the arguments of a class template's
+    /// specialisation or a dependent one: a type argument's (and a value
+    /// argument's type's) walk, a pack's arguments; any other argument is
+    /// an entry of its own (`opt(true)`, its key).
+    fn write_conversion_args_aliases(&mut self, s: &mut Stream, args: ArgListId) {
+        if !self.enter() {
+            s.indeterminate(TOO_DEEP);
+            return;
+        }
+        for arg in self.ast.types.args(args) {
+            match arg.view() {
+                ArgView::Type(q) | ArgView::Value { ty: q, .. } => {
+                    self.write_conversion_aliases(s, q);
+                }
+                ArgView::Pack(pack) => self.write_conversion_args_aliases(s, pack),
+                ArgView::Null | ArgView::Template(_) | ArgView::TemplateExpansion { .. } => {}
                 other => {
-                    let left_out = self.left_out;
-                    self.write_arg(s, other);
-                    if self.left_out != left_out {
-                        s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
-                    }
+                    s.opt(true);
+                    self.write_conversion_other_arg(s, other);
                 }
             }
         }
         self.leave();
     }
 
-    fn write_conversion_nns(&mut self, s: &mut Stream, qualifier: Option<NnsId>) {
+    /// An expression argument written in a conversion target: its key as a
+    /// template argument, `spelling/conversion-name` when its stream left
+    /// out a fact of its spelling.
+    fn write_conversion_other_arg(&mut self, s: &mut Stream, arg: ArgView) {
+        let left_out = self.left_out;
+        self.write_arg(s, arg);
+        if self.left_out != left_out {
+            s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
+        }
+    }
+
+    /// The alias lists of a qualifier: a type qualifier's type, then its
+    /// prefix's; an identifier's prefix's. A namespace or global qualifier
+    /// denotes the scope the bound name already holds and has none.
+    fn write_conversion_nns_aliases(&mut self, s: &mut Stream, qualifier: Option<NnsId>) {
         if !self.enter() {
             s.indeterminate(TOO_DEEP);
             return;
         }
-        // Global and namespace qualification is already represented by the
-        // bound name. Only a type or a dependent qualifier brings operands
-        // of its own to substitution.
-        let view = qualifier.map(|id| self.ast.types.nns_view(id));
-        match view {
+        match qualifier.map(|id| self.ast.types.nns_view(id)) {
             Some(Nns::Type { prefix, ty, .. }) => {
-                s.opt(true).tag(nns::TYPE);
-                self.write_conversion_written_type(s, ty);
-                self.write_conversion_nns(s, prefix);
+                self.write_conversion_aliases(s, ty);
+                self.write_conversion_nns_aliases(s, prefix);
             }
-            Some(Nns::Identifier { prefix, name }) => {
-                s.opt(true).tag(nns::IDENTIFIER);
-                self.write_sym(s, name);
-                self.write_conversion_nns(s, prefix);
-            }
+            Some(Nns::Identifier { prefix, .. }) => self.write_conversion_nns_aliases(s, prefix),
             Some(Nns::Splice(_)) => {
-                s.opt(true).tag(nns::SPLICE);
                 s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
             }
-            None | Some(Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }) => {
-                s.opt(false);
-            }
+            None | Some(Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }) => {}
         }
         self.leave();
     }
@@ -1385,6 +1413,10 @@ fn declaration_aligned(ast: &slip_kiln::kiln::ast::Ast, r: DeclId) -> bool {
 }
 
 #[cfg(test)]
+#[path = "conversion_tests.rs"]
+mod conversion_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1436,6 +1468,7 @@ mod tests {
                             existing_openings: &[],
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let collect = |reverse: bool| {
                             let mut w = Walk::new(&input, &rules);

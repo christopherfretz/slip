@@ -22,8 +22,8 @@
 use slip_model::edits::Severity;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::result::{
-    Category, FailedSpelling, Residue, RunReason, RunVerdict, Spellings, Stale, State, Tally,
-    TransformResult, UnwitnessedPattern, Why,
+    Category, FailedSpelling, Limit, LimitKind, Residue, RunReason, RunVerdict, Spellings, Stale,
+    State, Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why,
 };
 use slip_model::{Overlay, formats};
 
@@ -230,12 +230,32 @@ pub struct Concluded {
     pub agreement: Vec<Stale>,
     pub unused: Vec<u64>,
     pub spellings: Spellings,
+    /// The report's dependent-token cover, in declared token order (§8.5).
+    pub tokens: Tokens,
     /// Unwitnessed G-pat changed set sites (`pattern_unwitnessed` residue,
     /// `spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
     pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
     /// The run-wide reasons of the report's acceptance (§7.4, WP-284) for
     /// a `VerifiedByOutcome` state (version 5 stores them), else empty.
     pub run_reasons: Vec<RunReason>,
+    /// The report's limits (§9.3, WP-290), whatever the state, sorted by
+    /// `(kind, observer)` (version 6 stores them).
+    pub limits: Vec<Limit>,
+}
+
+/// The report's limits in the result's form and order (§8.5, WP-290).
+fn limits(r: &Report) -> Vec<Limit> {
+    let mut v: Vec<Limit> = r
+        .limits()
+        .into_iter()
+        .map(|l| match l {
+            crate::run::acceptance::Limit::OpenConfiguration { observer, pending, .. } => {
+                Limit { kind: LimitKind::OpenConfiguration, observer, pending }
+            }
+        })
+        .collect();
+    v.sort_by_key(|l| (l.kind, l.observer));
+    v
 }
 
 /// The report's stale pairs in the result's order, `(rule, observer)`.
@@ -243,6 +263,26 @@ fn agreement(r: &Report) -> Vec<Stale> {
     let mut v = r.stale().to_vec();
     v.sort_by_key(|s| (s.rule, s.observer));
     v
+}
+
+/// Preserve every observer count from the cover, including for a run
+/// that did not verify. The offering form has no outcome-only entries or
+/// failed token rows. A failing row leaves the holder changed instead.
+fn tokens(r: &Report) -> Tokens {
+    let tokens = r
+        .token_cover()
+        .into_iter()
+        .map(|c| TokenSummary {
+            token: c.token,
+            read: c.read,
+            vouched: c.vouched,
+            covered: c.covered,
+            not_instantiated: c.not_instantiated.len() as u64,
+            outcome_only: 0,
+            reason: String::new(),
+        })
+        .collect();
+    Tokens { tokens, failed: Vec::new() }
 }
 
 /// The spellings of a result (`spec/verify.md` §10.3) from the fold's
@@ -284,7 +324,7 @@ fn unseen(i: u64) -> FailedSpelling {
     }
 }
 
-/// The `state`, `verdict`, `tally`, `agreement`, `unused` and `spellings`
+/// The `state`, `verdict`, `tally`, `agreement`, `unused`, `spellings` and `tokens`
 /// of a result: copied from the report and decided by
 /// [`state`].
 /// `overlay` is the run's overlay (`None` for a refused set, or when apply
@@ -314,8 +354,10 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
             agreement: agreement(r),
             unused: r.unused(),
             spellings: spellings(r),
+            tokens: tokens(r),
             unwitnessed_patterns: r.unwitnessed_patterns(),
             run_reasons,
+            limits: limits(r),
         };
     }
     let refused = facts.set.state == SetState::Refused;
@@ -333,8 +375,10 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
         agreement: Vec::new(),
         unused: Vec::new(),
         spellings,
+        tokens: Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     }
 }
 
@@ -353,8 +397,9 @@ pub struct Allow {
 /// from it and from the result.
 ///
 /// - `Verified`: yes. `VerifiedWithResidue`: when every reason present is
-///   allowed: a residue entry that is not a mention, or a refusal in the
-///   set, needs `allow.residue`; `failed_runs` or `error_reports` not 0
+///   allowed: a residue entry that is not a label (a mention, or a token
+///   `not_instantiated` alone, `Residue::is_label`, WP-294), or a refusal in
+///   the set, needs `allow.residue`; `failed_runs` or `error_reports` not 0
 ///   needs `allow.errors`. `VerifiedByOutcome` (WP-284): as
 ///   `VerifiedWithResidue`, with or without a reason. Every other state:
 ///   no. A `partial` result: only with `allow.partial`.
@@ -417,14 +462,19 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
     if !verified {
         return false;
     }
-    let residue = result.residue.iter().any(|r| r.category != Category::Mention)
+    let residue = result.residue.iter().any(|r| !r.is_label())
         || !result.unwitnessed_patterns.is_empty()
         || set.has_refusals();
+    // A `not_instantiated` token (WP-294): a reason for the state, listed,
+    // and not one `--allow-residue` is asked for.
+    let labelled = result.residue.iter().any(|r| r.category != Category::Mention);
     let errors = t.failed_runs != 0 || t.error_reports != 0;
     match result.state {
-        State::Verified => !residue && !errors,
+        State::Verified => !residue && !labelled && !errors,
         State::VerifiedWithResidue => {
-            (residue || errors) && (!residue || allow.residue) && (!errors || allow.errors)
+            (residue || labelled || errors)
+                && (!residue || allow.residue)
+                && (!errors || allow.errors)
         }
         State::VerifiedByOutcome => (!residue || allow.residue) && (!errors || allow.errors),
         State::NotVerified | State::Incomplete | State::Refused => false,

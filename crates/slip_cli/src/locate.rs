@@ -140,6 +140,7 @@ pub fn take(
     existing: &[Digest],
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
+    tokens: &[slip_model::declared::Token],
     keys: &[Digest],
 ) -> Side {
     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
@@ -153,6 +154,9 @@ pub fn take(
         names: true,
         rule_use: false,
         reach_net: false,
+        // The step 1 walk's tokens (WP-294): the same post-image digests
+        // the same only with them.
+        tokens,
         owned_lists: false,
     };
     let run = trace(input, &options, keys);
@@ -493,6 +497,7 @@ fn first_of_least(s: &Side, key: &Digest, keep: impl Fn(&UnitAt) -> bool) -> Opt
 /// The site of a trace's first mark (offset 0), with `what`.
 fn first_mark(t: &Trace, what: &str) -> Site {
     let mut site = t.marks.first().map_or_else(Site::default, |m| Site {
+        source: m.source,
         file: m.file.clone(),
         line: m.line,
         column: m.column,
@@ -505,7 +510,7 @@ fn first_mark(t: &Trace, what: &str) -> Site {
 
 /// The first offset at which `a` and `b` differ; the length of the
 /// shorter if one is a prefix of the other.
-fn first_difference(a: &[u8], b: &[u8]) -> u64 {
+pub(crate) fn first_difference(a: &[u8], b: &[u8]) -> u64 {
     let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     n as u64
 }
@@ -518,6 +523,7 @@ fn site(t: &Trace, d: u64, s: &Side) -> Site {
     let end = t.marks.partition_point(|m| m.offset <= d);
     let mut site = match end.checked_sub(1).map(|i| &t.marks[i]) {
         Some(m) => Site {
+            source: m.source,
             file: m.file.clone(),
             line: m.line,
             column: m.column,
@@ -601,7 +607,7 @@ mod tests {
     }
 
     fn mark(offset: u64, node: &'static str, line: u64) -> Mark {
-        Mark { offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
+        Mark { source: None, offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
     }
 
     /// A side holding one unit of `key` (class `class`) with the trace

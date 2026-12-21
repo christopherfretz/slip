@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
-    Site, Verdict, VerdictKind, Where,
+    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -229,6 +229,13 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
+    if let Some(a) = g.attempt {
+        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
+            if let Some(k) = key {
+                let _ = writeln!(out, "  {word} {k}");
+            }
+        }
+    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -238,17 +245,15 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
 /// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
 /// verdict's order; `None` for a finding the section does not list, or
 /// without the section.
-fn finding_blame<'a>(
-    shard: Option<&'a Shard>,
-    verdict: &Verdict,
-) -> Vec<(Option<&'a str>, Option<&'a str>)> {
-    let mut out = vec![(None, None); verdict.findings.len()];
+fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'a>> {
+    let mut out = vec![About::default(); verdict.findings.len()];
     if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
         for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
             for f in list {
@@ -256,11 +261,16 @@ fn finding_blame<'a>(
                 let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
                 if let (Some(name), Some(slot)) = (name, slot) {
                     if reason {
-                        slot.1 = Some(name.as_str());
+                        slot.reason = Some(name.as_str());
                     } else {
-                        slot.0 = Some(name.as_str());
+                        slot.field = Some(name.as_str());
                     }
                 }
+            }
+        }
+        for a in &b.attempts {
+            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
+                slot.attempt = Some(*a);
             }
         }
     }
@@ -567,6 +577,18 @@ pub fn combine(
     }
 }
 
+/// §9.3 (WP-290): whether an `ownership_pending` section (section 44)
+/// bars the run. Decided from the declaration alone, never from the
+/// consumer: exactly when `Declared.rules` holds a namespace rule, whose
+/// mapping of a key depends on the part its file belongs to, so content a
+/// skipped group hides can change which entities the rule moves. Under
+/// rules that are all of other kinds a key maps by itself, and the section
+/// is the limit `open_configuration` ([`acceptance::Limit`]): reported with
+/// each opener, stored in the result, and barring neither tier.
+pub fn ownership_pending_blocks(declared: &Declared) -> bool {
+    declared.rules().rules().iter().any(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+}
+
 /// §7: `NotVerified` if some state is `Mismatch` or `NotParsed`; else
 /// `Verified` if there is at least one state and every one is `Verified`
 /// or `Unchanged`; else `Incomplete` (also for no state at all).
@@ -626,6 +648,7 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -821,6 +844,7 @@ struct StaleAt {
 /// matched a key of it, and their opener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAt {
+    pub sites: Option<Digest>,
     pub observer: Digest,
     pub main: Vec<u8>,
     pub pending: slip_model::ownership::Pending,
@@ -1300,6 +1324,10 @@ pub struct Report {
     /// Section 44 of every accepted `ok` shard that has one, whatever its
     /// verdict, by plan position (§9.3; WP-180 fix round 4).
     ownership_pending: BTreeMap<u64, PendingAt>,
+    /// [`ownership_pending_blocks`] of the run's declaration (§9.3,
+    /// WP-290): `ownership_pending` bars the run, else each entry is the
+    /// limit `open_configuration`.
+    pending_blocks: bool,
     /// Section 47 of every accepted `ok` shard that has one, folded by
     /// `(file, line, column)` (§2.1 limit (iii), §9.4; WP-180 limit (iii)
     /// option (c)). Informational: does not affect the verdict.
@@ -1316,6 +1344,11 @@ pub struct Report {
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
+    /// Section 39 (`token_homes`, WP-294) of every accepted `ok` shard that
+    /// has it, by plan position, with the observer's main file and whether
+    /// its state is `verified`: the input of the cover check
+    /// ([`crate::tokens::cover`]).
+    token_homes: BTreeMap<u64, (Vec<u8>, bool, Vec<slip_model::TokenHomes>)>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
     /// plus `verify.ownership.cmdline_skipped_groups` and
@@ -1431,11 +1464,13 @@ impl Report {
             ownership: None,
             patterns: PatternsFold::default(),
             ownership_pending: BTreeMap::new(),
+            pending_blocks: ownership_pending_blocks(declared),
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
             predefine_skipped_includes: 0,
             cmdline_once_guard_skips: 0,
+            token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
             files: declared.files().cloned(),
             read_only_cuts: BTreeMap::new(),
@@ -1871,10 +1906,19 @@ impl Report {
     }
 
     /// The observers whose shard has section 44 (`ownership_pending`, §9.3;
-    /// WP-180 fix round 4), by plan position: each makes the run not
-    /// verified.
+    /// WP-180 fix round 4), by plan position, when the declaration has a
+    /// namespace rule ([`ownership_pending_blocks`]): each makes the run
+    /// not verified. Empty otherwise: the sections are then
+    /// [`Report::open_configurations`].
     pub fn ownership_pending(&self) -> impl Iterator<Item = &PendingAt> {
-        self.ownership_pending.values()
+        self.ownership_pending.iter().filter(|_| self.pending_blocks).map(|(_, p)| p)
+    }
+
+    /// The observers whose shard has section 44, by plan position, when
+    /// the declaration has no namespace rule (§9.3, WP-290): the limit
+    /// `open_configuration`, which bars nothing. Empty otherwise.
+    pub fn open_configurations(&self) -> impl Iterator<Item = (u64, &PendingAt)> {
+        self.ownership_pending.iter().filter(|_| !self.pending_blocks).map(|(&pos, p)| (pos, p))
     }
 
     /// Total count of read-only skipped conditional groups hidden by a
@@ -2462,9 +2506,8 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
                 let blame = finding_blame(ours, verdict);
-                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
-                {
-                    self.group(index, main, f, About { cause: *cause, field, reason });
+                for ((f, cause), about) in verdict.findings.iter().zip(&causes).zip(blame) {
+                    self.group(index, main, f, About { cause: *cause, ..about });
                 }
                 classes = ours
                     .and_then(|s| s.blame.as_ref())
@@ -2874,13 +2917,22 @@ impl Report {
         // whatever the verdict (`ours` refused it under no rule), after
         // the one check that can refuse the shard.
         if let Some(p) = &s.ownership_pending {
-            let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
+            let at = PendingAt {
+                sites: s.pending_sites,
+                observer: *observer,
+                main: main.to_vec(),
+                pending: p.clone(),
+            };
             self.ownership_pending.insert(index, at);
         }
         // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
         // skipped inclusions (WP-216 round 4): informational, folded across
         // every accepted `ok` shard (does not affect verdict).
         self.fold_limit_iii(index, main, s);
+        if let Some(t) = &s.token_homes {
+            let verified = state == State::Verified;
+            self.token_homes.insert(index, (main.to_vec(), verified, t.clone()));
+        }
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
         }
@@ -3177,6 +3229,7 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
+                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3198,6 +3251,7 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
+                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3226,7 +3280,7 @@ impl Report {
             self.stale_count,
             usize::from(run_wide_failure),
             0,
-            self.ownership_pending.len(),
+            self.ownership_pending().count(),
         )
     }
 
@@ -3488,6 +3542,14 @@ impl Report {
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
                 }
+                if let Some(a) = g.attempt {
+                    if let Some(k) = a.holder {
+                        members.push(("holder", digest(&k)));
+                    }
+                    if let Some(k) = a.outer {
+                        members.push(("outer", digest(&k)));
+                    }
+                }
                 obj(members)
             })
             .collect();
@@ -3571,6 +3633,12 @@ impl Report {
         }
         if self.has_rules() {
             members.push(("agreement", self.agreement_json()));
+        }
+        // §9.3, §9.4 (WP-290): only when a limit applies, so a run with a
+        // namespace rule keeps its report byte for byte.
+        let limits = self.limits_json();
+        if !limits.is_empty() {
+            members.push(("limits", Value::Array(limits)));
         }
         if let Some(o) = &self.ownership {
             members.push(("ownership", ownership_json(o, &self.ownership_counters)));
@@ -4119,10 +4187,9 @@ impl Report {
                 .collect();
             members.push(("surplus", Value::Array(surplus)));
         }
-        if !self.ownership_pending.is_empty() {
+        if self.ownership_pending().next().is_some() {
             let pending = self
-                .ownership_pending
-                .values()
+                .ownership_pending()
                 .map(|p| {
                     obj(vec![
                         ("observer", digest(&p.observer)),
@@ -4182,7 +4249,55 @@ impl Report {
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
+        members.extend(self.token_cover_json().map(|v| ("token_cover", v)));
         obj(members)
+    }
+
+    /// `agreement.token_cover` (`spec/verify.md` §9.4, WP-294): per declared
+    /// token some observer compared mapped, the observers that read it,
+    /// vouched it and had it covered, and the main files of those in which
+    /// it is not instantiated; `None` when there is none.
+    fn token_cover_json(&self) -> Option<Value> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        let listed: Vec<Value> = self
+            .token_cover()
+            .iter()
+            .map(|c| {
+                let not: Vec<Value> = c.not_instantiated.iter().map(|&i| bytes(mains[i])).collect();
+                obj(vec![
+                    ("token", uv(c.token)),
+                    ("read", uv(c.read)),
+                    ("vouched", uv(c.vouched)),
+                    ("covered", uv(c.covered)),
+                    ("not_instantiated", Value::Array(not)),
+                ])
+            })
+            .collect();
+        (!listed.is_empty()).then_some(Value::Array(listed))
+    }
+
+    /// The cover check over the run's `token_homes` (`crate::tokens`), in
+    /// plan order: `not_instantiated` indexes the observers that have the
+    /// section, in plan order.
+    pub fn token_cover(&self) -> Vec<crate::tokens::TokenCover> {
+        let observed: Vec<crate::tokens::Observed<'_>> = self
+            .token_homes
+            .values()
+            .map(|(_, verified, t)| crate::tokens::Observed { verified: *verified, tokens: t })
+            .collect();
+        crate::tokens::cover(&observed)
+    }
+
+    /// The declared tokens not instantiated in the run (residue
+    /// `not_instantiated`, `spec/edits.md` §8.4), each with the main files
+    /// of the observers in which it is not, ascending by token.
+    pub fn not_instantiated_tokens(&self) -> Vec<(u64, Vec<&[u8]>)> {
+        let mains: Vec<&[u8]> = self.token_homes.values().map(|(m, _, _)| m.as_slice()).collect();
+        self.token_cover()
+            .into_iter()
+            .filter(|c| !c.not_instantiated.is_empty())
+            .map(|c| (c.token, c.not_instantiated.iter().map(|&i| mains[i]).collect()))
+            .collect()
     }
 
     /// JSON object for section 64 (`read_only_cuts`, `spec/verify.md` §9.4):
@@ -4728,6 +4843,7 @@ impl Report {
             }
             self.ownership_pending_text(out);
             self.cmdline_skipped_text(out);
+            self.token_cover_text(out);
             for (&rule, &(references, observers)) in &self.surplus {
                 let _ = writeln!(
                     out,
@@ -4752,29 +4868,76 @@ impl Report {
         }
     }
 
+    /// The cover check's lines (`spec/verify.md` §9.4, WP-294): with a
+    /// declared token compared mapped, one line of counts, then one line per
+    /// token not instantiated and observer, at most [`TEXT_MAX`].
+    pub fn token_cover_text(&self, out: &mut String) {
+        let all = self.token_cover();
+        if all.is_empty() {
+            return;
+        }
+        let not = self.not_instantiated_tokens();
+        let why = if not.is_empty() {
+            ""
+        } else {
+            " (no observer instantiates them and no verified observer vouches the same copy: \
+             residue not_instantiated)"
+        };
+        let _ = writeln!(
+            out,
+            "dependent tokens: compared mapped {}, not instantiated {}{why}",
+            all.len(),
+            not.len(),
+        );
+        let lines: Vec<(u64, &[u8])> =
+            not.iter().flat_map(|(t, mains)| mains.iter().map(move |m| (*t, *m))).collect();
+        for (t, main) in lines.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "token not instantiated: #{t} in {}", path(main));
+        }
+        if lines.len() > TEXT_MAX {
+            let more = lines.len() - TEXT_MAX;
+            let _ = writeln!(out, "token not instantiated: {more} more (see the report)");
+        }
+    }
+
     /// The `ownership pending` lines of §9.4 (WP-180 fix round 4): one per
     /// observer whose shard has section 44, at most [`TEXT_MAX`], then
-    /// `ownership pending: <n> more (see the report)`. Also printed by
-    /// `slip check` among its detail lines.
+    /// `ownership pending: <n> more (see the report)`, when the section
+    /// bars the run ([`Report::ownership_pending`]); else the `limit
+    /// open_configuration` lines of the same observers (§9.4, WP-290),
+    /// capped the same way. Also printed by `rename` and `check` among
+    /// their detail lines.
     pub fn ownership_pending_text(&self, out: &mut String) {
-        for p in self.ownership_pending.values().take(TEXT_MAX) {
-            let at = if p.pending.line == 0 {
-                path(&p.pending.file)
-            } else {
-                format!("{}:{}:{}", path(&p.pending.file), p.pending.line, p.pending.column)
-            };
+        let pending: Vec<&PendingAt> = self.ownership_pending().collect();
+        for p in pending.iter().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
-                "ownership pending {} at {at} (no rule matched a key of {}; a dependency's own \
+                "ownership pending {} at {} (no rule matched a key of {}; a dependency's own \
                  build may enter the group)",
                 p.pending.causes.join(", "),
+                opener_at(&p.pending),
                 path(&p.main)
             );
         }
-        if self.ownership_pending.len() > TEXT_MAX {
-            let more = self.ownership_pending.len() - TEXT_MAX;
+        if pending.len() > TEXT_MAX {
+            let more = pending.len() - TEXT_MAX;
             let _ = writeln!(out, "ownership pending: {more} more (see the report)");
         }
+        let limits: Vec<&PendingAt> = self.open_configurations().map(|(_, p)| p).collect();
+        for p in limits.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "{}", open_configuration_line(&p.pending, &p.main));
+        }
+        if limits.len() > TEXT_MAX {
+            let more = limits.len() - TEXT_MAX;
+            let _ = writeln!(out, "limit open_configuration: {more} more (see the report)");
+        }
+    }
+
+    /// The `limits` member of the JSON report (§9.4, WP-290): one
+    /// `open_configuration` entry per observer whose section 44 does not
+    /// bar the run, in plan order. Empty when there is none.
+    fn limits_json(&self) -> Vec<Value> {
+        self.limits().iter().map(acceptance::Limit::to_json).collect()
     }
 
     /// Folds one `ok` shard's limit (iii) counts: its section 47
@@ -5427,6 +5590,28 @@ fn short(d: &Digest) -> String {
     let mut s = d.to_string();
     s.truncate(16);
     s
+}
+
+/// Where a section 44 opener is: `<file>:<line>:<column>`, or the file
+/// alone when the record gave it no line (§9.4).
+fn opener_at(p: &slip_model::ownership::Pending) -> String {
+    if p.line == 0 { path(&p.file) } else { format!("{}:{}:{}", path(&p.file), p.line, p.column) }
+}
+
+/// The line of one `open_configuration` limit (§9.4, WP-290), for the
+/// report, for `rename` and `check`, and for `apply` from the stored
+/// result: the opener first, so the user knows where to look, then the
+/// causes and the observer's main file `main`, both printed as every
+/// path of the report is.
+pub fn open_configuration_line(p: &slip_model::ownership::Pending, main: &[u8]) -> String {
+    format!(
+        "limit open_configuration at {} in {}: {} (a group this build skips holds an \
+         inclusion; a configuration no compile command enters may read the changed entities, \
+         and this run does not check it)",
+        opener_at(p),
+        path(main),
+        p.causes.join(", ")
+    )
 }
 
 fn path(bytes: &[u8]) -> String {

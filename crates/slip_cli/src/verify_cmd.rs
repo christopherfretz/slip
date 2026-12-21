@@ -239,7 +239,8 @@ pub(crate) fn verify_pass(
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+    options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if closed_world {
@@ -298,7 +299,13 @@ pub(crate) fn verify_pass(
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
-        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        if let Some(evidence) = &mut evidence {
+            let overlay = image.overlay_id();
+            let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
+            let expected = (o.id, a.round, binding);
+            collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
+        }
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
         let map = if report.has_residue_paths()
@@ -313,15 +320,7 @@ pub(crate) fn verify_pass(
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
-        if let Some(evidence) = &mut evidence {
-            let binding = slip_model::Binding {
-                overlay: image.overlay_id(),
-                declared: declared_id,
-                pre: pre_round,
-            };
-            let expected = (o.id, a.round, binding);
-            collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_ref());
-        } else if let (Some(sidecars), Some(shard)) = (&sidecars, &verify)
+        if let (None, Some(sidecars), Some(shard)) = (&evidence, &sidecars, &verify)
             && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
         {
             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
@@ -330,7 +329,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, a.findings as usize, &|pos| {
+        .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
@@ -386,13 +385,10 @@ fn collect_ladder(
     sidecars: Option<&Sidecars<'_>>,
     last: &HashMap<Digest, Option<Digest>>,
     (observer, round, binding): (Digest, u64, slip_model::Binding),
-    verify: Option<&Shard>,
+    verify: Option<&mut Shard>,
 ) {
     let Some(shard) = verify else { return };
-    if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
-        return;
-    }
-    let data = sidecars
+    let bound = sidecars
         .filter(|s| {
             s.single.get(&observer) == Some(&true)
                 && shard.observer == observer
@@ -400,11 +396,28 @@ fn collect_ladder(
                 && shard.phase == Phase::Verify
                 && shard.binding == Some(binding)
         })
-        .and_then(|s| {
-            crate::verify_diagnostics::read_ladder(s.dir, s.plan, (*last.get(&observer)?)?, shard)
-        })
+        .zip(last.get(&observer).copied().flatten());
+    if let Some(verdict) = &mut shard.verdict {
+        if !verdict.findings.is_empty()
+            && let Some((s, id)) = bound
+        {
+            crate::verify_diagnostics::restore_sources(s.dir, s.plan, id, verdict);
+        }
+        return;
+    }
+    if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
+        return;
+    }
+    let data = bound
+        .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
     evidence.insert(observer, data);
+}
+
+// The in-process planner needs every made key for repair. Standalone
+// verify (including harness selections) retains its display limit.
+fn ownership_limit(a: &VerifyArgs, migration: bool) -> usize {
+    if migration && a.harness_selection.is_none() { usize::MAX } else { a.findings as usize }
 }
 
 // An unchanged candidate outside the overlay needs the exact pre-shard
@@ -728,10 +741,12 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -768,6 +783,7 @@ mod tests {
             cpu_ns: 0,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }
     }
 
@@ -830,6 +846,93 @@ mod tests {
     }
 
     #[test]
+    fn wp465_finding_points_require_one_matching_attempt_and_a_whole_sidecar() {
+        use crate::verify_diagnostics::{Evidence, UnitEvidence, write_ladder};
+        use slip_model::overlay::Content;
+        use slip_model::verdict::{
+            Finding, FindingKind, Site, SourcePoint, Verdict, VerdictKind, Where,
+        };
+        let dir = case_scratch::Scratch::in_temp("wp465-points").unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let binding = slip_model::Binding {
+            overlay: Some(Digest([2; 32])),
+            declared: Digest([3; 32]),
+            pre: 1,
+        };
+        let mut parsed = Shard::from_bytes(&shard(observer, "unused")).unwrap();
+        parsed.binding = Some(binding);
+        parsed.outcome =
+            Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() };
+        parsed.inputs = Some(vec![]);
+        parsed.names = Some(slip_model::names::Names::default());
+        parsed.digests = Some(slip_model::digests::Digests {
+            scheme: slip_model::digests::SCHEME,
+            tu: slip_model::digests::tu_digest(&[]),
+            groups: vec![],
+            alt: None,
+        });
+        let site = |offset, byte| Site {
+            file: b"/src/u.cpp".to_vec(),
+            line: 1,
+            column: 99,
+            source: Some(SourcePoint {
+                offset,
+                buffer: Content { size: 50, content: Digest([byte; 32]) },
+            }),
+            ..Site::default()
+        };
+        let place = Where { pre: site(3, 5), post: site(0, 6) };
+        parsed.verdict = Some(Verdict {
+            kind: VerdictKind::Mismatch,
+            pre: plan,
+            rules: plan,
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: 1,
+            findings: vec![Finding {
+                kind: FindingKind::Changed,
+                key: Some(Digest([0x10; 32])),
+                file: b"/src/u.cpp".to_vec(),
+                name: String::new(),
+                pre: Some(plan),
+                post: Some(observer),
+                location: Some(place.clone()),
+            }],
+        });
+        let bytes = parsed.to_bytes();
+        let id = content_id(&bytes).unwrap();
+        let read = |jobs, expected| {
+            let run = record(jobs);
+            let mut decoded = Shard::from_bytes(&bytes).unwrap();
+            let sidecars = Sidecars::new(&dir, plan, &run);
+            collect_ladder(
+                &mut Evidence::new(),
+                Some(&sidecars),
+                &last_shards(&run),
+                (observer, 0, expected),
+                Some(&mut decoded),
+            );
+            assert_eq!(decoded.to_bytes(), bytes);
+            decoded.verdict.unwrap().findings.remove(0).location.unwrap()
+        };
+        let good = || vec![job(observer, Some(id))];
+        let empty = read(good(), binding);
+        assert!(empty.pre.source.is_none() && empty.post.source.is_none());
+        write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
+        assert_eq!(read(good(), binding), place);
+        assert_eq!(read(good(), slip_model::Binding { pre: 2, ..binding }), empty);
+        assert_eq!(read(vec![job(observer, Some(id)), job(observer, Some(id))], binding), empty);
+        let path = dir.join(format!("{id}.points"));
+        let mut encoded = std::fs::read(&path).unwrap();
+        encoded.pop();
+        std::fs::write(&path, encoded).unwrap();
+        assert_eq!(read(good(), binding), empty);
+    }
+
+    #[test]
     fn wp465_ladder_sidecar_binds_the_image_attempt_and_each_input() {
         use crate::verify_diagnostics::{
             Diagnostic, Evidence, Kind, Site, UnitEvidence, write_ladder,
@@ -864,7 +967,7 @@ mod tests {
                 Some(&sidecars),
                 &last_shards(&run),
                 (observer, 0, expected),
-                Some(&diagnosed),
+                Some(&mut diagnosed.clone()),
             );
             evidence.remove(&observer).unwrap()
         };

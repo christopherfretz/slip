@@ -336,6 +336,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let u_out = digest(&input, &u_opts);
                 for needle in spec.existing_names {
@@ -366,6 +367,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
                 reach_net: false,
+                tokens: &[],
             };
             let base = digest(&input, &opts);
             let tables = spec
@@ -412,6 +414,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             fixed: Vec::new(),
             rebuilt: slip_digest::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
+            token_homes: Vec::new(),
             skipped_group_opener: None,
             cmdline_skipped_groups: Vec::new(),
             predefine_skipped_includes: 0,
@@ -475,6 +478,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             rule_use: false,
             owned_lists: false,
             reach_net: false,
+            tokens: &[],
         };
         let base = digest(&input, &opts);
         let tables = spec
@@ -706,10 +710,12 @@ fn fold_results(
             consulted: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -3798,6 +3804,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             rule_use: true,
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let tables = RelaxTables::from_written_refs(&ast.written_refs, None);
                         let out_ns = digest_relaxed(
@@ -3819,6 +3826,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             rule_use: false,
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let out_empty = digest_relaxed(
                             &input,

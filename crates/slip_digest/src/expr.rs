@@ -1170,6 +1170,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));
@@ -1298,6 +1299,7 @@ mod tests {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     RESCAN_STACK.with(|c| c.set(rescan));

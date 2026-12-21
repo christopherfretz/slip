@@ -265,10 +265,12 @@ impl Run {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -575,9 +577,10 @@ pub fn result_of(
         spellings: c.spellings.clone(),
         residue: residue.to_vec(),
         exempt: vec![],
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens.clone(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: c.run_reasons.clone(),
+        limits: c.limits.clone(),
     }
 }
 
