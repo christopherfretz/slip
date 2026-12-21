@@ -1,0 +1,259 @@
+{
+  "adl_reach_lost": 0,
+  "assumptions": {
+    "a5": {
+      "allowed": [],
+      "enabled": true,
+      "refused": [],
+      "requested": true,
+      "unknown_dependencies": 0
+    },
+    "a6": {
+      "closed": [],
+      "closed_cuts": 0,
+      "enabled": true,
+      "incomplete_cuts": 0,
+      "macro_neutrality": [],
+      "refused": [],
+      "refused_cuts": 0,
+      "requested": true,
+      "waived_arms": 0
+    },
+    "a8": {
+      "closed_cuts": 6,
+      "closed_groups": 1,
+      "enabled": true,
+      "hazards": [
+        {
+          "commands": 1,
+          "cuts": 6,
+          "instances": 1,
+          "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:2@32-36 opener=<root>/src/tied.h:2@32-36 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        },
+        {
+          "commands": 1,
+          "cuts": 6,
+          "instances": 1,
+          "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        },
+        {
+          "commands": 1,
+          "cuts": 6,
+          "instances": 1,
+          "record": "R4H3GapMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}"
+        }
+      ],
+      "record_bytes": "<normalized>",
+      "records": 3,
+      "records_omitted": 0,
+      "refused": [],
+      "refused_groups": [],
+      "requested": true
+    },
+    "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
+  },
+  "carried_pending": [],
+  "carried_pending_by_cause": {},
+  "carried_pending_count": 0,
+  "changed_files": [
+    "<root>/src/first.cpp",
+    "<root>/src/tied.h"
+  ],
+  "closed_world": true,
+  "from": "legacy",
+  "frozen_observers": [],
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": [],
+  "line_directives": 0,
+  "line_shifting_edits": 0,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.joined": 0,
+  "m4.rq.judge.offered_refusals": 0,
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "max_rounds": 4,
+  "overlay": "<normalized>",
+  "paired_routes": 0,
+  "phases": {
+    "apply": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    },
+    "coordinator": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    },
+    "plan": "<normalized>",
+    "survey": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    }
+  },
+  "pin_budget": 1,
+  "pins_added": 0,
+  "pins_over_budget": false,
+  "plan": "<normalized>",
+  "plan_state": "complete",
+  "policy": [],
+  "refutations": [],
+  "rounds": [
+    {
+      "basis_id": "<normalized>",
+      "basis_verified": true,
+      "block_refusals": {},
+      "blocked_by_fold": 0,
+      "contested": {},
+      "edit_set_id": "<normalized>",
+      "edit_set_state": "accepted",
+      "edits": 5,
+      "fallback_added": 0,
+      "fallback_total": 0,
+      "fold_error": null,
+      "fold_error_detail": null,
+      "frozen_added": 0,
+      "frozen_total": 0,
+      "h_violation": 0,
+      "hf_roots": 0,
+      "hf_span_roots": 0,
+      "hf_uncovered_macro_stayers": 0,
+      "hf_uncovered_stayers": 0,
+      "indeterminate": {},
+      "judge_passes": [],
+      "judge_unattributed": 0,
+      "judge_unattributed_observers": [],
+      "lookup_retries": 0,
+      "m4.rq.cert.plan": 0,
+      "m4.rq.cert.post": 0,
+      "m4.rq.judge.blinded": 0,
+      "m4.rq.judge.joined": 0,
+      "m4.rq.judge.offered_refusals": 0,
+      "m4.rq.judge.pair_fallback": 0,
+      "m4.rq.judge.pair_pins": 0,
+      "m4.rq.judge.passes": 0,
+      "m4.rq.judge.pre_pin": {},
+      "m4.rq.judge.refuted": 0,
+      "m4.rq.judge.unobserved": 0,
+      "macro_block_new_pins_by_cause": {},
+      "macro_edited_t1": 0,
+      "macro_edited_t2": 0,
+      "macro_held": 0,
+      "macro_pin_none": 0,
+      "macro_pin_none_by_reason": {},
+      "movers": 4,
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "pin_none_by_reason": {},
+      "pin_none_files": 0,
+      "pins_added": 0,
+      "pins_hf_only": 0,
+      "pins_per_use": 0,
+      "pins_total": 0,
+      "placement_assumptions": {
+        "A8-observed-unit": 1
+      },
+      "planned": 1,
+      "publication": {
+        "checked": true,
+        "frozen_added": 0,
+        "holders_added": 0,
+        "missing": [],
+        "no_pre_image": [],
+        "nomination_only": 0,
+        "pins_added": 0,
+        "rejected": [],
+        "unverified": 0,
+        "verify_round": 9223372036854775808
+      },
+      "requalify_refusals": {},
+      "round": 1,
+      "s8_units": 0,
+      "sites_by_reason": {},
+      "stay_not_honoured": 0,
+      "stay_seeds_by_rule": {
+        "S2": 1,
+        "S7": 1
+      },
+      "stay_set_size": 2,
+      "stayers": 2,
+      "stop_reason": "refusal_free",
+      "t2_entities": [
+        {
+          "declaration": "<root>/src/tied.h",
+          "key": "76f5af0214e940ad7ebf0d2553e8dfaa122f4e02c6519aa0e899f129392324a5",
+          "name": "bx"
+        }
+      ],
+      "unparsed": 0,
+      "wall_ns": "<normalized>",
+      "wrap_causes": {},
+      "wraps": 2
+    }
+  ],
+  "rounds_run": 1,
+  "sides": {
+    "movers_len": 4,
+    "stayers_len": 2
+  },
+  "stayer_census": {
+    "by_rule": {
+      "S2:declared_only": 1,
+      "S7:dependent_to_primary": 1
+    },
+    "moved_pct": 66.7,
+    "movers": 4,
+    "pinned_by_class": {},
+    "stayers": 2
+  },
+  "stop_reason": "refusal_free",
+  "to": "acme",
+  "tool_kiln": "<normalized>",
+  "tool_slip": "0.0.0",
+  "udir_witness": {},
+  "units": [
+    {
+      "edited": true,
+      "final_map_failed": false,
+      "final_refusal_reasons": [],
+      "frozen": false,
+      "frozen_round": null,
+      "main_path": "<root>/src/first.cpp",
+      "observer": "<normalized>",
+      "refusal_reasons": [],
+      "round0_status": "ok",
+      "round_evidence": [
+        {
+          "digest_indeterminate": {},
+          "h_violation": 0,
+          "map_failure": null,
+          "refusal_reasons": [],
+          "round": 1,
+          "rq_dropped": {},
+          "rq_emitted": {
+            "reroot": 4
+          },
+          "rq_retained": {}
+        }
+      ],
+      "survey_digest_indeterminate": {}
+    }
+  ],
+  "unobserved_count": 0,
+  "unobserved_files": [],
+  "unread_owned_headers": [],
+  "unread_owned_headers_count": 0
+}

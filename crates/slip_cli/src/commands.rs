@@ -559,13 +559,44 @@ pub fn entries_on_disk(o: &slip_model::transform::Ownership) -> std::result::Res
     Ok(())
 }
 
+thread_local! {
+    static WORKER_PROGRAM_OVERRIDE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs [`dispatch`] with a caller-supplied worker executable path instead of
+/// `std::env::current_exe()` (WP-482: lets integration tests verify the
+/// coordinator's refusal when workers run another binary).
+#[doc(hidden)]
+pub fn dispatch_with_worker_program(
+    invocation: Invocation,
+    worker_program: PathBuf,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WORKER_PROGRAM_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow_mut().replace(worker_program));
+    let _reset = Reset(prev);
+    dispatch(invocation, out, err)
+}
+
 /// The worker command (§8.2): this executable, `__worker` with the same
 /// `--worker-jobs` the pool is given and `--worker-stack`, without the
 /// coordinator's `KILN_*` variables. `verify` appends its own two options
 /// (§8.7).
 pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
-    let program = std::env::current_exe()
-        .map_err(|e| Failure::Input(format!("cannot find the slip executable: {e}")))?;
+    let program = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow().clone()).map_or_else(
+        || {
+            std::env::current_exe()
+                .map_err(|e| Failure::Input(format!("cannot find the slip executable: {e}")))
+        },
+        Ok,
+    )?;
     let env_remove = std::env::vars_os()
         .map(|(name, _)| name)
         .filter(|name| args::os_bytes(name).starts_with(b"KILN_"))

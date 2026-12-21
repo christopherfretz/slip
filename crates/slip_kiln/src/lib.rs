@@ -132,7 +132,7 @@ mod written_ops;
 pub use check::KilnCheck;
 pub use lookups::Lookups;
 pub use parse::{
-    ParseOptions, Tokens, Unit, parse_observer, parse_observer_with,
+    EffectiveRecording, ParseOptions, Tokens, Unit, parse_observer, parse_observer_with,
     parse_with_migration_diagnostics,
 };
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};

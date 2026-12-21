@@ -760,7 +760,7 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 1, not 3",
+            "protocol violation: Ready for protocol 1, not 4",
         ),
         (
             WorkerCommand {

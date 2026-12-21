@@ -1938,7 +1938,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
         [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
-        [--slip <path>] [--verify-timeout <seconds>] [--keep]
+        [--slip <path>] [--verify-timeout <seconds>] [--iteration]
+        [--reuse-store <dir>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
 
@@ -2351,11 +2352,12 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 
 ```
 cargo xtask corpus target list
-cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
-        [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--iteration]
+        [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+        [--verify-timeout <seconds>] [--history-dir <dir>]
         [--test-timeout <seconds>] [--fresh-baseline]
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
-        --no-tests, --keep and --fresh-baseline]
+        --no-tests, --iteration, --reuse-store, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
 
@@ -2451,8 +2453,33 @@ in `verified_by_outcome`.
     the totals only when not zero, so `corpus migrate`'s results keep their
     shape). The other units keep their outcome. The result and the history
     line carry `plan_only: true`.
-  - `-j`, `--slip`, `--verify-timeout` and `--keep` are `corpus migrate`'s;
-    `-j` overrides the row's `jobs`.
+  - `--iteration` (WP-480, available on both `corpus migrate` and
+    `corpus target run`): skips the harness's independent step 2b (`slip parse`
+    + `slip verify` in a clean store) and instead reads per-command verify
+    counts from the tool's own last judge verify pass in the migrate store
+    (refused with an error if the driver produced none for the published
+    overlay, or if any selected verify shard of that judge pass is `Diagnosed`
+    with `errors > 0`, since migration diagnostic sidecars are not kept in the
+    store after `slip migrate run` exits). Every summary line, result line, and JSON record carries fixed
+    fields `audit=skipped`, `verify_source=tool_judge`, and `met=false`
+    regardless of the run's numbers; result JSON is written to an
+    `*.iteration.json` / `*.iteration.tests.json` sibling so run-of-record
+    files are untouched, and no line is appended to `bench/history/` (keeps the
+    tracked convergence curves strictly runs of record). Without `--iteration`,
+    output and records are byte-for-byte unchanged. **Rule: iteration figures
+    are never quoted as figures of record.**
+  - `--reuse-store <dir>` (WP-480, available on both `corpus migrate` and
+    `corpus target run`; relative paths resolve under the repository): keeps
+    the migrate store at `<dir>` across runs so `slip migrate run` reuses valid
+    round-0 survey shards through its existing content keys (`spec/migrate.md`
+    §10: plan, observer, binary digest, rule, ownership, inputs, and negatives;
+    filtered databases are written to a content-addressed path under
+    `<dir>/filtered-dbs/` so identical selections keep the same plan id). Prints
+    `step survey reuse: reused=<n> recomputed=<m>` and records `survey_reused`
+    and `survey_recomputed` from the store's round-0 run records and shards.
+    Step 2b, whenever it runs, still uses its own clean `verify-store`.
+  - `-j`, `--slip`, `--verify-timeout`, `--iteration`, `--reuse-store` and
+    `--keep` are `corpus migrate`'s; `-j` overrides the row's `jobs`.
   - The result is `bench/results/targets/<target>.json` (§6.6's result with
     `target` first, the selection's `target_tests`, `excluded` and
     `closure_units`, and a `closure` object of the closure's targets, units

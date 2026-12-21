@@ -628,7 +628,8 @@ captured to the attempt's log file.
 |---|---|---|
 | to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>` |
 | to worker | `Exit = 2` | — |
-| to coordinator | `Ready = 1` | `protocol: uv` (3), `tool: str` |
+| to worker | `Image = 3` | `dev: uv`, `ino: uv`, `digest: digest` |
+| to coordinator | `Ready = 1` | `protocol: uv` (4), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
 
@@ -643,9 +644,14 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
-**Protocol 3.** The protocol number is 3 since WP-172, which added `files`
-after `post` on `Job`; protocol 2 (M2) had `transform` and `post` only,
-and protocol 1 (M0, M1 before the verify command) had none of the three.
+**Protocol 4.** The protocol number is 4 since WP-482, which added `Image = 3`
+(an optional coordinator executable identity hint sent at most once before the
+first `Job`; on Linux the coordinator pins its open `/proc/self/exe` and sends
+`(dev, ino, digest)`, and the worker accepts `digest` only if `fstat` on its
+own `/proc/self/exe` matches `(dev, ino)`, otherwise hashing locally). Protocol
+3 (WP-172) added `files` after `post` on `Job`; protocol 2 (M2) had `transform`
+and `post` only, and protocol 1 (M0, M1 before the verify command) had none of
+the three.
 The three optional fields carry what a job needs beyond its observer:
 
 - `transform`, for a map job that runs a transform after the parse and
@@ -754,7 +760,9 @@ record, with its attempt number.
   (64 MiB).
 - **`serve`.** Sends `Ready { protocol: PROTOCOL, tool }`. Then, until `max_jobs`
   jobs have been answered: reads a frame (end of input: returns `Ok`);
-  `Exit` returns `Ok`; a frame that does not decode, or is over
+  `Exit` returns `Ok`; `Image` is accepted at most once before the first `Job`
+  (delivered to `Task::coordinator_image`; a second `Image` or one after any
+  job returns `InvalidData`); a frame that does not decode, or is over
   `FRAME_MAX`, returns an `InvalidData` error (the worker's `main` then
   exits non-zero, which the coordinator sees as a crash). `max_jobs = 0`
   sends `Ready` and returns without reading.
@@ -773,9 +781,9 @@ record, with its attempt number.
   (`clip_message`) by `serve`, since it only ever becomes a shard message.
 - **`cpu_ns`** is user plus system time of the whole process from
   `/proc/self/stat` (fields 14 and 15, in units of `USER_HZ` = 100), as the
-  difference since the end of the previous job, or since `serve` started
-  for the first job, so the jobs of one worker add up to its CPU time
-  after startup. 0 if unavailable.
+  difference since the end of the previous job, or since process start for
+  the first job (including worker startup and any image identity check), so
+  the jobs of one worker add up to its total CPU time. 0 if unavailable.
 - **`peak_rss`** is `VmHWM` of `/proc/self/status`, read before `Done`.
   Before every job but the first, `serve` writes `5` to
   `/proc/self/clear_refs`; if that fails, that job's `peak_rss` is 0.
@@ -898,15 +906,19 @@ record, with its attempt number.
 `slip_exec::worker`:
 
 ```rust
-pub const PROTOCOL: u64 = 3;
+pub const PROTOCOL: u64 = 4;
 pub const FRAME_MAX: usize = 64 << 20;
 pub struct Job { pub store: Vec<u8>, pub plan: Digest, pub phase: Phase, pub round: u64, pub observer: Observer,
                  pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
 pub struct Post { pub pre: u64, pub declared: Digest, pub image: PostImage }
 pub enum PostImage { Tree(Vec<(Vec<u8>, Vec<u8>)>), Overlay(Digest) }   // (subject, post), ascending
 impl Job { pub fn store_path(&self) -> &Path; }
-pub trait Task { fn run(&mut self, job: &Job) -> Result<Shard, String>; }   // §5.1
-pub enum ToWorker { Job(Box<Job>), Exit }
+pub struct ImageIdentity { pub dev: u64, pub ino: u64, pub digest: Digest }
+pub trait Task {
+    fn coordinator_image(&mut self, _image: ImageIdentity) {}
+    fn run(&mut self, job: &Job) -> Result<Shard, String>;
+}   // §5.1
+pub enum ToWorker { Job(Box<Job>), Exit, Image(ImageIdentity) }
 pub enum ToCoordinator { Ready { protocol: u64, tool: String },
                          Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64 },
                          Failed { observer: Digest, message: String } }
@@ -924,7 +936,8 @@ pub fn cpu_ns_from_stat(text: &str) -> Option<u64>;
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration;                     // 1 h
 pub struct WorkerCommand { pub program: PathBuf, pub args: Vec<OsString>, pub env_remove: Vec<OsString> }
 pub struct Options { pub jobs: usize, pub admission: admission::Config, pub observer_timeout: Option<Duration>,
-                     pub worker_jobs: u64, pub sample_interval: Duration, pub tool_slip: String, pub tool_kiln: String }
+                     pub worker_jobs: u64, pub sample_interval: Duration, pub tool_slip: String, pub tool_kiln: String,
+                     pub image_identity: Option<ImageIdentity> }
 impl Options { pub fn new(jobs: usize, admission: admission::Config) -> Options; }   // the others at their defaults
 pub struct Summary { pub run: RunRecord, pub run_path: PathBuf, pub statuses: [u64; 4], pub ends: [u64; 5],
                      pub outcomes: Vec<ObserverOutcome> }

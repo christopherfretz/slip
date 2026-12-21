@@ -1,0 +1,10 @@
+=== placement-hazards.0 ===
+cuts=4 commands=1 instances=1 R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:2@32-36 opener=<root>/src/tied.h:2@32-36 arms=[] observed={order=Before obligation=agreement demoted=true}
+cuts=4 commands=1 instances=1 R2UnstableMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}
+cuts=4 commands=1 instances=1 R4H3GapMacro UnknownText waived=A8-observed-unit at=<root>/src/tied.h:5@64-68 opener=<root>/src/tied.h:5@64-68 arms=[] observed={order=Before obligation=agreement demoted=true}
+# instances
+command=<observer> record=1 raised=<root>/src/tied.h<<root>/src/first.cpp:1@0-17#1 obligation=-
+command=<observer> record=2 raised=<root>/src/tied.h<<root>/src/first.cpp:1@0-17#1 obligation=-
+command=<observer> record=3 raised=<root>/src/tied.h<<root>/src/first.cpp:1@0-17#1 obligation=-
+=== placement-hazards.1 ===
+=== placement-hazards.2 ===
