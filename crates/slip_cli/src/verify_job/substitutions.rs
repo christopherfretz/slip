@@ -1,4 +1,4 @@
-//! Translate pre-image coordinates before the comparison. No FileId or
+//! Translate pre-image coordinates before the comparison. No `FileId` or
 //! entry ordinal is meaningful between two parses.
 use slip_model::overlay::Overlay;
 use slip_model::relaxed::{AttemptFeed, EntryPoint};
@@ -8,6 +8,19 @@ fn translate(point: &mut Option<EntryPoint>, overlay: &Overlay, end: bool) -> bo
     let Some((path, offset)) = point else { return true };
     let Some(index) = overlay.find(path) else { return true };
     let file = &overlay.files[index];
+    // A single opaque replacement of the entire file conveys precisely
+    // the coordinates available on a two-tree comparison. Leave the
+    // original location intact. It must compare exactly, including path,
+    // both endpoints and occurrence order. Never pair by shape or offset
+    // from the start of an arbitrary replacement.
+    if let [span] = file.spans.as_slice()
+        && span.pre_lo == 0
+        && span.pre_hi == file.pre.size
+        && span.post_lo == 0
+        && span.post_hi == file.post.size
+    {
+        return true;
+    }
     let at = file.spans.partition_point(|s| {
         s.pre_hi < *offset || (s.pre_hi == *offset && (!end || s.pre_lo < *offset))
     });
@@ -77,4 +90,64 @@ pub(super) fn records(left: &[AttemptFeed], right: &[AttemptFeed]) -> Vec<Attemp
     }
     records.sort();
     records
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::Digest;
+    use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+
+    fn overlay(spans: Vec<OverlaySpan>) -> Overlay {
+        let content = Digest([0; 32]);
+        Overlay {
+            edits: content,
+            files: vec![OverlayFile {
+                path: b"/a.h".to_vec(),
+                pre: Content { size: 40, content },
+                post: Content { size: 43, content },
+                spans,
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        }
+    }
+
+    #[test]
+    fn wp494_entry_translation_observes_both_boundaries_and_insertion_affinity() {
+        let edits = overlay(vec![
+            OverlaySpan { pre_lo: 3, pre_hi: 5, post_lo: 3, post_hi: 6 },
+            OverlaySpan { pre_lo: 12, pre_hi: 12, post_lo: 13, post_hi: 15 },
+        ]);
+        for (before, end, expected) in [
+            (2, false, 2),
+            (3, false, 3),
+            (5, true, 6),
+            (12, true, 13),
+            (12, false, 15),
+            (13, false, 16),
+            (40, true, 43),
+        ] {
+            let mut p = Some((b"/a.h".to_vec(), before));
+            assert!(translate(&mut p, &edits, end));
+            assert_eq!(p.unwrap().1, expected);
+        }
+        let mut interior = Some((b"/a.h".to_vec(), 4));
+        assert!(!translate(&mut interior, &edits, false));
+        let mut untouched = Some((b"/b.h".to_vec(), 4));
+        assert!(translate(&mut untouched, &edits, false));
+        assert_eq!(untouched.unwrap().1, 4);
+    }
+
+    #[test]
+    fn wp494_opaque_whole_file_keeps_original_positions() {
+        let edits = overlay(vec![OverlaySpan { pre_lo: 0, pre_hi: 40, post_lo: 0, post_hi: 43 }]);
+        for offset in [0, 11, 40] {
+            let mut p = Some((b"/a.h".to_vec(), offset));
+            assert!(translate(&mut p, &edits, false));
+            assert_eq!(p.unwrap().1, offset);
+        }
+    }
 }

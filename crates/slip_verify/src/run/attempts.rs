@@ -22,7 +22,7 @@ pub(super) struct Command {
 }
 
 impl Command {
-    pub fn new(observer: Digest, main: &[u8], records: &[AttemptBlame]) -> Self {
+    pub fn from_records(observer: Digest, main: &[u8], records: &[AttemptBlame]) -> Self {
         let mut cmd =
             Self { observer, main: main.to_vec(), evidence: Vec::new(), unplaced: BTreeMap::new() };
         for row in records {

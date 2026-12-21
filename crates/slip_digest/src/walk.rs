@@ -633,6 +633,8 @@ pub(crate) struct Walk<'a> {
     pub op_counts: crate::operands::Counts,
     /// The counters of substitution units (`subst::counters`).
     pub subst_counts: crate::subst::Counts,
+    /// One Kiln membership computation shared by strict sums and the detailed walk.
+    pub subst_index: Option<slip_kiln::kiln::ast::written_refs::SubstOutcomeIndex>,
     /// The operand scan is walking a substitution root (§2.5).
     pub in_root: bool,
     /// The operand unit of the entity's unit `units::write` wrote last,
@@ -1060,6 +1062,7 @@ impl<'a> Walk<'a> {
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             subst_counts: crate::subst::Counts::default(),
+            subst_index: None,
             in_root: false,
             pending_operands: None,
             part_operands: Vec::new(),

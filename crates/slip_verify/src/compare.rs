@@ -1345,16 +1345,12 @@ fn compare_derived(
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
     for &(key, pk, qk) in derived {
-        if let Some(cx) = relaxed
-            && let Some(equal) = substitutions::equal(cx, key, pk, qk)
-        {
+        if let Some(equal) = substitutions::equal(relaxed, key, pk, qk) {
             if !equal {
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
-            } else {
-                if pk.iter().chain(qk).any(|o| o.indeterminate) {
-                    equal_outcomes.push(key);
-                    findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
-                }
+            } else if pk.iter().chain(qk).any(|o| o.indeterminate) {
+                equal_outcomes.push(key);
+                findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
             }
             continue;
         }

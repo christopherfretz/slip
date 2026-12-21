@@ -7,6 +7,15 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::source::Loc;
 use slip_model::relaxed::{AttemptFeed, EntryPoint, OutcomeRow, SubstitutionOutcome};
 
+pub(super) fn membership_tag(m: KeyOutcomeMembership) -> u64 {
+    match m {
+        KeyOutcomeMembership::InOutcome => 1,
+        KeyOutcomeMembership::EvidenceOnly => 2,
+        KeyOutcomeMembership::Unplaced(reason) => 3 + reason as u64,
+        _ => 0,
+    }
+}
+
 fn point(w: &Walk<'_>, loc: Loc) -> Option<EntryPoint> {
     let (file, offset) = w.sm.file_and_offset(w.sm.spelling_loc(loc))?;
     Some((w.cached_file_path(file).to_vec(), u64::from(offset)))
@@ -110,13 +119,15 @@ fn project(w: &mut Walk<'_>, h: &SubstKeyOutcomeHandles) -> SubstitutionOutcome 
 pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     let ast = w.ast;
     let refs = &ast.written_refs;
-    let index = ast.subst_outcome_index();
+    let Some(index) = w.subst_index.take() else { return Vec::new() };
     let keys: FastMap<_, _> = written
         .iter()
         .filter_map(|u| Some((u.part.as_deref()?.substitution.as_ref()?.key?, u)))
         .collect();
     let mut result = Vec::with_capacity(keys.len());
-    for (&id, u) in &keys {
+    // The hash table only answers owner queries. Visit in recorded order.
+    for u in written {
+        let Some(id) = u.substitution().and_then(|part| part.key) else { continue };
         let h = ast.subst_key_outcome_handles(id, w.sm);
         let membership = index.key_membership(id);
         let outcome =

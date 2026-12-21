@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
-//! stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
+//! stream := k: uv, form: uv 6, membership: uv, outcome: uv, [deduced: list<ArgView> for k=1],
 //!           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
 //!           attempt for Failed or Rejected
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
@@ -71,8 +71,9 @@ pub(crate) mod outcomes;
 /// (`SubstKind` counts from 1), so a sentinel never shares a name with a
 /// key's unit.
 pub(crate) const SENTINEL: u64 = 0;
-/// `form` 5: roots, rows and mapped delegation identities (267r2 §4.1).
-const FORM_B: u64 = 5;
+/// Form 6 adds Kiln membership and delegation roles to the strict sum.
+/// A change of role alone must reach the detailed comparison.
+const FORM_B: u64 = 6;
 /// Counter slots for the known kinds and slot 0 for an unknown kind.
 const KIND_SLOTS: usize = SubstKind::ALL.len() + 1;
 
@@ -144,6 +145,8 @@ pub(crate) struct SubstPart {
     pub disc: Digest,
     /// Kiln's key (`None` for a sentinel).
     pub key: Option<SubstKeyId>,
+    /// Kiln's answer for the strict sum and its trace.
+    membership: u64,
     /// Whether this unit describes a failed substitution attempt.
     pub attempt: bool,
     /// The kind of `D`'s key, which names the unit (`None` for a
@@ -341,6 +344,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     }
     w.subst_counts.unkeyed = unkeyed;
     let mut local = false;
+    let index = w.ast.subst_outcome_index();
     for (id, key) in refs.subst_keys() {
         let i = slot_of(key.kind);
         w.subst_counts.keys[i] += 1;
@@ -372,8 +376,10 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             local = true;
             continue;
         }
-        written.push(write_key(w, id, misses.contains(&key.template)));
+        let membership = outcomes::membership_tag(index.key_membership(id));
+        written.push(write_key(w, id, misses.contains(&key.template), membership));
     }
+    w.subst_index = Some(index);
     if local {
         written.push(sentinel(w, LOCAL, "local", &Subject::None, empty_file()));
     }
@@ -455,6 +461,7 @@ fn sentinel(
                 k: SENTINEL,
                 disc,
                 key: None,
+                membership: 0,
                 attempt: false,
                 parent_kind: None,
                 root: true,
@@ -518,7 +525,7 @@ fn write_default_index(ast: &Ast, s: &mut Stream, parameter: Option<DeclId>) {
 }
 
 /// The unit of substitution key `id` (WP-153 §3.3, §3.4).
-fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
+fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool, membership: u64) -> Written {
     let key = *w.ast.written_refs.subst_key(id);
     let owner_decl = w.entity(key.template);
     let disc = disc(w, key);
@@ -529,7 +536,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     };
     let saved = w.take_unit();
     let mut s = Stream::new();
-    let evidence = stream(w, &mut s, id, row_miss);
+    let evidence = stream(w, &mut s, id, row_miss, membership);
     crate::own_spelling::write_unit_list(w, &mut s);
     let templated = w.unit.has_templated_stream;
     let (finished, mut causes) = s.finish_unit(UNIT_TAG);
@@ -592,6 +599,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 k: kind_tag,
                 disc: disc.digest,
                 key: Some(id),
+                membership,
                 attempt: matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected),
                 parent_kind,
                 root: owner.is_none(),
@@ -603,7 +611,13 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
 }
 
 /// Writes the stream in the fresh unit state prepared by the caller.
-fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
+fn stream(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    id: SubstKeyId,
+    row_miss: bool,
+    membership: u64,
+) -> Evidence {
     let key = *w.ast.written_refs.subst_key(id);
     let account = Account::of(w.ast, id);
     let mut evidence = Evidence {
@@ -639,7 +653,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     // Sections (design 267r2 §3 step 6): marks of a traced stream only,
     // so that a test can say which part of the unit carries a difference.
     s.section("head");
-    s.uv(key.kind as u64).uv(FORM_B);
+    s.uv(key.kind as u64).uv(FORM_B).uv(membership);
     match key.outcome {
         SubstOutcome::Substituted => s.uv(1),
         SubstOutcome::Unsatisfied => s.uv(2),
@@ -826,7 +840,7 @@ fn write_slot(
 fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Edges) {
     let refs = &w.ast.written_refs;
     let mut encoded = Vec::with_capacity(refs.subst_delegations(id).len());
-    for &edge in refs.subst_delegations(id) {
+    for (edge, role) in refs.subst_delegations_with_roles(id) {
         let target = refs.subst_delegation_key(edge);
         let tag = if target.is_some() {
             1
@@ -836,7 +850,7 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
             3
         };
         let mut one = Stream::new();
-        one.uv(tag as u64).uv(edge.kind as u64);
+        one.uv(tag as u64).uv(edge.kind as u64).uv(role as u64);
         w.write_ref(&mut one, w.entity(edge.template));
         if let Some(target) = target {
             let identity = disc(w, *refs.subst_key(target));
@@ -1024,7 +1038,7 @@ pub(crate) fn again(w: &mut Walk<'_>, u: &Written) -> Option<crate::stream::Reco
     let refs = &w.ast.written_refs;
     let template = refs.subst_key(id).template;
     let row_miss = refs.spec_misses().iter().any(|miss| miss.spec == template);
-    stream(w, &mut s, id, row_miss);
+    stream(w, &mut s, id, row_miss, u.substitution()?.membership);
     crate::own_spelling::write_unit_list(w, &mut s);
     w.restore_unit(saved);
     Some(s.into_recording())

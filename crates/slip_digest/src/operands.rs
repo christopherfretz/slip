@@ -3898,8 +3898,9 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
                 // exception specification (`noexcept(sizeof(q::W<S_n>) ==
                 // 1)`) re-opens and records a miss in.
-                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
-                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
+                // WP-494 form 6 records the role of the three PairBox keys.
+                "8f0cc0de3612d8cf40df730f8c7ce2cd164a1126d73022acb8d9ccec29de6ef3",
+                "aaff2a5428a5f6873e2a953d902ba51fbe3dc2f13ba7ca693f5df6a6f79675a1",
             ),
             (
                 "friend specialisation rows",

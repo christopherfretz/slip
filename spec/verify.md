@@ -2066,12 +2066,14 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    `removed`, not `changed`: the rule is stated on the differences so that
    what is equal on both sides never decides the kind of a finding (§4.1
    depends on that).
-3. **Derived units.** Let `Vp`, `Vq` be the derived multisets. Every key
-   that has a unit with the indeterminate flag in `Vp` or in `Vq` is one
-   finding `derived_indeterminate`, and takes no further part. For each
-   other key, with `R(k)` and `A(k)` as in step 2: if both are non-empty,
-   finding `derived_changed`. If only one is, an unmatched substitution
-   attempt (flag bit 3) gives `derived_changed` too. Otherwise the key is **emitted** when
+3. **Derived units.** Let `Vp`, `Vq` be the derived multisets. Compare
+   committed substitution keys by the WP-494 rule below first. For other
+   keys, an indeterminate unit in either image yields one finding
+   `derived_indeterminate` and takes no further part. With `R(k)` and
+   `A(k)` as in step 2, two non-empty differences give
+   `derived_changed`. In a comparison of groups alone, without the two
+   walks, a one-sided failed attempt (flag bit 3) gives
+   `derived_changed` too. Otherwise the key is **emitted** when
    that image has a unit of it marked "emitted unreferenced" (flag bit 1,
    `digest.md` §11; WP-155) whose digest is one of the non-empty set's
    (`R(k)` or `A(k)`) and whose group's sum differs from the other
@@ -2203,16 +2205,11 @@ The observer is **verified** when there is no finding.
      account (`substitution/no-account`), an outcome the kind does not
      allow (`substitution/outcome`), and every other `substitution/…`
      cause.
-   - **R4. Recorded evidence equal.** The units of the key over the groups
-     of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
-     are equal in the two images. A key on one side only, or with another
-     digest or flag, fails. (Groups outside `G` hold the same units in
-     both images.) One exception (WP-299): a key that step 3 lists as an
-     indeterminate failed attempt it decided, whose units are in one image
-     only and are each a failed attempt (flag bit 3), holds R4. The
-     decision is the evidence that the selection the attempt fed is the
-     same in both images; R4 reads the flags again rather than trust the
-     list alone.
+   - **R4. Equal outcomes (WP-494).** For a committed substitution
+     key the two walks supply the equal mapped outcomes of step 3.
+     For other keys the units in the groups of `G` (§4.1) form equal
+     non-empty multisets of `(digest, flags)`. Groups outside `G`
+     already hold the same units in both images.
    - **R5. Preconditions**, on both shards: the counters
      `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
      are present and 0, and no key of either walk carries a sentinel cause
@@ -2378,9 +2375,8 @@ every claim holding in both parses of this observer, with or without a
 namespace rule (WP-285: no step of G-str's argument reads a rule; what the
 rule supplied in the migration is the claim's mapping, and a claim carries its
 own key). Without a namespace rule step 2r compares string sites alone: no set
-site passes (none is recorded). Step 3 decides a failed attempt with or
-without one (WP-289: the attempt rule reads the walk's places and the
-holders' units, never a rule). If every site passes yet no site's strict payloads
+site passes (none is recorded). Step 3 reads Kiln's substitution outcomes with or without
+a namespace rule. If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
 `CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
 frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
@@ -2470,124 +2466,49 @@ bit 2 of its flags set (`digest.md` §11), which this step reads.
 - **Both sides**: compared as any derived unit; where a name in an
   operand binds another entity, the operand unit differs.
 
-A failed substitution attempt (`digest.md` §2.5, WP-318) sets unit flag
-bit 3. An attempt present on both sides with equal digests is no
-difference. A successful match with the same key has a different
-outcome in its stream. Indeterminacy takes precedence in either
-comparison. An unmatched attempt (on one side only, or with another
-digest on the other side) gives a `derived_changed` finding even when
-its parent is missing or the counterpart supplies no success evidence,
-except when the selection it fed is shown unchanged (WP-345,
-`spec/landed/verify/WP-345.md`). That is the relaxed-pair rule
-(step 2r) carried to the attempt a lost candidate leaves: step 2r
-accepts a set site that lost a candidate when the selection is the
-same, and this accepts the lost candidate's failed attempt on the same
-evidence. The key's every unmatched unit, in each image that has it,
-must be a failed attempt whose places that image's walk proves
-(`slip_digest::Output::attempts`, part of no digest): every place Kiln
-links the key to (Kiln §18.14.12, WP-4790) is the head row of the
-construct that performed the selection (a call's or member access's
-name, an operator, a converting constructor's or conversion function's
-token-less row, a range-for's implicit call) and records what it
-selected: it names the function, or it is Kiln's record of a built-in
-operator (a well-formed `REF_BUILTIN` operator row, or a
-specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
-`spec/landed/verify/WP-298.md`), and its holder
-(the row's enclosing declaration, a specialisation's row's
-specialisation; a template's pattern is held by the template) has a
-unit the walk wrote. Then every unit of every
-holder (its own, its operand unit, its resolved and `default_argument`
-units) must be equal and determinate, accepted by step 2r (whatever its
-sites were, a changed string site included: WP-289), or among no group
-compared (§4.1). Those units write what each construct selected. A
-holder accepted through a changed string site discharges like any
-other: G-str passes a literal only as the operand of an array-to-pointer
-decay, in a frame that is otherwise equal (the relaxed digest covers
-every row but the literal's own), so the holder's every selection is the
-same in both images and only the pointer's target text differs. What
-reads the literal's bound (`sizeof`, a reference to the array, a
-template deducing `N`, an array initialised from it, a literal as a
-template argument) leaves no string site: the literal is then a
-`changed` row of a holder step 2r does not accept, and the attempt
-stays. An attempt that fails for `T = char[N]` in each image (the
-stringized text changed its length) names the bound in its key only:
-the selection it fed is in the holder, and the holder is the same. A
-candidate that fails deduction in one image and is viable but not
-selected in the other (a fail and succeed-unselected pair) leaves a
-failed attempt on its failing side only, since a successful deduction
-leaves no attempt unit: that failed side is discharged when its holder
-is accepted, as any one-sided attempt is (the selection it fed is the
-same, and the holder holds it; WP-289, test
-`wp289_w1u_bound_viable_unselected_is_by_outcome`). A key
-Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
-that record no selected function, an exemption) proves nothing; so
-does a key with no place, a place that is a specialisation's own
-entry, and a place whose row records no selection
-(a type row, an on-demand token-less row, a row that names nothing
-and is no built-in operator's record, or names what is not a
-function: its entity is an equal tag at operand site 9 and in G-pat's
-`sel`, whatever was selected). A built-in operator's row proves
-because its holder writes the built-in operator and a selected
-function differently (another expression, and no callee; a
-specialisation's row is written `builtin` against an entity), so a
-change between them, or of the operand's conversion, changes the
-holder. The
-finding then stays, and it is `derived_changed`, which step 5's R1
-never waives. An attempt made inside another substitution, linked to
-that substitution's key (`subst:<outer key>`), proves when every such
-outer key is the same in both images or is itself proven, up the chain
-Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
-step 2r's context (`RelaxedContext`): a comparison without it keeps every
-unmatched attempt a finding. The verify job gives every comparison one,
-with or without a namespace rule (WP-289).
+**Substitution outcomes (WP-494).** For each committed key, each walk
+reads Kiln's `subst_outcome_index` and `subst_key_outcome_handles`
+(Kiln `spec/ast.md` §18.14.12). The index supplies membership for the
+whole key, including a memoized key used in several places. A successful
+function deduction leaves its selection in the enclosing record. Slip
+does not infer membership from a key's kind, failure, holder or place.
 
-**An indeterminate attempt on one side only** (WP-299,
-`spec/landed/verify/WP-299.md`). Indeterminacy still takes precedence: a
-key with an indeterminate unit is a `derived_indeterminate` finding,
-which this rule never removes, and it counts in neither
-`verify.relaxed.attempts_*` counter. Listing an indeterminate attempt
-requires a namespace rule in step 2r's context. Under that rule, when the
-key's units are all in one image and every one is a failed attempt (flag
-bit 3), the comparison checks its places, holders and outer keys as above.
-When the decision holds, the key is listed
-(`Comparison::indeterminate_attempts`, ascending). Step 5's R4 alone reads
-the list; the finding stays, so the verdict, and the strict count, do not
-move. A key in both images, or with a unit that is no failed attempt, is
-never listed.
+- Compare the occurrences Kiln labels `InOutcome` and `Unplaced`.
+  An incomplete place alone leaves the verdict unchanged. The report
+  counts unplaced keys by command, kind and reason on each side.
+- For `EvidenceOnly` the entire occurrence is evidence, including its
+  arguments and failure class. List differences even when every outcome
+  agrees. An attempt can have several owners.
+- Bind each side's records to the ordered strict digests of the key.
+  A missing or extra record on either side of a populated comparison
+  gives `derived_changed`. Without either walk the group-only API has
+  no basis to waive a failed attempt.
 
-**Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
-a finding names one reason, from a closed list of fifteen
-(`slip_verify::compare::UNPROVEN_REASONS`). The comparison works it out
-after the decision, reading the same records in the same order as the
-rule, and no rule, state or verdict reads it. It goes to the report
-only (step 5, "Blame"). The reason is the first that applies, over
-the key's unmatched digests, pre-image first:
-- `attempt/no-context`: the comparison has no step 2r context, so no
-  attempt is decided (not counted in `verify.relaxed.attempts_unproven`;
-  the verify job always gives one since WP-289);
-- `attempt/not-attempt`: an unmatched unit of the key is not a failed
-  attempt;
-- `attempt/no-feed`: the image's walk records no places for the
-  unmatched digest;
-- the walk's own word for why the places prove nothing
-  (`slip_digest`'s attempt reasons, which this step neither adds to nor
-  renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
-  `place/unswept` (an `unswept:*` site), `place/none` (no place),
-  `place/no-construct` (a specialisation's own entry),
-  `place/no-selection` (a row that records no selection: no function
-  and no built-in operator),
-  `place/no-holder-unit` (a holder without a unit the walk wrote),
-  `place/no-outer-unit` (an outer substitution without a unit the walk
-  wrote), `place/not-selection` (neither a selection attempt nor a
-  substitution place);
-- `attempt/no-holder`: the places have no holder and no outer key;
-- for the first holder whose units are not all equal and determinate:
-  `holder/indeterminate` when a unit of it is indeterminate, else
-  `holder/differs` (WP-289 retired `holder/string`: a holder step 2r
-  accepts is the same);
-- `outer/unproven`: every holder is the same, so an outer key
-  (`subst:<outer key>`, WP-391) is neither the same in both images nor
-  itself proven.
+Compare the selected occurrences as a multiset. Each has its template
+and chosen specialization under the declaration correspondence, kind,
+outcome, converted and deduced arguments, root slots, produced delegations,
+failure class and child, and Kiln's selected rows. For a failed call,
+`NoViableCallee` is Kiln's class. The exact diagnostic id remains
+available for reporting. A change to the selected overload in an
+enclosing entity still differs. A key present solely as evidence in one
+image cannot supply a missing selected occurrence in the other.
+
+Identify each entry by its spelling file and position. Map pre-image
+positions through the overlay, order by mapped position, and keep tied
+rows in recorded sequence with multiplicity. Both endpoints, a recorded
+directive position and the failure place participate. With no span map
+or a single opaque whole-file replacement, compare the original coordinates
+directly as for two trees. Interior positions that cannot be translated
+and incomplete projections also require the strict digest to agree.
+Use Kiln's selected routes and produced delegations. The operator search
+table, attempt edges and routes excluded by Kiln are evidence.
+
+A difference gives `derived_changed`. When the projected outcomes agree,
+a key with an indeterminate occurrence keeps its `derived_indeterminate`
+finding and satisfies R4. The other by-outcome conditions still apply.
+The [report](landed/verify/WP-494.md) names the differences in attempts
+separately from findings. The group comparison needs no proof over
+holders or enclosing attempts.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an
@@ -2622,9 +2543,9 @@ finding, rather than verified:
   operator in a closure the attempt instantiated, that the other side
   never makes. The operand unit of the candidate's namespace is then on
   one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
-  WP-345 does not lift this one: it accepts the attempt's own unit when
-  the selection it fed is unchanged, not an operand unit the attempt
-  leaves on one side.
+  WP-494 leaves this operand rule intact. A separate operand unit
+  remains subject to the parent check even when the substitution
+  occurrence itself is evidence.
 
 A transform that needs one of them declares it through a later package,
 which says what is compared instead

@@ -2457,8 +2457,10 @@ impl Report {
             if let Some(blame) =
                 ours.and_then(|s| s.blame.as_ref()).filter(|b| !b.attempts.is_empty())
             {
-                self.attempts
-                    .insert(index, attempts::Command::new(*observer, main, &blame.attempts));
+                self.attempts.insert(
+                    index,
+                    attempts::Command::from_records(*observer, main, &blame.attempts),
+                );
             }
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {

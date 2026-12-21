@@ -1051,7 +1051,7 @@ conversion, an implicit step. The unit reads each for what it holds (design
 267r). Neither replaces the other.
 
 ```text
-stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
+stream := k: uv, form: uv 6, membership: uv, outcome: uv, [deduced: list<ArgView> for k=1],
           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
           attempt when outcome is Failed or Rejected
 Slot   := 0 not reached | 1 failed | 2 list<Root>
@@ -1069,16 +1069,26 @@ what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
         | 3   still dependent after the substitution
         | 4   unsuccessful or indeterminate lookup (see below)
         | 5   indeterminate (substitution/row-namespace)
-Edge   := 1, kind: uv, ref (target template), target discriminator digest
-        | 2, kind: uv, ref (target template), [parameter position for k=3 or 6]
-        | 3, kind: uv, ref (target template), indeterminate (substitution/delegation-unlinked)
+Edge   := 1, kind: uv, role: uv, ref (target template), target discriminator digest
+        | 2, kind: uv, role: uv, ref (target template), [parameter position for k=3 or 6]
+        | 3, kind: uv, role: uv, ref (target template), indeterminate (substitution/delegation-unlinked)
 ```
 
 A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
-stream at `head` (`k`, `form`, `outcome`, `deduced`), `slots`, `rows`
+stream at `head` (`k`, `form`, `membership`, `outcome`, `deduced`), `slots`, `rows`
 and `edges`. It also marks `attempt` for a failed or rejected substitution. The sections
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
+
+**Membership (WP-494).** Form 6 records Kiln's answer once per key.
+The tags are 1 for `InOutcome`, 2 for `EvidenceOnly`, and 3 plus
+the `PlaceIncomplete` discriminant for `Unplaced`. Zero is reserved
+for an unknown variant. Each delegation carries Kiln's role, 0 for
+produced or 1 for attempt. A role change can therefore reach the
+detailed comparison even when the underlying target stays identical.
+The strict stream retains attempt evidence for tracing. For the
+[comparison](verify.md#4-comparison) the walk additionally supplies
+the selected outcome handles under the same entity correspondence.
 
 **Rows.** The rows of `subst_rows(key)`, in Kiln's order, which is the order
 the substitution reached the names and depends on the pattern and the
@@ -3771,6 +3781,9 @@ retains scheme 4.
 
 WP-313 changes substitution streams to form 5 (267r2 §4). No baseline
 of scheme 4 is recorded, so `scheme` stays **4** under the rule above.
+
+WP-494 changes substitution streams to form 6 for membership and
+delegation roles. Scheme 4 still has no recorded baseline.
 
 WP-327 uses Kiln's recorded prototype parameter text owner to place
 site-9 entries under their declaration (§2.4). No baseline of scheme 4
