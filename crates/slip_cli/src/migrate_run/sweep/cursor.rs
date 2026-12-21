@@ -234,14 +234,17 @@ impl Projection {
                     self.ladders.undo(&slot);
                     continue;
                 }
-                self.trace.ledger.audit.nomination(
+                if !self.trace.ledger.audit.nomination(
                     *round,
                     at,
                     &slot,
                     "directive_pair",
                     cx.table,
                     &self.ladders,
-                );
+                ) {
+                    self.ladders.undo(&slot);
+                    continue;
+                }
                 self.paired.insert(slot);
             }
         }
@@ -496,15 +499,16 @@ impl Projection {
             if self.ladders.retry(at, rung)
                 && rung != &Rung::Base
                 && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
-            {
-                self.trace.ledger.audit.nomination(
+                && !self.trace.ledger.audit.nomination(
                     self.last_round,
                     at,
                     at,
                     "directive_retarget",
                     table,
                     &self.ladders,
-                );
+                )
+            {
+                self.ladders.undo(at);
             }
         }
         extra || !retry.is_empty()

@@ -3404,3 +3404,6 @@ fn wp496_move_request_is_held_by_the_stop() {
 mod wp499_readers;
 #[path = "migrate_run/wp533.rs"]
 mod wp533;
+
+#[path = "migrate_run/wp541.rs"]
+mod wp541;

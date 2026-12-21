@@ -148,6 +148,10 @@ impl Trials {
             .collect()
     }
 
+    pub fn reopen(&mut self, at: &Site, kind: &'static str) {
+        self.attempted.remove(&(at.clone(), kind));
+    }
+
     pub fn skip(&mut self, at: &Site, kind: &'static str) {
         self.attempted.insert((at.clone(), kind));
     }
@@ -559,7 +563,8 @@ impl Trials {
             || ladders.bodies.contains_key(r)
             || ladders.dropped.contains_key(at)
             || self.widened.contains(at)
-            || self.exhausted.contains(at)
+            // advance_past marks every kind attempted on exhaustion. A
+            // changed control can reopen this kind alone without lifting the pin ban.
             || self.attempted.contains(&(at.clone(), "old_spelling_alias"))
         {
             return Err("unavailable");

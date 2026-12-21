@@ -374,9 +374,14 @@ fn wp523_forwarder_twins_replay_the_same_import() {
     }
 }
 
-pub(in crate::migrate_run::sweep) fn queued_alias() -> (Projection, Physical, Digest) {
-    let (mut p, mut table) = fixture();
+pub(in crate::migrate_run::sweep) fn alias_fixture() -> (Projection, Physical, Digest) {
+    let (p, mut table) = fixture();
     table.anchors.clear();
+    (p, table, MOVING)
+}
+
+pub(in crate::migrate_run::sweep) fn queued_alias() -> (Projection, Physical, Digest) {
+    let (mut p, table, _) = alias_fixture();
     assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias");
     (p, table, MOVING)
 }

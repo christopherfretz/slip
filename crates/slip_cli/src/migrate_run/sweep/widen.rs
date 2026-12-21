@@ -88,7 +88,8 @@ impl Projection {
                     readers.iter().filter_map(|id| Some((*id, *triggers.get(id)?))).collect();
                 let Some(&(_, evidence)) = requests.values().next() else { continue };
                 let base = ids.choice(&self.ladders, &at, &Rung::Base);
-                if self.trace.cursor.alias_spent(&base) {
+                let retry = audit.reopen(&at, &mut self.trials);
+                if !retry && self.trace.cursor.alias_spent(&base) {
                     continue;
                 }
                 let choice = match self.trials.predict_alias(
@@ -122,7 +123,7 @@ impl Projection {
                     .collect();
                 fields.push(("widened_from".into(), Value::Array(triggers)));
                 let replay = audit.replay.replace(evidence);
-                audit.propose_write(
+                let id = audit.propose_write(
                     round,
                     &Source::Site(at),
                     choice.kind,
@@ -133,8 +134,16 @@ impl Projection {
                     &self.ladders,
                     choice.introduction.as_ref(),
                     Some(requests.into_keys().collect()),
+                    BTreeSet::new(),
                 );
                 audit.replay = replay;
+                if !audit.adoptable(id)
+                    && let Some(slot) = choice.introduction
+                {
+                    self.ladders.undo(&slot);
+                    self.trials.park(&BTreeSet::from([slot]), &mut self.pins);
+                    tally.widened -= 1;
+                }
             }
         }
     }

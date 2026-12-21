@@ -950,7 +950,7 @@ impl Projection {
         pins: &BTreeSet<Digest>,
         cx: Context<'_>,
         live: &BTreeSet<Digest>,
-        tracks: &[UnitTrack],
+        (tracks, files): (&[UnitTrack], &[OverlayFile]),
         budget: bool,
     ) -> bool {
         self.trace.decisions.schedule.observed();
@@ -1038,6 +1038,11 @@ impl Projection {
         if self.trace.decisions.schedule.waiting.is_empty() && advance {
             self.trace.decisions.schedule.due();
             return false;
+        }
+        // A fresh request must see the newly accepted control. A rejected
+        // subset cannot itself qualify its proposal for another attempt.
+        if advance && self.trace.ledger.complete {
+            self.trace.ledger.audit.control_inputs(tracks, files);
         }
         if (std::mem::take(&mut q.restore_for_fresh) || !self.trace.decisions.schedule.due())
             && !self.trace.decisions.schedule.waiting.is_empty()

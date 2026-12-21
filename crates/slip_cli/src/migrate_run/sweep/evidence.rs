@@ -4,6 +4,7 @@ use super::ledger::{Baseline, SiteId};
 
 pub(super) mod birth;
 mod carry;
+mod identity;
 pub(super) mod isolation;
 use super::*;
 
@@ -72,6 +73,10 @@ struct Element {
     progress: bool,
     deferred: bool,
     reapplied: usize,
+    // The unique owner of this content also owns its refutation memory.
+    // Isolation replays and cost deferrals do not spend the changed-input retry.
+    against: identity::Inputs,
+    retried: bool,
     isolation: Option<isolation::Evidence>,
 }
 
@@ -160,7 +165,7 @@ pub(super) struct Audit {
     pub(super) stepping: BTreeMap<Site, Rung>,
     stepped: BTreeMap<Site, Rung>,
     elements: Vec<Element>,
-    imports: BTreeMap<SiteId, usize>,
+    owners: identity::Owners,
     directives: BTreeMap<Site, usize>,
     rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
@@ -217,6 +222,8 @@ impl Audit {
             progress: false,
             deferred: false,
             reapplied: 0,
+            against: self.owners.control(),
+            retried: false,
         });
         self.pending.push(id);
         id
@@ -260,7 +267,19 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
     ) -> usize {
-        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None, None)
+        self.propose_write(
+            round,
+            source,
+            kind,
+            direct,
+            keys,
+            record,
+            table,
+            ladders,
+            None,
+            None,
+            BTreeSet::new(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -276,6 +295,7 @@ impl Audit {
         ladders: &Ladders,
         introduction: Option<&Site>,
         predicted: Option<BTreeSet<Digest>>,
+        mut slots: BTreeSet<Site>,
     ) -> usize {
         let origin = Origin::of(source, ladders);
         let evidence_round = self.request_round(&origin, self.replay.unwrap_or(round));
@@ -296,22 +316,54 @@ impl Audit {
             signals: signals.clone(),
             spent: None,
         };
-        // Several written sites can request the very same applied import.
         if let Some(slot) = introduction {
-            let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
-            if let Some(&owner) = self.imports.get(&key)
-                && matches!(self.elements[owner].state, "trial" | "accepted")
-            {
+            slots.insert(slot.clone());
+        } else if kind == "spelling_step"
+            && let Source::Site(at) = source
+        {
+            slots.insert(at.clone());
+        }
+        if let Some(key) = identity::Identity::new(kind, keys, ladders, slots) {
+            if let Some(&owner) = self.owners.ids.get(&key) {
                 let e = &mut self.elements[owner];
-                if let Some(parents) = self.contexts.get(&(evidence_round, origin.clone())) {
-                    e.birth.extend(parents.iter().filter(|&&id| id != owner));
+                if e.state == "unjudged" {
+                    // A map change discarded the draft before its first
+                    // comparison. Resume that instance, spending no retry.
+                    e.state = "trial";
+                    self.pending.push(owner);
+                } else if self.owners.eligible(e) {
+                    e.retried = true;
+                    e.against = self.owners.control();
+                    e.state = "trial";
+                    e.round = round;
+                    e.evidence_round = evidence_round;
+                    e.reapplied += 1;
+                    e.progress = false;
+                    e.grew = false;
+                    e.harmed.clear();
+                    for old in e.requesters.values_mut() {
+                        old.spent = None;
+                    }
+                    e.isolation = None;
+                    e.retained = None;
+                    e.signals = signals.clone();
+                    e.birth.clear();
+                    self.pending.push(owner);
+                }
+                if matches!(e.state, "trial" | "accepted") {
+                    if let Some(parents) = self.contexts.get(&(evidence_round, origin.clone())) {
+                        e.birth.extend(parents.iter().filter(|&&id| id != owner));
+                    }
+                    if let Some(at) = introduction {
+                        e.change = Some(at.clone());
+                    }
                 }
                 e.signals.readers.extend(signals.readers);
                 e.signals.helped.extend(signals.helped);
                 e.requesters.entry(origin).or_insert(request);
                 return owner;
             }
-            self.imports.insert(key, id);
+            self.owners.ids.insert(key, id);
         }
         self.elements.push(Element {
             retained: None,
@@ -342,6 +394,8 @@ impl Audit {
             progress: false,
             deferred: false,
             reapplied: 0,
+            against: self.owners.control(),
+            retried: false,
             isolation: None,
         });
         if state == "trial" {
@@ -358,8 +412,8 @@ impl Audit {
         kind: &'static str,
         table: &Physical,
         ladders: &Ladders,
-    ) {
-        let id = self.propose(
+    ) -> bool {
+        let id = self.propose_write(
             round,
             &Source::Site(at.clone()),
             kind,
@@ -368,9 +422,15 @@ impl Audit {
             &Value::Null,
             table,
             ladders,
+            Some(slot),
+            None,
+            BTreeSet::new(),
         );
-        self.elements[id].change = Some(slot.clone());
+        if !self.adoptable(id) {
+            return false;
+        }
         self.directives.insert(slot.clone(), id);
+        true
     }
 
     // Replanning can renumber a surviving pair. Keep the ownership of
@@ -427,10 +487,10 @@ impl Audit {
         record: &Value,
         table: &Physical,
         ladders: &Ladders,
-    ) {
+    ) -> bool {
         let previous = self.replay;
         self.replay = self.nomination_evidence(at, round).map(|(round, _)| round);
-        let id = self.propose(
+        let id = self.propose_write(
             round,
             &Source::Site(at.clone()),
             "namespace_anchor",
@@ -439,10 +499,16 @@ impl Audit {
             record,
             table,
             ladders,
+            Some(slot),
+            None,
+            BTreeSet::new(),
         );
         self.replay = previous;
-        self.elements[id].change = Some(slot.clone());
+        if !self.adoptable(id) {
+            return false;
+        }
         self.directives.insert(slot.clone(), id);
+        true
     }
 
     pub(super) fn rejected_placement(&self, at: &Site) -> Option<&BTreeSet<Digest>> {
@@ -545,10 +611,15 @@ impl Audit {
     pub(super) fn refuted_trials(&mut self, failed: BTreeSet<Site>, ladders: &Ladders, round: u64) {
         for at in failed {
             let origin = Origin::of(&Source::Site(at), ladders);
-            if let Some(element) = self.elements.iter_mut().rev().find(|e| {
-                e.requesters.contains_key(&origin)
-                    && matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias")
-            }) {
+            if let Some(element) = self
+                .elements
+                .iter_mut()
+                .filter(|e| {
+                    e.requesters.contains_key(&origin)
+                        && matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias")
+                })
+                .max_by_key(|e| (e.round, e.id))
+            {
                 element.state = "refuted";
                 element.requesters.get_mut(&origin).unwrap().spent.get_or_insert(round);
             }
@@ -568,7 +639,7 @@ impl Audit {
                         | "directive_retarget"
                 )
             {
-                e.state = "reverted";
+                e.state = "unjudged";
                 false
             } else {
                 true
@@ -577,7 +648,8 @@ impl Audit {
     }
 
     pub(super) fn rollback(&mut self, round: u64) {
-        for element in self.elements.iter_mut().rev().take_while(|e| e.round == round) {
+        // A changed-input retry can put an old id in this round.
+        for element in self.elements.iter_mut().filter(|e| e.round == round) {
             if element.state != "unavailable" {
                 element.state = "reverted";
             }
@@ -604,6 +676,11 @@ impl Audit {
         self.judged = round;
         self.stepped = std::mem::take(&mut self.stepping);
         let trial = std::mem::take(&mut self.pending);
+        // Earlier subsets can change the control while this proposal waits.
+        // Its verdict is evidence about the control it actually faced.
+        for &id in &trial {
+            self.elements[id].against = self.owners.control();
+        }
         let solo = std::mem::take(&mut self.solo) && trial.len() == 1;
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));
         for (at, signals) in &blame.sites {
@@ -773,7 +850,7 @@ impl Audit {
         if !changed {
             return None;
         }
-        // Two elements may share an identity. Release a key only when
+        // Distinct pin sets may overlap. Release a key only when
         // the last element requiring it has also been reverted.
         for e in &self.elements {
             if e.state == "accepted" && e.is_pin() {
@@ -900,6 +977,7 @@ impl Audit {
         self.elements.iter().any(|e| {
             e.kind == "directive_pair"
                 && e.origin == origin
+                && !self.owners.eligible(e)
                 && e.requesters.values().any(|r| r.spent.is_some())
         })
     }

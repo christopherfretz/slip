@@ -141,6 +141,7 @@ impl Run {
         let comparison = Scheduled {
             map: 1,
             tracks: &self.tracks,
+            files: &[],
             context: cx,
             pins: &self.pins,
             planned: &self.pins.iter().copied().collect::<Vec<_>>(),

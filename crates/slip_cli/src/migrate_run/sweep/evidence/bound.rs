@@ -173,7 +173,7 @@ fn run(case: &Case, coverage: &mut Coverage) {
             continue;
         }
         p.trace.decisions.pass = round;
-        if p.isolate(&mut blame, &pins, context, &live, &[], round < case.limit) {
+        if p.isolate(&mut blame, &pins, context, &live, (&[], &[]), round < case.limit) {
             if let Some(group) = &p.trace.decisions.schedule.running {
                 assert!(queued.insert((true, group.ids.clone())), "requeued half in {case:?}");
                 coverage.halves += 1;

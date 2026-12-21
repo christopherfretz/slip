@@ -191,6 +191,11 @@ fn wp510_linked_trial_is_deferred_once_before_a_retry() {
     audit.measure(Some(&before), &isolated, &mut blame, &ladders, &table);
     assert_eq!(audit.decide(&mut decisions, &pins, &blame, &ladders), Some(released.clone()));
     assert_eq!(audit.elements[b].state, "deferred");
+    // A second requester cannot run the deferred proposal early, or
+    // suppress its one scheduled comparison.
+    assert_eq!(propose(&mut audit, &table, &ladders, 3, at(3), B), b);
+    assert_eq!(audit.elements[b].requesters.len(), 2);
+    assert!(audit.pending.is_empty());
     // Independent work can still precede a deferred retry.
     let a = propose(&mut audit, &table, &ladders, 3, at(1), A);
     let pins = BTreeSet::from([HELD, A, PEER]);
@@ -248,9 +253,20 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
     let mut audit = Audit::default();
     let mut decisions = Decisions::default();
     let before = image(1, &[]);
-    let mut after = image(2, &[A, PEER]);
+    let mut after = image(2, &[A, PEER, B]);
     let removed = propose(&mut audit, &table, &ladders, 1, at(1), A);
-    let kept = propose(&mut audit, &table, &ladders, 1, neighbour(), PEER);
+    // Use overlapping but distinct sets. Equal sets now have one verdict.
+    let kept = audit.propose(
+        1,
+        &Source::Site(neighbour()),
+        "hard_pin",
+        &BTreeSet::from([PEER, B]),
+        &table.close([PEER, B]),
+        &Value::Null,
+        &table,
+        &ladders,
+    );
+    assert_ne!(removed, kept);
     let mut blame = blame::Round::default();
     blame.binding(at(1), false);
     after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
@@ -355,7 +371,7 @@ fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
             table: &table,
             rule: &slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap(),
         };
-        assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), &[], true));
+        assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), (&[], &[]), true));
         assert_eq!(p.trace.replacement, Some(before.pins));
         let audit = &p.trace.ledger.audit;
         assert_eq!(audit.elements[a].state, "reverted");
@@ -387,7 +403,7 @@ fn wp523_equal_linked_help_cannot_override_an_uncharged_reader() {
         table: &table,
         rule: &slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap(),
     };
-    assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), &[], true));
+    assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), (&[], &[]), true));
     assert_eq!(p.trace.replacement, Some(before.pins));
     for id in [a, b] {
         assert_eq!(p.trace.ledger.audit.elements[id].state, "unattributed");
@@ -523,7 +539,7 @@ fn wp517_first_diagnostic_on_the_directive_charges_it_without_a_route() {
     let cx = Context { table: &table, rule: &rule };
     p.last_round = 2;
     p.trace.decisions.pass = 2;
-    assert!(p.isolate(&mut blame, &[HELD, A, PEER, B].into(), cx, &live, &[], true));
+    assert!(p.isolate(&mut blame, &[HELD, A, PEER, B].into(), cx, &live, (&[], &[]), true));
     assert_eq!(p.trace.replacement, Some([HELD].into()));
     let groups = &p.trace.decisions.schedule.waiting;
     assert_eq!(groups.iter().map(|g| g.ids.clone()).collect::<Vec<_>>(), [vec![b], vec![a]]);
@@ -640,3 +656,5 @@ fn wp537_existing_pair_keeps_both_nomination_and_routed_request() {
     assert!(audit.routed_report().contains("requesters=2"));
     assert!(audit.routed_report().contains("requested by /reader:1..2"));
 }
+
+mod wp541;

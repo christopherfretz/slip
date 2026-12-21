@@ -4381,6 +4381,13 @@ applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason
 [WP-527](landed/migrate/WP-527.md) covers dependent argument names
 without a named anchor and the comparison of every delivered use.
 
+Under `--site-ladders`, the migration driver bisects dependency groups
+after ordering them by measured progress. Repeated requests for the
+same change share one proposal and its verdict across replans. A
+refuted pin set stays refuted. [WP-541](landed/migrate/WP-541.md)
+defines the content identities and the single changed-input retry
+available to other repairs.
+
 [WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
 when the admitting lookup gives no answer under `--site-ladders`.
 

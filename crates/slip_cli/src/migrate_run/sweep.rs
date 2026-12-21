@@ -397,6 +397,7 @@ enum Admission {
 struct Scheduled<'a> {
     map: u64,
     tracks: &'a [super::UnitTrack],
+    files: &'a [OverlayFile],
     context: Context<'a>,
     pins: &'a BTreeSet<Digest>,
     planned: &'a [Digest],
@@ -840,7 +841,8 @@ impl Projection {
             for at in repairs {
                 if self.ladders.sites[at].number() == 0
                     && failures.get(at) != Some(&"repair")
-                    && !self.trials.exhausted.contains(at)
+                    && (!self.trials.exhausted.contains(at)
+                        || self.trace.ledger.audit.can_reopen(at))
                 {
                     cuts.offer(cx, &self.ladders, at, &self.repair_subjects(at, movers), &stays);
                 }
@@ -875,9 +877,31 @@ impl Projection {
             &self.ladders,
             choice.introduction.as_ref(),
             None,
+            self.trials.wrap_slots(at).into_iter().filter(|_| choice.kind == "wrap").collect(),
         );
         audit.replay = replay;
         Some(id)
+    }
+
+    // The chooser installs text to check available space. A duplicate
+    // that cannot be adopted must leave neither slots nor declarations.
+    fn keep_choice(&mut self, id: Option<usize>, target: &Site, choice: &Choice) -> bool {
+        if choice.kind == "no_subject" || id.is_none_or(|i| self.trace.ledger.audit.adoptable(i)) {
+            return true;
+        }
+        let slots = if choice.kind == "wrap" {
+            self.trials.wrap_slots(target)
+        } else {
+            choice.introduction.iter().cloned().collect()
+        };
+        if !slots.is_empty() {
+            for slot in &slots {
+                self.ladders.undo(slot);
+            }
+            self.trials.park(&slots, &mut self.pins);
+            self.trace.cursor.spend(target, choice.kind);
+        }
+        false
     }
 
     // Collect first, then change all cursors together. An independent
@@ -904,7 +928,8 @@ impl Projection {
         let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
             let target = self.body_repair(at, round, failures);
-            if self.trials.exhausted.contains(&target) {
+            let exhausted = self.trials.exhausted.contains(&target);
+            if exhausted && (context.is_none() || !self.trace.ledger.audit.can_reopen(&target)) {
                 continue;
             }
             let l = &self.ladders.sites[at];
@@ -920,9 +945,13 @@ impl Projection {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.trials.requests.get(at).map(|req| req.round);
-                let allow_pin = !self.trace.cursor.provisional.contains(at)
+                let allow_pin = !exhausted
+                    && !self.trace.cursor.provisional.contains(at)
                     && self.can_pin(at, cx.table, movers);
                 let replay = self.trace.isolated_write(at);
+                if replay.is_none() {
+                    self.trace.ledger.audit.reopen(&target, &mut self.trials);
+                }
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -936,12 +965,15 @@ impl Projection {
                     allow_pin,
                     replay,
                 );
-                changed |= choice.trial;
                 let element = if replay.is_none() {
                     self.record_choice(at, round, request, before, &choice, cx.table)
                 } else {
                     None
                 };
+                if !self.keep_choice(element, &target, &choice) {
+                    continue;
+                }
+                changed |= choice.trial;
                 if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
@@ -1022,7 +1054,7 @@ impl Projection {
         }
         let direct = BTreeSet::from([key]);
         let keys = table.close([key]).intersection(live).copied().collect();
-        self.trace.ledger.audit.propose(
+        let id = self.trace.ledger.audit.propose(
             round,
             &Source::Unit(key),
             "definition_recheck",
@@ -1032,6 +1064,9 @@ impl Projection {
             table,
             &self.ladders,
         );
+        if !self.trace.ledger.audit.adoptable(id) {
+            return false;
+        }
         self.pin_related(&BTreeMap::from([(key, "definition_recheck")]), round);
         self.hold_ties(table, live, round);
         true
@@ -1354,7 +1389,9 @@ impl Projection {
             c.overlay,
         );
         self.trace.decisions.pass = c.pass;
-        if c.choosing && self.isolate(blame, c.pins, c.context, c.live, c.tracks, c.budget) {
+        if c.choosing
+            && self.isolate(blame, c.pins, c.context, c.live, (c.tracks, c.files), c.budget)
+        {
             Admission::Isolating
         } else {
             Admission::Judged
@@ -1837,6 +1874,7 @@ impl Projection {
             let comparison = Scheduled {
                 map: basis.round,
                 tracks: basis.tracks,
+                files: &overlay.files,
                 context,
                 pins: &map_pins,
                 planned: &plan.pins.pins,
@@ -1883,6 +1921,9 @@ impl Projection {
                     &blame,
                     &self.ladders,
                 );
+                if self.trace.replacement.is_none() && self.trace.ledger.complete {
+                    self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
+                }
                 self.save_best(&map_pins, &blame, context.table, &live);
             }
             self.retain_accepted(context.table, &live);
@@ -2259,6 +2300,9 @@ impl Projection {
                 context.table,
                 &self.ladders,
             );
+            if !self.trace.ledger.audit.adoptable(id) {
+                continue;
+            }
             self.impacts.push(Impact {
                 source: Source::Unit(target),
                 kind: "hard_pin",

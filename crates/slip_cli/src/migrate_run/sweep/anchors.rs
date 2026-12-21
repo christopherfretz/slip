@@ -123,7 +123,19 @@ impl Projection {
         match self.anchor(at, cx, &mut request) {
             Ok((slot, anchor)) => {
                 let record = anchor.json(&slot);
-                self.trace.ledger.audit.anchor(round, at, &slot, &record, cx.table, &self.ladders);
+                if !self.trace.ledger.audit.anchor(
+                    round,
+                    at,
+                    &slot,
+                    &record,
+                    cx.table,
+                    &self.ladders,
+                ) {
+                    self.ladders.undo(&slot);
+                    request.skip("namespace_anchor", "already_tried");
+                    self.trials.requests.insert(at.clone(), request);
+                    return false;
+                }
                 self.trials.anchors.insert(slot, anchor);
                 self.trials.requests.insert(at.clone(), request);
                 true
