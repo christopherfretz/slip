@@ -102,8 +102,16 @@ impl Evidence {
 mod placement;
 pub(crate) use placement::{Placement, read_placement, write_placement};
 
-const KINDS: &[Kind] =
-    &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];
+const KINDS: &[Kind] = &[
+    Kind::Subject,
+    Kind::Declaration,
+    Kind::Caret,
+    Kind::Frame,
+    Kind::Range,
+    Kind::Note,
+    Kind::Expansion,
+    Kind::StringizedToken,
+];
 
 /// Bind every site to an input of this exact verify shard. Even a record
 /// without a single usable site must survive the trip to the judge.

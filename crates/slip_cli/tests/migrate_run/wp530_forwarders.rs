@@ -20,12 +20,15 @@ fn id(row: &Value, field: &str) -> Digest {
 }
 
 fn creation(round: &Value, import: &str) -> Vec<Digest> {
+    import_keys(round, import, "forwarder")
+}
+
+fn import_keys(round: &Value, import: &str, kind: &str) -> Vec<Digest> {
     let ladder = round.get("site_ladders").unwrap();
     let forwarder = rows(ladder, "repairs")
         .iter()
         .find(|r| {
-            get_str(r, "kind") == Some("forwarder")
-                && get_str(r, "text").map(str::trim) == Some(import)
+            get_str(r, "kind") == Some(kind) && get_str(r, "text").map(str::trim) == Some(import)
         })
         .unwrap();
     let mut keys: Vec<_> =
@@ -155,9 +158,54 @@ fn shared_reader(shadow: &str) -> String {
     )
 }
 
-// When aliases are enabled, each named import replaces an earlier
-// forwarder proposal with the same pair of keys. Only the repair that
-// reached the bank owns the keys, even across the replay of another file.
+// The editable macro bodies below get actual write proposals. WP-514
+// records aliases only for refused claims, so both switch settings now
+// exercise the forwarder schedule. A rebuilt reader supplies a real
+// alias alongside the forwarder, including when a later wrap is undone.
+#[test]
+fn wp514_rebuilt_alias_and_forwarder_keep_separate_origins() {
+    for replay in [false, true] {
+        let root = test_root("wp514-import-origins");
+        let declared = root.join("declared");
+        let generated = root.join("src/gen.inc");
+        let mut files = vec![
+            ("defs.h", "namespace legacy { struct f {}; }\n"),
+            ("gen.inc", "legacy::f x;\n"),
+            ("early.cpp", ADL),
+        ];
+        let mut tus = vec!["m.cpp", "early.cpp"];
+        if replay {
+            files.push(("replay.cpp", WRAP));
+            tus.push("replay.cpp");
+        }
+        let result = run_with_options(
+            &root,
+            "5",
+            "#include \"defs.h\"\n#include \"gen.inc\"\n",
+            "stay legacy::T\n",
+            &files,
+            &[
+                "--site-ladders",
+                "--passes",
+                "2",
+                "--declared",
+                declared.to_str().unwrap(),
+                "--rebuilt",
+                generated.to_str().unwrap(),
+            ],
+        );
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        alias_schedule(
+            &root,
+            &store,
+            &result,
+            &tus,
+            &[("early.cpp", IMPORT), ("defs.h", IMPORT_F)],
+            replay,
+        );
+    }
+}
+
 fn alias_schedule(
     root: &Path,
     store: &Store,
@@ -178,10 +226,10 @@ fn alias_schedule(
     let units = rows(summary, "created_units");
     let mut keys = BTreeSet::new();
     for &(_, import) in imports {
-        let pair = creation(&rounds[0], import);
         let alias = aliases.iter().find(|a| get_str(a, "text").map(str::trim) == Some(import));
         assert_eq!(alias.is_some(), import != IMPORT);
         let repair = if alias.is_some() { "old_spelling_alias" } else { "forwarder" };
+        let pair = import_keys(&rounds[0], import, repair);
         if let Some(alias) = alias {
             let mut created: Vec<_> =
                 strs(alias, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
@@ -279,10 +327,6 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
-    if aliases {
-        alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], replay);
-        return;
-    }
     assert_eq!(get_u64(&result, "alias_count"), Some(0));
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
@@ -424,10 +468,6 @@ fn each_pass(aliases: bool) {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let imports = [("early.cpp", IMPORT), ("defs.h", IMPORT_F), ("defs.h", IMPORT_G)];
     assert_eq!(summary.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
-    if aliases {
-        alias_schedule(&root, &store, &summary, &["m.cpp", "b.cpp", "early.cpp"], &imports, false);
-        return;
-    }
     assert_eq!(get_u64(&summary, "alias_count"), Some(0));
     assert!(rows(&summary, "replays").is_empty());
     let [first, second, third] = rounds_of(&summary) else { panic!("{summary:?}") };

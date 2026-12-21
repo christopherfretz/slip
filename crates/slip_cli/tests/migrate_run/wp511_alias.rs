@@ -304,7 +304,7 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
 }
 
 #[test]
-fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
+fn wp514_relative_qualification_inside_the_old_root_reaches_the_nested_mover() {
     let root = test_root("wp511-relative");
     let result = run(
         &root,
@@ -316,10 +316,23 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
     );
     let ladder = report(&result);
     let [repair] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
-    assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
+    assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
     assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
     assert_eq!(get_u64(repair, "lo"), Some("namespace legacy { ".len() as u64));
-    stayed(&root, &result);
+    let text = " namespace legacy::inner { using ::acme::inner::Name; } ";
+    assert_eq!(get_str(repair, "text"), Some(text));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
+    assert_eq!(declared_keys(&root).len(), 2);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches(text).count(), 1);
+    wp343_compile_image(
+        "wp514-relative",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 /// The second pass reconsiders the wrap around S. Its input also
