@@ -64,10 +64,12 @@ fn zz_review_isolated_trial_keeps_the_judged_wrap() {
     previous.step_before_replan(&mut blame, 1, cx, &live);
     // The wrap is in the image of the comparison that precedes the trial.
     assert_eq!(previous.trials.active_writes().next(), Some((&at, "wrap")));
+    let prior: Vec<_> = previous.trials.active_writes().map(|(_, k)| k).collect();
+    let prior_sites = previous.ladders.sites.clone();
     previous.trace.cursor.spend(&at, "wrap");
     previous.remember_writes();
     let (mut queued, _, baseline) = split();
-    assert!(queued.reserve_half(&baseline.pins));
+    assert!(queued.reserve_half(&baseline.pins, &blame::Round::default()));
     queued.trace.cursor = previous.trace.cursor;
     queued.trace.ledger.refuted = previous.trace.ledger.refuted;
     let (mut retry, _, _, _) = physical_tests::wrap_and_forwarder();
@@ -75,5 +77,8 @@ fn zz_review_isolated_trial_keeps_the_judged_wrap() {
     retry.read_ledger(&table, &live, None, None, 4).unwrap();
     retry.replay_writes(cx, &live);
     let writes: Vec<_> = retry.trials.active_writes().map(|(_, k)| k).collect();
-    assert_eq!(writes, ["wrap"], "isolated trial image dropped the judged wrap: {writes:?}");
+    // Same writes (both ends of the wrap) and the same ladder as the
+    // comparison before the trial.
+    assert_eq!(writes, prior, "isolated trial image dropped the judged wrap: {writes:?}");
+    assert_eq!(retry.ladders.sites, prior_sites);
 }

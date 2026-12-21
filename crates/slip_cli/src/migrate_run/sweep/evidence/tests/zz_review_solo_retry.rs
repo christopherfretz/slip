@@ -61,6 +61,23 @@ fn zz_review_wp510_solo_retry_cannot_introduce_a_forwarder() {
     retry.read_ledger(&table, &live, None, None, 3).unwrap();
     retry.replay_writes(cx, &live);
     let writes: Vec<_> = retry.trials.active_writes().map(|(_, k)| k).collect();
-    // Desired (brief: a solo retry stays isolated): no new write.
-    assert!(writes.is_empty(), "solo retry comparison carries fresh write(s): {writes:?}");
+    // Desired (brief: a solo retry stays isolated): no new write. The
+    // judged wrap is replayed unchanged (round 1 F1 ruling).
+    assert!(!writes.contains(&"forwarder"), "solo retry comparison carries fresh write(s): {writes:?}");
+    assert_eq!(writes, ["wrap"; 2]);
+}
+
+/// Review probe (round 2): the ordinary deferred solo that is now
+/// dispatched through the schedule shows in the checkpoint as a
+/// deferred singleton from the judgment that deferred it, and it is
+/// marked as its one retry (WP-510: at most one deferred retry).
+#[test]
+fn zz_review_wp510_solo_retry_checkpoint_row() {
+    let p = deferred_solo();
+    assert!(p.trace.decisions.isolated());
+    let rows = p.trace.decisions.schedule(2, false).expect("running solo has a row");
+    let [row] = rows.as_array().unwrap() else { panic!("{rows:?}") };
+    assert_eq!(row.get("elements"), Some(&Value::Array(vec![json_u64(0)])));
+    assert_eq!(row.get("split_pass"), Some(&json_u64(2)), "{row:?}");
+    assert_eq!(row.get("reason"), Some(&Value::Str("deferred".into())), "{row:?}");
 }
