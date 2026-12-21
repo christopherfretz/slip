@@ -497,7 +497,8 @@ fn wp543_seven_judgments_bank_the_verified_withdrawal() {
     let op = creation(round, IMPORT);
     provenance(&summary, &[(1, &op)]);
     let image = bank(&store, first, &op);
-    assert_eq!(image.overlay, id(&summary, "overlay"));
+    import_offset(&store, &image, &root.join("src/early.cpp"), IMPORT);
+    assert_eq!(id(&summary, "overlay"), id(attempts.last().unwrap(), "overlay"));
     publication(&root, &store, &summary, &op, &["m.cpp", "b.cpp", "early.cpp"], IMPORT);
 }
 
