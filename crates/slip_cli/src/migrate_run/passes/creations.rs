@@ -69,6 +69,27 @@ impl Creations {
         self.0.values().map(|s| s.unit).collect()
     }
 
+    // The opening of a banked using-declaration and a read through
+    // its shadow can have different unit ids in the next survey.
+    // They belong together only by the exact surviving insertion.
+    pub(super) fn alias_members(
+        &self,
+        prior: &EditSet,
+        subjects: &BTreeSet<Digest>,
+    ) -> BTreeSet<Digest> {
+        let origins: BTreeSet<_> = self
+            .0
+            .values()
+            .filter(|s| {
+                s.repair == "old_spelling_alias"
+                    && subjects.contains(&s.unit)
+                    && live(prior, s.pass, &s.site)
+            })
+            .map(|s| (s.pass, &s.site))
+            .collect();
+        self.0.values().filter(|s| origins.contains(&(s.pass, &s.site))).map(|s| s.unit).collect()
+    }
+
     pub fn unprojectable(&self, pass: u64) -> String {
         let mut reason = String::from("unprojectable_obligations");
         for s in self.0.values() {
@@ -211,6 +232,30 @@ mod tests {
         };
         let next = OverlayFile { path, pre: banked, post: banked, spans: vec![] };
         (Creations([(KEY, source)].into()), flat, prior, next)
+    }
+
+    #[test]
+    fn wp535_only_the_live_alias_and_its_own_shadows_replay_together() {
+        let (mut created, mut flat, _, _) = import();
+        assert!(created.alias_members(&flat, &[UNIT].into()).is_empty());
+        created.0.get_mut(&KEY).unwrap().repair = "old_spelling_alias";
+        let source = created.0[&KEY].clone();
+        let shadow = Digest([8; 32]);
+        created.0.insert(Digest([9; 32]), Source { unit: shadow, ..source.clone() });
+        created
+            .0
+            .insert(Digest([10; 32]), Source { unit: Digest([11; 32]), pass: 2, ..source.clone() });
+        let mut other = source;
+        let Site::Insert(slot) = &mut other.site else { panic!() };
+        slot.rank += 1;
+        other.unit = Digest([12; 32]);
+        created.0.insert(Digest([13; 32]), other);
+        for hit in [UNIT, shadow] {
+            assert_eq!(created.alias_members(&flat, &[hit].into()), [UNIT, shadow].into());
+        }
+        let history = flat.flat.as_mut().unwrap();
+        history.cancelled.append(&mut history.provenance);
+        assert!(created.alias_members(&flat, &[shadow].into()).is_empty());
     }
 
     #[test]

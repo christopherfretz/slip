@@ -339,6 +339,33 @@ fn wp535_definition_and_friend_cannot_request_an_import() {
     let text = "namespace legacy { int f(); }\n\
                 int legacy::f(){ return 1; }\n\
                 struct S { friend int legacy::f(); };";
+    check_declarators(text, &["declarator_id", "friend_declaration"]);
+}
+
+#[test]
+fn wp535_qualified_declarators_through_a_directive_never_request_an_import() {
+    // A definition, redeclaration or explicit specialization cannot
+    // name a function imported into the old namespace. The qualifier
+    // can itself be reached through an unchanged using-directive.
+    for (primary, decl, cause) in [
+        ("int f(int);", "int sub::f(int n) { return n; }", "declarator_id"),
+        ("int f(int);", "int sub::f(int);", "declarator_id"),
+        (
+            "template<class T> int f(T);",
+            "template<> int sub::f<int>(int n){return n;}",
+            "specialization_target",
+        ),
+    ] {
+        for (route, prefix) in [("using namespace legacy;", ""), ("", "legacy::")] {
+            let name = decl.replace("sub::", &format!("{prefix}sub::"));
+            let text =
+                format!("namespace legacy {{ namespace sub {{ {primary} }} }}\n{route}\n{name}");
+            check_declarators(&text, &[cause]);
+        }
+    }
+}
+
+fn check_declarators(text: &str, causes: &[&str]) {
     let snippet = Snippet { files: &[("m.cpp", text)], main: "m.cpp", include: &[], std: "c++20" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
@@ -349,6 +376,9 @@ fn wp535_definition_and_friend_cannot_request_an_import() {
         let mut builder = MigrateClaimBuilder::new();
         for (id, row) in p.ast.written_refs.iter() {
             let QualLink::Entry(qualifier) = row.qualifier.link() else { continue };
+            if row.role == RefRole::Nns {
+                continue;
+            }
             let leader = p.ast.written_refs.get(qualifier);
             let (file, lo, hi) = p.sm.editable_file_range(leader.range).unwrap();
             let at = At {
@@ -371,7 +401,8 @@ fn wp535_definition_and_friend_cannot_request_an_import() {
         }
         assert_eq!(
             builder.old_names.iter().map(|r| r.target).collect::<Vec<_>>(),
-            [Err("declarator_id"), Err("friend_declaration")]
+            causes.iter().map(|&cause| Err(cause)).collect::<Vec<_>>(),
+            "{text}"
         );
     })
     .unwrap();
