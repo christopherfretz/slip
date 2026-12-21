@@ -1121,6 +1121,7 @@ fn new_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

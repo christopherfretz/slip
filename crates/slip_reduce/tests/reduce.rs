@@ -1217,10 +1217,9 @@ fn basis_is_of_the_bytes_read() {
     if let json::Value::Object(top) = &mut v {
         let sections = top.iter_mut().find(|(k, _)| k == "sections").unwrap();
         if let json::Value::Object(m) = &mut sections.1 {
-            // Sections 64 (`read_only_cuts`), 65 (`made_by`), 66 (`causes`), 67
-            // (`blame`) and 68 (`one_sided_derived`) are known on `SHRD`; 69 is
-            // the first unknown ignorable id.
-            m.push(("#69".to_owned(), json::parse(br#"{"hex": "00"}"#).unwrap()));
+            // Use the same high unknown id as the model format tests,
+            // away from the next SHRD allocation.
+            m.push(("#1000".to_owned(), json::parse(br#"{"hex": "00"}"#).unwrap()));
         }
     }
     let stored = undump(&v).unwrap();

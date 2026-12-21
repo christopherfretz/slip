@@ -36,6 +36,8 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip units --plan <id or file> [--post-image] [--key-fields | --fields] [--root <dir>]... [--post <dir>]...
                   [--store <dir>] [--only <substring>]... [--limit <n>] [--match <substring>]...
                   [--name <target>]...
+       slip units --plan <id> --fields --diff <KeyId> --round <verify round>
+                  [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
                    [--dependent offer|refuse|leave] (default: offer)
@@ -275,9 +277,19 @@ pub struct DeclareArgs {
     pub limit: Option<u64>,
 }
 
+/// The store-bound field comparison of §8.9.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitDiff {
+    pub round: u64,
+    pub key: slip_model::Digest,
+    pub observer: Option<slip_model::Digest>,
+}
+
 /// `slip units` (§8.9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitsArgs {
+    /// The verify round and unit key to replay, optionally by exact observer.
+    pub diff: Option<UnitDiff>,
     pub plan: OsString,
     /// `--post-image`: the post-image's records instead of the pre-image's.
     pub post_image: bool,
@@ -539,6 +551,7 @@ pub struct WorkerArgs {
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
+    pub migrate_physical: bool,
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
@@ -1094,6 +1107,9 @@ fn parse_units(args: &[OsString]) -> Result<Invocation, UsageError> {
         &[
             "--plan",
             "--post-image",
+            "--diff",
+            "--round",
+            "--observer",
             "--key-fields",
             "--fields",
             "--root",
@@ -1109,8 +1125,30 @@ fn parse_units(args: &[OsString]) -> Result<Invocation, UsageError> {
     if values.flag("--key-fields") && values.flag("--fields") {
         return usage("`units` takes `--key-fields` or `--fields`, not both");
     }
+    let plan = values.plan("units")?;
+    let diff = match (values.digest_opt("--diff")?, values.number("--round", 0)?) {
+        (Some(key), Some(round)) if values.flag("--fields") => {
+            if ["--root", "--post", "--post-image", "--name", "--match"]
+                .iter()
+                .any(|name| values.flag(name))
+            {
+                return usage(
+                    "`--diff` takes both images from the verify run and selects by KeyId",
+                );
+            }
+            let observer = values.digest_opt("--observer")?;
+            if observer.is_some() && (values.flag("--only") || values.flag("--limit")) {
+                return usage("`--observer` cannot be combined with `--only` or `--limit`");
+            }
+            values.digest_opt("--plan")?;
+            Some(UnitDiff { round, key, observer })
+        }
+        (None, None) if !values.flag("--observer") => None,
+        _ => return usage("a unit diff needs `--fields --diff <KeyId> --round <verify round>`"),
+    };
     Ok(Invocation::Units(UnitsArgs {
-        plan: values.plan("units")?,
+        plan,
+        diff,
         post_image: values.one("--post-image").is_some(),
         key_fields: values.one("--key-fields").is_some(),
         image: values.image()?,
@@ -1674,11 +1712,18 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-transform",
             "--migrate-sites-dir",
             "--migrate-judge-sites",
+            "--migrate-physical",
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites", "--migrate-census"],
+        &[
+            "--survey-cover-records",
+            "--closed-world",
+            "--migrate-judge-sites",
+            "--migrate-census",
+            "--migrate-physical",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1715,6 +1760,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
     }
+    let migrate_physical = values.flag("--migrate-physical");
+    if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-physical` requires the migration plan and sites directory");
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1736,6 +1785,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        migrate_physical,
         migrate_census,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
