@@ -40,7 +40,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{Context, Trials};
+use super::repairs::{AliasCuts, Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -388,7 +388,7 @@ pub(super) struct ResultOfPass {
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
-    pub aliases: BTreeSet<Vec<Digest>>,
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -789,6 +789,30 @@ impl Projection {
         (changed, repairs)
     }
 
+    fn alias_cuts(
+        &self,
+        repairs: &BTreeSet<Site>,
+        failures: &BTreeMap<Site, &'static str>,
+        movers: &BTreeSet<Digest>,
+        context: Option<Context<'_>>,
+    ) -> AliasCuts {
+        let mut cuts = AliasCuts::default();
+        if repairs.len() > 1
+            && let Some(cx) = context
+        {
+            let stays = |k: &Digest| !movers.contains(k) || self.pins.contains(k);
+            for at in repairs {
+                if self.ladders.sites[at].number() == 0
+                    && failures.get(at) != Some(&"repair")
+                    && !self.trials.exhausted.contains(at)
+                {
+                    cuts.offer(cx, &self.ladders, at, &self.repair_subjects(at, movers), &stays);
+                }
+            }
+        }
+        cuts
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -803,10 +827,14 @@ impl Projection {
         if !limit && let Some(cx) = context {
             self.remember_pairs(cx, movers, round);
         }
-        let (mut changed, repairs) = self.step_sites(failures, round, limit, context);
+        let (mut changed, mut repairs) = self.step_sites(failures, round, limit, context);
+        if !limit && let Some(cx) = context {
+            changed |= self.routed_pairs(&mut repairs, round, cx, movers);
+        }
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
         let mut diagnosed = BTreeSet::new();
+        let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
             let target = self.body_repair(at, round, failures);
             if self.trials.exhausted.contains(&target) {
@@ -831,6 +859,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    &cuts,
                     at == &target && number == 0 && failures.get(at) != Some(&"repair"),
                     subjects,
                     movers,
@@ -1515,11 +1544,12 @@ impl Projection {
                 self.trials.read_imports(basis.store, &set, &overlay, &saved.evidence.imports);
                 (saved.report, saved.checked, saved.evidence, 0)
             } else {
-                let mut evidence = crate::verify_diagnostics::Evidence::new();
                 let mut cpu = 0;
                 let mut first = Some(declared);
                 let comparison =
                     driver.compare_imports(overlay_id, round, created, |round, created| {
+                        // A missing shadow on a repeat cannot survive from the first comparison.
+                        let mut evidence = crate::verify_diagnostics::Evidence::new();
                         let declared = if let Some(initial) = first.take() {
                             initial
                         } else {
@@ -1541,10 +1571,10 @@ impl Projection {
                         )?;
                         cpu += cost;
                         self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
-                        Ok(((report, checked), self.trials.created(&set)))
+                        Ok(((report, checked, evidence), self.trials.created(&set)))
                     })?;
                 match comparison {
-                    std::ops::ControlFlow::Continue((last, (report, checked))) => {
+                    std::ops::ControlFlow::Continue((last, (report, checked, evidence))) => {
                         round = last;
                         (report, checked, evidence, cpu)
                     }
@@ -1657,6 +1687,15 @@ impl Projection {
                 &report,
                 &evidence,
             );
+            // Incomplete parses already have their own votes. An otherwise
+            // publishable comparison must also account for every applied
+            // import. A missing group refutes the insertion that needs it.
+            let ready = publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            if ready && blame.can_accept() {
+                for slot in self.trials.missing_imports(&set) {
+                    blame.missing_import(slot);
+                }
+            }
             self.trials.charge_created(&self.ladders, &mut blame);
             for (slot, ids) in std::mem::take(&mut self.nomination_votes) {
                 blame.repair_vote(&slot, &ids);
@@ -1705,8 +1744,7 @@ impl Projection {
                 gate = Some(verdict);
                 break;
             }
-            let clean = blame.can_accept()
-                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            let clean = ready && blame.can_accept();
             self.last_round = round;
             self.observe_judgment(
                 basis.round,
@@ -1758,7 +1796,7 @@ impl Projection {
                 gate = Some(verdict);
                 continue;
             }
-            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+            if !clean && !self.can_widen(overlay_id, &overlay, &report) {
                 gate = Some(verdict);
                 break;
             }
@@ -1780,6 +1818,7 @@ impl Projection {
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
                 let mut pins = BTreeMap::new();
                 for at in undo {
+                    self.trace.ledger.audit.retry_requesters(&at, &mut progress);
                     self.history.entry(at.clone()).or_default().push((
                         round,
                         self.ladders.sites[&at].number(),
@@ -1815,10 +1854,6 @@ impl Projection {
             }
             if let Some(reason) = blame.issue_stop() {
                 stop = reason;
-                break;
-            }
-            if clean && !self.trials.observed_all(&set) {
-                stop = "created_import_missing";
                 break;
             }
             if clean {
@@ -1935,8 +1970,16 @@ impl Projection {
         // Repairs can add sites during choosing. Withdrawal changes rungs
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
+        // Each rejected trial and its restoration cost two judgments.
+        // A retry adds a new edited file, whose write is gone on success.
+        // At most one final restoration can end without a retry.
+        let extra = if self.trace.ledger.restored_withdrawal {
+            sites.saturating_add(1).saturating_mul(2)
+        } else {
+            0
+        };
         let withdrawal_bound = 1u64
-            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
+            .saturating_add(extra)
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
@@ -2029,13 +2072,11 @@ impl Projection {
         census.report(&mut report);
         let anchors: BTreeMap<_, _> =
             winner.as_ref().into_iter().flat_map(|w| self.trials.live_anchors(&w.set)).collect();
-        let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
         if let Value::Object(fields) = &mut report {
             fields.push((
                 "namespace_anchor_residue".into(),
                 Value::Array(anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect()),
             ));
-            fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
         }
         ResultOfPass {
             census,
@@ -2043,7 +2084,7 @@ impl Projection {
             judges,
             withdrawal_bound,
             anchors,
-            aliases: aliases.into_keys().collect(),
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2338,6 +2379,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 

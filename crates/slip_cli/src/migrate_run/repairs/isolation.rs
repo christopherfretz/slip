@@ -88,8 +88,10 @@ impl Trials {
         let Site::Range(r) = at else { return false };
         let stays = |key: &Digest| !live.contains(key);
         let alias = super::alias_target(cx, r, ladders.sites[at].number() == 0, subjects, &stays);
+        let cuts = super::AliasCuts::default();
         std::iter::once(None).chain(alias.ok().map(Some)).any(|target| {
-            let Some(import) = super::forwarder(cx, r, &stays, ladders, target) else {
+            let Some(import) = super::forwarder(cx, r, &stays, ladders, target.map(|t| (t, &cuts)))
+            else {
                 return false;
             };
             let slot = import.slot.0;

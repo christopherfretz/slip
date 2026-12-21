@@ -1,6 +1,6 @@
 //! After the last choice, propose file resets to the judgment ledger.
-//! No new candidate enters this phase. A harmful reset has one terminal
-//! recheck of the restored projection.
+//! No new candidate enters this phase. A harmful reset can be retried
+//! only with a strictly larger set of edited files.
 use super::*;
 use crate::migrate_run::UnitTrack;
 use slip_reduce::fold::{FrozenFile, FrozenMapFailure, FrozenObserver, Physical};
@@ -12,6 +12,7 @@ pub(super) struct Withdrawal {
     pub(super) rechecks: Vec<u64>,
     pub(super) events: Vec<Value>,
     pub(super) file_event: Option<u64>,
+    pub(super) last_files: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     pub(super) start: Option<u64>,
     initial_readers: BTreeSet<Digest>,
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
@@ -165,8 +166,9 @@ impl Projection {
         // Rechecks only remove writes or retire readings. Compare against
         // the image that started this sequence, including refuted slots
         // deferred by a definite rejection or a live target withdrawal.
-        if !self.withdrawal.active() {
-            self.withdrawal.start = Some(verdict.verify_round);
+        let retry = self.trace.ledger.retry.take();
+        if self.withdrawal.start.is_none() {
+            self.withdrawal.start = Some(retry.as_ref().map_or(verdict.verify_round, |r| r.start));
             self.withdrawal.initial_readers.extend(verdict.rejected.keys());
             self.withdrawal.initial_readers.extend(&slots.readers);
         }
@@ -212,6 +214,14 @@ impl Projection {
                 units: BTreeMap::new(),
                 marginal_units: 0,
             });
+        }
+        if let Some(retry) = retry {
+            let files = retry.files.iter().map(|(f, ids)| (f.as_slice(), ids.clone())).collect();
+            let changed = self.remove_writes(&files, table, movers, verdict, BTreeSet::new());
+            // Keep the entire attempted set, even when a physical tie
+            // already reset a file as a consequence of another reset.
+            self.withdrawal.last_files = retry.files;
+            return changed;
         }
         let vouched: BTreeSet<_> = tracks
             .iter()
@@ -369,6 +379,8 @@ impl Projection {
         }
         if !affected.is_empty() {
             self.withdrawal.file_event = Some(verdict.verify_round);
+            self.withdrawal.last_files =
+                affected.iter().map(|&path| (path.to_vec(), files[path].clone())).collect();
         }
         self.withdrawal.events.push(json_obj(vec![
             ("verify_round", json_u64(verdict.verify_round)),

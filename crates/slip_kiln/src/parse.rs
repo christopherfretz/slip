@@ -1325,7 +1325,7 @@ fn parse_observer_hooked<R: Send>(
                 inputs,
                 tally,
                 value: None,
-                diagnostic_inputs: DiagnosticInputs::collect(fe, buffers),
+                diagnostic_inputs: DiagnosticInputs::collect(fe, buffers, false),
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
@@ -1354,7 +1354,8 @@ fn parse_observer_hooked<R: Send>(
             placement_discovery: std::sync::Mutex::default(),
         };
         let value = Some(f(&unit));
-        let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
+        let diagnostic_inputs =
+            capture.then(|| DiagnosticInputs::collect(fe, buffers, ladder)).flatten();
         Ok(Seen { inputs, tally, value, diagnostic_inputs })
     };
     let mut front = fe_options(options, overlay.clone(), work_dir_path.clone());
@@ -1487,11 +1488,12 @@ struct Seen<R> {
 
 struct DiagnosticInputs {
     errors: u32,
+    expansions: diagnostics::Expansions,
     by_buffer: BTreeMap<FileId, (usize, String)>,
 }
 
 impl DiagnosticInputs {
-    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers) -> Option<Self> {
+    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers, ladder: bool) -> Option<Self> {
         let errors = fe.diags.error_count();
         // An error that is held or captured may still be rolled back before
         // the driver adds this engine's final count to the report.
@@ -1503,7 +1505,12 @@ impl DiagnosticInputs {
             .filter(|&(file, _)| fe.sm.load_report(file).is_clean())
             .map(|(file, index)| (file, (index, fe.sm.file_name(file).to_owned())))
             .collect();
-        Some(Self { errors, by_buffer })
+        let expansions = if ladder {
+            diagnostics::Expansions::collect(fe)
+        } else {
+            diagnostics::Expansions::default()
+        };
+        Some(Self { errors, expansions, by_buffer })
     }
 
     fn append_diagnostics(
@@ -2019,6 +2026,7 @@ mod tests {
         let records = diag_records(&sm, &options, &sink.take());
         let source = super::DiagnosticInputs {
             errors: 1,
+            expansions: super::diagnostics::Expansions::default(),
             by_buffer: [(file, (0, sm.file_name(file).to_owned()))].into(),
         };
         let inputs =
@@ -2058,8 +2066,11 @@ mod tests {
         );
         let diagnostics = diag_records(&sm, &options, &sink.take());
         assert_eq!(diagnostics[0].notes.len(), 2);
-        let capture =
-            super::DiagnosticInputs { errors: 1, by_buffer: [(file, (0, name.to_owned()))].into() };
+        let capture = super::DiagnosticInputs {
+            errors: 1,
+            expansions: super::diagnostics::Expansions::default(),
+            by_buffer: [(file, (0, name.to_owned()))].into(),
+        };
         let input = FileRef {
             path: path_bytes(&path),
             size: source.len() as u64,

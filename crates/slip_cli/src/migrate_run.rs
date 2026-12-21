@@ -592,16 +592,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut sweep_created = BTreeSet::new();
-    let mut aliases = BTreeSet::new();
-    let mut widening = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
     let mut namespace_anchors = BTreeMap::new();
+    let mut widening = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
     let mut pass_log = passes::Log::default();
     let mut saved_tracks = None;
-    let mut frames = Vec::new();
+    let mut frames: Vec<passes::Frame> = Vec::new();
     let mut final_declared = None;
     let part_loader = StoreBasisParts(&store);
 
@@ -1133,6 +1133,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     continue;
                 }
             };
+            // Match the exact pass-local insertions before composition
+            // replaces the winner's set and the frame takes its trials.
+            let pass_aliases = result
+                .winner
+                .as_ref()
+                .map(|winner| result.trials.live_aliases(&winner.set, &ownership))
+                .unwrap_or_default();
+            if let Value::Object(fields) = &mut result.report {
+                fields.push(("aliases".into(), alias_rows(&pass_aliases)));
+            }
+            let pass_widening =
+                result.winner.as_ref().map(|winner| result.trials.widening(&winner.set));
             let mut advance = false;
             if a.passes > 1 {
                 let mut state = "abandoned";
@@ -1160,16 +1172,56 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if let Some(first) = &final_fold {
                         cumulative.residents.clone_from(&first.residents);
                     }
-                    let created = sweep_created.union(&result.created).copied().collect();
-                    let declared = build_declared_with_repairs(
-                        &rule,
-                        &ownership,
-                        &cumulative,
-                        &store,
-                        &strict_surveys,
-                        &stays,
-                        &created,
-                    )?;
+                    let pass = round - sweep_replans;
+                    let prior = frames.last().map(|f| &f.creations);
+                    let prospective = prior
+                        .cloned()
+                        .unwrap_or_default()
+                        .advance(
+                            pass,
+                            &flat,
+                            &result.trials,
+                            &result.created,
+                            &result.created_units,
+                        )
+                        .map_err(Failure::Input)
+                        .and_then(|creations| {
+                            // Local verification covered the entire input to this pass.
+                            // Only original units have cover records in T(0).
+                            let units = prior.map(passes::Creations::units).unwrap_or_default();
+                            cumulative.stay_set.kept.retain(|k| !units.contains(k));
+                            cumulative
+                                .stay_set
+                                .local_kept
+                                .retain(|l| !units.contains(&local_unit_key(&l.key, &l.file)));
+                            let declared = build_declared_with_repairs(
+                                &rule,
+                                &ownership,
+                                &cumulative,
+                                &store,
+                                &strict_surveys,
+                                &stays.difference(&units).copied().collect(),
+                                &creations.keys(),
+                            )?;
+                            Ok((creations, declared))
+                        });
+                    let Some((creations, declared)) =
+                        passes::reconcile(pass, prospective, &mut result.stop)?
+                    else {
+                        pass_log.record(
+                            &result,
+                            0,
+                            elapsed_ns(round_start),
+                            "abandoned",
+                            bank.as_ref().map(|b| b.id),
+                        );
+                        if let Some(saved) = saved_tracks.take() {
+                            (tracks, frozen) = saved;
+                        } else {
+                            "verify_rejected".clone_into(&mut final_stop_reason);
+                        }
+                        break;
+                    };
                     let verify = result.gate.as_ref().expect("judged winner").verify_round;
                     let mut accepted = true;
                     let local_id = *judged;
@@ -1179,7 +1231,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             accepted = false;
                             state = "no_advance";
                         } else if let Some(built) =
-                            passes::combined(&store, &flat, &prior.overlay, image)?
+                            passes::combined(&store, &flat, prior, image, &creations)?
                         {
                             published = built;
                             *judged = store
@@ -1194,7 +1246,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             }
                         } else {
                             accepted = false;
-                            "unprojectable_obligations".clone_into(&mut result.stop);
+                            result.stop = creations.unprojectable(pass);
                         }
                     }
                     if accepted {
@@ -1212,8 +1264,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         frames.push(passes::Frame {
                             map_round: round,
                             base: bank.take(),
-                            trials: std::mem::take(&mut result.trials),
-                            prior_created: sweep_created.clone(),
+                            creations,
                             ladders: std::mem::take(&mut result.ladders),
                             offers,
                             retained,
@@ -1227,11 +1278,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 .collect(),
                             stayed: stays.clone(),
                         });
+                        result.created = declared.created().iter().copied().collect();
                         final_declared = Some(declared);
                         state = "banked";
                         gained = fold_out.mover_units.iter().filter(|k| !stays.contains(*k)).count()
                             as u64;
-                        result.created = created;
                         advance = round - sweep_replans < a.passes;
                     }
                 } else if result.stop == "no_advance" || result.stop == "base_verified" {
@@ -1266,11 +1317,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
-            aliases.extend(result.aliases);
-            if let Some(winner) = &result.winner {
-                widening.extend(result.trials.widening(&winner.set));
-            }
+            aliases.extend(pass_aliases);
             namespace_anchors.extend(result.anchors);
+            if let Some(rows) = pass_widening {
+                widening.extend(rows);
+            }
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
             let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
@@ -1929,16 +1980,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     // A replay may discard a previously banked insertion. Count only
     // imports in the declaration of the published image.
-    let published = |k: &Digest| {
-        final_declared.as_ref().map_or_else(
-            || sweep_created.contains(k),
-            |decl| decl.created().binary_search(k).is_ok(),
-        )
-    };
-    aliases.retain(|keys| keys.iter().all(published));
-    widening.retain(|(declaration, shadow, _)| published(declaration) && published(shadow));
-    namespace_anchors.retain(|_, anchor| anchor.created.iter().all(published));
+    namespace_anchors.retain(|_, anchor| {
+        anchor.created.iter().all(|k| {
+            final_declared.as_ref().map_or_else(
+                || sweep_created.contains(k),
+                |decl| decl.created().binary_search(k).is_ok(),
+            )
+        })
+    });
+    retain_published_aliases(&mut aliases, &mut widening, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
+    let published_creations =
+        final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
@@ -2102,12 +2155,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     );
     if overlay_id.is_none() {
         namespace_anchors.clear();
-    }
-    let namespace_anchor_count = namespace_anchors.len() as u64;
-    let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
-    if overlay_id.is_none() {
+        aliases.clear();
         widening.clear();
     }
+    let namespace_anchor_count = namespace_anchors.len() as u64;
+    let alias_count = aliases.len() as u64;
     let repeats = judge_driver.import_rechecks.len() as u64;
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
@@ -2146,6 +2198,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
+            fields.push(("aliases".into(), alias_rows(&aliases)));
+            fields.push(("namespace_anchors".into(), Value::Bool(!a.no_namespace_anchors)));
+            fields.push(("namespace_anchor_count".into(), json_u64(namespace_anchor_count)));
+            fields.push((
+                "namespace_anchor_residue".into(),
+                Value::Array(
+                    namespace_anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect(),
+                ),
+            ));
             fields.push(("created_rechecks".into(), json_u64(repeats)));
             fields.push(("widening_count".into(), json_u64(widening.len() as u64)));
             fields.push((
@@ -2163,16 +2224,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         .collect(),
                 ),
             ));
-            fields.push(("namespace_anchors".into(), Value::Bool(!a.no_namespace_anchors)));
-            fields.push(("namespace_anchor_count".into(), json_u64(namespace_anchor_count)));
-            fields.push((
-                "namespace_anchor_residue".into(),
-                Value::Array(
-                    namespace_anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect(),
-                ),
-            ));
         }
         if a.passes > 1 {
+            if overlay_id.is_some()
+                && let Some(frame) = frames.last()
+            {
+                frame.creations.report(&mut doc, &published_creations);
+            }
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
         }
         let text = json::write_pretty(&doc)
@@ -2186,7 +2244,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         share = format!(
-            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} created_rechecks={repeats} widening_count={} namespace_anchor_count={namespace_anchor_count}",
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} namespace_anchor_count={namespace_anchor_count} created_rechecks={repeats} widening_count={}",
             !a.no_old_spelling_aliases,
             widening.len()
         );
@@ -2217,6 +2275,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    for alias in aliases.values() {
+        let _ = writeln!(
+            out,
+            "old spelling alias {} requesters={} editable_requesters={}",
+            alias.text.trim(),
+            alias.sites.len(),
+            alias.editable
+        );
+        for site in &alias.sites {
+            let (path, lo, hi, _) = sweep::coordinates(site);
+            let _ = writeln!(out, "  requested by {}:{lo}..{hi}", String::from_utf8_lossy(path));
+        }
+    }
     for (slot, anchor) in &namespace_anchors {
         let (path, lo, _, _) = sweep::coordinates(slot);
         let _ = writeln!(
@@ -2253,6 +2324,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     placement_report.write_excluded(out);
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn alias_rows(aliases: &BTreeMap<Vec<Digest>, repairs::Alias>) -> Value {
+    Value::Array(aliases.values().map(|alias| alias.row.clone()).collect())
+}
+
+// A replay may discard a previously banked insertion. Count only
+// imports in the declaration of the published image.
+fn retain_published_aliases<T>(
+    aliases: &mut BTreeMap<Vec<Digest>, T>,
+    widening: &mut BTreeSet<(Digest, Digest, Digest)>,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) {
+    let published = |k: &Digest| {
+        final_declared.map_or_else(
+            || sweep_created.contains(k),
+            |decl| decl.created().binary_search(k).is_ok(),
+        )
+    };
+    aliases.retain(|keys, _| keys.iter().all(published));
+    widening.retain(|(declaration, shadow, _)| published(declaration) && published(shadow));
 }
 
 fn record_replayed_stayers(
@@ -4262,6 +4355,42 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp511_replay_counts_only_imports_in_the_published_declaration() {
+        let root = content_digest(b"legacy");
+        let import = |name: &[u8]| {
+            slip_digest::forwarder_keys(
+                root,
+                root,
+                &slip_model::keys::Name::Identifier(name.to_vec()),
+                content_digest(name),
+            )
+        };
+        let carried = import(b"Carried");
+        let dropped = import(b"Dropped");
+        let banked = BTreeMap::from([(carried.to_vec(), "A"), (dropped.to_vec(), "B")]);
+        let created = banked.keys().flatten().copied().collect();
+        let mut aliases = banked.clone();
+        retain_published_aliases(&mut aliases, &mut BTreeSet::new(), None, &created);
+        assert_eq!(aliases, banked);
+
+        // The final replay has removed the second insertion. Even when
+        // one of its keys survives, a partial pair cannot count an import.
+        for residual in [None, Some(dropped[0]), Some(dropped[1])] {
+            let mut kept: Vec<_> = carried.into_iter().chain(residual).collect();
+            kept.sort_unstable();
+            let published = Declared::new(vec![], vec![], kept, vec![]).unwrap();
+            let mut aliases = banked.clone();
+            retain_published_aliases(
+                &mut aliases,
+                &mut BTreeSet::new(),
+                Some(&published),
+                &created,
+            );
+            assert_eq!(aliases, BTreeMap::from([(carried.to_vec(), "A")]));
+        }
+    }
 
     #[test]
     fn wp464_corpus_assertion_detects_a_different_overlay() {

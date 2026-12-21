@@ -1419,6 +1419,15 @@ fn map_shard_migrate_plan(
                         name.encode(&mut names);
                     }
                 }
+                names.count(plan.directive_routes.len());
+                for route in plan.directive_routes {
+                    names
+                        .bytes(&route.path)
+                        .uv(route.lo)
+                        .uv(route.hi)
+                        .bytes(&route.directive)
+                        .uv(route.start);
+                }
                 bytes.extend(names.into_bytes());
             }
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));

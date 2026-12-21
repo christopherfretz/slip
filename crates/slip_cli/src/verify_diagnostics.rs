@@ -82,6 +82,7 @@ pub(crate) struct Evidence {
     pub pre_shards: std::collections::BTreeMap<Digest, Digest>,
     pub diagnosed: Diagnostics,
     pub routes: std::collections::BTreeMap<Digest, Vec<Route>>,
+    pub created: std::collections::BTreeSet<(Digest, Digest)>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub imports: std::collections::BTreeSet<slip_digest::records::Import>,
     pub missing: bool,
@@ -110,8 +111,16 @@ pub(crate) use routes::{intersects, read_routes};
 mod placement;
 pub(crate) use placement::{read_placement, write_placement};
 
-const KINDS: &[Kind] =
-    &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];
+const KINDS: &[Kind] = &[
+    Kind::Subject,
+    Kind::Declaration,
+    Kind::Caret,
+    Kind::Frame,
+    Kind::Range,
+    Kind::Note,
+    Kind::Expansion,
+    Kind::StringizedToken,
+];
 
 /// Bind every site to an input of this exact verify shard. Even a record
 /// without a single usable site must survive the trip to the judge.

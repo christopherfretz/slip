@@ -44,6 +44,8 @@ pub struct Physical {
     pub tags: ByExtent<BTreeSet<Digest>>,
     /// Each using-directive extent maps to its nomination and content key.
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
+    /// Pre-image lookup paths by physical use and observing reader.
+    pub directive_routes: BTreeMap<Range, BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     /// Namespace lookups by exact pre-image claim extent. The name
@@ -106,20 +108,42 @@ impl Physical {
                 let pair = super::unordered_link(a, b);
                 let how =
                     |key| entities.get(key).and_then(|e| e.designator.as_ref()).map(|d| d.how);
+                let kind_of = |key| entities.get(key).map(|e| e.kind);
                 let kind = if friends.contains(&pair) {
                     "friend_first"
                 } else if shared.contains(&pair) {
                     "shared_text"
-                } else if entities.get(&b).is_some_and(|e| e.kind == KeyKind::DeductionGuide) {
+                } else if kind_of(&b) == Some(KeyKind::DeductionGuide) {
                     "guide"
                 } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::BlockFirst)) {
                     "block_scope"
                 } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::FriendFirst)) {
                     "friend_first"
-                } else {
+                } else if kind_of(&b) == Some(KeyKind::ExplicitInstantiation)
+                    || (kind_of(&a) == Some(KeyKind::PartialSpecialisation)
+                        && matches!(
+                            kind_of(&b),
+                            Some(KeyKind::ClassTemplate | KeyKind::VariableTemplate)
+                        ))
+                {
+                    // An explicit instantiation is its primary's unit. When
+                    // Kiln also records the partial it came from, that link
+                    // runs from the partial back to the primary.
+                    "explicit_instantiation"
+                } else if matches!(
+                    kind_of(&b),
+                    Some(KeyKind::Specialisation | KeyKind::PartialSpecialisation)
+                ) {
                     "primary_specialization"
+                } else {
+                    "other"
                 };
-                self.edge_kinds.insert(pair, kind);
+                // The forward specialization and reverse instantiation
+                // share a pair. Preserve the more specific cause in either
+                // digest order.
+                if self.edge_kinds.get(&pair) != Some(&"explicit_instantiation") {
+                    self.edge_kinds.insert(pair, kind);
+                }
             }
         }
     }
@@ -265,7 +289,7 @@ impl Physical {
                         .edge_kinds
                         .get(&super::unordered_link(from, to))
                         .copied()
-                        .unwrap_or("primary_specialization");
+                        .unwrap_or("other");
                     edges.insert(to, (from, kind));
                     todo.push_back(to);
                 }
@@ -453,6 +477,17 @@ impl Physical {
                     .entry(extent)
                     .or_default()
                     .insert((entity, unit));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let at = Range { path: d.bytes()?.to_vec(), lo: d.uv()?, hi: d.uv()? };
+                self.directive_routes
+                    .entry(at)
+                    .or_default()
+                    .entry(reader)
+                    .or_default()
+                    .insert((d.bytes()?.to_vec(), d.uv()?));
             }
         }
         d.finish()

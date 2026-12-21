@@ -31,7 +31,16 @@ fn targets(header: &str) -> BTreeSet<String> {
     .unwrap()
 }
 
-fn check_trial(header: &str, attempt: &Value, count: usize) {
+pub(super) fn check_trial(header: &str, attempt: &Value, count: usize) {
+    check_requested(header, attempt, count, &BTreeSet::from([get_str(attempt, "entity").unwrap()]));
+}
+
+pub(super) fn check_requested(
+    header: &str,
+    attempt: &Value,
+    count: usize,
+    requested: &BTreeSet<&str>,
+) {
     let shadows = rows(attempt, "shadows");
     assert_eq!(shadows.len(), count, "{attempt:?}");
     let keys = rows(attempt, "created");
@@ -40,10 +49,7 @@ fn check_trial(header: &str, attempt: &Value, count: usize) {
     for shadow in shadows {
         let target = get_str(shadow, "target").unwrap();
         assert!(actual.insert(target.to_owned()));
-        assert_eq!(
-            shadow.get("widening"),
-            Some(&Value::Bool(Some(target) != get_str(attempt, "entity")))
-        );
+        assert_eq!(shadow.get("widening"), Some(&Value::Bool(!requested.contains(target))));
         assert!(keys[1..].contains(shadow.get("key").unwrap()));
     }
     assert_eq!(actual, targets(header));
@@ -126,5 +132,69 @@ fn wp516_dependent_call_with_no_selection_still_refuses_a_wider_set() {
     assert_eq!(get_u64(&result, "widening_count"), Some(0));
     assert!(
         !fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
+    );
+}
+
+#[test]
+fn wp516_banked_alias_reports_the_widening_in_the_published_image() {
+    let root = test_root("wp516-bank");
+    let overloads = format!("{RESIDENT}\n{MOVED}");
+    let header = format!(
+        "{overloads}\nnamespace legacy {{ namespace Intrinsic {{ inline int old(){{return 1;}} }} }}\nnamespace legacy {{ namespace Intrinsic {{ inline int moved(){{return 3;}} }} }}\nnamespace legacy {{ inline int other(){{return 4;}} }}\n"
+    );
+    let result = wp438_judge::run_with_options(
+        &root,
+        "5",
+        "#include \"def.h\"\nusing namespace legacy;\n#include \"gen.inc\"\n",
+        "stay legacy::Intrinsic::old\n",
+        &[("def.h", &header), ("gen.inc", "int z=Intrinsic::old();\nint a=choose(1L);\n")],
+        &[
+            "--site-ladders",
+            "--passes",
+            "3",
+            "--rebuilt",
+            root.join("src/gen.inc").to_str().unwrap(),
+            "--declared",
+            root.join("declared").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&rows(&result, "passes")[0], "state"), Some("banked"));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    let [alias] = rows(report(&result), "aliases") else { panic!() };
+    check_trial(&overloads, alias, 2);
+    let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+    assert_eq!(declared.created().len(), 3);
+    for key in rows(alias, "created") {
+        assert!(declared.created().contains(&Digest::from_hex(key.as_str().unwrap()).unwrap()));
+    }
+    let resident = rows(alias, "shadows")
+        .iter()
+        .find(|s| s.get("widening") == Some(&Value::Bool(true)))
+        .unwrap();
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    let [w] = rows(&result, "widening") else { panic!() };
+    assert_eq!(w.get("declaration"), rows(alias, "created").first());
+    assert_eq!(w.get("shadow"), resident.get("key"));
+    assert_eq!(w.get("target"), resident.get("target"));
+    let stdout = fs::read_to_string(root.join("stdout")).unwrap();
+    let field = |name| get_str(w, name).unwrap();
+    assert!(stdout.contains("widening_count=1"));
+    assert_eq!(stdout.matches("widening declaration=").count(), 1);
+    assert!(stdout.contains(&format!(
+        "widening declaration={} shadow={} target={}",
+        field("declaration"),
+        field("shadow"),
+        field("target")
+    )));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("using ::acme::choose;").count(), 1);
+    wp343_compile_image(
+        "wp516-bank",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
     );
 }

@@ -133,6 +133,7 @@ pub struct Import {
 pub struct Placement {
     pub sides: std::collections::BTreeMap<Digest, bool>,
     pub imports: BTreeSet<Import>,
+    pub created: BTreeSet<(Digest, Digest)>,
 }
 
 fn import(w: &mut Walk<'_>, u: &Written, image: &slip_model::overlay::Overlay) -> Option<Import> {
@@ -176,8 +177,35 @@ pub fn digest_with_placement(
     placement: &mut Placement,
     image: Option<&slip_model::overlay::Overlay>,
 ) -> Output {
+    digest_with_creations(input, options, kept, relax, placement, image, &[])
+}
+
+/// Join the declaration keys of this judgment to the unruled units of
+/// the next survey, through the very same post-image entities. A key
+/// without an entity cannot establish an identity across passes.
+pub fn digest_with_creations(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::Relax<'_>>,
+    placement: &mut Placement,
+    image: Option<&slip_model::overlay::Overlay>,
+    created: &[Digest],
+) -> Output {
     walk::run_post(input, options, kept, relax, |w, written, output| {
         *placement = Placement::default();
+        if !created.is_empty() {
+            let mut raw = crate::query::Keys::new(input);
+            for u in written {
+                if created.binary_search(&u.key).is_ok()
+                    && !is_part(u)
+                    && let Some(entity) = u.entity
+                    && let Ok(unit) = raw.unit_id(entity)
+                {
+                    placement.created.insert((u.key, unit));
+                }
+            }
+        }
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
         // An instantiated friend is a derived digest unit yet has its

@@ -10,6 +10,7 @@ use slip_model::json::Value;
 use slip_model::keys::Parent;
 use slip_model::migrate::{MigrateRule, RouteKind, UnitRef, namespace_parent};
 use slip_model::overlay::Overlay;
+use slip_model::transform::{FileClass, Ownership};
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -17,6 +18,13 @@ use super::{json_obj, json_u64};
 
 mod imports;
 mod isolation;
+
+pub(super) struct Alias {
+    pub row: Value,
+    pub text: String,
+    pub editable: usize,
+    pub sites: BTreeSet<Site>,
+}
 
 pub(super) const REPAIR_ORDER: [&str; 4] =
     ["wrap", "forwarder", "old_spelling_alias", "co_location"];
@@ -122,7 +130,7 @@ impl Trials {
             Requested {
                 literal: b"using ::legacy::f;".to_vec(),
                 provisional: [Digest([1; 32]), Digest([2; 32])],
-                target,
+                targets: BTreeSet::from([target]),
             },
         );
         trials.aliases.insert(slot, (target, "using ::legacy::f;".into(), "legacy".into()));
@@ -168,6 +176,14 @@ impl Trials {
                 };
                 (source, kind)
             })
+        })
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created.keys().flat_map(|site| {
+            let kind =
+                if self.aliases.contains_key(site) { "old_spelling_alias" } else { "forwarder" };
+            self.keys(site).into_iter().map(move |key| (site, kind, key))
         })
     }
 
@@ -253,35 +269,35 @@ impl Trials {
 
     /// Only a chosen, applied import has a published effect. Its repair
     /// attempts remain per origin, including those later withdrawn.
-    pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<Vec<Digest>, Value> {
+    pub fn live_aliases(
+        &self,
+        set: &EditSet,
+        ownership: &Ownership,
+    ) -> BTreeMap<Vec<Digest>, Alias> {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text, _) = self.aliases.get(&slot)?;
                 let keys = self.keys(&slot);
-                Some((
-                    keys.clone(),
-                    json_obj(vec![
-                        ("shadows", self.shadows(&slot)),
-                        ("entity", Value::Str(entity.to_string())),
-                        ("insertion", super::blame::location(&slot)),
-                        ("text", Value::Str(text.clone())),
-                        (
-                            "created",
-                            Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect()),
-                        ),
-                        (
-                            "sites",
-                            Value::Array(
-                                self.origins
-                                    .get(&slot)
-                                    .into_iter()
-                                    .flatten()
-                                    .map(super::blame::location)
-                                    .collect(),
-                            ),
-                        ),
-                    ]),
-                ))
+                let sites = self.origins[&slot].clone();
+                let editable = sites
+                    .iter()
+                    .filter(|at| {
+                        ownership.class_of(super::sweep::coordinates(at).0).0 == FileClass::Owned
+                    })
+                    .count();
+                let row = json_obj(vec![
+                    ("shadows", self.shadows(&slot)),
+                    ("entity", Value::Str(entity.to_string())),
+                    ("insertion", super::blame::location(&slot)),
+                    ("text", Value::Str(text.clone())),
+                    (
+                        "created",
+                        Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect()),
+                    ),
+                    ("sites", Value::Array(sites.iter().map(super::blame::location).collect())),
+                    ("editable_requesters", json_u64(editable as u64)),
+                ]);
+                Some((keys, Alias { row, text: text.clone(), editable, sites }))
             })
             .collect()
     }
@@ -550,7 +566,7 @@ impl Trials {
         }
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let target = alias_target(cx, r, true, &l.subjects, &stays).map_err(|_| "no_route")?;
-        let proposal = forwarder(cx, r, &stays, ladders, Some(target))
+        let proposal = forwarder(cx, r, &stays, ladders, Some((target, &AliasCuts::default())))
             .filter(|p| Self::insert_import(&self.created, p, ladders))
             .ok_or("no_free_anchor")?;
         self.widened.insert(at.clone());
@@ -565,12 +581,23 @@ impl Trials {
         ))
     }
 
+    fn register_wrap(&mut self, at: &Site, mut trial: Wrap, slots: Vec<Slot>) {
+        for (slot, _, _) in slots {
+            let s = Site::Insert(slot);
+            trial.halves.insert(s.clone());
+            self.creators.insert(s.clone(), at.clone());
+            self.origins.entry(s).or_default().insert(at.clone());
+        }
+        self.wraps.insert(at.clone(), trial);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn choose(
         &mut self,
         cx: Context<'_>,
         ladders: &mut Ladders,
         at: &Site,
+        cuts: &AliasCuts,
         direct_base: bool,
         subjects: BTreeSet<Digest>,
         movers: &BTreeSet<Digest>,
@@ -605,10 +632,8 @@ impl Trials {
                 return false;
             }
             let fresh = self.attempted.insert((at.clone(), name));
-            skipped.push(json_obj(vec![
-                ("kind", Value::Str(name.into())),
-                ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),
-            ]));
+            let reason = if fresh { missing } else { "already_tried" };
+            skipped.push(skipped_repair(name, reason));
             fresh
         };
         if let Site::Range(r) = at
@@ -631,7 +656,7 @@ impl Trials {
                     attempt(name, "covered_by_same_round_wrap");
                 }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
-                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
+                && let Some((key, trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
                 // pin is still tentative. A settled pin cannot take one.
                 && movers.contains(&key)
@@ -640,13 +665,7 @@ impl Trials {
             {
                 keys = BTreeSet::from([key]);
                 kind = "wrap";
-                for (slot, _, _) in slots {
-                    let s = Site::Insert(slot);
-                    trial.halves.insert(s.clone());
-                    self.creators.insert(s.clone(), at.clone());
-                    self.origins.entry(s).or_default().insert(at.clone());
-                }
-                self.wraps.insert(at.clone(), trial);
+                self.register_wrap(at, trial, slots);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
                 && Self::insert_import(&self.created, &proposal, ladders)
@@ -656,8 +675,15 @@ impl Trials {
                 keys.clear();
             } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
                 && let Ok(target) = alias
-                && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some(target))
-                && Self::insert_import(&self.created, &proposal, ladders)
+                && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some((target, cuts)))
+                && proposal.install_alias(ladders, |slot| {
+                    self.origins.contains_key(slot)
+                        && self.aliases.contains_key(slot)
+                        && self.created.get(slot).is_some_and(|current| {
+                            current.provisional[0] == proposal.created.provisional[0]
+                                && current.literal == proposal.slot.2
+                        })
+                })
             {
                 kind = "old_spelling_alias";
                 import = Some(proposal);
@@ -745,18 +771,39 @@ impl Trials {
             self.creators.entry(site.clone()).or_insert_with(|| at.clone());
             self.origins.entry(site.clone()).or_default().insert(at.clone());
             if let Some((entity, path)) = alias {
-                self.aliases.insert(site.clone(), (entity, spelling.clone(), path));
+                self.aliases
+                    .entry(site.clone())
+                    .or_insert_with(|| (entity, spelling.clone(), path));
                 record.push(("entity", Value::Str(entity.to_string())));
                 record.push(("insertion", super::blame::location(&site)));
             }
             self.attempts.entry(site.clone()).or_default().push(self.records.len());
             added.extend(created.provisional.into_iter().map(|k| Value::Str(k.to_string())));
-            self.created.insert(site, created);
+            self.created
+                .entry(site)
+                .and_modify(|current| current.targets.extend(&created.targets))
+                .or_insert(created);
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
         self.records.push(json_obj(record));
     }
+}
+
+fn skipped_repair(name: &str, reason: &str) -> Value {
+    let mut fields = vec![("kind", Value::Str(name.into()))];
+    let language = matches!(
+        reason,
+        "declarator_id" | "specialization_target" | "friend_declaration" | "elaborated_type"
+    );
+    let reason = if language {
+        fields.push(("cause", Value::Str(reason.into())));
+        "no_uneditable_old_name"
+    } else {
+        reason
+    };
+    fields.push(("reason", Value::Str(reason.into())));
+    json_obj(fields)
 }
 
 fn wrap(
@@ -811,7 +858,7 @@ fn wrap(
 struct Requested {
     literal: Vec<u8>,
     provisional: [Digest; 2],
-    target: Digest,
+    targets: BTreeSet<Digest>,
 }
 
 pub(super) struct Import {
@@ -819,6 +866,48 @@ pub(super) struct Import {
     slot: Slot,
     created: Requested,
     alias: Option<(Digest, String)>,
+}
+
+impl Import {
+    fn install_alias(&self, ladders: &mut Ladders, shared: impl FnOnce(&Site) -> bool) -> bool {
+        let slot = Site::Insert(self.slot.0.clone());
+        if shared(&slot) {
+            ladders.sites.get_mut(&slot).unwrap().subjects.insert(self.key);
+            true
+        } else {
+            ladders.insert_repair(std::slice::from_ref(&self.slot), self.key)
+        }
+    }
+}
+
+/// One trial cut per using-declaration. Physical order breaks ties between
+/// live candidate cuts. Only the post-image read can establish coverage.
+#[derive(Default)]
+pub(super) struct AliasCuts(BTreeMap<Digest, Import>);
+
+impl AliasCuts {
+    pub fn offer(
+        &mut self,
+        cx: Context<'_>,
+        ladders: &Ladders,
+        at: &Site,
+        subjects: &BTreeSet<Digest>,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) {
+        let Site::Range(r) = at else { return };
+        if ladders.bodies.contains_key(r) {
+            return;
+        }
+        let Ok(target) = alias_target(cx, r, true, subjects, stays) else { return };
+        let Some(candidate) = forwarder(cx, r, stays, ladders, Some((target, &Self::default())))
+        else {
+            return;
+        };
+        let key = candidate.created.provisional[0];
+        if self.0.get(&key).is_none_or(|prev| prev.slot.0 < candidate.slot.0) {
+            self.0.insert(key, candidate);
+        }
+    }
 }
 
 /// The exact refuted claim must name a single moving entity. Importing
@@ -847,7 +936,7 @@ fn alias_target<'a>(
         return Err(reason);
     }
     let Some(rows) = cx.table.old_names.get(&r.path).and_then(|rows| rows.get(&extent)) else {
-        return Err("no_uneditable_old_name");
+        return Err("no_old_name_evidence");
     };
     if rows.len() != 1 {
         return Err("multiple_targets");
@@ -884,7 +973,7 @@ fn forwarder(
     r: &Range,
     stays: &dyn Fn(&Digest) -> bool,
     ladders: &Ladders,
-    alias: Option<(Digest, Digest)>,
+    alias: Option<((Digest, Digest), &AliasCuts)>,
 ) -> Option<Import> {
     let mut candidates = BTreeSet::new();
     for row in cx.table.broken(&r.path, r.lo, r.hi, stays) {
@@ -904,7 +993,7 @@ fn forwarder(
         }
     }
     let routes = candidates.into_iter().map(|(found, holder)| (found, found, Some(holder)));
-    let aliases = alias.into_iter().map(|(entity, unit)| (entity, unit, None));
+    let aliases = alias.into_iter().map(|((entity, unit), _)| (entity, unit, None));
     for (found, unit, holder) in routes.filter(|_| alias.is_none()).chain(aliases) {
         let Some((from, owner)) = cx.table.names.get(&unit) else { continue };
         let designator = if found == unit {
@@ -956,27 +1045,47 @@ fn forwarder(
         .into_bytes();
         text.extend_from_slice(&designator.spelling);
         text.extend_from_slice(b"; } ");
-        let mut slot = Insertion { path: file.clone(), at: hi, side: Side::After, rank: 2 };
-        while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
-            // Several refutations can ask for the same named
-            // import. Share it and keep every initiating site.
-            if let slip_reduce::ladder::Rung::Write { pieces, .. } = existing.chosen()
-                && let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice()
-                && *bytes == text
-            {
-                break;
-            }
-            slot.rank = slot.rank.checked_add(1)?;
-        }
         let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
+        let (file, (lo, hi)) = if let Some((_, cuts)) = alias
+            && let Some(candidate) = cuts.0.get(&created[0])
+            && candidate.key != unit
+        {
+            if stays(&candidate.key) || candidate.slot.2 != text {
+                return None;
+            }
+            alias_anchor(cx.table, ladders, candidate.key, r)?
+        } else {
+            (file, (lo, hi))
+        };
+        let slot = import_slot(file, hi, &text, ladders)?;
         return Some(Import {
             key: target,
-            created: Requested { literal: text.clone(), provisional: created, target: found },
+            created: Requested {
+                literal: text.clone(),
+                provisional: created,
+                targets: BTreeSet::from([found]),
+            },
             slot: (slot, TokenRange { lo, hi }, text),
             alias: holder.is_none().then(|| (found, MigrateRule::format_path(into))),
         });
     }
     None
+}
+
+fn import_slot(file: &[u8], hi: u64, text: &[u8], ladders: &Ladders) -> Option<Insertion> {
+    let mut slot = Insertion { path: file.to_vec(), at: hi, side: Side::After, rank: 2 };
+    while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
+        // Several refutations can ask for the same named
+        // import. Share it and keep every initiating site.
+        if let slip_reduce::ladder::Rung::Write { pieces, .. } = existing.chosen()
+            && let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice()
+            && bytes == text
+        {
+            break;
+        }
+        slot.rank = slot.rank.checked_add(1)?;
+    }
+    Some(slot)
 }
 
 /// A nested member travels with its outer opening. Use the outer brace
