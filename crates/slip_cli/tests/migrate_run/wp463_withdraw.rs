@@ -181,9 +181,11 @@ const SPLIT_INPUTS: [(&str, &str); 5] = [
     ),
 ];
 
+/// WP-500's two-reader cascade is a refuted ledger element. Its
+/// diagnostic belongs to the trial, not to the original request.
 #[test]
-fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
-    let root = test_root("wp500-withdraw-cascade");
+fn wp518_withdrawal_does_not_break_clean_readers() {
+    let root = test_root("wp518-withdraw-cascade");
     let summary = run_with_options(
         &root,
         "1",
@@ -192,40 +194,40 @@ fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
         &SPLIT_INPUTS,
         &["--site-ladders"],
     );
-    let [round] = rows(&summary, "rounds") else { panic!("one sweep") };
-    let ladder = round.get("site_ladders").unwrap();
-    let [first, second] = rows(ladder.get("withdrawal").unwrap(), "events") else {
-        panic!("two withdrawals")
-    };
-    let readers = rows(&summary, "units");
-    assert_eq!(readers.len(), 3);
-    for reader in readers {
-        assert_eq!(reader.get("frozen"), Some(&Value::Bool(true)));
-        assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
-        let id = reader.get("observer").unwrap();
-        let writer = get_str(reader, "main_path").unwrap().ends_with("m.cpp");
-        assert_eq!(rows(first, "rejected_readers").contains(id), writer);
-        assert_eq!(rows(second, "rejected_readers").contains(id), !writer);
-        let event = if writer { first } else { second };
-        let judgement = rows(ladder, "blame")
-            .iter()
-            .find(|b| b.get("verify_round") == event.get("verify_round"))
-            .unwrap();
-        assert!(
-            rows(judgement, "refutations")
-                .iter()
-                .any(|r| r.get("reader") == Some(id) && get_str(r, "reason") == Some("diagnostic"))
-        );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let events = rows(ladder.get("withdrawal").unwrap(), "events");
+    let writer = rows(&summary, "units")
+        .iter()
+        .find(|r| get_str(r, "main_path").unwrap().ends_with("m.cpp"))
+        .unwrap()
+        .get("observer")
+        .unwrap();
+    for event in events {
+        assert_eq!(rows(event, "rejected_readers"), std::slice::from_ref(writer));
     }
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
-    assert_eq!(
-        get_u64(
-            summary.get("stayer_census").unwrap().get("by_rule").unwrap(),
-            "S8:verify_rejected"
-        ),
-        Some(6)
-    );
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    for reader in rows(&summary, "units") {
+        assert!(get_u64(reader, "withdrawal_start_verify_round").is_none());
+        if reader.get("observer") == Some(writer) {
+            assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
+        } else {
+            assert!(rows(reader, "refusal_reasons").is_empty(), "{reader:?}");
+        }
+    }
+    let [event] = events else { panic!("{events:?}") };
+    assert_eq!(get_str(event, "state"), Some("reverted"));
+    let trial = &rows(ladder, "elements")[get_u64(event, "element").unwrap() as usize];
+    assert_eq!(get_str(trial, "kind"), Some("withdrawal"));
+    assert_eq!(get_str(trial, "state"), Some("reverted"));
+    assert_eq!(get_u64(trial, "harmed"), Some(2));
+    assert_eq!(rows(trial, "readers"), std::slice::from_ref(writer));
+    let passes = rows(ladder, "blame");
+    let prior = passes.iter().find(|p| p.get("verify_round") == event.get("verify_round")).unwrap();
+    let restored = passes.last().unwrap();
+    assert_eq!(prior.get("overlay"), restored.get("overlay"));
+    assert_eq!(rows(prior, "refutations"), rows(restored, "refutations"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
 }
 
 /// The macro opening holds a static assertion. Its namespace survives

@@ -334,7 +334,7 @@ fn directive(harm: bool, order: &[&str]) {
         "namespace acme { int resident; }\n#include \"shared.h\"\nint c(){return moving();}\n"
     };
     let declared = root.join("declared");
-    let result = run_configured(
+    let (result, output) = wp438_judge::run_with_report(
         &root,
         "8",
         "#include \"shared.h\"\nint x(){return moving();}\nnamespace legacy { int spare(){return 4;} }\n",
@@ -366,11 +366,13 @@ fn directive(harm: bool, order: &[&str]) {
         assert_eq!(get_str(anchor, "state"), Some("accepted"));
         assert_eq!(anchor.get("requesters"), trial.get("requesters"));
         assert_eq!(anchor.get("verify_round"), passes[1].get("verify_round"));
+        let declared = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
+        let [created] = declared.created() else { panic!("missing created namespace") };
+        assert!(output.contains("namespace_anchor_count=1"), "{output}");
+        assert!(output.contains("shared.h:52 namespace anchor residue legacy"), "{output}");
         assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(1));
         let [row] = rows(&result, "namespace_anchor_residue") else { panic!("{result:?}") };
         assert_eq!(get_str(row, "namespace"), Some("legacy"));
-        let declared = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
-        let [created] = declared.created() else { panic!("missing created namespace") };
         assert_eq!(rows(row, "created"), [Value::Str(created.to_string())]);
         assert!(patch.contains("+namespace legacy {} using namespace legacy;"), "{patch}");
         assert!(patch.contains("+namespace acme { inline int moving()"));
@@ -408,6 +410,9 @@ fn directive(harm: bool, order: &[&str]) {
                 .any(|e| get_str(e, "kind") == Some("namespace_anchor"))
         );
         assert!(!patch.contains("namespace legacy {}"));
+        assert!(output.contains("namespace_anchor_count=0"));
+        assert!(!output.contains("namespace anchor residue"));
+        assert!(Declared::from_bytes(&fs::read(declared).unwrap()).unwrap().created().is_empty());
     }
 }
 

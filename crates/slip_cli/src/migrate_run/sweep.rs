@@ -368,6 +368,7 @@ pub(super) struct ResultOfPass {
     pub refutations: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub withdrawal_start: Option<u64>,
 }
 
 /// A confirmed slot answers only the corresponding binding. A kept
@@ -1569,6 +1570,14 @@ impl Projection {
             }
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if self.decide_withdrawal() {
+                gate = Some(verdict);
+                continue;
+            }
+            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+                gate = Some(verdict);
+                break;
+            }
             if choosing && blame.issue_stop().is_none() && !clean {
                 if pass + 1 >= budget && self.trace.saved.is_some() {
                     self.trace.replacement = None;
@@ -1713,8 +1722,14 @@ impl Projection {
             }
             // The default publication gate may freeze a reader. A subset
             // never inherits the old verdict, even in unshared files.
-            if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
-            {
+            if !self.propose_withdrawal(
+                basis.tracks,
+                decision,
+                context.table,
+                &movers,
+                basis.round,
+                refuted,
+            ) {
                 if decision.issues.iter().any(super::issues::Issue::ownership) {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
@@ -1732,6 +1747,7 @@ impl Projection {
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
         let withdrawal_bound = 1u64
+            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
@@ -1848,6 +1864,7 @@ impl Projection {
             ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            withdrawal_start: self.withdrawal.start,
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
             refutations,
@@ -2021,6 +2038,12 @@ pub(super) fn record_sides(
 ) -> std::result::Result<(), String> {
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
+    let cascade: BTreeSet<_> = result
+        .frozen
+        .iter()
+        .filter(|reader| reader.failure.cause == publication::WITHDRAWAL_CASCADE)
+        .flat_map(|reader| reader.units.keys().copied())
+        .collect();
     let identity = result.stop == "base_verified";
     let moved = result.winner.is_some() && !identity;
     let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
@@ -2045,8 +2068,10 @@ pub(super) fn record_sides(
             },
             arm: if pinned {
                 "pin"
+            } else if cascade.contains(&key) {
+                publication::WITHDRAWAL_CASCADE
             } else if frozen {
-                "verify_rejected"
+                publication::FROZEN_CAUSE
             } else if result.shared_writes.contains(&key) {
                 "shared_write"
             } else if result.winner.is_none() {

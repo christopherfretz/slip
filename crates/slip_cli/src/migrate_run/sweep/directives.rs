@@ -94,23 +94,7 @@ impl Projection {
                     }
                     let &(a, b, key, guard) = owners.first().unwrap();
                     let at = site(path, a, b);
-                    // An inserted pair can expose a missing original view
-                    // in another reader. Attribute that unchanged target
-                    // independently of any harm by the second directive.
-                    if let Some(pair) = self
-                        .paired
-                        .iter()
-                        .find(|s| matches!(s,Site::Insert(i) if &i.path==path && i.at==hi))
-                    {
-                        if !self.ladders.sites.contains_key(&at) {
-                            let mut offers = Proposals::default();
-                            offers.observe(at.clone(), &[key], Reason::None);
-                            self.ladders
-                                .sites
-                                .extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
-                        }
-                        self.survey.directive_sites.insert((path.clone(), offset), at.clone());
-                        self.missing_view.insert(pair.clone(), at);
+                    if self.pair_miss(path, hi, &at, key, offset) {
                         continue;
                     }
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
@@ -157,6 +141,27 @@ impl Projection {
             }
         }
         self.offer_nominations(&readers);
+    }
+
+    fn pair_miss(&mut self, path: &[u8], hi: u64, at: &Site, key: Digest, offset: u64) -> bool {
+        // An inserted pair can expose a missing original view
+        // in another reader. Attribute that unchanged target
+        // independently of any harm by the second directive.
+        if let Some(pair) =
+            self.paired.iter().find(|s| matches!(s,Site::Insert(i) if i.path==path && i.at==hi))
+        {
+            if !self.ladders.sites.contains_key(at) {
+                let mut offers = Proposals::default();
+                offers.observe(at.clone(), &[key], Reason::None);
+                self.ladders
+                    .sites
+                    .extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+            }
+            self.survey.directive_sites.insert((path.to_vec(), offset), at.clone());
+            self.missing_view.insert(pair.clone(), at.clone());
+            return true;
+        }
+        false
     }
 
     fn offer_nominations(&mut self, readers: &BTreeMap<Site, Digest>) {
