@@ -71,3 +71,70 @@ fn wp537_rebuilt_uses_request_one_pair_before_aliases() {
         assert_eq!(rows(request, "readers").len(), 1);
     }
 }
+
+#[test]
+fn wp537_route_selects_the_recorded_directive_in_either_order() {
+    let other = "using namespace other;\n";
+    let old = "using namespace legacy;\n";
+    let extra = format!("namespace other {{ int y; }}\n{SPLIT}");
+    for directives in [format!("{other}{old}"), format!("{old}{other}")] {
+        let main =
+            format!("#include \"t.h\"\n{directives}#include \"gen.inc\"\nusing namespace acme;\n");
+        let (summary, patch) = run(&main, &extra, STAY, USES);
+        published(&summary);
+        let [pair] = rows(report(&summary), "elements") else { panic!() };
+        let location = pair.get("origin").unwrap();
+        assert_eq!(get_u64(location, "lo"), Some(main.find("legacy").unwrap() as u64));
+        assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+        assert_eq!(rows(pair, "requesters").len(), 5);
+        assert!(patch.contains("+using namespace legacy; using namespace ::acme;"));
+        assert!(!patch.contains("-using namespace other;"));
+    }
+}
+
+fn fallback(summary: &Value, patch: &str) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(summary, "pins_added"), Some(1));
+    assert_eq!(get_u64(summary, "alias_count"), Some(3));
+    assert!(!patch.contains("+++ gen.inc"));
+    assert!(!patch.contains("using ::acme::sub::f;"));
+    assert!(patch.contains("namespace legacy { namespace sub { ::acme::B f(::acme::C &);"));
+    for ty in ["A", "B", "C"] {
+        assert!(patch.contains(&format!("using ::acme::{ty};")));
+    }
+}
+
+#[test]
+fn wp537_ambiguous_pair_is_spent_once_then_only_types_get_aliases() {
+    let extra = "namespace legacy::split { inline int spare(){ return 2; } }\nnamespace legacy::split { inline int moved(){return 4;} }\n";
+    let uses = format!("int i=split::spare();\n{USES}");
+    let (summary, patch) = run(SOURCE, extra, "stay legacy::split::spare\n", &uses);
+    fallback(&summary, &patch);
+    let events = rows(report(&summary), "elements");
+    assert_eq!(get_str(&events[0], "kind"), Some("directive_pair"));
+    assert_eq!(get_str(&events[0], "state"), Some("reverted"));
+    assert_eq!(rows(&events[0], "requesters").len(), 5);
+    assert!(!events[1..].iter().any(|e| get_str(e, "kind") == Some("directive_pair")));
+    assert!(!patch.contains("+++ m.cpp"));
+}
+
+#[test]
+fn wp537_directive_in_rebuilt_text_never_gets_a_write() {
+    let main = "#include \"t.h\"\n\n#include \"gen.inc\"\nusing namespace acme;\n";
+    let (summary, patch) = run(main, SPLIT, STAY, &format!("using namespace legacy;\n{USES}"));
+    fallback(&summary, &patch);
+    assert!(
+        !rows(report(&summary), "elements")
+            .iter()
+            .any(|e| { get_str(e, "kind").unwrap().starts_with("directive_") })
+    );
+}
+
+#[test]
+fn wp537_no_request_leaves_the_directive_alone() {
+    let main = format!("{SOURCE}using namespace acme;\n");
+    let (summary, patch) = run(&main, SPLIT, STAY, "int g();\n");
+    published(&summary);
+    assert!(rows(report(&summary), "elements").is_empty());
+    assert!(!patch.contains("+++ m.cpp"));
+}

@@ -1693,6 +1693,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     // One claim per site: refuse over replace over keep (pins unioned), the
     // `replace`s that differ first refused (WP-375).
+    // A directive can make an unchanged reference ambiguous. Its original
+    // route is still evidence even if there was never a spelling proposal.
+    if builder.site_ladders {
+        for (id, r) in unit.ast().written_refs.iter() {
+            if r.range.lo.is_macro() || r.range.hi.is_macro() {
+                continue;
+            }
+            let Some((file, lo)) = unit.sm().offset_of(r.range.lo) else { continue };
+            let Some((last, hi)) = unit.sm().offset_of(r.range.hi) else { continue };
+            if file == last && lo < hi {
+                record_directives(
+                    unit,
+                    std::iter::once(id),
+                    (file, lo.into(), hi.into()),
+                    subject_path,
+                    builder,
+                );
+            }
+        }
+    }
     let mut groups: BTreeMap<(FileId, u64, u64), Vec<Claim>> = BTreeMap::new();
     for c in claims {
         // Keep the qualifier evidence before a refusal merges unrelated
@@ -2449,6 +2469,40 @@ fn old_lookup(
     Err(reason)
 }
 
+fn record_directives(
+    input: &Unit<'_>,
+    ids: impl Iterator<Item = WrittenRefId>,
+    (source, lo, hi): (FileId, u64, u64),
+    path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) {
+    let ast = input.ast();
+    let wr = &ast.written_refs;
+    // A written qualifier has its own route. Never use a different
+    // reference at the same location or reconstruct a lexical lookup.
+    for id in ids {
+        if !wr.routes_complete(id) {
+            continue;
+        }
+        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
+            for &d in wr.route_udirs(route) {
+                let Some(extent) = ast.decl_extents.get(d) else { continue };
+                if extent.full.lo.is_macro() {
+                    continue;
+                }
+                let Some((file, start)) = input.sm().offset_of(extent.full.lo) else { continue };
+                builder.directive_routes.insert(crate::relocate::blocks::DirectiveRoute {
+                    path: path(source),
+                    lo,
+                    hi,
+                    directive: path(file),
+                    start: u64::from(start),
+                });
+            }
+        }
+    }
+}
+
 fn record_old_name(
     input: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -2466,29 +2520,13 @@ fn record_old_name(
     let ast = input.ast();
     let wr = &ast.written_refs;
     let Some(chain) = components(ast, claim.anchor) else { return };
-    // A written qualifier has its own route. Never use a different
-    // reference at the same location or reconstruct a lexical lookup.
-    for &id in &chain {
-        if !wr.routes_complete(id) {
-            continue;
-        }
-        for route in wr.routes(id).iter().filter(|r| wr.route_selected(id, r)) {
-            for &d in wr.route_udirs(route) {
-                let Some(extent) = ast.decl_extents.get(d) else { continue };
-                if extent.full.lo.is_macro() {
-                    continue;
-                }
-                let Some((file, start)) = input.sm().offset_of(extent.full.lo) else { continue };
-                builder.directive_routes.insert(crate::relocate::blocks::DirectiveRoute {
-                    path: path(claim.at.file),
-                    lo: claim.at.lo,
-                    hi: claim.at.hi,
-                    directive: path(file),
-                    start: u64::from(start),
-                });
-            }
-        }
-    }
+    record_directives(
+        input,
+        chain.iter().copied(),
+        (claim.at.file, claim.at.lo, claim.at.hi),
+        path,
+        builder,
+    );
     let mut enumerator = None;
     // The writable anchor can be a qualifier of a declarator. Its
     // terminal, not the editable token's role, determines legality.

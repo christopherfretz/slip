@@ -99,3 +99,62 @@ impl Round {
         }
     }
 }
+
+impl Round {
+    // An ambiguity may have no post-image route. Join the actual diagnostic
+    // subject to the same reader's unchanged name and recorded pre-image
+    // route. A declaration note or file membership is insufficient.
+    pub(in crate::migrate_run) fn original_routes(
+        &mut self,
+        survey: &Survey,
+        image: &Overlay,
+        table: &slip_reduce::fold::Physical,
+        pairs: &BTreeSet<Site>,
+        diagnostics: &Evidence,
+    ) {
+        let mut slots = BTreeMap::new();
+        for slot in pairs {
+            let Site::Insert(s) = slot else { continue };
+            let Some(rows) = table.directives.get(&s.path) else { continue };
+            for &(start, end) in rows.keys() {
+                if end == s.at {
+                    slots.insert((s.path.clone(), start), slot);
+                }
+            }
+        }
+        if slots.is_empty() {
+            return;
+        }
+        for (range, readers) in &table.directive_routes {
+            let (post, lo, hi) = if let Some(i) = image.find(&range.path) {
+                let file = &image.files[i];
+                let Some((lo, hi)) = file.kept_post_range(range.lo, range.hi) else { continue };
+                (file.post, lo, hi)
+            } else {
+                let Some(&content) = survey.files.get(&range.path) else { continue };
+                (content, range.lo, range.hi)
+            };
+            for (id, routes) in readers {
+                let Some(unit) = diagnostics.get(id).filter(|u| !u.cut_short) else { continue };
+                for route in routes {
+                    let Some(&slot) = slots.get(route) else { continue };
+                    if unit.diagnostics.iter().flat_map(|d| &d.sites).any(|p| {
+                        p.kind == Kind::Subject
+                            && p.file.path == range.path
+                            && p.file.content == post.content
+                            && p.file.size == post.size
+                            && u64::from(p.lo) == lo
+                            && u64::from(p.hi) == hi
+                    }) {
+                        self.routes
+                            .entry(slot.clone())
+                            .or_default()
+                            .entry(*id)
+                            .or_default()
+                            .insert(Site::Range(range.clone()));
+                    }
+                }
+            }
+        }
+    }
+}
