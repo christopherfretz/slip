@@ -297,7 +297,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
     assert!(initial.patch.contains("+#define IS_SEQUENCE(TYPE) namespace acme"));
     fs::rename(root.join("store"), root.join("accepted")).unwrap();
     let source = format!(
-        "{MACRO_SPECIALIZATION}#define ID(x) (#x, x)\nint probe() {{return ID(sizeof(legacy::yaml::SequenceElementTraits<int>));}}\n"
+        "{MACRO_SPECIALIZATION}#define DISCARD_PASTE(...)\n#define ID(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))\nint probe() {{return ID(legacy::yaml::SequenceElementTraits<int>);}}\n"
     );
     let after = pair(&root, "10", &source, &[], PICK, "stay legacy::yaml::SequenceElementTraits\n");
     let pins = rows(report(&after.summary), "pins");
@@ -308,7 +308,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
         get_u64(trigger, "lo"),
         Some(source.find("legacy::yaml::SequenceElementTraits<int>").unwrap() as u64)
     );
-    assert_eq!(rows(trigger, "classes"), [Value::Str("stringized".into())]);
+    assert_eq!(rows(trigger, "classes"), ["pasted", "stringized"].map(|s| Value::Str(s.into())));
     assert_eq!(get_str(trigger, "repair"), Some("hard_pin"));
     assert!(!after.patch.contains("+#define IS_SEQUENCE"));
     assert!(after.patch.contains("+namespace acme { int spare()"));
@@ -318,7 +318,8 @@ fn wp489_macro_opens_namespace_and_specializes() {
 fn wp489_stringized_pin_replans_the_whole_edit_set() {
     let root = test_root("wp489-stringized");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
@@ -348,7 +349,8 @@ fn wp489_template_pin_does_not_keep_an_independent_neighbour() {
 #[test]
 fn wp489_second_step_back_replans_at_the_judge_ceiling() {
     let root = test_root("wp489-second");
-    let source = r"#define XX(x) (#x, x)
+    let source = r"#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 namespace legacy { int b() { return 2; } }
 namespace legacy { int a() { return XX(b()); } }
 int main() { return XX(legacy::a()); }
@@ -378,7 +380,8 @@ namespace legacy { int spare() { return 42; } }
 fn wp489_step_back_invalidates_an_accepted_call_in_another_file() {
     let root = test_root("wp489-earlier");
     let source = r#"#include "shared.h"
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::a()); }
 namespace legacy { int spare() { return 42; } }
 "#;
@@ -444,8 +447,9 @@ template<class T> struct Box { T value; };
 inline int use() { return legacy::next() + legacy::Box<int>{4}.value; }
 "#;
     let main = r#"#include "uses.h"
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)) + use(); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>) + use(); }
 "#;
     let other = "#include \"uses.h\"\nint other() { return legacy::next() + use(); }\n";
     let image = pair(

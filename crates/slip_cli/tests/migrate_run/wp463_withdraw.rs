@@ -33,7 +33,7 @@ fn wp463_first_withdrawal_reaches_shared_inputs() {
     let summary = run_with_options(
         &root,
         "3",
-        "#include \"lib.h\"\n#include \"use.h\"\nnamespace legacy { int f() { return 0; } }\n#define XX(x) (#x, x)\nint main() { return XX(legacy::f()) + use2(); }\n",
+        "#include \"lib.h\"\n#include \"use.h\"\nnamespace legacy { int f() { return 0; } }\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)\nint main() { return XX(legacy::f()) + use2(); }\n",
         "",
         &[
             ("lib.h", "namespace legacy { struct S {}; inline int other(S) { return 1; } }\n"),
