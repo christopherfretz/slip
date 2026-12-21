@@ -1864,16 +1864,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
-    // A replay may discard a previously banked insertion. Count only
-    // imports in the declaration of the published image.
-    aliases.retain(|keys| {
-        keys.iter().all(|k| {
-            final_declared.as_ref().map_or_else(
-                || sweep_created.contains(k),
-                |decl| decl.created().binary_search(k).is_ok(),
-            )
-        })
-    });
+    retain_published_aliases(&mut aliases, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2139,6 +2130,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+// A replay may discard a previously banked insertion. Count only
+// imports in the declaration of the published image.
+fn retain_published_aliases(
+    aliases: &mut BTreeSet<[Digest; 2]>,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) {
+    aliases.retain(|keys| {
+        keys.iter().all(|k| {
+            final_declared.map_or_else(
+                || sweep_created.contains(k),
+                |decl| decl.created().binary_search(k).is_ok(),
+            )
+        })
+    });
 }
 
 fn record_replayed_stayers(
@@ -4144,6 +4152,37 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp511_replay_counts_only_imports_in_the_published_declaration() {
+        let root = content_digest(b"legacy");
+        let import = |name: &[u8]| {
+            slip_digest::forwarder_keys(
+                root,
+                root,
+                &slip_model::keys::Name::Identifier(name.to_vec()),
+                content_digest(name),
+            )
+        };
+        let carried = import(b"Carried");
+        let dropped = import(b"Dropped");
+        let banked = BTreeSet::from([carried, dropped]);
+        let created = banked.iter().flatten().copied().collect();
+        let mut aliases = banked.clone();
+        retain_published_aliases(&mut aliases, None, &created);
+        assert_eq!(aliases, banked);
+
+        // The final replay has removed the second insertion. Even when
+        // one of its keys survives, a partial pair cannot count an import.
+        for residual in [None, Some(dropped[0]), Some(dropped[1])] {
+            let mut kept: Vec<_> = carried.into_iter().chain(residual).collect();
+            kept.sort_unstable();
+            let published = Declared::new(vec![], vec![], kept, vec![]).unwrap();
+            let mut aliases = banked.clone();
+            retain_published_aliases(&mut aliases, Some(&published), &created);
+            assert_eq!(aliases, BTreeSet::from([carried]));
+        }
+    }
 
     #[test]
     fn wp464_corpus_assertion_detects_a_different_overlay() {

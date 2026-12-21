@@ -105,3 +105,59 @@ fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
         assert!(p.trials.alias_slots().is_empty());
     }
 }
+
+#[test]
+fn wp511_same_file_import_must_precede_the_reference() {
+    let (mut p, mut table) = fixture();
+    table.anchors.clear();
+    // The reference at 42 is inside the moving opening. An import
+    // following its closing brace at 90 cannot help this lookup.
+    let mut roots = table.roots.remove(HEADER).unwrap();
+    roots[0].end = 91;
+    table.roots.insert(FILE.to_vec(), roots);
+    table.root_closes.insert(FILE.to_vec(), BTreeMap::from([(0, (90, 91))]));
+    assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+    assert!(p.trials.alias_slots().is_empty());
+}
+
+#[test]
+fn wp511_direct_diagnostic_on_an_atomic_write_is_not_at_base() {
+    let (_, mut table) = fixture();
+    table.anchors.clear();
+    let at = site(FILE, 42, 43);
+    let opening = site(HEADER, 10, 16);
+    let mut pass = Sweep::default();
+    for (site, peer) in [(&at, &opening), (&opening, &at)] {
+        pass.proposals.add(Proposal {
+            site: site.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![MOVING],
+            unit: vec![peer.clone()],
+        });
+    }
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    assert!(p.ladders.sites[&at].unit.is_some());
+    assert_eq!(p.ladders.sites[&at].number(), 1);
+    assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+    assert!(p.trials.alias_slots().is_empty());
+}
+
+#[test]
+fn wp511_moving_name_must_be_a_subject_of_the_refuted_site() {
+    let (mut p, mut table) = fixture();
+    table.anchors.clear();
+    let at = site(FILE, 42, 43);
+    // Keep the old-name record and its live opening. Only OTHER is
+    // refuted here, and both declarations are moving.
+    p.ladders.sites.get_mut(&at).unwrap().subjects = BTreeSet::from([OTHER]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    p.step(
+        &BTreeMap::from([(at, "diagnostic")]),
+        1,
+        false,
+        &BTreeSet::from([MOVING, OTHER]),
+        Some(Context { table: &table, rule: &rule }),
+    );
+    assert!(p.trials.alias_slots().is_empty());
+    assert_eq!(p.pins, BTreeSet::from([OTHER]));
+}
