@@ -215,7 +215,7 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
     ) -> usize {
-        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None)
+        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -230,11 +230,17 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
         introduction: Option<&Site>,
+        predicted: Option<BTreeSet<Digest>>,
     ) -> usize {
         let origin = Origin::of(source, ladders);
         let evidence_round = self.replay.unwrap_or(round);
-        let signals =
-            self.signals.get(&(evidence_round, origin.clone())).cloned().unwrap_or_default();
+        // A prediction associates readers with an import, but does not
+        // supply a diagnostic, a vote or a confirmed benefit at this site.
+        let signals = if let Some(readers) = predicted {
+            blame::Signals { readers, ..Default::default() }
+        } else {
+            self.signals.get(&(evidence_round, origin.clone())).cloned().unwrap_or_default()
+        };
         let cause = self.causes.get(&origin).copied();
         let generation = cause.map_or(0, |id| self.elements[id].generation + 1);
         let id = self.elements.len();

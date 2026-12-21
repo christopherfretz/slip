@@ -2033,6 +2033,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   [WP-514](landed/migrate/WP-514.md) covers unqualified names found
   through the old namespace. Each considered but unoffered repair has
   its own kind and reason in the attempt's `skipped` array.
+  [WP-521](landed/migrate/WP-521.md) extends a diagnosed alias trial
+  to other old spellings in the same uneditable file and reader.
+  Each judgment reports `aliases_diagnosed`, `aliases_widened` and
+  `aliases_no_anchor`. A widened attempt names its triggers in
+  `widened_from`.
 
   [WP-516](landed/migrate/WP-516.md) lists every observed shadow and
   target of a created import. The summary and harness line count

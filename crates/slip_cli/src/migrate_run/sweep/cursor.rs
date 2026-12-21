@@ -33,6 +33,12 @@ impl Memory {
         }
     }
 
+    pub(super) fn alias_spent(&self, base: &Choice) -> bool {
+        self.spent
+            .get(&base.fingerprint())
+            .is_some_and(|kinds| kinds.contains("old_spelling_alias"))
+    }
+
     pub(super) fn apply_spent(&self, at: &Site, trials: &mut Trials) {
         if let Some(spent) = self.bases.get(at).and_then(|id| self.spent.get(id)) {
             for &kind in spent {
@@ -466,6 +472,29 @@ mod tests {
             unit: vec![],
         });
         sweep.finish(&Offers::default(), &ContestTally::default())
+    }
+
+    #[test]
+    fn wp517_split_stops_at_an_untried_stringized_spelling() {
+        let key = Digest([4; 32]);
+        let table = Physical::default();
+        let live = BTreeSet::from([key]);
+        let at = site(b"/a", 0, 1);
+        let mut map = proposal(3, key);
+        map.stringized.insert(at.clone());
+        let ids = Identities::new(&map.ladders, &table, &live);
+        let rungs = map.ladders.sites[&at].rungs();
+        let middle = rungs[1].1.clone();
+        for i in [0, 2] {
+            let vote = ids.choice(&map.ladders, &at, &rungs[i].1);
+            map.trace
+                .ledger
+                .refuted
+                .insert(vote, Refutation { verify_round: 1, quality: Quality::Vote });
+        }
+        map.read_ledger(&table, &live, None, None, 2).unwrap();
+        assert_eq!(map.ladders.sites[&at].chosen(), &middle);
+        assert!(map.pins.is_empty());
     }
 
     #[test]

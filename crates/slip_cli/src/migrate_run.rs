@@ -1008,7 +1008,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
             let table = fold_out.physical.as_mut().expect("ladder fold");
-            pass.old_spellings(table, !a.no_old_spelling_aliases);
+            pass.old_spellings(table, !a.no_old_spelling_aliases, &ownership);
             table.anchors_disabled = a.no_namespace_anchors;
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the

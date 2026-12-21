@@ -271,7 +271,13 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     let [apply, undo] = rows(ladder, "replans") else { panic!() };
     assert!(rows(ladder, "pins").is_empty());
     let [pin] = rows(origin, "pins") else { panic!() };
-    let [element, withdrawal] = rows(ladder, "elements") else { panic!() };
+    // WP-517 records the failed map's base vote before undoing the pin.
+    // Its only subject is already pinned, so this earns no further trial.
+    let [element, unavailable, withdrawal] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_str(unavailable, "kind"), Some("no_subject"));
+    assert_eq!(get_str(unavailable, "state"), Some("unavailable"));
+    assert_eq!(get_u64(unavailable.get("origin").unwrap(), "lo"), Some(12));
+    assert_eq!(unavailable.get("verify_round"), failed.get("verify_round"));
     assert_eq!(get_str(element, "kind"), Some("hard_pin"));
     assert_eq!(get_str(withdrawal, "kind"), Some("withdrawal"));
     assert_eq!(get_str(withdrawal, "state"), Some("accepted"));
@@ -291,11 +297,13 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     let h = shared_site(ladder, 52);
     assert_eq!(get_u64(h, "candidates"), Some(3));
     assert_eq!(get_u64(h, "rung"), Some(0));
-    let [initial] = rows(h, "refutations") else { panic!() };
+    let [initial, rejected] = rows(h, "refutations") else { panic!() };
+    assert_eq!(rejected.get("verify_round"), failed.get("verify_round"));
+    assert_eq!(get_u64(rejected, "rung"), Some(2));
     assert_eq!(initial.get("verify_round"), first.get("verify_round"));
     assert_eq!(get_u64(initial, "rung"), Some(1));
     // The second rejected write belongs to the discarded map. Its
-    // evidence remains in the ledger even after restoring the baseline.
+    // evidence remains in both the site history and the ledger even after restoring the baseline.
     for lo in [12, 52] {
         assert!(rows(ladder.get("ledger").unwrap(), "refuted").iter().any(|e| {
             e.get("verify_round") == failed.get("verify_round")

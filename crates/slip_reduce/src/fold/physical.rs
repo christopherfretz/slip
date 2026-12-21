@@ -51,6 +51,9 @@ pub struct Physical {
     pub old_components: BTreeMap<Range, BTreeSet<(u64, u64)>>,
     pub enumerators: BTreeMap<Digest, Designator>,
     pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
+    /// Readers with a selected old-namespace route at this exact extent.
+    /// Keep this separate from the cross-reader agreement on the target.
+    pub old_readers: ByExtent<BTreeSet<Digest>>,
     pub alias_skips: ByExtent<BTreeSet<String>>,
     pub aliases_disabled: bool,
     pub anchors_disabled: bool,
@@ -438,6 +441,12 @@ impl Physical {
                 if d.bool()? {
                     self.enumerators.insert(entity, Designator::decode(&mut d)?);
                 }
+                self.old_readers
+                    .entry(path.clone())
+                    .or_default()
+                    .entry(extent)
+                    .or_default()
+                    .insert(reader);
                 self.old_names
                     .entry(path)
                     .or_default()
