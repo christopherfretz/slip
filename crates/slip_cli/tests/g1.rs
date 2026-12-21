@@ -317,6 +317,7 @@ fn map_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     shard.validate().unwrap();
     shard
@@ -435,6 +436,7 @@ fn round(
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run.to_bytes()).unwrap();

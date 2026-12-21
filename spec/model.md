@@ -368,6 +368,7 @@ its final name.
 | `RUNT` | A transform run record | no | `edits.md` §10.6 |
 | `JRNL` | The journal of a write of the working tree; never leaves the store | yes | `edits.md` §7.3 |
 | `BASI` | A namespace-migration basis root | yes | `migrate.md` §5.1 |
+| `IMAG` | A multi-pass image object (M4, WP-464) | yes | `edits.md` §8.7.3 |
 
 ### 5.2 Interface
 
@@ -1834,7 +1835,7 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
-deterministic. All sections are required. A record names its plan, phase,
+deterministic. Sections 1 and 2 are required. A record names its plan, phase,
 round and start time itself, so a reader never takes them from its file
 name (`spec/exec.md` §2, `spec/harness.md` §7).
 
@@ -1842,6 +1843,7 @@ name (`spec/exec.md` §2, `spec/harness.md` §7).
 |---|---|---|
 | 1 | run | `Run` |
 | 2 | jobs | `list<Job>` in completion order |
+| 64 | verify | optional, ignorable `list<opt<VerifyWork>>` in the same order as `jobs` |
 
 ```
 Run := tool_slip:     str
@@ -1866,12 +1868,32 @@ Job := observer:   digest
        peak_rss:   uv           bytes; 0 if unknown
        estimate:   uv           bytes the admission controller reserved for it
 
+VerifyWork := frontend_runs: uv    actual front-end invocations for this job
+              pre_cached:    bool  the store supplied the pre-image result
+              snapshot_bytes: uv   pre-image snapshot bytes successfully written by this job
+
 End := completed = 0            the worker returned a shard (whatever its status)
      | crashed = 1              the worker died or panicked
      | killed_memory = 2        the worker exceeded its memory cap
      | killed_time = 3          the worker exceeded its time limit
      | cancelled = 4            the run was interrupted
 ```
+
+When present, `verify` has exactly one entry per job. Entry *i* refers to
+`jobs[i]`, including when an observer is retried with the same attempt
+number. A measurement requires phase `verify`, end `completed` and a
+shard. All other entries are absent. Omit the section when every entry
+is absent. A missing measurement means the work was unreported, which
+differs from a measured zero. Older records have no such section.
+
+`frontend_runs` includes each pre-image and post-image front-end run the
+job actually started, including retries within that job. A store hit
+for the pre-image sets `pre_cached` and adds no run. `snapshot_bytes`
+counts each successfully written pre-image snapshot including its 32-byte
+trailer. It is zero when the job writes none, including on a store hit.
+These measurements travel with the worker's completion (`spec/exec.md`
+§5.2). They can vary between two invocations with identical inputs, so
+they are excluded from shard bytes and play no part in any verdict.
 
 ## 10. JSON rendering
 
@@ -1916,10 +1938,12 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
+  (`PLAN`, `RUNR`, `RUNT`, `IMAG`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  1 to 6; `EDTS`: 3 to 6; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
-  order).
+  order). Its optional `"verify"` follows `"jobs"`. Each entry is either
+  `null` or an object with `"frontend_runs"`, `"pre_cached"` and
+  `"snapshot_bytes"` in that order.
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
   `"binding"`, `"spellings"`, `"names"`, `"negatives"`,

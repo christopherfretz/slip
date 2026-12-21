@@ -122,6 +122,7 @@ impl Tree {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         }
     }
 
@@ -924,6 +925,7 @@ fn synthetic_shard_with(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

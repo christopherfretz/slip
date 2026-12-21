@@ -18,12 +18,13 @@ use std::time::Duration;
 
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{
-    FRAME_MAX, Job, PROTOCOL, Post, PostImage, ServeOptions, Task, ToCoordinator, ToWorker,
-    cpu_ns_from_stat, read_frame, serve, write_frame,
+    FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, PostImage, ServeOptions, Task, ToCoordinator,
+    ToWorker, cpu_ns_from_stat, read_frame, serve, write_frame,
 };
 use slip_model::wire::ErrorKind;
 use slip_model::{
     Command as Cmd, Digest, FileRef, Language, Observer, Origin, Outcome, Phase, Shard, Status,
+    VerifyWork,
 };
 
 // ---------------------------------------------------------------------------
@@ -76,6 +77,7 @@ fn job(store: &Path, behaviour: &str) -> Job {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     }
 }
 
@@ -96,6 +98,7 @@ fn s5_2_messages_hand_written_bytes() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     assert_eq!(job.observer.id.to_string(), SMALL_OBSERVER_ID);
     let cases: Vec<(Vec<u8>, Vec<u8>)> = vec![
@@ -112,13 +115,24 @@ fn s5_2_messages_hand_written_bytes() {
                 "02 2f 6d  02",           // main "/m", size 2
                 &rep("22", 32),           // content
                 "03  01 00 00",           // cost 3, origins [(0, 0)]
-                "00 00 00",               // transform, post, files: absent
+                "00 00 00 00",            // transform, post, files, base_image: absent
             ]),
         ),
         (ToWorker::Exit.encode(), hex(&["02"])),
-        (ToCoordinator::Ready { protocol: 3, tool: "t".into() }.encode(), hex(&["01 03 01 74"])),
         (
-            ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 300 }.encode(),
+            ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) }).encode(),
+            hex(&["03 07 ac 02", &rep("55", 32)]),
+        ),
+        (ToCoordinator::Ready { protocol: 6, tool: "t".into() }.encode(), hex(&["01 06 01 74"])),
+        (
+            ToCoordinator::Done {
+                observer: d(1),
+                shard: d(2),
+                cpu_ns: 3,
+                peak_rss: 300,
+                verify: None,
+            }
+            .encode(),
             hex(&["02", &rep("01", 32), &rep("02", 32), "03 ac 02"]),
         ),
         (
@@ -131,6 +145,35 @@ fn s5_2_messages_hand_written_bytes() {
     }
     assert_eq!(ToWorker::decode(&cases[0].1).unwrap(), ToWorker::Job(Box::new(job)));
     assert_eq!(ToWorker::decode(&cases[1].1).unwrap(), ToWorker::Exit);
+    assert_eq!(
+        ToWorker::decode(&cases[2].1).unwrap(),
+        ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) })
+    );
+}
+
+/// §5.2: tag 4 extends a Done with the measured work. A truncated
+/// measured completion must never decode as an unmeasured one.
+#[test]
+fn s5_2_verify_done_bytes() {
+    let message = ToCoordinator::Done {
+        observer: d(1),
+        shard: d(2),
+        cpu_ns: 3,
+        peak_rss: 300,
+        verify: Some(VerifyWork { frontend_runs: 128, pre_cached: false, snapshot_bytes: 4096 }),
+    };
+    let mut bytes = hex(&["04", &rep("01", 32), &rep("02", 32), "03 ac 02 80 01 00 80 20"]);
+    assert_eq!(message.encode(), bytes);
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap(), message);
+    for n in 0..bytes.len() {
+        assert_eq!(ToCoordinator::decode(&bytes[..n]).unwrap_err().kind, ErrorKind::Truncated);
+    }
+    // A redundant last group in snapshot_bytes, then a non-boolean pre_cached.
+    *bytes.last_mut().unwrap() = 0;
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
+    bytes.truncate(bytes.len() - 3);
+    bytes.extend_from_slice(&[2, 0]);
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
 }
 
 #[test]
@@ -147,15 +190,23 @@ fn s5_2_messages_round_trip() {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         })),
         ToWorker::Exit,
+        ToWorker::Image(ImageIdentity { dev: 1, ino: u64::MAX, digest: d(0xab) }),
     ];
     for m in &to_worker {
         assert_eq!(&ToWorker::decode(&m.encode()).unwrap(), m);
     }
     let to_coordinator = [
         ToCoordinator::Ready { protocol: PROTOCOL, tool: "slip 0.0.0".into() },
-        ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: u64::MAX, peak_rss: 0 },
+        ToCoordinator::Done {
+            observer: d(1),
+            shard: d(2),
+            cpu_ns: u64::MAX,
+            peak_rss: 0,
+            verify: None,
+        },
         ToCoordinator::Failed { observer: d(3), message: "ünïcode\nline".into() },
         ToCoordinator::Failed { observer: d(3), message: String::new() },
     ];
@@ -164,10 +215,10 @@ fn s5_2_messages_round_trip() {
     }
 }
 
-/// §5.2 "Protocol 3": the last three fields of `Job`, by hand-written bytes.
+/// §5.2 "Protocol 6": the last four fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 3);
+    assert_eq!(PROTOCOL, 6);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -177,6 +228,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     let head = |phase_round: &str| {
         hex(&[
@@ -192,7 +244,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
     let cases: Vec<(Job, Vec<u8>)> = vec![
         (
             Job { phase: Phase::Map, round: 0, transform: Some(d(0x31)), ..base.clone() },
-            [head("01 00"), hex(&["01", &rep("31", 32), "00 00"])].concat(),
+            [head("01 00"), hex(&["01", &rep("31", 32), "00 00 00"])].concat(),
         ),
         (
             Job {
@@ -211,7 +263,7 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
                 hex(&[
                     "00 01  00",
                     &rep("32", 32),
-                    "00 02  02 2f 61 02 2f 62  02 2f 63 02 2f 64  00",
+                    "00 02  02 2f 61 02 2f 62  02 2f 63 02 2f 64  00 00",
                 ]),
             ]
             .concat(),
@@ -221,12 +273,16 @@ fn s5_2_protocol_2_fields_hand_written_bytes() {
                 post: Some(Post { pre: 3, declared: d(0x32), image: PostImage::Overlay(d(0x33)) }),
                 ..base.clone()
             },
-            [head("02 01"), hex(&["00 01  03", &rep("32", 32), "01", &rep("33", 32), "00"])]
+            [head("02 01"), hex(&["00 01  03", &rep("32", 32), "01", &rep("33", 32), "00 00"])]
                 .concat(),
         ),
         (
             Job { phase: Phase::Map, round: 0, files: Some(d(0x34)), ..base.clone() },
-            [head("01 00"), hex(&["00 00 01", &rep("34", 32)])].concat(),
+            [head("01 00"), hex(&["00 00 01", &rep("34", 32), "00"])].concat(),
+        ),
+        (
+            Job { phase: Phase::Map, round: 2, base_image: Some(d(0x35)), ..base.clone() },
+            [head("01 02"), hex(&["00 00 00 01", &rep("35", 32)])].concat(),
         ),
     ];
     for (job, want) in cases {
@@ -269,6 +325,7 @@ fn s5_2_protocol_2_fields_round_trip() {
                         transform,
                         post: post.clone(),
                         files,
+                        base_image: None,
                     };
                     let msg = ToWorker::Job(Box::new(job));
                     let bytes = msg.encode();
@@ -300,10 +357,11 @@ fn s5_5_post_image_rejected() {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     };
     let none = ToWorker::Job(Box::new(base.clone())).encode();
-    // Offset of the opt tag of `post`: penultimate byte (`files` follows).
-    let post_at = none.len() - 2;
+    // Offset of the opt tag of `post`: `files` and `base_image` follow.
+    let post_at = none.len() - 3;
     let with = |maps: Vec<(&[u8], &[u8])>| {
         let maps = maps.into_iter().map(|(a, b)| (a.to_vec(), b.to_vec())).collect();
         let post = Post { pre: 0, declared: d(1), image: PostImage::Tree(maps) };
@@ -327,8 +385,8 @@ fn s5_5_post_image_rejected() {
     bytes[tag_at] = 2;
     let e = ToWorker::decode(&bytes).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, tag_at));
-    // An opt tag of 2, in `transform`, `post`, and `files`.
-    for at in [post_at - 1, post_at, post_at + 1] {
+    // An opt tag of 2, in `transform`, `post`, `files`, and `base_image`.
+    for at in [post_at - 1, post_at, post_at + 1, post_at + 2] {
         let mut bytes = none.clone();
         bytes[at] = 2;
         let e = ToWorker::decode(&bytes).unwrap_err();
@@ -353,18 +411,19 @@ fn s5_5_protocol_2_encodings_rejected() {
         transform: None,
         post: Some(post),
         files: None,
+        base_image: None,
     };
     let bytes = ToWorker::Job(Box::new(job)).encode();
-    // The job ends with: image tag 00, count 00, files opt 00.
-    let (tag_at, count_at) = (bytes.len() - 3, bytes.len() - 2);
-    assert_eq!(&bytes[tag_at..], &[0, 0, 0]);
+    // The job ends with: image tag 00, count 00, files opt 00, base_image opt 00.
+    let (tag_at, count_at) = (bytes.len() - 4, bytes.len() - 3);
+    assert_eq!(&bytes[tag_at..], &[0, 0, 0, 0]);
     let mut extra = bytes.clone();
     extra.push(0);
     let e = ToWorker::decode(&extra).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, bytes.len()));
     // Tag 0 written as 80 00.
     let mut long = bytes[..tag_at].to_vec();
-    long.extend_from_slice(&[0x80, 0x00, 0x00, 0x00]);
+    long.extend_from_slice(&[0x80, 0x00, 0x00, 0x00, 0x00]);
     let e = ToWorker::decode(&long).unwrap_err();
     assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, tag_at + 1));
     // A count of 5 root maps and nothing after it (only the 1-byte files opt).
@@ -377,11 +436,11 @@ fn s5_5_protocol_2_encodings_rejected() {
 #[test]
 fn s5_2_messages_rejected() {
     // Unknown tags (and tag 0), at offset 0.
-    for bytes in [hex(&["00"]), hex(&["03"]), hex(&["7f"])] {
+    for bytes in [hex(&["00"]), hex(&["04"]), hex(&["7f"])] {
         let e = ToWorker::decode(&bytes).unwrap_err();
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 0));
     }
-    for bytes in [hex(&["00"]), hex(&["04"])] {
+    for bytes in [hex(&["00"]), hex(&["05"])] {
         let e = ToCoordinator::decode(&bytes).unwrap_err();
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 0));
     }
@@ -394,7 +453,9 @@ fn s5_2_messages_rejected() {
     for n in 1..w.len() {
         assert!(ToWorker::decode(&w[..n]).is_err(), "prefix {n} of a Job decoded");
     }
-    let c = ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 4 }.encode();
+    let c =
+        ToCoordinator::Done { observer: d(1), shard: d(2), cpu_ns: 3, peak_rss: 4, verify: None }
+            .encode();
     for n in 1..c.len() {
         assert_eq!(ToCoordinator::decode(&c[..n]).unwrap_err().kind, ErrorKind::Truncated);
     }
@@ -511,6 +572,7 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -559,6 +621,35 @@ fn s5_2_serve_in_process() {
         assert_eq!(Shard::from_bytes(&bytes).unwrap(), ok_shard(j));
     }
     assert!(fs::read_dir(s.join("tmp")).unwrap().next().is_none());
+}
+
+/// A cache hit changes the measured work, never the deterministic shard.
+#[test]
+fn s5_2_serve_verify_measurements_are_job_local_and_leave_the_shard_unchanged() {
+    let s = scratch("verify-work");
+    let j = Job { phase: Phase::Verify, ..job(&s, "ok") };
+    let id = slip_model::formats::content_id(&ok_shard(&j).to_bytes()).unwrap();
+    let expected = [
+        Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 }),
+        Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 }),
+        None,
+    ];
+    let mut reports = expected.into_iter();
+    let task = Make(move |j: &Job| {
+        if let Some(work) = reports.next().unwrap() {
+            slip_exec::worker::set_verify_work(work);
+        }
+        Ok(ok_shard(j))
+    });
+    let input = frames(&vec![ToWorker::Job(Box::new(j)); 3]);
+    let mut out = Vec::new();
+    serve(task, &options(3), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 4);
+    for (answer, want) in got[1..].iter().zip(expected) {
+        let ToCoordinator::Done { shard, verify, .. } = answer else { panic!("{answer:?}") };
+        assert_eq!((*shard, *verify), (id, want));
+    }
 }
 
 #[test]
@@ -649,6 +740,85 @@ fn s5_2_serve_limits_and_bad_input() {
         );
         assert_eq!(answers(&out), [ready()]);
     }
+}
+
+#[test]
+fn s5_2_serve_image_message_rules() {
+    struct Record {
+        seen: Vec<ImageIdentity>,
+    }
+    impl Task for Record {
+        fn coordinator_image(&mut self, image: ImageIdentity) {
+            self.seen.push(image);
+        }
+        fn run(&mut self, job: &Job) -> Result<Shard, String> {
+            assert_eq!(self.seen.len(), 1, "image hint must arrive before job 0");
+            Ok(ok_shard(job))
+        }
+    }
+
+    let s = scratch("img");
+    let img = ImageIdentity { dev: 11, ino: 22, digest: d(0x77) };
+    let input = frames(&[ToWorker::Image(img), ToWorker::Job(Box::new(job(&s, "a")))]);
+    let mut out = Vec::new();
+    serve(Record { seen: Vec::new() }, &options(1), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 2);
+    assert!(matches!(got[1], ToCoordinator::Done { .. }));
+
+    // A second Image before job 0 is rejected.
+    let dup = frames(&[ToWorker::Image(img), ToWorker::Image(img)]);
+    let mut out = Vec::new();
+    let e = serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(dup), &mut out)
+        .unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+
+    // An Image after job 0 is rejected.
+    let late = frames(&[ToWorker::Job(Box::new(job(&s, "a"))), ToWorker::Image(img)]);
+    let mut out = Vec::new();
+    let e = serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(late), &mut out)
+        .unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+}
+
+/// WP-482 item D: job 0's `cpu_ns` starts at process start (`Some(0)`), so
+/// startup CPU burned before `serve()` begins is accounted for in job 0's run
+/// record rather than dropped, while job 1 measures only job 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp482_job_zero_cpu_ns_covers_pre_serve_startup_cpu() {
+    let read_cpu = || {
+        let stat = fs::read_to_string("/proc/self/stat").expect("read /proc/self/stat");
+        cpu_ns_from_stat(&stat).expect("parse /proc/self/stat cpu")
+    };
+    let start = read_cpu();
+    let mut acc = 1u64;
+    while read_cpu().saturating_sub(start) < 100_000_000 {
+        for i in 1u64..100_000 {
+            acc = std::hint::black_box(acc.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(i));
+        }
+    }
+    let _ = std::hint::black_box(acc);
+    let pre_serve = read_cpu();
+    assert!(pre_serve >= 100_000_000, "expected >= 100ms pre-serve CPU, got {pre_serve}");
+
+    let s = scratch("cpu-startup");
+    let input =
+        frames(&[ToWorker::Job(Box::new(job(&s, "j0"))), ToWorker::Job(Box::new(job(&s, "j1")))]);
+    let mut out = Vec::new();
+    serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 3, "{got:?}");
+    let ToCoordinator::Done { cpu_ns: cpu0, .. } = got[1] else { panic!("{got:?}") };
+    let ToCoordinator::Done { cpu_ns: cpu1, .. } = got[2] else { panic!("{got:?}") };
+    assert!(
+        cpu0 >= pre_serve,
+        "job 0 cpu_ns ({cpu0}) must cover pre-serve process CPU ({pre_serve})"
+    );
+    assert!(
+        cpu1 < pre_serve,
+        "job 1 cpu_ns ({cpu1}) must measure only job 1, not pre-serve CPU ({pre_serve})"
+    );
 }
 
 // ---------------------------------------------------------------------------
