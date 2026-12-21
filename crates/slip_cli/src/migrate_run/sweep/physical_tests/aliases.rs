@@ -122,3 +122,54 @@ fn wp514_unit_without_a_site_accounts_for_all_skipped_repairs() {
     assert_eq!(skipped[2].get("kind").unwrap().as_str(), Some("old_spelling_alias"));
     assert_eq!(skipped[2].get("reason").unwrap().as_str(), Some("unit_without_site"));
 }
+
+#[test]
+fn wp517_split_regenerates_writes_but_needs_fresh_evidence_to_pin() {
+    let at = site(FILE, 42, 43);
+    let live = BTreeSet::from([MOVING, OTHER]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    for kind in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+        let (mut old, mut table) = fixture();
+        if kind != "wrap" {
+            table.anchors.clear();
+        }
+        match kind {
+            "forwarder" => table.lookups = repairs_at_origin().lookups,
+            "co_location" => {
+                table.names.insert(HELD, table.names[&MOVING].clone());
+            }
+            _ => {}
+        }
+        let cx = Context { table: &table, rule: &rule };
+        let mut blame = blame::Round::default();
+        blame.binding(at.clone(), true);
+        old.observe_judgment(
+            1,
+            &table,
+            &[],
+            &live,
+            &publication_tests::checked(),
+            &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
+            &BTreeSet::new(),
+            &mut blame,
+            Digest([7; 32]),
+        );
+        old.step_before_replan(&mut blame, 1, cx, &live);
+        if kind == "co_location" {
+            assert!(old.pins.is_empty() && old.trials.records.is_empty());
+        }
+        old.remember_writes();
+        old.trace.ledger.audit.remove_unjudged();
+        let (mut next, _) = fixture();
+        next.resume(old.trace);
+        next.read_ledger(&table, &live, None, None, 2).unwrap();
+        next.replay_writes(cx, &live);
+        if kind == "co_location" {
+            assert!(next.pins.is_empty() && next.trials.records.is_empty());
+            assert_eq!(trial(&mut next, &table, "diagnostic"), kind);
+            assert!(next.pins.contains(&MOVING));
+        } else {
+            assert_eq!(next.trials.active_writes().next(), Some((&at, kind)));
+        }
+    }
+}

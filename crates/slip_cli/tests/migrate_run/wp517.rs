@@ -396,3 +396,147 @@ fn wp517_shared_retarget_helps_two_readers_but_a_third_reverts_it() {
 fn wp517_shared_retarget_survives_when_every_reader_accepts() {
     directive(false);
 }
+
+// The generated reader needs one alias. Each unrelated pin fixes a
+// different unqualified name in the rebuilt text. Their split must not
+// drop the fresh directive findings from the same judgment.
+fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last: bool) {
+    use std::fmt::Write as _;
+    let root = test_root("wp517-pin-split");
+    let mut header = String::from("namespace legacy { inline int Name(int){return 1;} }\n");
+    let mut generated = String::new();
+    let mut files = Vec::new();
+    for i in 0..pin_count {
+        files.push((
+            format!("p{i}.cpp"),
+            format!(
+                "#define P{i}\nnamespace legacy {{ struct T{i} {{}}; }}\n#include \"gen.inc\"\n"
+            ),
+        ));
+        writeln!(
+            generated,
+            "#ifdef P{i}\nnamespace legacy {{ static_assert(sizeof(T{i})>0); }}\n#endif"
+        )
+        .unwrap();
+    }
+    generated += "#ifdef NAME\n";
+    for i in 0..requests {
+        writeln!(generated, "int v{i}=legacy::Name(42);").unwrap();
+    }
+    generated += "#endif\n";
+    for i in 0..readers {
+        writeln!(header, "namespace legacy {{ struct Other{i} {{}}; }}").unwrap();
+        let ty = if unused_last && i + 1 == readers { "int".into() } else { format!("Other{i}") };
+        files.push((
+            format!("b{i}.cpp"),
+            format!("#include \"def.h\"\nusing namespace legacy;\n{ty} obj{i};\n"),
+        ));
+    }
+    files.push(("def.h".into(), header));
+    files.push(("gen.inc".into(), generated));
+    let files: Vec<_> = files.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let result = wp438_judge::run_with_options(
+        &root,
+        "10",
+        "#define NAME\n#include \"def.h\"\n#include \"gen.inc\"\n",
+        "",
+        &files,
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    let ladder = report(&result);
+    let passes = rows(ladder, "blame");
+    assert_eq!(rows(&passes[0], "refutations").len(), pin_count + requests);
+    assert_eq!(rows(&passes[1], "newly_rejected").len(), readers);
+    assert_eq!(rows(&passes[1], "refutations").len(), 2 * readers);
+    assert_eq!(get_u64(ladder, "pins_reverted"), Some(pin_count as u64));
+    // Check the first rebuilt image, before a later pin could mask the fault.
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let id = Digest::from_hex(get_str(&passes[2], "overlay").unwrap()).unwrap();
+    let overlay =
+        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
+    let post = |path: &str| {
+        let f = overlay
+            .files
+            .iter()
+            .find(|f| f.path.ends_with(path.as_bytes()))
+            .unwrap_or_else(|| panic!("no edit in {path}"));
+        String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
+    };
+    assert_eq!(post("def.h").matches("using ::acme::Name;").count(), 1);
+    for i in 0..readers {
+        assert_eq!(
+            post(&format!("b{i}.cpp")).lines().nth(1),
+            Some("using namespace legacy; using namespace ::acme;")
+        );
+    }
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&result, "pins_added"), Some(pin_count as u64));
+    assert!(rows(&result, "frozen_observers").is_empty());
+}
+
+#[test]
+fn wp517_split_steps_all_three_directives_before_the_next_judgment() {
+    split_and_pair(2, 1, 3, false);
+}
+
+#[test]
+fn wp517_many_requests_share_one_alias_during_pin_rollback() {
+    // Reduce the 156-request, 15-directive run, keeping one reader
+    // without a dependent use and distinct movers in the others.
+    split_and_pair(4, 8, 4, true);
+}
+
+#[test]
+fn wp517_third_reader_changed_call_blames_the_introduction_at_its_exact_binding() {
+    // Moving Name(int) strands a rebuilt caller. The repair imports
+    // Name(Child) too. Third.cpp parses but switches from Name(Base)
+    // to the imported overload without any diagnostic.
+    let root = test_root("wp517-silent");
+    let header = "struct Base {}; struct Child : Base {};
+namespace acme { int Name(Child); }
+namespace legacy { inline int Name(int){return 1;} }
+namespace legacy { inline int anchor(){return 4;} }
+";
+    let third =
+        "#include \"def.h\"\nint Name(Base); using namespace legacy; int result=Name(Child{});\n";
+    let result = wp438_judge::run_with_options(
+        &root,
+        "8",
+        "#include \"def.h\"\nusing namespace legacy;\n#include \"data.h\"\nusing namespace acme;\nnamespace legacy { int spare(){return 4;} }\n",
+        "stay legacy::anchor\n",
+        &[("def.h", header), ("data.h", "int value=Name(42);\n"), ("Third.cpp", third)],
+        &["--site-ladders", "--rebuilt", root.join("src/data.h").to_str().unwrap()],
+    );
+    let ladder = report(&result);
+    let trial = element(ladder, "old_spelling_alias");
+    let bad = unit(&result, "/Third.cpp").get("observer").unwrap();
+    let passes = rows(ladder, "blame");
+    let harm = rows(&passes[1], "refutations");
+    assert!(harm.iter().all(|r| get_str(r, "reason") != Some("diagnostic")));
+    let lo = third.find("Name(Child").unwrap() as u64;
+    let hi = lo + 4;
+    assert!(harm.iter().any(|r| {
+        let Some(site) = r.get("target") else { return false };
+        get_str(r, "reason") == Some("binding")
+            && get_str(site, "path").is_some_and(|path| path.ends_with("/Third.cpp"))
+            && get_u64(site, "lo") == Some(lo)
+            && get_u64(site, "hi") == Some(hi)
+    }));
+    assert!(harm.iter().any(|r| {
+        let Some(evidence) = r.get("evidence") else { return false };
+        r.get("reader") == Some(bad)
+            && get_str(evidence, "kind") == Some("Changed")
+            && evidence.get("post").is_some_and(|p| {
+                get_str(p, "node") == Some("CallExpr") && get_u64(p, "offset") == Some(hi)
+            })
+    }));
+    let [cost] = rows(&passes[1], "newly_rejected") else { panic!("{passes:?}") };
+    assert_eq!(cost.get("reader"), Some(bad));
+    assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
+    assert_eq!(get_str(trial, "state"), Some("refuted"));
+    assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
+    assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
+    let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);
+    assert!(!patch.contains("using ::acme::Name;"));
+}

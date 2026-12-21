@@ -23,9 +23,6 @@ impl Index<'_> {
 }
 
 fn rejected(lookup: &Point, unit: Option<&UnitEvidence>, findings: &[Finding]) -> bool {
-    if unit.is_some_and(|u| u.cut_short) {
-        return false;
-    }
     let names = |offset| (u64::from(lookup.lo)..u64::from(lookup.hi)).contains(&offset);
     unit.and_then(|u| u.diagnostics.first()).is_some_and(|d| {
         d.sites.iter().any(|p| {
@@ -44,6 +41,31 @@ fn rejected(lookup: &Point, unit: Option<&UnitEvidence>, findings: &[Finding]) -
 }
 
 impl Round {
+    // A changed call can be located at its opening parenthesis, outside
+    // the callee's half-open name range. Use the verifier's own failed
+    // spelling in that reader. Never expand the range to a nearby mark.
+    fn rejected_binding(&self, image: &Overlay, reader: Digest, lookup: &Point) -> bool {
+        if self.failed_bindings.is_empty() {
+            return false;
+        }
+        let Some(file) = image.find(&lookup.file.path) else { return false };
+        let post = image.files[file].post;
+        if post.content != lookup.file.content || post.size != lookup.file.size {
+            return false;
+        }
+        let span = (file as u64, u64::from(lookup.lo), u64::from(lookup.hi));
+        let first = image.spellings.partition_point(|s| (s.file, s.lo, s.hi) < span);
+        image.spellings[first..]
+            .iter()
+            .take_while(|s| (s.file, s.lo, s.hi) == span)
+            .enumerate()
+            .any(|(offset, _)| {
+                self.failed_bindings
+                    .get(&((first + offset) as u64))
+                    .is_some_and(|readers| readers.contains_key(&reader))
+            })
+    }
+
     pub(super) fn routes(
         &mut self,
         index: &Index<'_>,
@@ -52,8 +74,13 @@ impl Round {
         findings: &[Finding],
         routes: &[Route],
     ) {
+        if unit.is_some_and(|u| u.cut_short) {
+            return;
+        }
         for route in routes {
-            if !rejected(&route.lookup, unit, findings) {
+            if !rejected(&route.lookup, unit, findings)
+                && !self.rejected_binding(index.image, id, &route.lookup)
+            {
                 continue;
             }
             let Some(slot) = index.route_change(&route.change) else { continue };
