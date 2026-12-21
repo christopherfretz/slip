@@ -1084,3 +1084,6 @@ fn wp465_macro_opens_namespace_and_specializes_the_pinned_primary() {
         &patch,
     );
 }
+
+#[path = "zz_review_352.rs"]
+mod zz_review_352;
