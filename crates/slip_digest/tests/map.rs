@@ -12,6 +12,8 @@
 mod common;
 #[path = "map/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
+#[path = "map/zz_wp504_probe.rs"]
+mod zz_wp504_probe;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
