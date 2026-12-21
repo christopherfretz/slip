@@ -275,6 +275,7 @@ impl Run {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
     }
 
@@ -495,6 +496,7 @@ pub fn set(f: SetFacts) -> EditSet {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     let refusal = |cause, file, subject| Refusal {
         cause,

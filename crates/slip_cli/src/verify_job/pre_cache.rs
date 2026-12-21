@@ -229,6 +229,7 @@ mod tests {
                     transform: None,
                     post: None,
                     files: None,
+                    base_image: None,
                 })
                 .unwrap();
             assert_eq!(shard.outcome.status, Status::Ok);
@@ -281,7 +282,7 @@ mod tests {
                             nominations: Vec::new(),
                             nominees: Vec::new(),
                             string_qualified: 0,
-                            consequences: Vec::new(),
+                            sites: crate::verify_sites::PreSites::default(),
                         },
                         comparison,
                         None,

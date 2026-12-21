@@ -49,7 +49,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--keep]";
+               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -107,6 +107,8 @@ pub struct Options {
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
+    /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
+    pub assert_flatten_i4: bool,
     pub max_rounds: u64,
     pub residue_budget: Option<u64>,
     pub site_ladders: bool,
@@ -125,6 +127,9 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
+    /// Entries left out of the filtered database because Slip does not parse
+    /// their language (WP-481 interim harness filter).
+    pub db_entries_left_out: Vec<super::targets::LeftOutEntry>,
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
@@ -521,6 +526,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut iteration = false;
     let mut reuse_store: Option<PathBuf> = None;
     let mut keep = false;
+    let mut assert_flatten_i4 = false;
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -572,9 +578,20 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 reuse_store = Some(PathBuf::from(v));
             }
             "--keep" if !keep => keep = true,
-            "--site-ladders" | "--judge-rounds" | "--from" | "--to" | "--max-rounds"
-            | "--residue-budget" | "-j" | "--slip" | "--verify-timeout" | "--iteration"
-            | "--reuse-store" | "--keep" => {
+            "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
+            "--site-ladders"
+            | "--judge-rounds"
+            | "--from"
+            | "--to"
+            | "--max-rounds"
+            | "--residue-budget"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--iteration"
+            | "--reuse-store"
+            | "--keep"
+            | "--assert-flatten-i4" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -607,7 +624,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
+            db_entries_left_out: Vec::new(),
             closed_world: false,
+            assert_flatten_i4,
             plan_only: false,
             iteration,
             reuse_store,
@@ -849,18 +868,21 @@ pub fn run_recorded(
         }
         None => work_dir.join("migrate-store"),
     };
-    let sliced;
-    let database =
-        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
-            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
-            sliced = Database::Filtered(
-                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
-            );
-            &sliced
-        } else {
-            &opts.database
-        };
-    let database = match database {
+    let mut effective_opts;
+    let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+        let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+        let (filtered, left_out) =
+            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
+                .map_err(e)?;
+        super::targets::log_left_out(out, &left_out);
+        effective_opts = opts.clone();
+        effective_opts.database = Database::Filtered(filtered);
+        effective_opts.db_entries_left_out.extend(left_out);
+        &effective_opts
+    } else {
+        opts
+    };
+    let database = match &opts.database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = if opts.reuse_store.is_some() {
@@ -1185,6 +1207,9 @@ fn execute_run(
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
+    if opts.assert_flatten_i4 {
+        m_args.push("--assert-flatten-i4".into());
+    }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
     }
@@ -1247,7 +1272,15 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let summary = parse_migrate_summary(&summary_val, opts.residue_budget.unwrap_or(0))?;
+    let mut summary = parse_migrate_summary(&summary_val, opts.residue_budget.unwrap_or(0))?;
+    // Older workers reported the attempted fold even with no overlay.
+    // Both corpus commands request an actual patch.
+    let published = summary.overlay_id.is_some()
+        && !summary.changed_files.is_empty()
+        && fs::metadata(&patch_path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if !published {
+        summary.withhold_moves()?;
+    }
     let used = judge_usage(opts, &summary_val)?;
     let judge_label = used.map_or_else(String::new, |n| {
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
@@ -1329,9 +1362,12 @@ fn execute_run(
         && !t.witnesses.is_empty()
         && !fold_failed
     {
-        let sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
+        let mut sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
             "the migration summary has no `sides` to check the witnesses against".to_owned()
         })?;
+        if !published {
+            sides.stayers.append(&mut sides.movers);
+        }
         let mains: Vec<Vec<u8>> =
             selected_observers(&plan, &opts.only).map(|o| o.main.path.clone()).collect();
         let pool = Pool::from_env();
@@ -1800,6 +1836,8 @@ fn execute_run(
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
+    let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
+    let left_out_tag = super::targets::db_entries_left_out_text(&opts.db_entries_left_out);
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
@@ -1820,6 +1858,14 @@ fn execute_run(
         summary.unread_owned_headers.len(),
         premise_text(opts.closed_world, Some(selection)),
     );
+    if let Some(tag) = &assumptions_status {
+        outcomes_line.push(' ');
+        outcomes_line.push_str(tag);
+    }
+    if let Some(tag) = &left_out_tag {
+        outcomes_line.push(' ');
+        outcomes_line.push_str(tag);
+    }
     if let Some(reuse) = survey_reuse {
         let _ = write!(
             outcomes_line,
@@ -2068,6 +2114,23 @@ fn execute_run(
         }
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
+        if let Some(tag) = &left_out_tag {
+            fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
+            fields.push((
+                "db_entries_left_out_entries".to_owned(),
+                Value::Array(
+                    opts.db_entries_left_out
+                        .iter()
+                        .map(|entry| {
+                            obj(vec![
+                                ("path", Value::Str(strip_prefixes(&entry.path, &prefixes))),
+                                ("language", Value::Str(entry.language.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
         if let Some(reuse) = survey_reuse {
             fields.push((
                 "survey_reuse".to_owned(),
@@ -2140,6 +2203,12 @@ fn execute_run(
     }
     if let Some(b) = &verify_blame_totals {
         history.push(("verify_blame", verify_blame_json(b)));
+    }
+    if let Some(tag) = assumptions_status {
+        history.push(("assumptions_status", Value::Str(tag)));
+    }
+    if let Some(tag) = left_out_tag {
+        history.push(("db_entries_left_out", Value::Str(tag)));
     }
     if let Some(reuse) = survey_reuse {
         history.push(("survey_reused", u64_val(reuse.reused)));
@@ -2810,6 +2879,62 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     premise
 }
 
+/// Formats `assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+/// from a `summary.json` `assumptions` object when placement assumptions were
+/// requested (WP-481). Returns `None` when absent or not requested.
+pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
+    let assumptions = assumptions?;
+    if matches!(assumptions, Value::Null) {
+        return None;
+    }
+    let bool_field = |obj: &Value, key: &str| match get_field(obj, key) {
+        Some(Value::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let requested = bool_field(assumptions, "requested")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "requested")))?;
+    if !requested {
+        return None;
+    }
+    let enabled = bool_field(assumptions, "enabled")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
+        .unwrap_or(false);
+    if enabled {
+        return Some("assumptions=on".to_owned());
+    }
+    let mut excluded = 0u64;
+    let mut unselected = 0u64;
+    let mut failed = 0u64;
+    let mut not_closed_world = false;
+    let mut no_observers = false;
+    if let Some(rows) = get_field(assumptions, "disabled_by").and_then(members) {
+        for row in rows {
+            match get_str(row, "kind").unwrap_or("") {
+                "excluded" => excluded += 1,
+                "unselected" => {
+                    let count = get_str(row, "reason")
+                        .and_then(|r| r.split_whitespace().next())
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(1);
+                    unselected += count;
+                }
+                "round0_failed" => failed += 1,
+                "not_closed_world" => not_closed_world = true,
+                "no_observers" => no_observers = true,
+                _ => {}
+            }
+        }
+    }
+    let mut detail = format!("{excluded} excluded, {unselected} unselected, {failed} failed");
+    if not_closed_world {
+        detail.push_str(", not_closed_world");
+    }
+    if no_observers {
+        detail.push_str(", no_observers");
+    }
+    Some(format!("assumptions=off({detail})"))
+}
+
 fn members(value: &Value) -> Option<&[Value]> {
     match value {
         Value::Array(items) => Some(items),
@@ -3310,6 +3435,69 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+}
+
+impl MigrateSummary {
+    /// WP-496. A legacy summary or an empty patch must not credit the
+    /// attempted fold in results, history, or either command's text.
+    fn withhold_moves(&mut self) -> Result<(), String> {
+        let p = &mut self.pins;
+        let written = p.stayer_census.get("written_declarations").and_then(movement);
+        if p.movers == 0 && written.is_none_or(|(m, _)| m == 0) {
+            return Ok(());
+        }
+        let owned = p
+            .movers
+            .checked_add(p.stayers)
+            .ok_or_else(|| "migration summary owned count exceeds u64".to_owned())?;
+        if let Value::Array(rounds) = &mut self.rounds_raw
+            && let Some(Value::Object(fields)) = rounds.last_mut()
+        {
+            if !fields.iter().any(|(k, _)| k == "attempted") {
+                fields.push((
+                    "attempted".into(),
+                    obj(vec![("movers", u64_val(p.movers)), ("stayers", u64_val(p.stayers))]),
+                ));
+            }
+            for (name, value) in fields {
+                match name.as_str() {
+                    "movers" => *value = u64_val(0),
+                    "stayers" => *value = u64_val(owned),
+                    _ => {}
+                }
+            }
+        }
+        p.movers = 0;
+        p.stayers = owned;
+        if self.rounds_run == 1 {
+            p.movers_round1 = 0;
+        }
+        let mut census = vec![
+            ("movers", u64_val(0)),
+            ("stayers", u64_val(owned)),
+            ("moved_pct", moved_pct(0, owned).map_or(Value::Null, Value::Float)),
+            (
+                "by_rule",
+                Value::Object(vec![(format!("stop:{}", self.stop_reason), u64_val(owned))]),
+            ),
+            ("pinned_by_class", Value::Object(Vec::new())),
+        ];
+        if let Some((movers, stayers)) = written {
+            let all = movers
+                .checked_add(stayers)
+                .ok_or_else(|| "migration summary written count exceeds u64".to_owned())?;
+            census.push((
+                "written_declarations",
+                obj(vec![
+                    ("movers", u64_val(0)),
+                    ("stayers", u64_val(all)),
+                    ("moved_pct", moved_pct(0, all).map_or(Value::Null, Value::Float)),
+                ]),
+            ));
+        }
+        p.stayer_census = obj(census);
+        Ok(())
+    }
 }
 
 #[derive(Default)]

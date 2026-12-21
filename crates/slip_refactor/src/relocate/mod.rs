@@ -14,6 +14,7 @@ mod existing;
 pub(crate) mod fates;
 #[doc(hidden)]
 pub mod harness;
+mod holder;
 mod holds;
 mod keyless;
 mod macro_openings;
@@ -481,6 +482,7 @@ fn collect_survey_rows(
                 ast.decls.get(t).kind() == DeclKind::Namespace && ns_cache.under_to(ast, t)
             })
     });
+    let mut holder_cache = holder::HolderCache::default();
     let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
         let Some(referent) = e.entity else { return false };
         if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly)
@@ -493,7 +495,9 @@ fn collect_survey_rows(
         if e.found.is_some_and(|f| ns_cache.under_from(ast, f)) {
             return true;
         }
-        if e.enclosing.is_some_and(|enc| ns_cache.under_to(ast, enc)) {
+        if holder::lexical_writer_of(ast, id, &mut holder_cache)
+            .is_some_and(|enc| ns_cache.under_to(ast, enc))
+        {
             return true;
         }
         if has_using_to {
@@ -1257,7 +1261,7 @@ pub(super) fn block_scope_ties(
 ) -> Result<(), String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut holders = holder::HolderCache::default();
     for d in ast.decls.ids() {
         if !is_block_scope_namespace_member(ast, d) || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -1273,39 +1277,36 @@ pub(super) fn block_scope_ties(
             past_requires_body(ast, keys, function, namespace_scope_unit(ast, keys, function));
         // A lambda at namespace scope (a variable's initializer, a default argument, a
         // template parameter's default argument): its closure is no unit; the declaration
-        // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
-        // `closure_owner` maps it: a parameter to its function, a template parameter to
-        // its template).
+        // its text is part of is (`Ast::closure_owner`, mapped through `holder::closure_owner`:
+        // Kiln's `text_owner` plus parameter projection).
         for _ in 0..64 {
-            let Some(owner) = ast.closure_owner(writer) else { break };
-            if matches!(
-                ast.decls.get(owner).kind(),
-                DeclKind::Namespace
-                    | DeclKind::TranslationUnit
-                    | DeclKind::LinkageSpec
-                    | DeclKind::Export
-            ) {
-                return Err(format!(
-                    "unit_unknown: {} under --from is declared at block scope in a lambda \
-                     owned by no declaration, so no unit carries its text and it cannot be \
-                     requalified (`spec/migrate.md` §2.2, kind 3)",
-                    name()
-                ));
+            match holder::closure_owner(ast, &mut holders, writer) {
+                holder::ClosureStep::None => break,
+                holder::ClosureStep::Outside | holder::ClosureStep::NamespaceOrBlock => {
+                    return Err(format!(
+                        "unit_unknown: {} under --from is declared at block scope in a lambda \
+                         owned by no declaration, so no unit carries its text and it cannot be \
+                         requalified (`spec/migrate.md` §2.2, kind 3)",
+                        name()
+                    ));
+                }
+                holder::ClosureStep::UnattachedParam => {
+                    return Err(format!(
+                        "unit_unknown: {} under --from is declared at block scope in a lambda \
+                         whose owner (a parameter or a template parameter) has no function or \
+                         template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
+                        name()
+                    ));
+                }
+                holder::ClosureStep::Decl(text_owner) => {
+                    writer = past_requires_body(
+                        ast,
+                        keys,
+                        text_owner,
+                        namespace_scope_unit(ast, keys, text_owner),
+                    );
+                }
             }
-            let Some(text_owner) = closure_text_owner(ast, &mut params, owner) else {
-                return Err(format!(
-                    "unit_unknown: {} under --from is declared at block scope in a lambda \
-                     whose owner (a parameter or a template parameter) has no function or \
-                     template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
-                    name()
-                ));
-            };
-            writer = past_requires_body(
-                ast,
-                keys,
-                text_owner,
-                namespace_scope_unit(ast, keys, text_owner),
-            );
         }
         if writer == target {
             continue;
@@ -1365,58 +1366,6 @@ pub(super) fn past_requires_body(ast: &Ast, keys: &Keys<'_>, d: DeclId, w: DeclI
         cur = keys.entity(p);
     }
     w
-}
-
-/// MF-I1 (FR9): the declaration whose text holds closure owner `o`
-/// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
-/// parameter's function, a template parameter's template (Kiln gives a template parameter
-/// the template's context, not the template), and otherwise `o` itself. `None` for a
-/// parameter with no function or a template parameter of no template. `params` is the
-/// template-parameter map, built once per translation unit when first needed.
-pub(super) fn closure_text_owner(
-    ast: &Ast,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    o: DeclId,
-) -> Option<DeclId> {
-    match ast.decls.get(o).kind() {
-        DeclKind::ParmVar => ast.decls.get(o).ctx().filter(|&f| ast.decls.function(f).is_some()),
-        DeclKind::TemplateTypeParm
-        | DeclKind::NonTypeTemplateParm
-        | DeclKind::TemplateTemplateParm => {
-            // A parameter of a template template parameter's own head
-            // (`template <template <class U = ...> class TT>`) belongs to `TT`, whose
-            // template is the one to take.
-            let map = params.get_or_insert_with(|| template_params(ast));
-            let mut cur = o;
-            for _ in 0..64 {
-                let t = map.get(&cur).copied()?;
-                if ast.template_parm(t).is_none() {
-                    return Some(t);
-                }
-                cur = t;
-            }
-            None
-        }
-        _ => Some(o),
-    }
-}
-
-/// Template parameter -> the template (or partial specialisation) whose head declares it.
-fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
-    let mut m = HashMap::new();
-    for d in ast.decls.ids() {
-        let list = ast
-            .template_info(d)
-            .map(|i| i.params)
-            .or_else(|| ast.partial_spec_info(d).map(|(_, i)| i.params))
-            .or_else(|| ast.template_parm(d).and_then(|p| p.params));
-        if let Some(l) = list {
-            for x in ast.lists.iter::<DeclId>(ast.templates.param_list(l).params) {
-                m.entry(x).or_insert(d);
-            }
-        }
-    }
-    m
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:

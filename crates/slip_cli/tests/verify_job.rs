@@ -105,6 +105,7 @@ impl Tree {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         }
     }
 
