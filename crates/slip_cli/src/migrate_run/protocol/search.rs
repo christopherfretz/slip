@@ -52,6 +52,7 @@ pub fn run<D: Driver>(
         stop: Stop::BudgetExhausted,
         forward_stop: "reserve",
         failure_readers: Readers::new(),
+        withdrawal_trial: None,
     };
     let mut search = Search {
         driver,
@@ -261,6 +262,12 @@ impl<D: Driver> Search<'_, D> {
             let (id, answer) = self.judgment(&image, id)?;
             self.out.failure_readers =
                 answer.readers.iter().filter_map(|(&id, r)| (!r.accepted).then_some(id)).collect();
+            self.out.withdrawal_trial = Some(super::WithdrawalTrial {
+                control: control.id,
+                image: id,
+                before: control.rejected(),
+                after: self.out.failure_readers.clone(),
+            });
             if !self.out.failure_readers.is_empty() {
                 return Ok(());
             }

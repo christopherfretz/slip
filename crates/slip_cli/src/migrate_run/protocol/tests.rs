@@ -509,6 +509,12 @@ fn wp550_withdrawal_rejection_cannot_publish_or_replace_control() {
     assert_eq!(out.judgments, 2);
     assert_eq!(out.stop, Stop::Rejected);
     assert_eq!(out.failure_readers, Readers::from([digest(1)]));
+    let trace = report(&out);
+    let trial = trace.get("withdrawal_trial").unwrap();
+    assert_eq!(trial.get("control"), trace.get("control"));
+    assert_ne!(trial.get("image"), trace.get("control"));
+    assert_eq!(trial.get("rejected_after"), trace.get("failure_readers"));
+    assert_eq!(array(trial, "rejected_before")[0].as_str(), Some("0".repeat(64).as_str()));
     assert_eq!(out.control.unwrap().image.bits, 0);
 }
 

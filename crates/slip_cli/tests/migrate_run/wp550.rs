@@ -182,3 +182,44 @@ fn wp550_wrap_remains_one_unit_and_a_pin_only_site_goes_to_withdrawal() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
 }
+
+#[test]
+fn wp550_follower_without_a_moving_subject_gets_its_original_spelling_judged() {
+    let root = test_root("wp550-follower");
+    let summary = run_with_options(
+        &root,
+        "10",
+        "#include \"x.h\"\nusing namespace legacy;\nusing namespace sub;\n#include \"dep/other.h\"\n",
+        "",
+        &[
+            (
+                "x.h",
+                "#include \"dep/d.h\"\nnamespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }\n",
+            ),
+            ("dep/d.h", "namespace legacy { int dep(); }\n"),
+            ("dep/other.h", "namespace legacy { namespace sub { int keep(); } }\n"),
+        ],
+        &["--judged-control"],
+    );
+    let ladder = report(&summary);
+    let control = ladder.get("judged_control").unwrap();
+    // Both qualified writes require the old opening before it is visible.
+    // The original spelling parses. A separate finding still prevents the
+    // move, so only the final, verified withdrawal can publish.
+    assert_eq!(rows(control, "generations").len(), 2, "{control:?}");
+    assert_eq!(get_u64(control, "judgments"), Some(4));
+    let blame = rows(ladder, "blame");
+    for b in &blame[..2] {
+        let row = &rows(b, "refutations")[0];
+        assert_eq!(get_str(row, "reason"), Some("diagnostic"));
+        assert_eq!(get_u64(row.get("target").unwrap(), "lo"), Some(55));
+    }
+    assert_eq!(get_str(&rows(&blame[2], "refutations")[0], "reason"), Some("finding"));
+    let trial = control.get("withdrawal_trial").unwrap();
+    assert_eq!(trial.get("image"), control.get("control"));
+    assert_ne!(trial.get("control"), control.get("control"));
+    assert_eq!(rows(trial, "rejected_before").len(), 1);
+    assert!(rows(trial, "rejected_after").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+}

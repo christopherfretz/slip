@@ -217,9 +217,13 @@ impl Engine<'_, '_> {
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
                 continue;
             }
+            // A moving subject must keep its write until a repair replaces
+            // it in the same unit. Other sites can try the original spelling
+            // at its ordinary position in the ladder.
             let next =
                 l.rungs().iter().skip_while(|(_, r)| r != l.chosen()).skip(1).find(|(_, r)| {
-                    r != &Rung::Base && ledger.available(&step(&self.p.ladders, at, r))
+                    (r != &Rung::Base || self.p.repair_subjects(at, &self.movers).is_empty())
+                        && ledger.available(&step(&self.p.ladders, at, r))
                 });
             if let Some((_, rung)) = next {
                 let mut unit = Unit::one(self.remember_step(at, rung.clone()));
