@@ -247,6 +247,20 @@ mod tests {
     }
 
     #[test]
+    fn wp530_a_surviving_frame_reports_only_the_published_imports() {
+        // Replay can discard a write within a frame, without dropping
+        // the frame itself. Its historical creation is still recorded.
+        let (created, _, _, _) = import();
+        let mut summary = json_obj(vec![]);
+        created.report(&mut summary, &[]);
+        assert!(summary.get("created_units").is_none());
+        created.report(&mut summary, &[KEY]);
+        let rows = summary.get("created_units").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("key"), Some(&Value::Str(KEY.to_string())));
+    }
+
+    #[test]
     fn wp530_missing_origin_refuses_only_the_later_bank() {
         let (created, flat, _, _) = import();
         let missing = Digest([8; 32]);
