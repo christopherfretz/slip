@@ -93,8 +93,30 @@ impl Driver {
         Ok(round)
     }
 
-    /// The next internal verify round of a judge pass.
-    pub(super) fn take_round(&mut self) -> Result<u64> {
+    fn judge_passes(&self) -> u64 {
+        self.next_round - FIRST_JUDGE_ROUND - self.gate_rounds
+    }
+
+    /// Ordinary runs often finish on their first pass, regardless of the
+    /// configured limit. Count actual judge passes across planning rounds.
+    fn take_judge_round(&mut self, store: &Store) -> Result<u64> {
+        let round = self.take_round()?;
+        if self.judge_passes() == 2 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    /// Ladder runs normally compare successive images of the same plan.
+    pub(super) fn take_ladder_round(&mut self, store: &Store) -> Result<u64> {
+        let round = self.take_round()?;
+        if self.judge_passes() == 1 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -213,6 +235,7 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
@@ -243,7 +266,7 @@ impl Basis<'_> {
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND - driver.gate_rounds;
+        let spent = driver.judge_passes();
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
             return Ok((None, counts));
@@ -327,7 +350,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.take_round()?;
+            let round = driver.take_judge_round(self.store)?;
             let (report, checked, verify_cpu_ns) = self.compare(
                 round,
                 (overlay_id, &image),
@@ -422,6 +445,11 @@ impl Basis<'_> {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
                 super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+                if verdict.accepts() && !self.rollback.holds(&verdict, false) {
+                    // An unverified choice cannot finish a rollback. Use
+                    // the ordinary reduction and its publication gate.
+                    break;
+                }
                 let carried =
                     (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
                 let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
@@ -580,7 +608,8 @@ impl Basis<'_> {
         if driver.pre_unpublished.is_none() {
             let run = &self.args.run;
             let tokens = commands::token_pool(run.jobs);
-            let options = commands::pool_options(run, tokens.jobs(), err);
+            let mut options = commands::pool_options(run, tokens.jobs(), err);
+            options.image_identity = crate::survey_key::cached_coordinator_image_identity();
             let worker = commands::worker_command(run)?;
             let summary = pool::run_with(
                 self.store,
@@ -628,7 +657,7 @@ impl Basis<'_> {
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
-fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
     let sites: BTreeSet<_> = set
         .reports
         .iter()
@@ -764,6 +793,22 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp483_publication_gates_do_not_advance_the_ordinary_cache() {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("judge-cache").unwrap();
+        let store = Store::open(scratch.as_ref(), slip_exec::store::Access::Exclusive).unwrap();
+        let mut driver = Driver::default();
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store).unwrap();
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store).unwrap();
+        assert!(store.verify_pre().is_some());
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_some());
+    }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {
@@ -1024,6 +1069,7 @@ mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,

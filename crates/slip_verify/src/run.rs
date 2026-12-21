@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
-    Site, Verdict, VerdictKind, Where,
+    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -229,6 +229,13 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
+    if let Some(a) = g.attempt {
+        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
+            if let Some(k) = key {
+                let _ = writeln!(out, "  {word} {k}");
+            }
+        }
+    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -238,17 +245,15 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
 /// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
 /// verdict's order; `None` for a finding the section does not list, or
 /// without the section.
-fn finding_blame<'a>(
-    shard: Option<&'a Shard>,
-    verdict: &Verdict,
-) -> Vec<(Option<&'a str>, Option<&'a str>)> {
-    let mut out = vec![(None, None); verdict.findings.len()];
+fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'a>> {
+    let mut out = vec![About::default(); verdict.findings.len()];
     if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
         for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
             for f in list {
@@ -256,11 +261,16 @@ fn finding_blame<'a>(
                 let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
                 if let (Some(name), Some(slot)) = (name, slot) {
                     if reason {
-                        slot.1 = Some(name.as_str());
+                        slot.reason = Some(name.as_str());
                     } else {
-                        slot.0 = Some(name.as_str());
+                        slot.field = Some(name.as_str());
                     }
                 }
+            }
+        }
+        for a in &b.attempts {
+            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
+                slot.attempt = Some(*a);
             }
         }
     }
@@ -638,6 +648,7 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -2495,9 +2506,8 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
                 let blame = finding_blame(ours, verdict);
-                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
-                {
-                    self.group(index, main, f, About { cause: *cause, field, reason });
+                for ((f, cause), about) in verdict.findings.iter().zip(&causes).zip(blame) {
+                    self.group(index, main, f, About { cause: *cause, ..about });
                 }
                 classes = ours
                     .and_then(|s| s.blame.as_ref())
@@ -3219,6 +3229,7 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
+                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3240,6 +3251,7 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
+                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3529,6 +3541,14 @@ impl Report {
                 }
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
+                }
+                if let Some(a) = g.attempt {
+                    if let Some(k) = a.holder {
+                        members.push(("holder", digest(&k)));
+                    }
+                    if let Some(k) = a.outer {
+                        members.push(("outer", digest(&k)));
+                    }
                 }
                 obj(members)
             })

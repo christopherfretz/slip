@@ -29,6 +29,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 pub(super) struct Survey {
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
+    pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -49,6 +50,9 @@ impl Survey {
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                    if let Some((lo, hi)) = opening.name {
+                        self.openings.insert(super::sweep::site(&blob.file, lo, hi));
+                    }
                     members.extend(opening.members);
                 }
             }
@@ -394,6 +398,8 @@ fn run_wide(
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
+    unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -459,7 +465,7 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                self.diagnostics(id, unit, &index);
+                self.diagnostics(id, unit, &index, ladders);
             }
             for f in report.ladder_findings(&id) {
                 self.add(Some(id), "finding", index.finding(f), finding_detail(f));
@@ -475,11 +481,12 @@ impl Round {
         id: Digest,
         unit: &crate::verify_diagnostics::UnitEvidence,
         index: &Index<'_>,
+        ladders: &Ladders,
     ) {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
-        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
-        diagnostics.sort_unstable_by(|a, b| {
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
+        diagnostics.sort_unstable_by(|(_, a), (_, b)| {
             let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
             a.message.cmp(&b.message).then_with(|| {
                 a.sites
@@ -488,8 +495,31 @@ impl Round {
                     .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
             })
         });
-        for d in diagnostics {
-            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+        for (n, d) in diagnostics {
+            let target = index.diagnostic(d);
+            if let Target::Unit(key) = target
+                && let Some(tags) = self.tags.remove(&(id, n))
+            {
+                for (writer, at) in tags {
+                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                        self.unit_tags.entry(key).or_default().insert(at);
+                    }
+                }
+            }
+            self.add(Some(id), "diagnostic", target, diagnostic_detail(d));
+        }
+    }
+
+    // Keep unit attribution in the report. For the repair only, a
+    // diagnostic pointing at that unit's own unchanged declaring tag
+    // permits the same guarded cut as a direct site refutation.
+    pub fn place_tag_repairs(&mut self) {
+        for (key, tags) in &self.unit_tags {
+            if tags.len() == 1
+                && let Some(reason) = self.units.remove(key)
+            {
+                self.failures.entry(tags.first().unwrap().clone()).or_insert(reason);
+            }
         }
     }
 
@@ -859,7 +889,7 @@ mod tests {
             let unit = UnitEvidence { cut_short: true, diagnostics: errors };
             let mut round = Round::default();
             round.coverage(&Evidence::from([(READER, unit.clone())]));
-            round.diagnostics(READER, &unit, &index);
+            round.diagnostics(READER, &unit, &index, &ladders);
             assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
             assert_eq!(round.counts["unattributed"], 1);
             assert_eq!(round.counts["edited"], 3);
@@ -868,7 +898,6 @@ mod tests {
             assert!(!round.can_accept());
             let report = round.json_with_evidence(1, &KEY, Value::Null);
             assert!(!round.can_accept());
-            assert!(round.retry(false));
             report
         };
         let forward = run(errors.clone());

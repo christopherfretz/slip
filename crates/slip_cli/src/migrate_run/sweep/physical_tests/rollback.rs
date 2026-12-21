@@ -210,7 +210,9 @@ fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
     let cx = Context { table: &table, rule: &rule };
     let mut origin = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
     assert!(p.step(&origin, 1, false, &BTreeSet::from([MOVING, OTHER]), Some(cx)));
-    let mut other = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
+    // The independent refutation must be outside the trial opening.
+    // The WP-466 control exercises an unrelated subject inside it at 60.
+    let mut other = BTreeMap::from([(site(FILE, 120, 126), "binding")]);
     assert!(!p.trials.rejected_trials(&mut p.ladders, &mut other, &mut p.pins));
     let halves: Vec<_> = p
         .ladders

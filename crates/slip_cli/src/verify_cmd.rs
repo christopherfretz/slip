@@ -239,7 +239,8 @@ pub(crate) fn verify_pass(
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+    options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if closed_world {
@@ -300,11 +301,8 @@ pub(crate) fn verify_pass(
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         if let Some(evidence) = &mut evidence {
-            let binding = slip_model::Binding {
-                overlay: image.overlay_id(),
-                declared: declared_id,
-                pre: pre_round,
-            };
+            let overlay = image.overlay_id();
+            let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
             let expected = (o.id, a.round, binding);
             collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
         }
@@ -785,6 +783,7 @@ mod tests {
             cpu_ns: 0,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }
     }
 
