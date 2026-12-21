@@ -1,6 +1,30 @@
 //! WP-542. Try the text repairs on this map before changing the plan.
 use super::*;
 
+impl Audit {
+    // A hidden lookup has no refuted spelling to regenerate the import
+    // from. Replay only an accepted write for that very request.
+    pub(in super::super) fn accepted_alias(
+        &self,
+        at: &Range,
+        slot: &slip_reduce::ladder::Insertion,
+        text: &[u8],
+    ) -> bool {
+        let text =
+            Rung::replace(vec![slip_reduce::ladder::Piece::Literal(text.to_vec())]).content_id();
+        let place = SiteId::Insert { path: slot.path.clone(), at: slot.at, side: slot.side, text };
+        let key = identity::Identity::Write(
+            "old_spelling_alias",
+            BTreeSet::from([(place, ledger::WriteId::Write(text))]),
+        );
+        self.owners.ids.get(&key).is_some_and(|&id| {
+            let e = &self.elements[id];
+            e.state == "accepted"
+                && e.requesters.contains_key(&Origin::Site(SiteId::Range(at.clone())))
+        })
+    }
+}
+
 impl Projection {
     // Undoing an insertion or exhausting a write can expose the old
     // spelling. Neither operation is a judgment of that spelling. A

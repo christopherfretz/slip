@@ -571,9 +571,9 @@ impl Trials {
         cx: Context<'_>,
         ladders: &mut Ladders,
         at: &Site,
-        movers: &BTreeSet<Digest>,
-        pins: &BTreeSet<Digest>,
+        (movers, pins): (&BTreeSet<Digest>, &BTreeSet<Digest>),
         round: u64,
+        permit: impl FnOnce(&Insertion, &[u8]) -> bool,
     ) -> Result<Choice, &'static str> {
         let Site::Range(r) = at else { return Err("not_base") };
         let Some(l) = ladders.sites.get(at) else { return Err("not_base") };
@@ -590,6 +590,7 @@ impl Trials {
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let target = alias_target(cx, r, true, &l.subjects, &stays).map_err(|_| "no_route")?;
         let proposal = forwarder(cx, r, &stays, ladders, Some((target, &AliasCuts::default())))
+            .filter(|p| permit(&p.slot.0, &p.slot.2))
             .filter(|p| Self::insert_import(&self.created, p, ladders))
             .ok_or("no_free_anchor")?;
         self.widened.insert(at.clone());

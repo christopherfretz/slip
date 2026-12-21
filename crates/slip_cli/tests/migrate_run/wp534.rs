@@ -363,6 +363,23 @@ fn wp534_mixed_progress_bisects_twenty_six_imports_and_refutes_only_the_overload
     assert_eq!(passes.len(), 18);
     assert_eq!(get_u64(&summary, "pins_added"), Some(1));
     assert_eq!(get_u64(&summary, "alias_count"), Some(25));
+    // The predicted T24 is carried through the pin replan. It never
+    // became a diagnostic and cannot start a second import trial there.
+    let imports: Vec<_> = rows(ladder, "elements")
+        .iter()
+        .filter(|e| get_str(e, "kind") == Some("old_spelling_alias"))
+        .collect();
+    assert_eq!(imports.len(), 26);
+    let predicted = imports
+        .iter()
+        .find(|e| get_str(e, "text").unwrap().contains("using ::acme::T24;"))
+        .unwrap();
+    assert_eq!(get_str(predicted, "state"), Some("accepted"));
+    let [pin] = rows(&passes[17], "trial_elements") else { panic!() };
+    assert_eq!(
+        get_str(&rows(ladder, "elements")[get_u64(pin, "element").unwrap() as usize], "kind"),
+        Some("hard_pin")
+    );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     for i in 0..25 {
         assert!(patch.contains(&format!("using ::acme::T{i};")));
