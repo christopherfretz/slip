@@ -127,28 +127,25 @@ using namespace legacy::inner;
 namespace legacy { int both() { return 0; } }
 int bad() { return moving()+fixed(); }
 "#;
-    let summary = run_with_options(
-        &root,
-        "10",
-        src,
-        "stay legacy::fixed\n",
-        &[
-            ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
-            (
-                "inner.h",
-                "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
+    let mut files = [
+        ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
+        (
+            "inner.h",
+            "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
                  namespace legacy { namespace inner { inline int moving(){return 4;} } }\n",
-            ),
-            ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
-            ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
-            (
-                "c.cpp",
-                "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
+        ),
+        ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
+        ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
+        (
+            "c.cpp",
+            "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
                  namespace legacy {int spare(){return 42;}}\n",
-            ),
-        ],
-        &["--site-ladders"],
-    );
+        ),
+    ];
+    let run = |files: &[(&str, &str)]| {
+        run_with_options(&root, "10", src, "stay legacy::fixed\n", files, &["--site-ladders"])
+    };
+    let summary = run(&files);
     let [round] = rows(&summary, "rounds") else { panic!("expected one sweep") };
     let ladder = round.get("site_ladders").unwrap();
     let withdrawal = ladder.get("withdrawal").unwrap();
@@ -192,6 +189,14 @@ int bad() { return moving()+fixed(); }
         &["m.cpp", "b.cpp", "c.cpp"],
         &patch,
     );
+    fs::rename(root.join("store"), root.join("ordered")).unwrap();
+    files.reverse();
+    let reverse = run(&files);
+    let round = &rows(&reverse, "rounds")[0];
+    assert_eq!(round.get("site_ladders"), Some(ladder));
+    assert_eq!(reverse.get("overlay"), summary.get("overlay"));
+    assert_eq!(reverse.get("sides"), summary.get("sides"));
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), patch);
 }
 
 #[test]
@@ -240,4 +245,73 @@ fn wp500_second_reader_cannot_name_the_staying_namespace() {
         &["m.cpp", "b.cpp", "c.cpp"],
         &patch,
     );
+}
+
+// No resident declaration at the destination. A using-directive in
+// acme::inner exposes a competing overload only when the trial names it.
+// The writer in m.cpp has ample evidence for the pair. b.cpp vetoes it.
+fn competing_nomination(ty: &str) {
+    let root = test_root(&format!("wp500-compete-{ty}"));
+    let prelude = "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\n";
+    let reader = format!(
+        "namespace other {{int pick({ty});}}\n{prelude}\
+         namespace helper {{int pick(int);}}\nnamespace acme::inner {{using namespace helper;}}\n\
+         using namespace other;\nint f(){{return pick(1)+moving();}}\n"
+    );
+    let summary = run_with_options(
+        &root,
+        "10",
+        &format!("{prelude}int x(){{return moving();}}\n"),
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", &reader),
+            ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let trial = rows(&rows(ladder, "blame")[1], "refutations");
+    let rollback = trial.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
+    let at = rollback.get("target").unwrap();
+    assert!(get_str(at, "path").unwrap().ends_with("shared.h"));
+    assert_eq!(get_str(at, "slot"), Some("After/2"));
+    let other = rows(&summary, "units")
+        .iter()
+        .find(|r| get_str(r, "main_path").unwrap().ends_with("b.cpp"))
+        .unwrap();
+    assert_eq!(rollback.get("reader"), other.get("observer"));
+    assert!(trial.iter().any(|r| {
+        let Some(evidence) = r.get("evidence") else { return false };
+        if r.get("reader") != rollback.get("reader") {
+            return false;
+        }
+        if ty == "int" {
+            get_str(r, "reason") == Some("diagnostic")
+                && get_str(evidence, "message") == Some("call to 'pick' is ambiguous")
+        } else {
+            // The long conversion selected in the original becomes an exact
+            // match for the added int overload in the same expression.
+            get_str(r, "reason") == Some("finding")
+                && get_str(evidence, "kind") == Some("Changed")
+                && get_u64(evidence.get("pre").unwrap(), "offset")
+                    == Some(reader.find("pick(1)").unwrap() as u64)
+        }
+    }));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
+}
+
+#[test]
+fn wp500_ambiguous_directive_pair_is_rolled_back() {
+    competing_nomination("int");
+}
+
+#[test]
+fn wp500_parseable_pair_that_changes_the_callee_is_rolled_back() {
+    competing_nomination("long");
 }
