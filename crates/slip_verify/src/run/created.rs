@@ -2,22 +2,25 @@
 //! appear in many readers of a header even when only one uses the name.
 use super::{BTreeMap, BTreeSet, Digest, How, Report, RuleUse, Shard, VerdictKind};
 
+type Sightings = Vec<(u64, Vec<Digest>)>;
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Imports {
-    /// Plan positions still carrying the direct pair. Once a reader
-    /// selects the import, later sightings can discharge it immediately.
-    readers: BTreeMap<(u64, Digest, Digest), Option<Vec<u64>>>,
+    /// Pending readers and the keys each of them actually consumed.
+    /// None means a verified reader has already selected this declaration.
+    readers: BTreeMap<(u64, Digest), Option<Sightings>>,
 }
 
 impl Report {
-    /// A record must account for two distinct members of the reader's
-    /// direct count, both in this run's declared set. Names are sampled,
+    /// Count the declaration once, and each shadow separately. All keys
+    /// must belong to this run's declared set. Names are sampled,
     /// so an unlisted key also consumes an unlisted direct count.
     pub(super) fn check_imports(&self, u: &RuleUse) -> Result<(), String> {
         if u.created.is_empty() {
             return Ok(());
         }
         let mut seen = BTreeSet::new();
+        let mut previous = None;
         let mut counts: BTreeMap<_, _> = u.uses.iter().map(|x| (x.rule, x.direct)).collect();
         // named_agrees has already validated these raw counts.
         for n in &u.named {
@@ -33,7 +36,9 @@ impl Report {
             {
                 return Err("created import without a namespace rule".into());
             }
-            for key in [row.declaration, row.shadow] {
+            let current = (row.rule, row.declaration);
+            let first = previous.replace(current) != Some(current);
+            for key in first.then_some(row.declaration).into_iter().chain([row.shadow]) {
                 if self.created.binary_search(&key).is_err() || !seen.insert((row.rule, key)) {
                     return Err("undeclared or repeated created import key".into());
                 }
@@ -58,27 +63,39 @@ impl Report {
     pub(super) fn fold_imports(&mut self, index: u64, u: &RuleUse, shard: &Shard) {
         let Some(verdict) = &shard.verdict else { return };
         let verified = verdict.kind == VerdictKind::Verified || shard.by_outcome.is_some();
-        for row in &u.created {
-            let keys = [row.declaration, row.shadow];
-            if !keys.iter().all(|key| verdict.used.binary_search(key).is_ok()) {
+        for group in u.created.chunk_by(|a, b| a.rule == b.rule && a.declaration == b.declaration) {
+            let row = &group[0];
+            let used = |key| verdict.used.binary_search(&key).is_ok();
+            if !used(row.declaration) {
+                continue;
+            }
+            let mut keys = vec![row.declaration];
+            let mut resolved = false;
+            for member in group.iter().filter(|r| used(r.shadow)) {
+                resolved |= member.resolved;
+                keys.push(member.shadow);
+            }
+            if keys.len() == 1 {
                 continue;
             }
             let readers = self
                 .imports
                 .readers
-                .entry((row.rule, row.declaration, row.shadow))
+                .entry((row.rule, row.declaration))
                 .or_insert_with(|| Some(Vec::new()));
-            if let Some(pending) = readers.as_mut() {
-                pending.push(index);
-                if !row.resolved || !verified {
+            let positions = if let Some(pending) = readers.as_mut() {
+                pending.push((index, keys));
+                if !resolved || !verified {
                     continue;
                 }
-            }
-            let positions = readers.take().unwrap_or_else(|| vec![index]);
-            for pos in positions {
+                readers.take().unwrap()
+            } else {
+                vec![(index, keys)]
+            };
+            for (pos, keys) in positions {
                 let at = (row.rule, pos);
                 let Some(pair) = self.stale.get_mut(&at) else { continue };
-                pair.stale.direct -= 2;
+                pair.stale.direct -= keys.len() as u64;
                 for key in keys {
                     if let Some(i) = pair
                         .entities

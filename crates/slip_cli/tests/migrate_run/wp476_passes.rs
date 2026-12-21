@@ -394,7 +394,10 @@ fn wp476_every_choice_refutes_and_confirmation_stays_within_the_bound() {
     let result = run(&root, src, &["--site-ladders", "--passes"]);
     let [no_gain] = rows(&result, "passes") else { panic!() };
     assert_eq!(get_str(no_gain, "state"), Some("no_advance"));
-    assert_eq!(get_u64(&result, "sweeps"), Some(7));
+    // The widened forwarder needs one additional comparison on its image.
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    assert_eq!(get_u64(&result, "widening_count"), Some(0));
+    assert_eq!(get_u64(&result, "sweeps"), Some(8));
     let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
     let (choices, checks) = rows(ladder, "blame").split_at(3);
@@ -428,7 +431,9 @@ fn wp476_every_choice_refutes_and_confirmation_stays_within_the_bound() {
     assert_eq!(get_str(first, "state"), Some("banked"));
     assert_eq!(get_u64(first, "movers_gained"), Some(1));
     assert_eq!(get_str(next, "state"), Some("no_advance"));
-    assert_eq!(get_u64(&longer, "sweeps"), Some(10));
+    assert_eq!(get_u64(&longer, "created_rechecks"), Some(2));
+    assert_eq!(get_u64(&longer, "widening_count"), Some(0));
+    assert_eq!(get_u64(&longer, "sweeps"), Some(12));
     let fresh = rows(&longer, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(get_u64(fresh, "judge_rounds"), Some(4));
     let [_, forwarder, pin] = rows(fresh, "elements") else { panic!() };
@@ -474,7 +479,10 @@ fn published(mut report: Value) -> Value {
     }
     let Value::Object(fields) = &mut report else { panic!() };
     fields.retain(|(key, _)| {
-        !matches!(key.as_str(), "passes" | "replays" | "sweeps" | "sweep_bound")
+        !matches!(
+            key.as_str(),
+            "passes" | "replays" | "sweeps" | "sweep_bound" | "created_rechecks"
+        )
     });
     strip_costs(&mut report);
     report
@@ -519,6 +527,8 @@ int main(){return bad()-legacy::unrelated();}
     let [first, last] = rows(&result, "passes") else { panic!() };
     assert_eq!(get_str(first, "state"), Some("banked"));
     assert_eq!(get_u64(first, "movers_gained"), Some(1));
+    assert_eq!(get_u64(&one, "created_rechecks"), Some(0));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(0));
     assert_eq!(get_u64(first, "sweeps"), Some(5));
     assert_eq!(first.get("image"), last.get("image"));
     assert_eq!(get_str(last, "state"), Some("no_advance"));

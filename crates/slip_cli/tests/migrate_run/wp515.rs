@@ -5,7 +5,7 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use slip_model::Shard;
 
-fn trial(root: &Path, decl: &str, body: &str, others: &[(&str, &str)]) -> Value {
+pub(super) fn trial(root: &Path, decl: &str, body: &str, others: &[(&str, &str)]) -> Value {
     let header = format!(
         "{decl}\nnamespace legacy {{ namespace Intrinsic {{ inline int old(){{return 1;}} }} }}\nnamespace legacy {{ namespace Intrinsic {{ inline int moved(){{return 3;}} }} }}\nnamespace legacy {{ inline int other(){{return 4;}} }}\n"
     );
@@ -19,11 +19,17 @@ fn trial(root: &Path, decl: &str, body: &str, others: &[(&str, &str)]) -> Value 
         "#include \"def.h\"\nusing namespace legacy;\n#include \"gen.inc\"\n",
         "stay legacy::Intrinsic::old\n",
         &files,
-        &["--site-ladders", "--rebuilt", rebuilt.to_str().unwrap()],
+        &[
+            "--site-ladders",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+            "--declared",
+            root.join("declared").to_str().unwrap(),
+        ],
     )
 }
 
-fn shards(root: &Path, result: &Value, round: u64) -> Vec<Shard> {
+pub(super) fn shards(root: &Path, result: &Value, round: u64) -> Vec<Shard> {
     let id = |v: &Value, k: &str| Digest::from_hex(get_str(v, k).unwrap()).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     rows(result, "units")
@@ -51,6 +57,9 @@ fn wp515_split_directive_publishes_one_alias_and_its_witnessed_pair() {
     let ladder = report(&result);
     let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
     assert_eq!(rows(alias, "sites").len(), 2);
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(0));
+    assert_eq!(get_u64(&result, "widening_count"), Some(0));
+    assert_eq!(rows(alias, "shadows").len(), 1);
     assert!(rows(ladder, "pins").is_empty());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert_eq!(patch.matches("namespace legacy { using ::acme::AttributeSet; }").count(), 1);
@@ -93,16 +102,52 @@ fn refused_trial(root: &Path, result: &Value) -> Vec<Shard> {
 }
 
 #[test]
-fn wp515_a_alone_with_partial_advertisement_is_withdrawn() {
-    // WP-516 changes production to advertise the using and both actual
-    // shadows. This control then flips to the fully declared verify case.
-    let root = test_root("wp515-a");
+fn wp516_a_alone_gets_the_two_consumed_shadows_on_one_repeat() {
+    let root = test_root("wp516-a");
     let result = overload(&root, false);
-    let readers = refused_trial(&root, &result);
-    let findings = &readers[0].verdict.as_ref().unwrap().findings;
-    assert!(findings.iter().any(|f| f.name.contains("<shadow acme::choose(int)>")));
-    assert!(findings.iter().any(|f| f.name.contains("<using ::acme::choose>")));
-    assert!(readers[0].by_outcome.is_none());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{:?}", report(&result));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    let [alias] = rows(report(&result), "aliases") else { panic!("{result:?}") };
+    let [wide] = rows(&result, "widening") else { panic!("{result:?}") };
+    let shadows = rows(alias, "shadows");
+    assert_eq!(shadows.len(), 2);
+    let extra = shadows.iter().find(|s| s.get("widening") == Some(&Value::Bool(true))).unwrap();
+    assert_eq!(extra.get("target"), wide.get("target"));
+    assert_eq!(extra.get("key"), wide.get("shadow"));
+    let chosen = shadows.iter().find(|s| s.get("widening") == Some(&Value::Bool(false))).unwrap();
+    assert_eq!(chosen.get("target"), alias.get("entity"));
+    assert_ne!(chosen.get("target"), extra.get("target"));
+    let keys = rows(alias, "created");
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys.first(), wide.get("declaration"));
+    for i in ["created", "shadows"] {
+        assert_eq!(rows(report(&result), "repairs")[0].get(i), alias.get(i));
+    }
+    let mut ids: Vec<_> =
+        keys.iter().map(|k| Digest::from_hex(k.as_str().unwrap()).unwrap()).collect();
+    let declaration = ids[0];
+    ids.sort_unstable();
+    let actual = fs::read(root.join("declared")).unwrap();
+    assert_eq!(Declared::from_bytes(&actual).unwrap().created(), ids);
+    let gate = rows(&result, "rounds")[0].get("publication").unwrap();
+    let round = get_u64(gate, "verify_round").unwrap();
+    let readers = shards(&root, &result, round);
+    let prior = shards(&root, &result, round - 1);
+    let before = prior[0].binding.as_ref().unwrap();
+    let after = readers[0].binding.as_ref().unwrap();
+    assert_eq!(before.overlay, after.overlay);
+    assert_eq!(before.pre, after.pre);
+    assert_ne!(before.declared, after.declared);
+    assert_eq!(after.declared, slip_model::formats::content_id(&actual).unwrap());
+    let verdict = readers[0].verdict.as_ref().unwrap();
+    assert_eq!(verdict.used, ids);
+    assert_eq!(verdict.total, 2);
+    let tier = readers[0].by_outcome.as_ref().unwrap();
+    assert_eq!(tier.nominations[0].sites[0].widened, vec![declaration]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    wp343_compile_image("wp516", &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
 }
 
 #[test]

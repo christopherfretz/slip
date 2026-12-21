@@ -38,7 +38,7 @@ use transition::{Batch, Impact, Source, Transition};
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
-use super::repairs::{Context, Trials};
+use super::repairs::{AliasCuts, Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
@@ -363,7 +363,8 @@ pub(super) struct ResultOfPass {
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
-    pub aliases: BTreeSet<[Digest; 2]>,
+    pub aliases: BTreeSet<Vec<Digest>>,
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -762,6 +763,30 @@ impl Projection {
         (changed, repairs)
     }
 
+    fn alias_cuts(
+        &self,
+        repairs: &BTreeSet<Site>,
+        failures: &BTreeMap<Site, &'static str>,
+        movers: &BTreeSet<Digest>,
+        context: Option<Context<'_>>,
+    ) -> AliasCuts {
+        let mut cuts = AliasCuts::default();
+        if repairs.len() > 1
+            && let Some(cx) = context
+        {
+            let stays = |k: &Digest| !movers.contains(k) || self.pins.contains(k);
+            for at in repairs {
+                if self.ladders.sites[at].number() == 0
+                    && failures.get(at) != Some(&"repair")
+                    && !self.trials.exhausted.contains(at)
+                {
+                    cuts.offer(cx, &self.ladders, at, &self.repair_subjects(at, movers), &stays);
+                }
+            }
+        }
+        cuts
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -779,6 +804,7 @@ impl Projection {
         let (mut changed, repairs) = self.step_sites(failures, round, limit, context);
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
+        let cuts = self.alias_cuts(&repairs, failures, movers, context);
         for at in &repairs {
             let target = self.body_repair(at, round, failures);
             if self.trials.exhausted.contains(&target) {
@@ -803,6 +829,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    &cuts,
                     at == &target && number == 0 && failures.get(at) != Some(&"repair"),
                     subjects,
                     movers,
@@ -1447,20 +1474,76 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
+            let mut round =
+                if choosing { driver.take_round()? } else { driver.take_gate_round()? };
             let declared = declare(applied, &created)?;
-            let declared_id =
+            let mut declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-            let round = if recheck {
-                let round = driver.take_gate_round()?;
-                self.withdrawal.rechecks.push(round);
-                round
-            } else if !choosing {
-                let round = driver.take_gate_round()?;
-                terminal = Some(round);
-                round
+            let cached = choosing
+                .then(|| {
+                    self.restore(&restore::Input {
+                        basis,
+                        overlay_id,
+                        declared_id,
+                        sites: &sites,
+                        created: &created,
+                        set: &set,
+                    })
+                })
+                .flatten();
+            let source = cached.as_ref().map(|saved| saved.source);
+            let (report, checked, evidence, cpu) = if let Some(saved) = cached {
+                self.trace.reused += 1;
+                self.trials.read_imports(basis.store, &set, &overlay, &saved.evidence.imports);
+                (saved.report, saved.checked, saved.evidence, 0)
             } else {
-                driver.take_round()?
+                let mut cpu = 0;
+                let mut first = Some(declared);
+                let comparison =
+                    driver.compare_imports(overlay_id, round, created, |round, created| {
+                        // A missing shadow on a repeat cannot survive from the first comparison.
+                        let mut evidence = crate::verify_diagnostics::Evidence::new();
+                        let declared = if let Some(initial) = first.take() {
+                            initial
+                        } else {
+                            let updated = declare(applied, created)?;
+                            declared_id = basis
+                                .store
+                                .publish_declared(&updated.to_bytes())
+                                .map_err(problem)?;
+                            updated
+                        };
+                        judges += 1;
+                        let (report, checked, cost) = basis.compare(
+                            round,
+                            (overlay_id, &image),
+                            (&declared, declared_id),
+                            &sites,
+                            Some(&mut evidence),
+                            err,
+                        )?;
+                        cpu += cost;
+                        self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
+                        Ok(((report, checked, evidence), self.trials.created(&set)))
+                    })?;
+                match comparison {
+                    std::ops::ControlFlow::Continue((last, (report, checked, evidence))) => {
+                        round = last;
+                        (report, checked, evidence, cpu)
+                    }
+                    std::ops::ControlFlow::Break(reason) => {
+                        gate = None;
+                        stop = reason;
+                        break;
+                    }
+                }
             };
+            if recheck {
+                self.withdrawal.rechecks.push(round);
+            } else if !choosing {
+                terminal = Some(round);
+            }
+            let created = self.trials.created(&set);
             let input = restore::Input {
                 basis,
                 overlay_id,
@@ -1468,24 +1551,6 @@ impl Projection {
                 sites: &sites,
                 created: &created,
                 set: &set,
-            };
-            let cached = choosing.then(|| self.restore(&input)).flatten();
-            let source = cached.as_ref().map(|saved| saved.source);
-            let (report, checked, evidence, cpu) = if let Some(saved) = cached {
-                self.trace.reused += 1;
-                (saved.report, saved.checked, saved.evidence, 0)
-            } else {
-                let mut evidence = crate::verify_diagnostics::Evidence::new();
-                judges += 1;
-                let (report, checked, cpu) = basis.compare(
-                    round,
-                    (overlay_id, &image),
-                    (&declared, declared_id),
-                    &sites,
-                    Some(&mut evidence),
-                    err,
-                )?;
-                (report, checked, evidence, cpu)
             };
             pending = Some(round);
             let mut verdict =
@@ -1575,6 +1640,15 @@ impl Projection {
                 &report,
                 &evidence,
             );
+            // Incomplete parses already have their own votes. An otherwise
+            // publishable comparison must also account for every applied
+            // import. A missing group refutes the insertion that needs it.
+            let ready = publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            if ready && blame.can_accept() {
+                for slot in self.trials.missing_imports(&set) {
+                    blame.missing_import(slot);
+                }
+            }
             self.trials.charge_created(&self.ladders, &mut blame);
             for (slot, ids) in std::mem::take(&mut self.nomination_votes) {
                 blame.repair_vote(&slot, &ids);
@@ -1622,8 +1696,7 @@ impl Projection {
                 gate = Some(verdict);
                 break;
             }
-            let clean = blame.can_accept()
-                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            let clean = ready && blame.can_accept();
             self.last_round = round;
             self.observe_judgment(
                 basis.round,
@@ -1856,7 +1929,9 @@ impl Projection {
             self.withdrawal.rechecks.len() as u64 + u64::from(terminal.is_some())
                 <= withdrawal_bound
         );
-        debug_assert!(judges <= budget.saturating_add(withdrawal_bound));
+        // One additional comparison per changed advertisement, including replans.
+        let bound = budget.saturating_add(withdrawal_bound);
+        debug_assert!(judges <= bound.saturating_add(driver.import_rechecks.len() as u64));
         Ok(Outcome::Done(Box::new(self.finish(
             winner,
             stop,
@@ -1954,6 +2029,7 @@ impl Projection {
             withdrawal_bound,
             anchors,
             aliases: aliases.into_keys().collect(),
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2248,6 +2324,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 
