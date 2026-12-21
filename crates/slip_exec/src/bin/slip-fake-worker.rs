@@ -21,7 +21,7 @@
 //! | `argv[1]` | Behaviour |
 //! |---|---|
 //! | `ok` | a shard with status `ok`, `inputs = [main]`, counter `fake.jobs = 1` and the echo below; `Done` |
-//! | `measured:cold`, `measured:warm` | as `ok`, reporting two runs or a store hit and one run |
+//! | `measured:cold`, `measured:warm` | as `ok`, reporting two runs and 4096 snapshot bytes or a store hit and one run |
 //! | `diagnosed` | a shard with status `diagnosed`, 1 error, message `fake diagnostic`; `Done` |
 //! | `fail:<message>` | the task returns `Err(<message>)`; `Failed` with that message |
 //! | `panic` | the task panics with `fake worker panic`; `Failed` with `panicked: fake worker panic`, then the worker ends (status 0) |
@@ -223,6 +223,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             slip_exec::worker::set_verify_work(slip_model::VerifyWork {
                 frontend_runs: if pre_cached { 1 } else { 2 },
                 pre_cached,
+                snapshot_bytes: if pre_cached { 0 } else { 4096 },
             });
             Ok(ok_shard(job))
         }

@@ -47,6 +47,8 @@ pub struct VerifyWork {
     pub frontend_runs: u64,
     /// The store supplied the pre-image result for this job.
     pub pre_cached: bool,
+    /// Pre-image snapshot bytes successfully written, including trailers. Zero if none.
+    pub snapshot_bytes: u64,
 }
 
 /// One attempt at one observer.

@@ -646,7 +646,7 @@ captured to the attempt's log file.
 | to coordinator | `Ready = 1` | `protocol: uv` (5), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
-| to coordinator | `Done = 4` | same fields as tag 2, followed by `frontend_runs: uv`, `pre_cached: bool` |
+| to coordinator | `Done = 4` | same fields as tag 2, followed by `frontend_runs: uv`, `pre_cached: bool`, `snapshot_bytes: uv` |
 
 Each message starts with its tag as a `uv`.
 
@@ -660,8 +660,9 @@ RootMap   := subject: path, post: path
 ```
 
 **Protocol 5.** A verify task calls `set_verify_work` on its job thread
-to report the job's front-end measurements (`spec/model.md` §9). The
-worker sends these on a successful completion using tag 4. The task's
+to report its front-end runs, pre-image cache hit and pre-image snapshot
+bytes written including trailers (`spec/model.md` §9). The worker sends
+these on a successful completion using tag 4. The task's
 thread ends after one job, so its measurements cannot pass to another
 job even when the worker is reused. A map job or a task that supplies
 no measurements uses tag 2. Both tags denote `Done` throughout this spec.

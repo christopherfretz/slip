@@ -1869,6 +1869,7 @@ Job := observer:   digest
 
 VerifyWork := frontend_runs: uv    actual front-end invocations for this job
               pre_cached:    bool  the store supplied the pre-image result
+              snapshot_bytes: uv   pre-image snapshot bytes successfully written by this job
 
 End := completed = 0            the worker returned a shard (whatever its status)
      | crashed = 1              the worker died or panicked
@@ -1886,10 +1887,12 @@ differs from a measured zero. Older records have no such section.
 
 `frontend_runs` includes each pre-image and post-image front-end run the
 job actually started, including retries within that job. A store hit
-for the pre-image sets `pre_cached` and adds no run. These measurements
-travel with the worker's completion (`spec/exec.md` §5.2). They can vary
-between two invocations with identical inputs, so they are excluded
-from shard bytes and play no part in any verdict.
+for the pre-image sets `pre_cached` and adds no run. `snapshot_bytes`
+counts each successfully written pre-image snapshot including its 32-byte
+trailer. It is zero when the job writes none, including on a store hit.
+These measurements travel with the worker's completion (`spec/exec.md`
+§5.2). They can vary between two invocations with identical inputs, so
+they are excluded from shard bytes and play no part in any verdict.
 
 ## 10. JSON rendering
 
@@ -1938,7 +1941,8 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order). Its optional `"verify"` follows `"jobs"`. Each entry is either
-  `null` or an object with `"frontend_runs"` followed by `"pre_cached"`.
+  `null` or an object with `"frontend_runs"`, `"pre_cached"` and
+  `"snapshot_bytes"` in that order.
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
   `"binding"`, `"spellings"`, `"names"`, `"negatives"`,

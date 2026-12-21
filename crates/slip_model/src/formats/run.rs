@@ -66,7 +66,7 @@ pub(super) fn encode(r: &RunRecord, extras: &[Extra<'_>]) -> Vec<u8> {
         for j in &r.jobs {
             match j.verify {
                 None => verify.u8(0),
-                Some(w) => verify.u8(1).uv(w.frontend_runs).bool(w.pre_cached),
+                Some(w) => verify.u8(1).uv(w.frontend_runs).bool(w.pre_cached).uv(w.snapshot_bytes),
             };
         }
         sections.push((VERIFY, verify.as_bytes()));
@@ -126,7 +126,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(RunRecord, Vec<Extra<'_>>, Digest)
         for job in &mut jobs {
             let offset = d.offset();
             job.verify = dec_opt(&mut d, |d| {
-                Ok(VerifyWork { frontend_runs: d.uv()?, pre_cached: d.bool()? })
+                Ok(VerifyWork {
+                    frontend_runs: d.uv()?,
+                    pre_cached: d.bool()?,
+                    snapshot_bytes: d.uv()?,
+                })
             })?;
             if job.verify.is_some() && !eligible(run.phase, job) {
                 return Err(malformed(offset, INELIGIBLE));
@@ -227,6 +231,7 @@ pub(super) fn render(r: &RunRecord, extras: &[Extra<'_>]) -> Value {
                     object(vec![
                         ("frontend_runs", json_uv(w.frontend_runs)),
                         ("pre_cached", Value::Bool(w.pre_cached)),
+                        ("snapshot_bytes", json_uv(w.snapshot_bytes)),
                     ])
                 })
             })
@@ -292,10 +297,12 @@ pub(super) fn read(v: &Value) -> JResult<(RunRecord, OwnedExtras)> {
         for (i, (job, v)) in jobs.iter_mut().zip(rows).enumerate() {
             let at = at.index(i);
             job.verify = read_opt(v, &at, |v, at| {
-                let [runs, cached] = read_record(v, at, ["frontend_runs", "pre_cached"])?;
+                let [runs, cached, bytes] =
+                    read_record(v, at, ["frontend_runs", "pre_cached", "snapshot_bytes"])?;
                 Ok(VerifyWork {
                     frontend_runs: read_uv(runs, &at.key("frontend_runs"))?,
                     pre_cached: read_bool(cached, &at.key("pre_cached"))?,
+                    snapshot_bytes: read_uv(bytes, &at.key("snapshot_bytes"))?,
                 })
             })?;
             if job.verify.is_some() && !eligible(run.phase, job) {

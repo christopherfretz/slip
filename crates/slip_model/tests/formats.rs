@@ -855,17 +855,19 @@ fn verify_work_tracks_attempts_and_preserves_old_records() {
     let mut retry = r.jobs[0].clone();
     retry.observer = r.jobs[1].observer;
     retry.attempt = 3;
-    retry.verify = Some(VerifyWork { frontend_runs: 1, pre_cached: true });
+    retry.verify = Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 });
     r.jobs.push(retry);
-    r.jobs[0].verify = Some(VerifyWork { frontend_runs: 300, pre_cached: false });
+    r.jobs[0].verify =
+        Some(VerifyWork { frontend_runs: 300, pre_cached: false, snapshot_bytes: 1 << 53 });
     let mut sections = raw_run_sections(&r);
-    sections.push((64, hex(&["03 01 ac 02 00 00 01 01 01"])));
+    sections.push((64, hex(&["03 01 ac 02 00 80 80 80 80 80 80 80 10 00 01 01 01 00"])));
     assert_eq!(r.to_bytes(), sealed(*b"RUNR", &sections));
     let json = r.to_json();
     assert_eq!(
         json.get("sections").unwrap().get("verify").unwrap(),
         &parse(
-            r#"[{"frontend_runs":300,"pre_cached":false},null,{"frontend_runs":1,"pre_cached":true}]"#
+            r#"[{"frontend_runs":300,"pre_cached":false,"snapshot_bytes":"9007199254740992"},
+                null,{"frontend_runs":1,"pre_cached":true,"snapshot_bytes":0}]"#
         )
     );
     round_trip_binary_and_json(
@@ -891,21 +893,51 @@ fn verify_work_rejects_misplaced_or_noncanonical_rows() {
         members(&mut json, &["sections"]).push(("verify".into(), parse(rows)));
         assert!(RunRecord::from_json(&json).is_err(), "{rows}");
     };
-    let zero = r#"[{"frontend_runs":0,"pre_cached":false},null]"#;
+    let zero = r#"[{"frontend_runs":0,"pre_cached":false,"snapshot_bytes":0},null]"#;
     malformed(&r, &[1, 0], "[null]");
     malformed(&r, &[2, 0, 0], "[null,null]");
-    malformed(&r, &[2, 0, 1, 0, 0], r#"[null,{"frontend_runs":0,"pre_cached":false}]"#);
-    malformed(&r, &[2, 1, 0, 2, 0], r#"[{"frontend_runs":0,"pre_cached":2},null]"#);
+    malformed(
+        &r,
+        &[2, 0, 1, 0, 0, 0],
+        r#"[null,{"frontend_runs":0,"pre_cached":false,"snapshot_bytes":0}]"#,
+    );
+    malformed(
+        &r,
+        &[2, 1, 0, 2, 0, 0],
+        r#"[{"frontend_runs":0,"pre_cached":2,"snapshot_bytes":0},null]"#,
+    );
+    malformed(
+        &r,
+        &[2, 1, 0, 0, 0x80, 0, 0],
+        r#"[{"frontend_runs":0,"pre_cached":false,"snapshot_bytes":false},null]"#,
+    );
     r.jobs[0].verify = Some(VerifyWork::default());
     assert_eq!(RunRecord::from_bytes(&r.to_bytes()).unwrap(), r);
     r.jobs[0].shard = None;
     assert!(r.validate().is_err());
     r.jobs[0].verify = None;
-    malformed(&r, &[2, 1, 0, 0, 0], zero);
+    malformed(&r, &[2, 1, 0, 0, 0, 0], zero);
     let mut map = sample_run();
-    malformed(&map, &[2, 1, 0, 0, 0], zero);
+    malformed(&map, &[2, 1, 0, 0, 0, 0], zero);
     map.jobs[0].verify = Some(VerifyWork::default());
     assert!(map.validate().is_err());
+}
+
+// §9, §10: a reported attempt requires snapshot_bytes even for zero bytes.
+#[test]
+fn verify_work_rejects_missing_snapshot_bytes() {
+    let mut r = small_run();
+    r.jobs.truncate(1);
+    let mut sections = raw_run_sections(&r);
+    sections.push((64, vec![1, 1, 0, 0]));
+    assert_eq!(
+        kind_of_error(RunRecord::from_bytes(&sealed(*b"RUNR", &sections))),
+        ErrorKind::Truncated
+    );
+    let mut json = r.to_json();
+    members(&mut json, &["sections"])
+        .push(("verify".into(), parse(r#"[{"frontend_runs":0,"pre_cached":false}]"#)));
+    assert!(RunRecord::from_json(&json).is_err());
 }
 
 // spec/model.md §10: the JSON forms of uv (2^53 boundary), bytes (UTF-8 or

@@ -692,8 +692,14 @@ fn s5_2_pool_publishes_verify_work_for_the_reporting_attempt_only() {
     assert_eq!(published, s.run);
     let measured =
         |i| records_of(&published, &obs[i]).into_iter().map(|j| j.verify).collect::<Vec<_>>();
-    assert_eq!(measured(0), [Some(VerifyWork { frontend_runs: 2, pre_cached: false })]);
-    assert_eq!(measured(1), [Some(VerifyWork { frontend_runs: 1, pre_cached: true })]);
+    assert_eq!(
+        measured(0),
+        [Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 })]
+    );
+    assert_eq!(
+        measured(1),
+        [Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 })]
+    );
     assert_eq!(measured(2), [None]);
     assert_eq!(measured(3), [None, None]);
 

@@ -292,7 +292,7 @@ impl ToCoordinator {
                     .uv(*cpu_ns)
                     .uv(*peak_rss);
                 if let Some(work) = verify {
-                    e.uv(work.frontend_runs).bool(work.pre_cached);
+                    e.uv(work.frontend_runs).bool(work.pre_cached).uv(work.snapshot_bytes);
                 }
             }
             ToCoordinator::Failed { observer, message } => {
@@ -314,7 +314,11 @@ impl ToCoordinator {
                 cpu_ns: d.uv()?,
                 peak_rss: d.uv()?,
                 verify: if tag == 4 {
-                    Some(VerifyWork { frontend_runs: d.uv()?, pre_cached: d.bool()? })
+                    Some(VerifyWork {
+                        frontend_runs: d.uv()?,
+                        pre_cached: d.bool()?,
+                        snapshot_bytes: d.uv()?,
+                    })
                 } else {
                     None
                 },

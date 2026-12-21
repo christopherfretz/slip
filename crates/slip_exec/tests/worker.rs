@@ -158,15 +158,19 @@ fn s5_2_verify_done_bytes() {
         shard: d(2),
         cpu_ns: 3,
         peak_rss: 300,
-        verify: Some(VerifyWork { frontend_runs: 128, pre_cached: true }),
+        verify: Some(VerifyWork { frontend_runs: 128, pre_cached: false, snapshot_bytes: 4096 }),
     };
-    let mut bytes = hex(&["04", &rep("01", 32), &rep("02", 32), "03 ac 02 80 01 01"]);
+    let mut bytes = hex(&["04", &rep("01", 32), &rep("02", 32), "03 ac 02 80 01 00 80 20"]);
     assert_eq!(message.encode(), bytes);
     assert_eq!(ToCoordinator::decode(&bytes).unwrap(), message);
     for n in 0..bytes.len() {
         assert_eq!(ToCoordinator::decode(&bytes[..n]).unwrap_err().kind, ErrorKind::Truncated);
     }
-    *bytes.last_mut().unwrap() = 2;
+    // A redundant last group in snapshot_bytes, then a non-boolean pre_cached.
+    *bytes.last_mut().unwrap() = 0;
+    assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
+    bytes.truncate(bytes.len() - 3);
+    bytes.extend_from_slice(&[2, 0]);
     assert_eq!(ToCoordinator::decode(&bytes).unwrap_err().kind, ErrorKind::Malformed);
 }
 
@@ -614,8 +618,8 @@ fn s5_2_serve_verify_measurements_are_job_local_and_leave_the_shard_unchanged() 
     let j = Job { phase: Phase::Verify, ..job(&s, "ok") };
     let id = slip_model::formats::content_id(&ok_shard(&j).to_bytes()).unwrap();
     let expected = [
-        Some(VerifyWork { frontend_runs: 2, pre_cached: false }),
-        Some(VerifyWork { frontend_runs: 1, pre_cached: true }),
+        Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 }),
+        Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 }),
         None,
     ];
     let mut reports = expected.into_iter();
