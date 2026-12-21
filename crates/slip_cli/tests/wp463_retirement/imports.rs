@@ -24,11 +24,11 @@ pub(super) fn alter(mode: &str, dir: &Path, job: &Job, shard: &Shard) {
     assert_eq!(d.digest().unwrap(), job.plan);
     assert_eq!(d.digest().unwrap(), id);
     let mut e = Encoder::new();
-    let sides = d.count().unwrap();
-    e.digest(&job.plan).digest(&id).count(sides);
-    for _ in 0..sides {
-        e.digest(&d.digest().unwrap()).bool(d.bool().unwrap());
+    for _ in 0..d.count().unwrap() {
+        d.digest().unwrap();
+        d.bool().unwrap();
     }
+    e.raw(&bytes[..d.offset()]);
     let groups = d.count().unwrap();
     if groups == 0 {
         return;
@@ -39,7 +39,8 @@ pub(super) fn alter(mode: &str, dir: &Path, job: &Job, shard: &Shard) {
     let declaration = d.digest().unwrap();
     let mut shadows: Vec<_> =
         (0..d.count().unwrap()).map(|_| (d.digest().unwrap(), d.digest().unwrap())).collect();
-    d.finish().unwrap();
+    // Preserve WP-530 creation links byte for byte.
+    let links = &bytes[d.offset()..];
     let image = shard.binding.as_ref().unwrap().overlay.unwrap();
     let seen = job.store_path().join(format!("read-{image}"));
     let repeat = seen.exists();
@@ -60,7 +61,7 @@ pub(super) fn alter(mode: &str, dir: &Path, job: &Job, shard: &Shard) {
     } else {
         assert_eq!(shadows.len(), 1);
         if mode == "wp516_missing_group" {
-            e.count(0);
+            e.count(0).raw(links);
             fs::write(path, e.into_bytes()).unwrap();
             return;
         }
@@ -70,6 +71,7 @@ pub(super) fn alter(mode: &str, dir: &Path, job: &Job, shard: &Shard) {
     for (key, target) in shadows {
         e.digest(&key).digest(&target);
     }
+    e.raw(links);
     fs::write(path, e.into_bytes()).unwrap();
 }
 
@@ -147,6 +149,7 @@ pub(super) fn check(mode: &str) {
         assert_eq!(count("created_rechecks"), 0);
         assert_eq!(stop, "refusal_free");
         let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+        assert_eq!(count("alias_count"), 0);
         let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
         assert_eq!(pin.get("repair").unwrap().as_str(), Some("hard_pin"));
         let vote = &rows(ladder, "blame")[1];

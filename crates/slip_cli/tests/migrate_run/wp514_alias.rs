@@ -271,7 +271,10 @@ fn wp514_one_unknown_route_vetoes_the_other_readers_complete_route() {
     let other = "#include \"def.h\"\n#define NEST\n#include \"gen.inc\"\n";
     let root = test_root("wp514-mixed-routes");
     let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", other)]);
-    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown", "route_unknown"]);
+    // The second use is a follow for both readers. Only a first diagnostic earns a pin.
+    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown"]);
+    let first = &rows(report(&result), "blame")[0];
+    assert_eq!(get_u64(first, "sites_refuted"), Some(2));
 }
 
 #[test]
@@ -292,10 +295,15 @@ fn wp514_one_extent_selecting_two_movers_cannot_import_either() {
 
 #[test]
 fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
-    let generated = format!("namespace legacy {{\nAttributeSet a;\n}}\nAttributeSet b;\n{OLD}");
+    // Each site needs its own first diagnostic under WP-510. Keep the
+    // second reader from seeing the first failure in this same batch.
+    let generated = format!(
+        "#ifndef SECOND\nnamespace legacy {{\nAttributeSet a;\n}}\n#else\nAttributeSet b;\n#endif\n{OLD}"
+    );
     let source = format!("{DIRECTIVE}using namespace acme;\n");
     let root = test_root("wp514-pinned-target");
-    let result = run(&root, &whole(), &source, &generated, STAY, &[]);
+    let other = format!("#include \"def.h\"\n#define SECOND\n{source}");
+    let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", &other)]);
     let repairs = hard_repairs(
         &result,
         &generated,

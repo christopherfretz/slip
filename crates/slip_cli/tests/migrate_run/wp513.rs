@@ -378,7 +378,12 @@ inline void EXPECT_EQ(int,int){}
     assert_eq!(get_u64(site, "candidates"), Some(1));
     assert!(rows(site, "refutations").is_empty());
     let ladder = report(&run.summary);
-    let [pass, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let [pass, terminal, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    // WP-510 judges the terminal baseline before withdrawing the reader.
+    assert_eq!(ladder.get("terminal_baseline"), pass.get("verify_round"));
+    assert_eq!(ladder.get("terminal_verify_round"), terminal.get("verify_round"));
+    assert_eq!(terminal.get("overlay"), pass.get("overlay"));
+    assert_eq!(rows(terminal, "refutations"), rows(pass, "refutations"));
     assert_eq!(get_u64(pass.get("counts").unwrap(), "unattributed"), Some(1));
     assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
     let bad = rows(&run.summary, "units")
