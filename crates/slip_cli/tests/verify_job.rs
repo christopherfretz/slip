@@ -6135,3 +6135,6 @@ mod wp487;
 
 #[path = "verify_job/wp539.rs"]
 mod wp539;
+
+#[path = "verify_job/zz_wp539_attack.rs"]
+mod zz_wp539_attack;
