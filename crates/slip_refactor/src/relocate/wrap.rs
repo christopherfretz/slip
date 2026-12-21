@@ -799,7 +799,60 @@ pub(super) fn written_declarations(
             e.digest(&key).uv(a).uv(b);
         }
     }
+    write_directives(&mut e, unit, keys, ns, ownership, path_of);
     e.into_bytes()
+}
+
+fn write_directives(
+    e: &mut slip_model::wire::Encoder,
+    unit: &Unit<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+    ns: &super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // File-written directives outside --from can name a moving
+    // namespace. Keep the complete declaration and the independently
+    // writable nomination separate from the declaration-mover census.
+    let mut directives = std::collections::BTreeSet::new();
+    for (d, terminal) in super::requalify::udir::directive_targets(unit) {
+        let Some(extent) = ast.decl_extents.get(d) else { continue };
+        let Some(semi) = extent.semi() else { continue };
+        if extent.full.lo.is_macro() || semi.lo.is_macro() {
+            continue;
+        }
+        let Some((file, lo)) = sm.offset_of(extent.full.lo) else { continue };
+        let Some((last, hi)) = sm.offset_of(semi.lo) else { continue };
+        let Some(name) = super::requalify::udir::written_nomination(unit, terminal) else {
+            continue;
+        };
+        let name = name.whole;
+        if file != last || file != name.file || lo >= name.lo || name.lo >= name.hi || name.hi > hi
+        {
+            continue;
+        }
+        let path = path_of(file);
+        if !ownership.is_owned(&path) {
+            continue;
+        }
+        let Ok(key) = keys.content_key_id(d) else { continue };
+        let guard = ast
+            .using_target(d)
+            .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));
+        directives.insert((path, lo, hi, name.lo, name.hi, key, guard));
+    }
+    e.count(directives.len());
+    for (file, lo, hi, a, b, key, guard) in directives {
+        e.bytes(&file)
+            .uv(u64::from(lo))
+            .uv(u64::from(hi) + 1)
+            .uv(u64::from(a))
+            .uv(u64::from(b))
+            .digest(&key)
+            .bool(guard);
+    }
 }
 
 #[cfg(test)]

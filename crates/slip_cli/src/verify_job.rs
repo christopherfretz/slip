@@ -925,6 +925,8 @@ fn overlay_walk<'o>(
             options.odr_uses = true;
             options.pp_record = true;
         }
+        let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
+        let mut openings = BTreeMap::new();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -935,6 +937,9 @@ fn overlay_walk<'o>(
             |unit, subject| {
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
+                if ladder && missing.is_empty() && unit.errors() != 0 {
+                    openings = crate::verify_diagnostics::namespace_openings(unit);
+                }
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
                 }
@@ -1009,6 +1014,9 @@ fn overlay_walk<'o>(
         }
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
+        }
+        if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
+            unit.openings = openings;
         }
         let Some((read, missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the
@@ -3137,6 +3145,7 @@ mod tests {
     fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
         use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
         let mut unit = UnitEvidence {
+            openings: BTreeMap::default(),
             cut_short: true,
             diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
         };

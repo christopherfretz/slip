@@ -1229,11 +1229,10 @@ template<class T> int call(T t) { return legacy::pick(t); }
 "#;
 
 #[test]
-#[ignore = "WP-500: Unowned directive diagnostics freeze the reader"]
 fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
-    // The name of the explicit specialization's member is looked up
-    // through both using directives. Its unedited declarator refutes
-    // the primary and the explicit specialization at that same site.
+    // A qualified declarator is now available to the converged ladder.
+    // The actual diagnostic locations are the two unedited directives.
+    // Neither is a reason to pin ScalarTraits or its specializations.
     let (source, header) = (TRAITS_MEMBER, TRAITS_HEADER);
     let root = test_root("wp465-out-of-line");
     let summary = run_with_options(
@@ -1245,55 +1244,53 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
         &["--site-ladders"],
     );
     let ladder = report(&summary);
-    let first = &rows(ladder, "blame")[0];
-    let lo = source.find("ScalarTraits<bool>::output").unwrap() as u64;
-    let at_member = |site: &Value| {
-        get_str(site, "path").is_some_and(|path| path.ends_with("/m.cpp"))
-            && get_u64(site, "lo") == Some(lo)
-            && get_u64(site, "hi") == Some(lo + "ScalarTraits".len() as u64)
+    let [first, split, after] = rows(ladder, "blame") else {
+        panic!("expected two directive trials")
     };
-    assert!(
-        rows(first, "refutations").iter().any(|r| {
+    let rejected = rows(first, "refutations");
+    assert_eq!(rejected.len(), 2);
+    for name in ["legacy", "yaml"] {
+        let lo = source.find(&format!("namespace {name};")).unwrap() as u64 + 10;
+        assert!(rejected.iter().any(|r| {
+            let at = r.get("target").unwrap();
             get_str(r, "blame") == Some("unedited")
                 && get_str(r, "reason") == Some("diagnostic")
-                && r.get("target").is_some_and(at_member)
-                && get_str(r.get("evidence").unwrap(), "message")
-                    == Some("variable has incomplete type 'void'")
-        }),
-        "{first:?}"
-    );
-    let pins = rows(ladder, "pins");
+                && get_str(at, "path").is_some_and(|path| path.ends_with("/m.cpp"))
+                && get_u64(at, "lo") == Some(lo)
+                && get_u64(at, "hi") == Some(lo + name.len() as u64)
+                && get_str(r.get("evidence").unwrap(), "message") == Some("expected namespace name")
+        }));
+    }
+    let [left, right] = rows(split, "refutations") else { panic!("expected an R1 split") };
+    assert_eq!(left.get("target"), right.get("target"));
     assert_eq!(
-        pins.iter()
-            .filter(|pin| at_member(pin)
-                && get_u64(pin, "rung") == Some(0)
-                && get_str(pin, "reason") == Some("diagnostic"))
-            .count(),
-        2
+        get_u64(left.get("target").unwrap(), "lo"),
+        Some(source.find("legacy;").unwrap() as u64)
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
-    assert_eq!(pins.len(), 3);
-    assert!(pins.iter().any(|pin| {
-        get_str(pin, "reason") == Some("same_side") && pin.get("unit") == Some(&Value::Bool(true))
-    }));
-    assert!(pins.iter().all(|pin| pin.get("verify_round") == first.get("verify_round")));
-    let sides = summary.get("sides").unwrap();
-    assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
-    assert_eq!(rows(sides, "movers").len(), 1);
-    let [_, after] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert!(rows(after, "refutations").is_empty());
+    assert!(rows(ladder, "pins").is_empty());
+    assert!(rows(ladder, "replans").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(ladder, "guard_count"), Some(1));
+    let [guard] = rows(ladder, "guards") else { panic!("missing guard") };
+    assert_eq!(get_str(guard, "namespace"), Some("legacy"));
+    assert!(get_str(guard, "file").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_str(guard, "directive").unwrap().len(), 64);
+    assert_eq!(get_u64(guard, "lo"), Some(source.find("legacy;").unwrap() as u64));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 4);
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(gate.get("verify_round"), after.get("verify_round"));
     assert_eq!(get_u64(gate, "unverified"), Some(0));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
     assert!(
-        patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;"),
+        patch.contains("+using namespace ::acme; namespace legacy { } using namespace ::legacy;"),
         "{patch}"
     );
-    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
+    assert!(patch.contains("+using namespace ::acme::yaml;"), "{patch}");
     assert_eq!(
         patch.lines().filter(|s| s.starts_with("+++")).collect::<Vec<_>>(),
-        ["+++ m.cpp", "+++ spare.cpp"],
+        ["+++ m.cpp", "+++ spare.cpp", "+++ traits.h"],
         "{patch}"
     );
     wp343_compile_image(

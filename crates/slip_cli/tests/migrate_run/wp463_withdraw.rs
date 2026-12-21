@@ -109,3 +109,259 @@ int main(){return bad()+other::use()-legacy::unrelated();}
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
     assert!(!patch.contains("primary.h") && !patch.contains("value("), "{patch}");
 }
+
+const SPLIT_WRITER: &str = r#"namespace legacy { int fixed(){return 5;} }
+#include "lib.h"
+#include "inner.h"
+using namespace legacy;
+using namespace legacy::inner;
+namespace legacy { int both() { return 0; } }
+int bad() { return moving()+fixed(); }
+"#;
+const SPLIT_INPUTS: [(&str, &str); 5] = [
+    ("config.h", "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\n"),
+    (
+        "inner.h",
+        "#include \"config.h\"\nOPEN\nstatic_assert(true);\nCLOSE\n\
+                 namespace legacy { namespace inner { inline int moving(){return 4;} } }\n",
+    ),
+    ("lib.h", "namespace legacy { int both(); int sibling(); }\n"),
+    ("b.cpp", "#include \"lib.h\"\nnamespace legacy {int unrelated(){return both();}}\n"),
+    (
+        "c.cpp",
+        "#include \"lib.h\"\nnamespace legacy {int extra(){return both();}}\n\
+                 namespace legacy {int spare(){return 42;}}\n",
+    ),
+];
+
+#[test]
+fn wp500_a_withdrawal_can_reject_two_previously_clean_readers() {
+    let root = test_root("wp500-withdraw-cascade");
+    let summary = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        &SPLIT_INPUTS,
+        &["--site-ladders"],
+    );
+    let [round] = rows(&summary, "rounds") else { panic!("one sweep") };
+    let ladder = round.get("site_ladders").unwrap();
+    let [first, second] = rows(ladder.get("withdrawal").unwrap(), "events") else {
+        panic!("two withdrawals")
+    };
+    let readers = rows(&summary, "units");
+    assert_eq!(readers.len(), 3);
+    for reader in readers {
+        assert_eq!(reader.get("frozen"), Some(&Value::Bool(true)));
+        assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
+        let id = reader.get("observer").unwrap();
+        let writer = get_str(reader, "main_path").unwrap().ends_with("m.cpp");
+        assert_eq!(rows(first, "rejected_readers").contains(id), writer);
+        assert_eq!(rows(second, "rejected_readers").contains(id), !writer);
+        let event = if writer { first } else { second };
+        let judgement = rows(ladder, "blame")
+            .iter()
+            .find(|b| b.get("verify_round") == event.get("verify_round"))
+            .unwrap();
+        assert!(
+            rows(judgement, "refutations")
+                .iter()
+                .any(|r| r.get("reader") == Some(id) && get_str(r, "reason") == Some("diagnostic"))
+        );
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(
+        get_u64(
+            summary.get("stayer_census").unwrap().get("by_rule").unwrap(),
+            "S8:verify_rejected"
+        ),
+        Some(6)
+    );
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+/// The macro opening holds a static assertion. Its namespace survives
+/// even though every named member of inner moves. A one-sided directive
+/// loses that opening and rejects m.cpp. Withdrawing m.cpp then resets
+/// the declaration of both in lib.h along with the definition. Only that
+/// *new* image breaks lookup in the two readers that passed the first
+/// comparison. Repair the directive before withdrawing any of the three.
+#[test]
+fn wp500_split_nomination_keeps_three_readers_on_the_same_image() {
+    let root = test_root("wp500-cascade");
+    let src = SPLIT_WRITER;
+    let mut files = SPLIT_INPUTS;
+    let run = |files: &[(&str, &str)]| {
+        run_with_options(&root, "10", src, "stay legacy::fixed\n", files, &["--site-ladders"])
+    };
+    let summary = run(&files);
+    let [round] = rows(&summary, "rounds") else { panic!("expected one sweep") };
+    let ladder = round.get("site_ladders").unwrap();
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    assert!(rows(withdrawal, "events").is_empty(), "{withdrawal:?}");
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    assert_eq!(rows(&summary, "units").len(), 3);
+    for reader in rows(&summary, "units") {
+        assert_eq!(reader.get("frozen"), Some(&Value::Bool(false)), "{reader:?}");
+        assert!(!rows(reader, "refusal_reasons").contains(&Value::Str("verify_rejected".into())));
+    }
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "missing").is_empty() && rows(gate, "rejected").is_empty());
+    let last = rows(ladder, "blame").last().unwrap();
+    assert_eq!(last.get("overlay"), summary.get("overlay"));
+    assert_eq!(last.get("verify_round"), gate.get("verify_round"));
+    assert!(rows(last, "refutations").is_empty());
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(6));
+    assert_eq!(get_u64(census, "stayers"), Some(1));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "S3:policy"), Some(1));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 6);
+    let [first, _] = rows(ladder, "blame") else { panic!("exactly one repair") };
+    let [a, b] = rows(first, "refutations") else { panic!("missing directive pair") };
+    assert_eq!(a.get("target"), b.get("target"));
+    assert_eq!(get_str(a, "blame"), Some("edited"));
+    let end = src.find("legacy::inner;").unwrap() + "legacy::inner;".len();
+    assert!(rows(ladder, "sites").iter().any(|site| get_u64(site, "lo") == Some(end as u64)
+        && get_u64(site, "rung") == Some(1)
+        && get_str(site, "slot") == Some("After/2")));
+
+    let vfs = root.join("vfs.json");
+    assert_image_contains(&vfs, "m.cpp", "using namespace legacy::inner;");
+    assert_image_contains(&vfs, "m.cpp", "acme::inner;");
+    assert_image_contains(&vfs, "lib.h", "namespace acme { int both();");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "wp500-cascade",
+        &root.join("src"),
+        &vfs,
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+    fs::rename(root.join("store"), root.join("ordered")).unwrap();
+    files.reverse();
+    let reverse = run(&files);
+    let round = &rows(&reverse, "rounds")[0];
+    assert_eq!(round.get("site_ladders"), Some(ladder));
+    assert_eq!(reverse.get("overlay"), summary.get("overlay"));
+    assert_eq!(reverse.get("sides"), summary.get("sides"));
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), patch);
+}
+
+#[test]
+fn wp500_second_reader_cannot_name_the_staying_namespace() {
+    let root = test_root("wp500-missing");
+    let summary = run_with_options(
+        &root,
+        "10",
+        "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\nint x(){return moving();}\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", "#include \"shared.h\"\nint f(){return moving();}\n"),
+            ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let rejected = rows(&rows(ladder, "blame")[1], "refutations");
+    let diagnostic = rejected.iter().find(|r| get_str(r, "reason") == Some("diagnostic")).unwrap();
+    assert!(get_str(diagnostic.get("evidence").unwrap(), "message").unwrap().contains("legacy"));
+    let trial = rejected.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
+    assert_eq!(diagnostic.get("reader"), trial.get("reader"));
+    // The fresh map discards tentative insertions. Only the trace of
+    // this rejected image can identify the slot the second reader undid.
+    let slot = trial.get("target").unwrap();
+    assert_eq!(get_str(slot, "slot"), Some("After/2"));
+    assert!(get_str(slot, "path").unwrap().ends_with("shared.h"));
+    assert_eq!(get_u64(slot, "lo"), get_u64(slot, "hi"));
+    assert_eq!(get_str(trial, "blame"), Some("edited"));
+    assert!(
+        !rows(ladder, "sites")
+            .iter()
+            .any(|r| get_str(r, "slot") == Some("After/2") && get_u64(r, "rung") != Some(0))
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("using namespace ::acme"));
+    assert!(patch.contains("namespace acme {int spare()"));
+    wp343_compile_image(
+        "wp500-missing",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
+
+// No resident declaration at the destination. A using-directive in
+// acme::inner exposes a competing overload only when the trial names it.
+// The writer in m.cpp has ample evidence for the pair. b.cpp vetoes it.
+fn competing_nomination(ty: &str) {
+    let root = test_root(&format!("wp500-compete-{ty}"));
+    let prelude = "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\n";
+    let reader = format!(
+        "namespace other {{int pick({ty});}}\n{prelude}\
+         namespace helper {{int pick(int);}}\nnamespace acme::inner {{using namespace helper;}}\n\
+         using namespace other;\nint f(){{return pick(1)+moving();}}\n"
+    );
+    let summary = run_with_options(
+        &root,
+        "10",
+        &format!("{prelude}int x(){{return moving();}}\n"),
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
+            ),
+            ("b.cpp", &reader),
+            ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let trial = rows(&rows(ladder, "blame")[1], "refutations");
+    let rollback = trial.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
+    let at = rollback.get("target").unwrap();
+    assert!(get_str(at, "path").unwrap().ends_with("shared.h"));
+    assert_eq!(get_str(at, "slot"), Some("After/2"));
+    let other = rows(&summary, "units")
+        .iter()
+        .find(|r| get_str(r, "main_path").unwrap().ends_with("b.cpp"))
+        .unwrap();
+    assert_eq!(rollback.get("reader"), other.get("observer"));
+    assert!(trial.iter().any(|r| {
+        let Some(evidence) = r.get("evidence") else { return false };
+        if r.get("reader") != rollback.get("reader") {
+            return false;
+        }
+        if ty == "int" {
+            get_str(r, "reason") == Some("diagnostic")
+                && get_str(evidence, "message") == Some("call to 'pick' is ambiguous")
+        } else {
+            // The long conversion selected in the original becomes an exact
+            // match for the added int overload in the same expression.
+            get_str(r, "reason") == Some("finding")
+                && get_str(evidence, "kind") == Some("Changed")
+                && get_u64(evidence.get("pre").unwrap(), "offset")
+                    == Some(reader.find("pick(1)").unwrap() as u64)
+        }
+    }));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
+}
+
+#[test]
+fn wp500_ambiguous_directive_pair_is_rolled_back() {
+    competing_nomination("int");
+}
+
+#[test]
+fn wp500_parseable_pair_that_changes_the_callee_is_rolled_back() {
+    competing_nomination("long");
+}

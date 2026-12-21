@@ -424,7 +424,20 @@ fn made(
     unit_keys: &HashSet<Digest>,
     buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
-    let (file, line, column, source) = located(w, place(w, u), buffers);
+    let loc = place(w, u);
+    let (file, line, column, mut source) = located(w, loc, buffers);
+    if let Some(point) = &mut source
+        && let Some(d) = u.entity
+        && w.ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::UsingDirective
+        && !loc.is_macro()
+        && let Some(extent) = w.ast.decl_extents.get(d)
+        && let Some(semi) = extent.semi()
+        && !semi.lo.is_macro()
+        && let Some((id, end)) = w.sm.offset_of(semi.lo)
+        && w.sm.offset_of(loc).is_some_and(|(f, lo)| f == id && lo < end)
+    {
+        point.directive = Some((u64::from(end) + 1, w.ns_refs.part.get(&d) == Some(&true)));
+    }
     let mut marks = vec![Mark { source, offset: 0, node: u.kind.name(), file, line, column }];
     if !first_only {
         let mut names = Names::default();
@@ -526,7 +539,7 @@ fn source_point(
         let bytes = sm.text(file).as_bytes();
         Content { size: bytes.len() as u64, content: slip_model::hash::content_digest(bytes) }
     });
-    Some((file, SourcePoint { offset: u64::from(offset), buffer }))
+    Some((file, SourcePoint { offset: u64::from(offset), buffer, directive: None }))
 }
 
 /// The names of node kinds met in one trace, as Kiln's `Debug` prints the

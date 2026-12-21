@@ -21,7 +21,4 @@ belongs with the named layer when the stack lands.
 
 Each owning layer restores its tests. The combined head must run all ten before landing.
 
-- WP-500 · `wp463_ladders.rs` · `wp465_out_of_line_member_holds_the_partial_from_its_header` — Unowned directive diagnostics freeze the reader.
-- WP-500 · `wp489_stepback.rs` · `wp489_nomination_reader_gets_both_directive_edits` — An unowned directive diagnostic blocks the replan.
-- WP-500 · `wp489_stepback.rs` · `wp489_member_and_mover_in_different_readers` — An unowned directive diagnostic blocks the cross-reader replan.
 - WP-501 · `wp468_body.rs` · `wp468_yaml` — A macro-list delivery is missing from the census.

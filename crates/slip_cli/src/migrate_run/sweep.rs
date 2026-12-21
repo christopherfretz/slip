@@ -24,6 +24,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+mod directives;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -393,6 +394,10 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
+    paired: BTreeSet<Site>,
+    nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
+    guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,
     placement: crate::verify_diagnostics::Evidence,
     declarations: census::Declarators,
@@ -615,9 +620,13 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
-            let l = &self.ladders.sites[at];
-            let number = l.number();
+            let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
+            if self.step_nomination(at, number, limit, context) {
+                changed = true;
+                continue;
+            }
+            let l = &self.ladders.sites[at];
             if l.unit.is_some() || number == 0 {
                 repairs.insert(at.clone());
             } else if limit {
@@ -946,7 +955,10 @@ impl Projection {
                 ])
             })
             .collect();
+        let guards = self.live_guards();
         json_obj(vec![
+            ("guard_count", json_u64(guards.len() as u64)),
+            ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
@@ -1220,6 +1232,7 @@ impl Projection {
                 break;
             }
             self.tag_diagnostics(context.table, &verdict, &overlay, &evidence.diagnosed);
+            self.directive_diagnostics(context, &verdict, &overlay, &evidence.diagnosed);
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();
@@ -1245,6 +1258,13 @@ impl Projection {
                 &report,
                 &evidence.diagnosed,
             );
+            self.splits = std::mem::take(&mut blame.splits);
+            let undo = blame.rejected_pairs(
+                std::mem::take(&mut self.paired),
+                basis.tracks,
+                &verdict,
+                &self.ladders,
+            );
             self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // A rejected spelling steps first. On exhaustion, keep the
             // split entity together in the fresh plan. Missing readings
@@ -1265,6 +1285,23 @@ impl Projection {
             self.last_round = round;
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
+                for at in undo {
+                    self.history.entry(at.clone()).or_default().push((
+                        round,
+                        self.ladders.sites[&at].number(),
+                        "directive_pair",
+                    ));
+                    self.ladders.undo(&at);
+                }
+                self.steps += 1;
+                gate = Some(verdict);
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                }
+                self.summarize(self.evidence.len(), self.trials.records.len());
+                continue;
+            }
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);

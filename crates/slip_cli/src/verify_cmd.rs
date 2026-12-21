@@ -908,6 +908,7 @@ mod tests {
             line: 1,
             column: 99,
             source: Some(SourcePoint {
+                directive: Some((12, true)),
                 offset,
                 buffer: Content { size: 50, content: Digest([byte; 32]) },
             }),
@@ -983,6 +984,10 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
+            openings: std::collections::BTreeMap::from([(
+                "legacy".into(),
+                (b"/s/a.cpp".to_vec(), 2),
+            )]),
             cut_short: false,
             diagnostics: vec![
                 Diagnostic { message: "first error".into(), sites: vec![first] },

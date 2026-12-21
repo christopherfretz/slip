@@ -60,6 +60,9 @@ impl FindingKind {
 /// The subject path is the enclosing site's file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourcePoint {
+    /// End of a file-spelled using-directive, from Kiln's semicolon.
+    /// The flag says this image names only the moved part of the nominee.
+    pub directive: Option<(u64, bool)>,
     pub offset: u64,
     pub buffer: crate::overlay::Content,
 }
