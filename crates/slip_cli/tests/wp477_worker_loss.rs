@@ -157,11 +157,7 @@ fn spelling_result(mode: &str, result: &Value, patch: &str, round: &Value, gate:
     }
 }
 
-fn check(mode: &str, flags: &[&str]) {
-    let root =
-        scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
-    let src = root.join("src");
-    fs::create_dir_all(src.join("dep")).unwrap();
+fn write_inputs(src: &std::path::Path, mode: &str, flags: &[&str]) {
     // The ladder compares the openings without a dependent call.
     let offer = if flags.is_empty() || flags.contains(&"--site-ladders") { "" } else { OFFER };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
@@ -189,6 +185,14 @@ fn check(mode: &str, flags: &[&str]) {
     };
     fs::write(src.join("c.cpp"), format!("{reader}{extra}")).unwrap();
     fs::write(src.join("dep/d.h"), dependency).unwrap();
+}
+
+fn check(mode: &str, flags: &[&str]) {
+    let root =
+        scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    write_inputs(&src, mode, flags);
     let cc = oracle::oracle().as_command_word().display();
     let units = ["m.cpp", "b.cpp", "c.cpp"];
     let db = units.map(|file| {
