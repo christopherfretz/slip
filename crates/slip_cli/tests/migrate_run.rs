@@ -3254,6 +3254,9 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/wp553_changed.rs"]
+mod wp553_changed;
+
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
     let last = rounds_of(summary).last()?;

@@ -214,7 +214,7 @@ struct GateRecord {
 /// Per-observer tracking across rounds for `--summary`.
 #[derive(Clone, Debug)]
 struct UnitTrack {
-    pending_sites: Option<Digest>,
+    pending_sites: Option<pending::Survey>,
     observer: Digest,
     main_path: Vec<u8>,
     round0_status: Status,
@@ -393,7 +393,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
-            track.pending_sites = shard.pending_sites;
+            track.pending_sites = pending::Survey::from_shard(&shard);
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
                     track.inputs.insert(f.path.clone());

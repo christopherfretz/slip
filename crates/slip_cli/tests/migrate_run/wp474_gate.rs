@@ -651,3 +651,6 @@ fn wp492_clear_shared_retry_and_pin_limit() {
         }
     }
 }
+
+#[path = "wp553_pending.rs"]
+mod wp553_pending;

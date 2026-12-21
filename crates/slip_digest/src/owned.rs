@@ -2143,11 +2143,10 @@ impl Walk<'_> {
         out
     }
 
-    /// The pending skipped-group causes and their opener when the walk did
-    /// not apply them (no rule matched a key of the translation unit):
-    /// [`crate::Output::ownership_pending`] (WP-180 fix round 4, MF-D1).
-    pub(crate) fn dropped_pending(&self) -> Option<crate::OwnershipPending> {
-        if self.owned_state.pending_applied || self.owned_state.pending.is_empty() {
+    /// Preserve actual group inputs independently of whether their
+    /// causes applied to the order unit or were deferred (WP-553).
+    pub(crate) fn pending_evidence(&self) -> Option<crate::OwnershipPending> {
+        if self.owned_state.pending.is_empty() {
             return None;
         }
         let mut causes: Vec<Cause> = Vec::new();
