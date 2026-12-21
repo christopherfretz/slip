@@ -136,7 +136,7 @@ pub struct MigratePlan {
     pub counters: Vec<Counter>,
     /// D-1 candidate offers collected by the harness on request.
     pub judge_sites: Vec<JudgeSite>,
-    /// Old-root qualified references at exact claim sites, for ladder repair.
+    /// Pre-image lookup evidence at uneditable claim sites for ladder repair.
     pub old_names: BTreeSet<OldName>,
 }
 
@@ -145,8 +145,7 @@ pub struct OldName {
     pub path: Vec<u8>,
     pub lo: u64,
     pub hi: u64,
-    pub entity: Digest,
-    pub unit: Digest,
+    pub target: Result<(Digest, Digest), &'static str>,
     pub components: Vec<(u64, u64)>,
     pub enumerator: Option<slip_model::designator::Designator>,
 }

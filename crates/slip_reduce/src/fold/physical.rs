@@ -35,11 +35,12 @@ pub struct Physical {
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
-    /// Qualified references by exact pre-image claim extent. The name
+    /// Namespace lookups by exact pre-image claim extent. The name
     /// can differ from its moving unit, e.g. an unscoped enumerator.
     pub old_components: BTreeMap<Range, BTreeSet<(u64, u64)>>,
     pub enumerators: BTreeMap<Digest, Designator>,
     pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
+    pub alias_skips: ByExtent<BTreeSet<String>>,
     /// Root closing tokens usable even for declarations in nested namespaces.
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -327,6 +328,15 @@ impl Physical {
             for _ in 0..d.count()? {
                 let path = d.bytes()?.to_vec();
                 let extent = (d.uv()?, d.uv()?);
+                if !d.bool()? {
+                    self.alias_skips
+                        .entry(path)
+                        .or_default()
+                        .entry(extent)
+                        .or_default()
+                        .insert(d.str()?.to_owned());
+                    continue;
+                }
                 let (entity, unit) = (d.digest()?, d.digest()?);
                 for _ in 0..d.count()? {
                     let range = Range { path: path.clone(), lo: extent.0, hi: extent.1 };
