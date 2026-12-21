@@ -289,7 +289,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let tmp = path.with_extension("tmp");
     fs::write(&tmp, bytes).unwrap();
     fs::rename(&tmp, path).unwrap();
 }
@@ -444,9 +444,11 @@ fn wp524_standin_slip_entry() {
             ]);
             write_atomic(&dir.join("round-1.json"), json::write_pretty(&cp).unwrap().as_bytes());
         }
+        // test-scratch: not a path: records stand-in slip PID for orphan check after signal
+        let slip_pid = std::process::id();
         let info = format!(
             "{}\n{}\n{}\n{}\n",
-            std::process::id(),
+            slip_pid,
             worker_pid,
             store_dir.display(),
             rounds_dir.as_ref().map_or_else(String::new, |p| p.display().to_string())
