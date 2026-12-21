@@ -1163,3 +1163,6 @@ fn wp483_only_the_active_judge_owns_its_snapshots() {
         assert!(!root.join("verify-pre").exists());
     }
 }
+
+#[path = "store/zz_wp483_nonce.rs"]
+mod zz_wp483_nonce;
