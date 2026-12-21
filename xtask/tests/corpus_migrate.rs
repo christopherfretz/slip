@@ -5066,25 +5066,55 @@ fn wp492_inconsistent_tier_fails_the_run_instead_of_dropping_the_report() {
     assert_judge_run_error(&fx);
 }
 
+fn waived_pair(sites: Vec<Value>) -> Value {
+    let row = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("mismatch".into())),
+        ("message", Value::Str("nomination".into())),
+        ("findings", Value::Int(4)),
+        ("indeterminate", Value::Int(2)),
+    ]);
+    let mut report = verify_report(&["a"], 1, 0, "not_verified", false, vec![row]);
+    *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
+    *edit_field(&mut report, "verified_by_outcome") =
+        Value::Array(vec![object(&[("observer", Value::Str("a".into()))])]);
+    add_pair(&mut report, sites);
+    report
+}
+
+#[test]
+fn wp515_widening_needs_a_witness_and_alias_per_changed_set() {
+    let mut site = directive(1, 2, 3);
+    *edit_field(&mut site, "witnesses") = Value::Int(1);
+    *edit_field(&mut site, "witnessed_same") = Value::Bool(true);
+    *edit_field(&mut site, "candidates_widened") = Value::Int(1);
+    *edit_field(&mut site, "aliases") = Value::Array(vec![Value::Str(Digest([3; 32]).to_string())]);
+    let parse = |sites| {
+        let mut report = waived_pair(sites);
+        let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+        *edit_field(&mut rows[0], "nominations_clear") = Value::Int(0);
+        *edit_field(&mut rows[0], "witnessed_same") = Value::Int(2);
+        parse_fixture_verdicts(&report, &[&summary_unit("a")])
+    };
+    assert!(parse(vec![site.clone()]).is_some());
+    assert!(parse(vec![site.clone(), directive(1, 2, 5)]).is_none());
+    for (field, wrong) in [
+        ("witnesses", Value::Int(0)),
+        ("aliases", Value::Array(vec![])),
+        ("witnessed_same", Value::Bool(false)),
+        ("candidates_widened", Value::Int(2)),
+    ] {
+        let mut bad = site.clone();
+        *edit_field(&mut bad, field) = wrong;
+        assert!(parse(vec![bad]).is_none(), "{field}");
+    }
+}
+
 #[test]
 fn wp492_only_the_exact_clear_pairs_are_eligible_in_both_report_forms() {
     let a = summary_unit("a");
     let edited = [&a];
-    let make = |sites| {
-        let row = object(&[
-            ("observer", Value::Str("a".into())),
-            ("state", Value::Str("mismatch".into())),
-            ("message", Value::Str("nomination".into())),
-            ("findings", Value::Int(4)),
-            ("indeterminate", Value::Int(2)),
-        ]);
-        let mut report = verify_report(&["a"], 1, 0, "not_verified", false, vec![row]);
-        *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
-        *edit_field(&mut report, "verified_by_outcome") =
-            Value::Array(vec![object(&[("observer", Value::Str("a".into()))])]);
-        add_pair(&mut report, sites);
-        report
-    };
+    let make = waived_pair;
     let parse = |report: &Value| parse_fixture_verdicts(report, &edited);
     let mut report = make(vec![directive(1, 2, 3)]);
     let tier = VerifyVerdict::AcceptedByOutcome { cause: "mismatch:nomination".into() };

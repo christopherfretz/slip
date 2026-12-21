@@ -13,6 +13,12 @@ and a repair can each be wrong, and verification is what catches the
 result. So verification takes nothing from them except the **declared
 changes** of §2, which are small, are data, and are printed in the report.
 
+The trusted base includes the verify job's comparison of witnessed
+using-directive nominations (§4 step 5 R1, WP-515). Kiln supplies the
+lookups and routes on both images. The digest supplies paired entity
+keys and outcomes. The verification job checks the evidence against
+the applied overlay and the declared changes.
+
 The digest reads local ownership, deferred exception specifications and
 constructor initializer records under [digest.md §4.3](digest.md) and
 [digest-kinds.md §§9.5 and 11.2](digest-kinds.md). A previously
@@ -2166,15 +2172,16 @@ The observer is **verified** when there is no finding.
      changes. The nomination describes a route into lookup. The lookups
      themselves are compared in their own units. R1 accepts the
      `removed` and `added` findings for that same directive by outcome
-     (WP-492) under all three conditions below.
+     (WP-492 and WP-515) under all three conditions below.
 
      1. Kiln gives an exact witness list for **every** occurrence of the
         matched post-image key in this observer (`slip_digest`
         `Output::nomination_witnesses`, Kiln `spec/ast.md` §18.16.7).
         A missing, incomplete or unknown answer fails, even with no
         recorded gap reason. No sample or pre-image answer suffices.
-     2. No witness reaches a moved declaration (the owned entities whose
-        keys the rule made, as for WP-255). Thus each exact list is empty.
+     2. Either every list is empty (WP-492, no witness reaches a moved
+        declaration under WP-255), or the witnessed comparison below
+        succeeds for every occurrence of this pair (WP-515).
      3. Every other finding passes its own rule, including each other
         dropped pair, and R5 holds for the observer. Another reader of the
         same header must establish the tier independently.
@@ -2186,11 +2193,49 @@ The observer is **verified** when there is no finding.
      the directive's own parent. The resulting key must equal the
      removed key. The unmapped parent must also equal the mapped parent.
      Require one added key per removal and equal occurrence counts in
-     every subject file. Positions are report data only. A different
+     every subject file. For an empty list the positions serve only
+     to report the directive. A different
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
      namespace alias or unpaired directive has no exception. Block-scope
      directives are part of their function's digest.
+
+     **Witnessed comparison.** Query Kiln's directive witness index on
+     both images with all declaration IDs. Include stayers and all
+     unselected candidates. Both answers must be exact. Match each
+     directive and each written lookup at its unchanged physical range
+     through the applied overlay. Match the lookup role too. Require
+     one interpretation per use, a bijection of uses and at least one
+     use for the pair. Missing or ambiguous locations, unrecorded
+     selection, unsupported lookup kinds and incomplete routes refuse.
+     A failed comparison names the offending witness where available.
+
+     Compare the following records in the digest's key space under the
+     declared migration. A spelling alone establishes no identity.
+
+     - For a lookup with a choice, require the same selected entity
+       (including a selected specialisation) and the same nonempty set
+       of entities supplied to that selection by the directive. Strip
+       using shadows for entity identity. For a definition lookup
+       without a choice require the same nonempty **found set**, member
+       for member. Losing a candidate also fails this test.
+     - Check Kiln's route for the selection or for every definition
+       candidate. The only namespace step through the directive is the
+       directive itself. Between it and the entity, allow only ordinary
+       using-declarations. Match existing declarations by key and
+       unchanged range. A new one must be inside an applied insertion
+       and its key must be declared created and consumed by this
+       comparison. Reject another directive, namespace alias, inline or
+       anonymous namespace step, using-enum or edited introduction.
+     - Require the same strict, determinate key and digest records of
+       the use's enclosing unit and separately recorded parts. These
+       include its type, callee, specialisation and value as applicable.
+       Every other unit remains subject to the ordinary comparison.
+     - For a chosen lookup only, a difference in the set of underlying
+       candidates can survive. Count that use once in
+       `candidates_widened` and record its created using key. Without
+       such a key refuse. An unselected candidate's shadow origin does
+       not determine the chosen route.
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -2243,7 +2288,8 @@ The observer is **verified** when there is no finding.
      inputs that disagree leave the observer out.
 
    Each accepted pair contributes two keys under
-   `nomination/clear`, kind `using_directive`, and no template. The
+   `nomination/clear` or `nomination/witnessed_same`, kind
+   `using_directive`, and no template. The
    section carries both keys and every post-image site. The section
    lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
@@ -4167,6 +4213,8 @@ only when it applies.
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n>,
                       "nominations": <n> /* only when not 0; WP-250 */,
+                      "nominations_clear": <n> /* only when positive */,
+                      "witnessed_same": <n> /* only when positive */,
                       "not_waived": [ <NotWaived>, … ] /* only when not empty; WP-279 */,
                       "classes": [ { "class": <str>, "keys": <n> }, … ] /* only when not empty; WP-287 */,
                       "overlay_read": <bool> /* only when known; WP-287 */ }, … ],
@@ -4201,7 +4249,9 @@ ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
                   "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
                   "templates": [ { "name": <str>, "keys": <n> }, … ], "templates_more": <n>,
                   "nominations": [ { "removed": <id>, "added": <id>, "file": <path>,
-                                     "line": <n>, "column": <n>, "witnesses": 0 }, … ] /* only when nonempty */ }
+                                     "line": <n>, "column": <n>, "witnesses": <n>,
+                                     "witnessed_same": true, "candidates_widened": <n>,
+                                     "aliases": [ <id>, … ] /* last three only for a witnessed pair */ }, … ] }
 
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
@@ -4244,7 +4294,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   (counter `verify.findings.nominations`; WP-250), still counted in
   `findings`, and only when not 0, `nominations_clear`: how many of them
   are dropped nominations Kiln's witnesses clear (counter
-  `verify.findings.nominations_clear`; WP-255). An observer is `indeterminate_only` when `findings` equals
+  `verify.findings.nominations_clear`; WP-255). When positive,
+  `witnessed_same` counts findings waived as witnessed pairs (two per
+  pair). An observer is `indeterminate_only` when `findings` equals
   `indeterminate`.
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section;
@@ -4252,10 +4304,13 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `mismatch` and `not_verified`. Only those without direct findings can
   be `indeterminate_only`. Each accepted written directive is listed at
   its physical post-image line and column under its subject path, with
-  zero witnesses. This list is independent of `limit` and `locate`.
+  the number of matched uses, zero for a clear pair. On every site of a
+  witnessed pair report `witnessed_same` true, `candidates_widened` and
+  one consumed alias key per changed candidate set, including repeats.
+  The list is independent of `limit` and `locate`.
   The section's pairs must account for exactly the removed and added
   counts, agree with the listed keys and sides, and when present agree
-  with the nomination and clear totals with no witnesses or gaps. All
+  with the nomination, clear and witnessed totals with no gaps. All
   remaining findings must be `derived_indeterminate`. Disagreement, a
   `verify.outcome.waived` counter unequal to the section's `keys`, or
   either appearing without the other makes the observer `failed` (§7).
@@ -4371,7 +4426,9 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
-nomination <main file> <file>:<line>:<column> witnesses 0    every accepted directive, uncapped
+nomination <main file> <file>:<line>:<column> witnesses <n>    every accepted directive, uncapped
+  witnessed_same candidates_widened <n>                      for a witnessed pair
+  alias <id>                                                 one per changed candidate set
 one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
   first <main file>
   at <file>:<line>:<column>                      first-mark site (or `at <file>` when line is 0 or site absent)

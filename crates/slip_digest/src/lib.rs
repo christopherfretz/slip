@@ -411,6 +411,8 @@ pub struct DirectiveOccurrence {
     pub moved_parent: bool,
     pub site: slip_model::verdict::DirectiveSite,
     pub evidence: Option<nominations::Evidence>,
+    /// The first located lookup behind an inexact WP-255 answer.
+    pub gap: Option<nominations::Source>,
 }
 
 /// What a walk produces.

@@ -172,3 +172,24 @@ fn wp515_other_steps_between_nomination_and_entity_are_not_usings() {
         );
     }
 }
+
+#[test]
+fn wp515_dependent_defaults_unevaluated_operands_and_discarded_arms_refuse_a_new_candidate() {
+    for (tag, body) in [
+        ("default", "template<class T> int f(int x=choose(T{})){return x;}"),
+        ("unevaluated", "template<class T> auto f(T t)->decltype(choose(t));"),
+        (
+            "discarded",
+            "template<class T> int f(T t){if constexpr(false) return choose(t); return 0;}",
+        ),
+    ] {
+        let s = twin(&format!("wp515-{tag}"), body);
+        assert!(s.by_outcome.is_none(), "{tag}: {:?}", s.by_outcome);
+        let v = s.verdict.unwrap();
+        assert_eq!(v.kind, VerdictKind::Mismatch, "{tag}: {v:?}");
+        assert!(
+            v.findings.iter().any(|f| f.name.contains("definition candidates differ")),
+            "{tag}: {v:?}"
+        );
+    }
+}

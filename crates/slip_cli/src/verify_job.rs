@@ -1663,18 +1663,23 @@ fn cleared_nominations(
             result.moved_parent += 2;
             continue;
         }
-        let Ok(i) = answers.binary_search_by_key(&added, |a| a.0) else { continue };
-        if matches!(answers[i].1, NominationWitnesses::Clear) {
-            *slot = Some(ClearedNomination { removed: whole, added, sites });
-        } else if let (NominationWitnesses::Witnessed(_), Some((overlay, created))) =
-            (&answers[i].1, image)
-        {
-            match witness::same(before, after, overlay, created) {
-                Ok(sites) => *slot = Some(ClearedNomination { removed: whole, added, sites }),
-                Err(reason) => {
-                    result.failures.insert(whole, reason.clone());
-                    result.failures.insert(added, reason);
-                }
+        let answer = answers.binary_search_by_key(&added, |a| a.0).ok().map(|i| &answers[i].1);
+        let checked = match answer {
+            Some(NominationWitnesses::Clear) => Ok(sites),
+            Some(NominationWitnesses::Witnessed(_)) => {
+                let Some((overlay, created)) = image else { continue };
+                witness::same(before, after, overlay, created)
+            }
+            Some(NominationWitnesses::Unknown(_)) => {
+                Err(witness::unavailable(after, "inexact witness list"))
+            }
+            None => Err(witness::unavailable(after, "missing witness list")),
+        };
+        match checked {
+            Ok(sites) => *slot = Some(ClearedNomination { removed: whole, added, sites }),
+            Err(reason) => {
+                result.failures.insert(whole, reason.clone());
+                result.failures.insert(added, reason);
             }
         }
     }
@@ -3631,6 +3636,7 @@ mod tests {
                 moved_parent: false,
                 site,
                 evidence: None,
+                gap: None,
             }]);
             let pre = Directives::from([(d(1), same.clone())]);
             let post = Directives::from([(d(2), same.clone()), (d(3), same)]);

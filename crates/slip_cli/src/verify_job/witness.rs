@@ -71,6 +71,19 @@ fn failure(site: &Source, reason: &str) -> String {
     format!("witness {}@{}..{} ({reason})", String::from_utf8_lossy(&site.file), site.lo, site.hi)
 }
 
+pub(super) fn unavailable(after: &[DirectiveOccurrence], reason: &str) -> String {
+    if let Some(site) = after.iter().find_map(|d| d.gap.as_ref()) {
+        return failure(site, reason);
+    }
+    let site = &after[0].site;
+    format!(
+        "witness at {}:{}:{} ({reason})",
+        String::from_utf8_lossy(&site.file),
+        site.line,
+        site.column
+    )
+}
+
 pub(super) fn same(
     before: &[DirectiveOccurrence],
     after: &[DirectiveOccurrence],
@@ -80,7 +93,7 @@ pub(super) fn same(
     let mut matched = Vec::new();
     for (left, right) in before.iter().zip(after) {
         let (Some(a), Some(b)) = (&left.evidence, &right.evidence) else {
-            return Err("witness route unavailable".into());
+            return Err(unavailable(std::slice::from_ref(right), "route unavailable"));
         };
         if mapped(overlay, &a.directive).as_ref() != Some(&b.directive) {
             return Err(failure(&b.directive, "directive changed"));
@@ -120,4 +133,164 @@ pub(super) fn same(
     }
     matched.sort_unstable();
     Ok(matched)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Directives, cleared_nominations};
+    use super::*;
+    use slip_digest::{NominationWitnesses as Witness, nominations::Evidence};
+    use slip_model::{
+        overlay::{Content, OverlayFile, OverlaySpan},
+        verdict::{Finding, FindingKind},
+    };
+
+    fn d(b: u8) -> Digest {
+        Digest([b; 32])
+    }
+
+    fn image() -> Overlay {
+        Overlay {
+            edits: d(1),
+            files: vec![OverlayFile {
+                path: b"/s/def.h".to_vec(),
+                pre: Content { size: 40, content: d(2) },
+                post: Content { size: 60, content: d(3) },
+                spans: vec![OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo: 0, post_hi: 20 }],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        }
+    }
+
+    fn use_of_choose() -> Use {
+        Use {
+            site: Source { file: b"/s/gen.inc".to_vec(), lo: 10, hi: 16 },
+            role: 1,
+            selected: Some(d(4)),
+            supplied: BTreeSet::from([d(5)]),
+            found: BTreeSet::from([d(5), d(6)]),
+            outcome: vec![(d(7), d(8)), (d(9), d(10))],
+            routes: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn wp515_same_spelling_and_selection_do_not_pair_a_different_supplier() {
+        let a = use_of_choose();
+        let mut b = a.clone();
+        b.supplied = BTreeSet::from([d(6)]);
+        assert_eq!(compare(&a, &b, &image(), &[]), Err("supplied entity differs"));
+    }
+
+    #[test]
+    fn wp515_specialisation_and_every_use_outcome_must_agree() {
+        let a = use_of_choose();
+        let mut b = a.clone();
+        b.selected = Some(d(11));
+        assert_eq!(compare(&a, &b, &image(), &[]), Err("supplied entity differs"));
+        for i in 0..a.outcome.len() {
+            let mut b = a.clone();
+            b.outcome[i].1 = d(12);
+            assert_eq!(compare(&a, &b, &image(), &[]), Err("use outcome differs"));
+        }
+        b.outcome.clear();
+        assert_eq!(compare(&b, &b, &image(), &[]), Err("use outcome differs"));
+    }
+
+    fn alias(lo: u64) -> (Digest, Source) {
+        (d(13), Source { file: b"/s/def.h".to_vec(), lo, hi: lo + 10 })
+    }
+
+    #[test]
+    fn wp515_a_new_using_needs_both_the_inserted_range_and_advertisement() {
+        let a = use_of_choose();
+        let mut b = a.clone();
+        b.routes.insert(alias(2));
+        assert!(compare(&a, &b, &image(), &[]).is_err());
+        assert_eq!(compare(&a, &b, &image(), &[d(13)]), Ok(None));
+        b.routes = BTreeSet::from([alias(22)]);
+        assert!(compare(&a, &b, &image(), &[d(13)]).is_err());
+    }
+
+    #[test]
+    fn wp515_definition_uses_require_every_candidate_in_both_directions() {
+        let mut a = use_of_choose();
+        a.selected = None;
+        a.supplied.clear();
+        let mut b = a.clone();
+        b.routes.insert(alias(2));
+        assert_eq!(compare(&a, &b, &image(), &[d(13)]), Ok(None));
+        b.found.remove(&d(6));
+        assert_eq!(compare(&a, &b, &image(), &[d(13)]), Err("definition candidates differ"));
+        b.found.insert(d(6));
+        b.found.insert(d(14));
+        assert_eq!(compare(&a, &b, &image(), &[d(13)]), Err("definition candidates differ"));
+    }
+
+    fn occurrence(uses: Vec<Use>) -> DirectiveOccurrence {
+        DirectiveOccurrence {
+            whole: d(1),
+            moved_parent: false,
+            site: DirectiveSite {
+                witnesses: 0,
+                widened: vec![],
+                file: b"/s/a.cpp".to_vec(),
+                line: 1,
+                column: 1,
+            },
+            gap: None,
+            evidence: Some(Evidence {
+                directive: Source { file: b"/s/a.cpp".to_vec(), lo: 1, hi: 22 },
+                uses: Ok(uses),
+            }),
+        }
+    }
+
+    #[test]
+    fn wp515_witnesses_pair_once_by_unchanged_use_and_role() {
+        let u = use_of_choose();
+        let a = [occurrence(vec![u.clone()])];
+        let empty = [occurrence(vec![])];
+        let check = |l: &[_], r: &[_]| same(l, r, &image(), &[]);
+        assert_eq!(check(&a, &a).unwrap()[0].witnesses, 1);
+        assert!(check(&a, &empty).unwrap_err().contains("pre-image only"));
+        assert!(check(&empty, &a).unwrap_err().contains("post-image only"));
+        assert!(check(&empty, &empty).is_err());
+        let both = [occurrence(vec![u.clone(), u.clone()])];
+        assert!(check(&both, &both).unwrap_err().contains("ambiguous use"));
+        let mut v = u.clone();
+        v.role += 1;
+        assert!(check(&a, &[occurrence(vec![v])]).is_err());
+        let mut v = u.clone();
+        v.site.lo += 1;
+        assert!(check(&a, &[occurrence(vec![v])]).is_err());
+        let mut gap = occurrence(vec![]);
+        gap.evidence.as_mut().unwrap().uses = Err(Some(u.site));
+        assert!(check(&a, &[gap]).unwrap_err().contains("/s/gen.inc@10..16"));
+    }
+
+    #[test]
+    fn wp515_inexact_or_missing_wp255_answer_cannot_use_otherwise_equal_records() {
+        let finding = |kind, key| Finding {
+            kind,
+            key: Some(d(key)),
+            file: b"/s/a.cpp".to_vec(),
+            pre: None,
+            post: None,
+            name: String::new(),
+            location: None,
+        };
+        let findings = [finding(FindingKind::Removed, 1), finding(FindingKind::Added, 2)];
+        let side = |k| Directives::from([(d(k), Some(vec![occurrence(vec![use_of_choose()])]))]);
+        let check = |answers: &[_]| {
+            cleared_nominations(&findings, &side(1), &side(2), answers, Some((&image(), &[])))
+                .accepted
+        };
+        assert_eq!(check(&[(d(2), Witness::Witnessed(1))]).len(), 1);
+        assert!(check(&[(d(2), Witness::Unknown(vec![]))]).is_empty());
+        assert!(check(&[]).is_empty());
+    }
 }

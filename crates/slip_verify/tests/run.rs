@@ -2626,12 +2626,9 @@ fn wp287_overlay_read_by_path_and_identity_per_state() {
     assert!(!r.to_text().contains("overlay_read"), "{}", r.to_text());
 }
 
-#[test]
-fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
+fn dropped_pair() -> Shard {
     use slip_model::verdict::{ByOutcome, ClearedNomination, DirectiveSite, Waived};
-    use slip_verify::run::{
-        NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_COUNTER, NOMINATIONS_WITNESSED_COUNTER,
-    };
+    use slip_verify::run::{NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_COUNTER};
     let mut s = mismatch(
         1,
         vec![
@@ -2664,6 +2661,13 @@ fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
         s.counters.push(Counter { name: name.into(), value: 2 });
     }
     s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    s
+}
+
+#[test]
+fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
+    use slip_verify::run::{NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_WITNESSED_COUNTER};
+    let mut s = dropped_pair();
     assert_eq!(state(Some(&s), MAP_OK), State::Mismatch);
     for name in [
         NOMINATIONS_CLEAR_COUNTER,
@@ -2687,4 +2691,37 @@ fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
     }
     assert_eq!(r.to_text().matches("nomination a.cpp d.h:7:3 witnesses 0").count(), 101);
     assert_eq!(r.to_json().get("verified_by_outcome").unwrap().as_array().unwrap().len(), 101);
+}
+
+#[test]
+fn wp515_report_names_each_widening_and_checks_its_exemption() {
+    use slip_verify::run::{NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_WITNESSED_COUNTER};
+    let mut s = dropped_pair();
+    let tier = s.by_outcome.as_mut().unwrap();
+    tier.waived[0].cause = "nomination/witnessed_same".into();
+    let site = &mut tier.nominations[0].sites[0];
+    site.witnesses = 3;
+    site.widened = vec![key(12), key(12)];
+    s.verdict.as_mut().unwrap().used = vec![key(12)];
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+    s.counters.iter_mut().find(|c| c.name == NOMINATIONS_CLEAR_COUNTER).unwrap().name =
+        NOMINATIONS_WITNESSED_COUNTER.into();
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(state(Some(&s), MAP_OK), State::Mismatch);
+    let declared = Declared::new(vec![], vec![], vec![key(12)], vec![]).unwrap();
+    let mut r = Report::new(header(vec![], 1), &declared);
+    r.add(&d(1), b"a.cpp", Some(&s), MAP_OK);
+    let report = r.to_json();
+    let rows = &report.get("verified_by_outcome").unwrap().as_array().unwrap()[0];
+    let site = &rows.get("nominations").unwrap().as_array().unwrap()[0];
+    assert_eq!(site.get("witnessed_same"), Some(&Value::Bool(true)));
+    assert_eq!(site.get("witnesses"), Some(&Value::Int(3)));
+    assert_eq!(site.get("candidates_widened"), Some(&Value::Int(2)));
+    assert_eq!(site.get("aliases"), Some(&Value::Array(vec![Value::Str(key(12).to_string()); 2])));
+    let mismatch = &report.get("not_verified").unwrap().as_array().unwrap()[0];
+    assert_eq!(mismatch.get("witnessed_same"), Some(&Value::Int(2)));
+    assert_eq!(mismatch.get("nominations_clear"), None);
+    assert_eq!(r.to_text().matches(&format!("  alias {}", key(12))).count(), 2);
+    s.verdict.as_mut().unwrap().used.clear();
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
 }

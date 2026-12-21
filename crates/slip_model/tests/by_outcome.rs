@@ -334,8 +334,7 @@ fn by_outcome_invariants() {
     assert_eq!(Shard::from_bytes(&full.to_bytes()).unwrap(), full);
 }
 
-#[test]
-fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
+fn pair_shard() -> Shard {
     use slip_model::verdict::{ClearedNomination, DirectiveSite};
     let mut b = sample();
     b.templates.truncate(1);
@@ -353,6 +352,13 @@ fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
     });
     let mut s = verify_shard(Some(b));
     s.verdict.as_mut().unwrap().findings.clear();
+    s
+}
+
+#[test]
+fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
+    use slip_model::verdict::ClearedNomination;
+    let mut s = pair_shard();
     let bytes = s.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
     let v = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
@@ -369,5 +375,25 @@ fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
         assert!(Shard::from_json(&invalid.to_json()).is_err());
     }
     s.by_outcome.as_mut().unwrap().nominations.clear();
+    assert!(s.validate().unwrap_err().contains("nomination pairs disagree"));
+}
+
+#[test]
+fn wp515_witness_suffix_requires_a_count_and_the_matching_cause() {
+    let mut s = pair_shard();
+    let b = s.by_outcome.as_mut().unwrap();
+    b.waived[0].cause = "nomination/witnessed_same".into();
+    let site = &mut b.nominations[0].sites[1];
+    site.witnesses = 2;
+    site.widened = vec![d(3), d(3)];
+    let bytes = s.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    let v = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
+    assert_eq!(undump(&v).unwrap(), bytes);
+    let mut invalid = s.clone();
+    invalid.by_outcome.as_mut().unwrap().nominations[0].sites[1].witnesses = 1;
+    assert!(invalid.validate().unwrap_err().contains("nominations[0]"));
+    assert!(Shard::from_json(&invalid.to_json()).is_err());
+    s.by_outcome.as_mut().unwrap().waived[0].cause = "nomination/clear".into();
     assert!(s.validate().unwrap_err().contains("nomination pairs disagree"));
 }
