@@ -2528,6 +2528,8 @@ mod wp510_cascade;
 mod wp511_alias;
 #[path = "migrate_run/wp513.rs"]
 mod wp513;
+#[path = "migrate_run/wp514_alias.rs"]
+mod wp514_alias;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

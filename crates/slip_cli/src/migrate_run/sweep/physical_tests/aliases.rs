@@ -43,15 +43,15 @@ fn wp511_alias_follows_wrap_and_precedes_co_location_and_pin() {
     assert_eq!(trial(&mut p, &table, "diagnostic"), "wrap");
     let (mut p, mut table) = fixture();
     table.anchors.clear();
-    // This same-name stayer supplies a co-location option.
-    table.names.insert(HELD, table.names[&MOVING].clone());
     assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias");
     assert!(p.pins.is_empty());
     assert_eq!(p.trials.alias_slots().len(), 1);
     let (mut p, _) = fixture();
-    table.old_names.clear();
+    // A same-name stayer now precludes the alias and supplies a co-location option.
+    table.names.insert(HELD, table.names[&MOVING].clone());
     assert_eq!(trial(&mut p, &table, "diagnostic"), "co_location");
     let (mut p, _) = fixture();
+    table.old_names.clear();
     table.names.remove(&HELD);
     assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
 }
@@ -104,4 +104,21 @@ fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
         assert_ne!(trial(&mut p, &table, reason), "old_spelling_alias", "{case}");
         assert!(p.trials.alias_slots().is_empty());
     }
+}
+
+#[test]
+fn wp514_unit_without_a_site_accounts_for_all_skipped_repairs() {
+    let (mut p, table) = fixture();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    assert!(p.repair_units(
+        &BTreeMap::from([(MOVING, "finding")]),
+        1,
+        cx,
+        &BTreeSet::from([MOVING])
+    ));
+    let skipped = p.trials.records[0].get("skipped").unwrap().as_array().unwrap();
+    assert_eq!(skipped.len(), 4);
+    assert_eq!(skipped[2].get("kind").unwrap().as_str(), Some("old_spelling_alias"));
+    assert_eq!(skipped[2].get("reason").unwrap().as_str(), Some("unit_without_site"));
 }

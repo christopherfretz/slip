@@ -500,7 +500,7 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     exact_binding(ask, keys)
 }
 
-fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+pub(super) fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     let dependent = terminal.flags & REF_DEPENDENT != 0;

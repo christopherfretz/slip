@@ -73,7 +73,7 @@ impl Sweep {
         if enabled {
             self.survey.old_components = std::mem::take(&mut table.old_components);
         } else {
-            table.old_names.clear();
+            table.aliases_disabled = true;
         }
     }
 
@@ -1786,7 +1786,7 @@ impl Projection {
             }
             let keys: BTreeSet<_> =
                 context.table.close([target]).intersection(movers).copied().collect();
-            let skipped = ["wrap", "forwarder", "co_location"]
+            let skipped = super::repairs::REPAIR_ORDER
                 .into_iter()
                 .map(|kind| {
                     json_obj(vec![
@@ -2633,8 +2633,10 @@ mod physical_tests {
         transition.apply(&mut p, &batch, 1, cx, &movers);
         let repair = &p.trials.records[0];
         let skipped = repair.get("skipped").unwrap().as_array().unwrap();
-        assert_eq!(skipped.len(), 3);
-        for (row, kind) in skipped.iter().zip(["wrap", "forwarder", "co_location"]) {
+        assert_eq!(skipped.len(), 4);
+        for (row, kind) in
+            skipped.iter().zip(["wrap", "forwarder", "old_spelling_alias", "co_location"])
+        {
             assert_eq!(row.get("kind").unwrap().as_str(), Some(kind));
             assert!(!row.get("reason").unwrap().as_str().unwrap().is_empty());
         }

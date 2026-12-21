@@ -2030,6 +2030,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   for old spellings). Pass `--no-old-spelling-aliases` with
   `--site-ladders` to disable that repair. The per-round
   `site_ladders.aliases` lists its insertions and their requesting sites.
+  [WP-514](landed/migrate/WP-514.md) covers unqualified names found
+  through the old namespace. Each considered but unoffered repair has
+  its own kind and reason in the attempt's `skipped` array.
 
   **Ladder counts (WP-495, WP-501).** For each owned unit in a published
   image, use the declarations in the final post-image judgment. The unit

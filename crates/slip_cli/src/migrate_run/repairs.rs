@@ -15,6 +15,9 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{json_obj, json_u64};
 
+pub(super) const REPAIR_ORDER: [&str; 4] =
+    ["wrap", "forwarder", "old_spelling_alias", "co_location"];
+
 #[derive(Clone, Default)]
 pub(super) struct Trials {
     pub exhausted: BTreeSet<Site>,
@@ -69,7 +72,7 @@ pub(super) struct Context<'a> {
 impl Trials {
     /// Carry the rejected prefix of the repair order across a rollback.
     pub fn advance_past(&mut self, at: &Site, kind: &str) {
-        for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+        for name in REPAIR_ORDER {
             self.attempted.insert((at.clone(), name));
             if name == kind {
                 return;
@@ -362,7 +365,7 @@ impl Trials {
                 })
             {
                 keys.clear();
-                for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+                for name in REPAIR_ORDER {
                     attempt(name, "covered_by_same_round_wrap");
                 }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
@@ -411,7 +414,7 @@ impl Trials {
                 skipped.pop();
             }
         } else {
-            for name in ["wrap", "forwarder", "old_spelling_alias", "co_location"] {
+            for name in REPAIR_ORDER {
                 attempt(name, "atomic_definition_or_insertion");
             }
             if matches!(at, Site::Range(_)) {
@@ -438,32 +441,34 @@ impl Trials {
                 return Choice { direct, kind, keys, trial: false };
             }
         }
+        let choice = Choice {
+            direct,
+            kind,
+            keys,
+            trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
+        };
+        self.record_choice(at, round, &choice, skipped, import);
+        choice
+    }
+
+    fn record_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        choice: &Choice,
+        skipped: Vec<Value>,
+        import: Option<Import>,
+    ) {
         let (path, lo, hi, _) = super::sweep::coordinates(at);
         let mut record = vec![
-            ("kind", Value::Str(kind.into())),
+            ("kind", Value::Str(choice.kind.into())),
             ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
             ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
             ("lo", json_u64(lo)),
             ("hi", json_u64(hi)),
-            ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
+            ("keys", Value::Array(choice.keys.iter().map(|k| Value::Str(k.to_string())).collect())),
         ];
-        self.record_import(at, import, &mut record);
-        self.records.push(json_obj(record));
-        Choice {
-            direct,
-            kind,
-            keys,
-            trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
-        }
-    }
-
-    fn record_import(
-        &mut self,
-        at: &Site,
-        import: Option<Import>,
-        record: &mut Vec<(&'static str, Value)>,
-    ) {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Some(Import { slot, created, alias, .. }) = import {
@@ -480,6 +485,7 @@ impl Trials {
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
+        self.records.push(json_obj(record));
     }
 }
 
@@ -547,6 +553,9 @@ fn alias_target<'a>(
     subjects: &BTreeSet<Digest>,
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(Digest, Digest), &'a str> {
+    if cx.table.aliases_disabled {
+        return Err("disabled");
+    }
     if !direct {
         return Err("not_direct_base");
     }

@@ -42,6 +42,7 @@ pub struct Physical {
     pub enumerators: BTreeMap<Digest, Designator>,
     pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
     pub alias_skips: ByExtent<BTreeSet<String>>,
+    pub aliases_disabled: bool,
     /// Root closing tokens usable even for declarations in nested namespaces.
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
