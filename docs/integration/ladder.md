@@ -13,3 +13,18 @@ belongs with the named layer when the stack lands.
 | #352 with #330 | `wp466_wraps.rs` · `wp466_refuted_multi_cut_trial` | The bad trial stayed withdrawn with its entire opening | The bad wrap is still refuted and its subject pinned. A new plan encloses both kept runs and qualifies `::legacy::S` inside the intervening mover. |
 | #332 with #329 and #352 | `wp463_ladders.rs` · `wp465_macro_opens_namespace_and_specializes_the_pinned_primary`, `wp489_stepback.rs` · `wp489_macro_opens_namespace_and_specializes` | Two diagnostics and two same-side pins at the unedited specialization, then a policy-equivalent replan | The proposal at the namespace token of `IS_SEQUENCE` moves the specialization with the primary, partial and explicit specialization in one checked pass. A stringized reference supplies a separate pin trigger for the policy-equivalence oracle. |
 | #352 with #332 | `wp468_body.rs` · `wp468_yaml_specialisation_collision_refutes_the_definition` | The refuted macro is still a final proposal at rung zero | Both subjects of `IMPL` are pinned at rung one by the edited diagnostic for the duplicate specialization. The fresh map holds that definition as `physical_stay`, leaving the verified base. |
+
+## Temporary exclusions on the integration branch
+
+Each owning layer restores its tests. The combined head must run all ten before landing.
+
+- WP-500 · `wp463_ladders.rs` · `wp465_out_of_line_member_holds_the_partial_from_its_header` — Unowned directive diagnostics freeze the reader.
+- WP-500 · `wp489_stepback.rs` · `wp489_nomination_reader_gets_both_directive_edits` — An unowned directive diagnostic blocks the replan.
+- WP-500 · `wp489_stepback.rs` · `wp489_member_and_mover_in_different_readers` — An unowned directive diagnostic blocks the cross-reader replan.
+- WP-501 · `wp468_body.rs` · `wp468_yaml` — A macro-list delivery is missing from the census.
+- WP-502 · `wp468_body.rs` · `wp468_definition_refuted` — A pinned definition loses the checked Keep comparison.
+- WP-502 · `wp468_body.rs` · `wp468_refuted` — A declaration diagnostic loses the delivering macro.
+- WP-502 · `wp495_census.rs` · `wp495_a_moved_definition_cannot_cover_a_held_declaration` — A split declarator blocks an independent mover.
+- WP-502 · `wp476_passes.rs` · `wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree` — A fresh map needs the fifth choice.
+- WP-502 · `wp476_passes.rs` · `wp476_disagreeing_readers_keep_and_list_the_contested_macro` — The contested macro is recorded before the fresh map.
+- WP-502 · `wp476_passes.rs` · `wp476_header_only_second_pass_reads_both_banked_sources` — A fresh map needs the fifth choice for header edits.

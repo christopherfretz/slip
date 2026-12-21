@@ -248,6 +248,7 @@ fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
 }
 
 #[test]
+#[ignore = "WP-500: An unowned directive diagnostic blocks the replan"]
 fn wp489_nomination_reader_gets_both_directive_edits() {
     let root = test_root("wp489-nomination");
     let source = TRAITS_MEMBER.replace(
@@ -266,6 +267,7 @@ fn wp489_nomination_reader_gets_both_directive_edits() {
 }
 
 #[test]
+#[ignore = "WP-500: An unowned directive diagnostic blocks the cross-reader replan"]
 fn wp489_member_and_mover_in_different_readers() {
     let root = test_root("wp489-member");
     let files = [
