@@ -227,3 +227,216 @@ fn wp509_stopped_after_first_judgment_has_a_complete_checkpoint() {
     assert_eq!(get_u64(pass, "sites_refuted"), Some(1));
     assert_eq!(get_str(&rows(pass, "refutations")[0], "blame"), Some("edited"));
 }
+
+// Force the primary subject to stay without asking for the dependent.
+// An unrelated declaration still moves, so these are real published pins.
+fn closure(defs: &str, subject: &str, kind: Option<&str>) {
+    let source = format!(
+        "{defs}\n#define DISCARD(...)\n#define XX_TYPE(x) DISCARD(prefix_ ## x) x\n\
+         int main(){{return sizeof(XX_TYPE({subject}));}}\nnamespace legacy {{ int spare; }}\n"
+    );
+    let root = test_root("wp509-closure");
+    let summary = run_with_options(&root, "6", &source, "", &[], &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let pins = rows(report(&summary), "pins");
+    assert_eq!(pins.len(), 1 + usize::from(kind.is_some()), "{pins:?}");
+    let direct = pins.iter().find(|p| p.get("direct") == Some(&Value::Bool(true))).unwrap();
+    assert_eq!(get_u64(direct, "lo"), Some(source.find(subject).unwrap() as u64));
+    if let Some(kind) = kind {
+        let dependent = pins.iter().find(|p| p.get("direct") == Some(&Value::Bool(false))).unwrap();
+        assert_eq!(get_str(dependent, "edge"), Some(kind));
+        assert_eq!(dependent.get("via"), direct.get("key"));
+        assert_eq!(dependent.get("element"), direct.get("element"));
+        assert_eq!(dependent.get("origin"), direct.get("origin"));
+    }
+    assert!(
+        fs::read_to_string(root.join("final.patch"))
+            .unwrap()
+            .contains("+namespace acme { int spare; }")
+    );
+}
+
+#[test]
+fn wp509_closure_through_a_deduction_guide() {
+    closure(
+        "namespace legacy { template<class T> struct Box { Box(T); }; }\nnamespace legacy { Box(int) -> Box<int>; }",
+        "legacy::Box<long>",
+        Some("guide"),
+    );
+}
+
+#[test]
+fn wp509_closure_through_a_friend_first_definition() {
+    closure(
+        "namespace legacy { struct Box { friend int f(Box) { return 1; } }; }",
+        "legacy::Box",
+        Some("friend_first"),
+    );
+}
+
+#[test]
+fn wp509_closure_through_shared_definition_text() {
+    closure(
+        "#define DECL(T) namespace legacy { struct T {}; }\nDECL(Box)\nDECL(Other)",
+        "legacy::Box",
+        Some("shared_text"),
+    );
+}
+
+#[test]
+fn wp509_closure_through_a_block_scope_declaration() {
+    closure(
+        "namespace legacy { int g(){ extern int i; return i; } int i=0; }",
+        "legacy::g()",
+        Some("block_scope"),
+    );
+}
+
+#[test]
+fn wp509_other_link_has_no_specialization_evidence() {
+    // The namespace-scope declaration comes first. The link has neither
+    // a BlockFirst designator nor a template specialization endpoint.
+    closure(
+        "namespace legacy { int i=0; int g(){ extern int i; return i; } }",
+        "legacy::g()",
+        Some("other"),
+    );
+}
+
+#[test]
+fn wp509_explicit_instantiation_through_a_partial_has_its_own_link() {
+    let primary = "namespace legacy { template<class T> struct Box {}; }";
+    let partial = "namespace legacy { template<class T> struct Box<T*> {}; }";
+    let instantiate = "namespace legacy { template struct Box<int*>; }";
+    let site = "legacy::Box<long>";
+    closure(&format!("{primary}\n{partial}"), site, Some("primary_specialization"));
+    closure(&format!("{primary}\n{partial}\n{instantiate}"), site, Some("explicit_instantiation"));
+    // The two primaries exercise opposite key orders for the same pair of links.
+    closure(
+        &format!("{primary}\n{partial}\n{instantiate}").replace("Box", "Pair"),
+        "legacy::Pair<long>",
+        Some("explicit_instantiation"),
+    );
+    // Without the partial, both endpoints are the primary's single unit.
+    closure(&format!("{primary}\n{instantiate}"), site, None);
+}
+
+const F: &str = "namespace legacy { constexpr int f(int x) { return x+1; } }\n";
+const G: &str = "namespace legacy { constexpr int g(int x) { return x+2; } }\n";
+const SIZED: &str = "#define CHECK(x) static_assert(((void)(x), sizeof(#x) == 13), \"\")\n";
+const MAIN: &str = "int main() { return legacy::f(1); }\nnamespace legacy { int spare; }\n";
+
+fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
+    let root = test_root("wp509-assert");
+    let summary = run_with_options(&root, "6", source, "", &[], &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    let map = report(&summary);
+    let first = &rows(map, "blame")[0];
+    let errors = rows(first, "refutations");
+    assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    let ledger = rows(map.get("ledger").unwrap(), "refuted");
+    for &(name, quality) in expected {
+        let offset = Some(source.find(name).unwrap() as u64);
+        let error =
+            errors.iter().find(|e| get_u64(e.get("target").unwrap(), "lo") == offset).unwrap();
+        assert_eq!(get_str(error, "blame"), Some("edited"));
+        assert_eq!(get_str(error, "reason"), Some("diagnostic"));
+        assert_eq!(get_str(error.get("evidence").unwrap(), "via"), Some(via));
+        let site = rows(map, "sites").iter().find(|s| get_u64(s, "lo") == offset).unwrap();
+        assert_eq!(get_u64(site, "rung"), Some(0));
+        let vote = &rows(site, "refutations")[0];
+        assert_eq!(get_u64(vote, "rung"), Some(1));
+        assert_eq!(vote.get("verify_round"), first.get("verify_round"));
+        let entry = ledger
+            .iter()
+            .find(|v| {
+                v.get("site") == error.get("target")
+                    && v.get("verify_round") == first.get("verify_round")
+            })
+            .unwrap();
+        assert_eq!(get_str(entry, "quality"), Some(quality));
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+    patch
+}
+
+#[test]
+fn wp509_sized_literal_refutes_the_write_and_publishes_the_rest() {
+    let source = format!("{F}{SIZED}CHECK(legacy::f(1));\n{MAIN}");
+    assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+}
+
+#[test]
+fn wp509_adjacent_invocations_have_separate_causes() {
+    let source = format!("{F}{G}{SIZED}CHECK(legacy::g(1)); CHECK(legacy::f(1));\n{MAIN}");
+    assertion(&source, "stringized_tokens", &[("legacy::g", "root"), ("legacy::f", "follow")]);
+}
+
+#[test]
+fn wp509_stringized_tokens_exclude_an_unrelated_argument_write() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+}
+
+#[test]
+fn wp509_two_stringized_writes_get_votes_without_a_unique_root() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) + sizeof(#y) == 26), "")
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    assertion(&source, "stringized_tokens", &[("legacy::f", "vote"), ("legacy::g", "vote")]);
+}
+
+#[test]
+fn wp509_mixed_range_endpoints_use_the_recorded_invocation() {
+    // The highlighted range ends in a substituted argument, so its
+    // endpoints cannot delimit a range in the replacement list.
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,n) static_assert(((void)(x), sizeof(#x) == n), "")
+CHECK(legacy::f(1),13);
+{MAIN}"#
+    );
+    assertion(&source, "expansion", &[("legacy::f", "root")]);
+}
+
+#[test]
+fn wp509_constexpr_template_argument_change_stays_unattributed() {
+    // Flip to a rung-1 refutation and publication of spare once Kiln
+    // connects the changed template argument to the literal that fed it.
+    let source = format!(
+        r"{F}constexpr int len(const char* s) {{ int n = 0; while (s[n]) ++n; return n; }}
+#define CHECK(x) ((void)(x), len(#x))
+template<int N> struct Pick {{ static int v() {{ return N; }} }};
+int main() {{ return Pick<(CHECK(legacy::f(1)))>::v(); }}
+namespace legacy {{ int spare; }}
+"
+    );
+    let root = test_root("wp509-constexpr");
+    let summary = run_with_options(&root, "6", &source, "", &[], &["--site-ladders"]);
+    let map = report(&summary);
+    let [failure] = rows(&rows(map, "blame")[0], "refutations") else { panic!() };
+    assert_eq!(get_str(failure, "reason"), Some("finding"));
+    assert_eq!(get_str(failure.get("evidence").unwrap(), "kind"), Some("Changed"));
+    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+    assert_eq!(failure.get("target"), Some(&Value::Null));
+    let site = rows(map, "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(source.find("legacy::f").unwrap() as u64))
+        .unwrap();
+    assert_eq!(get_u64(site, "rung"), Some(0));
+    assert!(rows(site, "refutations").is_empty());
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!() };
+    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
+    assert!(rows(&summary, "changed_files").is_empty());
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
