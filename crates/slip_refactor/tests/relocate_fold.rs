@@ -8553,3 +8553,21 @@ fn wp429_instantiated_noexcept_counts_as_use() {
     assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(out.t2_entities.iter().any(|entity| entity.name.contains("Hook::external_only")));
 }
+
+#[test]
+fn wp466_a_file_cut_keeps_a_macro_opening_writable() {
+    for (header, expected) in [("m.h", true), ("dep/m.h", false)] {
+        let source = format!("#include \"{header}\"\nOPEN\nint mover = 1;\n}}\n");
+        let fixture = Fixture::build(
+            "wp466-macro-cut",
+            &[(header, "#define OPEN namespace legacy {\n"), ("a.cpp", &source)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fixture.opts();
+        opts.physical_only = true;
+        let folded = fixture.fold_with(&mut opts).unwrap();
+        let mover = fixture.key_named("legacy::mover");
+        assert_eq!(folded.mover_units.contains(&mover), expected, "{header}");
+        assert_eq!(folded.stayer_units.contains(&mover), !expected, "{header}");
+    }
+}

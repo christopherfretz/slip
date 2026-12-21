@@ -855,6 +855,23 @@ case "$cmd" in
     cat "$STAGE/toolchain.json"
     exit 0
     ;;
+  plan)
+    store=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --store) store="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    mkdir -p "$store"
+    cp -R "$STAGE/store/." "$store/"
+    if [ -f "$STAGE/filter-plan-id" ]; then
+      echo "plan $(cat "$STAGE/filter-plan-id")"
+    else
+      echo "plan {plan_id}"
+    fi
+    exit 0
+    ;;
   migrate)
     sub="$1"
     shift
@@ -2781,6 +2798,8 @@ fn wp404_moved_pct_and_stayer_census() {
     assert!(transcript.contains("): moved=88.1%(37/42) wrong=0 "), "{transcript}");
     let point = read_json(&history_path(&fx.repo, "mini"));
     assert_eq!(get_field(&point, "moved_pct"), Some(&Value::Float(88.1)));
+    assert!(point.get("written_declarations").is_none());
+    assert!(!transcript.contains("moved_written="));
     let result = fixture_result(&fx);
     assert_eq!(get_field(&result, "moved_pct"), Some(&Value::Float(88.1)));
     let path = fx.stage.join("summary.json");
@@ -7013,6 +7032,35 @@ fn wp287_verify_blame_lines_and_json() {
     }
 }
 
+fn stage_filter_plan_with_excluded(
+    stage: &Path,
+    entry_idx: u64,
+    file: &Path,
+    reason: Reason,
+    detail: &str,
+) {
+    let store = Store::open(&stage.join("store"), Access::Exclusive).unwrap();
+    let plan = Plan {
+        tool_slip: "0.1.0".into(),
+        tool_kiln: "kiln-test".into(),
+        closed_world: false,
+        configurations: vec![Configuration {
+            name: "default".into(),
+            database: FileRef { path: b"/db".to_vec(), size: 2, content: content_digest(b"[]") },
+        }],
+        observers: Vec::new(),
+        excluded: vec![Excluded {
+            configuration: 0,
+            entry: entry_idx,
+            file: file.display().to_string().into_bytes(),
+            reason,
+            detail: detail.to_owned(),
+        }],
+    };
+    let id = store.publish_plan(&plan.to_bytes()).unwrap();
+    fs::write(stage.join("filter-plan-id"), id.to_string()).unwrap();
+}
+
 #[test]
 fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on() {
     let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
@@ -7024,6 +7072,7 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
         Value::Array(arr) => arr,
         other => panic!("expected array: {other:?}"),
     };
+    let asm_idx = entries.len() as u64;
     let asm_str = asm_path.display().to_string();
     entries.push(object(&[
         ("directory", Value::Str(fx.layout.build.display().to_string())),
@@ -7038,6 +7087,13 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
         ),
     ]));
     write_json(&db_path, &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm_path,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
 
     // Mark assumptions enabled on the staged closed-world summary (as `slip`
     // sees once the `.S` entry is left out).
@@ -7081,12 +7137,12 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
     assert!(!handed_db.contains("fast_asm.S"), "filtered db must omit .S:\n{handed_db}");
     assert!(handed_db.contains("ok_tu.cpp"), "filtered db must keep C++:\n{handed_db}");
     assert!(
-        out.contains("db_entries_left_out=1(.S)") && out.contains("fast_asm.S"),
+        out.contains("db_entries_left_out=1(not_a_compile)") && out.contains("fast_asm.S"),
         "expected left-out log and result label:\n{out}"
     );
     assert!(out.contains("assumptions=on"), "expected assumptions=on:\n{out}");
     let target_line = targets::line(&migrated.point, None);
-    assert!(target_line.contains("db_entries_left_out=1(.S)"), "{target_line}");
+    assert!(target_line.contains("db_entries_left_out=1(not_a_compile)"), "{target_line}");
     assert!(target_line.contains("assumptions=on"), "{target_line}");
 
     // Also verify `assumptions=off(...)` surfaces on result lines when disabled.
@@ -7125,6 +7181,14 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         let fx = target_fixture();
         let path = fx.stage.join("summary.json");
         let mut summary = read_json(&path);
+        // WP-466. Distinct denominators catch a mixed ratio in either direction.
+        let written = object(&[
+            ("movers", Value::Int(2)),
+            ("stayers", Value::Int(1)),
+            ("moved_pct", Value::Float(66.7)),
+        ]);
+        *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
+            written.clone();
         *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
         *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
         *edit_field(&mut summary, "rounds_run") = Value::Int(1);
@@ -7167,17 +7231,27 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         let transcript = String::from_utf8(out).unwrap();
         let line = transcript.lines().find(|l| l.starts_with(prefix)).unwrap();
         assert!(line.contains("site_ladders=true judge_rounds=2"), "{line}");
+        assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
         assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
         let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
         let table = if target {
-            targets::render_table(&BTreeMap::from([("mini-all".into(), points)]))
+            let histories = BTreeMap::from([("mini-all".into(), points)]);
+            let svg = targets::render_svg(&histories);
+            assert!(
+                svg.contains("moved % (owned entities)")
+                    && svg.contains("moved % (written declarations)")
+            );
+            targets::render_table(&histories)
         } else {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
+            assert_eq!(doc.get("written_declarations"), Some(&written));
+            assert_eq!(doc.get("moved_pct"), Some(&Value::Float(88.1)));
             assert_eq!(doc.get("site_ladders"), Some(&Value::Bool(true)));
             assert_eq!(get_u64(&doc, "judge_rounds"), Some(2));
             assert_eq!(get_u64(&doc, "judge_rounds_limit"), Some(7));
@@ -7209,15 +7283,16 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
 }
 
 /// WP-481 F2 (M8): `targets::run` closure path (`--no-tests`) leaves out `.S`
-/// entries from the closure database, logs each left-out path, and reports
-/// `db_entries_left_out=1(.S)` on the outcomes line, target line, and result
-/// JSON.
+/// entries excluded by `slip plan` from the closure database, logs each
+/// left-out path, and reports `db_entries_left_out=1(assembler-with-cpp)` on
+/// the outcomes line, target line, and result JSON.
 #[test]
 fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
     let fx = target_fixture();
     let asm = fx.layout.src.join("fast_asm.S");
     fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
     let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    let asm_idx = entries.len() as u64;
     entries.push(Value::Object(vec![
         ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
         (
@@ -7231,6 +7306,13 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
         ("file".to_owned(), Value::Str(asm.display().to_string())),
     ]));
     write_json(&fx.layout.database(), &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
 
     let unit = |name: &str| fx.layout.src.join(name).display().to_string();
     let reply = fx.stage.join("file-api-reply");
@@ -7286,21 +7368,21 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
     let transcript = String::from_utf8_lossy(&out).into_owned();
     assert!(passed.is_ok(), "{passed:?}\n{transcript}");
     assert!(
-        transcript.contains("database filter: db_entries_left_out=1(.S)")
-            && transcript.contains("left out (.S): fast_asm.S"),
+        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
+            && transcript.contains("left out (not_a_compile): fast_asm.S"),
         "closure log must name left-out assembly entry:\n{transcript}"
     );
     let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
     assert!(
-        outcomes.contains("db_entries_left_out=1(.S)"),
-        "outcomes line must carry db_entries_left_out=1(.S):\n{transcript}"
+        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
+        "outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
     );
     let tline = target_line(&out);
-    assert!(tline.contains("db_entries_left_out=1(.S)"), "target line: {tline}");
+    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target line: {tline}");
     let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
     assert_eq!(
         get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
-        Some("db_entries_left_out=1(.S)"),
+        Some("db_entries_left_out=1(not_a_compile)"),
         "{doc:?}"
     );
     let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
@@ -7310,9 +7392,10 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
     assert!(!filtered_db.contains("fast_asm.S"), "filtered db must omit .S:\n{filtered_db}");
 }
 
-/// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries,
-/// logs each left-out path, and reports `db_entries_left_out=1(.S)` on the
-/// outcomes line, target line, and result JSON.
+/// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries
+/// excluded by `slip plan`, logs each left-out path, and reports
+/// `db_entries_left_out=1(assembler-with-cpp)` on the outcomes line, target
+/// line, and result JSON.
 #[test]
 fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
     let fx = target_fixture();
@@ -7324,6 +7407,7 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
     let asm = fx.layout.src.join("fast_asm.S");
     fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
     let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    let asm_idx = entries.len() as u64;
     entries.push(Value::Object(vec![
         ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
         (
@@ -7337,6 +7421,13 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
         ("file".to_owned(), Value::Str(asm.display().to_string())),
     ]));
     write_json(&fx.layout.database(), &Value::Array(entries));
+    stage_filter_plan_with_excluded(
+        &fx.stage,
+        asm_idx,
+        &asm,
+        Reason::NotACompile,
+        "input `fast_asm.S` is not a source file",
+    );
     let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
     write_file_api_reply(
         &fx.stage.join("file-api-reply"),
@@ -7352,21 +7443,48 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
     let (r, transcript) = tests_run(&fx, &env, &opts);
     assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
     assert!(
-        transcript.contains("database filter: db_entries_left_out=1(.S)")
-            && transcript.contains("left out (.S): fast_asm.S"),
+        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
+            && transcript.contains("left out (not_a_compile): fast_asm.S"),
         "target_tests log must name left-out assembly entry:\n{transcript}"
     );
     let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
     assert!(
-        outcomes.contains("db_entries_left_out=1(.S)"),
-        "target_tests outcomes line must carry db_entries_left_out=1(.S):\n{transcript}"
+        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
+        "target_tests outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
     );
     let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
     assert_eq!(
         get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
-        Some("db_entries_left_out=1(.S)"),
+        Some("db_entries_left_out=1(not_a_compile)"),
         "{doc:?}"
     );
     let tline = target_line(transcript.as_bytes());
-    assert!(tline.contains("db_entries_left_out=1(.S)"), "target_tests line: {tline}");
+    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target_tests line: {tline}");
+}
+
+/// WP-466. A written census cannot borrow the entity share, even when
+/// all entity counts and the pin inventory still balance.
+#[test]
+fn wp466_written_share_uses_only_written_counts() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") = object(&[
+        ("movers", Value::Int(2)),
+        ("stayers", Value::Int(1)),
+        ("moved_pct", Value::Float(88.1)),
+    ]);
+    write_json(&path, &summary);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("written_declarations.moved_pct"))
+    );
+    *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") = object(&[
+        ("movers", Value::Int(0)),
+        ("stayers", Value::Int(0)),
+        ("moved_pct", Value::Null),
+    ]);
+    write_json(&path, &summary);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    assert!(String::from_utf8(out).unwrap().contains("moved=88.1%(37/42) moved_written=- "));
 }

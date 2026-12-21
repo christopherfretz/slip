@@ -4,21 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse, ReadingFact};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Facts {
     definitions: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), Site>>,
     reading_groups: BTreeMap<Vec<u8>, Vec<(u32, usize)>>,
     declarations: Decisions,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Site {
     seen: BTreeSet<u32>,
     roots: BTreeSet<(Vec<u8>, u64)>,
     cause: Option<&'static str>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Decisions {
     refusals: BTreeMap<Vec<u8>, BTreeMap<u64, &'static str>>,
 }

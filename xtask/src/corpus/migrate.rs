@@ -815,7 +815,8 @@ pub fn run_recorded(
     let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
         let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
         let (filtered, left_out) =
-            super::targets::filter_database_paths_with_report(&db, &opts.only).map_err(e)?;
+            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
+                .map_err(e)?;
         super::targets::log_left_out(out, &left_out);
         effective_opts = opts.clone();
         effective_opts.database = Database::Filtered(filtered);
@@ -1670,7 +1671,7 @@ fn execute_run(
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
          clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
         totals.total,
-        moved_text(summary.pins.movers, summary.pins.stayers),
+        summary.pins.moved_text(),
         totals.wrong,
         totals.broken,
         totals.frozen,
@@ -1923,6 +1924,9 @@ fn execute_run(
         fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
     }
     if let Value::Object(fields) = &mut result_doc {
+        if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
+            fields.push(("written_declarations".to_owned(), written.clone()));
+        }
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(tag) = &left_out_tag {
@@ -1984,6 +1988,9 @@ fn execute_run(
     history.extend(judge_fields(opts, used));
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
+    if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
+        history.push(("written_declarations", written.clone()));
+    }
     history.extend(asked_fields(
         policy.as_ref().map(|(_, c)| *c),
         witnesses.as_deref(),
@@ -2274,6 +2281,11 @@ pub fn verify_blame_lines(b: &VerifyBlame) -> Vec<String> {
         lines.push(format!("verify overlay_read (read/not_read): {}", parts.join("; ")));
     }
     lines
+}
+
+/// WP-466. Always read both counts from one census.
+pub(super) fn movement(census: &Value) -> Option<(u64, u64)> {
+    Some((get_u64(census, "movers")?, get_u64(census, "stayers")?))
 }
 
 /// WP-404: `moved %` with its counts, `32.3%(916/2840)`, or `-` with no units.
@@ -3300,6 +3312,14 @@ fn check_census(census: &Value, last: Option<&Value>) -> Result<(), String> {
     let bad = |what: &str| Err(format!("migration summary `stayer_census`: {what}"));
     let movers = summary_number(census, "movers")?;
     let stayers = summary_number(census, "stayers")?;
+    if let Some(written) = census.get("written_declarations") {
+        let moved = summary_number(written, "movers")?;
+        let stayed = summary_number(written, "stayers")?;
+        let expected = moved_pct(moved, stayed).map_or(Value::Null, Value::Float);
+        if written.get("moved_pct") != Some(&expected) {
+            return bad("written_declarations.moved_pct disagrees with its own counts");
+        }
+    }
     let (by_rule, rule_sum) = round_counts(census, "by_rule")?;
     let (_, pinned_sum) = round_counts(census, "pinned_by_class")?;
     if let Some(last) = last
@@ -3398,6 +3418,14 @@ impl PinRecord {
             rec.floor_files = summary_number(last, "pin_none_files")?;
         }
         Ok(rec)
+    }
+
+    fn moved_text(&self) -> String {
+        let owned = moved_text(self.movers, self.stayers);
+        match self.stayer_census.get("written_declarations").and_then(movement) {
+            Some((m, s)) => format!("{owned} moved_written={}", moved_text(m, s)),
+            None => owned,
+        }
     }
 
     /// WP-404: see [`moved_pct`].

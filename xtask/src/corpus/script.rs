@@ -419,7 +419,9 @@ fn select(
         let database = if t.only.is_empty() {
             db
         } else {
-            let (filtered, left_out) = targets::filter_database_paths_with_report(&db, &t.only)?;
+            let slip = env.find_slip(repo, o.slip.as_deref())?;
+            let (filtered, left_out) =
+                targets::filter_database_paths_with_plan(&slip, &db, &t.only, &crun.work)?;
             targets::log_left_out(out, &left_out);
             filtered
         };
@@ -473,8 +475,9 @@ fn select(
         }
         None => {
             // No baseline is wanted: the closures of a scratch configure.
+            let slip = env.find_slip(repo, o.slip.as_deref())?;
             let scratch = crun.work.join("closure");
-            let sel = targets::closure_selection(t, row, shared, &scratch, env, out)?;
+            let sel = targets::closure_selection(t, row, shared, &scratch, &slip, env, out)?;
             if !o.keep {
                 slip_run::remove_tree(&crun.work, &scratch)?;
             }
@@ -501,8 +504,9 @@ fn select(
     for x in &t.excluded {
         selected.remove(&x.subject);
     }
+    let slip = env.find_slip(repo, o.slip.as_deref())?;
     let targets::FilteredDatabase { database, missing, left_out } =
-        targets::filter_database_with_report(&db, &shared.src, &selected)?;
+        targets::filter_database_with_plan(&slip, &db, &shared.src, &selected, &crun.work)?;
     say(
         out,
         &format!(
