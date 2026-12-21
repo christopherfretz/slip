@@ -235,8 +235,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     };
     // Publish only after the parse and its callback have both succeeded.
     if !params.declared.rules().is_empty() {
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, post.ownership_pending.as_ref())?;
+        shard.pending_sites = crate::migrate_run::pending::publish(
+            store,
+            post.ownership_pending.as_ref().or(post.applied_pending.as_ref()),
+        )?;
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
     post.counters.append(&mut shard.counters);
@@ -1525,6 +1527,8 @@ struct Post {
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
     ownership_pending: Option<slip_digest::OwnershipPending>,
+    /// Input sites remain available in section 52 even for applied causes.
+    applied_pending: Option<slip_digest::OwnershipPending>,
     /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
     /// conditional groups hidden by a command-line `-D` or `-U` under a
     /// non-empty rule table, and their summed count for
@@ -1728,6 +1732,7 @@ impl Post {
             relaxed_stats: RelaxedStats::default(),
             indeterminate_attempts: Vec::new(),
             ownership_pending,
+            applied_pending: output.applied_pending.filter(|_| counted),
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
@@ -1772,7 +1777,6 @@ impl Post {
             by_kind,
             operands_one_sided,
             mut names,
-            name_strings: _,
             unstable,
             panicked,
             pre_unmarked,
@@ -1782,27 +1786,20 @@ impl Post {
             existing_use,
             token_homes,
             ownership,
-            relaxed_units: _,
-            attempts: _,
-            relax_scope: _,
             relaxed,
             relaxed_stats,
-            indeterminate_attempts: _,
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
             cmdline_once_guard_count,
             read_only_cuts,
-            outcome_keys: _,
-            nominations: _,
-            nomination_witnesses: _,
-            nominees: _,
             outcome,
             one_sided_derived,
             not_waived,
             finding_causes,
             blame,
+            ..
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         push_optional_counters(

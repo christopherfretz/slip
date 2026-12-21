@@ -2162,9 +2162,11 @@ fn run_decided<R>(
         return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
     }
     let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
-    // The causes the decision dropped (no rule matched a key of the unit):
-    // outside the digests, for the run (WP-180 fix round 4, MF-D1).
-    let ownership_pending = w.dropped_pending();
+    // There is one decision for the whole walk, including a forced
+    // rerun after a late match. Only a dropped cause yields section 44.
+    let evidence = w.pending_evidence();
+    let (ownership_pending, applied_pending) =
+        if w.owned_state.pending_applied { (None, evidence) } else { (evidence, None) };
     // WP-180 limit (iii) option (c): command-line-hidden read-only skipped
     // groups under a non-empty rule table (outside the digests; count + notes,
     // no refusal).
@@ -2207,6 +2209,7 @@ fn run_decided<R>(
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending,
+        applied_pending,
         cmdline_skipped_groups,
         predefine_skipped_includes,
         cmdline_once_guard_skips,

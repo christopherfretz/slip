@@ -360,6 +360,7 @@ fn s8_5_cause_counters() {
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending: None,
+        applied_pending: None,
         cmdline_skipped_groups: Vec::new(),
         predefine_skipped_includes: 0,
         cmdline_once_guard_skips: 0,

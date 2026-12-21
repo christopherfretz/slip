@@ -1050,8 +1050,17 @@ fn map_shard_survey(
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
+        let applied = output.applied_pending.as_ref();
+        if let Some(sites) = applied.filter(|p| !p.groups.is_empty()) {
+            shard.counters.push(Counter {
+                name: crate::migrate_run::pending::APPLIED.to_owned(),
+                value: sites.groups.len() as u64,
+            });
+        }
+        shard.pending_sites = crate::migrate_run::pending::publish(
+            store,
+            output.ownership_pending.as_ref().or(applied),
+        )?;
         let cover_records = cover_records
             .as_deref()
             .map(|bytes| {

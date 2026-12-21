@@ -427,3 +427,6 @@ fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
         }
     }
 }
+
+#[path = "wp553_pending.rs"]
+mod wp553_pending;

@@ -149,6 +149,7 @@ fn publishable(
     checked.sites.len() == slots
         && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
         && verdict.rejected.is_empty()
+        && !verdict.issues.iter().any(|i| i.cause == "ownership_pending")
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)
@@ -764,15 +765,13 @@ impl Projection {
             } else {
                 driver.take_ladder_round(basis.store)?
             };
-            let (report, checked, cpu) = basis.compare(
+            let (report, checked, verdict, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
                 (&declared, declared_id),
                 &sites,
                 err,
             )?;
-            let verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             self.tag_diagnostics(context.table, &verdict, &overlay);
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
@@ -903,12 +902,40 @@ impl Projection {
                 points.entry(index).or_default().insert(off);
             }
         }
-        self.trials.attribute_openings(overlay, &points, failures);
+        self.attribute_points(overlay, &keys, &points, "diagnostic", failures);
+        // A changed skipped group refutes only the edit to its actual
+        // condition or macro definition, never the entire reader.
+        points.clear();
+        for issue in &verdict.issues {
+            if let super::issues::Source::Pending { file, lo, .. } = issue.source {
+                points.entry(file).or_default().insert(lo);
+            }
+        }
+        if !points.is_empty() {
+            self.attribute_points(
+                overlay,
+                &BTreeSet::new(),
+                &points,
+                "ownership_pending",
+                failures,
+            );
+        }
+    }
+
+    fn attribute_points(
+        &self,
+        overlay: &Overlay,
+        keys: &BTreeSet<Digest>,
+        points: &BTreeMap<usize, BTreeSet<u64>>,
+        reason: &'static str,
+        failures: &mut BTreeMap<Site, &'static str>,
+    ) {
+        self.trials.attribute_openings(overlay, points, failures);
         if keys.is_empty() && points.is_empty() {
             return;
         }
         for (at, l) in &self.ladders.sites {
-            if !l.subjects.is_disjoint(&keys) {
+            if !l.subjects.is_disjoint(keys) {
                 failures.entry(at.clone()).or_insert("finding");
             }
             let (path, lo, hi) = match at {
@@ -928,7 +955,7 @@ impl Projection {
                 })
             };
             if hits {
-                failures.insert(at.clone(), "diagnostic");
+                failures.insert(at.clone(), reason);
             }
         }
     }
