@@ -63,6 +63,8 @@ struct Element {
     cause: Option<usize>,
     state: &'static str,
     harmed: BTreeSet<Digest>,
+    grew: bool,
+    progress: bool,
     deferred: bool,
     reapplied: usize,
     isolation: Option<isolation::Evidence>,
@@ -84,7 +86,7 @@ impl Element {
         ]);
     }
 
-    fn json(&self) -> Value {
+    fn json(&self, provisional: bool) -> Value {
         json_obj(vec![
             ("id", json_u64(self.id as u64)),
             ("birth_context", birth::ids(&self.birth)),
@@ -113,7 +115,17 @@ impl Element {
             ("first_diagnostic", self.signals.first.map_or(Value::Null, Value::Bool)),
             ("readers", keys(&self.signals.readers)),
             ("skipped", self.skipped.clone()),
-            ("state", Value::Str(self.state.into())),
+            (
+                "state",
+                Value::Str(
+                    if provisional && self.state == "accepted" {
+                        "provisional"
+                    } else {
+                        self.state
+                    }
+                    .into(),
+                ),
+            ),
             ("deferred", Value::Bool(self.deferred)),
             ("reapplied", json_u64(self.reapplied as u64)),
             ("isolation", self.isolation.as_ref().map_or(Value::Null, isolation::Evidence::json)),
@@ -129,7 +141,9 @@ impl Element {
 
 #[derive(Default)]
 pub(super) struct Audit {
+    advances: advance::Advances,
     contexts: BTreeMap<(u64, Origin), birth::Parents>,
+    context_readers: BTreeMap<(u64, Origin), BTreeSet<Digest>>,
     excluded: BTreeSet<(u64, Origin)>,
     present: birth::Parents,
     elements: Vec<Element>,
@@ -140,6 +154,7 @@ pub(super) struct Audit {
     measured: Vec<usize>,
     solo: bool,
     judged: u64,
+    pub(super) dependencies: withdraw::Dependencies,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
     pub(super) replay: Option<u64>,
@@ -183,6 +198,8 @@ impl Audit {
             cause: None,
             state: "trial",
             harmed: BTreeSet::new(),
+            grew: false,
+            progress: false,
             deferred: false,
             reapplied: 0,
         });
@@ -213,7 +230,7 @@ impl Audit {
     }
 
     pub(super) fn json(&self) -> Value {
-        Value::Array(self.elements.iter().map(Element::json).collect())
+        Value::Array(self.elements.iter().map(|e| e.json(self.provisional(e.id))).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -298,6 +315,8 @@ impl Audit {
             cause,
             state,
             harmed: BTreeSet::new(),
+            grew: false,
+            progress: false,
             deferred: false,
             reapplied: 0,
             isolation: None,
@@ -628,6 +647,10 @@ impl Audit {
                 ("elements", Value::Array(links)),
             ]));
         }
+        if !previous.rejected.is_disjoint(&current.rejected) {
+            blame.report_unplaced();
+        }
+        self.compare_sites(&trial, previous, current, ladders, table, blame);
         self.measured.clone_from(&trial);
         self.settle_trials(trial, current, blame);
     }
@@ -644,7 +667,7 @@ impl Audit {
                 Origin::Site(site) => current.refuted.contains(site),
                 Origin::Unit(k) => blame.units.contains_key(k),
             };
-            e.state = if still_refuted {
+            e.state = if e.grew || still_refuted {
                 "refuted"
             } else if !blame.uncharged.is_empty() {
                 "unattributed"
@@ -663,6 +686,8 @@ impl Audit {
     }
 }
 
+mod advance;
+mod own;
 mod schedule;
 
 // Decisions use the same participant join and first diagnostic as the audit.
@@ -794,6 +819,10 @@ impl Decisions {
 }
 
 impl Element {
+    fn useful(&self) -> bool {
+        self.progress && self.harmed.is_empty()
+    }
+
     fn direct_rejection(&self, blame: &blame::Round, ladders: &Ladders) -> bool {
         self.requesters.values().any(|r| r.spent.is_some())
             || match &self.origin {

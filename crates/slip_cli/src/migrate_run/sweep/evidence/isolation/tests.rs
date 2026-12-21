@@ -2,6 +2,7 @@
 //! present in each projection, independently of the audit's claimed subset.
 use super::*;
 mod wp528;
+mod wp534;
 use slip_model::migrate::MigrateRule;
 
 const THIRD: Digest = Digest([31; 32]);
@@ -29,6 +30,7 @@ struct Run {
     table: Physical,
     pins: BTreeSet<Digest>,
     reverse: bool,
+    extra_live: BTreeSet<Digest>,
     next_map: Option<Ladders>,
     round: u64,
 }
@@ -44,6 +46,7 @@ impl Run {
             table,
             pins: BTreeSet::new(),
             reverse: false,
+            extra_live: BTreeSet::new(),
             round: 1,
             next_map: None,
         }
@@ -61,14 +64,23 @@ impl Run {
         failure: Option<Site>,
         diagnostics: &[&str],
     ) -> (blame::Round, bool) {
+        self.judge_votes(rejected, failure, diagnostics, blame::Round::default())
+    }
+
+    fn judge_votes(
+        &mut self,
+        rejected: &[Digest],
+        failure: Option<Site>,
+        diagnostics: &[&str],
+        mut blame: blame::Round,
+    ) -> (blame::Round, bool) {
         self.round += 1;
         let p = &mut self.p;
         p.last_round = self.round;
         p.trace.decisions.pass = self.round;
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &self.table, rule: &rule };
-        let mut blame = blame::Round::default();
-        for &message in diagnostics {
+        for (ordinal, &message) in diagnostics.iter().enumerate() {
             let d =
                 crate::verify_diagnostics::Diagnostic { message: message.into(), sites: vec![] };
             let overlay = Overlay {
@@ -79,7 +91,9 @@ impl Run {
                 spelling_roles: vec![],
                 residue: vec![],
             };
-            blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
+            let row = blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
+            *blame.diagnostic_rows.entry((THIRD, row)).or_default() += 1;
+            blame.unlocated.insert((THIRD, ordinal), row);
         }
         if let Some(at) = failure {
             blame.binding(at, false);
@@ -93,7 +107,10 @@ impl Run {
         if self.pins.contains(&KEY) && rejected.contains(&OTHER) {
             blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
         }
-        let live = if self.tracks.is_empty() { BTreeSet::new() } else { BTreeSet::from([KEY]) };
+        let mut live = self.extra_live.clone();
+        if !self.tracks.is_empty() {
+            live.insert(KEY);
+        }
         if !self.tracks.is_empty() {
             p.capture_birth(self.round, &self.tracks, &self.table, &self.pins, &mut blame);
         }
@@ -423,7 +440,7 @@ fn wp523_fresh_spelling_advances_the_control_before_the_next_solo() {
 }
 
 #[test]
-fn wp523_rejected_reader_charges_only_additional_evidence() {
+fn wp534_isolated_new_diagnostic_requires_a_measured_difference() {
     for (rows, harm) in [
         (&["a", "b"][..], false),
         (&["a"][..], false),
@@ -501,4 +518,53 @@ fn wp523_accepted_retarget_cannot_restore_an_old_map_over_a_conflicting_pin() {
     assert_eq!(run.elements()[1].state, "unavailable");
     assert_eq!(run.p.trace.replacement, Some(BTreeSet::new()));
     assert_eq!(run.p.ladders, planned);
+}
+
+#[test]
+fn wp534_only_new_unattributed_rows_isolate_the_current_writes() {
+    for reverse in [false, true] {
+        let (mut run, slots) = pairs(2, false);
+        run.reverse = reverse;
+        let before = run.p.trace.ledger.previous.as_mut().unwrap();
+        before.accepted.remove(&THIRD);
+        before.rejected.insert(THIRD);
+        let mut comparisons = 0;
+        for _ in 0..6 {
+            let bad = run.writes().contains_key(&slots[1]);
+            let rows: &[&str] = if bad { &["ambiguous"] } else { &[] };
+            let (pass, more) = run.judge_rows(&[THIRD], None, rows);
+            assert!(pass.newly_rejected.is_empty());
+            let row = pass.isolation.unwrap();
+            assert_eq!(row.get("cause").unwrap().as_str(), Some("unattributed_new_diagnostic"));
+            assert_eq!(row.get("diagnostic_readers"), Some(&keys(&BTreeSet::from([THIRD]))));
+            if matches!(row.get("stage").unwrap().as_str(), Some("control" | "accepted" | "harm")) {
+                comparisons += 1;
+            }
+            assert_eq!(row.get("diagnostic_comparisons"), Some(&json_u64(comparisons)));
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(comparisons, 3);
+        assert_eq!(run.elements()[0].state, "accepted");
+        assert_eq!(run.elements()[1].state, "refuted");
+        assert_eq!(run.elements()[1].harmed, BTreeSet::from([THIRD]));
+        assert!(run.writes().contains_key(&slots[0]));
+        assert!(!run.writes().contains_key(&slots[1]));
+    }
+}
+
+#[test]
+fn wp534_repeated_diagnostic_requires_an_additional_occurrence() {
+    for extra in [false, true] {
+        let (mut run, _) = pairs(1, false);
+        let pending = std::mem::take(&mut run.p.trace.ledger.audit.pending);
+        assert!(!run.judge_rows(&[THIRD], None, &["earlier"]).1);
+        run.p.trace.ledger.audit.pending = pending;
+        let rows: &[&str] = if extra { &["earlier", "earlier"] } else { &["earlier"] };
+        let (pass, more) = run.judge_rows(&[THIRD], None, rows);
+        assert_eq!(more, extra);
+        assert_eq!(pass.isolation.is_some(), extra);
+        assert_eq!(run.elements()[0].state, if extra { "unattributed" } else { "accepted" });
+    }
 }

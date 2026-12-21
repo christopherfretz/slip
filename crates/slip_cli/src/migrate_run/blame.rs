@@ -548,8 +548,16 @@ fn run_wide(
     ])
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum Vote {
+    Diagnostic,
+    Finding(Digest),
+    Binding,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Signals {
+    pub counts: BTreeMap<(Digest, Vote), usize>,
     pub readers: BTreeSet<Digest>,
     pub helped: BTreeSet<Digest>,
     pub first: Option<bool>,
@@ -581,6 +589,11 @@ pub(super) struct Round {
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub rejection_rows: Rows,
+    // Stable diagnostic identities include normalized spans and preserve repeats.
+    pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
+    pub unlocated: BTreeMap<(Digest, usize), Digest>,
+    pub unedited_diagnostics: BTreeMap<(Digest, usize), (Digest, Site)>,
+    pub new_unlocated: BTreeSet<Digest>,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
     pub reused_from: Option<u64>,
@@ -595,9 +608,25 @@ pub(super) struct Round {
     pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
+    unplaced_rows: BTreeMap<&'static str, Vec<Value>>,
 }
 
 impl Round {
+    pub fn report_unplaced(&mut self) {
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.get("blame").and_then(Value::as_str) != Some("unattributed") {
+                continue;
+            }
+            let cause = match row.get("reason").and_then(Value::as_str) {
+                Some("diagnostic") => "no_unique_preimage_site",
+                Some("finding") => "no_unique_finding_target",
+                Some("rejected_reader") => "no_judge_record",
+                _ => "no_ownership_or_spelling_target",
+            };
+            self.unplaced_rows.entry(cause).or_default().push(json_u64(index as u64));
+        }
+    }
+
     pub fn exclude_sites(&mut self, excluded: &BTreeSet<Site>) {
         if excluded.is_empty() {
             return;
@@ -624,6 +653,8 @@ impl Round {
         let row = self.sites.entry(at.clone()).or_default();
         row.vote = true;
         row.readers.extend(readers);
+        // This projects an existing rejection to the responsible repair.
+        // Its diagnostic or finding already counts at the observed site.
         row.helped.extend(readers);
         self.failures.entry(at.clone()).or_insert("repair");
     }
@@ -641,15 +672,19 @@ impl Round {
         );
     }
 
-    fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
-        let name = target.name();
-        let signals = match &target {
+    fn signals(&mut self, target: &Target) -> Option<&mut Signals> {
+        match target {
             Target::Edited(at) | Target::Unedited(at) => {
                 Some(self.sites.entry(at.clone()).or_default())
             }
             Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
             Target::Unattributed => None,
-        };
+        }
+    }
+
+    fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
+        let name = target.name();
+        let signals = self.signals(&target);
         if let Some(signals) = signals {
             signals.readers.extend(reader);
             // A placed ownership issue is a direct judgment on the
@@ -697,6 +732,13 @@ impl Round {
         report: &slip_verify::run::Report,
         evidence: &crate::verify_diagnostics::Evidence,
     ) {
+        // Candidate slot comparisons supplied these exact observers
+        // before any diagnostic, finding or repair votes were added.
+        for s in self.sites.values_mut() {
+            for &reader in &s.helped {
+                s.counts.insert((reader, Vote::Binding), 1);
+            }
+        }
         self.coverage(&evidence.diagnosed);
         if rejected.accepts() {
             return;
@@ -730,7 +772,10 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
-                self.rejection_rows.finding(id, f, image);
+                let row = self.rejection_rows.finding(id, f, image);
+                if let Some(signals) = self.signals(&target) {
+                    *signals.counts.entry((id, Vote::Finding(row))).or_default() += 1;
+                }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
@@ -758,7 +803,8 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            self.rejection_rows.diagnostic(id, d, index.image);
+            let row = self.rejection_rows.diagnostic(id, d, index.image);
+            *self.diagnostic_rows.entry((id, row)).or_default() += 1;
             let mut target = index.diagnostic(d);
             let first = ordinal == 0;
             let mut detail = diagnostic_detail(d);
@@ -796,17 +842,22 @@ impl Round {
                 }
                 self.first.insert(id, target.clone());
             }
-            let signals = match &target {
-                Target::Edited(at) | Target::Unedited(at) => {
-                    Some(self.sites.entry(at.clone()).or_default())
-                }
-                Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
-                Target::Unattributed => None,
-            };
-            if let Some(signals) = signals {
+            if let Some(signals) = self.signals(&target) {
+                *signals.counts.entry((id, Vote::Diagnostic)).or_default() += 1;
                 signals.first = Some(first || signals.first == Some(true));
                 if first {
                     signals.helped.insert(id);
+                }
+            }
+            if !unit.cut_short {
+                match &target {
+                    Target::Unattributed => {
+                        self.unlocated.insert((id, ordinal), row);
+                    }
+                    Target::Unedited(at) => {
+                        self.unedited_diagnostics.insert((id, ordinal), (row, at.clone()));
+                    }
+                    _ => {}
                 }
             }
             self.add(Some(id), "diagnostic", target, detail);
@@ -843,7 +894,7 @@ impl Round {
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }
-        json_obj(vec![
+        let mut fields = vec![
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
             ("run_wide", evidence),
@@ -858,7 +909,29 @@ impl Round {
             ("units_refuted", json_u64(self.units.len() as u64)),
             ("no_verdict", Value::Array(self.no_verdict.iter().map(digest).collect())),
             ("refutations", Value::Array(std::mem::take(&mut self.rows))),
-        ])
+        ];
+        if !self.unplaced_rows.is_empty() {
+            // Preserve the judge rows verbatim, including on a terminal
+            // replay. Row indices point to the exact original evidence.
+            let causes = std::mem::take(&mut self.unplaced_rows)
+                .into_iter()
+                .map(|(cause, rows)| {
+                    (
+                        cause,
+                        json_obj(vec![
+                            ("count", json_u64(rows.len() as u64)),
+                            ("rows", Value::Array(rows)),
+                        ]),
+                    )
+                })
+                .collect();
+            fields.push(("unattributed_by_cause", json_obj(causes)));
+            fields.push((
+                "unattributed_only",
+                Value::Bool(self.counts.iter().all(|(kind, n)| kind == "unattributed" || *n == 0)),
+            ));
+        }
+        json_obj(fields)
     }
 }
 
@@ -1053,6 +1126,19 @@ mod tests {
         let index = Index::new(&survey, &image, &ladders, &movers);
         assert_eq!(index.diagnostic(&note), Target::Edited(slot));
         assert_eq!(index.diagnostic(&diag(&[(Kind::Declaration, 1)])), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp534_diagnostic_words_cannot_supply_a_missing_site() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut error = diag(&[(Kind::Caret, 12)]);
+        error.message = "/src/pattern.h:1:1: no member named 'a'".into();
+        assert_eq!(index.diagnostic(&error), Target::Unattributed);
+        error.sites.clear();
+        assert_eq!(index.diagnostic(&error), Target::Unattributed);
+        error.sites = diag(&[(Kind::Caret, 5)]).sites;
+        assert_eq!(index.diagnostic(&error), Target::Unedited(range(2)));
     }
 
     #[test]

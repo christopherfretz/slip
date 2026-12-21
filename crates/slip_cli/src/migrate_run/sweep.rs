@@ -1198,6 +1198,7 @@ impl Projection {
             ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
             ("spent_repairs", self.trace.ledger.audit.spent()),
+            ("provisional_advances", self.trace.ledger.audit.advances()),
             ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
@@ -1211,7 +1212,7 @@ impl Projection {
             ),
             ("blame", Value::Array(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
-            ("withdrawal", self.withdrawal.json()),
+            ("withdrawal", self.withdrawal.json(&self.trace.ledger.audit.dependencies)),
             ("shared_writes", evidence::keys(&self.shared_writes)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("step_back_rounds", json_u64(self.steps)),
@@ -1670,6 +1671,7 @@ impl Projection {
                 basis.tracks,
                 &verdict,
                 &self.ladders,
+                self.trace.ledger.previous.as_ref().map(|j| &j.rejected),
             );
             self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // A rejected spelling steps first. On exhaustion, keep the

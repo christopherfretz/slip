@@ -283,6 +283,28 @@ fn wp518_pins_visible_openings_as_one_trial_before_withdrawal() {
     );
 }
 
+// WP-534 preserves the lost anchor's event across the pin replan.
+// Its disappearance does not withdraw a reader or a file.
+fn withdrawn_anchor(result: &Value, pair: &Value) {
+    let ladder = report(result);
+    let anchor = trial(ladder, "namespace_anchor");
+    assert_eq!(get_str(anchor, "state"), Some("withdrawn"));
+    let report = ladder.get("withdrawal").unwrap();
+    let [event] = rows(report, "events") else { panic!("{report:?}") };
+    assert_eq!(get_str(event, "cause"), Some("missing_parent"));
+    assert_eq!(event.get("element"), anchor.get("id"));
+    assert_eq!(event.get("verify_round"), anchor.get("verify_round"));
+    assert_eq!(event.get("evidence_round"), anchor.get("evidence_round"));
+    assert_eq!(rows(event, "parents"), std::slice::from_ref(pair.get("id").unwrap()));
+    let reader = unit(result, "/b.cpp").get("observer").unwrap();
+    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader));
+    assert_eq!(rows(report, "readers"), rows(event, "readers"));
+    assert!(rows(report, "entities").is_empty());
+    assert!(rows(report, "recheck_rounds").is_empty());
+    assert!(rows(result, "frozen_observers").is_empty());
+    assert_eq!(get_u64(result, "pins_added"), Some(1));
+}
+
 #[test]
 fn wp518_rejected_pair_anchors_the_readers_missing_view() {
     // The old side is visible only to the first reader. The added
@@ -316,7 +338,7 @@ fn wp518_rejected_pair_anchors_the_readers_missing_view() {
         rows(&rows(failed, "newly_rejected")[0], "elements"),
         std::slice::from_ref(pair.get("id").unwrap())
     );
-    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    withdrawn_anchor(&result, pair);
     assert_eq!(anchor.get("verify_round"), rows(pair, "spent_repairs")[0].get("verify_round"));
     let reader = rows(&result, "units")
         .iter()
@@ -395,7 +417,7 @@ fn wp523_an_unrelated_split_preserves_the_missing_nominee_vote() {
         trial(ladder, "namespace_anchor").get("verify_round"),
         rows(pair, "spent_repairs")[0].get("verify_round")
     );
-    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    withdrawn_anchor(&result, pair);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
 }
 
