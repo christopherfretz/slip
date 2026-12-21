@@ -75,8 +75,8 @@ impl Trials {
         }
     }
 
-    pub fn observed_all(&self, set: &EditSet) -> bool {
-        self.applied(set).all(|s| self.observed.contains_key(&s))
+    pub fn missing_imports<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
+        self.applied(set).filter(|s| !self.observed.contains_key(s))
     }
 
     pub(super) fn keys(&self, site: &Site) -> Vec<Digest> {

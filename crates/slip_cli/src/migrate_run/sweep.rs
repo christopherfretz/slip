@@ -1353,10 +1353,13 @@ impl Projection {
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
             let round = if choosing { driver.take_round()? } else { driver.take_gate_round()? };
-            let mut evidence = crate::verify_diagnostics::Evidence::new();
             let mut cpu = 0;
             let comparison =
                 driver.compare_imports(overlay_id, round, created, |round, created| {
+                    // Each comparison has its own evidence. In particular, a
+                    // shadow missing on the repeat cannot survive from the
+                    // first comparison of this image.
+                    let mut evidence = crate::verify_diagnostics::Evidence::new();
                     let declared = declare(applied, created)?;
                     let declared_id =
                         basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
@@ -1371,9 +1374,9 @@ impl Projection {
                     )?;
                     cpu += cost;
                     self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
-                    Ok(((report, checked), self.trials.created(&set)))
+                    Ok(((report, checked, evidence), self.trials.created(&set)))
                 })?;
-            let (round, (report, checked)) = match comparison {
+            let (round, (report, checked, evidence)) = match comparison {
                 std::ops::ControlFlow::Continue(ok) => ok,
                 std::ops::ControlFlow::Break(reason) => {
                     gate = None;
@@ -1474,6 +1477,15 @@ impl Projection {
                 &report,
                 &evidence,
             );
+            // Incomplete parses already have their own votes. An otherwise
+            // publishable comparison must also account for every applied
+            // import. A missing group refutes the insertion that needs it.
+            let ready = publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            if ready && blame.can_accept() {
+                for slot in self.trials.missing_imports(&set) {
+                    blame.missing_import(slot);
+                }
+            }
             self.trials.charge_created(&self.ladders, &mut blame);
             self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
             self.trace.ledger.audit.charge_placements(
@@ -1504,8 +1516,7 @@ impl Projection {
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
-            let clean = blame.can_accept()
-                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
+            let clean = ready && blame.can_accept();
             self.last_round = round;
             self.observe_judgment(
                 basis.round,
@@ -1569,10 +1580,6 @@ impl Projection {
             }
             if let Some(reason) = blame.issue_stop() {
                 stop = reason;
-                break;
-            }
-            if clean && !self.trials.observed_all(&set) {
-                stop = "created_import_missing";
                 break;
             }
             if clean {

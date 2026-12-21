@@ -28,6 +28,9 @@ use std::process::ExitCode;
 const HEADER: &str = "namespace legacy { int pick(int);\n#define namespace namespace\nstruct A { friend int ignored(decltype(pick(1))); }; }\n#undef namespace\n";
 const START: u64 = 1 << 63;
 
+#[path = "wp463_retirement/imports.rs"]
+mod imports;
+
 struct Probe {
     verify: VerifyTask,
     mode: String,
@@ -38,6 +41,10 @@ impl Task for Probe {
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         let mut shard = self.verify.run(job)?;
         if job.phase != Phase::Verify || !job.observer.main.path.ends_with(b"/m.cpp") {
+            return Ok(shard);
+        }
+        if self.mode.starts_with("wp516_") {
+            imports::alter(&self.mode, &self.diagnostics, job, &shard);
             return Ok(shard);
         }
         if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
@@ -167,17 +174,26 @@ fn main() -> ExitCode {
         "changed_post",
         "wrong_map",
         "matching_map",
-    ] {
+    ]
+    .into_iter()
+    .chain(imports::MODES)
+    {
+        let name =
+            if mode.starts_with("wp516_") { mode.to_string() } else { format!("wp463_{mode}") };
         if let Some(filter) = args.iter().find(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
-            && !format!("wp463_{mode}").contains(filter.to_str().unwrap())
+            && !name.contains(filter.to_str().unwrap())
         {
             continue;
         }
         if args.iter().any(|a| a == "--list") {
-            println!("wp463_{mode}: test");
+            println!("{name}: test");
         } else if !args.iter().any(|a| a == "--ignored") {
-            check(mode);
-            println!("test wp463_{mode} ... ok");
+            if mode.starts_with("wp516_") {
+                imports::check(mode);
+            } else {
+                check(mode);
+            }
+            println!("test {name} ... ok");
         }
     }
     ExitCode::SUCCESS

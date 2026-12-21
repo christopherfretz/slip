@@ -599,6 +599,10 @@ impl Round {
         self.failures.entry(at.clone()).or_insert("repair");
     }
 
+    pub fn missing_import(&mut self, slot: Site) {
+        self.add(None, "created_import_missing", Target::Edited(slot), Value::Null);
+    }
+
     pub fn binding(&mut self, at: Site, written: bool) {
         self.add(
             None,
@@ -621,7 +625,7 @@ impl Round {
             signals.readers.extend(reader);
             // A placed ownership issue is a direct judgment on the
             // declaration, never a secondary parser diagnostic.
-            if matches!(reason, "finding" | "binding" | "spelling")
+            if matches!(reason, "finding" | "binding" | "spelling" | "created_import_missing")
                 || reason.starts_with("ownership_")
             {
                 signals.vote = true;
