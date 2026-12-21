@@ -791,6 +791,43 @@ mod tests {
     }
 
     #[test]
+    fn wp514_old_components_track_only_kept_tokens_of_an_unedited_claim() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let Site::Range(original) = range(2) else { unreachable!() };
+        let Site::Range(edited) = range(0) else { unreachable!() };
+        // The same later component is also listed under a rewritten
+        // claim. It can only explain the claim still at base.
+        survey.old_components.insert(original, BTreeSet::from([(4, 5), (6, 7)]));
+        survey.old_components.insert(edited, BTreeSet::from([(6, 7)]));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, 10)])), Target::Unedited(range(2)));
+        for mut f in [finding(7, 0), finding(0, 11)] {
+            f.key = None;
+            assert_eq!(index.finding(&f), Target::Unedited(range(2)));
+        }
+        // The component at 4..5 was itself replaced, so it belongs only
+        // to that edit. It cannot put the old claim in either index.
+        for (rows, offset) in [(&index.pre, 4), (&index.post, 7)] {
+            assert!(rows[PATH].iter().all(|r| r.site != &range(2) || r.lo != offset));
+        }
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, 7)])), Target::Edited(range(4)));
+    }
+
+    #[test]
+    fn wp514_only_a_note_at_the_applied_alias_can_name_its_insertion() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let slot =
+            Site::Insert(Insertion { path: PATH.to_vec(), at: 0, side: Side::Before, rank: 1 });
+        let note = diag(&[(Kind::Declaration, 0)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Unattributed);
+        survey.alias_slots.insert(slot.clone());
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&note), Target::Edited(slot));
+        assert_eq!(index.diagnostic(&diag(&[(Kind::Declaration, 1)])), Target::Unattributed);
+    }
+
+    #[test]
     fn wp468_member_names_follow_the_post_image_only_while_the_body_is_live() {
         let (mut survey, image, mut ladders, movers) = fixture();
         survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));

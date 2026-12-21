@@ -94,6 +94,8 @@ fn wp511_alias_excludes_anonymous_unnamed_and_non_declared_designators() {
 fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
     for (case, expected) in [
         ("undone", "no_free_anchor"),
+        ("no_close", "no_free_anchor"),
+        ("no_opening", "no_free_anchor"),
         ("pinned", "not_moving_subject"),
         ("other_subject", "not_moving_subject"),
         ("indirect", "not_direct_base"),
@@ -103,6 +105,12 @@ fn wp511_alias_requires_a_direct_landing_and_a_live_moving_subject() {
         match case {
             "undone" => {
                 p.ladders.undo(&site(HEADER, 10, 16));
+            }
+            "no_close" => {
+                table.root_closes.get_mut(HEADER).unwrap().clear();
+            }
+            "no_opening" => {
+                p.ladders.sites.remove(&site(HEADER, 10, 16));
             }
             "pinned" => {
                 p.pins.insert(MOVING);
@@ -212,4 +220,115 @@ fn wp511_moving_name_must_be_a_subject_of_the_refuted_site() {
     );
     assert!(p.trials.alias_slots().is_empty());
     assert_eq!(p.pins, BTreeSet::from([OTHER]));
+}
+
+#[test]
+fn wp514_an_alias_needs_its_own_designator_and_a_named_namespace() {
+    for missing in ["owner", "enumerator", "namespace"] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        match missing {
+            "owner" => {
+                table.names.remove(&MOVING);
+            }
+            "enumerator" => {
+                table
+                    .old_names
+                    .get_mut(FILE)
+                    .unwrap()
+                    .insert((42, 43), BTreeSet::from([(OTHER, MOVING)]));
+            }
+            _ => table.names.get_mut(&MOVING).unwrap().0.push(vec![]),
+        }
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+        assert_eq!(alias_skip(&p), "not_nameable", "{missing}");
+    }
+}
+
+#[test]
+fn wp514_a_same_name_stayer_must_match_the_path_and_scope() {
+    for different in ["namespace", "scope", "name"] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        let (mut path, mut name) = table.names[&MOVING].clone();
+        match different {
+            "namespace" => path.push(b"nested".to_vec()),
+            "scope" => name.scope.push(ScopeSeg::named(b"nested".to_vec(), false)),
+            _ => name.name = table.names[&HELD].1.name.clone(),
+        }
+        table.names.insert(HELD, (path, name));
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias", "{different}");
+    }
+}
+
+#[test]
+fn wp514_the_shared_import_builder_checks_both_namespace_paths() {
+    // Aliases use the same namespace for each side, and have already
+    // checked the name. Exercise the shared builder with a cross-side
+    // route so one bad path cannot mask the other check.
+    for case in ["valid", "from", "into", "empty", "anonymous", "spelling", "how"] {
+        let mut p = plan(Reason::None);
+        let mut table = repairs_at_origin();
+        table.anchors.clear();
+        let (_, name) = table.names.get_mut(&HELD).unwrap();
+        match case {
+            "from" => table.names.get_mut(&HELD).unwrap().0[0] = b"foreign".to_vec(),
+            "into" => table.names.get_mut(&MOVING).unwrap().0[0] = b"foreign".to_vec(),
+            "empty" => table.names.get_mut(&MOVING).unwrap().0.push(vec![]),
+            "anonymous" => name.scope.push(ScopeSeg::unnamed(false)),
+            "spelling" => name.spelling.clear(),
+            "how" => name.how = DesignatorHow::UsingDecl,
+            _ => {}
+        }
+        assert_eq!(trial(&mut p, &table, "diagnostic") == "forwarder", case == "valid", "{case}");
+    }
+}
+
+#[test]
+fn wp514_a_matching_slot_alone_cannot_authorize_an_alias() {
+    use slip_model::edits::{Side, TokenRange};
+    use slip_reduce::ladder::Insertion;
+    for (text, expected) in [
+        (" namespace legacy { using ::acme::call; } ", "hard_pin"),
+        (" namespace legacy { using ::acme::other; } ", "old_spelling_alias"),
+    ] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        let slot = Insertion { path: HEADER.to_vec(), at: 34, side: Side::After, rank: 2 };
+        // No record in Trials authorizes the keys for this other edit.
+        assert!(
+            p.ladders.insert_repair(
+                &[(slot.clone(), TokenRange { lo: 33, hi: 34 }, text.into())],
+                OTHER
+            )
+        );
+        assert_eq!(trial(&mut p, &table, "diagnostic"), expected);
+        let slots = p.trials.alias_slots();
+        assert!(!slots.contains(&Site::Insert(slot)));
+        assert_eq!(slots.len(), usize::from(expected == "old_spelling_alias"));
+    }
+}
+
+#[test]
+fn wp514_a_refuted_atomic_write_is_not_a_refuted_base() {
+    let (mut p, mut table) = fixture();
+    table.anchors.clear();
+    // Atomic members go to repair even while their write is selected.
+    // The old-name record still describes the original spelling.
+    let mut proposals = Proposals::default();
+    let pair = [site(FILE, 42, 43), site(FILE, 45, 46)];
+    for at in &pair {
+        proposals.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"f".to_vec())]))],
+            subjects: vec![MOVING],
+            unit: pair.to_vec(),
+        });
+    }
+    let group = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+    p.ladders.units.extend(group.units);
+    p.ladders.sites.extend(group.sites);
+    assert_ne!(p.ladders.sites[&pair[0]].number(), 0);
+    assert_eq!(trial(&mut p, &table, "diagnostic"), "hard_pin");
+    assert_eq!(alias_skip(&p), "not_direct_base");
 }
