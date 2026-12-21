@@ -413,11 +413,13 @@ mod tests {
     use super::*;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
-    /// Structural guard (WP-484 F1): outside `holder.rs`, no production code
-    /// under `crates/slip_refactor/src/relocate/` may read a written
-    /// reference's raw `enclosing` field, `WrittenRefs::holders`,
-    /// `WrittenRefs::text_owner`, `WrittenRefs::prototype_param_owner`, or
-    /// `Ast::closure_owner`.
+    /// Structural guard (WP-484 F1, F3): outside `holder.rs`, no production
+    /// code under `crates/slip_refactor/src/relocate/` may read a written
+    /// reference's raw `enclosing` field, `TokenLessSelection::holder`,
+    /// `WrittenRefs::holders`, `WrittenRefs::text_owner`,
+    /// `WrittenRefs::prototype_param_owner`, or `Ast::closure_owner` — whether
+    /// by field/method access or struct destructuring — including production
+    /// items that follow a mid-file `#[cfg(test)]` item.
     #[test]
     fn wp484_no_raw_written_holder_reads_outside_holder_module() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/relocate");
@@ -431,24 +433,7 @@ mod tests {
             }
             let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
             let text = std::fs::read_to_string(&path).unwrap();
-            let prod = production_prefix(&text);
-            for (idx, raw_line) in prod.lines().enumerate() {
-                let line = strip_line_comment(raw_line);
-                let line_no = idx + 1;
-                for forbidden in
-                    [".text_owner(", ".prototype_param_owner(", ".holders(", ".closure_owner("]
-                {
-                    if line.contains(forbidden) {
-                        violations.push(format!("{rel}:{line_no}: forbidden `{forbidden}`"));
-                    }
-                }
-                if contains_field(line, ".enclosing") {
-                    violations.push(format!("{rel}:{line_no}: raw `.enclosing` read"));
-                }
-                if contains_field(line, ".holder") {
-                    violations.push(format!("{rel}:{line_no}: raw `.holder` read"));
-                }
-            }
+            violations.extend(scan_production_source(&rel, &text));
         }
         assert!(
             violations.is_empty(),
@@ -457,19 +442,325 @@ mod tests {
         );
     }
 
-    fn contains_field(line: &str, field: &str) -> bool {
-        let bytes = line.as_bytes();
-        let mut start = 0;
-        while let Some(pos) = line[start..].find(field) {
-            let after = start + pos + field.len();
-            if after >= bytes.len()
-                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_')
-            {
-                return true;
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Tok {
+        Ident(String),
+        Punct(char),
+        ColonColon,
+        Other,
+    }
+
+    #[allow(clippy::too_many_lines, reason = "Rust token scanner for structural guard")]
+    fn lex_rust(text: &str) -> Vec<(usize, Tok)> {
+        let b = text.as_bytes();
+        let n = b.len();
+        let mut i = 0;
+        let mut line = 1usize;
+        let mut out = Vec::new();
+        while i < n {
+            match b[i] {
+                b'\n' => {
+                    line += 1;
+                    i += 1;
+                }
+                b' ' | b'\t' | b'\r' => i += 1,
+                b'/' if i + 1 < n && b[i + 1] == b'/' => {
+                    i += 2;
+                    while i < n && b[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i < n && depth > 0 {
+                        if b[i] == b'\n' {
+                            line += 1;
+                            i += 1;
+                        } else if i + 1 < n && b[i] == b'/' && b[i + 1] == b'*' {
+                            depth += 1;
+                            i += 2;
+                        } else if i + 1 < n && b[i] == b'*' && b[i + 1] == b'/' {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                b'"' => {
+                    i += 1;
+                    while i < n {
+                        if b[i] == b'\\' {
+                            if i + 1 < n && b[i + 1] == b'\n' {
+                                line += 1;
+                            }
+                            i = (i + 2).min(n);
+                        } else if b[i] == b'"' {
+                            i += 1;
+                            break;
+                        } else {
+                            if b[i] == b'\n' {
+                                line += 1;
+                            }
+                            i += 1;
+                        }
+                    }
+                    out.push((line, Tok::Other));
+                }
+                b'b' if i + 1 < n && b[i + 1] == b'"' => {
+                    i += 1; // let '"' arm handle the string
+                }
+                b'r' | b'b'
+                    if (b[i] == b'r' || (i + 1 < n && b[i + 1] == b'r'))
+                        && is_raw_string_start(b, if b[i] == b'r' { i } else { i + 1 }) =>
+                {
+                    let r_pos = if b[i] == b'r' { i } else { i + 1 };
+                    let mut hashes = 0usize;
+                    let mut j = r_pos + 1;
+                    while j < n && b[j] == b'#' {
+                        hashes += 1;
+                        j += 1;
+                    }
+                    // b[j] == b'"'
+                    j += 1;
+                    while j < n {
+                        if b[j] == b'\n' {
+                            line += 1;
+                            j += 1;
+                        } else if b[j] == b'"'
+                            && j + 1 + hashes <= n
+                            && b[j + 1..j + 1 + hashes].iter().all(|&c| c == b'#')
+                        {
+                            j += 1 + hashes;
+                            break;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    i = j;
+                    out.push((line, Tok::Other));
+                }
+                b'\'' => {
+                    // Distinguish char literal ('x', '\n', '\x7f', '\u{...}') from lifetime ('a).
+                    if let Some(end) = char_literal_end(b, i) {
+                        i = end;
+                        out.push((line, Tok::Other));
+                    } else {
+                        i += 1;
+                        out.push((line, Tok::Other));
+                    }
+                }
+                b'b' if i + 1 < n && b[i + 1] == b'\'' => {
+                    if let Some(end) = char_literal_end(b, i + 1) {
+                        i = end;
+                        out.push((line, Tok::Other));
+                    } else {
+                        i += 1;
+                        out.push((line, Tok::Ident("b".to_owned())));
+                    }
+                }
+                c if c.is_ascii_alphabetic() || c == b'_' => {
+                    let start = i;
+                    while i < n && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                        i += 1;
+                    }
+                    out.push((line, Tok::Ident(text[start..i].to_owned())));
+                }
+                b':' if i + 1 < n && b[i + 1] == b':' => {
+                    out.push((line, Tok::ColonColon));
+                    i += 2;
+                }
+                c @ (b'#' | b'[' | b']' | b'{' | b'}' | b'(' | b')' | b'.' | b':' | b',' | b';'
+                | b'=') => {
+                    out.push((line, Tok::Punct(c as char)));
+                    i += 1;
+                }
+                _ => {
+                    out.push((line, Tok::Other));
+                    i += 1;
+                }
             }
-            start += pos + 1;
         }
-        false
+        out
+    }
+
+    fn is_raw_string_start(b: &[u8], r_pos: usize) -> bool {
+        let mut j = r_pos + 1;
+        while j < b.len() && b[j] == b'#' {
+            j += 1;
+        }
+        j < b.len() && b[j] == b'"'
+    }
+
+    fn char_literal_end(b: &[u8], quote: usize) -> Option<usize> {
+        let n = b.len();
+        if quote + 2 >= n {
+            return None;
+        }
+        if b[quote + 1] == b'\\' {
+            let mut j = quote + 2;
+            while j < n && b[j] != b'\n' {
+                if b[j] == b'\'' {
+                    return Some(j + 1);
+                }
+                j += 1;
+            }
+            None
+        } else if b[quote + 1] != b'\n' && b[quote + 2] == b'\'' {
+            Some(quote + 3)
+        } else {
+            None
+        }
+    }
+
+    /// Returns true if `tokens[i..]` starts with `#[cfg(test)]`, and returns
+    /// the index just past the closing `]`.
+    fn match_cfg_test_attr(tokens: &[(usize, Tok)], i: usize) -> Option<usize> {
+        let is_p = |idx: usize, c: char| tokens.get(idx).is_some_and(|(_, t)| *t == Tok::Punct(c));
+        let is_id = |idx: usize, s: &str| {
+            tokens.get(idx).is_some_and(|(_, t)| matches!(t, Tok::Ident(id) if id == s))
+        };
+        if is_p(i, '#')
+            && is_p(i + 1, '[')
+            && is_id(i + 2, "cfg")
+            && is_p(i + 3, '(')
+            && is_id(i + 4, "test")
+            && is_p(i + 5, ')')
+            && is_p(i + 6, ']')
+        {
+            Some(i + 7)
+        } else {
+            None
+        }
+    }
+
+    /// Skips any stacked attributes `#[...]` and the attributed item (either
+    /// ending at `;` at brace depth 0, or ending at the matching `}` of its
+    /// first `{ ... }` block).
+    fn skip_attributed_item(tokens: &[(usize, Tok)], mut i: usize) -> usize {
+        let n = tokens.len();
+        // Skip any following outer attributes `#[...]` on the same item.
+        while i + 1 < n && tokens[i].1 == Tok::Punct('#') && tokens[i + 1].1 == Tok::Punct('[') {
+            i += 2;
+            let mut bracket = 1usize;
+            while i < n && bracket > 0 {
+                match tokens[i].1 {
+                    Tok::Punct('[') => bracket += 1,
+                    Tok::Punct(']') => bracket -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        // Scan the item header until `;` or `{ ... }`.
+        let mut brace = 0usize;
+        let mut saw_brace = false;
+        while i < n {
+            match tokens[i].1 {
+                Tok::Punct('{') => {
+                    brace += 1;
+                    saw_brace = true;
+                }
+                Tok::Punct('}') => {
+                    if brace > 0 {
+                        brace -= 1;
+                        if saw_brace && brace == 0 {
+                            return i + 1;
+                        }
+                    } else {
+                        return i;
+                    }
+                }
+                Tok::Punct(';') if !saw_brace && brace == 0 => {
+                    return i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        i
+    }
+
+    /// Scans all production (non-`#[cfg(test)]`) items of `text` for forbidden
+    /// raw written-reference holder reads: method calls, `.enclosing`/`.holder`
+    /// field accesses, and `enclosing:`/`holder:` (or shorthand) struct field
+    /// patterns.
+    fn scan_production_source(rel: &str, text: &str) -> Vec<String> {
+        let tokens = lex_rust(text);
+        let mut prod = Vec::with_capacity(tokens.len());
+        let mut i = 0;
+        while i < tokens.len() {
+            if let Some(after_attr) = match_cfg_test_attr(&tokens, i) {
+                i = skip_attributed_item(&tokens, after_attr);
+            } else {
+                prod.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+
+        let mut violations = Vec::new();
+        let mut brace_stack: Vec<(Option<String>, usize)> = Vec::new();
+        let mut paren_depth = 0usize;
+        for idx in 0..prod.len() {
+            let (line_no, ref tok) = prod[idx];
+            match tok {
+                Tok::Punct('(') => paren_depth += 1,
+                Tok::Punct(')') => paren_depth = paren_depth.saturating_sub(1),
+                Tok::Punct('{') => {
+                    let prev_ident = idx.checked_sub(1).and_then(|p| match &prod[p].1 {
+                        Tok::Ident(name) => Some(name.clone()),
+                        _ => None,
+                    });
+                    brace_stack.push((prev_ident, paren_depth));
+                }
+                Tok::Punct('}') => {
+                    brace_stack.pop();
+                }
+                Tok::Punct('.') => {
+                    if let Some((_, Tok::Ident(name))) = prod.get(idx + 1) {
+                        let is_call = prod.get(idx + 2).is_some_and(|(_, t)| *t == Tok::Punct('('));
+                        if is_call
+                            && matches!(
+                                name.as_str(),
+                                "text_owner"
+                                    | "prototype_param_owner"
+                                    | "holders"
+                                    | "closure_owner"
+                            )
+                        {
+                            violations.push(format!("{rel}:{line_no}: forbidden `.{name}(`"));
+                        } else if matches!(name.as_str(), "enclosing" | "holder") && !is_call {
+                            violations.push(format!("{rel}:{line_no}: raw `.{name}` read"));
+                        }
+                    }
+                }
+                Tok::Ident(name) if matches!(name.as_str(), "enclosing" | "holder") => {
+                    let Some((struct_name, brace_paren)) = brace_stack.last() else {
+                        continue;
+                    };
+                    if paren_depth != *brace_paren {
+                        continue;
+                    }
+                    // `HoldRow { ..., holder: ... }` constructs Slip's own resolved HoldRow.
+                    if name == "holder" && struct_name.as_deref() == Some("HoldRow") {
+                        continue;
+                    }
+                    let prev = idx.checked_sub(1).map(|p| &prod[p].1);
+                    let next = prod.get(idx + 1).map(|(_, t)| t);
+                    let is_named_field = matches!(next, Some(Tok::Punct(':')))
+                        && matches!(prev, Some(Tok::Punct('{' | ',')));
+                    let is_shorthand_field = matches!(prev, Some(Tok::Punct('{' | ',')))
+                        && matches!(next, Some(Tok::Punct(',' | '}')));
+                    if is_named_field || is_shorthand_field {
+                        violations
+                            .push(format!("{rel}:{line_no}: raw `{name}` field pattern / literal"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        violations
     }
 
     fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -483,17 +774,47 @@ mod tests {
         }
     }
 
-    /// Returns the production code of a Rust file before any trailing
-    /// `#[cfg(test)]` module.
-    fn production_prefix(text: &str) -> &str {
-        if let Some(at) = text.find("\n#[cfg(test)]") { &text[..at] } else { text }
-    }
+    /// Guard self-test (WP-484 F3): verifies that a mid-file `#[cfg(test)] fn`
+    /// is skipped without blinding the guard to production code after it
+    /// (MG1), and that destructuring reads (`enclosing:` / `holder:` and
+    /// shorthand forms, MG2) are caught while legitimate `HoldRow { holder: }`
+    /// literals and `holder: Holder` parameters are allowed.
+    #[test]
+    fn wp484_holder_guard_catches_mid_file_cfg_test_and_destructuring() {
+        let fixture = "\
+#[cfg(test)]
+pub(super) fn test_only_helper(r: &WrittenRef) -> Option<DeclId> {
+    let WrittenRef { enclosing: ok_in_test, .. } = *r;
+    ok_in_test.or(r.enclosing)
+}
 
-    fn strip_line_comment(line: &str) -> &str {
-        match line.find("//") {
-            Some(at) => &line[..at],
-            None => line,
-        }
+fn production_after_cfg_test(r: &WrittenRef, tl: &TokenLessSelection, holder: Holder) {
+    let _ok_hold = HoldRow { holder: Some(holder) };
+    let _mg1 = r.enclosing;
+    let &WrittenRef { enclosing: _mg2, .. } = r;
+    let WrittenRef { enclosing, .. } = *r;
+    let TokenLessSelection { holder: _mg3, .. } = *tl;
+    let _ = (enclosing, _mg1, _mg2, _mg3, _ok_hold);
+}
+
+#[cfg(test)]
+mod tests {
+    fn in_test_mod(r: &WrittenRef) {
+        let _ = r.enclosing;
+    }
+}
+";
+        let hits = scan_production_source("fixture.rs", fixture);
+        assert_eq!(
+            hits,
+            vec![
+                "fixture.rs:9: raw `.enclosing` read".to_owned(),
+                "fixture.rs:10: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:11: raw `enclosing` field pattern / literal".to_owned(),
+                "fixture.rs:12: raw `holder` field pattern / literal".to_owned(),
+            ],
+            "unexpected guard hits: {hits:#?}"
+        );
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -610,6 +931,160 @@ template void legacy::tpl_proto<legacy::Tag>(void (*)(legacy::Tag));
                 assert_eq!(r.unit, r.holder);
                 assert_ne!(r.writer.as_deref(), Some("legacy::tpl_proto"));
             }
+        })
+        .unwrap();
+    }
+
+    /// Pins the closure-owner accessor (`closure_owner`, `closure_text_ctx`,
+    /// `unit_holding`, and `HolderCache::parameter_carrier` template-parameter
+    /// projection) across all three C++20 closure-in-parameter shapes (WP-484
+    /// F1): default argument, nested function-pointer prototype (`decltype`),
+    /// and default non-type template argument. Kills mutants MC, MD, and ME.
+    #[test]
+    fn wp484_accessor_resolves_closure_owners_in_params_and_templates() {
+        let source = "\
+namespace legacy {
+struct Tag {};
+inline int dflt(int x = [] { return 1; }()) { return x; }
+void nested(void (*)(decltype([] { return Tag{}; }())));
+template <int N = [] { return 1; }()> struct TP {};
+}
+";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let ast = parsed.ast;
+            let sm = parsed.sm;
+            let path = b"/src/m.cpp";
+            let subject_path = |_| path.to_vec();
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let keys = Keys::new(&input);
+            let mut cache = HolderCache::default();
+            let name = |d| slip_digest::display_name(ast, d);
+            let line_of =
+                |needle: &str| source.lines().position(|l| l.contains(needle)).unwrap() + 1;
+
+            let expected = [
+                (line_of("dflt"), "legacy::dflt(int)"),
+                (line_of("nested"), "legacy::nested"),
+                (line_of("struct TP"), "legacy::TP"),
+            ];
+            let mut seen = [false; 3];
+            for d in ast.decls.ids() {
+                if ast.closure_lambda(d).is_none() {
+                    continue;
+                }
+                let line = sm.line_col(ast.decls.get(d).loc()).unwrap().line as usize;
+                let Some(slot) = expected.iter().position(|(l, _)| *l == line) else {
+                    continue;
+                };
+                seen[slot] = true;
+                let want = expected[slot].1;
+                let step = closure_owner(ast, &mut cache, d);
+                assert!(
+                    matches!(step, ClosureStep::Decl(x) if name(x).starts_with(want)),
+                    "line {line}: closure_owner gave {step:?}, want Decl({want}...)"
+                );
+                let ctx = closure_text_ctx(ast, &mut cache, d);
+                assert!(
+                    ctx.is_some_and(|c| name(c).starts_with(want)),
+                    "line {line}: closure_text_ctx gave {:?}, want {want}...",
+                    ctx.map(name)
+                );
+                let unit = unit_holding(ast, &keys, &mut cache, d);
+                assert!(
+                    matches!(unit, Holder::Unit(u) if name(u).starts_with(want)),
+                    "line {line}: unit_holding gave {unit:?}, want Unit({want}...)"
+                );
+            }
+            assert_eq!(seen, [true; 3], "expected all three C++20 closure shapes to be exercised");
+        })
+        .unwrap();
+    }
+
+    /// Pins the Kiln fact `ResolvedOwner::Unattached` rests on (WP-484 F4):
+    /// across explicit instantiation declarators, nested prototypes, default
+    /// arguments, and function/member templates, every `ParmVar` produced by
+    /// Kiln (and every `ParmVar` returned by `WrittenRefs::text_owner`) has a
+    /// function as its `ctx()`, so `resolve()` resolves them to `Decl`, never
+    /// `Unattached`.
+    #[test]
+    fn wp484_parm_var_ctx_is_always_function_including_explicit_instantiations() {
+        let source = "\
+namespace legacy {
+struct Tag {};
+void proto(void (*)(Tag));
+inline int dflt(int x = 1) { return x; }
+template <class T> void hi(void (*)(T)) {}
+template <class T> void dir(T, Tag) {}
+struct S { template <class T> void mem(void (*)(T), Tag) {} };
+}
+template void legacy::hi<legacy::Tag>(void (*)(legacy::Tag));
+template void legacy::dir<int>(int, legacy::Tag);
+template void legacy::S::mem<legacy::Tag>(void (*)(legacy::Tag), legacy::Tag);
+";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let ast = parsed.ast;
+            let sm = parsed.sm;
+            let refs = &ast.written_refs;
+            let path = b"/src/m.cpp";
+            let subject_path = |_| path.to_vec();
+            let input = slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let keys = Keys::new(&input);
+            let mut cache = HolderCache::default();
+            let name = |d| slip_digest::display_name(ast, d);
+
+            let mut parm_count = 0usize;
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() != DeclKind::ParmVar {
+                    continue;
+                }
+                let owner = refs.text_owner(d);
+                if ast.decls.get(owner).kind() == DeclKind::ParmVar {
+                    parm_count += 1;
+                    let ctx = ast.decls.get(owner).ctx();
+                    assert!(
+                        ctx.is_some_and(|f| ast.decls.function(f).is_some()),
+                        "ParmVar `{}` has non-function ctx {:?}",
+                        name(owner),
+                        ctx.map(|c| (name(c), ast.decls.get(c).kind()))
+                    );
+                }
+            }
+            assert!(parm_count >= 5, "expected ParmVars across declarations, got {parm_count}");
+
+            let line_of = |needle: &str| source.lines().position(|l| l.contains(needle)).unwrap() + 1;
+            let mut expl_refs = 0usize;
+            for (id, row) in refs.iter() {
+                if row.role != RefRole::Type
+                    || row.entity.is_none_or(|e| name(e) != "legacy::Tag")
+                {
+                    continue;
+                }
+                let line = sm.line_col(row.range.lo).unwrap().line as usize;
+                if line == line_of("template void legacy::hi")
+                    || line == line_of("template void legacy::dir")
+                    || line == line_of("template void legacy::S::mem")
+                {
+                    expl_refs += 1;
+                    let resolved = resolve(ast, refs, &mut cache, row.enclosing);
+                    assert!(
+                        matches!(resolved, ResolvedOwner::Decl(_)),
+                        "line {line}: explicit instantiation Tag ref resolved to {resolved:?}, expected Decl"
+                    );
+                    assert_eq!(
+                        writer_of(ast, id, &mut cache),
+                        lexical_writer_of(ast, id, &mut cache)
+                    );
+                    assert!(matches!(of_ref(ast, refs, &keys, &mut cache, id), Holder::Unit(_)));
+                }
+            }
+            assert!(expl_refs >= 5, "expected Tag refs in explicit instantiations, got {expl_refs}");
         })
         .unwrap();
     }
