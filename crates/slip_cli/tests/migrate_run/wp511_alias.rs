@@ -19,6 +19,30 @@ pub(super) fn run(
     files: &[(&str, &str)],
     off: bool,
 ) -> Value {
+    let result = trial(root, definitions, generated, policy, files, off);
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(!off)));
+    let gate = rows(&result, "rounds")[0].get("publication").unwrap();
+    let last = rows(report(&result), "blame").last().unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert_eq!(result.get("overlay"), last.get("overlay"));
+    for key in ["rejected", "missing", "no_pre_image"] {
+        assert!(rows(gate, key).is_empty());
+    }
+    assert!(rows(last, "no_verdict").is_empty());
+    assert!(rows(last, "refutations").is_empty());
+    result
+}
+
+pub(super) fn trial(
+    root: &Path,
+    definitions: &str,
+    generated: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    off: bool,
+) -> Value {
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
     inputs.extend_from_slice(files);
@@ -34,27 +58,14 @@ pub(super) fn run(
     if off {
         options.push("--no-old-spelling-aliases");
     }
-    let result = run_with_options(
+    run_with_options(
         root,
         "10",
         "#include \"def.h\"\n#include \"gen.inc\"\n",
         policy,
         &inputs,
         &options,
-    );
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
-    assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(!off)));
-    let gate = rows(&result, "rounds")[0].get("publication").unwrap();
-    let last = rows(report(&result), "blame").last().unwrap();
-    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
-    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
-    assert_eq!(result.get("overlay"), last.get("overlay"));
-    for key in ["rejected", "missing", "no_pre_image"] {
-        assert!(rows(gate, key).is_empty());
-    }
-    assert!(rows(last, "no_verdict").is_empty());
-    assert!(rows(last, "refutations").is_empty());
-    result
+    )
 }
 
 pub(super) fn declared_keys(root: &Path) -> BTreeSet<String> {

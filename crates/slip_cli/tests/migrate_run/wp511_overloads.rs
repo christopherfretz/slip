@@ -3,6 +3,8 @@
 use super::wp463_ladders::{report, rows};
 use super::wp511_alias::{declared_keys, run, verified_readers};
 use super::*;
+use slip_model::Shard;
+use slip_model::verdict::VerdictKind;
 
 #[test]
 fn wp511_overload_split_across_headers() {
@@ -24,19 +26,22 @@ fn check(tag: &str, specifier: &str, generated: &str) {
         ("b.h", b.as_str()),
         ("reader.cpp", "#include \"def.h\"\nint other_reader(){ return legacy::Name(1L); }\n"),
     ];
-    let result = run(&root, "#include \"a.h\"\n#include \"b.h\"\n", generated, "", &files, false);
+    let execute = if tag == "two" { wp511_alias::trial } else { run };
+    let result =
+        execute(&root, "#include \"a.h\"\n#include \"b.h\"\n", generated, "", &files, false);
     let ladder = report(&result);
     let repairs = rows(ladder, "repairs");
     let first = &repairs[0];
     assert_eq!(get_str(first, "kind"), Some("old_spelling_alias"));
     assert_eq!(get_str(first, "text"), Some(" namespace legacy { using ::acme::Name; } "));
     if tag == "two" {
-        // Each selected overload now identifies its own opening. Both
-        // sites must be judged and both shadows must be advertised.
+        // Each overload selects its own opening. The WP-512 comparison
+        // refuses the repeated declaration key. WP-516 must supply one
+        // import with both shadows before this case can publish.
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         assert_eq!(repairs.len(), 2);
-        assert_eq!(rows(ladder, "aliases").len(), 2);
-        assert_eq!(get_u64(&result, "alias_count"), Some(2));
+        assert!(rows(ladder, "aliases").is_empty());
+        assert_eq!(get_u64(&result, "alias_count"), Some(0));
         assert!(rows(ladder, "pins").is_empty());
         let mut keys = std::collections::BTreeSet::new();
         for ((lo, _), (path, header)) in
@@ -51,16 +56,10 @@ fn check(tag: &str, specifier: &str, generated: &str) {
             keys.extend(strs(repair, "created"));
         }
         assert_eq!(keys.len(), 3);
-        assert_eq!(declared_keys(&root), keys);
-        assert_eq!(patch.matches("using ::acme::Name;").count(), 2);
-        verified_readers(&root, &result);
-        wp343_compile_image(
-            "wp514-two",
-            &root.join("src"),
-            &root.join("vfs.json"),
-            &["m.cpp", "reader.cpp"],
-            &patch,
-        );
+        assert!(patch.is_empty());
+        assert_eq!(get_str(&result, "stop_reason"), Some("incomplete_verification"));
+        assert_eq!(result.get("overlay"), Some(&Value::Null));
+        rejected_duplicate(&root, &result, &keys);
         return;
     }
     let slot = first.get("insertion").unwrap();
@@ -97,4 +96,39 @@ fn check(tag: &str, specifier: &str, generated: &str) {
     assert!(declared_keys(&root).is_empty());
     assert!(!patch.contains("using ::acme::Name;"));
     verified_readers(&root, &result);
+}
+
+// The two physical openings account for five direct uses but only
+// three distinct keys. Check the records before the aggregate fold.
+fn rejected_duplicate(root: &Path, result: &Value, keys: &std::collections::BTreeSet<String>) {
+    let [_, trial] = rows(report(result), "blame") else { panic!() };
+    let round = get_u64(trial, "verify_round").unwrap();
+    let plan = Digest::from_hex(get_str(result, "plan").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    assert_eq!(rows(trial, "no_verdict").len(), 2);
+    assert_eq!(rows(result, "units").len(), 2);
+    for unit in rows(result, "units") {
+        let observer = Digest::from_hex(get_str(unit, "observer").unwrap()).unwrap();
+        assert!(rows(trial, "no_verdict").contains(unit.get("observer").unwrap()));
+        let raw = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+        let shard = Shard::from_bytes(&raw).unwrap();
+        let verdict = shard.verdict.unwrap();
+        assert_eq!(verdict.kind, VerdictKind::Verified);
+        assert_eq!(
+            verdict.used.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>(),
+            *keys
+        );
+        let usage = shard.rule_use.unwrap();
+        let [rule] = usage.uses.as_slice() else { panic!() };
+        assert_eq!(rule.direct, 5);
+        let imports = usage.created;
+        let generated = get_str(unit, "main_path").unwrap().ends_with("/m.cpp");
+        assert_eq!(imports.len(), 2 + usize::from(generated));
+        assert!(imports.iter().all(|i| i.declaration == imports[0].declaration));
+        assert_eq!(
+            imports.iter().map(|i| i.shadow).collect::<std::collections::BTreeSet<_>>().len(),
+            2
+        );
+        assert_eq!(imports.iter().filter(|i| i.resolved).count(), if generated { 2 } else { 0 });
+    }
 }
