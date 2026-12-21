@@ -1047,8 +1047,36 @@ struct OverlayRun {
     id: Digest,
     overlay: Overlay,
     fold: Fold,
+    // Observer and obligation -> number of patterns without instantiations.
+    never: BTreeMap<(Digest, usize), u64>,
     residue_paths: BTreeSet<Vec<u8>>,
     residue_observers: BTreeSet<Digest>,
+}
+
+impl OverlayRun {
+    fn list_uninstantiated(
+        &mut self,
+        s: &Shard,
+        observer: &Digest,
+        section: &slip_model::spellings::Spellings,
+    ) {
+        // Reporting only. Read after validation, never as evidence
+        // of a hold or of the identity of the command.
+        for c in &s.counters {
+            if let Some(i) = c
+                .name
+                .strip_prefix("verify.spelling.never_instantiated.")
+                .and_then(|n| n.parse::<usize>().ok())
+                && i < self.overlay.spellings.len()
+                && c.value != 0
+                && section.held.iter().any(|span| {
+                    (span.first..span.first.saturating_add(span.count)).contains(&(i as u64))
+                })
+            {
+                self.never.insert((*observer, i), c.value);
+            }
+        }
+    }
 }
 
 /// A file's identity on the file system: device and inode, links followed
@@ -1655,6 +1683,7 @@ impl Report {
             id,
             overlay: overlay.clone(),
             fold: Fold::new(overlay),
+            never: BTreeMap::new(),
             residue_paths: overlay.residue.iter().map(|site| site.path.clone()).collect(),
             residue_observers: overlay
                 .residue
@@ -2947,6 +2976,7 @@ impl Report {
                     Ok(false) => {}
                     Err(e) => return Err(refused_spellings(&e)),
                 }
+                o.list_uninstantiated(s, observer, section);
             } else if let Err(e) = o.fold.check(inputs, section) {
                 return Err(refused_spellings(&e));
             }
@@ -4620,11 +4650,30 @@ impl Report {
                 obj(fields)
             })
             .collect();
-        obj(vec![
+        let mut fields = vec![
             ("obligations", uv(outcomes.len() as u64)),
             ("passed", uv(passed)),
             ("failed", Value::Array(failed)),
-        ])
+        ];
+        if !o.never.is_empty() {
+            let rows = o
+                .never
+                .iter()
+                .map(|(&(observer, index), &count)| {
+                    let ob = &o.overlay.spellings[index];
+                    obj(vec![
+                        ("observer", digest(&observer)),
+                        ("index", uv(index as u64)),
+                        ("file", bytes(o.fold.path_of(index))),
+                        ("lo", uv(ob.lo)),
+                        ("hi", uv(ob.hi)),
+                        ("patterns", uv(count)),
+                    ])
+                })
+                .collect();
+            fields.push(("never_instantiated", Value::Array(rows)));
+        }
+        obj(fields)
     }
 
     /// §7.1 from `plan` to `exemption`: the caller adds `wall`, `peak_rss`,
@@ -5587,6 +5636,16 @@ impl Report {
                 outcomes.len(),
                 failed.len()
             );
+            for (&(observer, index), &count) in &o.never {
+                let ob = &o.overlay.spellings[index];
+                let _ = writeln!(
+                    out,
+                    "spelling never_instantiated {}:{}-{} observer {observer} patterns {count}",
+                    path(o.fold.path_of(index)),
+                    ob.lo,
+                    ob.hi
+                );
+            }
             for f in failed.iter().take(TEXT_MAX) {
                 let Some(ob) = o.overlay.obligation(f.index) else {
                     unreachable!("the fold has one outcome per obligation of the overlay")

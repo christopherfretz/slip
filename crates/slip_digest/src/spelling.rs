@@ -26,10 +26,9 @@
 //!   (`units::mark_collisions`, `keys::mark_mapped_collisions`), run on
 //!   the walk's own units.
 //! - **Every recorded name takes part, whatever its role**, and a name
-//!   Kiln records without a referent (dependent, or whose resolution
-//!   failed) answers and fails: the question is what the name denotes,
-//!   and an answer covers the names Kiln records at the range (§10.2
-//!   rules 1 and 5; what it does not record is §10.7's named hole).
+//!   Kiln records without a referent still answers. A failed resolution
+//!   fails. A dependent spelling needs the paired check of WP-536. The
+//!   post-image alone cannot establish it (§10.2 rules 1 and 5).
 //! - **A reference whose name has no range takes no part**: Kiln gives
 //!   none, `ranges` refuses one (an empty span, a directive line, a
 //!   `<scratch space>` buffer), the file's text is not its bytes (Kiln
@@ -37,6 +36,9 @@
 //!   buffer has no subject path.
 //! - **A key that is not one entity's is no key**: a key that collides
 //!   in the unit is treated as an indeterminate key, and fails.
+
+mod dependent;
+pub use dependent::DependentChecks;
 
 use std::collections::{HashMap, HashSet};
 
@@ -172,8 +174,8 @@ pub struct Obligation {
 /// rule 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spelling {
-    /// At least one name answers, and every answering name is a
-    /// reference whose origin has the obligation's key.
+    /// At least one name answers and every answer satisfies its check
+    /// (§10.2, including the paired check for dependent spellings).
     Holds,
     /// No name Kiln records answers.
     NotSeen,
@@ -184,7 +186,7 @@ pub enum Spelling {
     /// obligation's answer.
     Incomplete,
     /// Some answering reference's origin has another key, or none, or
-    /// some answering name has no referent.
+    /// some answering name has no referent and lacks paired evidence.
     Fails {
         /// The key, under the rules, of the origin of the first answering
         /// reference in unit order that does not have the obligation's
@@ -288,16 +290,35 @@ pub fn check_spellings_and_heads_with_requirements(
     heads: &[HeadObligation],
     requirements: &[Option<Requirement>],
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    let (answers, by_head, _) =
+        check_overlay_spellings(unit, input, walk, obligations, heads, requirements, None);
+    (answers, by_head)
+}
+
+/// As [`check_spellings_and_heads_with_requirements`], with the global
+/// indices and exact two-sided edits of an overlay. A dependent answer
+/// remains a failure until [`DependentChecks::finish`] in the same observer.
+pub fn check_overlay_spellings(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+    requirements: &[Option<Requirement>],
+    overlay: Option<(&[u64], &[MarkableEdit])>,
+) -> (Vec<Spelling>, Vec<Vec<Spelling>>, DependentChecks) {
+    let mut paired = DependentChecks::default();
     // Nothing can be checked: the spellings are not seen, and the head
     // members, which this observer read, are incomplete (WP-385 §4).
     let not_seen = || {
         (
             vec![Spelling::NotSeen; obligations.len()],
             heads.iter().map(|h| vec![Spelling::Incomplete; h.members.len()]).collect(),
+            DependentChecks::default(),
         )
     };
     if obligations.is_empty() && heads.is_empty() {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), paired);
     }
     if !std::ptr::eq(unit.ast(), input.ast) || !std::ptr::eq(unit.sm(), input.sm) {
         debug_assert!(false, "check_spellings: the unit and the input are of two parses");
@@ -313,10 +334,36 @@ pub fn check_spellings_and_heads_with_requirements(
     let spellings = obligations
         .iter()
         .enumerate()
-        .map(|(i, ob)| match requirements.get(i).copied().flatten() {
-            Some(Requirement::DefinitionCandidates) => check_definition(unit, input, ob),
-            Some(Requirement::Role(role)) => check.one(&placed, ob, Some(role)),
-            None => check.one(&placed, ob, None),
+        .map(|(i, ob)| {
+            let role = match requirements.get(i).copied().flatten() {
+                Some(Requirement::DefinitionCandidates) => {
+                    return check_definition(unit, input, ob);
+                }
+                Some(Requirement::Role(role)) => Some(role),
+                None => None,
+            };
+            let mut ids = Vec::new();
+            let answer = check.one(&placed, ob, role, overlay.map(|_| &mut ids));
+            if answer != Spelling::Holds || ids.is_empty() {
+                return answer;
+            }
+            let edit = overlay.and_then(|(indices, edits)| {
+                let index = *indices.get(i)?;
+                edits.iter().find(|e| {
+                    e.claim_id == index
+                        && e.file == ob.file
+                        && e.post_lo == u64::from(ob.lo)
+                        && e.post_hi == u64::from(ob.hi)
+                        && e.key == ob.key
+                })
+            });
+            let Some(edit) = edit else {
+                return Spelling::Fails {
+                    found: None,
+                    found_name: UNRESOLVED_DEPENDENT.to_owned(),
+                };
+            };
+            paired.defer(&mut check, i, edit, ids)
         })
         .collect();
     let heads = if heads.is_empty() {
@@ -326,7 +373,7 @@ pub fn check_spellings_and_heads_with_requirements(
         let expected = expected_expansions(unit, input, heads);
         heads.iter().zip(&expected).map(|(h, e)| check.head(&carried, h, e.as_deref())).collect()
     };
-    (spellings, heads)
+    (spellings, heads, paired)
 }
 
 fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spelling {
@@ -1017,6 +1064,8 @@ pub const UNRESOLVED_FAILED: &str = "<unresolved name: resolution failed>";
 
 /// A recorded name that takes part (§10.2 rules 1 and 2), with its range.
 struct Placed {
+    /// Kiln's own row, only for a genuinely dependent name.
+    dependent: Option<WrittenRefId>,
     /// The subject path of the range's file.
     path: Vec<u8>,
     lo: u32,
@@ -1076,23 +1125,22 @@ fn takes_part(role: Role) -> bool {
 /// equal ones the references in the table's order, then the names
 /// without a referent in the table's order).
 fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
-    type Name = (Span, Option<DeclId>, bool, Role, Option<Loc>);
+    type Name = (Span, Option<DeclId>, bool, Role, Option<Loc>, Option<WrittenRefId>);
     let sm = unit.sm();
     let mut names: Vec<Name> = written::written_refs(unit)
         .into_iter()
         .filter(|r| takes_part(r.role))
-        .map(|r| (r.name, Some(r.referent), false, r.role, Some(r.first)))
+        .map(|r| (r.name, Some(r.referent), false, r.role, Some(r.first), None))
         .collect();
     names.extend(
-        written::dependent_names(unit)
-            .into_iter()
-            .filter(|d| takes_part(d.role))
-            .map(|d| (d.name, None, d.unresolved, d.role, None)),
+        written::dependent_names(unit).into_iter().filter(|d| takes_part(d.role)).map(|d| {
+            (d.name, None, d.unresolved, d.role, None, (!d.unresolved).then_some(d.entry))
+        }),
     );
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
-    for (name, referent, unresolved, role, first) in names {
+    for (name, referent, unresolved, role, first, dependent) in names {
         let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
@@ -1102,6 +1150,7 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
             continue;
         }
         out.push(Placed {
+            dependent,
             path: path.clone(),
             lo: fr.lo,
             hi: fr.hi,
@@ -1185,7 +1234,13 @@ impl<'a, 'u> Check<'a, 'u> {
 }
 
 impl Check<'_, '_> {
-    fn one(&mut self, placed: &[Placed], ob: &Obligation, role: Option<Role>) -> Spelling {
+    fn one(
+        &mut self,
+        placed: &[Placed],
+        ob: &Obligation,
+        role: Option<Role>,
+        mut collect: Option<&mut Vec<WrittenRefId>>,
+    ) -> Spelling {
         if ob.lo >= ob.hi || ob.file.is_empty() {
             return Spelling::NotSeen;
         }
@@ -1202,6 +1257,10 @@ impl Check<'_, '_> {
         // origin has the key; the first that does not is what was found.
         for p in &answering {
             let Some(referent) = p.referent else {
+                if let (Some(id), Some(ids)) = (p.dependent, &mut collect) {
+                    ids.push(id);
+                    continue;
+                }
                 let found_name =
                     if p.unresolved { UNRESOLVED_FAILED } else { UNRESOLVED_DEPENDENT };
                 return Spelling::Fails { found: None, found_name: found_name.to_owned() };

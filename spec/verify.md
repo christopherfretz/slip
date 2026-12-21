@@ -3501,7 +3501,10 @@ changed files from the store, leaving the files on disk untouched.
    L1 reads the lookups of the step 1 parse (Kiln's lookup log, asked for
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
-   has an indeterminate unit, the verdict is `verified` and the job ends.
+   has an indeterminate unit, the verdict is `verified` and the job ends,
+   except for a pending dependent spelling (§10.2). In that case run
+   step 4 with empty `G`. After its guards pass, finish the spelling check
+   and return `verified` without steps 5 and 6.
 4. Otherwise, with `G` as §4.1 gives it, parse the **pre-image**: the
    observer's own command, digested with no rules, real paths as subject
    paths, and detail for the groups of `G`. Check, in this order: the
@@ -6494,8 +6497,8 @@ file is in the parse's `inputs`:
    §2.2; WP-369). At tier 2 the bytes are in a `#define`'s replacement
    list: the name range of the reference in **every expansion** of that
    definition, so each expansion's reference answers an obligation there,
-   and one with another key, or an unresolved name in one expansion,
-   fails it (rule 5). A definition never expanded in the observer gives
+   and a different key, a failed resolution or a failed dependent
+   comparison in one expansion fails it (rule 5). A definition never expanded in the observer gives
    no reference, and its obligation is not seen. A reference
    whose name has no such range takes no part. Neither does one whose
    range lies in a file Kiln re-encoded when it loaded it (invalid
@@ -6525,14 +6528,13 @@ file is in the parse's `inputs`:
    mapped one; whether a key collides (rule 5) is marked under the same
    ownership.
 5. The obligation, in this observer:
-   - **holds** if at least one reference answers, no unresolved name
-     answers, and every answering reference's origin has the
-     obligation's `key`;
+   - **holds** if at least one name answers, every resolved reference's
+     origin has the obligation's `key`, every dependent comparison below
+     succeeds, and no answering name has failed resolution;
    - **fails** if some answering reference's origin has another key, or
      no key (it is not a unit, is keyed by content, or its key is
-     indeterminate or collides), or an unresolved name answers (`found`
-     is absent; what a dependent name denotes is decided per
-     instantiation, and the table does not say per instantiation);
+     indeterminate or collides), a resolution failed or a dependent
+     comparison failed (in these last two cases `found` is absent);
    - is **not seen** if nothing answers: the bytes are in a conditional
      group the observer skips, in a macro argument the macro does not
      use, in the replacement list of a definition the observer never
@@ -6542,6 +6544,20 @@ file is in the parse's `inputs`:
    other: a use of the same bytes that Kiln does not record, or records
    with no name range, cannot make the obligation fail (§10.7, the named
    hole).
+
+**Dependent answers ([WP-536](landed/verify/WP-536.md)).** For an ordinary
+spelling, pair the dependent references answering its exact edit with
+those answering the corresponding pre-image range in this observer.
+Require the same written roles and definition-time declaration keys and
+the same ADL-pending state. Require the same instantiation keys and, for
+each key, the same selected callee key. Use rule 4's ownership and key
+mapping on the post side. Retain the actual selected specialization.
+A missing counterpart, missing definition-time lookup, missing selection
+or unavailable key fails the check. A recorded empty set is a lookup.
+With no instantiations on either side compare the definition evidence
+alone and list the site (§10.5). This check uses the guarded pre-image
+of §5.2. It gives no evidence to the stringized-literal rule. The
+separate D-1 definition-candidate check below still applies where required.
 
 A name in a macro argument that is substituted twice gives two
 references with one name range; each must have the key. So does a name
@@ -6672,6 +6688,7 @@ Failed := index: uv
                                      or if the first that fails is an unresolved name (§10.2 rule 1)
           name:  str                 that entity as a person would write it (§6.1), or, for an unresolved name,
                                      `<unresolved name: dependent>` or `<unresolved name: resolution failed>`;
+                                     or `<dependent spelling: reason>` for a failed paired comparison,
                                      for the report only
 ```
 
@@ -6691,6 +6708,9 @@ files read too, and the members the observer left incomplete are section
 Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
 (`seen`), `verify.spelling.holds`, `verify.spelling.fails`,
 `verify.spelling.not_seen`; all four present when the section is.
+For each held spelling with uninstantiated patterns, the sparse counter
+`verify.spelling.never_instantiated.<index>` gives their number. The
+counter supplies report information only.
 
 ### 10.5 What is added to the report (§7.1)
 
@@ -6701,6 +6721,12 @@ Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
                              "observers": <n>, "first": <main file, or null for unseen>,
                              "found": <id or null>, "name": <str> }, … ] }
 ```
+
+When any observer checked a held spelling by definition alone, the
+`spellings` object also has `never_instantiated`. This list is ordered by
+observer ID and obligation index. Each entry gives `observer`, `index`,
+`file`, post-image offsets `lo` and `hi`, and the count `patterns`.
+The text report lists the corresponding sites with their observer IDs.
 
 `failed` is in the obligations' order. `lo` and `hi` are offsets in the
 post-image file. A head obligation's member (§10.1) has `hi` and `ident` in

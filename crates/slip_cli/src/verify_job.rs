@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Requirement, Spelling, WalkInputs, check_pre_string_claims,
-    check_spellings_and_heads_with_requirements, exact_name_claims, qualified_name_claims,
+    DependentChecks, Requirement, Spelling, WalkInputs, check_overlay_spellings,
+    check_pre_string_claims, exact_name_claims, qualified_name_claims,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
@@ -254,7 +254,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
-    post.spellings = through.as_mut().and_then(|t| t.spellings.take());
+    let spelling_checks = through.as_mut().and_then(|t| t.spellings.take());
+    post.spellings = spelling_checks.as_ref().map(SpellingChecks::section).transpose()?;
+    let mut pending = spelling_checks.filter(|checks| !checks.paired.is_empty());
     post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
         Ok(post.finish(&mut shard, unverifiable(reason, pre_id, rules_id)))
@@ -307,15 +309,20 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
-        AtSums::Differing(g) => g,
+        AtSums::Equal if pending.is_none() => {
+            return Ok(post.finish(&mut shard, verified(pre.id, rules_id)));
+        }
+        // A dependent spelling needs the guarded pre-image even where
+        // no digest group requires detailed comparison.
+        AtSums::Equal => Vec::new(),
+        AtSums::Differing(g) if !g.is_empty() => g,
+        AtSums::Differing(_) => {
+            // `at_sums` names a group whenever the `tu` digests differ or a
+            // group is flagged, and `comparable` tied each `tu` to its groups:
+            // an empty `G` here is a defect, not a comparison of nothing.
+            return Err("at_sums gave no differing group for sums that differ".to_owned());
+        }
     };
-    if g.is_empty() {
-        // `at_sums` names a group whenever the `tu` digests differ or a
-        // group is flagged, and `comparable` tied each `tu` to its groups:
-        // an empty `G` here is a defect, not a comparison of nothing.
-        return Err("at_sums gave no differing group for sums that differ".to_owned());
-    }
     post.differing = g.len() as u64;
 
     // Step 4: the pre-image, and R1, G2, R2.
@@ -347,6 +354,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
+        pending.as_mut(),
         &post
             .directives
             .values()
@@ -360,6 +368,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, shard, &reason),
     };
+
+    // Only a pre-image passing R1, G2 and R2 may complete the check.
+    // G-str above used the original post answers, never this comparison.
+    if let Some(checks) = pending {
+        post.spellings = Some(checks.section()?);
+    }
+    if g.is_empty() {
+        return Ok(post.finish(&mut shard, verified(pre.id, rules_id)));
+    }
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
@@ -862,7 +879,7 @@ fn step_1<'o>(
 struct Through<'o> {
     loaded: Loaded<'o>,
     read: Vec<Read>,
-    spellings: Option<(Spellings, Vec<Counter>)>,
+    spellings: Option<SpellingChecks>,
     /// Without a namespace rule, the claims whose post range is exactly one
     /// name in this parse ([`exact_name_claims`], WP-285); `None` under a
     /// namespace rule, where the spelling check alone decides the post side.
@@ -871,7 +888,27 @@ struct Through<'o> {
 
 /// The walk's result in the loading loop's last parse: the walk's output
 /// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
+type Checked = (Output, Option<Result<SpellingChecks, String>>, Option<HashSet<u64>>);
+
+struct SpellingChecks {
+    results: Vec<Spelling>,
+    indices: Vec<u64>,
+    heads_at: u64,
+    paired: DependentChecks,
+    never: Vec<(u64, u64)>,
+}
+
+impl SpellingChecks {
+    fn section(&self) -> Result<(Spellings, Vec<Counter>), String> {
+        let (section, mut counters) =
+            spellings_section(&self.results, &self.indices, self.heads_at)?;
+        counters.extend(self.never.iter().map(|&(index, value)| Counter {
+            name: format!("verify.spelling.never_instantiated.{index}"),
+            value,
+        }));
+        Ok((section, counters))
+    }
+}
 
 /// What the closure of one parse of the loading loop gives back: how each
 /// input was read, the overlay files to give next, and (in the last parse,
@@ -1017,19 +1054,26 @@ fn overlay_walk<'o>(
                         };
                         let requirements =
                             candidate_requirements(l.overlay(), observer.id, &indices)?;
-                        let (mut res, by_head) = check_spellings_and_heads_with_requirements(
+                        let (mut res, by_head, paired) = check_overlay_spellings(
                             unit,
                             input,
                             &walk,
                             &obligations,
                             &heads,
                             &requirements,
+                            Some((&indices, &edits)),
                         );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
-                        Ok((res, indices))
+                        Ok(SpellingChecks {
+                            results: res,
+                            indices,
+                            heads_at: l.overlay().spellings.len() as u64,
+                            paired,
+                            never: Vec::new(),
+                        })
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
                         .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
@@ -1091,12 +1135,7 @@ fn overlay_walk<'o>(
         let Some(lookups) = lookups else {
             return Err("the front end recorded no lookup log".to_owned());
         };
-        let spellings = checked
-            .map(|c| {
-                let (results, indices) = c?;
-                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
-            })
-            .transpose()?;
+        let spellings = checked.transpose()?;
         let through = Through { loaded, read, spellings, exact };
         return Ok((shard, Some((output, lookups)), Some(through)));
     }
@@ -1288,6 +1327,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    pending: Option<&mut SpellingChecks>,
     wanted: &BTreeSet<Digest>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
@@ -1321,6 +1361,7 @@ fn pre_image(
         .map(|(path, bytes)| (path.as_slice(), std::sync::Arc::clone(bytes)))
         .collect();
     base.overlay = &entries;
+    base.pp_record |= pending.is_some();
     let parse_opts = parse_options_with_edits(&params.declared, base, edits);
     let (pre_shard, parsed): (Shard, Option<PreParse>) = {
         let (shard, ran) = params.image.parse_unit(
@@ -1373,6 +1414,9 @@ fn pre_image(
                                 slip_digest::nominations::pre_image(input, &options, None, wanted)
                             }
                         };
+                        if let Some(checks) = pending {
+                            checks.never = checks.paired.finish(unit, input, &mut checks.results);
+                        }
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
