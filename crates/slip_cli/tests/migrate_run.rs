@@ -2508,8 +2508,6 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
 mod wp463_ladders;
-#[path = "migrate_run/wp509.rs"]
-mod wp509;
 #[path = "migrate_run/wp468_body.rs"]
 mod wp468_body;
 #[path = "migrate_run/wp471_convergence.rs"]
@@ -2522,6 +2520,8 @@ mod wp495_census;
 mod wp500_opening;
 #[path = "migrate_run/wp501_census.rs"]
 mod wp501_census;
+#[path = "migrate_run/wp509.rs"]
+mod wp509;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

@@ -67,29 +67,13 @@ impl Physical {
         self.labels.get(key).map(String::as_str)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "borrow existing fold tables without rebuilding them"
-    )]
-    pub(super) fn record(
+    pub(super) fn record_links(
         &mut self,
-        options: &super::FoldOptions,
-        writable: &super::macro_openings::Decisions,
-        blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
-        readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
         links: &Links,
         shared: &BTreeSet<(Digest, Digest)>,
         friends: &std::collections::HashSet<(Digest, Digest)>,
-        holds: &[(Vec<u8>, HoldRow)],
-    ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
-        let rule = &options.rule;
-        for (&key, info) in entities {
-            self.labels.insert(key, info.name.clone());
-            if let Some(d) = &info.designator {
-                self.names.insert(key, (info.namespace_path.clone(), d.clone()));
-            }
-        }
+    ) {
         for (&a, bs) in links {
             for &b in bs {
                 use slip_model::designator::DesignatorHow;
@@ -112,6 +96,24 @@ impl Physical {
                     "primary_specialization"
                 };
                 self.edge_kinds.insert(pair, kind);
+            }
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        options: &super::FoldOptions,
+        writable: &super::macro_openings::Decisions,
+        blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+        readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
+        entities: &BTreeMap<Digest, EntityInfo>,
+        holds: &[(Vec<u8>, HoldRow)],
+    ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
+        let rule = &options.rule;
+        for (&key, info) in entities {
+            self.labels.insert(key, info.name.clone());
+            if let Some(d) = &info.designator {
+                self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
         }
         for (file, row) in holds {

@@ -202,14 +202,13 @@ impl Trials {
         }
     }
 
-    /// A failed trial has no standing of its own. If the new text
-    /// failed, retry the originating site with its next repair.
-    pub fn rejected_trials(
-        &mut self,
-        ladders: &mut Ladders,
-        failures: &mut BTreeMap<Site, &'static str>,
-        pins: &mut BTreeSet<Digest>,
-    ) -> bool {
+    // The comparison and the later withdrawal must attribute failed
+    // inserted text and protected openings to the same origins.
+    pub fn rejected_origins(
+        &self,
+        ladders: &Ladders,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> BTreeSet<Site> {
         let mut rejected: BTreeSet<_> = self
             .origins
             .iter()
@@ -234,6 +233,18 @@ impl Trials {
                 rejected.insert(source.clone());
             }
         }
+        rejected
+    }
+
+    /// A failed trial has no standing of its own. If the new text
+    /// failed, retry the originating site with its next repair.
+    pub fn rejected_trials(
+        &mut self,
+        ladders: &mut Ladders,
+        failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
+    ) -> bool {
+        let rejected = self.rejected_origins(ladders, failures);
         for source in &rejected {
             if let Some(wrap) = self.wraps.remove(source) {
                 for key in wrap.closed {
@@ -358,10 +369,7 @@ impl Trials {
                 return Choice { direct, kind, keys, trial: false };
             }
         }
-        let (path, lo, hi) = match at {
-            Site::Range(r) => (&r.path, r.lo, r.hi),
-            Site::Insert(i) => (&i.path, i.at, i.at),
-        };
+        let (path, lo, hi, _) = super::sweep::coordinates(at);
         self.records.push(json_obj(vec![
             ("kind", Value::Str(kind.into())),
             ("skipped", Value::Array(skipped)),
