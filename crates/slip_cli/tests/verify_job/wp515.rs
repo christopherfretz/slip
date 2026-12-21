@@ -297,3 +297,40 @@ fn wp515_spanless_same_length_edit_cannot_prove_an_unchanged_using() {
         "using declaration was edited",
     );
 }
+
+#[test]
+fn wp515_an_unchanged_using_disappears_from_one_selected_route() {
+    // Both introductions name misc::stay. Changing only the flag moves
+    // the bridge introduction past the call, leaving the direct one.
+    let body = r"
+namespace misc { int stay(); }
+namespace bridge { using ::misc::stay; }
+namespace legacy {
+#if EARLY
+using ::bridge::stay;
+#endif
+using ::misc::stay;
+}
+int a=choose(1L); int c=stay();
+#if !EARLY
+namespace legacy { using ::bridge::stay; }
+#endif";
+    let early = "#define EARLY 1\n";
+    let good = with_route("wp515-both-routes", body, early, early);
+    assert!(good.by_outcome.is_some(), "{:?}", good.verdict);
+    let bad = with_route("wp515-lost-route", body, early, "#define EARLY 0\n");
+    assert!(bad.by_outcome.is_none(), "{:?}", bad.by_outcome);
+    let v = bad.verdict.unwrap();
+    assert_eq!(v.kind, VerdictKind::Mismatch);
+    assert_eq!(v.total, 2, "{v:?}");
+    assert_eq!(
+        v.findings
+            .iter()
+            .filter(
+                |f| f.name.contains("a.cpp@") && f.name.contains("using declaration disappeared")
+            )
+            .count(),
+        2,
+        "{v:?}"
+    );
+}
