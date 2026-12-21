@@ -73,6 +73,7 @@ fn wp514_split_directive_reaches_the_mover_through_the_trial() {
     let root = test_root("wp514-split");
     let result = run(&root, SPLIT, DIRECTIVE, &format!("{OLD}{USE}"), STAY, &[]);
     accepted(&root, &result, 2);
+    assert_eq!(get_u64(report(&result), "judge_rounds"), Some(2));
 }
 
 #[test]

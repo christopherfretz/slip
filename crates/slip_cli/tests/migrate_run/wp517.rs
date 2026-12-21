@@ -190,3 +190,198 @@ namespace legacy { int spare(){return 4;} }
     let dep = "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n";
     recheck_declaration(src, &[("dep/fix.h", dep)], "co_location", "fx(a)", "T) t;");
 }
+
+#[test]
+fn wp517_two_pasting_readers_keep_one_alias_in_two_judgments() {
+    let root = test_root("wp517-paste");
+    let header =
+        "namespace legacy { struct KnownBits { static int shl(int a,int b){return a+b;} }; }
+#define DROP(...)
+#define XX(x) DROP(prefix_ ## x) x
+inline int twice(){return XX(legacy::KnownBits::shl(1,2));}
+";
+    let result = wp438_judge::run_with_options(
+        &root,
+        "8",
+        "#include \"shared.h\"\nnamespace legacy { int spare(){return 4;} }\n",
+        "",
+        &[("shared.h", header), ("b.cpp", "#include \"shared.h\"\nint b(){return twice();}\n")],
+        &["--site-ladders"],
+    );
+    let ladder = report(&result);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
+    assert!(rows(ladder, "pins").is_empty());
+    assert_eq!(rows(ladder, "aliases").len(), 1);
+    let alias = element(ladder, "old_spelling_alias");
+    let [request] = rows(alias, "requesters") else { panic!("{alias:?}") };
+    assert_eq!(rows(request, "readers").len(), 2);
+    assert!(rows(alias, "spent_repairs").is_empty());
+    let patch = remainder(&root, &result, &["m.cpp", "b.cpp"]);
+    assert_eq!(patch.matches("using ::acme::KnownBits;").count(), 1);
+}
+
+fn check_shared_checkpoint(dir: &Path, pass: &Value, trial: &Value, spent: u64) {
+    let round = get_u64(pass, "verify_round").unwrap();
+    let stored = fs::read(dir.join(format!("site-ladders-{round}.json"))).unwrap();
+    let doc = json::parse(&stored).unwrap();
+    let ladder = doc.get("site_ladders").unwrap();
+    let alias = element(ladder, "old_spelling_alias");
+    assert_eq!(rows(alias, "requesters"), rows(trial, "requesters"));
+    assert_eq!(get_u64(ladder, "spent_repairs"), Some(spent));
+    if spent == 0 {
+        assert!(rows(alias, "spent_repairs").is_empty());
+    } else {
+        assert_eq!(rows(alias, "spent_repairs"), rows(trial, "spent_repairs"));
+    }
+}
+
+#[test]
+fn wp517_one_changed_call_spends_only_its_request_for_a_shared_alias() {
+    // The two sites request the same physical insertion. Only the second
+    // reader sees the resident overload. Flip the order in the rebuilt file
+    // so choosing the lowest offset cannot masquerade as a binding vote.
+    for bad_first in [false, true] {
+        let root = test_root("wp517-shared-alias");
+        let dir = root.join("rounds");
+        let header = "#ifdef BAD
+namespace acme { int f(int); }
+#endif
+namespace legacy { inline int f(long){return 4;} }
+namespace legacy { inline int spare(){return 19;} }
+namespace legacy { namespace Intrinsic { inline int old(){return 1;} } }
+namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }
+";
+        let source = "#include \"def.h\"\nusing namespace legacy;\n#include \"gen.inc\"\n";
+        let branch = if bad_first {
+            "#ifdef BAD\nint b=f(1);\n#else\nint m=f(1L);\n#endif\n"
+        } else {
+            "#ifndef BAD\nint m=f(1L);\n#else\nint b=f(1);\n#endif\n"
+        };
+        let generated = format!("int z=Intrinsic::old();\n{branch}");
+        let rebuilt = root.join("src/gen.inc");
+        let result = wp438_judge::run_with_options(
+            &root,
+            "8",
+            source,
+            "stay legacy::Intrinsic::old\n",
+            &[
+                ("def.h", header),
+                ("gen.inc", &generated),
+                ("b.cpp", &format!("#define BAD\n{source}")),
+            ],
+            &[
+                "--site-ladders",
+                "--rebuilt",
+                rebuilt.to_str().unwrap(),
+                "--rounds-dir",
+                dir.to_str().unwrap(),
+            ],
+        );
+        let ladder = report(&result);
+        let trial = element(ladder, "old_spelling_alias");
+        let requests = rows(trial, "requesters");
+        assert_eq!(requests.len(), 2);
+        let wrong = generated.find("f(1)").unwrap() as u64;
+        let good = generated.find("f(1L)").unwrap() as u64;
+        for (site, reader) in [(wrong, "/b.cpp"), (good, "/m.cpp")] {
+            let request = requests
+                .iter()
+                .find(|r| get_u64(r.get("origin").unwrap(), "lo") == Some(site))
+                .unwrap();
+            let observer = unit(&result, reader).get("observer").unwrap();
+            assert_eq!(rows(request, "readers"), std::slice::from_ref(observer));
+        }
+        let passes = rows(ladder, "blame");
+        check_shared_checkpoint(&dir, &passes[0], trial, 0);
+        check_shared_checkpoint(&dir, &passes[1], trial, 1);
+        let changed: Vec<_> = rows(&passes[1], "refutations")
+            .iter()
+            .filter(|r| get_str(r.get("evidence").unwrap(), "kind") == Some("Changed"))
+            .collect();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(get_u64(changed[0].get("target").unwrap(), "lo"), Some(wrong));
+        let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
+        assert_eq!(get_u64(spent.get("origin").unwrap(), "lo"), Some(wrong));
+        let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+        assert_eq!(pin.get("origin"), spent.get("origin"));
+        assert!(rows(ladder, "aliases").is_empty());
+        assert!(rows(&result, "frozen_observers").is_empty());
+        let last = passes.last().unwrap();
+        assert_ne!(last.get("verify_round"), passes[1].get("verify_round"));
+        assert!(rows(last, "refutations").is_empty() && rows(last, "no_verdict").is_empty());
+        assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+        assert!(!patch.contains("using ::acme::f;"));
+        wp343_compile_image(
+            "wp517-shared",
+            &root.join("src"),
+            &root.join("vfs.json"),
+            &["m.cpp", "b.cpp"],
+            &patch,
+        );
+    }
+}
+
+fn directive(harm: bool) {
+    let root = test_root("wp517-directive");
+    let shared = "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
+    let third = if harm {
+        // This reader alone can still name legacy. Its formerly unique
+        // call becomes ambiguous through the trial in the shared header.
+        "#include \"dep/anchor.h\"\nnamespace acme { int pick(int); }\nint pick(int);\n#include \"shared.h\"\nint c(){return pick(1);}\n"
+    } else {
+        "namespace acme { int resident; }\n#include \"shared.h\"\nint c(){return moving();}\n"
+    };
+    let result = wp438_judge::run_with_options(
+        &root,
+        "8",
+        "#include \"shared.h\"\nint x(){return moving();}\nnamespace legacy { int spare(){return 4;} }\n",
+        "",
+        &[
+            ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
+            ("shared.h", shared),
+            ("b.cpp", "#include \"shared.h\"\nint b(){return moving();}\n"),
+            ("c.cpp", third),
+        ],
+        &["--site-ladders"],
+    );
+    let ladder = report(&result);
+    let trial = element(ladder, "directive_retarget");
+    let passes = rows(ladder, "blame");
+    let first = rows(&passes[0], "refutations");
+    assert_eq!(first.len(), if harm { 2 } else { 3 });
+    assert!(first.iter().all(|r| r.get("target") == trial.get("origin")));
+    let patch = remainder(&root, &result, &["m.cpp", "b.cpp", "c.cpp"]);
+    if harm {
+        let bad = unit(&result, "/c.cpp").get("observer").unwrap();
+        assert_eq!(get_str(trial, "state"), Some("reverted"));
+        assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+        assert_eq!(get_u64(trial, "helped"), Some(2));
+        for path in ["/m.cpp", "/b.cpp"] {
+            assert!(
+                rows(trial, "helped_readers")
+                    .contains(unit(&result, path).get("observer").unwrap())
+            );
+        }
+        assert!(rows(&passes[1], "refutations").iter().any(|r| r.get("reader") == Some(bad) && get_str(r, "reason") == Some("diagnostic")));
+        assert_eq!(rows(trial, "spent_repairs").len(), 1);
+        assert!(!patch.contains("+using namespace ::acme;"));
+    } else {
+        assert_eq!(get_str(trial, "state"), Some("accepted"));
+        assert_eq!(get_u64(trial, "harmed"), Some(0));
+        assert!(rows(trial, "spent_repairs").is_empty());
+        assert_eq!(passes.len(), 2);
+        assert!(patch.contains("+using namespace ::acme;"));
+    }
+}
+
+#[test]
+fn wp517_shared_retarget_helps_two_readers_but_a_third_reverts_it() {
+    directive(true);
+}
+
+#[test]
+fn wp517_shared_retarget_survives_when_every_reader_accepts() {
+    directive(false);
+}
