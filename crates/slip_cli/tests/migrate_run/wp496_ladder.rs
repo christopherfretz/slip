@@ -1,0 +1,115 @@
+//! The pointer has another declaration. Its backing array moves only
+//! through the shared namespace opening, as in the generated Unicode table.
+use super::wp438_judge::run_with_options;
+use super::*;
+use slip_model::editset::EditSet;
+
+const TABLE: &str = "namespace legacy { namespace detail {
+extern const int *index;
+int data[2] = {1, 2};
+const int *index = data;
+}}
+namespace legacy { int spare; }
+";
+const READER: &str = "namespace legacy::detail { extern const int *index; }\n";
+
+const USE: &str = "#define USE(x) (#x,x)\nconst int *f(){ return USE(legacy::detail::index); }\n";
+
+fn run(
+    tag: &str,
+    extra: &str,
+    policy: &str,
+    movers: u64,
+    declarations: u64,
+) -> (EditSet, String, Value, String) {
+    let root = test_root(tag);
+    let reader = format!("{READER}{extra}");
+    let s = run_with_options(&root, "3", TABLE, policy, &[("b.cpp", &reader)], &["--site-ladders"]);
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+    wp343_compile_image(
+        tag,
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+    let census = s.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(movers));
+    assert_eq!(get_u64(census, "stayers"), Some(3 - movers));
+    let written = census.get("written_declarations").unwrap();
+    assert_eq!(get_u64(written, "movers"), Some(declarations));
+    assert_eq!(get_u64(written, "stayers"), Some(5 - declarations));
+    let [round] = s.get("rounds").unwrap().as_array().unwrap() else { panic!("{s:?}") };
+    let id = Digest::from_hex(get_str(round, "edit_set_id").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let set =
+        EditSet::from_bytes(&store.read_object(Object::EditSet, &id).unwrap().unwrap()).unwrap();
+    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    (set, patch, s, stay)
+}
+
+fn subject(set: &EditSet, name: &str) -> Digest {
+    set.subjects.iter().find(|s| s.display == name).unwrap().id
+}
+
+#[test]
+fn wp496_ladder_moves_the_array_by_the_opening_alone() {
+    let (set, patch, s, _) = run("wp496-moved", "", "", 3, 5);
+    assert!(patch.contains("+namespace acme { namespace detail {"), "{patch}");
+    let data = subject(&set, "legacy::detail::data");
+    let movers = s.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
+    assert!(movers.contains(&Value::Str(data.to_string())));
+    let writes: Vec<_> = set.edits.iter().filter(|e| e.subjects.contains(&data)).collect();
+    assert!(set.insertions.edits.is_empty());
+    let [opening] = writes.as_slice() else { panic!("{writes:?}") };
+    assert_eq!((opening.lo, opening.hi), (10, 16));
+    assert_eq!(opening.subjects.len(), 2);
+    assert!(opening.subjects.contains(&subject(&set, "legacy::detail::index")));
+}
+
+#[test]
+fn wp496_ladder_restoring_the_opening_keeps_the_array_with_the_pointer() {
+    // A stringized use pins index. Restoring that opening also holds data,
+    // although only the pointer has a refuted use.
+    let (set, patch, s, stay) = run("wp496-restored", USE, "", 1, 1);
+    assert!(!patch.contains("+namespace acme { namespace detail {"), "{patch}");
+    let data = subject(&set, "legacy::detail::data");
+    let index = subject(&set, "legacy::detail::index");
+    let movers = s.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
+    let spare = subject(&set, "legacy::spare");
+    assert_eq!(movers, &[Value::Str(spare.to_string())]);
+    assert_eq!(set.edits.len(), 1);
+    assert_eq!(set.edits[0].subjects, [spare]);
+    assert!(set.insertions.edits.is_empty());
+    let rules = s.get("stayer_census").unwrap().get("by_rule").unwrap();
+    assert_eq!(get_u64(rules, "-:shared_write"), Some(1));
+    assert_eq!(get_u64(rules, "S6:pin"), Some(1));
+    let row = |prefix: &str| {
+        stay.lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("{stay}"))
+            .split('\t')
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(row("S6\tpin\t")[3], index.to_string());
+    let held = row("-\tshared_write\t");
+    assert_eq!(held[3], data.to_string());
+    let via = held[4].strip_prefix("via=1:").unwrap();
+    assert_eq!(via.rsplit('=').next().unwrap(), index.to_string());
+}
+
+#[test]
+fn wp496_ladder_wrapping_the_pointer_leaves_the_array_free() {
+    let (set, patch, s, _) = run("wp496-wrapped", USE, "stay legacy::detail::index\n", 2, 2);
+    assert!(patch.contains("+namespace acme { namespace detail {"), "{patch}");
+    assert!(patch.contains("const int *index = ::acme::detail::data;"), "{patch}");
+    let data = subject(&set, "legacy::detail::data");
+    let movers = s.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
+    assert!(movers.contains(&Value::Str(data.to_string())));
+    assert!(!set.insertions.edits.is_empty());
+    assert!(
+        s.get("stayer_census").unwrap().get("by_rule").unwrap().get("-:shared_write").is_none()
+    );
+}
