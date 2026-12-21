@@ -1450,6 +1450,13 @@ impl VerifyTask {
             published: HashSet::new(),
         }
     }
+
+    /// Use the worker's diagnostic transport, including post-image
+    /// placement evidence for ladder jobs, in a worker serving this task.
+    pub fn configure_diagnostics(&mut self, args: &WorkerArgs) {
+        self.ladders = args.verify_ladders;
+        self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
+    }
 }
 
 /// The one place a verify job's [`Params`] are made (`spec/exec.md` §8.6):
@@ -1671,11 +1678,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
-    task.verify.ladders = args.verify_ladders;
+    task.verify.configure_diagnostics(args);
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
     }
-    task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

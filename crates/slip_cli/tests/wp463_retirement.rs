@@ -28,13 +28,30 @@ use std::process::ExitCode;
 const HEADER: &str = "namespace legacy { int pick(int);\n#define namespace namespace\nstruct A { friend int ignored(decltype(pick(1))); }; }\n#undef namespace\n";
 const START: u64 = 1 << 63;
 
-struct Probe(VerifyTask, String);
+struct Probe {
+    verify: VerifyTask,
+    mode: String,
+    diagnostics: std::path::PathBuf,
+}
 
 impl Task for Probe {
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
-        let mut shard = self.0.run(job)?;
+        let mut shard = self.verify.run(job)?;
         if job.phase != Phase::Verify || !job.observer.main.path.ends_with(b"/m.cpp") {
             return Ok(shard);
+        }
+        if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
+            // Keep the original missing-attribution control. Deliver the
+            // actual diagnostic without its sites to force the terminal
+            // comparison. Successful rechecks keep their placement data.
+            let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+            fs::remove_file(self.diagnostics.join(format!("{id}.ladder"))).unwrap();
+        }
+        if self.mode == "missing_placement" && job.round == START + 3 {
+            // Drop just the retired reader's final sidecar. The live
+            // reader still moves spare and supplies its own evidence.
+            let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+            fs::remove_file(self.diagnostics.join(format!("{id}.placement"))).unwrap();
         }
         let PostImage::Overlay(id) = &job.post.as_ref().unwrap().image else { panic!() };
         let store = Store::open(job.store_path(), Access::Shared).unwrap();
@@ -49,7 +66,7 @@ impl Task for Probe {
                 && overlay.files[file].path.ends_with(b"/slot.h")
         });
         if let Some(role) = role
-            && !self.1.ends_with("_map")
+            && !self.mode.ends_with("_map")
         {
             let slot = role.spelling;
             let s = shard.spellings.as_mut().unwrap();
@@ -82,7 +99,7 @@ impl Task for Probe {
                 }
             }
         }
-        if self.1 == "original_only" && job.round == START {
+        if self.mode == "original_only" && job.round == START {
             // The changed original header has vanished from the reported
             // post inputs. Verification must refuse to retire the reader.
             let f = overlay.files.iter().find(|f| f.path.ends_with(b"/slot.h")).unwrap();
@@ -91,7 +108,7 @@ impl Task for Probe {
             assert!(inputs.iter().any(|i| i.path == f.path));
             inputs.retain(|i| i.path != f.path);
         }
-        if self.1 == "changed_post" && job.round == START + 3 {
+        if self.mode == "changed_post" && job.round == START + 3 {
             let f = overlay.files.iter().find(|f| f.path.ends_with(b"/b.cpp")).unwrap();
             assert_ne!(f.pre, f.post);
             let inputs = shard.inputs.as_mut().unwrap();
@@ -102,7 +119,7 @@ impl Task for Probe {
             });
             inputs.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        if self.1 == "wrong_map" && job.round == START {
+        if self.mode == "wrong_map" && job.round == START {
             // A withdrawal changes the live overloads of choose. Before
             // returning the first verdict, make its stored map disagree
             // with the input set the real definition recheck will read.
@@ -125,14 +142,16 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let Ok(mode) = env::var("WP463_PROBE") {
         if let Ok(Invocation::Worker(a)) = args::parse(&args)
-            && a.verify_diagnostics_dir.is_some()
+            && let Some(diagnostics) = a.verify_diagnostics_dir.as_ref()
         {
             let options = ServeOptions {
                 tool: slip_cli::version_line(),
                 stack_bytes: usize::try_from(a.worker_stack).unwrap_or(usize::MAX),
                 max_jobs: a.worker_jobs,
             };
-            let worker = Probe(VerifyTask::new(a.findings, a.locate), mode);
+            let mut verify = VerifyTask::new(a.findings, a.locate);
+            verify.configure_diagnostics(&a);
+            let worker = Probe { verify, mode, diagnostics: diagnostics.clone() };
             serve(worker, &options, std::io::stdin(), std::io::stdout()).unwrap();
             return ExitCode::SUCCESS;
         }
@@ -141,6 +160,7 @@ fn main() -> ExitCode {
     }
     for mode in [
         "private",
+        "missing_placement",
         "shared",
         "independent",
         "original_only",
@@ -287,6 +307,8 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         );
         if !stopped {
             assert!(patch.contains("+namespace acme { int spare"));
+            assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(false)));
+            assert_eq!(rows(result.get("sides").unwrap(), "movers").len(), 1);
             let at = (HEADER.len() + definition.find("legacy::choose(t)").unwrap()) as u64;
             let call = rows(ladders, "sites")
                 .iter()
@@ -319,7 +341,19 @@ fn assert_retirement(
     assert_eq!(rows(step, "pins"), std::slice::from_ref(binding.get("key").unwrap()));
     let sides = result.get("sides").unwrap();
     assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
-    assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
+    if mode == "missing_placement" {
+        // WP-501 counts only moves with complete evidence. Losing one
+        // sidecar changes the census but leaves the retirement and patch.
+        assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(true)));
+        assert!(rows(sides, "movers").is_empty());
+        let census = result.get("stayer_census").unwrap();
+        assert_eq!(census.get("by_rule").unwrap().get("-:unexplained").unwrap().as_u64(), Some(1));
+    } else {
+        assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
+        if !stopped {
+            assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(false)));
+        }
+    }
     assert_eq!(ladders.get("terminal_verify_round").unwrap().as_u64(), Some(START + 1));
     let withdrawal = ladders.get("withdrawal").unwrap();
     let checks: Vec<_> =
