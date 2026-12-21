@@ -258,6 +258,59 @@ fn wp474_held_nomination_retries_the_shared_writer_and_publishes() {
     assert!(!patch.contains("uses.h"), "{patch}");
 }
 
+/// A gate withdrawal can leave an otherwise accepted write in a shared
+/// input. The residue budget only controls site refusals. It must not
+/// prevent the driver from pinning this writer and verifying the remainder.
+#[test]
+fn wp474_shared_writer_still_retries_with_a_residue_budget() {
+    for options in [&[][..], &["--residue-budget", "1"]] {
+        let root = test_root("wp474-budget-shared");
+        let summary = wp438_judge::run_with_options(
+            &root,
+            "0",
+            "#include \"shared.h\"\nnamespace legacy { int spare(); }\n",
+            "",
+            &[
+                ("h.h", H),
+                ("dep/impl.h", IMPL),
+                ("shared.h", "namespace legacy { int shared(); }\n"),
+                ("u.cpp", &format!("{U}#include \"shared.h\"\n")),
+            ],
+            options,
+        );
+        let rounds = rounds_of(&summary);
+        let first = rounds[0].get("publication").unwrap();
+        assert_eq!(get_u64(first, "frozen_added"), Some(1));
+        let held = summary.get("frozen_observers").unwrap().as_array().unwrap();
+        assert_eq!(held.len(), 1);
+        assert!(get_str(&held[0], "main_path").unwrap().ends_with("/u.cpp"));
+        assert_eq!(get_str(&held[0], "cause"), Some("verify_rejected"));
+
+        // The second gate itself passes and takes no pins. The shared
+        // writer alone forces a third verification.
+        let retry = &rounds[1];
+        let gate = retry.get("publication").unwrap();
+        assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+        assert_eq!(get_u64(gate, "pins_added"), Some(0));
+        assert_eq!(get_u64(retry, "pins_added"), Some(1), "{options:?}");
+        let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+        assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
+        assert_eq!(rounds.len(), 3);
+        let final_gate = rounds[2].get("publication").unwrap();
+        assert!(
+            get_u64(final_gate, "verify_round").unwrap() > get_u64(gate, "verify_round").unwrap()
+        );
+        assert_eq!(final_gate.get("checked"), Some(&Value::Bool(true)));
+        assert_eq!(get_u64(final_gate, "unverified"), Some(0));
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert!(get_str(&summary, "overlay").is_some());
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { int spare(); }"), "{patch}");
+        let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+        assert_eq!(changed, ["m.cpp"]);
+    }
+}
+
 #[test]
 fn wp474_shared_retry_cannot_publish_past_the_pin_or_round_limit() {
     // One fewer pin or one fewer ordinary round than the publishing twin.

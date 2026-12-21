@@ -1473,7 +1473,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 rollback.strict = true;
                 pins.pair_pin_none = false;
                 pins.pairs.clear();
-                final_judged = None;
                 "continue".clone_into(&mut stop_reason);
             }
         }
