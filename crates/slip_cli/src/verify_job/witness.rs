@@ -8,7 +8,7 @@ use slip_model::{Digest, overlay::Overlay, verdict::DirectiveSite};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn mapped(overlay: &Overlay, site: &Source) -> Option<Source> {
-    let Ok(at) = overlay.files.binary_search_by(|f| f.path.cmp(&site.file)) else {
+    let Some(at) = overlay.find(&site.file) else {
         return Some(site.clone());
     };
     let file = &overlay.files[at];
@@ -20,7 +20,7 @@ fn mapped(overlay: &Overlay, site: &Source) -> Option<Source> {
 }
 
 fn inserted(overlay: &Overlay, site: &Source) -> bool {
-    let Ok(at) = overlay.files.binary_search_by(|f| f.path.cmp(&site.file)) else { return false };
+    let Some(at) = overlay.find(&site.file) else { return false };
     overlay.files[at]
         .spans
         .iter()
@@ -33,10 +33,12 @@ fn compare(
     overlay: &Overlay,
     created: &[Digest],
 ) -> Result<Option<Digest>, &'static str> {
-    if a.selected != b.selected || a.supplied != b.supplied || a.supplied.is_empty() {
+    if a.selected != b.selected
+        || (a.selected.is_some() && (a.supplied != b.supplied || a.supplied.is_empty()))
+    {
         return Err("supplied entity differs");
     }
-    if a.selected.is_none() && a.found != b.found {
+    if a.selected.is_none() && (a.found.is_empty() || a.found != b.found) {
         return Err("definition candidates differ");
     }
     if a.outcome.is_empty() || a.outcome != b.outcome {

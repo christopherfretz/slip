@@ -106,6 +106,42 @@ pub(super) fn violation(
         }
     }
     let direct = 2 * b.nominations.len() as u64;
+    if let Some(failure) = nomination_violation(b, direct) {
+        return Some(failure);
+    }
+    if (direct < b.keys && b.templates.is_empty()) || b.templates.len() > ByOutcome::TEMPLATES_MAX {
+        return Some((Loc::Section, "templates is empty or has more than 16 entries"));
+    }
+    for (i, t) in b.templates.iter().enumerate() {
+        if t.name.len() > MESSAGE_MAX {
+            return Some((Loc::Template(i), "longer than 4096 bytes"));
+        }
+        if t.keys == 0 || t.keys > b.keys {
+            return Some((Loc::Template(i), "keys is 0 or more than the section's"));
+        }
+        if i > 0 {
+            let p = &b.templates[i - 1];
+            if (std::cmp::Reverse(p.keys), &p.name) >= (std::cmp::Reverse(t.keys), &t.name) {
+                return Some((
+                    Loc::Template(i),
+                    "templates are not ordered by keys descending, then name strictly ascending",
+                ));
+            }
+        }
+    }
+    let mut names: Vec<(&str, usize)> =
+        b.templates.iter().enumerate().map(|(i, t)| (t.name.as_str(), i)).collect();
+    names.sort_unstable();
+    if let Some(w) = names.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Some((Loc::Template(w[0].1.max(w[1].1)), "a template is listed twice"));
+    }
+    if b.templates_more != 0 && b.templates.len() < ByOutcome::TEMPLATES_MAX {
+        return Some((Loc::More, "templates_more is not 0 and templates is not full"));
+    }
+    None
+}
+
+fn nomination_violation(b: &ByOutcome, direct: u64) -> Option<(Loc, &'static str)> {
     let mut seen = std::collections::BTreeSet::new();
     for (i, n) in b.nominations.iter().enumerate() {
         if (i > 0 && b.nominations[i - 1].removed >= n.removed)
@@ -143,35 +179,6 @@ pub(super) fn violation(
     }
     if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != causes) {
         return Some((Loc::Section, "other waivers beside a nomination-only census"));
-    }
-    if (direct < b.keys && b.templates.is_empty()) || b.templates.len() > ByOutcome::TEMPLATES_MAX {
-        return Some((Loc::Section, "templates is empty or has more than 16 entries"));
-    }
-    for (i, t) in b.templates.iter().enumerate() {
-        if t.name.len() > MESSAGE_MAX {
-            return Some((Loc::Template(i), "longer than 4096 bytes"));
-        }
-        if t.keys == 0 || t.keys > b.keys {
-            return Some((Loc::Template(i), "keys is 0 or more than the section's"));
-        }
-        if i > 0 {
-            let p = &b.templates[i - 1];
-            if (std::cmp::Reverse(p.keys), &p.name) >= (std::cmp::Reverse(t.keys), &t.name) {
-                return Some((
-                    Loc::Template(i),
-                    "templates are not ordered by keys descending, then name strictly ascending",
-                ));
-            }
-        }
-    }
-    let mut names: Vec<(&str, usize)> =
-        b.templates.iter().enumerate().map(|(i, t)| (t.name.as_str(), i)).collect();
-    names.sort_unstable();
-    if let Some(w) = names.windows(2).find(|w| w[0].0 == w[1].0) {
-        return Some((Loc::Template(w[0].1.max(w[1].1)), "a template is listed twice"));
-    }
-    if b.templates_more != 0 && b.templates.len() < ByOutcome::TEMPLATES_MAX {
-        return Some((Loc::More, "templates_more is not 0 and templates is not full"));
     }
     None
 }
@@ -271,7 +278,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(ByOutcome, Offsets)> {
         let at = d.offset();
         for site in nominations.iter_mut().flat_map(|n| &mut n.sites) {
             site.witnesses = d.uv()?;
-            site.widened = dec_list(d, None, |d| d.digest().map_err(Into::into))?;
+            site.widened = dec_list(d, None, Decoder::digest)?;
         }
         if !nominations.iter().any(ClearedNomination::witnessed_same) {
             return Err(malformed(at, "empty witness evidence must be omitted"));

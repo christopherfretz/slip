@@ -67,8 +67,8 @@ pub(crate) fn collect(
     if wanted.is_empty() {
         return;
     }
-    let Some(last) = u32::try_from(w.ast.decls.len()).ok() else { return };
-    let all: Vec<_> = (1..=last).map(DeclId::new).collect();
+    let Ok(decl_count) = u32::try_from(w.ast.decls.len()) else { return };
+    let all: Vec<_> = (1..=decl_count).map(DeclId::new).collect();
     let mut index = UsingDirectiveWitnessIndex::new(w.ast, w.sm, MovedDeclarations::Decls(&all));
     let mut units: HashMap<DeclId, Vec<&Written>> = HashMap::new();
     for u in written {
@@ -123,9 +123,9 @@ impl Reader<'_, '_> {
     }
 
     fn lookup_site(&self, lookup: DirectiveLookup) -> Option<Source> {
-        let id = match lookup {
-            DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. } => id,
-            _ => return None,
+        let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) = lookup
+        else {
+            return None;
         };
         self.source(self.w.ast.written_refs.get(id).range)
     }
@@ -164,9 +164,10 @@ impl Reader<'_, '_> {
     fn uses(&mut self, d: DeclId, ws: Vec<DirectiveWitness>) -> Result<Vec<Use>, Option<Source>> {
         let mut groups = BTreeMap::<usize, Vec<DirectiveWitness>>::new();
         for x in ws {
-            let id = match x.lookup {
-                DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. } => id,
-                _ => return Err(self.lookup_site(x.lookup)),
+            let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) =
+                x.lookup
+            else {
+                return Err(self.lookup_site(x.lookup));
             };
             if x.path != [d] {
                 return Err(self.lookup_site(x.lookup));
@@ -194,7 +195,7 @@ impl Reader<'_, '_> {
         for x in group {
             let key = self.key(x.found)?;
             found.insert(key);
-            if definition || x.selected {
+            if x.selected {
                 supplied.insert(key);
             }
         }
@@ -225,6 +226,8 @@ impl Reader<'_, '_> {
                 routes.insert((u.key, self.declaration(step.decl)?));
             }
         }
+        // A local declaration can belong to a function's stream. Follow
+        // Kiln's containment only as far as the first recorded owner.
         let mut owner = row.enclosing?;
         let mut outcome = Vec::new();
         loop {
