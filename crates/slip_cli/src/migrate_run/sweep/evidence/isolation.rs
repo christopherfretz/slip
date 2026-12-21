@@ -857,6 +857,17 @@ impl Projection {
         if let Some(q) = ongoing.as_mut() {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
+        let steps = self.surfaced(blame, live);
+        blame.new_unlocated.retain(|reader| !steps.contains_key(reader));
+        let ledger = &mut self.trace.ledger;
+        let current = ledger.previous.as_ref();
+        let mut steps = Some(steps);
+        if ongoing.is_none()
+            && blame.uncharged.is_empty()
+            && let Some(current) = current
+        {
+            ledger.audit.advance_readers(current, steps.take().unwrap(), blame);
+        }
         let audit = &self.trace.ledger.audit;
         let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
         let spent_single = audit.spent_single(self.last_round);
@@ -925,6 +936,10 @@ impl Projection {
             return true;
         }
         let advance = self.judge_subset(&mut q, blame, pins, cx, live, fresh);
+        if advance && !q.active.is_empty() {
+            let ledger = &mut self.trace.ledger;
+            ledger.audit.advance_readers(ledger.previous.as_ref().unwrap(), steps.unwrap(), blame);
+        }
         if !budget {
             for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {
                 self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state =

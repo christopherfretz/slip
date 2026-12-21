@@ -30,6 +30,7 @@ struct Run {
     table: Physical,
     pins: BTreeSet<Digest>,
     reverse: bool,
+    extra_live: BTreeSet<Digest>,
     next_map: Option<Ladders>,
     round: u64,
 }
@@ -45,6 +46,7 @@ impl Run {
             table,
             pins: BTreeSet::new(),
             reverse: false,
+            extra_live: BTreeSet::new(),
             round: 1,
             next_map: None,
         }
@@ -105,7 +107,10 @@ impl Run {
         if self.pins.contains(&KEY) && rejected.contains(&OTHER) {
             blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
         }
-        let live = if self.tracks.is_empty() { BTreeSet::new() } else { BTreeSet::from([KEY]) };
+        let mut live = self.extra_live.clone();
+        if !self.tracks.is_empty() {
+            live.insert(KEY);
+        }
         if !self.tracks.is_empty() {
             p.capture_birth(self.round, &self.tracks, &self.table, &self.pins, &mut blame);
         }
@@ -435,7 +440,7 @@ fn wp523_fresh_spelling_advances_the_control_before_the_next_solo() {
 }
 
 #[test]
-fn wp537_isolated_new_diagnostic_requires_a_measured_difference() {
+fn wp534_isolated_new_diagnostic_requires_a_measured_difference() {
     for (rows, harm) in [
         (&["a", "b"][..], false),
         (&["a"][..], false),
@@ -516,7 +521,7 @@ fn wp523_accepted_retarget_cannot_restore_an_old_map_over_a_conflicting_pin() {
 }
 
 #[test]
-fn wp537_only_new_unattributed_rows_isolate_the_current_writes() {
+fn wp534_only_new_unattributed_rows_isolate_the_current_writes() {
     for reverse in [false, true] {
         let (mut run, slots) = pairs(2, false);
         run.reverse = reverse;
@@ -550,7 +555,7 @@ fn wp537_only_new_unattributed_rows_isolate_the_current_writes() {
 }
 
 #[test]
-fn wp537_repeated_diagnostic_requires_an_additional_occurrence() {
+fn wp534_repeated_diagnostic_requires_an_additional_occurrence() {
     for extra in [false, true] {
         let (mut run, _) = pairs(1, false);
         let pending = std::mem::take(&mut run.p.trace.ledger.audit.pending);

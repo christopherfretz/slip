@@ -11,6 +11,12 @@ const POLICY: &str = "stay legacy::Intrinsic::old\n";
 
 #[test]
 fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
+    for reverse in [false, true] {
+        generated_names(reverse);
+    }
+}
+
+fn generated_names(reverse: bool) {
     let root = test_root("wp534-generated");
     let generated = "int z=Intrinsic::old();\n\
                      using Result=decltype((legacy::StringLiteral{},AttributeSet{},Attribute{}));\n";
@@ -22,13 +28,22 @@ fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
     let extra =
         "namespace legacy { struct StringLiteral {}; }\nnamespace legacy { struct Spare {}; }\n";
     let other = "#include \"extra.h\"\nusing namespace legacy;\nSpare y;\n";
-    let result = run_with_options(
+    let result = wp438_judge::run_configured(
         &root,
         "18",
         &format!("#include \"extra.h\"\n{MAIN}"),
         POLICY,
         &[("extra.h", extra), ("def.h", &def), ("d.cpp", other), ("gen.inc", generated)],
         &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+        |db| {
+            if reverse {
+                write_cdb(
+                    db.parent().unwrap(),
+                    oracle::oracle().as_command_word(),
+                    &["d.cpp", "m.cpp"],
+                );
+            }
+        },
     );
     let ladder = report(&result);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
@@ -37,6 +52,17 @@ fn wp534_generated_names_surface_in_turn_and_publish_three_aliases() {
     assert_eq!(rows(ladder, "aliases").len(), 3);
     let passes = rows(ladder, "blame");
     assert_eq!(passes.len(), 5);
+    let [chain] = rows(ladder, "provisional_advances") else {
+        panic!("missing provisional reader")
+    };
+    assert_eq!(get_u64(chain, "count"), Some(1));
+    let [step] = rows(chain, "steps") else { panic!() };
+    assert_eq!(step.get("verify_round"), passes[3].get("verify_round"));
+    assert_eq!(
+        get_u64(step.get("site").unwrap(), "lo"),
+        Some(generated.find("Attribute{}").unwrap() as u64)
+    );
+    assert!(rows(chain, "pending").is_empty());
     let trial = &passes[3];
     assert_eq!(get_str(trial.get("isolation").unwrap(), "stage"), Some("accepted"));
     assert_eq!(rows(trial.get("isolation").unwrap(), "added_evidence").len(), 1);
