@@ -155,10 +155,104 @@ fn shared_reader(shadow: &str) -> String {
     )
 }
 
+// When aliases are enabled, each named import replaces an earlier
+// forwarder proposal with the same pair of keys. Only the repair that
+// reached the bank owns the keys, even across the replay of another file.
+fn alias_schedule(
+    root: &Path,
+    store: &Store,
+    summary: &Value,
+    tus: &[&str],
+    imports: &[(&str, &str)],
+    replay: bool,
+) {
+    use slip_model::verdict::VerdictKind;
+
+    let rounds = rounds_of(summary);
+    assert_eq!(rounds.len(), if replay { 2 } else { 1 });
+    let [first, second] = rows(summary, "passes") else { panic!("expected two passes") };
+    let aliases = rows(rounds[0].get("site_ladders").unwrap(), "aliases");
+    let count = imports.iter().filter(|&&(_, import)| import != IMPORT).count();
+    assert_eq!(aliases.len(), count);
+    assert_eq!(get_u64(summary, "alias_count"), Some(count as u64));
+    let units = rows(summary, "created_units");
+    let mut keys = BTreeSet::new();
+    for &(_, import) in imports {
+        let pair = creation(&rounds[0], import);
+        let alias = aliases.iter().find(|a| get_str(a, "text").map(str::trim) == Some(import));
+        assert_eq!(alias.is_some(), import != IMPORT);
+        let repair = if alias.is_some() { "old_spelling_alias" } else { "forwarder" };
+        if let Some(alias) = alias {
+            let mut created: Vec<_> =
+                strs(alias, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
+            created.sort_unstable();
+            assert_eq!(created, pair);
+        }
+        for key in pair {
+            assert!(keys.insert(key));
+            let row = units.iter().find(|row| id(row, "key") == key).unwrap();
+            assert_eq!(get_u64(row, "pass"), Some(1));
+            assert_eq!(get_str(row, "repair"), Some(repair));
+            assert_ne!(id(row, "unit"), Digest([0; 32]));
+            if let Some(alias) = alias {
+                assert_eq!(row.get("insertion"), alias.get("insertion"));
+            }
+        }
+    }
+    assert_eq!(units.len(), keys.len());
+    let keys: Vec<_> = keys.into_iter().collect();
+    let image = bank(store, first, &keys);
+    assert_eq!(image.pass, 1);
+    for &(file, import) in imports {
+        import_offset(store, &image, &root.join("src").join(file), import);
+    }
+    assert_eq!(get_u64(second, "pass"), Some(2));
+    if replay {
+        let next = bank(store, second, &keys);
+        assert_eq!(next.base, Some(id(first, "image")));
+        import_offset(store, &next, &root.join("src/defs.h"), IMPORT_F);
+        let [step] = rows(summary, "replays") else { panic!("expected a single replay") };
+        assert_eq!(get_str(step, "action"), Some("step_back"));
+        let dropped = rows(step, "dropped");
+        assert_eq!(dropped.len(), 3);
+        assert!(dropped.iter().all(|d| get_u64(d, "pass") == Some(2)
+            && get_str(d.get("site").unwrap(), "path").unwrap().ends_with("/replay.cpp")));
+        assert!(rows(step, "units_undone").is_empty());
+        assert!(rows(rounds[1].get("site_ladders").unwrap(), "aliases").is_empty());
+    } else {
+        assert_eq!(get_str(second, "state"), Some("no_advance"));
+        assert_eq!(id(second, "image"), id(first, "image"));
+        assert!(rows(summary, "replays").is_empty());
+    }
+    publication(root, store, summary, &keys, tus, imports[0].1);
+    let gate = rounds.last().unwrap().get("publication").unwrap();
+    let round = get_u64(gate, "verify_round").unwrap();
+    for reader in rows(summary, "units") {
+        let raw = store
+            .read_shard(&id(summary, "plan"), Phase::Verify, round, &id(reader, "observer"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(Shard::from_bytes(&raw).unwrap().verdict.unwrap().kind, VerdictKind::Verified);
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    for &(_, import) in imports {
+        assert_eq!(patch.matches(import).count(), 1, "{patch}");
+    }
+}
+
+fn alias_options<'a>(declared: &'a Path, passes: &'a str, aliases: bool) -> Vec<&'a str> {
+    let mut options =
+        vec!["--site-ladders", "--passes", passes, "--declared", declared.to_str().unwrap()];
+    if !aliases {
+        options.push("--no-old-spelling-aliases");
+    }
+    options
+}
+
 // The shared macro pins f while the two readers disagree on h. Pass 1
 // repairs h. Pass 2 can then move f, and the ADL call needs a forwarder.
 // Adding the wrap reader makes the final gate drop the pass-2 suffix.
-fn delayed_forwarder(replay: bool) {
+fn delayed_forwarder(replay: bool, aliases: bool) {
     let root = test_root(if replay { "wp530-drop" } else { "wp530-delayed" });
     let declared = root.join("declared");
     let main = shared_reader("")
@@ -181,9 +275,15 @@ fn delayed_forwarder(replay: bool) {
         &main,
         "stay legacy::Arg\n",
         &files,
-        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+        &alias_options(&declared, "2", aliases),
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
+    if aliases {
+        alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], replay);
+        return;
+    }
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
     let keys = creation(after, IMPORT_F);
@@ -210,12 +310,14 @@ fn delayed_forwarder(replay: bool) {
 
 #[test]
 fn wp530_forwarder_origin_is_the_banked_pass_after_a_failed_attempt() {
-    delayed_forwarder(false);
+    delayed_forwarder(false, false);
+    delayed_forwarder(false, true);
 }
 
 #[test]
 fn wp530_replay_discards_the_second_pass_forwarder() {
-    delayed_forwarder(true);
+    delayed_forwarder(true, false);
+    delayed_forwarder(true, true);
 }
 
 const OVERLOADS: &str = "struct Base {};\n\
@@ -290,6 +392,11 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
 // on h, then f, then g. The early reader needs its own unrelated import.
 #[test]
 fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
+    each_pass(false);
+    each_pass(true);
+}
+
+fn each_pass(aliases: bool) {
     const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
     let root = test_root("wp530-each");
     let declared = root.join("declared");
@@ -312,9 +419,16 @@ fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
             ("defs.h", defs),
             ("early.cpp", ADL),
         ],
-        &["--site-ladders", "--passes", "3", "--declared", declared.to_str().unwrap()],
+        &alias_options(&declared, "3", aliases),
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let imports = [("early.cpp", IMPORT), ("defs.h", IMPORT_F), ("defs.h", IMPORT_G)];
+    assert_eq!(summary.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
+    if aliases {
+        alias_schedule(&root, &store, &summary, &["m.cpp", "b.cpp", "early.cpp"], &imports, false);
+        return;
+    }
+    assert_eq!(get_u64(&summary, "alias_count"), Some(0));
     assert!(rows(&summary, "replays").is_empty());
     let [first, second, third] = rounds_of(&summary) else { panic!("{summary:?}") };
     let op = creation(first, IMPORT);
@@ -324,7 +438,6 @@ fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
     let passes = rows(&summary, "passes");
     assert_eq!(passes.len(), 3);
     let mut keys = Vec::new();
-    let imports = [("early.cpp", IMPORT), ("defs.h", IMPORT_F), ("defs.h", IMPORT_G)];
     for (i, new) in [op, f, g].into_iter().enumerate() {
         keys.extend(new);
         keys.sort_unstable();
