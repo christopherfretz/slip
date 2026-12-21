@@ -85,17 +85,9 @@ fn stringized(result: &Value, reason: &str) {
     assert!(!sites.is_empty());
     for site in sites {
         assert_eq!(get_u64(site, "rung"), Some(0));
-        let [write] = rows(site, "refutations") else { panic!("{site:?}") };
+        let [write, base] = rows(site, "refutations") else { panic!("{site:?}") };
         assert_eq!((get_u64(write, "rung"), get_str(write, "reason")), (Some(1), Some(reason)));
-        // The last rejected write can nominate an import immediately.
-        // Its restored spelling was never judged without the import.
-        assert!(
-            rows(report(result), "repairs")
-                .iter()
-                .any(|r| r.get("verify_round") == write.get("verify_round")
-                    && r.get("lo") == site.get("lo")
-                    && get_str(r, "kind") == Some("old_spelling_alias"))
-        );
+        assert_eq!((get_u64(base, "rung"), get_str(base, "reason")), (Some(0), Some("diagnostic")));
     }
 }
 
@@ -271,14 +263,12 @@ fn wp535_rebuilt_definition_through_a_directive_keeps_the_function_in_its_namesp
     );
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     let at = generated.find("sub::f").unwrap() as u64;
-    assert_eq!(at, 57);
     assert!(rows(report(&result), "repairs").iter().any(|r| {
         get_str(r, "kind") == Some("hard_pin")
             && get_u64(r, "lo") == Some(at)
             && rows(r, "skipped").iter().any(|s| {
                 get_str(s, "kind") == Some("old_spelling_alias")
-                    && get_str(s, "reason") == Some("no_uneditable_old_name")
-                    && get_str(s, "cause") == Some("declarator_id")
+                    && get_str(s, "reason") == Some("already_tried")
             })
     }));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();

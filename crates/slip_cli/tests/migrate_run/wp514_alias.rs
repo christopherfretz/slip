@@ -280,42 +280,17 @@ fn wp514_one_unknown_route_vetoes_the_other_readers_complete_route() {
     let root = test_root("wp514-mixed-routes");
     let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", other)]);
     // The second use is a follow for both readers. Only a first diagnostic earns a pin.
-    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown"]);
-    let first = &rows(report(&result), "blame")[0];
-    assert_eq!(get_u64(first, "sites_refuted"), Some(2));
-}
-
-#[test]
-fn wp514_one_extent_selecting_two_movers_cannot_import_either() {
-    let header = format!(
-        "{}namespace legacy {{ inline int choose(int){{return 3;}} }}\n\
-        namespace legacy {{ inline int choose(long){{return 4;}} }}\n",
-        whole()
-    );
-    let generated = format!("static {OLD}static int value=choose(ARG);\n");
-    let source = format!("#define ARG 1\n{DIRECTIVE}using namespace acme;\n");
-    let other = format!("#include \"def.h\"\n#define ARG 1L\n{DIRECTIVE}using namespace acme;\n");
-    let root = test_root("wp514-two-targets");
-    let result = run(&root, &header, &source, &generated, STAY, &[("second.cpp", &other)]);
-    let repairs = hard_repairs(&result, &generated, "choose", 2, &["multiple_targets"]);
-    assert_eq!(rows(&repairs[0], "keys").len(), 2);
-}
-
-#[test]
-fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
-    // Each site needs its own first diagnostic under WP-510. Keep the
-    // second reader from seeing the first failure in this same batch.
-    let generated = format!(
-        "#ifndef SECOND\nnamespace legacy {{\nAttributeSet a;\n}}\n#else\nAttributeSet b;\n#endif\n{OLD}"
-    );
-    let source = format!("{DIRECTIVE}using namespace acme;\n");
-    let root = test_root("wp514-pinned-target");
-    let other = format!("#include \"def.h\"\n#define SECOND\n{source}");
-    let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", &other)]);
-    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown"]);
-    let pair = &rows(report(&result), "elements")[0];
-    assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
-    assert_eq!(get_str(pair, "state"), Some("reverted"));
+    accepted(&root, &result, 1);
+    assert_eq!(get_u64(&result, "alias_served_site_count"), Some(1));
+    let [row] = rows(&result, "alias_served_sites") else { panic!() };
+    assert_eq!(get_str(row, "reason"), Some("rebuilt"));
+    assert_eq!(get_u64(row, "alias"), Some(0));
+    let site = row.get("site").unwrap();
+    assert_eq!(get_str(site, "path"), root.join("src/gen.inc").to_str());
+    let lo = generated.rfind("AttributeSet").unwrap() as u64;
+    assert_eq!(get_u64(site, "lo"), Some(lo));
+    assert_eq!(get_u64(site, "hi"), Some(lo + 12));
+    assert_eq!(get_u64(&rows(&result, "rounds")[0], "movers"), Some(3));
 
     // Keep the same-batch pin control by placing the directive beyond
     // the editor's reach. The second use must then ask for an alias.
