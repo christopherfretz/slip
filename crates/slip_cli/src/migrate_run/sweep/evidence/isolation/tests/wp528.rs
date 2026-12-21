@@ -335,3 +335,56 @@ fn wp528_sibling_reversal_does_not_replace_the_evidence_for_a_spent_request() {
     let other = Origin::of(&Source::Site(slots[0].clone()), &run.p.ladders);
     assert_eq!(audit.request_round(&other, 2), 2);
 }
+
+#[test]
+fn wp528_a_base_only_diagnosis_without_its_parent_cannot_vote_for_a_later_pin() {
+    let (mut run, slots) = pairs(1, false);
+    let at = site(b"/reader", 10, 11);
+    let p = &mut run.p;
+    let base = p.ladders.sites.get_mut(&at).unwrap();
+    assert_eq!(base.rungs().len(), 1);
+    assert_eq!(base.chosen(), &Rung::Base);
+    base.subjects = BTreeSet::from([KEY]);
+    p.trace.required.insert(at.clone(), BTreeSet::from([0]));
+    let original = p.ladders.sites[&slots[0]].chosen().clone();
+    let live = BTreeSet::from([KEY]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    let observe = |p: &mut Projection, round, missing: bool| {
+        let mut blame = blame::Round::default();
+        blame.binding(at.clone(), false);
+        p.capture_birth(round, &[], &run.table, &run.pins, &mut blame);
+        assert_eq!(blame.context_missing.len(), usize::from(missing));
+        assert_eq!(blame.failures.contains_key(&at), !missing);
+        p.observe_judgment(
+            1,
+            &run.table,
+            &[],
+            &live,
+            &checked(false),
+            &publication::Verdict { checked: true, verify_round: round, ..Default::default() },
+            &BTreeSet::new(),
+            &mut blame,
+            KEY,
+        );
+    };
+    p.ladders.undo(&slots[0]);
+    observe(p, 2, true);
+    assert!(p.trace.ledger.refuted.is_empty());
+    // Put the same parent back. A stale batch still lacks a vote.
+    assert!(p.ladders.retry(&slots[0], &original));
+    p.trace.ledger.audit.present.insert(0);
+    let vote = BTreeMap::from([(at.clone(), "binding")]);
+    assert!(!p.step(&vote, 2, false, &live, Some(cx)));
+    assert!(!p.can_pin(&at, &run.table, &live));
+    assert!(p.pins.is_empty());
+    // The very same base may be pinned on a new, complete comparison.
+    observe(p, 3, false);
+    assert!(p.can_pin(&at, &run.table, &live));
+    assert!(p.step(&vote, 3, false, &live, Some(cx)));
+    assert_eq!(p.pins, live);
+    let pin = p.trace.ledger.audit.elements.last().unwrap();
+    assert_eq!(pin.kind, "hard_pin");
+    assert_eq!(pin.evidence_round, 3);
+    assert_eq!(pin.birth, BTreeSet::from([0]));
+}
