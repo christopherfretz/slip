@@ -8682,3 +8682,50 @@ fn wp532_direct_implicit_candidates_keep_their_digest_kinds() {
         assert_eq!(fact.local.iter().filter(|r| r.kind == kind).count(), 1, "{fact:?}");
     }
 }
+
+// Review probe: a namespace nested in the destination is listed by no
+// individual resident entry (spec/migrate.md kind 5: "No opening is listed
+// as a whole by this fact").
+fn zz532_facts(tag: &str, src: &str) -> Vec<slip_model::migrate::ExistingFact> {
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(tag, &[("m.cpp", src)], &[("m.cpp", &[])]);
+    fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .collect()
+}
+
+#[test]
+fn zz_wp532_nested_destination_namespace_has_no_resident_entry() {
+    use slip_model::keys::KeyKind;
+    let facts = zz532_facts(
+        "zz532-nested",
+        "namespace acme { namespace inner { int x(); } inline namespace v1 { int y(); } }\n\
+         namespace acme { namespace { int z(){return 0;} } }\n\
+         namespace legacy { int g(); }\n",
+    );
+    eprintln!("FACTS nested {facts:?}");
+    for f in &facts {
+        for e in f.program_wide.iter().chain(f.local.iter()) {
+            assert_ne!(e.kind, KeyKind::Namespace, "{facts:?}");
+        }
+    }
+}
+
+// Review probe: SFINAE leaves an invalid function template specialisation
+// under the destination; its resident list is exactly the written template.
+#[test]
+fn zz_wp532_failed_substitution_adds_no_resident() {
+    let facts = zz532_facts(
+        "zz532-sfinae",
+        "namespace acme { template<class T> auto h(T t) -> decltype(t.foo()) { return t.foo(); }\n\
+         template<class T> int h(...) { return 1; } int r = h<int>(0);\n\
+         template<class T> struct S; template<class T> struct S<T*> {}; template<class T> struct S<const T> {}; }\n\
+         namespace legacy { int g(); }\n",
+    );
+    eprintln!("FACTS sfinae {facts:?}");
+    let n: usize = facts.iter().map(|f| f.program_wide.len() + f.local.len()).sum();
+    assert_eq!(n, 4, "{facts:?}");
+}
