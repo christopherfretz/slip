@@ -519,14 +519,18 @@ fn wp517_first_diagnostic_on_the_directive_charges_it_without_a_route() {
     assert_eq!(audit.spent(), json_u64(1));
     assert_eq!(audit.elements[id].state, "reverted");
     assert_eq!(p.ladders.sites[&slot].number(), 1);
-    let mut decisions = Decisions::default();
-    let pins =
-        audit.decide(&mut decisions, &[HELD, A, PEER, B].into(), &blame, &p.ladders).unwrap();
-    assert_eq!(pins, [HELD].into());
-    assert_eq!(decisions.halves, [vec![b], vec![a]]);
-    assert_eq!(audit.elements[id].state, "reverted");
+    let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    p.last_round = 2;
+    p.trace.decisions.pass = 2;
+    assert!(p.isolate(&mut blame, &[HELD, A, PEER, B].into(), cx, &live, &[], true));
+    assert_eq!(p.trace.replacement, Some([HELD].into()));
+    let groups = &p.trace.decisions.schedule.waiting;
+    assert_eq!(groups.iter().map(|g| g.ids.clone()).collect::<Vec<_>>(), [vec![b], vec![a]]);
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.elements[id].state, "refuted");
     assert_eq!(audit.elements[id].reapplied, 0);
-    assert!(p.step_nomination(&slot, 1, false, None, 2));
+    // Isolation already removed the directly rejected write from the control.
     assert_eq!(p.ladders.sites[&slot].number(), 0);
 }
 

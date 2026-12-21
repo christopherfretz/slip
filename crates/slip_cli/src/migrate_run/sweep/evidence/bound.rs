@@ -38,6 +38,32 @@ impl Case {
         sweep.finish(&Offers::default(), &ContestTally::default())
     }
 
+    fn remap(&self, p: Projection, changes: u64) -> Projection {
+        // A split tree has fewer than 2n nodes for n pins, plus at most
+        // n deferred trials. Allow adoption and rollback for each, then
+        // one terminal map.
+        assert!(changes <= 6 * self.units.len() as u64 + 1);
+        let mut next = self.plan();
+        next.resume(p.trace);
+        next
+    }
+
+    fn recheck(
+        &self,
+        p: &mut Projection,
+        verdict: &publication::Verdict,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+        map: u64,
+    ) -> bool {
+        // Withdrawing the preceding write loses the next private target.
+        let mut slots = withdraw::Refuted::default();
+        if let Some(key) = self.private.iter().find(|k| !p.withdrawal.entities.contains(k)) {
+            slots.keys.insert(*key);
+        }
+        p.withdraw(&[], verdict, table, live, map, slots)
+    }
+
     fn judge(
         &self,
         p: &mut Projection,
@@ -122,14 +148,8 @@ fn run(case: &Case, coverage: &mut Coverage) {
             p.trace.replacement.take().unwrap_or_else(|| pins.union(&p.pins).copied().collect());
         if target != pins {
             changes += 1;
-            // B itself must stay finite. A split tree has fewer than
-            // 2n nodes for n pins, plus at most n deferred trials. Allow
-            // adoption and rollback for each, then one terminal map.
-            assert!(changes <= 6 * case.units.len() as u64 + 1);
             pins = target;
-            let mut next = case.plan();
-            next.resume(p.trace);
-            p = next;
+            p = case.remap(p, changes);
             progress = Progress::default();
             transition = Transition::default();
         }
@@ -138,6 +158,8 @@ fn run(case: &Case, coverage: &mut Coverage) {
         if p.last_round == 0 {
             p.read_ledger(&table, &live, None, None, changes + 1).unwrap();
         }
+        p.project_isolation(&pins.iter().copied().collect::<Vec<_>>());
+        assert!(!p.skip_unavailable(&pins, &table, &live));
         round += 1;
         let (mut blame, verdict) = case.judge(&mut p, &pins, &live, &table, changes + 1, round);
         assert!(
@@ -145,17 +167,21 @@ fn run(case: &Case, coverage: &mut Coverage) {
             "{case:?} judgments={round} L={longest} B={changes} R={rechecks}"
         );
         if p.trace.terminal.is_some() {
-            // The next private reference loses its target when the
-            // preceding write is withdrawn. Recheck each smaller image.
-            let mut slots = withdraw::Refuted::default();
-            if let Some(key) = case.private.iter().find(|k| !p.withdrawal.entities.contains(k)) {
-                slots.keys.insert(*key);
-            }
-            if !p.withdraw(&[], &verdict, &table, &live, changes + 1, slots) {
+            if !case.recheck(&mut p, &verdict, &table, &live, changes + 1) {
                 break;
             }
             rechecks += 1;
             assert!(rechecks <= case.private.len() as u64);
+            continue;
+        }
+        p.trace.decisions.pass = round;
+        if p.isolate(&mut blame, &pins, context, &live, &[], round < case.limit) {
+            if let Some(group) = &p.trace.decisions.schedule.running {
+                assert!(queued.insert((true, group.ids.clone())), "requeued half in {case:?}");
+                coverage.halves += 1;
+            }
+            progress = Progress::default();
+            transition = Transition::default();
             continue;
         }
         let t = &mut p.trace;
@@ -188,16 +214,14 @@ fn run(case: &Case, coverage: &mut Coverage) {
             }
         }
         let t = &mut p.trace;
-        let half = !t.decisions.halves.is_empty();
         if let Some(target) = t.ledger.audit.next_batch(&mut t.decisions, &pins) {
             // A repeated queue entry would increase B as well as the
             // judgment count. Each half and deferred retry is unique.
             assert!(
-                queued.insert((half, t.ledger.audit.pending.clone())),
+                queued.insert((false, t.ledger.audit.pending.clone())),
                 "requeued batch in {case:?}"
             );
-            coverage.halves += u64::from(half);
-            coverage.deferred += u64::from(!half);
+            coverage.deferred += 1;
             t.replacement = Some(target);
             continue;
         }
