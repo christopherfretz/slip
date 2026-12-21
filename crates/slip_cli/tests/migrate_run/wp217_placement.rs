@@ -1092,7 +1092,7 @@ fn wp482_check_main_golden(
 
 /// WP-482 (F1, F2, F4): active macro-defined namespace with a hidden friend
 /// operator and a friend class under `--from`, compared byte-for-byte against
-/// goldens captured from unmodified main (`996d01dfc`) for patch, summary
+/// goldens captured from unmodified main (`600cfd414`) for patch, summary
 /// (including A8 records/hazards), and `placement-hazards.*`, while asserting
 /// coordinator hashes once and every worker hashes 0 times.
 #[test]
@@ -1128,7 +1128,7 @@ fn wp482_golden_active_macro_hidden_friend() {
 /// WP-482 (F1, F2, F8): active macro-defined namespace with a block-scope
 /// `--from` entity (`extern int bx;`) declared ONLY at block scope in `tied.h`
 /// (no namespace-scope `bx` definition in `first.cpp`), compared byte-for-byte
-/// against main (`996d01dfc`) goldens. Dropping `block_scope_ties` from
+/// against main (`600cfd414`) goldens. Dropping `block_scope_ties` from
 /// `discover_members` (mutant M1b) fails this test with `unit_unknown`.
 #[test]
 fn wp482_golden_active_macro_block_scope() {
@@ -1162,7 +1162,7 @@ fn wp482_golden_active_macro_block_scope() {
 
 /// WP-482 (F1, F2, F8): active macro-defined namespace with a keyless partial
 /// specialisation and keyless deduction guide (WJ1), compared byte-for-byte
-/// against main (`996d01dfc`) goldens.
+/// against main (`600cfd414`) goldens.
 ///
 /// Note: for keyless specialisations and deduction guides, dropping
 /// `keyless::specialisation_ties` during discovery changes only the dropped

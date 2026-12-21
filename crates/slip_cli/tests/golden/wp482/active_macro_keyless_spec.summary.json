@@ -49,8 +49,12 @@
       "refused": [],
       "refused_groups": [],
       "requested": true
-    }
+    },
+    "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
   },
+  "carried_pending": [],
+  "carried_pending_by_cause": {},
+  "carried_pending_count": 0,
   "changed_files": [],
   "closed_world": true,
   "from": "legacy",
@@ -103,6 +107,7 @@
   "plan": "<normalized>",
   "plan_state": "refused",
   "policy": [],
+  "refutations": [],
   "rounds": [
     {
       "basis_id": "<normalized>",

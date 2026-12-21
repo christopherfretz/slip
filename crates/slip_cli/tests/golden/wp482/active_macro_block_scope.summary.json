@@ -49,8 +49,12 @@
       "refused": [],
       "refused_groups": [],
       "requested": true
-    }
+    },
+    "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
   },
+  "carried_pending": [],
+  "carried_pending_by_cause": {},
+  "carried_pending_count": 0,
   "changed_files": [
     "<root>/src/first.cpp",
     "<root>/src/tied.h"
@@ -106,6 +110,7 @@
   "plan": "<normalized>",
   "plan_state": "complete",
   "policy": [],
+  "refutations": [],
   "rounds": [
     {
       "basis_id": "<normalized>",
@@ -166,6 +171,7 @@
         "checked": true,
         "frozen_added": 0,
         "holders_added": 0,
+        "missing": [],
         "no_pre_image": [],
         "nomination_only": 0,
         "pins_added": 0,
