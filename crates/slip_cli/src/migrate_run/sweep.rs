@@ -1175,6 +1175,7 @@ impl Projection {
                     .replacement
                     .take()
                     .unwrap_or_else(|| map_pins.union(&self.pins).copied().collect());
+                self.remember_writes();
                 self.trace.ledger.audit.remove_unjudged();
                 self.pins = target.difference(&map_pins).copied().collect();
                 self.replan(basis.round, basis_id, round);

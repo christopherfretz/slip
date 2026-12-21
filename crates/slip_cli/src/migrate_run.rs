@@ -1014,13 +1014,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 )?;
             }
             projection.resume(std::mem::take(&mut sweep_trace));
+            let live = fold_out.mover_units.iter().copied().collect();
             projection.read_ledger(
                 table,
-                &fold_out.mover_units.iter().copied().collect(),
+                &live,
                 (sweep_replans == 0).then_some(a.ladder_ledger.as_deref()).flatten(),
                 a.rounds_dir.as_deref(),
                 round,
             )?;
+            projection.replay_writes(repairs::Context { table, rule: &rule }, &live);
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,

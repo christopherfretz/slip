@@ -77,6 +77,13 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    /// Carry origins only. The new map supplies fresh slots and subjects.
+    pub fn active_writes(&self) -> impl Iterator<Item = (&Site, &'static str)> {
+        self.origins.values().flatten().map(|source| {
+            (source, if self.wraps.contains_key(source) { "wrap" } else { "forwarder" })
+        })
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {

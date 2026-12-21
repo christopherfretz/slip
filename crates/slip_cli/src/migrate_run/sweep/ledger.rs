@@ -338,6 +338,7 @@ impl Projection {
                 } else {
                     Quality::Follow
                 };
+                Self::remember_base(&mut self.trace.cursor, at, &choice);
                 learned.push((choice, quality));
             } else if self.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) {
                 ledger.confirmed.insert(choice, round);

@@ -10,6 +10,10 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Memory {
     imported: BTreeMap<Digest, Quality>,
+    // Use the *judged* context, before a tentative wrap changes which
+    // subjects move. Never transfer insertion ranks or source offsets.
+    bases: BTreeMap<Site, Digest>,
+    writes: BTreeMap<Digest, &'static str>,
     retried: BTreeSet<Choice>,
     retried_units: BTreeSet<Digest>,
     pub(super) provisional: BTreeSet<Site>,
@@ -17,7 +21,7 @@ pub(super) struct Memory {
 }
 
 impl Choice {
-    fn fingerprint(&self) -> Digest {
+    pub(super) fn fingerprint(&self) -> Digest {
         let mut e = Encoder::new();
         self.site.encode(&mut e);
         match self.write {
@@ -60,6 +64,17 @@ impl Trace {
         for line in rows {
             let (key, q) = line.split_once(' ').ok_or_else(invalid)?;
             let id = Digest::from_hex(key).ok_or_else(invalid)?;
+            let (q, write) = q.split_once(' ').unwrap_or((q, ""));
+            match write {
+                "" => {}
+                "wrap" => {
+                    self.cursor.writes.insert(id, "wrap");
+                }
+                "forwarder" => {
+                    self.cursor.writes.insert(id, "forwarder");
+                }
+                _ => return Err(invalid()),
+            }
             let quality = match q {
                 "vote" => Quality::Vote,
                 "root" => Quality::Root,
@@ -78,7 +93,11 @@ impl Trace {
         rows.extend(self.ledger.refuted.iter().map(|(c, r)| (c.fingerprint(), r.quality)));
         let mut text = format!("{VERSION}\n");
         for (key, quality) in rows {
-            writeln!(text, "{key} {}", quality.name()).unwrap();
+            write!(text, "{key} {}", quality.name()).unwrap();
+            if let Some(kind) = self.cursor.writes.get(&key) {
+                write!(text, " {kind}").unwrap();
+            }
+            text.push('\n');
         }
         super::super::write_file_atomic(
             &dir.join(format!("ladder-ledger-{map}.txt")),
@@ -88,6 +107,57 @@ impl Trace {
 }
 
 impl Projection {
+    pub(super) fn remember_writes(&mut self) {
+        let memory = &mut self.trace.cursor;
+        memory.writes = self
+            .trials
+            .active_writes()
+            .filter_map(|(at, kind)| Some((*memory.bases.get(at)?, kind)))
+            .collect();
+        memory.bases.clear();
+    }
+
+    pub(super) fn remember_base(memory: &mut Memory, at: &Site, choice: &Choice) {
+        if choice.write == WriteId::Base {
+            memory.bases.insert(at.clone(), choice.fingerprint());
+        }
+    }
+
+    // A carried repair is a request to try the same kind of write on
+    // this map. It cannot authorize a pin or supply bytes to publication.
+    pub fn replay_writes(&mut self, cx: Context<'_>, live: &BTreeSet<Digest>) {
+        if self.trace.terminal.is_some() || self.trace.cursor.writes.is_empty() {
+            return;
+        }
+        let ids = Identities::new(&self.ladders, cx.table, live);
+        let mut failures = BTreeMap::new();
+        for (at, l) in &self.ladders.sites {
+            if l.number() != 0 || l.unit.is_some() || self.ladders.dropped.contains_key(at) {
+                continue;
+            }
+            let choice = ids.choice(&self.ladders, at, l.chosen());
+            let key = choice.fingerprint();
+            let Some(&kind) = self.trace.cursor.writes.get(&key) else { continue };
+            if self.trace.quality(&choice).is_none() {
+                continue;
+            }
+            if kind == "forwarder" {
+                self.trials.advance_past(at, "wrap");
+            }
+            self.trace.cursor.bases.insert(at.clone(), key);
+            failures.insert(at.clone(), "repair");
+        }
+        if !failures.is_empty() {
+            self.trace.cursor.provisional = failures.keys().cloned().collect();
+            let round = self.trace.ledger.previous.as_ref().map_or(0, |b| b.verify_round);
+            let previous = std::mem::take(&mut self.history);
+            self.step(&failures, round, false, live, Some(cx));
+            self.history = previous;
+            self.trace.cursor.provisional.clear();
+            self.impacts.clear();
+        }
+    }
+
     pub fn read_ledger(
         &mut self,
         table: &Physical,
