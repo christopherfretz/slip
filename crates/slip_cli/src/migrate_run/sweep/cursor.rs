@@ -65,6 +65,13 @@ impl Choice {
 const VERSION: &str = "slip-ladder-ledger-v1";
 
 impl Trace {
+    fn was_chosen(&self, choice: &Choice) -> bool {
+        self.ledger
+            .previous
+            .as_ref()
+            .is_some_and(|b| b.chosen.get(&choice.site) == Some(&choice.write))
+    }
+
     pub(super) fn quality(&self, choice: &Choice) -> Option<Quality> {
         self.ledger.refuted.get(choice).map(|r| r.quality).or_else(|| {
             if self.cursor.imported.is_empty() {
@@ -187,6 +194,17 @@ impl Projection {
             };
             if let Some(slot) = pair.try_pair(at, &mut self.ladders, cx.rule) {
                 let write = ids.choice(&self.ladders, &slot, self.ladders.sites[&slot].chosen());
+                if self.trace.decisions.isolated() {
+                    // Replay an existing insertion only. A new pair
+                    // would make this a joint trial.
+                    if self.trace.was_chosen(&write) {
+                        self.trace.ledger.audit.carry_pair(at, &slot, &self.ladders);
+                        self.paired.insert(slot);
+                    } else {
+                        self.ladders.undo(&slot);
+                    }
+                    continue;
+                }
                 if self.trace.quality(&write).is_some() {
                     self.ladders.undo(&slot);
                     continue;
@@ -341,8 +359,17 @@ impl Projection {
                 .iter()
                 .skip_while(|(_, r)| r != l.chosen())
                 .take_while(|(_, r)| {
-                    *r != Rung::Base
-                        && self.trace.quality(&ids.choice(&self.ladders, at, r)).is_some()
+                    if *r == Rung::Base {
+                        return false;
+                    }
+                    let choice = ids.choice(&self.ladders, at, r);
+                    // During an isolated trial keep an unchanged site's
+                    // last judged spelling, even if it just failed. Its
+                    // successor belongs to a fresh turn.
+                    if self.trace.decisions.isolated() && self.trace.was_chosen(&choice) {
+                        return false;
+                    }
+                    self.trace.quality(&choice).is_some()
                 })
                 .count();
             if count > 0 {

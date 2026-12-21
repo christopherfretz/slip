@@ -3,7 +3,7 @@
 use super::ledger::{Baseline, SiteId};
 use super::*;
 
-fn keys(ids: &BTreeSet<Digest>) -> Value {
+pub(super) fn keys(ids: &BTreeSet<Digest>) -> Value {
     Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
 }
 
@@ -307,6 +307,25 @@ impl Audit {
         );
         self.elements[id].change = Some(slot.clone());
         self.directives.insert(slot.clone(), id);
+    }
+
+    // Replanning can renumber a surviving pair. Keep the ownership of
+    // the already judged insertion rather than creating a new trial.
+    pub(super) fn carry_pair(&mut self, at: &Site, slot: &Site, ladders: &Ladders) {
+        let origin = Origin::of(&Source::Site(at.clone()), ladders);
+        if let Some(e) = self
+            .elements
+            .iter_mut()
+            .rev()
+            .find(|e| e.kind == "directive_pair" && e.origin == origin)
+        {
+            if let Some(old) = e.change.replace(slot.clone())
+                && self.directives.get(&old) == Some(&e.id)
+            {
+                self.directives.remove(&old);
+            }
+            self.directives.insert(slot.clone(), e.id);
+        }
     }
 
     pub(super) fn rejecting_readers(&self, at: &Site, round: u64) -> Option<&BTreeSet<Digest>> {
@@ -616,13 +635,15 @@ impl Audit {
     }
 }
 
+mod schedule;
+
 // Decisions use the same participant join and first diagnostic as the audit.
 #[derive(Default)]
 pub(super) struct Decisions {
     decided: BTreeSet<(Origin, &'static str)>,
     retry: BTreeSet<usize>,
     deferred: BTreeSet<(usize, usize)>,
-    halves: std::collections::VecDeque<Vec<usize>>,
+    schedule: schedule::Schedule,
     pub removed: usize,
 }
 
@@ -630,10 +651,13 @@ impl Audit {
     pub(super) fn decide(
         &mut self,
         decisions: &mut Decisions,
+        pass: u64,
         pins: &BTreeSet<Digest>,
         blame: &blame::Round,
         ladders: &Ladders,
     ) -> Option<BTreeSet<Digest>> {
+        let isolated = decisions.schedule.observed();
+        let mut retries = Vec::new();
         let mut batch = std::mem::take(&mut self.measured);
         batch.sort_by_key(|&id| (self.elements[id].keys.len(), id));
         let mut changed = false;
@@ -676,7 +700,11 @@ impl Audit {
                 "split"
             } else if !prior && costly {
                 e.deferred = true;
-                decisions.deferred.insert((e.harmed.len(), id));
+                if isolated.is_some() {
+                    retries.push((e.harmed.len(), id));
+                } else {
+                    decisions.deferred.insert((e.harmed.len(), id));
+                }
                 "deferred"
             } else {
                 "accepted"
@@ -697,15 +725,58 @@ impl Audit {
             }
         }
         decisions.removed += pins.difference(&remaining).count();
+        if remaining != *pins {
+            decisions.schedule.rollback();
+        }
+        if let Some(group) = isolated {
+            retries.sort_unstable();
+            for (_, id) in retries {
+                decisions.schedule.enqueue(pass, &[id], Some(group.split));
+            }
+        }
         if halve {
             // Only unlinked trials still need an isolated judgment.
             batch.retain(|&id| self.elements[id].state == "split");
             let (left, right) = batch.split_at(batch.len() / 2);
-            for half in [right, left].into_iter().filter(|h| !h.is_empty()) {
-                decisions.halves.push_front(half.to_vec());
+            for half in [left, right].into_iter().filter(|h| !h.is_empty()) {
+                decisions.schedule.enqueue(pass, half, None);
             }
         }
         (remaining != *pins).then_some(remaining)
+    }
+
+    fn reapply(&mut self, pins: &BTreeSet<Digest>, ids: &[usize]) -> Option<BTreeSet<Digest>> {
+        let mut after = pins.clone();
+        for &id in ids {
+            let e = &mut self.elements[id];
+            if e.keys.is_subset(pins) {
+                e.state = "covered";
+                continue;
+            }
+            e.reapplied += 1;
+            after.extend(&e.keys);
+            e.harmed.clear();
+            e.state = "trial";
+            self.pending.push(id);
+        }
+        (after != *pins).then_some(after)
+    }
+
+    fn next_half(
+        &mut self,
+        decisions: &mut Decisions,
+        pins: &BTreeSet<Digest>,
+    ) -> Option<BTreeSet<Digest>> {
+        while let Some(group) = decisions.schedule.pop() {
+            if group.retry {
+                decisions.retry.extend(&group.ids);
+            }
+            if let Some(target) = self.reapply(pins, &group.ids) {
+                decisions.schedule.dispatch(group);
+                return Some(target);
+            }
+        }
+        None
     }
 
     pub(super) fn next_batch(
@@ -713,31 +784,17 @@ impl Audit {
         decisions: &mut Decisions,
         pins: &BTreeSet<Digest>,
     ) -> Option<BTreeSet<Digest>> {
-        loop {
-            let next = if let Some(group) = decisions.halves.pop_front() {
-                group
-            } else {
-                let (_, id) = decisions.deferred.pop_first()?;
-                decisions.retry.insert(id);
-                vec![id]
-            };
-            let mut after = pins.clone();
-            for id in next {
-                let e = &mut self.elements[id];
-                if e.keys.is_subset(pins) {
-                    e.state = "covered";
-                    continue;
-                }
-                e.reapplied += 1;
-                after.extend(&e.keys);
-                e.harmed.clear();
-                e.state = "trial";
-                self.pending.push(id);
-            }
-            if after != *pins {
-                return Some(after);
+        // No fresh choice used its turn. Give the slot straight back.
+        if let Some(target) = self.next_half(decisions, pins) {
+            return Some(target);
+        }
+        while let Some((_, id)) = decisions.deferred.pop_first() {
+            decisions.retry.insert(id);
+            if let Some(target) = self.reapply(pins, &[id]) {
+                return Some(target);
             }
         }
+        None
     }
 
     pub(super) fn unrepaired(&self) -> Value {
@@ -775,6 +832,30 @@ impl Audit {
         }
     }
 }
+impl Decisions {
+    pub(super) fn isolated(&self) -> bool {
+        self.schedule.running.is_some()
+    }
+
+    pub(super) fn schedule(&self, pass: u64, budget: bool) -> Option<Value> {
+        self.schedule.report(pass, budget)
+    }
+}
+
+impl Projection {
+    // The rollback has already been judged. Reserve this comparison
+    // before a fresh proposal, directive undo or provisional retry can
+    // change the image. Existing writes are regenerated on the new map.
+    pub(super) fn reserve_half(&mut self, map_pins: &BTreeSet<Digest>) -> bool {
+        if !self.trace.decisions.schedule.due() {
+            return false;
+        }
+        self.trace.replacement =
+            self.trace.ledger.audit.next_half(&mut self.trace.decisions, map_pins);
+        self.trace.replacement.is_some()
+    }
+}
+
 impl Element {
     fn is_pin(&self) -> bool {
         !self.keys.is_empty()

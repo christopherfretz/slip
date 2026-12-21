@@ -76,7 +76,8 @@ fn wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin() {
     blame.binding(at(1), false);
     after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
     audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
-    let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    let pins =
+        audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders).unwrap();
     assert_eq!(pins, before.pins);
     assert_eq!(decisions.removed, 2);
     assert_eq!(audit.elements[id].state, "reverted");
@@ -107,7 +108,7 @@ fn wp510_only_a_vote_or_root_disproves_the_pin_at_its_origin() {
         after.refuted.insert(SiteId::new(&ladders, &at(2), &Rung::Base));
         audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
         assert_eq!(
-            audit.decide(&mut decisions, &after.pins, &blame, &ladders),
+            audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders),
             (first == Some(true)).then(BTreeSet::new),
             "{first:?}"
         );
@@ -139,10 +140,10 @@ fn wp510_harm_follows_a_participant_across_files_and_ignores_a_same_file_bystand
     // Exactly half is untraced. Defer A alone, without splitting the batch.
     let mut decisions = Decisions::default();
     assert_eq!(
-        audit.decide(&mut decisions, &after.pins, &blame, &ladders),
+        audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders),
         Some(BTreeSet::from([HELD, B]))
     );
-    assert!(decisions.halves.is_empty());
+    assert!(decisions.schedule(2, false).is_none());
 }
 
 #[test]
@@ -188,7 +189,8 @@ fn wp510_split_trials_keep_the_other_half_queued_ahead_of_one_deferred_retry() {
     // Neither element is implicated yet. Both still need a trial.
     blame.first.insert(FIRST, blame::Target::Unedited(at(3)));
     audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
-    let released = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    let released =
+        audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders).unwrap();
     assert_eq!(released, before.pins);
     assert_eq!(decisions.removed, 3);
     // B has the smaller closure. Its first isolated trial costs one reader.
@@ -203,7 +205,7 @@ fn wp510_split_trials_keep_the_other_half_queued_ahead_of_one_deferred_retry() {
     };
     let mut blame = harm();
     audit.measure(Some(&before), &isolated, &mut blame, &ladders, &table);
-    assert_eq!(audit.decide(&mut decisions, &pins, &blame, &ladders), Some(released.clone()));
+    assert_eq!(audit.decide(&mut decisions, 3, &pins, &blame, &ladders), Some(released.clone()));
     assert_eq!(audit.elements[b].state, "deferred");
     // The other half goes first. A's untraced-batch cost must be gone.
     let pins = audit.next_batch(&mut decisions, &released).unwrap();
@@ -213,14 +215,14 @@ fn wp510_split_trials_keep_the_other_half_queued_ahead_of_one_deferred_retry() {
     other.accepted.insert(FIRST);
     let mut blame = blame::Round::default();
     audit.measure(Some(&before), &other, &mut blame, &ladders, &table);
-    assert_eq!(audit.decide(&mut decisions, &pins, &blame, &ladders), None);
+    assert_eq!(audit.decide(&mut decisions, 4, &pins, &blame, &ladders), None);
     let retry = audit.next_batch(&mut decisions, &pins).unwrap();
     assert_eq!(retry, after.pins);
     let mut blame = harm();
     after.verify_round = 5;
     after.rejected = BTreeSet::from([FIRST]);
     audit.measure(Some(&other), &after, &mut blame, &ladders, &table);
-    assert_eq!(audit.decide(&mut decisions, &retry, &blame, &ladders), None);
+    assert_eq!(audit.decide(&mut decisions, 5, &retry, &blame, &ladders), None);
     assert_eq!(audit.elements[b].state, "accepted");
     assert_eq!(audit.elements[b].reapplied, 2);
     assert_eq!(audit.next_batch(&mut decisions, &retry), None);
@@ -245,7 +247,8 @@ fn wp510_reverted_keys_disappear_from_active_pins_before_the_replacement_map() {
     let mut blame = blame::Round::default();
     blame.binding(at(1), false);
     audit.measure(Some(&before), &after, &mut blame, &p.ladders, &table);
-    p.trace.replacement = audit.decide(&mut p.trace.decisions, &after.pins, &blame, &p.ladders);
+    p.trace.replacement =
+        audit.decide(&mut p.trace.decisions, after.verify_round, &after.pins, &blame, &p.ladders);
     assert_eq!(p.trace.replacement, Some(BTreeSet::from([B])));
     p.trace.ledger.previous = Some(after);
     let active = Value::Array(vec![p.evidence[2].clone()]);
@@ -268,7 +271,10 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
     blame.binding(at(1), false);
     after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
     audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
-    assert_eq!(audit.decide(&mut decisions, &after.pins, &blame, &ladders), None);
+    assert_eq!(
+        audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders),
+        None
+    );
     assert_eq!(decisions.removed, 0);
     assert_eq!(audit.elements[removed].state, "reverted");
     assert_eq!(audit.elements[kept].state, "accepted");
@@ -333,7 +339,9 @@ fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
         blame.finding_keys.insert(FIRST, BTreeSet::from([PEER]));
         audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
         let mut decisions = Decisions::default();
-        let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+        let pins = audit
+            .decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders)
+            .unwrap();
         assert_eq!(pins, before.pins);
         assert_eq!(audit.elements[a].state, "reverted");
         assert_eq!(audit.elements[b].state, "split");
@@ -361,10 +369,13 @@ fn wp517_split_preserves_a_trial_with_as_much_linked_help_as_harm() {
     blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
     audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
     let mut decisions = Decisions::default();
-    let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    let pins =
+        audit.decide(&mut decisions, after.verify_round, &after.pins, &blame, &ladders).unwrap();
     assert_eq!(pins, BTreeSet::from([HELD, A, PEER]));
     assert_eq!(audit.elements[a].state, "accepted");
     assert_eq!(audit.next_batch(&mut decisions, &pins), Some(after.pins));
     assert_eq!(audit.pending, [b]);
     assert_eq!(audit.elements[a].reapplied, 0);
 }
+
+mod wp522;
