@@ -434,8 +434,7 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
 // on h, then f, then g. The early reader needs its own unrelated import.
 #[test]
 fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
-    each_pass(false);
-    each_pass(true);
+    each_pass();
 }
 
 fn each_pass_fixture(root: &Path, aliases: bool, budget: &str) -> Value {
@@ -467,27 +466,27 @@ fn each_pass_fixture(root: &Path, aliases: bool, budget: &str) -> Value {
 }
 
 #[test]
-fn wp543_seven_judgments_bank_the_verified_withdrawal() {
+fn wp543_nine_judgments_bank_the_verified_withdrawal() {
     let root = test_root("wp543-each");
-    let summary = each_pass_fixture(&root, false, "7");
+    let summary = each_pass_fixture(&root, false, "9");
     let [first, next] = rows(&summary, "passes") else { panic!() };
     let [round] = rounds_of(&summary) else { panic!() };
     let ladder = round.get("site_ladders").unwrap();
-    assert_eq!(get_u64(ladder, "judge_rounds"), Some(5));
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(7));
     let attempts = rows(ladder, "blame");
-    assert_eq!(attempts.len(), 7);
-    assert_eq!(ladder.get("terminal_verify_round"), attempts[5].get("verify_round"));
+    assert_eq!(attempts.len(), 9);
+    assert_eq!(ladder.get("terminal_verify_round"), attempts[7].get("verify_round"));
     assert_eq!(
         rows(ladder.get("withdrawal").unwrap(), "recheck_rounds"),
-        std::slice::from_ref(attempts[6].get("verify_round").unwrap())
+        std::slice::from_ref(attempts[8].get("verify_round").unwrap())
     );
-    assert_eq!(first.get("judge_round"), attempts[6].get("verify_round"));
+    assert_eq!(first.get("judge_round"), attempts[8].get("verify_round"));
     assert_eq!(get_str(next, "state"), Some("no_advance"));
     assert_eq!(get_str(next, "cause"), Some("no_advance"));
     assert_eq!(next.get("image"), first.get("image"));
-    assert_eq!(get_u64(first, "sweeps"), Some(8));
-    assert_eq!(get_u64(next, "sweeps"), Some(7));
-    assert_eq!(get_u64(&summary, "sweeps"), Some(16));
+    assert_eq!(get_u64(first, "sweeps"), Some(10));
+    assert_eq!(get_u64(next, "sweeps"), Some(9));
+    assert_eq!(get_u64(&summary, "sweeps"), Some(20));
     let end = ladder.get("end_state").unwrap();
     assert_eq!(end.get("published"), Some(&Value::Bool(true)));
     assert_eq!(end.get("published_moved_pct"), Some(&Value::Float(16.7)));
@@ -502,19 +501,97 @@ fn wp543_seven_judgments_bank_the_verified_withdrawal() {
     publication(&root, &store, &summary, &op, &["m.cpp", "b.cpp", "early.cpp"], IMPORT);
 }
 
-fn each_pass(aliases: bool) {
-    const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
+const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
+
+#[test]
+fn wp543_withdrawal_keeps_the_shared_reference_at_base_after_losing_its_parent() {
+    let root = test_root("wp543-orphan");
+    let summary = each_pass_fixture(&root, true, "12");
+    let [round] = rounds_of(&summary) else { panic!() };
+    let ladder = round.get("site_ladders").unwrap();
+    let attempts = rows(ladder, "blame");
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(10));
+    assert_eq!(attempts.len(), 12);
+    let end = ladder.get("end_state").unwrap();
+    assert_eq!(end.get("published"), Some(&Value::Bool(true)));
+    assert_eq!(end.get("published_moved_pct"), Some(&Value::Float(16.7)));
+    assert_eq!(rows(end, "withdrawn_readers").len(), 2);
+    let files =
+        ["b.cpp", "defs.h", "m.cpp"].map(|f| root.join("src").join(f).to_str().unwrap().to_owned());
+    assert_eq!(strs(end, "withdrawn_files"), files);
+    let best = end.get("best_control").unwrap();
+    assert_eq!(best.get("verify_round"), attempts[9].get("verify_round"));
+    assert_eq!(best.get("moved_pct"), Some(&Value::Float(50.0)));
+    assert_eq!(ladder.get("terminal_verify_round"), attempts[10].get("verify_round"));
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    assert_eq!(
+        rows(withdrawal, "recheck_rounds"),
+        std::slice::from_ref(attempts[11].get("verify_round").unwrap())
+    );
+    assert!(
+        rows(withdrawal, "events").iter().any(|e| get_str(e, "cause") == Some("missing_parent"))
+    );
+    assert_eq!(
+        round.get("publication").unwrap().get("verify_round"),
+        attempts[11].get("verify_round")
+    );
+    assert_eq!(id(&summary, "overlay"), id(&attempts[11], "overlay"));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let shared = root.join("src/shared.h");
+    let original = fs::read(&shared).unwrap();
+    for attempt in &attempts[10..] {
+        let raw = store.read_object(Object::Overlay, &id(attempt, "overlay")).unwrap().unwrap();
+        let image = Overlay::from_bytes(&raw).unwrap();
+        let file = &image.files[image.find(shared.as_os_str().as_bytes()).unwrap()];
+        assert_eq!(store.read_blob(&file.post.content).unwrap().unwrap(), original);
+    }
+    alias_schedule(
+        &root,
+        &store,
+        &summary,
+        &["m.cpp", "b.cpp", "early.cpp"],
+        &[("early.cpp", IMPORT)],
+        false,
+    );
+}
+
+#[test]
+fn wp530_alias_for_g_and_operator_forwarder_bank_together() {
+    let root = test_root("wp530-each-alias");
+    let summary = each_pass_fixture(&root, true, "13");
+    let [round] = rounds_of(&summary) else { panic!() };
+    let ladder = round.get("site_ladders").unwrap();
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(11));
+    assert_eq!(rows(ladder, "blame").len(), 11);
+    assert!(ladder.get("end_state").is_none());
+    assert_eq!(get_u64(&summary, "sweeps"), Some(20));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    alias_schedule(
+        &root,
+        &store,
+        &summary,
+        &["m.cpp", "b.cpp", "early.cpp"],
+        &[("early.cpp", IMPORT), ("defs.h", IMPORT_G)],
+        false,
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains(IMPORT_F));
+}
+
+fn each_pass() {
     let root = test_root("wp530-each");
-    let summary = each_pass_fixture(&root, aliases, "9");
+    let checks = [(10, true), (9, true), (3, false)];
+    let total = 22;
+    let summary = each_pass_fixture(&root, false, "12");
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let imports = [("early.cpp", IMPORT), ("defs.h", IMPORT_F), ("defs.h", IMPORT_G)];
-    assert_eq!(summary.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
+    assert_eq!(summary.get("old_spelling_aliases"), Some(&Value::Bool(false)));
     assert_eq!(get_u64(&summary, "alias_count"), Some(0));
     assert!(rows(&summary, "replays").is_empty());
     let [first, second, third] = rounds_of(&summary) else { panic!("{summary:?}") };
     // Only a sweep entering isolation reserves terminal checks.
     // None of these sweeps reaches the reserve.
-    for (round, count, isolated) in [(first, 7, true), (second, 4, false), (third, 3, false)] {
+    for (round, (count, isolated)) in [first, second, third].into_iter().zip(checks) {
         let ladder = round.get("site_ladders").unwrap();
         assert_eq!(get_u64(ladder, "judge_rounds"), Some(count));
         let attempts = rows(ladder, "blame");
@@ -527,9 +604,9 @@ fn each_pass(aliases: bool) {
         assert!(rows(ladder.get("withdrawal").unwrap(), "recheck_rounds").is_empty());
         assert!(ladder.get("end_state").is_none());
     }
-    assert_eq!(get_u64(&summary, "judge_rounds"), Some(14));
-    // Survey, three plans, fourteen judgments and one final gate.
-    assert_eq!(get_u64(&summary, "sweeps"), Some(19));
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(total));
+    // Survey, three plans and one final gate, in addition to the judgments.
+    assert_eq!(get_u64(&summary, "sweeps"), Some(total + 5));
     let op = creation(first, IMPORT);
     let f = creation(second, IMPORT_F);
     let g = creation(third, IMPORT_G);
