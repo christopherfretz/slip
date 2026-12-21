@@ -42,6 +42,7 @@ impl Request {
 
 struct Element {
     requesters: BTreeMap<Origin, Request>,
+    change: Option<Site>,
     id: usize,
     round: u64,
     origin: Origin,
@@ -126,6 +127,7 @@ pub(super) struct Audit {
     rejected_placements: BTreeMap<Range, BTreeSet<Digest>>,
     pending: Vec<usize>,
     measured: Vec<usize>,
+    judged: u64,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
     pub(super) replay: Option<u64>,
@@ -158,6 +160,22 @@ impl Audit {
         table: &Physical,
         ladders: &Ladders,
     ) -> usize {
+        self.propose_write(round, source, kind, direct, keys, record, table, ladders, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn propose_write(
+        &mut self,
+        round: u64,
+        source: &Source,
+        kind: &'static str,
+        direct: &BTreeSet<Digest>,
+        keys: &BTreeSet<Digest>,
+        record: &Value,
+        table: &Physical,
+        ladders: &Ladders,
+        introduction: Option<&Site>,
+    ) -> usize {
         let origin = Origin::of(source, ladders);
         let evidence_round = self.replay.unwrap_or(round);
         let signals =
@@ -172,8 +190,23 @@ impl Audit {
             signals: signals.clone(),
             spent: None,
         };
+        // Several written sites can request the very same applied import.
+        if let Some(slot) = introduction {
+            let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
+            if let Some(&owner) = self.imports.get(&key)
+                && matches!(self.elements[owner].state, "trial" | "accepted")
+            {
+                let e = &mut self.elements[owner];
+                e.signals.readers.extend(signals.readers);
+                e.signals.helped.extend(signals.helped);
+                e.requesters.entry(origin).or_insert(request);
+                return owner;
+            }
+            self.imports.insert(key, id);
+        }
         self.elements.push(Element {
             requesters: BTreeMap::from([(origin.clone(), request)]),
+            change: introduction.cloned(),
             id,
             round,
             origin,
@@ -198,26 +231,6 @@ impl Audit {
         id
     }
 
-    // An insertion can have many requests, including requests from
-    // different observers in mutually exclusive preprocessing arms.
-    pub(super) fn share(&mut self, id: usize, slot: &Site, ladders: &Ladders) -> usize {
-        let key = SiteId::new(ladders, slot, ladders.sites[slot].chosen());
-        if let Some(&owner) = self.imports.get(&key)
-            && matches!(self.elements[owner].state, "trial" | "accepted")
-        {
-            assert_eq!(id + 1, self.elements.len());
-            let other = self.elements.pop().unwrap();
-            assert_eq!(self.pending.pop(), Some(id));
-            let e = &mut self.elements[owner];
-            e.signals.readers.extend(other.signals.readers);
-            e.signals.helped.extend(other.signals.helped);
-            e.requesters.extend(other.requesters);
-            return owner;
-        }
-        self.imports.insert(key, id);
-        id
-    }
-
     pub(super) fn nomination(
         &mut self,
         round: u64,
@@ -237,6 +250,7 @@ impl Audit {
             table,
             ladders,
         );
+        self.elements[id].change = Some(slot.clone());
         self.directives.insert(slot.clone(), id);
     }
 
@@ -267,6 +281,7 @@ impl Audit {
             ladders,
         );
         self.replay = previous;
+        self.elements[id].change=Some(slot.clone());
         self.directives.insert(slot.clone(), id);
     }
 
@@ -343,9 +358,6 @@ impl Audit {
                 continue;
             }
             e.state = "reverted";
-            if let Some(rows) = blame.routes.get(slot) {
-                e.harmed.extend(rows.keys().filter(|r| !e.signals.readers.contains(r)));
-            }
             for r in e.requesters.values_mut() {
                 r.spent.get_or_insert(round);
             }
@@ -412,6 +424,7 @@ impl Audit {
         table: &Physical,
     ) {
         let round = current.verify_round;
+        self.judged = round;
         let trial = std::mem::take(&mut self.pending);
         let origin = |at: &Site| Origin::Site(SiteId::new(ladders, at, ladders.sites[at].chosen()));
         for (at, signals) in &blame.sites {
@@ -464,7 +477,11 @@ impl Audit {
                 let e = &mut self.elements[id];
                 let diagnostic = participants.intersection(&e.keys).any(changed);
                 let finding = findings.is_some_and(|keys| keys.intersection(&e.keys).any(changed));
-                if diagnostic || finding {
+                let routed = e.change.as_ref().is_some_and(|slot| {
+                    blame.routes.get(slot).is_some_and(|uses| uses.contains_key(&reader))
+                        || blame.sites.get(slot).is_some_and(|s| s.helped.contains(&reader))
+                });
+                if diagnostic || finding || routed {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
                     // An independent finding cannot explain an unrelated first diagnostic.
@@ -554,6 +571,9 @@ impl Audit {
             decisions.decided.insert((e.origin.clone(), e.kind));
             let costly = e.harmed.len() > e.signals.helped.len();
             e.state = if direct || (halve && costly) {
+                for r in e.requesters.values_mut() {
+                    r.spent.get_or_insert(self.judged);
+                }
                 "reverted"
             } else if halve && e.harmed.is_empty() {
                 "split"

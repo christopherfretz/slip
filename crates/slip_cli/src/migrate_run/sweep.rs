@@ -688,6 +688,19 @@ impl Projection {
         self.ladders.sites.extend(points.reduce(|_, _| Base { rank: u32::MAX, start: true }).sites);
     }
 
+    fn repair_subjects(&self, at: &Site, movers: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        let members = self.ladders.sites[at]
+            .unit
+            .map_or_else(|| std::slice::from_ref(at), |id| self.ladders.units[&id].as_slice());
+        members
+            .iter()
+            .flat_map(|m| self.ladders.sites[m].subjects.iter())
+            .chain(self.trace.ledger.audit.rejected_placement(at).into_iter().flatten())
+            .filter(|k| movers.contains(*k))
+            .copied()
+            .collect()
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -736,21 +749,13 @@ impl Projection {
             let l = &self.ladders.sites[at];
             let unit = l.unit;
             let number = l.number();
-            let members = l
-                .unit
-                .map_or_else(|| std::slice::from_ref(at), |id| self.ladders.units[&id].as_slice());
-            let mut subjects: BTreeSet<_> = members
-                .iter()
-                .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
-                .collect();
-            if let Some(placed) = self.trace.ledger.audit.rejected_placement(at) {
-                subjects.extend(placed.intersection(movers).copied());
-            }
-            let direct = self.requests.get(at).map_or_else(
-                || subjects.clone(),
+            let subjects = self.requests.get(at).map_or_else(
+                || self.repair_subjects(at, movers),
                 |req| req.members.intersection(movers).copied().collect(),
             );
+            let direct=subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
+                self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
                 let request = self.requests.get(at);
                 let choice = if let Some(req) = request {
@@ -782,7 +787,7 @@ impl Projection {
                     if let Some(req) = request {
                         self.trace.ledger.audit.replay = Some(req.round);
                     }
-                    let id = self.trace.ledger.audit.propose(
+                    let id = self.trace.ledger.audit.propose_write(
                         round,
                         &Source::Site(at.clone()),
                         choice.kind,
@@ -791,11 +796,9 @@ impl Projection {
                         record,
                         cx.table,
                         &self.ladders,
+                        choice.introduction.as_ref(),
                     );
                     self.trace.ledger.audit.replay = replay;
-                    if let Some(slot) = self.trials.introduction(&target) {
-                        return self.trace.ledger.audit.share(id, slot, &self.ladders);
-                    }
                     id
                 });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
@@ -2577,7 +2580,40 @@ mod physical_tests {
     }
 
     #[test]
-    fn wp471_shared_forwarder_withdraws_for_both_requests() {
+    fn wp517_spent_forwarder_is_skipped_only_for_the_same_request_and_context() {
+        let mut table = repairs_at_origin();
+        table.anchors.clear();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &table, rule: &rule };
+        let at = site(FILE, 42, 43);
+        let live = BTreeSet::from([MOVING, OTHER]);
+        for same in [true, false] {
+            let mut p = plan(Reason::None);
+            let empty = BTreeSet::new();
+            let choice = |live: &BTreeSet<Digest>| {
+                ledger::Identities::new(&p.ladders, &table, live).choice(
+                    &p.ladders,
+                    &at,
+                    &Rung::Base,
+                )
+            };
+            Projection::remember_base(&mut p.trace.cursor, &at, &choice(&live));
+            p.trace.cursor.spend(&at, "forwarder");
+            Projection::remember_base(
+                &mut p.trace.cursor,
+                &at,
+                &choice(if same { &live } else { &empty }),
+            );
+            p.step(&BTreeMap::from([(at.clone(), "diagnostic")]), 2, false, &live, Some(cx));
+            assert_eq!(
+                p.trials.records[0].get("kind").unwrap().as_str() == Some("forwarder"),
+                !same
+            );
+        }
+    }
+
+    #[test]
+    fn wp517_shared_forwarder_withdraws_for_both_but_only_the_creator_gets_the_vote() {
         let mut table = repairs_at_origin();
         table.anchors.clear();
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -2591,9 +2627,21 @@ mod physical_tests {
             p.ladders.sites.keys().filter(|at| matches!(at, Site::Insert(_))).collect();
         assert_eq!(inserts.len(), 1);
         assert!(p.pins.is_empty());
-        let mut rejected = BTreeMap::from([(inserts[0].clone(), "diagnostic")]);
+        let slot = inserts[0].clone();
+        let mut rejected = BTreeMap::from([(slot.clone(), "diagnostic")]);
+        for (first, written) in [(false, true), (true, false), (true, true)] {
+            let mut row = blame::Round::default();
+            row.sites.entry(slot.clone()).or_default().first = Some(first);
+            if written {
+                row.written.insert(slot.clone());
+            }
+            p.trials.charge_created(&p.ladders, &mut row);
+            assert_eq!(row.failures.contains_key(&site(FILE, 42, 43)), first && written);
+            assert!(!row.failures.contains_key(&site(FILE, 120, 126)));
+        }
         assert!(p.trials.rejected_trials(&mut p.ladders, &mut rejected, &mut p.pins));
-        assert!(rejected.keys().eq(failures.keys()));
+        assert_eq!(p.ladders.sites[&slot].number(), 0);
+        assert_eq!(rejected.keys().cloned().collect::<Vec<_>>(), [site(FILE, 42, 43)]);
     }
 
     #[test]
