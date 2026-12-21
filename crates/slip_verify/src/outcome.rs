@@ -21,7 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::KeyKind;
-use slip_model::verdict::{ByOutcome, Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
+use slip_model::verdict::{
+    ByOutcome, ClearedNomination, Finding, FindingKind, NotWaived, Waived, WaivedTemplate,
+};
 use slip_model::{Counter, Digest};
 
 /// The waivable causes W1 (§4 step 5 R3), as the walk prints them (the
@@ -96,10 +98,8 @@ pub struct Image<'a> {
 /// The kind of the nomination `f` is a difference on, if it is one
 /// (WP-250): a `removed`, `added` or `changed` finding whose key is, in
 /// each image that holds it, a key whose every unit is a using-directive
-/// or a namespace alias (Kiln's key kinds). Such a difference is never
-/// waived: what a nomination brings into lookup reaches readers this
-/// comparison does not see (`revisit7/s2-using-directive`). It is
-/// counted, so a run can see what the class costs.
+/// or a namespace alias (Kiln's key kinds). Counting a nomination is
+/// independent of the stricter test for clearing a pair.
 fn nomination(
     f: &Finding,
     pre: &[(Digest, KeyKind)],
@@ -196,7 +196,7 @@ pub enum Refused {
     Precondition { post: bool, counter: &'static str },
     /// R5: an image's substitution table is not whole or its keys are off.
     NotWhole { post: bool, cause: String },
-    /// R1: a finding of another kind than `derived_indeterminate`.
+    /// R1: a finding outside a cleared pair of another kind than `derived_indeterminate`.
     Finding(FindingKind),
     /// R1: a finding without a key.
     NoKey,
@@ -276,6 +276,23 @@ pub fn by_outcome(
     relaxed: usize,
     attempts: &[Digest],
 ) -> Result<ByOutcome, Refused> {
+    by_outcome_with_nominations(findings, pre, post, relaxed, attempts, &[])
+}
+
+/// Like [`by_outcome`], with R1's pairs matched by the digest walk and
+/// cleared by Kiln in this observer's post-image.
+///
+/// # Errors
+///
+/// The first rule that fails ([`Refused`]).
+pub fn by_outcome_with_nominations(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    relaxed: usize,
+    attempts: &[Digest],
+    nominations: &[ClearedNomination],
+) -> Result<ByOutcome, Refused> {
     if findings.is_empty() {
         return Err(Refused::NoFinding);
     }
@@ -293,13 +310,26 @@ pub fn by_outcome(
             }
         }
     }
-    // R1: every finding is `derived_indeterminate`, with a key.
+    // R1: consume both sides of each cleared pair exactly once. Every
+    // remaining finding still goes through the original rules.
+    let mut sides = nomination_sides(nominations);
+    if sides.len() != 2 * nominations.len() {
+        return Err(Refused::Inconsistent { key: nominations[0].removed });
+    }
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
     for f in findings {
+        if let Some(key) = f.key
+            && sides.remove(&(key, f.kind))
+        {
+            continue;
+        }
         if f.kind != FindingKind::DerivedIndeterminate {
             return Err(Refused::Finding(f.kind));
         }
         keys.push(f.key.ok_or(Refused::NoKey)?);
+    }
+    if let Some(&(key, _)) = sides.first() {
+        return Err(Refused::Inconsistent { key });
     }
     keys.sort_unstable();
     if let Some(w) = keys.windows(2).find(|w| w[0] == w[1]) {
@@ -307,7 +337,7 @@ pub fn by_outcome(
         return Err(Refused::Inconsistent { key: w[0] });
     }
     // Every indeterminate key of either walk is a finding (§4 steps 1 and
-    // 3), and every finding's key is indeterminate in some walk.
+    // 3), and each remaining finding's key is indeterminate in some walk.
     for image in [pre, post] {
         if let Some(k) = image.keys.iter().find(|k| keys.binary_search(&k.key).is_err()) {
             return Err(Refused::Inconsistent { key: k.key });
@@ -340,6 +370,12 @@ pub fn by_outcome(
         }
         *templates.entry(clip(&shown.template)).or_insert(0) += 1;
     }
+    if !nominations.is_empty() {
+        census.insert(
+            ("nomination/clear".into(), "using_directive".into()),
+            2 * nominations.len() as u64,
+        );
+    }
     let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
     let mut top: Vec<WaivedTemplate> =
         templates.into_iter().map(|(name, keys)| WaivedTemplate { name, keys }).collect();
@@ -351,7 +387,15 @@ pub fn by_outcome(
         waived: waived.collect(),
         templates: top,
         templates_more: more,
+        nominations: nominations.to_vec(),
     })
+}
+
+fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {
+    nominations
+        .iter()
+        .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
+        .collect()
 }
 
 /// R2, R3 and R4 on one key whose facts are `p` in the pre-image and `q`
@@ -469,6 +513,19 @@ pub fn not_waived(
     relaxed: usize,
     attempts: &[Digest],
 ) -> Vec<NotWaived> {
+    not_waived_with_nominations(findings, pre, post, relaxed, attempts, &[])
+}
+
+/// Like [`not_waived`], with R1's pairs matched by the digest walk and
+/// cleared by Kiln in this observer's post-image.
+pub fn not_waived_with_nominations(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    relaxed: usize,
+    attempts: &[Digest],
+    nominations: &[ClearedNomination],
+) -> Vec<NotWaived> {
     let mut out: BTreeMap<(&'static str, String, String), u64> = BTreeMap::new();
     let mut add = |rule: &'static str, cause: &str, kind: &str, n: u64| {
         let cause = if cause.is_empty() { NO_CAUSE } else { cause };
@@ -497,7 +554,13 @@ pub fn not_waived(
         }
     }
     let mut keys: BTreeSet<Digest> = BTreeSet::new();
+    let mut sides = nomination_sides(nominations);
     for f in findings {
+        if let Some(key) = f.key
+            && sides.remove(&(key, f.kind))
+        {
+            continue;
+        }
         let kind = crate::run::kind_name(f.kind);
         let Some(key) = f.key else {
             add("r1", NO_KEY, kind, 1);

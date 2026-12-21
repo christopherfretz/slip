@@ -148,6 +148,27 @@ pub struct ByOutcome {
     /// How many templates with a waived key are not listed; 0 unless
     /// `templates` is full.
     pub templates_more: u64,
+    /// R1's cleared pairs, strictly ascending by removed key. Every
+    /// post-image occurrence is listed, independently of the findings cap.
+    pub nominations: Vec<ClearedNomination>,
+}
+
+/// The two finding keys for a dropped nomination and all its occurrences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClearedNomination {
+    pub removed: Digest,
+    pub added: Digest,
+    /// Nonempty, ascending. Repeated inclusions can have the same site.
+    pub sites: Vec<DirectiveSite>,
+}
+
+/// A written directive with an exact, empty Kiln witness list.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DirectiveSite {
+    /// Post-image subject path and physical location, one-based.
+    pub file: Vec<u8>,
+    pub line: u64,
+    pub column: u64,
 }
 
 impl ByOutcome {

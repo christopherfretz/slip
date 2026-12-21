@@ -485,8 +485,8 @@ fn s4_step5_stage2_no_miss_is_waived_beside_a_relaxed_pair() {
 }
 
 /// WP-250: a difference on a using-directive or namespace alias key, by
-/// Kiln's key kind, is counted (`verify.findings.nominations`). It is never
-/// waived: `revisit7/s2-using-directive` changes meaning through one with no
+/// Kiln's key kind, is counted (`verify.findings.nominations`). Counting alone never
+/// waives one: `revisit7/s2-using-directive` changes meaning through one with no
 /// other finding in the unit.
 #[test]
 fn wp250_nomination_differences_are_counted_by_key_kind() {
@@ -847,4 +847,43 @@ fn wp299_r4_refuses_a_listed_key_that_is_no_one_sided_attempt() {
     let mut c = lost_attempt_case();
     c.post_group.units = None;
     assert_eq!(c.run().map_err(|r| r.rule()), Err("r4"));
+}
+
+#[test]
+fn wp492_clear_pair_preserves_preconditions_and_each_other_finding() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let pair = ClearedNomination {
+        removed: d(8),
+        added: d(9),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let run = |c: &Case| {
+        let pre = Image { keys: &c.pre, groups: &[&c.pre_group], counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &[&c.post_group], counters: &c.post_counters };
+        outcome::by_outcome_with_nominations(
+            &c.findings,
+            &pre,
+            &post,
+            0,
+            &[],
+            std::slice::from_ref(&pair),
+        )
+    };
+    let mut c = Case::good();
+    c.findings.extend([finding(FindingKind::Removed, 8), finding(FindingKind::Added, 9)]);
+    let b = run(&c).unwrap();
+    assert_eq!((b.keys, b.nominations.len(), b.templates.len()), (4, 1, 2));
+    c.pre_counters = counters(1);
+    assert_eq!(run(&c).unwrap_err().rule(), "r5");
+    c.pre_counters = counters(0);
+    c.post_group = group(&[(1, 10), (2, 21)]);
+    assert_eq!(run(&c).unwrap_err().rule(), "r4");
+    c.post_group = c.pre_group.clone();
+    c.findings.push(finding(FindingKind::Changed, 10));
+    assert_eq!(run(&c), Err(Refused::Finding(FindingKind::Changed)));
+    c.findings.pop();
+    c.findings.extend([finding(FindingKind::Removed, 10), finding(FindingKind::Added, 11)]);
+    assert_eq!(run(&c), Err(Refused::Finding(FindingKind::Removed)));
+    c.findings.truncate(3);
+    assert_eq!(run(&c), Err(Refused::Inconsistent { key: d(9) }));
 }
