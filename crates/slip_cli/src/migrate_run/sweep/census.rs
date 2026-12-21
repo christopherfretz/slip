@@ -459,6 +459,71 @@ mod tests {
         assert!(held.applied.is_empty());
     }
 
+    fn friend_is_covered(writer_file: &[u8], same_opening: bool) -> bool {
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::DeclarationRoot;
+
+        let class = Digest([7; 32]);
+        let friend = Digest([8; 32]);
+        let mut table = Physical::default();
+        table.friend_writers.insert(friend, BTreeSet::from([class]));
+        table.outside.entry(b"/m.cpp".to_vec()).or_default().insert(friend);
+        table.outside.entry(writer_file.to_vec()).or_default().insert(class);
+        let mut names = Declarators::default();
+        names.carried.insert(writer_file.to_vec(), BTreeSet::from([class]));
+        let root = |open, key| DeclarationRoot {
+            open,
+            end: open + 40,
+            units: BTreeSet::from([key]),
+            sites: Spans::from([(open + 10, open + 16)]),
+        };
+        let mut roots = vec![root(0, friend)];
+        if same_opening {
+            roots[0].units.insert(class);
+        } else {
+            roots.push(root(50, class));
+        }
+        let spans = roots
+            .iter()
+            .map(|r| OverlaySpan {
+                pre_lo: r.open + 10,
+                pre_hi: r.open + 16,
+                post_lo: r.open + 10,
+                post_hi: r.open + 16,
+            })
+            .collect();
+        let path = b"/s.h".to_vec();
+        table.roots.insert(path.clone(), roots);
+        let image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path,
+                pre: Content { content: Digest([1; 32]), size: 100 },
+                post: Content { content: Digest([2; 32]), size: 100 },
+                spans,
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let audit = Census::measure(&table, &names, &Ladders::default(), Some(&image));
+        assert!(audit.applied.contains(&class));
+        audit.applied.contains(&friend)
+    }
+
+    #[test]
+    fn wp501_friend_outside_needs_the_writer_in_that_file() {
+        assert!(friend_is_covered(b"/m.cpp", true));
+        assert!(!friend_is_covered(b"/other.cpp", true));
+    }
+
+    #[test]
+    fn wp501_friend_outside_needs_the_writer_in_that_opening() {
+        assert!(friend_is_covered(b"/m.cpp", true));
+        assert!(!friend_is_covered(b"/m.cpp", false));
+    }
+
     #[test]
     fn wp501_no_selected_span_cannot_override_the_judged_namespace() {
         use crate::verify_diagnostics::Evidence;
