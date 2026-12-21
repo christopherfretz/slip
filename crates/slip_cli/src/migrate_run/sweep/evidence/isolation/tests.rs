@@ -146,6 +146,10 @@ pub(in crate::migrate_run::sweep) fn twin(
 }
 
 fn pairs(n: usize, pin: bool) -> (Run, Vec<Site>) {
+    pairs_from(0, n, pin)
+}
+
+fn pairs_from(first: usize, n: usize, pin: bool) -> (Run, Vec<Site>) {
     let mut sweep = Sweep::default();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let table = Physical::default();
@@ -167,7 +171,7 @@ fn pairs(n: usize, pin: bool) -> (Run, Vec<Site>) {
         );
     }
     let mut slots = Vec::new();
-    for i in 0..n {
+    for i in first..n {
         let at = origin(i);
         let pair = blame::directives::Split {
             end: 10 * i as u64 + 3,
@@ -251,6 +255,15 @@ fn wp523_interaction_advances_control_and_publishes_only_first() {
         let (mut run, slots) = pairs(2, false);
         run.reverse = reverse;
         let original = run.writes();
+        // Establish that each exact edit is clean against the empty control.
+        // The second edit is only harmful on the advanced control.
+        for (i, slot) in slots.iter().enumerate() {
+            let (mut solo, _) = pairs_from(i, i + 1, false);
+            solo.reverse = reverse;
+            assert_eq!(solo.writes(), BTreeMap::from([(slot.clone(), original[slot].clone())]));
+            assert!(!solo.judge(&[]).1);
+            assert_eq!(solo.elements()[0].state, "accepted");
+        }
         let mut seen = Vec::new();
         for _ in 0..6 {
             let writes = run.writes();
