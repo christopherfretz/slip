@@ -1,0 +1,120 @@
+//! A pair may rely on an opening created in another file.
+use super::wp438_judge::run_configured;
+use super::wp463_ladders::{report, rows};
+use super::*;
+
+fn run(control: bool, transitive: bool) -> (case_scratch::Scratch, Value) {
+    let root = test_root("wp528-context");
+    let header = "#pragma once\nnamespace legacy {\nstruct Lit { const char *S; };\nstruct X { int V; };\n}\n";
+    let mut files = vec![
+        ("a.h", header),
+        (
+            "b.cpp",
+            "#include \"a.h\"\n#include \"g.inc\"\nconst char *name(int i) { return Names[i].S; }\n",
+        ),
+        ("g.inc", "static const legacy::Lit Names[] = {{\"a\"}, {\"b\"}};\n"),
+    ];
+    let mut main = if transitive {
+        files.extend([
+            ("indirect.h", "#include \"a.h\"\n"),
+            ("other.h", "namespace legacy { struct Other { int V; }; }\n"),
+            ("other.inc", "static const legacy::Other O{9};\n"),
+            ("c.cpp", "#include \"other.h\"\n#include \"other.inc\"\nint other(){return O.V;}\n"),
+        ]);
+        String::from("#include \"indirect.h\"\n")
+    } else {
+        String::from("#include \"a.h\"\n")
+    };
+    if control {
+        files.push(("dep/keep.h", "namespace legacy { struct Keep; }\n"));
+        main += "#include \"dep/keep.h\"\n";
+    }
+    main += "using namespace legacy;\nint f() { X y{1}; return y.V; }\n";
+    let gen_a = root.join("src/g.inc");
+    let gen_b = root.join("src/other.inc");
+    let mut flags = vec![
+        "--site-ladders",
+        "--closed-world",
+        "--placement-assumptions",
+        "--rebuilt",
+        gen_a.to_str().unwrap(),
+    ];
+    if transitive {
+        flags.extend(["--rebuilt", gen_b.to_str().unwrap()]);
+    }
+    let result = run_configured(&root, "12", &main, "", &files, &flags, |_| {});
+    (root, result)
+}
+
+fn check(control: bool, transitive: bool) {
+    let (root, summary) = run(control, transitive);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    let round = rows(&summary, "rounds").last().unwrap();
+    assert_eq!(get_u64(round, "movers"), Some(if transitive { 3 } else { 2 }));
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty() && rows(gate, "missing").is_empty());
+    let ladder = report(&summary);
+    let elements = rows(ladder, "elements");
+    let aliases: Vec<_> =
+        elements.iter().filter(|e| get_str(e, "kind") == Some("old_spelling_alias")).collect();
+    assert_eq!(aliases.len(), if transitive { 2 } else { 1 });
+    let alias =
+        aliases.iter().find(|e| get_str(e, "text").unwrap().contains("::acme::Lit;")).unwrap();
+    assert_eq!(get_str(alias, "state"), Some("accepted"));
+    let pairs: Vec<_> =
+        elements.iter().filter(|e| get_str(e, "kind") == Some("directive_pair")).collect();
+    assert_eq!(pairs.len(), usize::from(!control));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let mut saw_pair = false;
+    for pass in rows(ladder, "blame") {
+        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+        let image = Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
+            .unwrap();
+        let post = |file: &str| {
+            let changed = image.files.iter().find(|f| f.path.ends_with(file.as_bytes()));
+            let bytes = changed.map_or_else(
+                || fs::read(root.join("src").join(file)).unwrap(),
+                |f| store.read_blob(&f.post.content).unwrap().unwrap(),
+            );
+            String::from_utf8(bytes).unwrap()
+        };
+        if post("m.cpp").contains("using namespace legacy; using namespace ::acme;") {
+            saw_pair = true;
+            if !control {
+                assert!(
+                    post("a.h").contains("using ::acme::Lit;"),
+                    "pair tried without its opening"
+                );
+            }
+            assert!(!rows(pass, "refutations").iter().any(|r| get_str(
+                r.get("evidence").unwrap(),
+                "message"
+            ) == Some(
+                "expected namespace name"
+            )));
+        }
+    }
+    assert!(saw_pair);
+    if !control {
+        assert_eq!(get_str(pairs[0], "state"), Some("accepted"));
+        assert_eq!(rows(pairs[0], "birth_context"), [alias.get("id").unwrap().clone()]);
+    }
+    for pass in rows(ladder, "blame") {
+        assert!(rows(pass, "context_missing").is_empty());
+    }
+}
+
+#[test]
+fn wp528_alias_only_opening_travels_with_pair() {
+    check(false, false);
+}
+#[test]
+fn wp528_read_only_opening_needs_no_judge_pair() {
+    check(true, false);
+}
+#[test]
+fn wp528_indirect_reader_requires_only_the_alias_in_its_input_closure() {
+    check(false, true);
+}
