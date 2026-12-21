@@ -2277,6 +2277,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.judged_control {
+        for round in &rounds {
+            if let Some(control) =
+                round.ladder_report.as_ref().and_then(|r| r.get("judged_control"))
+            {
+                sweep::control::retreat_report::text(out, control);
+            }
+        }
+    }
     for alias in aliases.values() {
         let _ = writeln!(
             out,
