@@ -11,8 +11,8 @@ fn lookup(prefix: &str, body: &str, suffix: &str, role: RefRole) -> Result<DeclK
     let s = Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
     parse_with_tables(&s, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let mut ns = NsCache::new(&rule);
+        let migration = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut ns = NsCache::new(&migration);
         let (id, _) = p.ast.written_refs.iter().filter(|(_, r)| r.role == role).last().unwrap();
         old_lookup(p.ast, &mut ns, &components(p.ast, id).unwrap())
             .map(|d| p.ast.decls.get(d).kind())

@@ -401,30 +401,36 @@ impl Trials {
                 return Choice { kind, keys, trial: false };
             }
         }
+        let choice = Choice {
+            kind,
+            keys,
+            trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
+        };
+        self.record_choice(at, round, &choice, skipped, import);
+        choice
+    }
+
+    fn record_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        choice: &Choice,
+        skipped: Vec<Value>,
+        import: Option<Import>,
+    ) {
         let (path, lo, hi) = match at {
             Site::Range(r) => (&r.path, r.lo, r.hi),
             Site::Insert(i) => (&i.path, i.at, i.at),
         };
         let mut record = vec![
-            ("kind", Value::Str(kind.into())),
+            ("kind", Value::Str(choice.kind.into())),
             ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
             ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
             ("lo", json_u64(lo)),
             ("hi", json_u64(hi)),
-            ("keys", Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())),
+            ("keys", Value::Array(choice.keys.iter().map(|k| Value::Str(k.to_string())).collect())),
         ];
-        self.record_import(at, import, &mut record);
-        self.records.push(json_obj(record));
-        Choice { kind, keys, trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias") }
-    }
-
-    fn record_import(
-        &mut self,
-        at: &Site,
-        import: Option<Import>,
-        record: &mut Vec<(&'static str, Value)>,
-    ) {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Some(Import { slot, created, alias, .. }) = import {
@@ -441,6 +447,7 @@ impl Trials {
         }
         record.push(("created", Value::Array(added)));
         record.push(("text", Value::Str(spelling)));
+        self.records.push(json_obj(record));
     }
 }
 
