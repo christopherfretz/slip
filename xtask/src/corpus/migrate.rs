@@ -45,7 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -109,6 +109,7 @@ pub struct Options {
     pub max_rounds: u64,
     pub residue_budget: u64,
     pub site_ladders: bool,
+    pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -510,6 +511,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
+    let mut judged_control = false;
     let mut no_old_spelling_aliases = false;
     let mut passes = None;
     let mut judge_rounds = None;
@@ -535,6 +537,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
+            "--judged-control" if !judged_control => judged_control = true,
             "--site-ladders" if !site_ladders => site_ladders = true,
             "--no-old-spelling-aliases" if !no_old_spelling_aliases => {
                 no_old_spelling_aliases = true;
@@ -570,6 +573,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--keep" if !keep => keep = true,
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
+            | "--judged-control"
             | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
@@ -588,6 +592,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         }
     }
 
+    site_ladders |= judged_control;
     if no_old_spelling_aliases && !site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
@@ -612,6 +617,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
             site_ladders,
+            judged_control,
             no_old_spelling_aliases,
             passes,
             judge_rounds,
@@ -1061,7 +1067,12 @@ fn judge_usage(opts: &Options, summary: &Value) -> Result<Option<u64>, String> {
     } else {
         return Ok(None);
     };
-    if used > opts.judge_rounds.unwrap_or(3).saturating_mul(opts.passes.unwrap_or(1)) {
+    if used
+        > opts
+            .judge_rounds
+            .unwrap_or(if opts.judged_control { 40 } else { 3 })
+            .saturating_mul(opts.passes.unwrap_or(1))
+    {
         return Err("migration exceeded its judge round budget".into());
     }
     Ok(Some(used))
@@ -1198,6 +1209,9 @@ fn execute_run(
     }
     if opts.site_ladders {
         m_args.push("--site-ladders".into());
+        if opts.judged_control {
+            m_args.push("--judged-control".into());
+        }
         if opts.no_old_spelling_aliases {
             m_args.push("--no-old-spelling-aliases".into());
         }
@@ -1258,6 +1272,17 @@ fn execute_run(
     });
     // Preserve historical records from binaries that predate WP-511.
     let mut aliases = vec![];
+    if opts.judged_control {
+        let traces = summary_val
+            .get("rounds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|round| round.get("site_ladders")?.get("judged_control").cloned())
+            .collect();
+        aliases.push(("judged_control", Value::Array(traces)));
+        judge_label.push_str(" judged_control=true");
+    }
     if opts.site_ladders
         && (opts.no_old_spelling_aliases
             || get_field(&summary_val, "old_spelling_aliases").is_some()

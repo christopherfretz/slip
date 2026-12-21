@@ -7393,6 +7393,15 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
 /// the child spent. Neither is the number of plan rounds (one).
 #[test]
 fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
+    check_ladder_harness(false);
+}
+
+#[test]
+fn wp550_harness_keeps_the_generation_trace_on_both_paths() {
+    check_ladder_harness(true);
+}
+
+fn check_ladder_harness(control: bool) {
     for target in [true, false] {
         let fx = target_fixture();
         let path = fx.stage.join("summary.json");
@@ -7414,8 +7423,17 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         rounds.remove(0);
         *edit_field(&mut rounds[0], "round") = Value::Int(1);
         *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
+        let trace = object(&[("forward_stop", Value::Str("nothing_to_propose".into()))]);
+        if control {
+            *edit_field(edit_field(&mut rounds[0], "site_ladders"), "judged_control") =
+                trace.clone();
+        }
         write_json(&path, &summary);
-        let mut flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        let mut flags = strs(&[
+            if control { "--judged-control" } else { "--site-ladders" },
+            "--judge-rounds",
+            "7",
+        ]);
         if !target {
             flags.push("--no-old-spelling-aliases".into());
         }
@@ -7456,6 +7474,7 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
         assert_eq!(cmd.contains(" --no-old-spelling-aliases"), !target, "{cmd}");
+        assert_eq!(cmd.contains(" --judged-control"), control);
         assert!(cmd.contains(" --site-ladders") && cmd.contains(" --judge-rounds 7"), "{cmd}");
         let aliases =
             format!("old_spelling_aliases={target} alias_count={}", if target { 3 } else { 0 });
@@ -7481,6 +7500,10 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
             assert_eq!(doc.get("site_ladders"), Some(&Value::Bool(true)));
             assert_eq!(get_u64(&doc, "judge_rounds"), Some(2));
             assert_eq!(get_u64(&doc, "judge_rounds_limit"), Some(7));
+            assert_eq!(
+                doc.get("judged_control").cloned(),
+                control.then(|| Value::Array(vec![trace.clone()]))
+            );
         }
     }
 }
@@ -7492,6 +7515,7 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         "--judge-rounds -2",
         "--judge-rounds 1 --judge-rounds 2",
         "--site-ladders --site-ladders",
+        "--judged-control --judged-control",
         "--no-old-spelling-aliases",
         "--site-ladders --no-old-spelling-aliases --no-old-spelling-aliases",
         "--site-ladders --judge-rounds 0",
