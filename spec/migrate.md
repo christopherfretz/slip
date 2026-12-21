@@ -4400,6 +4400,12 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged.
 
+Under [WP-543](landed/migrate/WP-463.md#ending-an-isolation-wp-543),
+each sweep that enters isolation reserves its last two judgments
+from that comparison onward. The driver judges the selected control
+after terminal resets and, if necessary, judges one file withdrawal.
+Each sweep has its own budget, including under `--passes`.
+
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice
 and continue with later candidates if needed. A numeric rung in the J0 table

@@ -2012,6 +2012,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 );
                 return Ok(status::USAGE);
             }
+            if a.site_ladders {
+                publication::check_judged(
+                    &store,
+                    plan_id,
+                    edit_set,
+                    *set_id,
+                    final_judged.as_ref(),
+                )?;
+            }
             let declared = a
                 .declared
                 .as_ref()

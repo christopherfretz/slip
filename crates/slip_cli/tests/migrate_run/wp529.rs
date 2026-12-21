@@ -168,9 +168,10 @@ fn compare(root: &Path, names: usize, steps: usize, hits: &[(usize, usize)]) -> 
     fixture(root, names);
     let on = root.join("on");
     let off = root.join("off");
-    // Give each run exactly as much budget as its physical comparisons cost.
-    let reused = run(root, &on, steps - hits.len(), true);
-    let fresh = run(root, &off, steps, false);
+    // Give each search exactly its physical comparison count, plus
+    // the two unspent terminal checks reserved on entry to isolation.
+    let reused = run(root, &on, steps - hits.len() + 2, true);
+    let fresh = run(root, &off, steps + 2, false);
     check_steps(&on, &reused, steps, hits);
     check_steps(&off, &fresh, steps, &[]);
     for key in [
@@ -313,7 +314,7 @@ fn wp529_restart_after_control_judges_that_control_again() {
     fixture(&root, 1);
     let dir = root.join("run");
     let control = FIRST + 2;
-    let doc = interrupt(&root, &dir, 5, control);
+    let doc = interrupt(&root, &dir, 7, control);
     let previous = &rows(doc.get("site_ladders").unwrap(), "blame")[2];
     assert_eq!(get_str(previous.get("isolation").unwrap(), "stage"), Some("control"));
     let plan_dir = fs::read_dir(dir.join("store/runs")).unwrap().next().unwrap().unwrap();
@@ -325,7 +326,7 @@ fn wp529_restart_after_control_judges_that_control_again() {
     };
     let interrupted = started();
     // Same inputs, store and checkpoints, but the comparison was in memory.
-    let summary = run(&root, &dir, 5, true);
+    let summary = run(&root, &dir, 7, true);
     assert_eq!(Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap(), plan);
     assert_ne!(started(), interrupted);
     check_steps(&dir, &summary, 6, &[(5, 3)]);
@@ -346,4 +347,56 @@ pub(super) fn interrupt(root: &Path, dir: &Path, budget: usize, control: u64) ->
     let status = child.wait().unwrap();
     assert!(!status.success() && !dir.join("summary.json").exists(), "{status:?}");
     json::parse(&fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn wp543_four_harmful_aliases_reserve_the_last_withdrawal_check() {
+    let root = test_root("wp543-harmful-aliases");
+    fixture(&root, 4);
+    let dir = root.join("on");
+    let output = command(&root, &dir, 11, true).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    let ladder = report(&summary);
+
+    // Two restored controls cost no judgments. The nine comparisons spent
+    // searching leave one for the reset and one for the m.cpp withdrawal.
+    let attempts = rows(ladder, "blame");
+    assert_eq!(attempts.len(), 13);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(9));
+    assert_eq!(get_u64(ladder, "terminal_verify_round"), Some(FIRST + 11));
+    let withdrawal = ladder.get("withdrawal").unwrap();
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(event.get("verify_round"), ladder.get("terminal_verify_round"));
+    let last = &attempts[12];
+    assert_eq!(get_u64(last, "verify_round"), Some(FIRST + 12));
+    assert_eq!(
+        rows(withdrawal, "recheck_rounds"),
+        std::slice::from_ref(last.get("verify_round").unwrap())
+    );
+    let [trial] = rows(last, "trial_elements") else { panic!("{last:?}") };
+    assert_eq!(trial.get("element"), event.get("element"));
+    assert!(rows(last, "no_verdict").is_empty());
+    let overlay = Digest::from_hex(get_str(last, "overlay").unwrap()).unwrap();
+    let shards = wp515::shards(&dir, &summary, FIRST + 12);
+    assert_eq!(shards.len(), 2);
+    for shard in shards {
+        assert_eq!(shard.binding.unwrap().overlay, Some(overlay));
+    }
+
+    // The last comparison rejects m.cpp. No further withdrawal is tried.
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert!(rows(gate, "missing").is_empty());
+    let [reader] = rows(gate, "rejected") else { panic!("{gate:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/m.cpp"));
+    let end = ladder.get("end_state").unwrap();
+    assert_eq!(
+        rows(end, "rejected_readers"),
+        std::slice::from_ref(reader.get("observer").unwrap())
+    );
+    assert_eq!(end.get("published"), Some(&Value::Bool(false)));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(fs::read(dir.join("final.patch")).unwrap().is_empty());
 }

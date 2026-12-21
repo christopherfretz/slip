@@ -8,11 +8,14 @@ const MAIN: &str = "#define NAME\n#include \"def.h\"\nnamespace legacy { struct 
 const HEADER: &str =
     "namespace legacy { inline int Name(int){return 1;} }\nnamespace legacy { struct Other {}; }\n";
 const READER: &str = "#include \"def.h\"\nusing namespace legacy;\nOther obj;\n";
+// Qualified requests for T0 and T1 use independent alias trials.
+// Unqualified requests would wait for the hard-pin turn alongside S0
+// and S1, leaving only Name to isolate and no second half to protect.
 const GENERATED: &str = r"#ifdef P0
-namespace legacy { static_assert(sizeof(T0)>0); }
+static_assert(sizeof(legacy::T0)>0);
 #endif
 #ifdef P1
-namespace legacy { static_assert(sizeof(T1)>0); }
+static_assert(sizeof(legacy::T1)>0);
 #endif
 #ifdef NAME
 int v=legacy::Name(42);
@@ -88,21 +91,23 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
     let mut patches = Vec::new();
     for reverse in [false, true] {
         let root = test_root("wp522-fresh");
-        let result = run(&root, reverse, "8");
+        // Allow all seven choices before reaching the reserve.
+        let result = run(&root, reverse, "9");
         let ladder = report(&result);
         let passes = rows(ladder, "blame");
         assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
         assert_eq!(passes.len(), 7);
-        assert_eq!(get_u64(&result, "pins_added"), Some(4));
+        assert_eq!(get_u64(&result, "pins_added"), Some(2));
+        assert_eq!(get_u64(&result, "alias_count"), Some(3));
         assert!(rows(&result, "frozen_observers").is_empty());
         assert_eq!(rows(&passes[1], "newly_rejected").len(), 1);
-        // WP-523 includes the alias in the second half. The first
+        // WP-523 includes the Name alias in the second half. The first
         // half still lacks that name. WP-528 holds its dependent pair
         // until the alias returns. The first half loses one diagnostic.
-        let alias = &rows(ladder, "elements")[3];
+        let alias = &rows(ladder, "elements")[2];
         assert_eq!(get_str(alias, "kind"), Some("old_spelling_alias"));
         assert_eq!(get_str(alias, "state"), Some("accepted"));
-        let pair = &rows(ladder, "elements")[4];
+        let pair = &rows(ladder, "elements")[3];
         assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
         assert_eq!(get_str(pair, "state"), Some("accepted"));
         assert_eq!(
@@ -113,18 +118,19 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
             1
         );
         assert_eq!(rows(pair, "birth_context"), [alias.get("id").unwrap().clone()]);
-        for (i, name) in ["T0", "T1"].into_iter().enumerate() {
+        for (i, name) in ["legacy::T0", "legacy::T1"].into_iter().enumerate() {
             let pass = &passes[i + 3];
             let ids: Vec<_> = rows(pass, "trial_elements")
                 .iter()
                 .map(|trial| get_u64(trial, "element").unwrap())
                 .collect();
-            assert_eq!(ids, if i == 0 { vec![0] } else { vec![1, 3, 4] });
-            let pin = &rows(ladder, "elements")[i];
-            assert_eq!(get_str(pin, "state"), Some("accepted"));
-            assert_eq!(get_u64(pin, "reapplied"), Some(1));
+            assert_eq!(ids, if i == 0 { vec![0] } else { vec![1, 2, 3] });
+            let trial = &rows(ladder, "elements")[i];
+            assert_eq!(get_str(trial, "kind"), Some("old_spelling_alias"));
+            assert_eq!(get_str(trial, "state"), Some("accepted"));
+            assert_eq!(get_u64(trial, "reapplied"), Some(1));
             assert_eq!(
-                get_u64(pin.get("origin").unwrap(), "lo"),
+                get_u64(trial.get("origin").unwrap(), "lo"),
                 Some(GENERATED.find(name).unwrap() as u64)
             );
             assert_eq!(rows(pass, "refutations").len(), [4, 2][i]);
@@ -144,20 +150,21 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
                         == Some(GENERATED.find(name).unwrap() as u64)
                 })
                 .unwrap();
+            assert_eq!(get_str(pin, "kind"), Some("hard_pin"));
             assert_eq!(pin.get("verify_round"), passes[4 + i].get("verify_round"));
             assert_eq!(get_str(pin, "state"), Some("accepted"));
         }
         assert_eq!(
             schedule(&checkpoint(&root, &passes[1])),
-            [(vec![0], 2, 4, 4, "split"), (vec![1, 3], 2, 5, 6, "split")]
+            [(vec![0], 2, 4, 4, "split"), (vec![1, 2], 2, 5, 6, "split")]
         );
         assert_eq!(
             schedule(&checkpoint(&root, &passes[2])),
-            [(vec![0], 2, 4, 4, "rollback"), (vec![1, 3], 2, 5, 6, "rollback")]
+            [(vec![0], 2, 4, 4, "rollback"), (vec![1, 2], 2, 5, 6, "rollback")]
         );
         assert_eq!(
             schedule(&checkpoint(&root, &passes[3])),
-            [(vec![1, 3], 2, 5, 6, "isolated_trial")]
+            [(vec![1, 2], 2, 5, 6, "isolated_trial")]
         );
         assert!(checkpoint(&root, &passes[4]).get("pin_schedule").is_none());
         assert!(rows(passes.last().unwrap(), "refutations").is_empty());
@@ -169,11 +176,12 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
 #[test]
 fn wp522_budget_stops_before_the_second_half() {
     let root = test_root("wp522-ceiling");
-    let result = run(&root, false, "4");
+    // Four choices, then a terminal check and at most one withdrawal.
+    let result = run(&root, false, "6");
     let ladder = report(&result);
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     let last = checkpoint(&root, &rows(ladder, "blame")[3]);
-    assert_eq!(schedule(&last), [(vec![1, 3], 2, 5, 6, "judge_budget")]);
+    assert_eq!(schedule(&last), [(vec![1, 2], 2, 5, 6, "judge_budget")]);
     assert_eq!(get_u64(&rows(&last, "elements")[1], "reapplied"), Some(0));
 }
 
