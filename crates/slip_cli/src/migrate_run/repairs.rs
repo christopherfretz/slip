@@ -22,7 +22,7 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, (&'static str, [Digest; 2])>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -76,6 +76,12 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created
+            .iter()
+            .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
@@ -92,7 +98,7 @@ impl Trials {
                     side: edit.side,
                     rank: edit.rank,
                 });
-                self.created.get(&site).copied()
+                self.created.get(&site).map(|&(_, keys)| keys)
             })
             .flatten()
             .collect()
@@ -318,13 +324,14 @@ impl Trials {
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays, ladders)
-                && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
+                && (self.created.get(&Site::Insert(slot.0.clone()))
+                    == Some(&("forwarder", created))
                     || ladders.insert_repair(std::slice::from_ref(&slot), key))
             {
                 spelling = String::from_utf8_lossy(&slot.2).into_owned();
                 let s = Site::Insert(slot.0);
                 self.origins.entry(s.clone()).or_default().insert(at.clone());
-                self.created.insert(s, created);
+                self.created.insert(s, ("forwarder", created));
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
                 kind = "forwarder";
                 keys.clear();
