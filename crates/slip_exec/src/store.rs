@@ -673,17 +673,23 @@ impl Store {
     /// stale entries are cleaned; the lock is released). A shared open is
     /// not refused.
     pub fn open(dir: &Path, access: Access) -> Result<Store> {
-        Store::open_inner(dir, access, false)
+        Store::open_inner(dir, Some(access), false)
     }
 
     /// Opens the store at `dir` exclusively, as [`Store::open`], but
     /// accepting a store that holds `write.journal`: the one opener for
     /// `slip apply --recover` (`spec/edits.md` §7.3).
     pub fn open_for_recovery(dir: &Path) -> Result<Store> {
-        Store::open_inner(dir, Access::Exclusive, true)
+        Store::open_inner(dir, Some(Access::Exclusive), true)
     }
 
-    fn open_inner(dir: &Path, access: Access, recovery: bool) -> Result<Store> {
+    /// Open shared without initialising a missing or empty store. For
+    /// diagnostics that must leave even an incorrect path untouched.
+    pub fn open_existing(dir: &Path) -> Result<Store> {
+        Store::open_inner(dir, None, false)
+    }
+
+    fn open_inner(dir: &Path, access: Option<Access>, recovery: bool) -> Result<Store> {
         let root = std::path::absolute(dir).map_err(io_err(dir))?;
         let version = root.join("VERSION");
         match fs::read(&version) {
@@ -704,7 +710,7 @@ impl Store {
                     return Err(StoreError::Version(String::from_utf8_lossy(&text).into_owned()));
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => initialise(&root)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && access.is_some() => initialise(&root)?,
             Err(e) if e.kind() == io::ErrorKind::NotADirectory => {
                 return Err(StoreError::Unrecognised(root));
             }
@@ -718,7 +724,7 @@ impl Store {
                 scratch: AtomicBool::new(false),
             }),
         };
-        if access == Access::Exclusive {
+        if access == Some(Access::Exclusive) {
             let lock = store.take_lock()?;
             // The store is not shared yet: set the lock in place.
             let Some(inner) = Arc::get_mut(&mut store.inner) else {

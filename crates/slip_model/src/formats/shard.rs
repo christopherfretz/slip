@@ -54,6 +54,7 @@ const MADE_BY: u64 = made_by::ID;
 const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
+const ATTEMPT_BLAME: u64 = 69;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 /// Content id of the observer's pending ownership evidence (WP-477).
@@ -494,6 +495,10 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
         (BLAME, section(s.blame.as_ref(), blame::encode)),
         (ONE_SIDED_DERIVED, section(s.one_sided_derived.as_ref(), one_sided_derived::encode)),
+        (
+            ATTEMPT_BLAME,
+            section(s.blame.as_ref().filter(|b| !b.attempts.is_empty()), blame::encode_attempts),
+        ),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -556,6 +561,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CAUSES,
             BLAME,
             ONE_SIDED_DERIVED,
+            ATTEMPT_BLAME,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -599,6 +605,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
+        attempt_blame_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -892,7 +899,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
-    let (blame, blame_at) = match blame_sec {
+    let (mut blame, mut blame_at) = match blame_sec {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = blame::decode(&mut d)?;
@@ -900,6 +907,17 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    if let Some(mut d) = attempt_blame_sec {
+        let at = d.offset();
+        let (Some(b), Some(o)) = (blame.as_mut(), blame_at.as_mut()) else {
+            return Err(malformed(at, "attempt_blame without blame"));
+        };
+        blame::decode_attempts(&mut d, b, o)?;
+        d.finish()?;
+        if b.attempts.is_empty() {
+            return Err(malformed(at, "empty attempt_blame section"));
+        }
+    }
     let (one_sided_derived, one_sided_derived_at) = match one_sided_derived_sec {
         None => (None, None),
         Some(mut d) => {
@@ -1078,7 +1096,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 36] = [
+const SECTION_NAMES: [SectionName; 37] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1115,6 +1133,7 @@ const SECTION_NAMES: [SectionName; 36] = [
     SectionName { id: CAUSES, name: "causes", required: false },
     SectionName { id: BLAME, name: "blame", required: false },
     SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
+    SectionName { id: ATTEMPT_BLAME, name: "attempt_blame", required: false },
 ];
 
 #[allow(
@@ -1248,6 +1267,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.one_sided_derived {
         sections.push(("one_sided_derived", one_sided_derived::render(x)));
     }
+    if let Some(b) = s.blame.as_ref().filter(|b| !b.attempts.is_empty()) {
+        sections.push(("attempt_blame", blame::render_attempts(b)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1295,6 +1317,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
+        attempt_blame_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1401,7 +1424,17 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
-    let blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
+    let mut blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
+    if let Some(v) = attempt_blame_sec {
+        let at = sections.key("attempt_blame");
+        let Some(b) = blame.as_mut() else {
+            return Err(at.error("attempt_blame without blame"));
+        };
+        b.attempts = blame::read_attempts(v, &at)?;
+        if b.attempts.is_empty() {
+            return Err(at.error("empty attempt_blame section"));
+        }
+    }
     let one_sided_derived = one_sided_derived_sec
         .map(|v| one_sided_derived::read(v, &sections.key("one_sided_derived")))
         .transpose()?;
