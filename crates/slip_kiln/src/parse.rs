@@ -1906,7 +1906,12 @@ mod tests {
         ";
         std::fs::write(root.join("main.cpp"), src).unwrap();
         let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
-        let options = ParseOptions { pp_record: true, written: true, ..Default::default() };
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            discard_marks: true,
+            ..Default::default()
+        };
         let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
             let refs = &unit.ast().written_refs;
             assert!(refs.subst_discard_marked_len() > 0);
