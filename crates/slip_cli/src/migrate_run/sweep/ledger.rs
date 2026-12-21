@@ -278,6 +278,7 @@ impl Projection {
         }
         let event = self.withdrawal.events.last_mut().expect("withdrawal event");
         if readers.is_empty() || self.withdrawal.file_event != Some(verdict.verify_round) {
+            self.retire_reset(&ladders);
             return true;
         }
         let removed = self.withdrawal.entities.difference(&before.entities).copied().collect();
@@ -303,6 +304,7 @@ impl Projection {
     pub(super) fn decide_withdrawal(&mut self) -> bool {
         let Some(trial) = self.trace.ledger.withdrawal.take() else { return false };
         if !self.trace.ledger.audit.decide_withdrawal(trial.element) {
+            self.retire_reset(&trial.ladders);
             return false;
         }
         self.restored = true;
@@ -494,7 +496,6 @@ impl Projection {
         ledger.audit.spent_in(blame, round);
         ledger.complete = uncertain.is_empty() && blame.context_missing.is_empty();
         ledger.previous = Some(current);
-        self.retain_accepted(table, live);
     }
 }
 

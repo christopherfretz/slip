@@ -1271,6 +1271,10 @@ impl Projection {
             {
                 initial = None;
             }
+            if self.trace.replacement.is_none() && std::mem::take(&mut self.restored) {
+                self.carry_accepted(context.table, &movers, &map_pins);
+                initial = None;
+            }
             if self.trace.replacement.is_none() && self.withdraw_orphans(&map_pins) {
                 initial = None;
             }
@@ -1320,10 +1324,6 @@ impl Projection {
             }
             if !complete {
                 break;
-            }
-            if std::mem::take(&mut self.restored) {
-                self.carry_accepted(context.table, &movers);
-                initial = None;
             }
             self.trials.share_anchors(&mut self.ladders);
             let (id, set) = if let Some(first_id) = initial.take() {
@@ -1673,6 +1673,7 @@ impl Projection {
                 );
                 self.save_best(&map_pins, &blame, context.table, &live);
             }
+            self.retain_accepted(context.table, &live);
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
             if self.decide_withdrawal() {

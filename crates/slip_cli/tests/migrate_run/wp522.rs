@@ -104,6 +104,14 @@ fn wp522_fresh_repairs_wait_for_both_halves() {
         assert_eq!(get_str(alias, "state"), Some("accepted"));
         let pair = &rows(ladder, "elements")[4];
         assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+        assert_eq!(get_str(pair, "state"), Some("accepted"));
+        assert_eq!(
+            rows(ladder, "elements")
+                .iter()
+                .filter(|e| get_str(e, "kind") == Some("directive_pair"))
+                .count(),
+            1
+        );
         assert_eq!(rows(pair, "birth_context"), [alias.get("id").unwrap().clone()]);
         for (i, name) in ["T0", "T1"].into_iter().enumerate() {
             let pass = &passes[i + 3];

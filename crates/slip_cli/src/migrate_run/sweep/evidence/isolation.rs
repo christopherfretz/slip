@@ -128,12 +128,7 @@ impl Frozen {
             let pin_choices = affected(&p.ladders, &e.keys);
             return Self { pins: e.keys.clone(), pin_choices, ..Self::default() };
         }
-        let mut slots = BTreeSet::new();
-        if let Some(at) = &e.change {
-            slots.insert(at.clone());
-        } else if let Origin::Site(SiteId::Range(r)) = &e.origin {
-            slots = p.trials.wrap_slots(&Site::Range(r.clone()));
-        }
+        let slots = e.slots(&p.trials);
         let choices = slots
             .iter()
             .map(|at| ids.choice(&p.ladders, at, p.ladders.sites[at].chosen()))
@@ -152,6 +147,10 @@ fn affected(ladders: &Ladders, keys: &BTreeSet<Digest>) -> BTreeMap<Site, Rung> 
 }
 
 impl Isolation {
+    pub(super) fn failed_projection(&self) -> bool {
+        !self.unavailable.is_empty()
+    }
+
     fn compare_rows(&mut self, current: &Baseline, blame: &blame::Round) {
         if let Some(control) = &self.control {
             self.added = current
@@ -740,6 +739,7 @@ impl Projection {
             blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
         }
         if advance {
+            self.retain_accepted(cx.table, live);
             // Isolated writes bypass the ordinary replay chooser. Carry
             // the base observation that nominated each retained write so
             // a later fresh pin can reproduce it on the next map.

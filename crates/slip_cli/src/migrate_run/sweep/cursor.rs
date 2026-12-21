@@ -199,6 +199,9 @@ impl Projection {
             else {
                 continue;
             };
+            if self.trace.ledger.audit.retained_pair(at, &self.ladders) {
+                continue;
+            }
             if let Some(slot) = pair.try_pair(at, &mut self.ladders, cx.rule) {
                 let write = ids.choice(&self.ladders, &slot, self.ladders.sites[&slot].chosen());
                 if self.trace.decisions.isolated() {
