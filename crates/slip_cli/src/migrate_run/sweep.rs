@@ -762,7 +762,9 @@ impl Projection {
             // A partial verdict cannot retire a reader or refute a choice.
             if !verdict.missing.is_empty() {
                 if choosing {
-                    counts.passes.push(Pass::attempt(round, cpu, overlay_id, &checked));
+                    let mut pass = Pass::attempt(round, cpu, overlay_id, &checked);
+                    pass.deferred_spellings = Some(verdict.deferred_spellings);
+                    counts.passes.push(pass);
                 }
                 gate = Some(verdict);
                 stop = "incomplete_verification";
@@ -778,7 +780,15 @@ impl Projection {
             issues.extend_from_slice(&verdict.issues);
             if let Some(reason) = super::issues::unattributed(&verdict.issues) {
                 if choosing {
-                    record(&mut counts, &checked, round, cpu, overlay_id, &BTreeMap::new());
+                    record(
+                        &mut counts,
+                        &checked,
+                        round,
+                        cpu,
+                        overlay_id,
+                        &BTreeMap::new(),
+                        verdict.deferred_spellings,
+                    );
                 }
                 gate = Some(verdict);
                 stop = reason;
@@ -816,7 +826,15 @@ impl Projection {
             let fresh = progress.observe(&self.ladders, &failures, &verdict);
             let decision = gate.insert(verdict);
             if choosing {
-                record(&mut counts, &checked, round, cpu, overlay_id, &failures);
+                record(
+                    &mut counts,
+                    &checked,
+                    round,
+                    cpu,
+                    overlay_id,
+                    &failures,
+                    decision.deferred_spellings,
+                );
             }
             if clean {
                 basis.publish(&set, id)?;
@@ -958,6 +976,7 @@ fn record(
     cpu: u64,
     id: Digest,
     failures: &BTreeMap<Site, &'static str>,
+    deferred_spellings: publication::DeferredSpellings,
 ) {
     let n = |a| checked.sites.iter().filter(|s| **s == a).count() as u64;
     let mut classes = BTreeMap::new();
@@ -969,6 +988,7 @@ fn record(
         verify_cpu_ns: cpu,
         overlay: id,
         preview: false,
+        deferred_spellings: Some(deferred_spellings),
         classes,
         plan: 0,
         post: n(SiteAnswer::Confirmed),

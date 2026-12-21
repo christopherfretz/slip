@@ -217,8 +217,7 @@ fn wp507_two_collisions_one_opening_keep_the_intervening_mover() {
 // The only two readers of hook.h hit the diagnostic limit at unedited
 // stringized calls elsewhere. Both lose their input lists and all spelling
 // answers. A third reader can still locate the diagnostic and force a retry.
-#[test]
-fn wp507_cut_short_readers_blind_ordinary_spellings_until_repaired() {
+fn cut_short(tag: &str, flags: &[&str], second_reader: bool) -> (String, Value) {
     let header = "namespace legacy { struct fltSemantics; struct APFloat { static const legacy::fltSemantics &read(); }; }
 namespace legacy { int myfunc(); }
 using legacy::fltSemantics;
@@ -232,11 +231,48 @@ const fltSemantics *get();
 #define XX(x) (#x, x)
 inline int useIt() { return XX(legacy::myfunc()); }
 ";
-    let (patch, summary) =
-        compare("cut-short", &reader, other, "", Some(header), Some(&reader), LADDERS);
+    compare(tag, &reader, other, "", Some(header), second_reader.then_some(&reader), flags)
+}
+
+#[test]
+fn wp507_cut_short_without_ladders_stops_at_pin_none() {
+    for (tag, flags) in
+        [("cut-short-plain", &[][..]), ("cut-short-judge", &["--judge-rounds", "4"])]
+    {
+        let (patch, summary) = cut_short(tag, flags, true);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+        let sides = summary.get("sides").unwrap();
+        assert!(rows(sides, "movers").is_empty());
+        assert_eq!(rows(sides, "stayers").len(), 4);
+        assert!(!patch.contains("static const acme::fltSemantics &read()"), "{patch}");
+        assert!(!patch.contains("+using acme::fltSemantics;"), "{patch}");
+    }
+}
+
+#[test]
+fn wp507_deferred_reader_count_is_independent_of_the_number_of_spellings() {
+    let (_, summary) = cut_short("cut-short-single", LADDERS, false);
+    let [first, last] = rows(&rounds_of(&summary)[0], "judge_passes") else {
+        panic!("{summary:?}")
+    };
+    assert_eq!(get_u64(first, "deferred_spellings"), Some(2));
+    assert_eq!(get_u64(first, "deferred_spelling_readers"), Some(1));
+    assert_eq!(get_u64(last, "deferred_spellings"), Some(0));
+    assert_eq!(get_u64(last, "deferred_spelling_readers"), Some(0));
+}
+
+#[test]
+fn wp507_cut_short_readers_blind_ordinary_spellings_until_repaired() {
+    let (patch, summary) = cut_short("cut-short", LADDERS, true);
     published(&patch, &summary, 3, 1);
     let round = &rounds_of(&summary)[0];
     let [first, last] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    // Two obligations in the same header, read by the same two readers.
+    // Count the readers once, even if both images list them.
+    for (pass, count) in [(first, 2), (last, 0)] {
+        assert_eq!(get_u64(pass, "deferred_spellings"), Some(count));
+        assert_eq!(get_u64(pass, "deferred_spelling_readers"), Some(count));
+    }
     assert_eq!(get_u64(first, "m4.rq.judge.blinded"), Some(1));
     assert_eq!(get_u64(last, "m4.rq.judge.blinded"), Some(0));
     assert_eq!(last.get("overlay"), summary.get("overlay"));
@@ -245,4 +281,46 @@ inline int useIt() { return XX(legacy::myfunc()); }
     assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
     assert!(patch.contains("static const acme::fltSemantics &read()"), "{patch}");
     assert!(patch.contains("+using acme::fltSemantics;"), "{patch}");
+}
+
+// These are the complete-worker controls for wp477_worker_loss. Keep the
+// three original inputs but use the shipping binary for unchanged answers.
+#[test]
+fn wp507_merge_control_with_complete_cross_reader_evidence() {
+    let (patch, summary) =
+        compare("merge-control", HOOK, "int user2(){return 2;}\n", DEP, None, Some(INCLUDE), &[]);
+    published(&patch, &summary, 1, 1);
+    assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
+    let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
+    assert!(rows(gate, "missing").is_empty());
+}
+
+#[test]
+fn wp507_pending_controls_carry_the_matching_group_for_both_drivers() {
+    for (tag, flags) in [
+        ("pending-control", &[][..]),
+        ("ladder-pending", &["--site-ladders", "--judge-rounds", "1"]),
+    ] {
+        let (patch, summary) = compare(
+            tag,
+            HOOK,
+            "int user2(){return 2;}\n",
+            "#ifndef Y_H\n#include \"missing.h\"\n#endif\n",
+            None,
+            Some("#define Y_H 1\n#include \"dep/d.h\"\n"),
+            flags,
+        );
+        let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert!(rows(gate, "missing").is_empty());
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let [entry] = rows(&summary, "carried_pending") else { panic!("{summary:?}") };
+        assert_eq!(entry.get("observer"), unit(&summary, "/c.cpp").get("observer"));
+        assert_eq!(
+            rows(entry, "causes"),
+            [Value::Str("unsupported ownership/skipped-group-reads-owned-macro".into(),)]
+        );
+        assert!(rows(&summary, "refutations").is_empty());
+        assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+    }
 }

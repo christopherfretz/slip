@@ -3086,7 +3086,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
     let passes = judge.passes.iter().map(|pass| {
-        json_obj(vec![
+        let mut fields = vec![
             ("verify_round", json_u64(pass.verify_round)),
             ("verify_cpu_ns", json_u64(pass.verify_cpu_ns)),
             ("overlay", Value::Str(pass.overlay.to_string())),
@@ -3099,7 +3099,12 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
             ("m4.rq.judge.blinded", json_u64(pass.blinded)),
             ("judge_unattributed", json_u64(pass.unattributed.len() as u64)),
             ("judge_unattributed_observers", observers(&pass.unattributed)),
-        ])
+        ];
+        if let Some(deferred) = pass.deferred_spellings {
+            fields.push(("deferred_spellings", json_u64(deferred.obligations)));
+            fields.push(("deferred_spelling_readers", json_u64(deferred.readers)));
+        }
+        json_obj(fields)
     });
     [
         ("m4.rq.judge.offered_refusals", json_u64(judge.offered_refusals)),

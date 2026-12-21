@@ -1025,6 +1025,7 @@ mod tests {
             verify_round: 1,
             overlay: image,
             preview: false,
+            deferred_spellings: None,
             classes: BTreeMap::new(),
             plan: 0,
             post: 0,

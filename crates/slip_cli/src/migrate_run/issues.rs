@@ -200,7 +200,7 @@ pub(super) fn collect(
     report: &Report,
     checked: &MigrationReport,
     image: &Overlay,
-    defer_unseen: impl Fn(&[u8]) -> bool,
+    mut defer_unseen: impl FnMut(&[u8]) -> bool,
 ) -> Vec<Issue> {
     let mut out = Vec::new();
     if report.ownership().is_some_and(|o| o.issue_count() > 0)

@@ -94,6 +94,7 @@ pub(super) struct Verdict {
     /// No verdict for these readers. Neither publish nor infer a repair.
     pub missing: BTreeSet<Digest>,
     pub issues: Vec<super::issues::Issue>,
+    pub deferred_spellings: DeferredSpellings,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
@@ -219,6 +220,12 @@ impl Basis<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct DeferredSpellings {
+    pub obligations: u64,
+    pub readers: u64,
+}
+
 // A parse cut short can withhold the whole input list. A ladder trial
 // still knows its original readers. Include new post-image readers too.
 // A file with no known readers cannot justify deferral.
@@ -226,9 +233,14 @@ fn all_readers_rejected(
     original: impl Iterator<Item = Digest>,
     post: impl Iterator<Item = Digest>,
     rejected: &BTreeMap<Digest, Rejection>,
+    deferred_readers: &mut BTreeSet<Digest>,
 ) -> bool {
-    let mut readers = original.chain(post).peekable();
-    readers.peek().is_some() && readers.all(|id| rejected.contains_key(&id))
+    let known: BTreeSet<_> = original.chain(post).collect();
+    if known.is_empty() || !known.iter().all(|id| rejected.contains_key(id)) {
+        return false;
+    }
+    deferred_readers.extend(known);
+    true
 }
 
 /// The gate's reading of a verify `report` of an image, whose migration
@@ -267,6 +279,8 @@ pub(super) fn verdict_of(
         .filter(|row| !no_pre_image.contains(&row.observer))
         .count() as u64;
     let (missing, complete) = report.migration_coverage();
+    let mut deferred = 0;
+    let mut readers = BTreeSet::new();
     Verdict {
         checked: complete,
         missing,
@@ -276,8 +290,15 @@ pub(super) fn verdict_of(
                 return !rejected.is_empty() && checked.unparsed_files.contains(path);
             };
             let original = tracks.iter().filter(|t| t.inputs.contains(path)).map(|t| t.observer);
-            all_readers_rejected(original, report.migration_file_readers(path), &rejected)
+            let post = report.migration_file_readers(path);
+            let defer = all_readers_rejected(original, post, &rejected, &mut readers);
+            deferred += u64::from(defer);
+            defer
         }),
+        deferred_spellings: DeferredSpellings {
+            obligations: deferred,
+            readers: readers.len() as u64,
+        },
         verify_round: round,
         no_pre_image,
         rejected,
@@ -471,14 +492,22 @@ pub(super) mod tests {
     fn wp507_unseen_needs_a_reader_and_every_original_and_post_reader_rejected() {
         let gate = rejected(vec![]);
         let other = Digest([8; 32]);
-        let defer = |pre: &[Digest], post: &[Digest]| {
-            all_readers_rejected(pre.iter().copied(), post.iter().copied(), &gate.rejected)
+        let mut readers = BTreeSet::new();
+        let mut defer = |pre: &[Digest], post: &[Digest]| {
+            all_readers_rejected(
+                pre.iter().copied(),
+                post.iter().copied(),
+                &gate.rejected,
+                &mut readers,
+            )
         };
         assert!(!defer(&[], &[]));
         assert!(defer(&[READER], &[]));
         assert!(defer(&[], &[READER]));
         assert!(!defer(&[READER], &[other]));
         assert!(!defer(&[other], &[READER]));
+        assert!(defer(&[READER], &[READER]));
+        assert_eq!(readers, BTreeSet::from([READER]));
     }
 
     fn mains() -> BTreeMap<Digest, Vec<u8>> {
