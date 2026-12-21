@@ -263,3 +263,34 @@ fn wp542_retried_spelling_precedes_a_declaration_pin() {
     assert!(transition.apply(&mut p, &batch, 2, cx, &live));
     assert_eq!(p.pins, BTreeSet::from([UNIT_KEY]));
 }
+
+#[test]
+fn wp542_pin_replay_requires_the_accepted_import_and_its_requester() {
+    use slip_model::edits::Side;
+    let (mut p, table, key) = physical_tests::aliases::queued_alias();
+    let audit = &p.trace.ledger.audit;
+    let alias = &audit.elements[0];
+    let Origin::Site(SiteId::Range(mut at)) = alias.origin.clone() else { unreachable!() };
+    let Some(Site::Insert(mut slot)) = alias.change.clone() else { unreachable!() };
+    let text = alias.text.as_str().unwrap().as_bytes().to_vec();
+    assert!(!audit.accepted_alias(&at, &slot, &text));
+    p.judge_failures(&BTreeMap::new(), 2, &BTreeSet::from([key]), &table);
+    let audit = &p.trace.ledger.audit;
+    assert!(audit.accepted_alias(&at, &slot, &text));
+    slot.rank += 1;
+    assert!(audit.accepted_alias(&at, &slot, &text));
+    assert!(!audit.accepted_alias(&at, &slot, b"different text"));
+    at.lo += 1;
+    at.hi += 1;
+    assert!(!audit.accepted_alias(&at, &slot, &text));
+    at.lo -= 1;
+    at.hi -= 1;
+    slot.at += 1;
+    assert!(!audit.accepted_alias(&at, &slot, &text));
+    slot.at -= 1;
+    slot.side = match slot.side {
+        Side::Before => Side::After,
+        Side::After => Side::Before,
+    };
+    assert!(!audit.accepted_alias(&at, &slot, &text));
+}
