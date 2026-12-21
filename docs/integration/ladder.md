@@ -25,9 +25,3 @@ Each owning layer restores its tests. The combined head must run all ten before 
 - WP-500 · `wp489_stepback.rs` · `wp489_nomination_reader_gets_both_directive_edits` — An unowned directive diagnostic blocks the replan.
 - WP-500 · `wp489_stepback.rs` · `wp489_member_and_mover_in_different_readers` — An unowned directive diagnostic blocks the cross-reader replan.
 - WP-501 · `wp468_body.rs` · `wp468_yaml` — A macro-list delivery is missing from the census.
-- WP-502 · `wp468_body.rs` · `wp468_definition_refuted` — A pinned definition loses the checked Keep comparison.
-- WP-502 · `wp468_body.rs` · `wp468_refuted` — A declaration diagnostic loses the delivering macro.
-- WP-502 · `wp495_census.rs` · `wp495_a_moved_definition_cannot_cover_a_held_declaration` — A split declarator blocks an independent mover.
-- WP-502 · `wp476_passes.rs` · `wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree` — A fresh map needs the fifth choice.
-- WP-502 · `wp476_passes.rs` · `wp476_disagreeing_readers_keep_and_list_the_contested_macro` — The contested macro is recorded before the fresh map.
-- WP-502 · `wp476_passes.rs` · `wp476_header_only_second_pass_reads_both_banked_sources` — A fresh map needs the fifth choice for header edits.

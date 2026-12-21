@@ -73,7 +73,6 @@ template<class T> int call(T t) { return legacy::pick(t); }
 }
 
 #[test]
-#[ignore = "WP-502: A split declarator blocks an independent mover"]
 fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
     let root = test_root("wp495-partial");
     let source =

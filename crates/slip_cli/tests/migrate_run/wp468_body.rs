@@ -130,7 +130,6 @@ fn wp468_disagreement() {
     }
 }
 #[test]
-#[ignore = "WP-502: A declaration diagnostic loses the delivering macro"]
 fn wp468_refuted() {
     let (s, p) = fixture(
         "wp468-refuted",
@@ -326,7 +325,6 @@ int use(){return TAKE(1)+KIND;}
 }
 
 #[test]
-#[ignore = "WP-502: A pinned definition loses the checked Keep comparison"]
 fn wp468_definition_refuted() {
     let (s, p) = fixture(
         "wp468-body-collision",
