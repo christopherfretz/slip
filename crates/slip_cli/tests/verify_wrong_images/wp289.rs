@@ -1,7 +1,6 @@
-//! WP-289, Rule P (`spec/verify.md` §4 step 3): a holder that step 2r
-//! accepted through a changed string site discharges a failed attempt
-//! like any accepted holder, and the attempt rule runs without a
-//! namespace rule. Every image here is a `slip rename` of `f` to `renamed`
+//! WP-289 and WP-494. Step 2r handles the stringized argument. Kiln
+//! identifies failed attempts independently of the holder's verdict.
+//! Every image is a `slip rename` of `f` to `renamed`
 //! (no namespace rule) over `gstr-attempt/<probe>/pre/`, as in `wp285.rs`.
 //!
 //! The `ASSERT_NO_ERROR` shape: a stringized argument streamed into a
@@ -10,8 +9,8 @@
 //! stringized text, so each image's attempt has its own key. A literal
 //! is a string site only as the operand of an array-to-pointer decay in a
 //! holder whose frame is otherwise equal; whatever reads the bound leaves
-//! no string site, the holder is `changed`, and the attempts stay
-//! findings (`holder/differs`).
+//! no string site, the holder is `changed`, and the attempts are
+//! reported separately on their respective sides.
 
 use super::wp285::{Renamed, assert_by_outcome, assert_refused, line, rename_with};
 use super::{Out, path_str};
@@ -80,20 +79,30 @@ fn classes(r: &Renamed) -> Vec<(String, u64)> {
 }
 
 /// Accepted by outcome, `strings` changed string literals of `t()`, and
-/// no finding class at all: every attempt was discharged.
-fn assert_discharged(r: &Renamed, strings: u64) {
+/// no finding class at all. Attempt rows are counted separately.
+fn assert_accepted(r: &Renamed, strings: u64) {
     assert_by_outcome(r, &r.out, "t()", strings);
     assert_eq!(classes(r), [], "{}", r.shown(&r.out));
 }
 
-/// Refused: `holder` is `changed` (its first differing field `field`),
-/// and `attempts` failed attempts stay `derived_changed` because their
-/// holder differs.
-fn assert_kept(r: &Renamed, out: &Out, holder: &str, field: &str, attempts: u64) {
+/// Check the direct outcome and any selection or constant evaluation
+/// that changed. The failed deductions remain visible on their own sides.
+fn assert_kept(r: &Renamed, out: &Out, holder: &str, field: &str, unpaired: u64) {
     assert_refused(r, out, "changed", holder);
-    let want =
-        [(format!("changed {field}"), 1), ("derived_changed holder/differs".to_owned(), attempts)];
+    let mut want = vec![(format!("changed {field}"), 1)];
+    if unpaired > 0 {
+        want.push(("derived_changed no_pair".to_owned(), unpaired));
+    }
     assert_eq!(classes(r), want, "{}", r.shown(out));
+    for side in ["pre", "post"] {
+        super::assert_attempt(&r.work.join("report.json"), side, "Deduction");
+    }
+}
+
+fn assert_rename_difference(r: &Renamed) {
+    let want = [("changed ExprWithCleanups".to_owned(), 1)];
+    assert_eq!(classes(r), want, "{}", r.shown(&r.out));
+    super::assert_attempt(&r.work.join("report.json"), "post", "Deduction");
 }
 
 // ----- the brief's images ---------------------------------------------------------------
@@ -105,7 +114,7 @@ fn assert_kept(r: &Renamed, out: &Out, holder: &str, field: &str, attempts: u64)
 /// which step 2r accepts through its string site. Accepted by outcome.
 #[test]
 fn wp289_a1_bound_rekeyed_is_by_outcome() {
-    assert_discharged(&renamed(A1, "accept"), 1);
+    assert_accepted(&renamed(A1, "accept"), 1);
 }
 
 /// a2: a second, lost template attempt in the same holder: the rename adds
@@ -113,18 +122,18 @@ fn wp289_a1_bound_rekeyed_is_by_outcome() {
 /// fails (`int::type`); the call still selects `m::renamed(long)`.
 #[test]
 fn wp289_a2_unrelated_attempt_is_by_outcome() {
-    assert_discharged(&renamed(A2, "accept"), 1);
+    assert_accepted(&renamed(A2, "accept"), 1);
 }
 
 /// w1: a template `operator<<(raw_ostream &, T (&)[N])` enabled for
 /// `N == 10` only. Before, it fails (`N == 4`) and the member
 /// `operator<<(StringRef)` is selected; after (`"renamed()"`, `N == 10`)
 /// it is viable and selected, the literal binds to the reference and is
-/// no string site. `t()` is `changed`; its three attempts stay findings.
+/// no string site. `t()` is `changed`; the selected partial differs too.
 #[test]
 fn wp289_w1_bound_selects_is_changed() {
     let r = renamed(W1, "wrong");
-    assert_kept(&r, &r.out, "t()", "ImplicitCastExpr", 3);
+    assert_kept(&r, &r.out, "t()", "ImplicitCastExpr", 1);
 }
 
 /// w1u, review attack 2: w1 with the member `operator<<(const char *)`,
@@ -133,32 +142,29 @@ fn wp289_w1_bound_selects_is_changed() {
 /// (`N == 4`) and succeeds after (`N == 10`), viable but not selected:
 /// the selection is the same, and clang++-19 agrees (the template
 /// `= delete` compiles in both images). The failed attempt is on the
-/// pre-image only and its holder is accepted through the string site, so
-/// it is discharged; the successful deduction leaves no attempt unit
-/// (Kiln commits no completed deduction key), only one-sided units that
-/// step 3 counts. Accepted by outcome.
+/// pre-image only. Kiln commits no completed deduction key. The
+/// string site accounts for the holder's change. Accepted by outcome.
 #[test]
 fn wp289_w1u_bound_viable_unselected_is_by_outcome() {
-    assert_discharged(&renamed(W1U, "accept"), 1);
+    assert_accepted(&renamed(W1U, "accept"), 1);
 }
 
 /// w2: the holder has the stringized site and another call,
 /// `renamed(static_cast<short>(7))`, whose selection the rename changes:
 /// `::renamed(int)` (a promotion) joins and beats `m::renamed(long)`.
-/// `t()` is `changed`, and its two attempts stay findings.
+/// `t()` is `changed`, and the attempts are listed.
 #[test]
 fn wp289_w2_second_argument_is_changed() {
     let r = renamed(W2, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// rename-a1: the rename of the template `f` to `renamed` adds it to the
 /// candidates of `renamed(1)` (where it fails: `int::type`) and of
 /// `renamed(S())` in `u()`, where it ties `m::renamed(const S &)` and
 /// loses to the non-template. Both selections are the same: the failed
-/// attempt on the post-image only is discharged through its holder `u()`
-/// without a namespace rule, and the rename is verified (strict: no string
-/// changed). WP-285 kept it (`attempt/no-context`).
+/// attempt on the post-image only is reported as evidence. The rename
+/// verifies strictly because no string changed.
 #[test]
 fn wp289_rename_a1_added_failing_template_is_verified() {
     let r = renamed(RENAME_A1, "accept");
@@ -173,23 +179,19 @@ fn wp289_rename_a1_added_failing_template_is_verified() {
 /// rename-w1: rename-a1 with `renamed(D())`, `D` derived from `S`: the
 /// renamed template deduces `T = D` and is an exact match, better than
 /// `m::renamed(const S &)`'s derived-to-base conversion. `u()` is
-/// `changed`, and the attempt it holds stays a finding.
+/// `changed`, and the failed attempt is listed.
 #[test]
 fn wp289_rename_w1_selection_changed_is_changed() {
     let r = renamed(RENAME_W1, "wrong");
     assert_refused(&r, &r.out, "changed", "u()");
-    let want = [
-        ("changed ExprWithCleanups".to_owned(), 1),
-        ("derived_changed holder/differs".to_owned(), 1),
-    ];
-    assert_eq!(classes(&r), want, "{}", r.shown(&r.out));
+    assert_rename_difference(&r);
 }
 
 /// rename-w2, the refused twin of `wp285_attempt_beside_a_string_is_discharged_without_a_namespace_rule`:
 /// beside the accepted string of `t()`, the renamed template fails for
 /// `renamed(1)` in `u()` and is selected for `renamed(D())` (an exact
 /// match against `m::renamed(const B &)`'s derived-to-base conversion).
-/// `u()` is `changed`; the attempt stays a finding.
+/// `u()` is `changed`; the failed attempt is listed.
 #[test]
 fn wp289_rename_w2_attempt_beside_a_changed_selection_is_changed() {
     let r = renamed(RENAME_W2, "wrong");
@@ -200,11 +202,7 @@ fn wp289_rename_w2_attempt_beside_a_changed_selection_is_changed() {
     let note =
         format!("note: stringised argument changed {} t() (1)", path_str(&r.pre.join("m.cpp")));
     assert!(r.out.stdout.lines().any(|l| l == note), "{note}: {shown}");
-    let want = [
-        ("changed ExprWithCleanups".to_owned(), 1),
-        ("derived_changed holder/differs".to_owned(), 1),
-    ];
-    assert_eq!(classes(&r), want, "{shown}");
+    assert_rename_difference(&r);
 }
 
 // ----- the bug class "an accepted holder that hides a changed selection" ----------------
@@ -216,7 +214,7 @@ fn wp289_rename_w2_attempt_beside_a_changed_selection_is_changed() {
 #[test]
 fn wp289_variant_sizeof_is_changed() {
     let r = renamed(V_SIZEOF, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `g(size(#x))` with a `size(const T (&)[N])` deducing the bound.
@@ -230,21 +228,21 @@ fn wp289_variant_std_size_is_changed() {
 #[test]
 fn wp289_variant_template_bound_is_changed() {
     let r = renamed(V_TEMPLATE_BOUND, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `auto &r = #x`: a reference to the array.
 #[test]
 fn wp289_variant_reference_to_array_is_changed() {
     let r = renamed(V_REFERENCE_TO_ARRAY, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `const char a[]{#x}`: the literal initialises an array of its bound.
 #[test]
 fn wp289_variant_braced_array_is_changed() {
     let r = renamed(V_BRACED_ARRAY, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `const char *p{#x}`: a braced initialiser that decays the literal; the
@@ -252,7 +250,7 @@ fn wp289_variant_braced_array_is_changed() {
 /// outcome.
 #[test]
 fn wp289_variant_braced_pointer_is_by_outcome() {
-    assert_discharged(&renamed(V_BRACED_POINTER, "accept"), 2);
+    assert_accepted(&renamed(V_BRACED_POINTER, "accept"), 2);
 }
 
 /// `constexpr char c = #x[0]; X<c>::v()`: a constant read from the
@@ -260,7 +258,7 @@ fn wp289_variant_braced_pointer_is_by_outcome() {
 #[test]
 fn wp289_variant_constexpr_is_changed() {
     let r = renamed(V_CONSTEXPR, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `tag<#x>()`: the literal is a template argument (a class type deduced
@@ -268,7 +266,7 @@ fn wp289_variant_constexpr_is_changed() {
 #[test]
 fn wp289_variant_template_argument_is_changed() {
     let r = renamed(V_TEMPLATE_ARGUMENT, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `sizeof(true ? #x : "abc")`: two literals in one expression; before,
@@ -277,23 +275,23 @@ fn wp289_variant_template_argument_is_changed() {
 #[test]
 fn wp289_variant_conditional_is_changed() {
     let r = renamed(V_CONDITIONAL, "wrong");
-    assert_kept(&r, &r.out, "t()", "StringLiteral", 2);
+    assert_kept(&r, &r.out, "t()", "StringLiteral", 0);
 }
 
 /// `Message << #x << #x; g(#x, #x)`: two literals in one expression, each
 /// decayed. Accepted by outcome, four strings.
 #[test]
 fn wp289_variant_two_in_one_expression_is_by_outcome() {
-    assert_discharged(&renamed(V_TWO_IN_ONE_EXPRESSION, "accept"), 4);
+    assert_accepted(&renamed(V_TWO_IN_ONE_EXPRESSION, "accept"), 4);
 }
 
 /// `two(#x, #y)`, two macro arguments that share a bound before
 /// (`char[4]`): `template <class T> two(const T &, const T &)` deduces
 /// before and fails after, the non-template `two(const char *, const char
 /// *)` selected in both (it wins the tie before). The failed deduction is
-/// not recorded as an attempt; the operator attempts are discharged.
+/// absent from the attempt list. The operator attempts are evidence.
 /// Accepted by outcome.
 #[test]
 fn wp289_variant_two_macros_is_by_outcome() {
-    assert_discharged(&renamed(V_TWO_MACROS, "accept"), 2);
+    assert_accepted(&renamed(V_TWO_MACROS, "accept"), 2);
 }

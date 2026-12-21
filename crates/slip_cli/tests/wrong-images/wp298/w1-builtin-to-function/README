@@ -3,5 +3,5 @@ failing template `outer::operator~` and selects the built-in operator. After the
 `f` are in `acme`, where `acme::operator~(F)` (an existing entity of the target) is found and
 selected; the template is no longer a candidate, so its attempt is on the pre-image's side only,
 placed at a built-in operator row. clang++-19: both compile; exit code 254 before, 7 after. The
-holder `f` differs, so the attempt stays a finding (`holder/differs`). Observed at
+changed operator in `f` refuses the image. The report lists the failed deduction. Observed at
 `-fclang-compat=19`.

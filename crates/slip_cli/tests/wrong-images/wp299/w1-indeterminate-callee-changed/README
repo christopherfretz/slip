@@ -2,5 +2,5 @@ WRONG IMAGE (WP-299, the selection the attempt fed changes): a1 with a non-templ
 `outer::operator<<(lib::message &&, int)` that wins `lib::message() << short` by promotion. Moving
 `use` out of `outer` loses both `outer` operators: the template's failed attempt, indeterminate, is
 on the pre-image's side only, and the call now selects the member `operator<<(long)`. clang++-19:
-both compile; exit code 14 before, 7 after. The holder `use` differs, so the attempt is not decided
-and R4 still refuses its key (as R1 refuses the changed holder).
+both compile; exit code 14 before, 7 after. The changed call in `use` refuses
+the image under R1. The failed deduction and alias appear in the pre-image evidence list.

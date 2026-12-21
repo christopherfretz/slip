@@ -98,8 +98,7 @@ rule without `created acme` rejected the right image too, with the same finding)
   `qualified` (`::f`) is refused, fail closed, with the reason `string_qualified_name`.
   `attempt-kept`: the string is accepted, but the rename adds the template to another call's
   candidates, where it fails in substitution with the selection unchanged; the failed
-  attempt is discharged through its holder, which is the same (WP-289; WP-285 kept it as
-  `attempt/no-context` without a namespace rule).
+  attempt appears only in the evidence list (WP-494).
   The wrong images are the rename's own set where the rename must be refused (`bound-*`,
   `viability`, `set-site`: the rename captures a call), or that set changed by hand and given
   to `slip check` (a second edit in the argument, an operator in the edit, a spelled piece
@@ -109,18 +108,17 @@ rule without `created acme` rejected the right image too, with the same finding)
 - wp298: a failed attempt placed where the built-in operator was selected
   (`spec/landed/verify/WP-298.md`), the `BitmaskEnum.h` shape. `a1-builtin-candidate-left`
   (an operator row) and `a2-spec-builtin-candidate-gained` (a specialisation's `SPEC_BUILTIN` row)
-  are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
-  `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
-  (`holder/differs`). All observe at `-fclang-compat=19`.
+  are accepted. `w1-builtin-to-function`, `w2-function-to-builtin` and
+  `w3-spec-builtin-to-function` change the selection. Each has a finding for the
+  selected operator and a separate evidence row for the attempt. All observe at `-fclang-compat=19`.
 - wp299: a failed attempt that Kiln's account leaves indeterminate, on one side only
   (`spec/landed/verify/WP-299.md`), the `testing::Message() << str` shape.
   `a1-indeterminate-candidate-left` (a message whose member stands in for `std::unique_ptr`)
   and `a2-std-indeterminate-candidate-left` (libstdc++'s `std::string` and `std::unique_ptr`)
-  keep their `derived_indeterminate` finding and are verified_by_outcome: R4 waives the attempt
-  the comparison decided through its holder. `w1-indeterminate-callee-changed` changes the
-  selection: the holder differs, and R4 still refuses the attempt.
-- gstr-attempt: a failed substitution attempt whose holder step 2r accepted through a changed
-  string site (WP-289, spec/verify.md §4 step 3); each probe is a `slip rename` of `f` to
+  keep their `derived_indeterminate` finding and are verified_by_outcome.
+  `w1-indeterminate-callee-changed` changes the selection and R1 refuses the image.
+- gstr-attempt: a failed substitution attempt beside a changed string site
+  (WP-289 and WP-494). Each probe is a `slip rename` of `f` to
   `renamed`, tested in `verify_wrong_images/wp289.rs`. The ASSERT_NO_ERROR shape streams a
   stringized argument into a stream class where a template `operator<<(OS &&, const T &)` fails
   for `T = char[N]`, `N` the literal's length, so each image has its own attempt key.
@@ -131,7 +129,7 @@ rule without `created acme` rejected the right image too, with the same finding)
   changes), `rename-w1`, `rename-w2` and the variants that read the bound (`v-sizeof`,
   `v-std-size`, `v-template-bound`, `v-reference-to-array`, `v-braced-array`, `v-constexpr`,
   `v-template-argument`, `v-conditional`) are wrong images: the holder is `changed` and its
-  attempts stay findings (`holder/differs`).
+  attempts appear separately in the evidence list.
 - wp469: a using-declaration of an overload set, respelled with no key (`spec/migrate.md`
   §11.5), so no spelling obligation checks it and the digest comparison alone must
   carry its set. `set-lost` (a target stays behind, the call selects another

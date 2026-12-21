@@ -64,6 +64,8 @@
 //!   `groups` indeterminate finding groups of that cause (`-`: none named,
 //!   §4 step 5 "Causes", §7.1);
 //! - `causes <n>` (WP-279): the table has exactly `n` rows;
+//! - `attempt <pre|post> <kind>` (WP-494) checks a differing attempt
+//!   in the report on the named side independently of the findings.
 //! - `not_waived <rule> <kind> <keys> <cause>` (WP-279): the report's
 //!   `not_waived` has that rule, kind and cause, holding back `keys` keys
 //!   (§4 step 5 "What was not waived"); `not_waived none`: it has none.
@@ -719,6 +721,33 @@ fn check(rel: &str) {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// A differing attempt has its own key and attachment list even when
+/// a changed outcome in the same command refuses the image.
+fn assert_attempt(path: &Path, side: &str, kind: &str) {
+    let pre = match side {
+        "pre" => true,
+        "post" => false,
+        _ => panic!("unknown side {side}"),
+    };
+    let bytes = std::fs::read(path).expect("attempt report");
+    let report = json::parse(&bytes).expect("a report");
+    let commands = report.get("substitution_attempts").and_then(Value::as_array).expect("commands");
+    let found = commands
+        .iter()
+        .flat_map(|cmd| cmd.get("listed").and_then(Value::as_array).expect("attempts"))
+        .any(|row| {
+            row.get("pre").and_then(Value::as_bool) == Some(pre)
+                && row.get("kind").and_then(Value::as_str) == Some(kind)
+                && row.get("key").and_then(Value::as_str).is_some_and(|k| !k.is_empty())
+                && row.get("places").and_then(Value::as_array).is_some_and(|ps| !ps.is_empty())
+                && (kind != "Deduction"
+                    || ["failure", "diagnostic"]
+                        .iter()
+                        .all(|k| row.get(k).and_then(Value::as_str).is_some_and(|v| !v.is_empty())))
+        });
+    assert!(found, "missing {side} {kind} in {}: {commands:?}", path.display());
+}
+
 /// The tier lines of an `expect` (WP-342): `tier <n>`, `waived <cause>
 /// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`, and the
 /// cause lines (WP-279): `cause <groups> <cause>`, `causes <n>`,
@@ -728,7 +757,10 @@ fn check(rel: &str) {
 /// `group_reason <name> => <reason>` and `class <observers> <keys>
 /// <class>`; false for another line.
 fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
-    if let Some(n) = l.strip_prefix("tier ") {
+    if let Some(a) = l.strip_prefix("attempt ") {
+        let (side, kind) = a.split_once(' ').expect("side kind");
+        assert_attempt(&work.join("rep.json"), side, kind);
+    } else if let Some(n) = l.strip_prefix("tier ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
         assert_eq!(r.tier, (n as u64, n), "{rel}: the tier: {r:?}");
     } else if let Some(w) = l.strip_prefix("waived ") {
