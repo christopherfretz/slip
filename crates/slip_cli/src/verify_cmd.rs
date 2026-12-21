@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
@@ -273,7 +274,7 @@ pub(crate) fn verify_pass(
         let inputs = evidence.inputs.is_some();
         **evidence = crate::verify_diagnostics::Evidence::new();
         if inputs {
-            evidence.inputs = Some(Default::default());
+            evidence.inputs = Some(Arc::default());
         }
         worker.args.push("--verify-ladders".into());
     }
@@ -438,7 +439,7 @@ fn collect_ladder(
     let bound = sidecars
         .filter(|s| same_image && s.single.get(&observer) == Some(&true))
         .zip(last.get(&observer).copied().flatten());
-    if same_image && let Some(inputs) = evidence.inputs.as_mut().and_then(std::sync::Arc::get_mut) {
+    if same_image && let Some(inputs) = evidence.inputs.as_mut().and_then(Arc::get_mut) {
         let missed =
             bound.and_then(|(s, id)| crate::verify_diagnostics::inputs::read(s.dir, s.plan, id));
         inputs.observe(shard, missed.as_deref());

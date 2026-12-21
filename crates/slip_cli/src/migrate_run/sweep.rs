@@ -1645,7 +1645,7 @@ impl Projection {
                         // A missing shadow on a repeat cannot survive from the first comparison.
                         let mut evidence = crate::verify_diagnostics::Evidence::new();
                         if basis.args.rounds_dir.is_some() {
-                            evidence.inputs = Some(Default::default());
+                            evidence.inputs = Some(Arc::default());
                         }
                         let declared = if let Some(initial) = first.take() {
                             initial

@@ -25,7 +25,7 @@ impl Frame {
             .filter(|f| f.pre != f.post)
             .map(|f| (f.path.clone(), f.post.content))
             .collect();
-        let mut out = Self { files, records, ..Self::default() };
+        let mut out = Self { records, files, ..Self::default() };
         for (file, subjects) in set
             .edits
             .iter()
