@@ -87,3 +87,27 @@ tokens in Kiln's stringization record if present, and the literal value.
 The hop count only describes provenance. Neither the count nor the casts
 are an acceptance decision. This diagnostic does not run the verifier or
 decide whether any argument's tokens are covered by edits.
+
+## Comparing the edit claims of two judgments
+
+To distinguish an identical image from identical edit evidence, run this
+command once per judgment. Give the full decimal `verify_round` stored for
+that judgment, without converting through a floating-point JSON number.
+
+```sh
+bash evidence/literal-kind/build.sh target/release/deps literal-claims claims.rs
+./literal-claims "$store" "$plan" "$overlay" "$verify_round" Testing/Support/Error.h ErrorTest.cpp JSONTest.cpp Path.cpp
+```
+
+The default run reads retained records only. It validates the overlay ID
+in each verify shard and prints the header blob IDs, replacement spans,
+obligation keys, markable pre-image ranges, per-reader held bits and
+failures, and string relaxation counters. Claim indices are local to one
+overlay. Compare by pre-image range and key across overlays.
+
+Set `CHECK_PRE=1` to also parse each original observer and run the
+pre-image string claim check for this header. This requires the original
+sources and observer environment. Only rows with a markable range enter
+the pre-image check. The pre and post bits report the claim gates under a
+namespace rule. They do not prove any particular literal passed the other
+conditions of string relaxation.
