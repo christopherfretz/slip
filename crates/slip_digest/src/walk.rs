@@ -2115,7 +2115,8 @@ fn run_decided<R>(
     let (causes, all_causes) = causes(&written);
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
     let nomination_keys = nomination_keys(&written);
-    let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts);
+    let mut gaps = HashMap::new();
+    let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts, &mut gaps);
     let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
@@ -2140,7 +2141,7 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
-    let directives = crate::ns_refs::directives(&mut w, &written);
+    let directives = crate::ns_refs::directives(&mut w, &written, &gaps);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
@@ -2523,6 +2524,7 @@ fn nomination_witnesses(
     w: &Walk<'_>,
     written: &[Written],
     parts: &[crate::NamespacePart],
+    gaps: &mut HashMap<DeclId, crate::nominations::Source>,
 ) -> Vec<(Digest, crate::NominationWitnesses)> {
     use slip_kiln::kiln::directive_witnesses::{
         MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
@@ -2551,8 +2553,13 @@ fn nomination_witnesses(
                 UsingDirectiveWitnesses::Exact(list) => {
                     witnesses = witnesses.saturating_add(list.len() as u64);
                 }
-                UsingDirectiveWitnesses::Unknown(_) => {
+                UsingDirectiveWitnesses::Unknown(unknown) => {
                     directive = false;
+                    if let Some(site) =
+                        unknown.iter().find_map(|g| crate::nominations::lookup_site(w, g.lookup?))
+                    {
+                        gaps.insert(d, site);
+                    }
                     reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
                 }
             }

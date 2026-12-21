@@ -97,7 +97,7 @@ pub(crate) fn collect(
         let uses = match index.query(d) {
             UsingDirectiveWitnesses::Exact(ws) => reader.uses(d, ws),
             UsingDirectiveWitnesses::Unknown(gaps) => {
-                Err(gaps.iter().find_map(|g| reader.lookup_site(g.lookup?)))
+                Err(gaps.iter().find_map(|g| lookup_site(reader.w, g.lookup?)))
             }
         };
         slot.evidence = Some(Evidence { directive, uses });
@@ -110,26 +110,35 @@ struct Reader<'a, 'b> {
     introductions: HashMap<DeclId, Vec<WrittenRefId>>,
 }
 
+fn source(w: &Walk<'_>, span: Span) -> Option<Source> {
+    let (file, lo) = w.sm.offset_of(span.lo)?;
+    let (other, hi) = w.sm.offset_of(span.hi)?;
+    let file_path = (w.subject_path)(file);
+    (file == other && lo < hi && !file_path.is_empty()).then_some(Source {
+        file: file_path,
+        lo: lo.into(),
+        hi: hi.into(),
+    })
+}
+
+/// Include the pattern or implicit selection's location in a refusal
+/// even where the lookup has no comparable written use.
+pub(crate) fn lookup_site(w: &Walk<'_>, lookup: DirectiveLookup) -> Option<Source> {
+    let refs = &w.ast.written_refs;
+    let id = match lookup {
+        DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. } => id,
+        DirectiveLookup::Spec(id) => refs.spec(id).entry,
+        DirectiveLookup::Subst { key, row } => refs.subst_rows(key).get(row as usize)?.entry,
+        DirectiveLookup::TokenLess(id) => {
+            let (file, at) = w.sm.offset_of(refs.token_less(id).loc)?;
+            let file = (w.subject_path)(file);
+            return (!file.is_empty()).then_some(Source { file, lo: at.into(), hi: at.into() });
+        }
+    };
+    source(w, refs.get(id).range)
+}
+
 impl Reader<'_, '_> {
-    fn source(&self, span: Span) -> Option<Source> {
-        let (file, lo) = self.w.sm.offset_of(span.lo)?;
-        let (other, hi) = self.w.sm.offset_of(span.hi)?;
-        let file_path = (self.w.subject_path)(file);
-        (file == other && lo < hi && !file_path.is_empty()).then_some(Source {
-            file: file_path,
-            lo: lo.into(),
-            hi: hi.into(),
-        })
-    }
-
-    fn lookup_site(&self, lookup: DirectiveLookup) -> Option<Source> {
-        let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) = lookup
-        else {
-            return None;
-        };
-        self.source(self.w.ast.written_refs.get(id).range)
-    }
-
     fn declaration(&self, d: DeclId) -> Option<Source> {
         let ast = self.w.ast;
         let refs = &ast.written_refs;
@@ -152,7 +161,7 @@ impl Reader<'_, '_> {
         if !terminal {
             return None;
         }
-        self.source(ast.decl_extents.get(d)?.full)
+        source(self.w, ast.decl_extents.get(d)?.full)
     }
 
     fn key(&mut self, d: DeclId) -> Option<Digest> {
@@ -198,16 +207,16 @@ impl Reader<'_, '_> {
             let (DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. }) =
                 x.lookup
             else {
-                return Err(self.lookup_site(x.lookup));
+                return Err(lookup_site(self.w, x.lookup));
             };
             if x.path != [d] || !self.direct_route(d, &x) {
-                return Err(self.lookup_site(x.lookup));
+                return Err(lookup_site(self.w, x.lookup));
             }
             groups.entry(id.index()).or_default().push(x);
         }
         let mut result = Vec::new();
         for group in groups.into_values() {
-            let site = self.lookup_site(group[0].lookup).ok_or(None)?;
+            let site = lookup_site(self.w, group[0].lookup).ok_or(None)?;
             result.push(self.read(site.clone(), &group).ok_or(Some(site))?);
         }
         Ok(result)

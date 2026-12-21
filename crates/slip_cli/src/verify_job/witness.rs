@@ -71,6 +71,19 @@ fn failure(site: &Source, reason: &str) -> String {
     format!("witness {}@{}..{} ({reason})", String::from_utf8_lossy(&site.file), site.lo, site.hi)
 }
 
+pub(super) fn unavailable(after: &[DirectiveOccurrence], reason: &str) -> String {
+    if let Some(site) = after.iter().find_map(|d| d.gap.as_ref()) {
+        return failure(site, reason);
+    }
+    let site = &after[0].site;
+    format!(
+        "witness at {}:{}:{} ({reason})",
+        String::from_utf8_lossy(&site.file),
+        site.line,
+        site.column
+    )
+}
+
 pub(super) fn same(
     before: &[DirectiveOccurrence],
     after: &[DirectiveOccurrence],
@@ -80,7 +93,7 @@ pub(super) fn same(
     let mut matched = Vec::new();
     for (left, right) in before.iter().zip(after) {
         let (Some(a), Some(b)) = (&left.evidence, &right.evidence) else {
-            return Err("witness route unavailable".into());
+            return Err(unavailable(std::slice::from_ref(right), "route unavailable"));
         };
         if mapped(overlay, &a.directive).as_ref() != Some(&b.directive) {
             return Err(failure(&b.directive, "directive changed"));
@@ -228,6 +241,7 @@ mod tests {
                 line: 1,
                 column: 1,
             },
+            gap: None,
             evidence: Some(Evidence {
                 directive: Source { file: b"/s/a.cpp".to_vec(), lo: 1, hi: 22 },
                 uses: Ok(uses),
