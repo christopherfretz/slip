@@ -6559,8 +6559,11 @@ A missing counterpart, missing definition-time lookup, missing selection
 or unavailable key fails the check. A recorded empty set is a lookup.
 With no instantiations on either side compare the definition evidence
 alone and list the site (§10.5). This check uses the guarded pre-image
-of §5.2. It gives no evidence to the stringized-literal rule. The
-separate D-1 definition-candidate check below still applies where required.
+of §5.2. It gives no evidence to the stringized-literal rule (`G-str`):
+a changed stringized literal in a template reader remains refused until
+Kiln records the holders of a stringized literal (consumed by the
+follow-up WP-526 unit). The separate D-1 definition-candidate check
+below still applies where required.
 
 A name in a macro argument that is substituted twice gives two
 references with one name range; each must have the key. So does a name

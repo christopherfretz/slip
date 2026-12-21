@@ -183,3 +183,121 @@ impl DependentChecks {
         never
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{DeclKind, FnSpec};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use slip_kiln::kiln::ast::written_refs::{
+        FoundDecl, REF_DEPENDENT, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole, SpecRef,
+        WrittenRef, WrittenRefs,
+    };
+    use slip_kiln::kiln::ast::{Ast, QualType};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager, Span};
+
+    use super::*;
+
+    /// M-O2: a `SpecRef` carrying `REF_UNRESOLVED` must be rejected by
+    /// `Check::lookup` even when `spec.entity` is populated.
+    #[test]
+    fn wp536_unresolved_spec_ref_with_entity_fails_lookup() {
+        let build = |spec_flags: u8| -> Result<Lookup, &'static str> {
+            let interner = Arc::new(Interner::new());
+            let mut types = TypeContext::new(TargetTypes::default());
+            let fn_ty = types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+            let mut ast = Ast::new(Arc::clone(&interner), types);
+            let tu = ast.tu;
+            let f_name = interner.intern("take");
+            let s_name = interner.intern("use_inst");
+            let (callee, spec_decl) = {
+                let mut b = AstBuilder::new(&mut ast);
+                let callee = b.function(
+                    DeclHead::new(tu, DeclName::ident(f_name), Loc::INVALID),
+                    DeclKind::Function,
+                    fn_ty,
+                    FnSpec::default(),
+                    None,
+                );
+                let spec_decl = b.function(
+                    DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+                    DeclKind::Function,
+                    fn_ty,
+                    FnSpec::default(),
+                    None,
+                );
+                (callee, spec_decl)
+            };
+            let mut wr = WrittenRefs::default();
+            wr.set_on(true);
+            let id = wr
+                .push(WrittenRef {
+                    range: Span::INVALID,
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::Unqualified,
+                })
+                .expect("written ref pushed");
+            let found = wr.intern_found(
+                &[FoundDecl { decl: callee, found: callee }],
+                RefLookup::Unqualified,
+                0,
+            );
+            wr.set_found(id, found);
+            wr.push_spec(SpecRef {
+                entry: id,
+                spec: spec_decl,
+                entity: Some(callee),
+                found: None,
+                adl: None,
+                udir: None,
+                naming_class: None,
+                routes: None,
+                flags: spec_flags,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            ast.written_refs = wr;
+
+            let sm = SourceManager::new();
+            let path = |_| Vec::new();
+            let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
+            let rules = RuleTable::empty();
+            let walk = WalkInputs {
+                rules: &rules,
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+            };
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &[("main.cpp", "int dummy = 0;\n")],
+                main: "main.cpp",
+                include: &[],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    let mut check = Check::new(p.unit(), &input, &walk);
+                    check.lookup(id)
+                },
+            )
+            .expect("dummy snippet parses")
+        };
+
+        assert_eq!(build(REF_UNRESOLVED).unwrap_err(), "missing SpecRef callee");
+        let ok = build(0).expect("resolved SpecRef must pass");
+        assert_eq!(ok.selected.len(), 1);
+    }
+}
