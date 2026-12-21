@@ -239,7 +239,7 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    assert_eq!(passes.len(), 8);
+    assert_eq!(passes.len(), 10);
     let missing = |pass: usize, spelling: &str| {
         rows(&passes[pass], "refutations").iter().any(|r| {
             let site = r.get("target").unwrap();
@@ -272,11 +272,21 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
     assert!(!rows(retry, "birth_context").contains(owner.get("id").unwrap()));
     assert_eq!(dependent.get("verify_round"), passes[1].get("verify_round"));
     assert_eq!(retry.get("verify_round"), passes[5].get("verify_round"));
-    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    // The failed retry ends the provisional chain. Its child disappears
+    // and the control must measure First alone before the final pin.
+    let [event] = rows(ladder.get("withdrawal").unwrap(), "events") else { panic!() };
+    assert_eq!(rows(event, "parents"), std::slice::from_ref(retry.get("id").unwrap()));
+    assert_eq!(get_str(passes[7].get("isolation").unwrap(), "stage"), Some("control"));
+    assert!(missing(7, "legacy::First"));
+    assert_eq!(get_str(passes[8].get("isolation").unwrap(), "stage"), Some("accepted"));
+    assert!(missing(8, "legacy::Name"));
+    let [chain] = rows(ladder, "provisional_advances") else { panic!() };
+    assert_eq!(get_u64(chain, "count"), Some(1));
+    assert!(rows(chain, "pending").is_empty());
     assert_eq!(rows(ladder, "pins").len(), 1);
     assert_eq!(rows(ladder, "aliases").len(), 1);
-    assert!(rows(&passes[7], "refutations").is_empty());
-    assert_eq!(passes[7].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[9], "refutations").is_empty());
+    assert_eq!(passes[9].get("overlay"), result.get("overlay"));
     assert!(rows(&result, "frozen_observers").is_empty());
 }
 

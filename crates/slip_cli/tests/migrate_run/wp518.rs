@@ -140,8 +140,9 @@ fn pin(reason: &str) {
     assert_eq!(rows(pin, "keys").len(), 1);
     let retarget = trial(ladder, "directive_retarget");
     let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 4);
-    assert_eq!(pin.get("verify_round"), passes[2].get("verify_round"));
+    let control = usize::from(reason == "refuted");
+    assert_eq!(passes.len(), 4 + control);
+    assert_eq!(pin.get("verify_round"), passes[2 + control].get("verify_round"));
     let [original] = rows(retarget, "requesters") else { panic!() };
     let [request] = rows(pin, "requesters") else { panic!() };
     for field in ["origin", "readers", "first_diagnostic"] {
@@ -156,9 +157,15 @@ fn pin(reason: &str) {
     if reason == "refuted" {
         assert_eq!(request.get("evidence_round"), original.get("evidence_round"));
         let anchor = trial(ladder, "namespace_anchor");
-        assert_eq!(get_str(anchor, "state"), Some("reverted"));
+        assert_eq!(get_str(anchor, "state"), Some("refuted"));
         assert_eq!(rows(anchor, "spent_repairs").len(), 1);
-        assert_eq!(pin.get("verify_round"), rows(anchor, "spent_repairs")[0].get("verify_round"));
+        // The invalid reopening adds another diagnostic without a repair subject.
+        // Judge the image without it before pinning the original mover.
+        assert_eq!(
+            passes[2].get("verify_round"),
+            rows(anchor, "spent_repairs")[0].get("verify_round")
+        );
+        assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("control"));
     } else {
         assert_eq!(request.get("evidence_round"), passes[2].get("verify_round"));
         assert_eq!(result.get("namespace_anchors"), Some(&Value::Bool(reason != "disabled")));
