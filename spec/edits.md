@@ -3247,7 +3247,7 @@ and canonical sorted `residue` (`m4_imag_round_trip_binary_json_and_content_id`,
 `m4_imag_validation_rejects_bad_pass_base_and_residue`,
 `m4_map_job_on_base_image_sees_pass1_bytes_without_chaining`).
 
-A map job on a base image carries `base_image: opt<digest>` in worker Protocol 4
+A map job on a base image carries `base_image: opt<digest>` in worker Protocol 6
 (`exec.md` §5.2; refused on `Phase::Verify`:
 `s5_2_job_extra_reaches_the_worker`,
 `s5_2_run_with_refuses_what_the_task_refuses`). The map worker reads `IMAG`,

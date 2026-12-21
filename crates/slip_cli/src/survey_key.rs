@@ -14,28 +14,183 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_exec::store::Store;
-use slip_model::hash::content_digest;
+use slip_exec::worker::ImageIdentity;
+use slip_model::hash::{Hasher, content_digest};
 use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
 use crate::commands::{Failure, Result as CommandResult};
 
+static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
+static IMAGE_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Number of times this process has hashed its executable image locally (WP-482).
+pub(crate) fn image_hash_count() -> usize {
+    IMAGE_HASH_COUNT.load(Ordering::Relaxed)
+}
+
+/// Records this process's local image-hash count to
+/// `$SLIP_IMAGE_HASH_LOG/<role>.<pid>` when the test-instrumentation variable
+/// is set (WP-482). No-op in normal runs.
+pub(crate) fn record_image_hash_count(role: &str) {
+    let Some(dir) = std::env::var_os("SLIP_IMAGE_HASH_LOG") else { return };
+    let path = std::path::PathBuf::from(dir).join(format!("{role}.{}", std::process::id()));
+    let _ = fs::write(path, format!("{}\n", image_hash_count()));
+}
+
+#[cfg(target_os = "linux")]
+struct PinnedImage {
+    /// Kept open for the coordinator's lifetime to pin the running executable's
+    /// `(dev, ino)` so the inode cannot be recycled after an unlink/replace.
+    _pin: File,
+    identity: ImageIdentity,
+}
+
+#[cfg(target_os = "linux")]
+static PINNED: OnceLock<Option<PinnedImage>> = OnceLock::new();
+
+fn hash_file(file: &mut File) -> Option<Digest> {
+    IMAGE_HASH_COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = Hasher::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            return Some(hasher.finalize());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn pinned_image() -> Option<&'static PinnedImage> {
+    PINNED
+        .get_or_init(|| {
+            let mut file = File::open("/proc/self/exe").ok()?;
+            let meta = file.metadata().ok()?;
+            let digest = hash_file(&mut file)?;
+            Some(PinnedImage {
+                _pin: file,
+                identity: ImageIdentity { dev: meta.dev(), ino: meta.ino(), digest },
+            })
+        })
+        .as_ref()
+}
+
+/// Checks a coordinator [`ImageIdentity`] hint against an already-open
+/// executable file handle (WP-482).
+///
+/// On Linux, returns `Some(hint.digest)` iff `fstat(file)` matches
+/// `(hint.dev, hint.ino)`. On mismatch or non-Linux hosts, returns `None` so
+/// the caller falls back to hashing its own executable locally.
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_image_hint_for_file(file: &File, hint: ImageIdentity) -> Option<Digest> {
+    let meta = file.metadata().ok()?;
+    ((meta.dev(), meta.ino()) == (hint.dev, hint.ino)).then_some(hint.digest)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code, reason = "Linux-only identity verification; non-Linux hashes locally")]
+pub(crate) fn verify_image_hint_for_file(_file: &File, _hint: ImageIdentity) -> Option<Digest> {
+    None
+}
+
+/// Coordinator-side running executable identity to send to workers over the
+/// worker protocol (WP-482).
+///
+/// On Linux, opens and pins `/proc/self/exe` once, hashes that open descriptor
+/// once, seeds [`running_image`], and returns `(dev, ino, digest)`. On
+/// non-Linux hosts returns `None` so workers hash locally.
+pub(crate) fn coordinator_image_identity() -> Option<ImageIdentity> {
+    #[cfg(target_os = "linux")]
+    {
+        let pinned = pinned_image()?;
+        let _ = IMAGE.set(Some(pinned.identity.digest));
+        Some(pinned.identity)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+// Verification never initiates a binary read. The only source of this
+// value is a checked coordinator message, even if a different task has
+// already computed a local digest for its own use.
+static ACCEPTED: OnceLock<Digest> = OnceLock::new();
+
+pub(crate) fn accepted_image() -> Option<Digest> {
+    ACCEPTED.get().copied()
+}
+
+/// Returns the coordinator's [`ImageIdentity`] only if this process has
+/// already computed it via [`coordinator_image_identity`] or [`running_image`]
+/// — never triggers a binary hash (WP-482). Used by pools such as `verify_cmd`
+/// that may run either standalone (zero hashes) or inside `migrate_run`
+/// (reusing the coordinator's already-pinned identity).
+pub(crate) fn cached_coordinator_image_identity() -> Option<ImageIdentity> {
+    #[cfg(target_os = "linux")]
+    {
+        PINNED.get().and_then(|opt| opt.as_ref().map(|p| p.identity))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Worker-side handler for `ToWorker::Image` (WP-482).
+///
+/// On Linux, opens `/proc/self/exe` and accepts `hint.digest` iff its
+/// `(st_dev, st_ino)` matches `(hint.dev, hint.ino)`. On mismatch, error, or
+/// non-Linux hosts, leaves the local digest unset so [`running_image`] falls
+/// back to hashing this process's own executable locally.
+pub(crate) fn accept_coordinator_image(hint: ImageIdentity) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(file) = File::open("/proc/self/exe") else {
+            return false;
+        };
+        let Some(digest) = verify_image_hint_for_file(&file, hint) else {
+            return false;
+        };
+        let _ = IMAGE.set(Some(digest));
+        if IMAGE.get() != Some(&Some(digest)) {
+            return false;
+        }
+        let _ = ACCEPTED.set(digest);
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = hint;
+        false
+    }
+}
+
 /// The content digest of the image this process runs, read once per process (design
 /// 254r2 §1.2): `/proc/self/exe` where that exists (the running inode, even after the
 /// path was replaced), else `std::env::current_exe()`. `None` when neither can be read.
 pub(crate) fn running_image() -> Option<Digest> {
-    static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
     *IMAGE.get_or_init(|| {
-        let bytes = fs::read("/proc/self/exe")
-            .or_else(|_| std::env::current_exe().and_then(fs::read))
+        #[cfg(target_os = "linux")]
+        if let Some(pinned) = pinned_image() {
+            return Some(pinned.identity.digest);
+        }
+        let mut file = File::open("/proc/self/exe")
+            .or_else(|_| std::env::current_exe().and_then(File::open))
             .ok()?;
-        Some(content_digest(&bytes))
+        hash_file(&mut file)
     })
 }
 
@@ -480,6 +635,7 @@ mod tests {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             })
             .collect();
         RunRecord { run, jobs }
@@ -726,5 +882,56 @@ mod tests {
         let mut s = map_shard(o.id, stamp, 0x40);
         s.facts = None;
         assert_eq!(keyed(&s, &k, &o.id, 0), Err(Stale::NoFacts));
+    }
+
+    /// WP-482: `(dev, ino)` verification accepts only the exact pinned file
+    /// inode, rejects a different file, rejects a replaced file at the same
+    /// path (while the original open descriptor pins its inode), and rejects a
+    /// forged hint.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wp482_image_hint_verifies_dev_ino_and_rejects_mismatch_or_replace() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = case_scratch::Scratch::in_test_root_or_temp("wp482-image-hint").unwrap();
+        let path_a = dir.join("slip_a");
+        let path_b = dir.join("slip_b");
+        fs::write(&path_a, b"binary version 1").unwrap();
+        fs::write(&path_b, b"binary version 2").unwrap();
+
+        // Coordinator opens and pins `path_a` and computes `(dev, ino, digest)`.
+        let mut pin_a = File::open(&path_a).unwrap();
+        let meta_a = pin_a.metadata().unwrap();
+        let digest_a = hash_file(&mut pin_a).unwrap();
+        let hint_a = ImageIdentity { dev: meta_a.dev(), ino: meta_a.ino(), digest: digest_a };
+
+        // Same file opened again -> accepted.
+        let reopen_a = File::open(&path_a).unwrap();
+        assert_eq!(verify_image_hint_for_file(&reopen_a, hint_a), Some(digest_a));
+
+        // Different file -> rejected even when digest is genuine.
+        let file_b = File::open(&path_b).unwrap();
+        assert_eq!(verify_image_hint_for_file(&file_b, hint_a), None);
+
+        // Forged hint (wrong inode or wrong dev) -> rejected.
+        let forged_ino = ImageIdentity { ino: hint_a.ino.wrapping_add(1), ..hint_a };
+        assert_eq!(verify_image_hint_for_file(&reopen_a, forged_ino), None);
+        let forged_dev = ImageIdentity { dev: hint_a.dev.wrapping_add(1), ..hint_a };
+        assert_eq!(verify_image_hint_for_file(&reopen_a, forged_dev), None);
+
+        // Replace `path_a` on disk via unlink + write while `pin_a` stays open:
+        // new file has a new inode, so hint_a is rejected.
+        fs::remove_file(&path_a).unwrap();
+        fs::write(&path_a, b"binary replaced mid-run").unwrap();
+        let replaced_a = File::open(&path_a).unwrap();
+        assert_eq!(verify_image_hint_for_file(&replaced_a, hint_a), None);
+        drop(pin_a);
+
+        // Live process self-check: coordinator_image_identity matches running_image()
+        // and verifies against an independent open of `/proc/self/exe`.
+        let id = coordinator_image_identity().expect("Linux coordinator identity");
+        assert_eq!(running_image(), Some(id.digest));
+        let self_exe = File::open("/proc/self/exe").unwrap();
+        assert_eq!(verify_image_hint_for_file(&self_exe, id), Some(id.digest));
     }
 }

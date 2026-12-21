@@ -15,7 +15,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::migrate::OwnedRefsFact;
 
-use super::keyless::{Holder, unit_holding};
+use super::holder::{self, Holder, HolderCache, unit_holding};
 use super::witness_order::{NamespaceWitness, Site, Witness, first_before, position_order};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
@@ -40,7 +40,7 @@ pub(super) fn collect(
         keys,
         ns,
         files,
-        params: None,
+        params: HolderCache::default(),
         named: HashMap::new(),
         witnesses: HashMap::new(),
     };
@@ -127,7 +127,7 @@ struct Reader<'u, 'c, 'k, 'n, 'f> {
     keys: &'c mut Keys<'k>,
     ns: &'c mut NsCache<'n>,
     files: &'c mut FileCache<'f>,
-    params: Option<HashMap<DeclId, DeclId>>,
+    params: HolderCache,
     named: HashMap<DeclId, Option<Digest>>,
     witnesses: HashMap<DeclId, Vec<Witness>>,
 }
@@ -183,7 +183,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         // Kiln's parser makes the using-declarator the enclosing declaration
         // of this row. The row's entity is its first target; the declaration's
         // shadows record the rest of the named set, including overloads.
-        if let Some(using) = row.enclosing {
+        if let Some(using) = holder::using_decl_of_row(self.ast, row) {
             for named in self.ast.using_named(using) {
                 units.extend(self.named_unit(named.target));
                 if let Some(shadow) = self.ast.shadow_named(named.shadow) {

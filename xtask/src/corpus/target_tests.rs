@@ -1022,6 +1022,7 @@ struct After<'a> {
     missing: &'a [String],
     cache: Value,
     total: Instant,
+    iteration: bool,
 }
 
 /// Build/link status reported by the corpus judge.
@@ -1346,7 +1347,7 @@ pub fn run_slice(
 
     let judge_wall = support_tests::elapsed_ns(judge_start);
     let refs: Vec<(String, &Built)> = built_targets.iter().map(|(n, b)| (n.clone(), b)).collect();
-    let verdict = if let Some(e) = &judge_err {
+    let mut verdict = if let Some(e) = &judge_err {
         JudgeVerdict {
             build: BuildStatus::Fail,
             link: BuildStatus::Fail,
@@ -1368,15 +1369,23 @@ pub fn run_slice(
             judge_wall,
         )
     };
+    if o.iteration {
+        verdict.met = false;
+    }
     attach_judge_to_target_result(&migrated.result, &verdict).map_err(Failure::Error)?;
 
     let mut point = migrated.point.clone();
     if let Value::Object(fields) = &mut point {
+        fields.retain(|(k, _)| k != "judge" && k != "met");
         fields.push(("judge".to_owned(), verdict.json()));
         fields.push(("met".to_owned(), Value::Bool(verdict.met)));
     }
-    migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
-    say(out, &format!("history {}", history.strip_prefix(repo).unwrap_or(&history).display()));
+    if o.iteration {
+        say(out, &format!("history skipped (audit={})", super::iteration::AUDIT_SKIPPED));
+    } else {
+        migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
+        say(out, &format!("history {}", history.strip_prefix(repo).unwrap_or(&history).display()));
+    }
     if o.keep {
         say(out, &format!("kept {}", work.display()));
         if let Some((dir, _)) = &migrated.kept {
@@ -1541,8 +1550,10 @@ pub fn run(
     }
     let db = fs::read(shared.database())
         .map_err(|e| Failure::Error(format!("cannot read {}: {e}", shared.database().display())))?;
-    let (database, missing) =
-        targets::filter_database(&db, &shared.src, &selected).map_err(Failure::Error)?;
+    let slip = env.find_slip(repo, o.slip.as_deref()).map_err(Failure::Error)?;
+    let targets::FilteredDatabase { database, missing, left_out } =
+        targets::filter_database_with_plan(&slip, &db, &shared.src, &selected, &run.work)
+            .map_err(Failure::Error)?;
     say(
         &mut main_out,
         &format!(
@@ -1560,11 +1571,13 @@ pub fn run(
     for m in missing.iter().take(20) {
         say(&mut main_out, &format!("  no database entry: {m}"));
     }
+    targets::log_left_out(&mut main_out, &left_out);
 
     // 3. The migration, beside the baseline's builds and runs.
     let mut mopts = targets::migrate_options(repo, t, o);
     mopts.closed_world &= missing.is_empty();
     mopts.database = Database::Filtered(database);
+    mopts.db_entries_left_out = left_out;
     // The patch is read after a run that returns; a failed run's work
     // directory is kept only on request.
     mopts.keep = true;
@@ -1653,13 +1666,14 @@ pub fn run(
                 missing: &missing,
                 cache,
                 total,
+                iteration: o.iteration,
             };
             after_migration(&after, &mut main_out)
         }
         Err(e) => Err(e.clone()),
     };
     let mut point = migrated.point.clone();
-    let (summary, judge_verdict, passed) = match &ended {
+    let (summary, mut judge_verdict, passed) = match &ended {
         Ok((tests_summary, verdict, ok)) => (tests_summary.clone(), verdict.clone(), *ok),
         Err(e) => (
             TestsSummary {
@@ -1683,17 +1697,25 @@ pub fn run(
             false,
         ),
     };
+    if o.iteration {
+        judge_verdict.met = false;
+    }
     let _ = attach_judge_to_target_result(&migrated.result, &judge_verdict);
     if let Value::Object(fields) = &mut point {
+        fields.retain(|(k, _)| k != "tests" && k != "judge" && k != "met");
         fields.push(("tests".to_owned(), summary.json()));
         fields.push(("judge".to_owned(), judge_verdict.json()));
         fields.push(("met".to_owned(), Value::Bool(judge_verdict.met)));
     }
-    migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
-    say(
-        &mut main_out,
-        &format!("history {}", history.strip_prefix(repo).unwrap_or(&history).display()),
-    );
+    if o.iteration {
+        say(&mut main_out, &format!("history skipped (audit={})", super::iteration::AUDIT_SKIPPED));
+    } else {
+        migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
+        say(
+            &mut main_out,
+            &format!("history {}", history.strip_prefix(repo).unwrap_or(&history).display()),
+        );
+    }
     if o.keep {
         say(&mut main_out, &format!("kept {}", work.display()));
         if let Some((dir, _)) = &migrated.kept {
@@ -2063,7 +2085,22 @@ fn after_migration(
         ("closure_targets", Value::Array(extras_json_rows)),
         ("wall_s", Value::Float(secs(support_tests::elapsed_ns(a.total)))),
     ]);
-    let res = result_path(a.repo, &t.name);
+    let mut doc = doc;
+    if a.iteration
+        && let Value::Object(fields) = &mut doc
+    {
+        fields.push(("audit".to_owned(), Value::Str(super::iteration::AUDIT_SKIPPED.to_owned())));
+        fields.push((
+            "verify_source".to_owned(),
+            Value::Str(super::iteration::VERIFY_SOURCE_TOOL_JUDGE.to_owned()),
+        ));
+        fields.push(("met".to_owned(), Value::Bool(false)));
+    }
+    let res = if a.iteration {
+        super::iteration::iteration_result_path(&result_path(a.repo, &t.name))
+    } else {
+        result_path(a.repo, &t.name)
+    };
     if let Some(parent) = res.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
