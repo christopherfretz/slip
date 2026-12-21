@@ -2,6 +2,20 @@
 use super::*;
 
 impl Audit {
+    // A secondary diagnostic can be a consequence of another bad
+    // argument. Its provisional spelling retry precedes the import.
+    pub(in super::super) fn follow_diagnostic(
+        &self,
+        round: u64,
+        at: &Site,
+        ladders: &Ladders,
+    ) -> bool {
+        let origin = Origin::of(&Source::Site(at.clone()), ladders);
+        self.signals
+            .get(&(self.replay.unwrap_or(round), origin))
+            .is_some_and(|s| s.first == Some(false) && s.quality() == ledger::Quality::Follow)
+    }
+
     // A hidden lookup has no refuted spelling to regenerate the import
     // from. Replay only an accepted write for that very request.
     pub(in super::super) fn accepted_alias(

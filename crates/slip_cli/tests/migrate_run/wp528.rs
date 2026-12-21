@@ -147,10 +147,8 @@ fn wp528_forced_include_supplies_the_parent_opening() {
     check(Input::Forced);
 }
 
-// Four harmful imports split in halves and then singly. Two pins enter
-// the measured control before the last two imports are refuted. Those
-// pins are still there when the control is restored, so the last two
-// refutations must continue to spend their aliases.
+// All four imports lose their first trials. Three accepted pins change
+// the harmed reader's inputs, so only the remaining alias can retry.
 #[test]
 fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
     let root = test_root("wp528-restore");
@@ -182,30 +180,7 @@ fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
         &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
         |_| {},
     );
-    let ladder = report(&result);
-    let aliases: Vec<_> = rows(ladder, "elements")
-        .iter()
-        .filter(|e| get_str(e, "kind") == Some("old_spelling_alias"))
-        .collect();
-    assert_eq!(aliases.len(), 4);
-    assert!(aliases.iter().all(|e| get_str(e, "state") == Some("refuted")));
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_u64(&result, "pins_added"), Some(4));
-    assert_eq!(get_u64(&rows(&result, "rounds")[0], "movers"), Some(1));
-    let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 14);
-    // Hard pins wait for all four aliases to settle. Three are ready
-    // on the restored control, and the last depends on those exact ids.
-    assert_eq!(passes[11].get("overlay"), passes[2].get("overlay"));
-    let parents: Vec<_> = rows(&passes[12], "trial_elements")
-        .iter()
-        .map(|row| row.get("element").unwrap().clone())
-        .collect();
-    assert_eq!(parents.len(), 3);
-    let [last] = rows(&passes[13], "trial_elements") else { panic!() };
-    let pin = &rows(ladder, "elements")[get_u64(last, "element").unwrap() as usize];
-    assert_eq!(get_str(pin, "kind"), Some("hard_pin"));
-    assert_eq!(rows(pin, "birth_context"), parents);
+    wp529::four_alias_verdict(&root, &result);
 }
 
 // Two overload keys with identical rendered text. The noncalling bridge
@@ -263,14 +238,14 @@ fn wp528_exhausted_body_repairs_keep_the_unrelated_import() {
         let repair =
             rows(ladder, "repairs").iter().find(|r| get_u64(r, "lo") == Some(offset)).unwrap();
         assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
-        if !extra {
-            assert_ne!(repair.get("verify_round"), passes[0].get("verify_round"));
-        } else {
+        if extra {
             let soft = rows(ladder, "repairs")
                 .iter()
                 .find(|r| get_str(r, "text").is_some_and(|v| v.contains("::Bad;")))
                 .unwrap();
             assert_eq!(soft.get("verify_round"), passes[0].get("verify_round"));
+        } else {
+            assert_ne!(repair.get("verify_round"), passes[0].get("verify_round"));
         }
     }
 }

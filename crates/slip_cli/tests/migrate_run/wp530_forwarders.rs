@@ -658,3 +658,34 @@ fn wp535_replay_restores_the_import_opening_with_its_macro_read() {
     assert!(!patch.contains("+#define FUN ::acme::f"));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT_F);
 }
+
+// h() resolves to the wrong declaration, so f(h()) is initially just
+// a follow-up error. Spending the alias now would test it against the
+// wrong argument and leave no import for the later direct failure.
+#[test]
+fn wp542_secondary_call_error_keeps_its_spelling_retry_before_the_alias() {
+    let root = test_root("wp542-follow");
+    let summary = move_caller(&root, false);
+    let ladder = rounds_of(&summary)[0].get("site_ladders").unwrap();
+    let passes = rows(ladder, "blame");
+    let at = 52;
+    let first = |i: usize| {
+        rows(&passes[i], "refutations")
+            .iter()
+            .find(|r| get_u64(r.get("target").unwrap(), "lo") == Some(at))
+            .unwrap()
+            .get("evidence")
+            .unwrap()
+            .get("first")
+    };
+    assert_eq!(first(0), Some(&Value::Bool(false)));
+    assert!(rows(&passes[0], "attempts").is_empty());
+    assert_eq!(first(2), Some(&Value::Bool(true)));
+    let [alias] = rows(ladder, "repairs") else { panic!() };
+    assert_eq!(get_str(alias, "kind"), Some("old_spelling_alias"));
+    assert_eq!(get_u64(alias, "lo"), Some(at));
+    assert_eq!(alias.get("verify_round"), passes[2].get("verify_round"));
+    let [element] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_str(element, "state"), Some("accepted"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+}

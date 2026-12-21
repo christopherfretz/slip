@@ -215,24 +215,96 @@ fn wp529_harmful_alias_saves_one_judgment_and_reattributes_the_restored_control(
     assert!(rows(&passes[4], "newly_rejected").is_empty());
 }
 
-#[test]
-fn wp529_three_restores_reuse_one_control_then_accepted_pins_replace_it() {
-    let root = test_root("wp529-successive");
-    let summary = compare(&root, 4, 14, &[(6, 3), (9, 3), (12, 3)]);
-    let ladder = report(&summary);
+const RESTORES: &[(usize, usize)] = &[(6, 3), (9, 3), (12, 3), (17, 15)];
+
+pub(super) fn four_alias_verdict(dir: &Path, summary: &Value) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(summary, "pins_added"), Some(4));
+    assert_eq!(get_u64(summary, "judge_rounds"), Some(14));
+    assert_eq!(get_u64(&rows(summary, "rounds")[0], "movers"), Some(1));
+    assert_eq!(
+        fs::read(dir.join("final.patch")).unwrap(),
+        b"--- m.cpp\n+++ m.cpp\n@@ -1,3 +1,3 @@\n #include \"def.h\"\n #include \"gen.inc\"\n-namespace legacy {int spare;}\n+namespace acme {int spare;}\n"
+    );
+    let ladder = report(summary);
+    let elements = rows(ladder, "elements");
+    let aliases = elements
+        .iter()
+        .filter(|e| get_str(e, "kind") == Some("old_spelling_alias"))
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), 4);
+    assert!(aliases.iter().all(|e| get_str(e, "state") == Some("refuted")));
     let passes = rows(ladder, "blame");
-    // Pending aliases keep the same pin-free control through three
-    // restores. Each pin bundle then needs a real, distinct comparison.
+    assert_eq!(passes.len(), 18);
+    for &(step, original) in RESTORES {
+        let restored = &passes[step - 1];
+        let control = &passes[original - 1];
+        assert_eq!(restored.get("overlay"), control.get("overlay"));
+        assert_eq!(
+            restored.get("isolation").unwrap().get("reused_from"),
+            control.get("verify_round")
+        );
+    }
+    // Pending aliases keep the pin-free control through three restores.
+    // The first pins change the context of the fourth alias. Its retry
+    // loses in isolation and the last pin depends on those exact ids.
     let advanced = &passes[12];
     assert_ne!(advanced.get("overlay"), passes[2].get("overlay"));
     assert_ne!(passes[13].get("overlay"), advanced.get("overlay"));
-    assert_eq!(rows(advanced, "trial_elements").len(), 3);
-    assert_eq!(rows(&passes[13], "trial_elements").len(), 1);
-    for trial in passes[12..].iter().flat_map(|p| rows(p, "trial_elements")) {
-        let element = &rows(ladder, "elements")[get_u64(trial, "element").unwrap() as usize];
+    assert_eq!(passes[14].get("overlay"), advanced.get("overlay"));
+    let parents: Vec<_> = rows(advanced, "trial_elements")
+        .iter()
+        .map(|row| row.get("element").unwrap().clone())
+        .collect();
+    assert_eq!(parents.len(), 3);
+    let [retry] = rows(&passes[13], "trial_elements") else { panic!() };
+    let [solo] = rows(&passes[15], "trial_elements") else { panic!() };
+    assert_eq!(retry.get("element"), solo.get("element"));
+    assert_eq!(get_u64(solo, "harmed"), Some(1));
+    let retried = &elements[get_u64(retry, "element").unwrap() as usize];
+    assert_eq!(get_str(retried, "kind"), Some("old_spelling_alias"));
+    assert_eq!(rows(retried, "birth_context"), parents);
+    let [last] = rows(&passes[17], "trial_elements") else { panic!() };
+    let pin = &elements[get_u64(last, "element").unwrap() as usize];
+    assert_eq!(rows(pin, "birth_context"), parents);
+    for trial in [advanced, &passes[17]].into_iter().flat_map(|p| rows(p, "trial_elements")) {
+        let element = &elements[get_u64(trial, "element").unwrap() as usize];
         assert_eq!(get_str(element, "kind"), Some("hard_pin"));
         assert_eq!(get_str(element, "state"), Some("accepted"));
     }
+}
+
+#[test]
+fn wp529_three_restores_reuse_one_control_then_accepted_pins_replace_it() {
+    let root = test_root("wp529-successive");
+    let summary = compare(&root, 4, 18, RESTORES);
+    four_alias_verdict(&root.join("on"), &summary);
+}
+
+#[test]
+fn wp542_eleven_judgments_leave_an_unjudged_withdrawal_unpublished() {
+    let root = test_root("wp542-eleven");
+    fixture(&root, 4);
+    let dir = root.join("on");
+    let out = command(&root, &dir, 11, true).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(11));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert!(rows(&summary, "changed_files").is_empty());
+    assert!(fs::read(dir.join("final.patch")).unwrap().is_empty());
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
+    let ladder = report(&summary);
+    let last = rows(ladder, "blame").last().unwrap();
+    assert_eq!(last.get("verify_round"), gate.get("verify_round"));
+    assert_eq!(rows(last, "no_verdict").len(), 2);
+    let [trial] = rows(last, "trial_elements") else { panic!() };
+    assert_eq!(get_u64(trial, "element"), Some(13));
+    let withdrawal = &rows(ladder, "elements")[13];
+    assert_eq!(get_str(withdrawal, "kind"), Some("withdrawal"));
+    assert_eq!(get_str(withdrawal, "state"), Some("trial"));
 }
 
 #[test]

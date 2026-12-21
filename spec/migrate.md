@@ -4388,6 +4388,10 @@ refuted pin set stays refuted. [WP-541](landed/migrate/WP-541.md)
 defines the content identities and the single changed-input retry
 available to other repairs.
 
+At the final failed spelling, [WP-542](landed/migrate/WP-542.md)
+offers the next eligible text repair in the same step. The migration
+driver waits for all text trials before trying a group of pins.
+
 [WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
 when the admitting lookup gives no answer under `--site-ladders`.
 

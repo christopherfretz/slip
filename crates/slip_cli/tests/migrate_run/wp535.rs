@@ -271,12 +271,14 @@ fn wp535_rebuilt_definition_through_a_directive_keeps_the_function_in_its_namesp
     );
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     let at = generated.find("sub::f").unwrap() as u64;
+    assert_eq!(at, 57);
     assert!(rows(report(&result), "repairs").iter().any(|r| {
         get_str(r, "kind") == Some("hard_pin")
             && get_u64(r, "lo") == Some(at)
             && rows(r, "skipped").iter().any(|s| {
                 get_str(s, "kind") == Some("old_spelling_alias")
-                    && get_str(s, "reason") == Some("already_tried")
+                    && get_str(s, "reason") == Some("no_uneditable_old_name")
+                    && get_str(s, "cause") == Some("declarator_id")
             })
     }));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();

@@ -851,7 +851,14 @@ impl Projection {
             exhausted.extend(
                 advanced.into_iter().filter(|at| self.ladders.sites[*at].number() == 0).cloned(),
             );
-            repairs.extend(exhausted.iter().cloned());
+            repairs.extend(
+                exhausted
+                    .iter()
+                    .filter(|at| {
+                        !self.trace.ledger.audit.follow_diagnostic(round, at, &self.ladders)
+                    })
+                    .cloned(),
+            );
         }
         (changed, repairs, exhausted)
     }
