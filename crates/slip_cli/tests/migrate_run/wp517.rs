@@ -50,7 +50,15 @@ fn ambiguous_image(reverse: bool, stay: bool, qualified: bool) -> String {
         }));
         if qualified {
             assert_eq!(rows(ladder, "pins").len(), 1);
-            assert_eq!(get_u64(ladder, "judge_rounds"), Some(6));
+            // The restore reuses the measured control. The hard pin
+            // still needs its own comparison with both anchors replayed.
+            assert_eq!(blame.len(), 6);
+            assert_eq!(get_u64(ladder, "judge_rounds"), Some(5));
+            let restore = blame[4].get("isolation").unwrap();
+            assert_eq!(get_str(restore, "stage"), Some("restored"));
+            assert_eq!(restore.get("reused_from"), blame[2].get("verify_round"));
+            assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(2));
+            assert_eq!(get_str(element(ladder, "old_spelling_alias"), "state"), Some("refuted"));
         } else {
             // WP-537 can repair the unqualified use locally without
             // importing the overload into the other reader's scope.
@@ -66,9 +74,9 @@ fn ambiguous_image(reverse: bool, stay: bool, qualified: bool) -> String {
     assert_eq!(blame.last().unwrap().get("overlay"), result.get("overlay"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int other(){return 4;} }"), "{patch}");
-    if qualified || stay {
+    if stay {
         assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")));
-    } else {
+    } else if !qualified {
         assert!(patch.contains("+namespace acme { inline int Name(int)"));
         assert!(patch.contains("using namespace legacy; using namespace ::acme;"));
     }
@@ -84,7 +92,25 @@ fn ambiguous_image(reverse: bool, stay: bool, qualified: bool) -> String {
 
 pub(super) fn ambiguity(reverse: bool) {
     let expected = ambiguous_image(reverse, true, true);
-    assert_eq!(ambiguous_image(reverse, false, true), expected);
+    // The explicit stay never loses the old namespace. The trial does,
+    // so WP-533 preserves both judged anchors across the fallback pin.
+    // The declaration patch must otherwise match the stay byte for byte.
+    let anchors = r#"--- m.cpp
++++ m.cpp
+@@ -1,4 +1,4 @@
+ #include "def.h"
+-using namespace legacy;
++namespace legacy {} using namespace legacy;
+ #include "gen.inc"
+ using namespace acme;
+--- third.cpp
++++ third.cpp
+@@ -1,2 +1,2 @@
+ #include "def.h"
+-int Name(double); using namespace legacy; int result=Name(0.4);
++int Name(double); namespace legacy {} using namespace legacy; int result=Name(0.4);
+"#;
+    assert_eq!(ambiguous_image(reverse, false, true), expected + anchors);
     ambiguous_image(reverse, false, false);
 }
 
@@ -171,18 +197,24 @@ namespace legacy { int spare(){return 4;} }
     }));
     spent_at(ladder, "forwarder", at);
     assert_eq!(rows(ladder, "pins").len(), 1);
-    // WP-534 gives the helpful retarget its own trial before co-location
-    // replans and the missing namespace is retargeted again.
+    // WP-534 gives the helpful retarget its own trial. WP-533 carries
+    // that acceptance through the co-location replan without a new trial.
     let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 7);
+    assert_eq!(passes.len(), 5);
     assert_eq!(get_str(passes[2].get("isolation").unwrap(), "stage"), Some("control"));
     assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("accepted"));
     let [solo] = rows(&passes[3], "trial_elements") else { panic!() };
-    let retarget = &rows(ladder, "elements")[get_u64(solo, "element").unwrap() as usize];
-    assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+    let retarget = element(ladder, "directive_retarget");
+    assert_eq!(solo.get("element"), retarget.get("id"));
+    assert_eq!(get_str(retarget, "state"), Some("accepted"));
+    assert_eq!(get_u64(retarget, "reapplied"), Some(2));
+    let [last] = rows(&passes[4], "trial_elements") else { panic!() };
+    assert_eq!(last.get("element"), element(ladder, "co_location").get("id"));
     assert_eq!(get_u64(solo, "helped"), Some(1));
     assert_eq!(get_u64(solo, "harmed"), Some(0));
     let patch = verified_remainder(&root, &result, &["m.cpp"]);
+    assert!(patch.contains("+namespace acme { namespace gone { int x; } }"));
+    assert!(patch.contains("+using namespace ::acme::gone;"));
     assert!(!patch.contains("using ::acme::f;"));
 }
 

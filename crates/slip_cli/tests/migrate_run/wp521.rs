@@ -9,20 +9,24 @@ namespace legacy { struct B { int i; }; }
 namespace legacy { struct C { int i; }; }
 namespace legacy { inline int spare(){return 4;} }
 ";
-const MAIN: &str =
-    "#include \"def.h\"\nusing namespace legacy;\n#include \"data.h\"\nusing namespace acme;\n";
+// A writable granting directive wins before WP-521 can request aliases.
+// Keep lookup identical while moving only that directive out of edit scope.
+const READONLY_ROUTE: &str =
+    "#include \"def.h\"\n#include \"dep/route.h\"\n#include \"data.h\"\nusing namespace acme;\n";
 const STAY: &str = "stay legacy::spare\n";
 const EXPR: &str = "int v = A{sizeof(B)+sizeof(C)}.i;\n";
 
 fn run(
     root: &Path,
+    main: &str,
     header: &str,
     data: &str,
     other: Option<&str>,
     policy: &str,
     rebuilt: bool,
 ) -> Value {
-    let mut files = vec![("def.h", header), ("data.h", data)];
+    let mut files =
+        vec![("def.h", header), ("data.h", data), ("dep/route.h", "using namespace legacy;\n")];
     if let Some(source) = other {
         files.push(("third.cpp", source));
     }
@@ -32,7 +36,7 @@ fn run(
     if rebuilt {
         opts.extend(["--rebuilt", header_path.to_str().unwrap()]);
     }
-    let result = run_with_options(root, "8", MAIN, policy, &files, &opts);
+    let result = run_with_options(root, "8", main, policy, &files, &opts);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
     assert!(rows(&result, "frozen_observers").is_empty());
     let last = rows(report(&result), "blame").last().unwrap();
@@ -52,8 +56,26 @@ fn counts(pass: &Value, diagnosed: u64, widened: u64) {
 
 #[test]
 fn wp521_one_diagnosis_trials_three_names_then_publishes_the_clean_image() {
+    let editable = test_root("wp521-route");
+    let main =
+        "#include \"def.h\"\nusing namespace legacy;\n#include \"data.h\"\nusing namespace acme;\n";
+    let paired = run(&editable, main, HEADER, EXPR, None, STAY, true);
+    let paired = report(&paired);
+    let [first, last] = rows(paired, "blame") else { panic!() };
+    counts(first, 0, 0);
+    counts(last, 0, 0);
+    let [pair] = rows(paired, "elements") else { panic!() };
+    assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+    assert_eq!(get_str(pair, "state"), Some("accepted"));
+    let [request] = rows(pair, "requesters") else { panic!() };
+    assert_eq!(get_u64(request.get("origin").unwrap(), "lo"), Some(EXPR.find('A').unwrap() as u64));
+    assert!(rows(paired, "aliases").is_empty() && rows(paired, "pins").is_empty());
+    let patch = fs::read_to_string(editable.join("final.patch")).unwrap();
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"));
+    assert!(!patch.contains("+++ data.h"));
+
     let root = test_root("wp521-hidden");
-    let result = run(&root, HEADER, EXPR, None, STAY, true);
+    let result = run(&root, READONLY_ROUTE, HEADER, EXPR, None, STAY, true);
     let ladder = report(&result);
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
     let [first, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
@@ -130,7 +152,7 @@ fn wp521_editable_file_still_needs_three_judgments_for_captured_arguments() {
     // alias and could incorrectly seed a prediction.
     let root = test_root("wp521-owned");
     let data = "#define DROP(...)\n#define XX(x) DROP(prefix_ ## x) x\nint v = XX(A){sizeof(XX(B))+sizeof(XX(C))}.i;\n";
-    let result = run(&root, HEADER, data, None, STAY, false);
+    let result = run(&root, READONLY_ROUTE, HEADER, data, None, STAY, false);
     let ladder = report(&result);
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
     let [a, bc, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
@@ -147,7 +169,7 @@ fn wp521_the_other_reader_of_the_same_header_does_not_request_c() {
     let root = test_root("wp521-other");
     let data = "#ifdef SECOND\nint v = C{sizeof(B)}.i;\n#else\nint v = A{sizeof(B)}.i;\n#endif\n";
     let other = "#define SECOND\n#include \"def.h\"\nusing namespace legacy; using namespace acme;\n#include \"data.h\"\nusing namespace acme;\n";
-    let result = run(&root, HEADER, data, Some(other), STAY, true);
+    let result = run(&root, READONLY_ROUTE, HEADER, data, Some(other), STAY, true);
     let ladder = report(&result);
     counts(&rows(ladder, "blame")[0], 1, 1);
     let [_, b] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
@@ -162,7 +184,15 @@ fn rejected(overload: &str, other: &str, extra_stays: &str, ambiguous: bool) {
         "{overload}\nnamespace legacy {{ struct A {{ int i; }}; }}\nnamespace legacy {{ inline int Name(int){{return 1;}} }}\nnamespace legacy {{ inline int spare(){{return 4;}} }}\n"
     );
     let data = "int v = A{Name(42)}.i;\n";
-    let result = run(&root, &header, data, Some(other), &format!("{STAY}{extra_stays}"), true);
+    let result = run(
+        &root,
+        READONLY_ROUTE,
+        &header,
+        data,
+        Some(other),
+        &format!("{STAY}{extra_stays}"),
+        true,
+    );
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     counts(&passes[0], 1, 1);
