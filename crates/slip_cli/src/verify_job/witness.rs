@@ -186,6 +186,21 @@ mod tests {
         assert!(!inserted(&overlay, &site));
     }
 
+    #[test]
+    fn wp515_unchanged_route_requires_byte_identity_without_spans() {
+        // An existing using-declaration at the same offsets on both sides,
+        // with no other lookup or added alias to mask this refusal.
+        let mut before = use_of_choose();
+        before.routes.insert(alias(10));
+        let mut overlay = image();
+        let file = &mut overlay.files[0];
+        file.spans.clear();
+        file.post = file.pre.clone();
+        assert_eq!(compare(&before, &before, &overlay, &[]), Ok(None));
+        overlay.files[0].post.content = d(3);
+        assert_eq!(compare(&before, &before, &overlay, &[]), Err("using declaration was edited"));
+    }
+
     fn use_of_choose() -> Use {
         Use {
             site: Source { file: b"/s/gen.inc".to_vec(), lo: 10, hi: 16 },
