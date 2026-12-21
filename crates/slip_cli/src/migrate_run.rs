@@ -1007,9 +1007,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
-            if let Some(dir)=&a.rounds_dir {
-                write_file_atomic(&dir.join(format!("ladder-inventory-{round}.txt")),
-                    offers.inventory(&projection.ladders).as_bytes())?;
+            if let Some(dir) = &a.rounds_dir {
+                write_file_atomic(
+                    &dir.join(format!("ladder-inventory-{round}.txt")),
+                    offers.inventory(&projection.ladders).as_bytes(),
+                )?;
             }
             projection.resume(std::mem::take(&mut sweep_trace));
             projection.read_ledger(

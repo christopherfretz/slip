@@ -719,6 +719,7 @@ impl Projection {
                     movers,
                     &self.pins,
                     round,
+                    !self.trace.cursor.provisional.contains(at),
                 );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
@@ -733,7 +734,7 @@ impl Projection {
                         &self.ladders,
                     )
                 });
-                if choice.kind == "forwarder" {
+                if matches!(choice.kind, "forwarder" | "provisional") {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -1136,6 +1137,7 @@ impl Projection {
                     .take()
                     .unwrap_or_else(|| map_pins.union(&self.pins).copied().collect());
                 self.trace.ledger.audit.remove_unjudged();
+                self.pins = target.difference(&map_pins).copied().collect();
                 self.replan(basis.round, basis_id, round);
                 self.trace.counts = counts;
                 self.trace.blame = self.blame;
@@ -1428,7 +1430,7 @@ impl Projection {
                 overlay_id,
             );
             if choosing {
-                self.save_best(&map_pins, &blame);
+                self.save_best(&map_pins, &blame, context.table, &live);
                 self.trace.replacement = self.trace.ledger.audit.decide(
                     &mut self.trace.decisions,
                     &map_pins,
@@ -1441,7 +1443,7 @@ impl Projection {
             if choosing && blame.issue_stop().is_none() && !clean {
                 if pass + 1 >= budget && self.trace.saved.is_some() {
                     self.trace.replacement = None;
-                    self.select_best(&map_pins);
+                    self.select_at_limit(&map_pins, context.table);
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
                     gate = Some(verdict);
                     continue;

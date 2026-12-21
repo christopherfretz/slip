@@ -278,6 +278,7 @@ impl Trials {
         movers: &BTreeSet<Digest>,
         pins: &BTreeSet<Digest>,
         round: u64,
+        allow_pin: bool,
     ) -> Choice {
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
@@ -340,7 +341,8 @@ impl Trials {
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
                 kind = "forwarder";
                 keys.clear();
-            } else if attempt("co_location", "no_split_lookup_or_name_family")
+            } else if allow_pin
+                && attempt("co_location", "no_split_lookup_or_name_family")
                 && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
             {
                 keys = tie.into_iter().collect();
@@ -356,6 +358,14 @@ impl Trials {
             if matches!(at, Site::Range(_)) {
                 kind = "macro_body";
             }
+        }
+        if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
+            return Choice {
+                kind: "provisional",
+                keys: BTreeSet::new(),
+                direct: keys,
+                trial: false,
+            };
         }
         let direct = keys;
         let keys: BTreeSet<_> =

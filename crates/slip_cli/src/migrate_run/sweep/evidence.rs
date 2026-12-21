@@ -38,6 +38,8 @@ struct Element {
     cause: Option<usize>,
     state: &'static str,
     harmed: BTreeSet<Digest>,
+    deferred: bool,
+    reapplied: usize,
 }
 
 impl Element {
@@ -69,6 +71,8 @@ impl Element {
             ("readers", keys(&self.signals.readers)),
             ("skipped", self.skipped.clone()),
             ("state", Value::Str(self.state.into())),
+            ("deferred", Value::Bool(self.deferred)),
+            ("reapplied", json_u64(self.reapplied as u64)),
             ("generation", json_u64(self.generation)),
             ("cause", self.cause.map_or(Value::Null, |id| json_u64(id as u64))),
             ("helped", json_u64(self.signals.helped.len() as u64)),
@@ -130,6 +134,8 @@ impl Audit {
             cause,
             state,
             harmed: BTreeSet::new(),
+            deferred: false,
+            reapplied: 0,
         });
         if state == "trial" {
             self.pending.push(id);
@@ -312,6 +318,7 @@ impl Audit {
             } else if direct {
                 "reverted"
             } else if !prior && e.harmed.len() > e.signals.helped.len() {
+                e.deferred = true;
                 decisions.deferred.insert((e.harmed.len(), id));
                 "deferred"
             } else {
@@ -361,6 +368,7 @@ impl Audit {
                     e.state = "covered";
                     continue;
                 }
+                e.reapplied += 1;
                 after.extend(&e.keys);
                 e.harmed.clear();
                 e.state = "trial";

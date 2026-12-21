@@ -155,7 +155,7 @@ fn pair_with_readers(
     holds: &str,
     direct: &[(&str, &str)],
 ) -> Image {
-    let dir=root.join("rounds");
+    let dir = root.join("rounds");
     let run = |policy: &str| {
         let summary = run_with_options(
             root,
@@ -163,19 +163,19 @@ fn pair_with_readers(
             source,
             policy,
             files,
-            &["--site-ladders", "--max-rounds", "1", "--rounds-dir",dir.to_str().unwrap()],
+            &["--site-ladders", "--max-rounds", "1", "--rounds-dir", dir.to_str().unwrap()],
         );
         capture(root, summary, direct)
     };
     let after = run(policy);
-    let inventory=|n:u64| fs::read(dir.join(format!("ladder-inventory-{n}.txt"))).unwrap();
-    let planned=inventory(after.edits.round);
+    let inventory = |n: u64| fs::read(dir.join(format!("ladder-inventory-{n}.txt"))).unwrap();
+    let planned = inventory(after.edits.round);
     fs::rename(root.join("store"), root.join("after")).unwrap();
     let before = run(&format!("{policy}{holds}"));
     // PI-1 concerns the planner, before the first ledger choice. For
     // these twins no remembered spelling changes the final projection,
     // so also retain the full edit set and overlay assertion.
-    assert!(planned==inventory(1),"proposal inventories differ");
+    assert!(planned == inventory(1), "proposal inventories differ");
     compare(&after, &before);
     assert!(rows(report(&before.summary), "pins").is_empty());
     assert!(rows(report(&before.summary), "replans").is_empty());
@@ -516,23 +516,36 @@ fn wp502_cross_file_repair_matches_both_pre_pinned_deliveries() {
 
 #[test]
 fn wp510_ledger_replay_reproduces_first_projection_and_all_readers() {
-    let root=test_root("wp510-replay");
-    let rounds=root.join("rounds");
-    let source=r"namespace legacy { int f() { return 0; } }
+    let root = test_root("wp510-replay");
+    let rounds = root.join("rounds");
+    let source = r"namespace legacy { int f() { return 0; } }
 #define DISCARD_PASTE(...)
 #define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let after=run_with_options(&root,"6",source,"",&[],&["--site-ladders","--rounds-dir",rounds.to_str().unwrap()]);
-    let stepped=capture(&root,after,&[]);
-    assert_eq!(stepped.edits.round,2);
-    let ledger=rounds.join("ladder-ledger-2.txt");
-    assert!(fs::read_to_string(&ledger).unwrap().lines().count()>1);
-    fs::rename(root.join("store"),root.join("stepped")).unwrap();
-    let control=run_with_options(&root,"6",source,"stay legacy::f\n",&[],&[
-        "--site-ladders","--ladder-ledger",ledger.to_str().unwrap()]);
-    let before=capture(&root,control,&[]);
-    assert_eq!(rows(report(&before.summary),"blame").len(),1);
-    compare(&stepped,&before);
+    let after = run_with_options(
+        &root,
+        "6",
+        source,
+        "",
+        &[],
+        &["--site-ladders", "--rounds-dir", rounds.to_str().unwrap()],
+    );
+    let stepped = capture(&root, after, &[]);
+    assert_eq!(stepped.edits.round, 2);
+    let ledger = rounds.join("ladder-ledger-2.txt");
+    assert!(fs::read_to_string(&ledger).unwrap().lines().count() > 1);
+    fs::rename(root.join("store"), root.join("stepped")).unwrap();
+    let control = run_with_options(
+        &root,
+        "6",
+        source,
+        "stay legacy::f\n",
+        &[],
+        &["--site-ladders", "--ladder-ledger", ledger.to_str().unwrap()],
+    );
+    let before = capture(&root, control, &[]);
+    assert_eq!(rows(report(&before.summary), "blame").len(), 1);
+    compare(&stepped, &before);
 }

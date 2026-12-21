@@ -10,17 +10,62 @@ pub(super) struct Saved {
     local: BTreeSet<Digest>,
     shared: BTreeSet<Digest>,
     failures: Vec<Site>,
+    exhausted: Vec<TerminalPin>,
     guards: BTreeMap<Site, (Digest, String)>,
     skipped: BTreeSet<Site>,
 }
 
+struct TerminalPin {
+    at: Site,
+    classes: Value,
+    direct: BTreeSet<Digest>,
+    keys: BTreeSet<Digest>,
+}
+
 impl Projection {
-    pub(super) fn save_best(&mut self, pins: &BTreeSet<Digest>, blame: &blame::Round) {
+    pub(super) fn save_best(
+        &mut self,
+        pins: &BTreeSet<Digest>,
+        blame: &blame::Round,
+        table: &Physical,
+        live: &BTreeSet<Digest>,
+    ) {
         let Some(best) = &self.trace.ledger.best else { return };
         if best.verify_round != self.last_round || self.trace.terminal.is_some() {
             return;
         }
+        // Evidence is about this map. A later map may have a different
+        // opening, a different family, or no such site at all.
+        let ids = ledger::Identities::new(&self.ladders, table, live);
+        let mut exhausted = Vec::new();
+        for at in blame.failures.keys() {
+            let l = &self.ladders.sites[at];
+            let strong = |r| {
+                matches!(
+                    self.trace.quality(&ids.choice(&self.ladders, at, r)),
+                    Some(ledger::Quality::Vote | ledger::Quality::Root)
+                )
+            };
+            if l.chosen() != &Rung::Base
+                || !strong(l.chosen())
+                || !l.rungs().iter().all(|(_, r)| strong(r))
+            {
+                continue;
+            }
+            let direct: BTreeSet<_> = l.subjects.intersection(live).copied().collect();
+            if direct.is_empty() {
+                continue;
+            }
+            let keys = table.close(direct.iter().copied()).intersection(live).copied().collect();
+            exhausted.push(TerminalPin {
+                at: at.clone(),
+                classes: self.class_json(at),
+                direct,
+                keys,
+            });
+        }
         self.trace.saved = Some(Box::new(Saved {
+            exhausted,
             round: self.last_round,
             map_pins: pins.clone(),
             projected: self.ladders.clone(),
@@ -31,6 +76,57 @@ impl Projection {
             guards: self.guards.clone(),
             skipped: self.trace.cursor.skipped.clone(),
         }));
+    }
+
+    // At J a refuted base with no remaining write can only be reset
+    // by restoring its subjects. Go through the same planner as an
+    // up-front pin so no dependent respelling or shared opening is lost.
+    pub(super) fn select_at_limit(&mut self, pins: &BTreeSet<Digest>, table: &Physical) {
+        let Some(saved) = self.trace.saved.take() else { return };
+        if saved.exhausted.is_empty() {
+            self.trace.saved = Some(saved);
+            self.select_best(pins);
+            return;
+        }
+        let mut target = saved.map_pins;
+        self.trace.terminal = Some(saved.round);
+        let old = self.evidence.len();
+        for pin in saved.exhausted {
+            let cause = PinCause {
+                at: &pin.at,
+                round: saved.round,
+                rung: 0,
+                kind: "terminal",
+                reason: "terminal",
+            };
+            let id = self.trace.ledger.audit.propose(
+                saved.round,
+                &Source::Site(pin.at.clone()),
+                "terminal",
+                &pin.direct,
+                &pin.keys,
+                &Value::Null,
+                table,
+                &saved.projected,
+            );
+            for key in pin.keys {
+                if !target.insert(key) {
+                    continue;
+                }
+                let (mut record, line) = cause.record(key, pin.classes.clone());
+                self.trace.ledger.audit.pin(id, key, &mut record);
+                self.evidence.push(record);
+                self.explain.push_str(&line);
+            }
+        }
+        self.summarize(old, self.trials.records.len());
+        for at in saved.failures {
+            let l = &saved.projected.sites[&at];
+            if l.number() != 0 {
+                self.trace.terminal_resets.insert(at, l.chosen().clone());
+            }
+        }
+        self.trace.replacement = Some(target);
     }
 
     // Restore the planner inputs first. Only a map made with those pins
