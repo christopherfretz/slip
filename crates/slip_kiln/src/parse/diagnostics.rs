@@ -6,6 +6,9 @@ use slip_model::{FileRef, MigrationDiagnostic};
 
 use super::DiagnosticInputs;
 
+mod routes;
+pub use routes::{Route, changed_routes};
+
 /// Which diagnostic data the caller needs for the last parse.
 #[derive(Debug)]
 pub enum Capture {
@@ -29,6 +32,8 @@ impl Capture {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitEvidence {
     pub cut_short: bool,
+    /// Written lookups through a changed import or directive (WP-517).
+    pub routes: Vec<Route>,
     pub diagnostics: Vec<Diagnostic>,
     /// On a completed ladder parse with errors, the first opening of each
     /// named namespace in the image. A stopped parse has no such evidence.
@@ -43,7 +48,7 @@ pub struct Diagnostic {
 }
 
 /// A physical post-image place. A point has equal endpoints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Site {
     pub file: FileRef,
     pub lo: u32,
@@ -51,7 +56,7 @@ pub struct Site {
     pub kind: Kind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Subject,
     Declaration,

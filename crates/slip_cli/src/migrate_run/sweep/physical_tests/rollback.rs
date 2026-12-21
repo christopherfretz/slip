@@ -226,7 +226,7 @@ fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
     let failed = BTreeMap::from([(insert.clone(), "diagnostic")]);
     let rejected = p.trials.rejected_origins(&p.ladders, &failed);
     assert_eq!(rejected, BTreeSet::from([site(FILE, 42, 43)]));
-    p.trace.ledger.audit.refuted_trials(rejected, &p.ladders);
+    p.trace.ledger.audit.refuted_trials(rejected, &p.ladders, 2);
     let Value::Array(rows) = p.trace.ledger.audit.json() else { panic!() };
     assert_eq!(rows[0].get("state"), Some(&Value::Str("refuted".into())));
     assert!(p.trials.rejected_trials(&mut p.ladders, &mut origin, &mut p.pins));

@@ -193,6 +193,26 @@ pub(super) struct Offers {
 }
 
 impl Offers {
+    /// Comparison inventory for the harness. The map shard ids are
+    /// provenance, and change with the map round. Include every offered
+    /// obligation and the complete reader population instead.
+    pub(super) fn inventory(&self, ladders: &slip_reduce::ladder::Ladders) -> String {
+        // The reader-by-site relation can be much larger than the source.
+        // Keep a same-binary comparison digest, never a second copy of it.
+        use std::fmt::Write as _;
+        #[derive(Default)]
+        struct Inventory(slip_model::hash::Hasher);
+        impl std::fmt::Write for Inventory {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0.update(text.as_bytes());
+                Ok(())
+            }
+        }
+        let mut stream = Inventory::default();
+        write!(stream, "{ladders:?}\n{:?}\n{:?}\n", self.readers, self.by_site).unwrap();
+        format!("{}\n", stream.0.finalize())
+    }
+
     pub fn add_readers(&mut self, observers: &[super::UnitTrack]) {
         for observer in observers {
             for path in &observer.inputs {

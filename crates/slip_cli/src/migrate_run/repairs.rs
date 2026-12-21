@@ -27,6 +27,9 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
+    // The creator is the first request that installed the insertion. Other
+    // readers can share it without inheriting a vote on its withdrawal.
+    creators: BTreeMap<Site, Site>,
     created: BTreeMap<Site, Requested>,
     observed: BTreeMap<Site, slip_digest::records::Import>,
     attempts: BTreeMap<Site, Vec<usize>>,
@@ -83,6 +86,22 @@ impl Trials {
             }
         }
         self.exhausted.insert(at.clone());
+    }
+
+    /// Carry origins only. The new map supplies fresh slots and subjects.
+    pub fn active_writes(&self) -> impl Iterator<Item = (&Site, &'static str)> {
+        self.origins.iter().flat_map(move |(slot, sources)| {
+            sources.iter().map(move |source| {
+                let kind = if self.wraps.contains_key(source) {
+                    "wrap"
+                } else if self.aliases.contains_key(slot) {
+                    "old_spelling_alias"
+                } else {
+                    "forwarder"
+                };
+                (source, kind)
+            })
+        })
     }
 
     /// Only an applied insertion can authorize created keys. A suppressed
@@ -210,6 +229,7 @@ impl Trials {
             for half in &w.halves {
                 ladders.undo(half);
                 self.origins.remove(half);
+                self.creators.remove(half);
             }
             false
         });
@@ -246,6 +266,49 @@ impl Trials {
         }
     }
 
+    pub fn introduction(&self, at: &Site) -> Option<&Site> {
+        self.origins.iter().find_map(|(slot, requests)| {
+            (requests.contains(at) && self.created.contains_key(slot)).then_some(slot)
+        })
+    }
+
+    pub fn charge_created(&self, ladders: &Ladders, blame: &mut super::blame::Round) {
+        for (slot, owner) in &self.creators {
+            if ladders.sites[slot].number() == 0 {
+                continue;
+            }
+            let mut requests = BTreeMap::<Site, BTreeSet<Digest>>::new();
+            let origins = &self.origins[slot];
+            // A rejected lookup names its own request before any general
+            // finding against the import. Never charge a sibling request.
+            for (&reader, uses) in blame.routes.get(slot).into_iter().flatten() {
+                let mut matched = false;
+                for at in origins.intersection(uses) {
+                    matched = true;
+                    requests.entry(at.clone()).or_default().insert(reader);
+                }
+                if !matched {
+                    requests.entry(owner.clone()).or_default().insert(reader);
+                }
+            }
+            if let Some(vote) = blame.sites.get(slot)
+                && (vote.vote || vote.first == Some(true))
+            {
+                for site in origins {
+                    if let Some(f) = blame.sites.get(site).filter(|s| s.vote) {
+                        requests.entry(site.clone()).or_default().extend(&f.helped);
+                    }
+                }
+                if requests.is_empty() {
+                    requests.insert(owner.clone(), vote.helped.clone());
+                }
+            }
+            for (at, readers) in requests {
+                blame.repair_vote(&at, &readers);
+            }
+        }
+    }
+
     // The comparison and the later withdrawal must attribute failed
     // inserted text and protected openings to the same origins.
     pub fn rejected_origins(
@@ -253,16 +316,19 @@ impl Trials {
         ladders: &Ladders,
         failures: &BTreeMap<Site, &'static str>,
     ) -> BTreeSet<Site> {
-        let mut rejected: BTreeSet<_> = self
-            .origins
-            .iter()
-            .filter(|(at, source)| {
-                ladders.sites[*at].number() != 0
-                    && (failures.contains_key(*at)
-                        || source.iter().any(|s| failures.contains_key(s)))
-            })
-            .flat_map(|(_, sources)| sources.iter().cloned())
-            .collect();
+        let mut rejected = BTreeSet::new();
+        for (slot, sources) in &self.origins {
+            if ladders.sites[slot].number() == 0 {
+                continue;
+            }
+            rejected.extend(sources.iter().filter(|s| failures.contains_key(*s)).cloned());
+            if failures.contains_key(slot)
+                && rejected.is_disjoint(sources)
+                && let Some(at) = self.creators.get(slot)
+            {
+                rejected.insert(at.clone());
+            }
+        }
         // The trial protects the entire opening. Even a refuted unchanged
         // site with no subject inside it can disprove that protection.
         for (source, w) in &self.wraps {
@@ -306,6 +372,7 @@ impl Trials {
                 return true;
             }
             failures.remove(at);
+            self.creators.remove(at);
             ladders.undo(at);
             false
         });
@@ -323,6 +390,7 @@ impl Trials {
         movers: &BTreeSet<Digest>,
         pins: &BTreeSet<Digest>,
         round: u64,
+        allow_pin: bool,
     ) -> Choice {
         let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
         let mut kind = "hard_pin";
@@ -369,6 +437,7 @@ impl Trials {
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
                     trial.halves.insert(s.clone());
+                    self.creators.insert(s.clone(), at.clone());
                     self.origins.entry(s).or_default().insert(at.clone());
                 }
                 self.wraps.insert(at.clone(), trial);
@@ -391,7 +460,8 @@ impl Trials {
                 kind = "old_spelling_alias";
                 import = Some(proposal);
                 keys.clear();
-            } else if attempt("co_location", "no_split_lookup_or_name_family")
+            } else if allow_pin
+                && attempt("co_location", "no_split_lookup_or_name_family")
                 && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
             {
                 keys = tie.into_iter().collect();
@@ -408,9 +478,30 @@ impl Trials {
                 kind = "macro_body";
             }
         }
-        let direct = keys;
+        if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
+            return Choice {
+                kind: "provisional",
+                keys: BTreeSet::new(),
+                direct: keys,
+                trial: false,
+            };
+        }
+        self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_choice(
+        &mut self,
+        at: &Site,
+        round: u64,
+        mut kind: &'static str,
+        direct: BTreeSet<Digest>,
+        (table, movers, pins): (&Physical, &BTreeSet<Digest>, &BTreeSet<Digest>),
+        skipped: Vec<Value>,
+        import: Option<Import>,
+    ) -> Choice {
         let keys: BTreeSet<_> =
-            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
+            table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
@@ -453,6 +544,7 @@ impl Trials {
         if let Some(Import { slot, created, alias, .. }) = import {
             spelling = String::from_utf8_lossy(&slot.2).into_owned();
             let site = Site::Insert(slot.0);
+            self.creators.entry(site.clone()).or_insert_with(|| at.clone());
             self.origins.entry(site.clone()).or_default().insert(at.clone());
             if let Some(entity) = alias {
                 self.aliases.insert(site.clone(), (entity, spelling.clone()));

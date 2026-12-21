@@ -1,0 +1,274 @@
+//! WP-510. Drive the controller through its ordinary proposal, comparison
+//! and decision entry points, with a fresh baseline for each judged map.
+use super::*;
+
+const A: Digest = Digest([1; 32]);
+const B: Digest = Digest([2; 32]);
+const PEER: Digest = Digest([3; 32]);
+const HELD: Digest = Digest([4; 32]);
+const FIRST: Digest = Digest([5; 32]);
+const SECOND: Digest = Digest([6; 32]);
+const THIRD: Digest = Digest([7; 32]);
+
+fn at(offset: u64) -> Site {
+    site(b"/source", offset, offset + 1)
+}
+
+fn neighbour() -> Site {
+    site(b"/reader", 1, 2)
+}
+
+fn fixture() -> (Physical, Ladders) {
+    let mut table = Physical::default();
+    table.tie(A, PEER);
+    let mut proposals = Proposals::default();
+    for (place, subject) in [(at(1), A), (at(2), B), (at(3), HELD), (neighbour(), PEER)] {
+        proposals.observe(place, &[subject], Reason::None);
+    }
+    proposals.observe(site(b"/reader", 7, 8), &[PEER, B], Reason::None);
+    (table, proposals.reduce(|_, _| Base { rank: u32::MAX, start: false }))
+}
+
+fn image(round: u64, pins: &[Digest]) -> Baseline {
+    Baseline {
+        pins: pins.iter().copied().collect(),
+        chosen: BTreeMap::new(),
+        accepted: BTreeSet::new(),
+        rejected: BTreeSet::new(),
+        base_readers: BTreeSet::new(),
+        confirmed: BTreeSet::new(),
+        refuted: BTreeSet::new(),
+        overlay: Digest([0; 32]),
+        verify_round: round,
+        score: (0, 0, pins.len(), round),
+    }
+}
+
+fn propose(
+    audit: &mut Audit,
+    table: &Physical,
+    ladders: &Ladders,
+    round: u64,
+    origin: Site,
+    key: Digest,
+) -> usize {
+    audit.propose(
+        round,
+        &Source::Site(origin),
+        "hard_pin",
+        &BTreeSet::from([key]),
+        &table.close([key]),
+        &Value::Null,
+        table,
+        ladders,
+    )
+}
+
+#[test]
+fn wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let mut decisions = Decisions::default();
+    let before = image(1, &[HELD]);
+    let mut after = image(2, &[HELD, A, PEER]);
+    let id = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let mut blame = blame::Round::default();
+    blame.binding(at(1), false);
+    after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    let pins = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    assert_eq!(pins, before.pins);
+    assert_eq!(decisions.removed, 2);
+    assert_eq!(audit.elements[id].state, "reverted");
+    assert_eq!(audit.unrepaired(), Value::Array(vec![blame::location(&at(1))]));
+    assert_eq!(audit.next_batch(&mut decisions, &pins), None);
+    let mut trials = Trials::default();
+    Audit::restore_decisions(&decisions, &ladders, &mut trials, &mut BTreeSet::new());
+    assert_eq!(trials.exhausted, BTreeSet::from([at(1)]));
+}
+
+#[test]
+fn wp510_only_a_vote_or_root_disproves_the_pin_at_its_origin() {
+    let (table, ladders) = fixture();
+    for first in [Some(true), Some(false), None] {
+        let mut audit = Audit::default();
+        let mut decisions = Decisions::default();
+        let before = image(1, &[]);
+        let mut after = image(2, &[B]);
+        propose(&mut audit, &table, &ladders, 1, at(2), B);
+        let mut blame = blame::Round::default();
+        if first.is_some() {
+            blame.failures.insert(at(2), "diagnostic");
+            blame.sites.entry(at(2)).or_default().first = first;
+        } else {
+            // A failed insertion can flag its origin without a direct landing.
+            blame.failures.insert(at(2), "repair");
+        }
+        after.refuted.insert(SiteId::new(&ladders, &at(2), &Rung::Base));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        assert_eq!(
+            audit.decide(&mut decisions, &after.pins, &blame, &ladders),
+            (first == Some(true)).then(BTreeSet::new),
+            "{first:?}"
+        );
+    }
+}
+
+#[test]
+fn wp510_harm_follows_a_participant_across_files_and_ignores_a_same_file_bystander() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let mut before = image(1, &[HELD]);
+    before.accepted.extend([FIRST, SECOND]);
+    let mut after = image(2, &[HELD, A, PEER, B]);
+    after.rejected.extend([FIRST, SECOND]);
+    let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    blame.first.insert(SECOND, blame::Target::Unedited(at(3)));
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    assert_eq!(audit.elements[a].harmed, BTreeSet::from([FIRST]));
+    assert!(audit.elements[b].harmed.is_empty());
+    assert_eq!(blame.newly_rejected.len(), 2);
+    assert_eq!(
+        blame.newly_rejected[0].get("elements"),
+        Some(&Value::Array(vec![json_u64(a as u64)]))
+    );
+    assert_eq!(blame.newly_rejected[1].get("elements"), Some(&Value::Array(vec![])));
+    // Exactly half is untraced. Defer A alone, without splitting the batch.
+    let mut decisions = Decisions::default();
+    assert_eq!(
+        audit.decide(&mut decisions, &after.pins, &blame, &ladders),
+        Some(BTreeSet::from([HELD, B]))
+    );
+    assert!(decisions.halves.is_empty());
+}
+
+#[test]
+fn wp510_confirmed_neighbour_in_an_already_rejected_reader_inherits_the_cause() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let mut before = image(1, &[]);
+    before.rejected.insert(FIRST);
+    let victim = site(b"/reader", 7, 8);
+    let place = SiteId::new(&ladders, &victim, &Rung::Base);
+    before.confirmed.insert(place.clone());
+    let mut after = image(2, &[A, PEER]);
+    after.rejected.insert(FIRST);
+    after.refuted.insert(place);
+    let cause = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let mut blame = blame::Round::default();
+    blame.binding(victim.clone(), false);
+    blame.sites.get_mut(&victim).unwrap().readers.insert(FIRST);
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    assert!(blame.newly_rejected.is_empty() && audit.elements[cause].harmed.is_empty());
+    let [trace] = blame.traced_sites.as_slice() else { panic!() };
+    assert_eq!(trace.get("site"), Some(&blame::location(&victim)));
+    assert_eq!(trace.get("elements"), Some(&Value::Array(vec![json_u64(cause as u64)])));
+    let id = propose(&mut audit, &table, &ladders, 2, victim, B);
+    let mut pin = json_obj(vec![]);
+    audit.pin(id, B, &mut pin);
+    assert_eq!(pin.get("cause"), Some(&json_u64(cause as u64)));
+    assert_eq!(pin.get("generation"), Some(&json_u64(1)));
+}
+
+#[test]
+fn wp510_split_trials_keep_the_other_half_queued_ahead_of_one_deferred_retry() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let mut decisions = Decisions::default();
+    let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+    let mut before = image(1, &[HELD]);
+    before.accepted.extend([FIRST, SECOND, THIRD]);
+    let mut after = image(2, &[HELD, A, PEER, B]);
+    after.rejected.extend([FIRST, SECOND, THIRD]);
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    let released = audit.decide(&mut decisions, &after.pins, &blame, &ladders).unwrap();
+    assert_eq!(released, before.pins);
+    assert_eq!(decisions.removed, 3);
+    // B has the smaller closure. Its first isolated trial costs one reader.
+    let pins = audit.next_batch(&mut decisions, &released).unwrap();
+    assert_eq!(pins, BTreeSet::from([HELD, B]));
+    let mut isolated = image(3, &[HELD, B]);
+    isolated.rejected.insert(FIRST);
+    let harm = || {
+        let mut blame = blame::Round::default();
+        blame.first.insert(FIRST, blame::Target::Unedited(at(2)));
+        blame
+    };
+    let mut blame = harm();
+    audit.measure(Some(&before), &isolated, &mut blame, &ladders, &table);
+    assert_eq!(audit.decide(&mut decisions, &pins, &blame, &ladders), Some(released.clone()));
+    assert_eq!(audit.elements[b].state, "deferred");
+    // The other half goes first. A's untraced-batch cost must be gone.
+    let pins = audit.next_batch(&mut decisions, &released).unwrap();
+    assert_eq!(pins, BTreeSet::from([HELD, A, PEER]));
+    assert!(audit.elements[a].harmed.is_empty());
+    let mut other = image(4, &[HELD, A, PEER]);
+    other.accepted.insert(FIRST);
+    let mut blame = blame::Round::default();
+    audit.measure(Some(&before), &other, &mut blame, &ladders, &table);
+    assert_eq!(audit.decide(&mut decisions, &pins, &blame, &ladders), None);
+    let retry = audit.next_batch(&mut decisions, &pins).unwrap();
+    assert_eq!(retry, after.pins);
+    let mut blame = harm();
+    after.verify_round = 5;
+    after.rejected = BTreeSet::from([FIRST]);
+    audit.measure(Some(&other), &after, &mut blame, &ladders, &table);
+    assert_eq!(audit.decide(&mut decisions, &retry, &blame, &ladders), None);
+    assert_eq!(audit.elements[b].state, "accepted");
+    assert_eq!(audit.elements[b].reapplied, 2);
+    assert_eq!(audit.next_batch(&mut decisions, &retry), None);
+    assert!(audit.pending.is_empty() && audit.measured.is_empty());
+}
+
+#[test]
+fn wp510_reverted_keys_disappear_from_active_pins_before_the_replacement_map() {
+    let (table, ladders) = fixture();
+    let mut p = Projection { ladders, ..Projection::default() };
+    let before = image(1, &[]);
+    let mut after = image(2, &[A, PEER, B]);
+    after.refuted.insert(SiteId::new(&p.ladders, &at(1), &Rung::Base));
+    let audit = &mut p.trace.ledger.audit;
+    let removed = propose(audit, &table, &p.ladders, 1, at(1), A);
+    let kept = propose(audit, &table, &p.ladders, 1, at(2), B);
+    for (id, key) in [(removed, A), (removed, PEER), (kept, B)] {
+        let mut row = json_obj(vec![("key", Value::Str(key.to_string()))]);
+        audit.pin(id, key, &mut row);
+        p.evidence.push(row);
+    }
+    let mut blame = blame::Round::default();
+    blame.binding(at(1), false);
+    audit.measure(Some(&before), &after, &mut blame, &p.ladders, &table);
+    p.trace.replacement = audit.decide(&mut p.trace.decisions, &after.pins, &blame, &p.ladders);
+    assert_eq!(p.trace.replacement, Some(BTreeSet::from([B])));
+    p.trace.ledger.previous = Some(after);
+    let active = Value::Array(vec![p.evidence[2].clone()]);
+    assert_eq!(p.active_evidence(), active);
+    p.trace.replacement = None;
+    p.trace.ledger.previous = Some(image(3, &[B]));
+    assert_eq!(p.active_evidence(), active);
+}
+
+#[test]
+fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
+    let (table, ladders) = fixture();
+    let mut audit = Audit::default();
+    let mut decisions = Decisions::default();
+    let before = image(1, &[]);
+    let mut after = image(2, &[A, PEER]);
+    let removed = propose(&mut audit, &table, &ladders, 1, at(1), A);
+    let kept = propose(&mut audit, &table, &ladders, 1, neighbour(), PEER);
+    let mut blame = blame::Round::default();
+    blame.binding(at(1), false);
+    after.refuted.insert(SiteId::new(&ladders, &at(1), &Rung::Base));
+    audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+    assert_eq!(audit.decide(&mut decisions, &after.pins, &blame, &ladders), None);
+    assert_eq!(decisions.removed, 0);
+    assert_eq!(audit.elements[removed].state, "reverted");
+    assert_eq!(audit.elements[kept].state, "accepted");
+}

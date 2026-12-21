@@ -73,6 +73,7 @@ fn wp514_split_directive_reaches_the_mover_through_the_trial() {
     let root = test_root("wp514-split");
     let result = run(&root, SPLIT, DIRECTIVE, &format!("{OLD}{USE}"), STAY, &[]);
     accepted(&root, &result, 2);
+    assert_eq!(get_u64(report(&result), "judge_rounds"), Some(2));
 }
 
 #[test]
@@ -154,8 +155,23 @@ fn wp514_unknown_enclosing_lookup_records_a_skip_for_each_hard_pin() {
     let ladder = report(&result);
     assert!(rows(ladder, "aliases").is_empty());
     assert_eq!(rows(ladder, "pins").len(), 1);
-    assert_eq!(rows(ladder, "repairs").len(), 2);
-    for r in rows(ladder, "repairs") {
+    // The two uses lose the same declaration, but only the first
+    // diagnostic can request a hard pin. The second is a follow-on.
+    let first = &rows(ladder, "blame")[0];
+    let diagnostics = rows(first, "refutations");
+    assert_eq!(diagnostics.len(), 2);
+    let mut offsets = Vec::new();
+    for d in diagnostics {
+        assert_eq!(get_str(d, "reason"), Some("diagnostic"));
+        if d.get("evidence").unwrap().get("first") == Some(&Value::Bool(true)) {
+            offsets.push(get_u64(d.get("target").unwrap(), "lo").unwrap());
+        }
+    }
+    assert_eq!(offsets, [gen_text.find("AttributeSet").unwrap() as u64]);
+    let repairs = rows(ladder, "repairs");
+    assert_eq!(repairs.len(), offsets.len());
+    assert_eq!(get_u64(&repairs[0], "lo"), Some(offsets[0]));
+    for r in repairs {
         assert_eq!(get_str(r, "kind"), Some("hard_pin"));
         let skipped = rows(r, "skipped");
         let kinds: Vec<_> = skipped.iter().map(|s| get_str(s, "kind").unwrap()).collect();
@@ -166,37 +182,7 @@ fn wp514_unknown_enclosing_lookup_records_a_skip_for_each_hard_pin() {
 
 #[test]
 fn wp514_other_reader_ambiguity_reverts_the_import() {
-    let root = test_root("wp514-ambiguity");
-    let header = "namespace acme { int Name(double); }\nnamespace legacy { inline int Name(int){return 1;} }\n";
-    let other =
-        "#include \"def.h\"\nint Name(double); using namespace legacy; int result=Name(0.4);\n";
-    let result = run(
-        &root,
-        header,
-        &format!("{DIRECTIVE}using namespace acme;\n"),
-        "int value=Name(42);\n",
-        "",
-        &[("third.cpp", other)],
-    );
-    let ladder = report(&result);
-    assert_eq!(get_str(&rows(ladder, "repairs")[0], "kind"), Some("old_spelling_alias"));
-    assert!(rows(&rows(ladder, "blame")[1], "refutations").iter().any(|r| {
-        get_str(r.get("target").unwrap(), "path").is_some_and(|s| s.ends_with("/third.cpp"))
-            && get_str(r.get("evidence").unwrap(), "message")
-                .is_some_and(|s| s.contains("ambiguous"))
-    }));
-    assert!(rows(ladder, "aliases").is_empty());
-    assert_eq!(rows(ladder, "pins").len(), 1);
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")));
-    wp343_compile_image(
-        "wp514-ambiguity",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp", "third.cpp"],
-        &patch,
-    );
+    wp517::ambiguity(false);
 }
 
 #[test]

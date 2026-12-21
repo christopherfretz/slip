@@ -360,8 +360,20 @@ fn wp502_definition_pin_gets_a_terminal_comparison_at_the_ceiling() {
     assert_eq!(s.get("overlay"), last.get("overlay"));
     assert_ne!(s.get("overlay"), first.get("overlay"));
     let [pin] = rows(r, "pins") else { panic!("{r:?}") };
-    assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+    assert_eq!(get_str(pin, "repair"), Some("terminal"));
+    assert_eq!(get_str(pin, "refuted_by"), Some("diagnostic"));
     assert_eq!(get_u64(pin, "rung"), Some(1));
+    assert_eq!(rows(r, "replans").len(), 1);
+    assert_eq!(
+        rows(s.get("sides").unwrap(), "stayers"),
+        std::slice::from_ref(pin.get("key").unwrap())
+    );
+    fs::rename(root.join("store"), root.join("stepped")).unwrap();
+    let control =
+        run_with_options(&root, "1", source, "stay legacy::Conflict\n", &[], &["--site-ladders"]);
+    assert_eq!(control.get("sides"), s.get("sides"));
+    assert_eq!(get_str(&control, "stop_reason"), Some("base_verified"));
+    assert!(rows(report(&control), "pins").is_empty());
     assert_eq!(get_u64(r, "judge_rounds"), Some(1));
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }

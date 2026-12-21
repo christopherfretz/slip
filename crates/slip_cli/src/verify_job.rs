@@ -958,6 +958,7 @@ fn overlay_walk<'o>(
         }
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         let mut openings = BTreeMap::new();
+        let mut routes = Vec::new();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -968,8 +969,15 @@ fn overlay_walk<'o>(
             |unit, subject| {
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
-                if ladder && missing.is_empty() && unit.errors() != 0 {
-                    openings = slip_kiln::diagnostics::namespace_openings(unit);
+                if ladder && missing.is_empty() {
+                    if unit.errors() != 0 {
+                        openings = slip_kiln::diagnostics::namespace_openings(unit);
+                    }
+                    routes = slip_kiln::diagnostics::changed_routes(unit, |site| {
+                        l.entry_of(&site.file.path).is_some_and(|i| {
+                            crate::verify_diagnostics::intersects(site, &l.overlay().files[i])
+                        })
+                    });
                 }
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
@@ -1053,6 +1061,7 @@ fn overlay_walk<'o>(
         }
         if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
             unit.openings = openings;
+            unit.routes = routes;
         }
         let Some((read, missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the
@@ -3152,6 +3161,7 @@ use crate::case_scratch;
 
 #[cfg(test)]
 mod tests {
+    mod wp517;
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
 
@@ -3265,6 +3275,7 @@ mod tests {
     fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
         use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
         let mut unit = UnitEvidence {
+            routes: vec![],
             openings: BTreeMap::default(),
             cut_short: true,
             diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],

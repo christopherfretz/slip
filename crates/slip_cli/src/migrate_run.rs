@@ -1011,7 +1011,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
+            if let Some(dir) = &a.rounds_dir {
+                write_file_atomic(
+                    &dir.join(format!("ladder-inventory-{round}.txt")),
+                    offers.inventory(&projection.ladders).as_bytes(),
+                )?;
+            }
             projection.resume(std::mem::take(&mut sweep_trace));
+            let live = fold_out.mover_units.iter().copied().collect();
+            projection.read_ledger(
+                table,
+                &live,
+                (sweep_replans == 0).then_some(a.ladder_ledger.as_deref()).flatten(),
+                a.rounds_dir.as_deref(),
+                round,
+            )?;
+            projection.replay_writes(repairs::Context { table, rule: &rule }, &live);
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
@@ -1064,16 +1079,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )? {
                 sweep::Outcome::Done(result) => *result,
                 sweep::Outcome::Replan(next) => {
-                    // These are keys of current movers. Each return to fold
-                    // strictly grows its input. No planner refusal can do so.
-                    for key in next.pins {
-                        if !pins.adopted.insert(key) {
-                            return Err(Failure::Input(format!(
-                                "site ladder: re-pinned a staying unit {key}"
-                            )));
+                    // A trial is removable. Keep planning and the report on
+                    // the same set, including overlapping physical closures.
+                    for key in pins.adopted.difference(&next.pins) {
+                        if let Some(reasons) = pinned_by.get_mut(key) {
+                            reasons.remove("judge");
+                            if reasons.is_empty() {
+                                pinned_by.remove(key);
+                            }
                         }
-                        pinned_by.entry(key).or_default().insert("judge".into());
                     }
+                    for key in next.pins.difference(&pins.adopted) {
+                        pinned_by.entry(*key).or_default().insert("judge".into());
+                    }
+                    pins.adopted = next.pins;
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
                     sweep_replans += 1;

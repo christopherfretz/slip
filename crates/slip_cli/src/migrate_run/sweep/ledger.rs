@@ -1,6 +1,6 @@
 //! Run-long observations. A map's cursor, insertion rank and unit number
 //! never cross the boundary as identities. Only completed comparisons
-//! write this ledger. In WP-509 the sweep does not consult it for choices.
+//! write this ledger.
 use super::*;
 use slip_model::edits::Side;
 use slip_model::hash::tagged_digest;
@@ -48,7 +48,7 @@ impl SiteId {
         }
     }
 
-    fn encode(&self, e: &mut Encoder) {
+    pub(super) fn encode(&self, e: &mut Encoder) {
         match self {
             Self::Range(r) => {
                 e.u8(0).bytes(&r.path).uv(r.lo).uv(r.hi);
@@ -207,6 +207,7 @@ pub(crate) struct Baseline {
     pub accepted: BTreeSet<Digest>,
     pub base_readers: BTreeSet<Digest>,
     pub refuted: BTreeSet<SiteId>,
+    pub confirmed: BTreeSet<SiteId>,
     pub overlay: Digest,
     pub verify_round: u64,
     pub score: (usize, usize, usize, u64),
@@ -219,6 +220,7 @@ pub(crate) struct Ledger {
     pub confirmed: BTreeMap<Choice, u64>,
     pub previous: Option<Baseline>,
     pub best: Option<Baseline>,
+    pub complete: bool,
     pub would_skip: BTreeMap<u64, u64>,
 }
 
@@ -336,6 +338,7 @@ impl Projection {
                 } else {
                     Quality::Follow
                 };
+                Self::remember_base(&mut self.trace.cursor, at, &choice);
                 learned.push((choice, quality));
             } else if self.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) {
                 ledger.confirmed.insert(choice, round);
@@ -372,16 +375,16 @@ impl Projection {
             accepted,
             base_readers: base_readers.clone(),
             refuted,
+            confirmed: ledger.confirmed.keys().map(|c| c.site.clone()).collect(),
             overlay,
             verify_round: round,
             score,
         };
         ledger.audit.measure(ledger.previous.as_ref(), &current, blame, &self.ladders, table);
         let failed = self.trials.rejected_origins(&self.ladders, &blame.failures);
-        ledger.audit.refuted_trials(failed, &self.ladders);
-        if uncertain.is_empty() && ledger.best.as_ref().is_none_or(|b| score < b.score) {
-            ledger.best = Some(current.clone());
-        }
+        ledger.audit.refuted_trials(failed, &self.ladders, round);
+        ledger.audit.spent_in(blame, round);
+        ledger.complete = uncertain.is_empty();
         ledger.previous = Some(current);
     }
 }

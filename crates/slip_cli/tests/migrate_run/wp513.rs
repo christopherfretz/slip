@@ -57,6 +57,8 @@ impl Run {
             main,
             "",
             &files,
+            // Isolate the argument ladder and its fallback pin. WP-514
+            // can otherwise offer an import once the write is exhausted.
             &["--site-ladders", "--no-old-spelling-aliases", "--rounds-dir", dir.to_str().unwrap()],
             |db| {
                 if reverse {
@@ -272,7 +274,10 @@ fn wp513_existing_file_offer_reaches_an_unattributed_paste_diagnostic() {
     assert_eq!(get_u64(site, "candidates"), Some(2));
     assert!(rows(site, "refutations").is_empty());
     let ladder = report(&run.summary);
-    let [pass, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    // WP-510 compares the terminal projection before withdrawal.
+    let [pass, terminal, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert_eq!(terminal.get("refutations"), pass.get("refutations"));
+    assert_eq!(ladder.get("terminal_baseline"), pass.get("verify_round"));
     let counts = pass.get("counts").unwrap();
     assert_eq!(get_u64(counts, "unattributed"), Some(1));
     assert_eq!(get_u64(pass, "sites_refuted"), Some(0));

@@ -2522,6 +2522,8 @@ mod wp500_opening;
 mod wp501_census;
 #[path = "migrate_run/wp509.rs"]
 mod wp509;
+#[path = "migrate_run/wp510_cascade.rs"]
+mod wp510_cascade;
 #[path = "migrate_run/wp511_alias.rs"]
 mod wp511_alias;
 #[path = "migrate_run/wp512_created.rs"]
@@ -2534,6 +2536,8 @@ mod wp514_alias;
 mod wp515;
 #[path = "migrate_run/wp516.rs"]
 mod wp516;
+#[path = "migrate_run/wp517.rs"]
+mod wp517;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

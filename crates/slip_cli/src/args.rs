@@ -510,6 +510,7 @@ pub struct MigrateRunArgs {
     pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
+    pub ladder_ledger: Option<PathBuf>,
     pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
@@ -1531,6 +1532,22 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     expanded
 }
 
+fn ladder_options(values: &Values) -> Result<(bool, Option<PathBuf>, u64, u64), UsageError> {
+    let site_ladders = values.flag("--site-ladders");
+    let ladder_ledger = values.one("--ladder-ledger").map(PathBuf::from);
+    if ladder_ledger.is_some() && !site_ladders {
+        return usage("`--ladder-ledger` requires `--site-ladders`");
+    }
+    let passes = values.number("--passes", 1)?;
+    if passes.is_some() && !site_ladders {
+        return usage("`--passes` requires `--site-ladders`");
+    }
+    let judge_rounds = values
+        .number("--judge-rounds", u64::from(site_ladders))?
+        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
+    Ok((site_ladders, ladder_ledger, passes.unwrap_or(1), judge_rounds))
+}
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     let own = [
@@ -1553,6 +1570,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--passes",
         "--judge-rounds",
         "--site-ladders",
+        "--ladder-ledger",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1592,18 +1610,11 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
-    let site_ladders = values.flag("--site-ladders");
+    let (site_ladders, ladder_ledger, passes, judge_rounds) = ladder_options(&values)?;
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
     }
-    let passes = values.number("--passes", 1)?;
-    if passes.is_some() && !site_ladders {
-        return usage("`--passes` requires `--site-ladders`");
-    }
-    let judge_rounds = values
-        .number("--judge-rounds", u64::from(site_ladders))?
-        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1620,9 +1631,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_rounds,
         max_pins,
         residue_budget,
-        passes: passes.unwrap_or(1),
+        passes,
         judge_rounds,
         site_ladders,
+        ladder_ledger,
         no_old_spelling_aliases,
         patch: values.one("--patch").map(PathBuf::from),
         vfs: values.one("--vfs").map(PathBuf::from),

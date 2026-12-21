@@ -388,8 +388,17 @@ namespace legacy { int independent() { return 3; } }
     assert_eq!(get_u64(get_field(first, "counts").unwrap(), "unattributed"), Some(0));
     assert_eq!(get_u64(&summary, "pins_added"), Some(2));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert_eq!(rounds.len(), 2);
-    assert!(rows(&rounds[1], "refutations").is_empty());
+    // The second site was a following diagnostic in the first
+    // comparison. Only its own first diagnostic can justify its pin.
+    assert_eq!(rounds.len(), 3);
+    assert_eq!(rows(first, "pins").len(), 1);
+    assert_eq!(rows(&rounds[1], "pins").len(), 1);
+    assert_eq!(get_u64(&rounds[1], "sites_refuted"), Some(1));
+    assert_eq!(
+        get_u64(&rows(&rounds[1], "pins")[0], "lo"),
+        Some(source.find("legacy::bar").unwrap() as u64)
+    );
+    assert!(rows(&rounds[2], "refutations").is_empty());
 }
 
 #[test]
@@ -659,6 +668,14 @@ namespace legacy { int other() { return 1; } }
     let pins = rows(result, "pins");
     assert_eq!(pins.len(), 1);
     assert_ne!(get_u64(&pins[0], "verify_round"), Some(terminal));
+    assert_eq!(get_str(&pins[0], "reason"), Some("terminal"));
+    assert_eq!(
+        get_u64(rows(result, "blame")[0].get("pins_by_reason").unwrap(), "terminal"),
+        Some(1)
+    );
+    let [element] = rows(result, "elements") else { panic!("one terminal element") };
+    assert_eq!(get_str(element, "kind"), Some("terminal"));
+    assert_eq!(element.get("origin"), pins[0].get("origin"));
     assert_eq!(get_u64(&pins[0], "rung"), Some(0));
     wp495_census::check(&summary, 1, 1, 50.0, &[("S6:pin", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -1206,7 +1223,31 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int ok() { return legacy::spare(); }
 int use() { return legacy::next(); }
 "#;
-    let summary = wp489_stepback::cross_reader(&root, main, header, second);
+    // In sizeof the first error is on char. The error on A follows
+    // it on both attempts and must not earn a pin.
+    let follow = run_with_options(
+        &test_root("wp510-follow"),
+        "10",
+        main,
+        "stay legacy::pick\n",
+        &[("t.h", header), ("b.cpp", second)],
+        &["--site-ladders"],
+    );
+    let rejected = report(&follow);
+    assert!(rows(rejected, "pins").is_empty());
+    assert_eq!(
+        get_str(&rows(rejected.get("ledger").unwrap(), "refuted")[0], "quality"),
+        Some("follow")
+    );
+    // A type alias instead puts the first diagnostic on the primary.
+    let source = main
+        .replace("sizeof(x)", "x")
+        .replace("(#x, DISCARD_PASTE(prefix_ ## x) x)", "DISCARD_PASTE(prefix_ ## x) x")
+        .replace(
+            "int main() { return XX(legacy::A<char>); }",
+            "using Probe = XX(legacy::A<char>); int main() { return sizeof(Probe); }",
+        );
+    let summary = wp489_stepback::cross_reader(&root, &source, header, second);
     let ladder = report(&summary);
     let pins = rows(ladder, "pins");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");

@@ -23,7 +23,9 @@ use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+mod baseline;
 mod census;
+mod cursor;
 mod directives;
 mod evidence;
 pub(super) mod ledger;
@@ -327,6 +329,11 @@ pub(super) struct Replan {
 #[derive(Default)]
 pub(super) struct Trace {
     pub ledger: ledger::Ledger,
+    cursor: cursor::Memory,
+    decisions: evidence::Decisions,
+    replacement: Option<BTreeSet<Digest>>,
+    saved: Option<Box<baseline::Saved>>,
+    terminal: Option<u64>,
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     judges: u64,
@@ -390,8 +397,8 @@ mod publication_tests;
 /// Compare reader identities: one may clear while another starts failing.
 #[derive(Default)]
 struct Progress {
-    rungs: BTreeSet<(Site, usize)>,
-    units: BTreeSet<Digest>,
+    rungs: BTreeSet<(Site, usize, ledger::Quality)>,
+    units: BTreeSet<(Digest, ledger::Quality)>,
     rejected: BTreeSet<Digest>,
     retried: BTreeSet<Digest>,
 }
@@ -404,8 +411,17 @@ impl Progress {
         verdict: &publication::Verdict,
     ) -> bool {
         let before = (self.rungs.len(), self.units.len(), self.retried.len());
-        self.rungs.extend(blame.failures.keys().map(|s| (s.clone(), ladders.sites[s].number())));
-        self.units.extend(blame.units.keys().copied());
+        // A provisional retry can turn a follow into direct evidence
+        // without changing either the site or its rung.
+        let quality =
+            |s: Option<&blame::Signals>| s.map_or(ledger::Quality::Follow, blame::Signals::quality);
+        self.rungs.extend(
+            blame
+                .failures
+                .keys()
+                .map(|s| (s.clone(), ladders.sites[s].number(), quality(blame.sites.get(s)))),
+        );
+        self.units.extend(blame.units.keys().map(|k| (*k, quality(blame.declarations.get(k)))));
         // A cut-short reader must get a retry, but the same missing
         // evidence on an unchanged image cannot spend the entire budget.
         self.retried.extend(&blame.no_verdict);
@@ -683,7 +699,7 @@ impl Projection {
         for (at, &why) in failures {
             let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
-            if self.step_nomination(at, number, limit, context) {
+            if self.step_nomination(at, number, limit, context, round) {
                 changed = true;
                 continue;
             }
@@ -727,10 +743,11 @@ impl Projection {
                     movers,
                     &self.pins,
                     round,
+                    !self.trace.cursor.provisional.contains(at),
                 );
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
-                    self.trace.ledger.audit.propose(
+                    let id = self.trace.ledger.audit.propose(
                         round,
                         &Source::Site(at.clone()),
                         choice.kind,
@@ -739,9 +756,13 @@ impl Projection {
                         record,
                         cx.table,
                         &self.ladders,
-                    )
+                    );
+                    if let Some(slot) = self.trials.introduction(&target) {
+                        return self.trace.ledger.audit.share(id, slot, &self.ladders);
+                    }
+                    id
                 });
-                if matches!(choice.kind, "forwarder" | "old_spelling_alias") {
+                if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -958,6 +979,40 @@ impl Projection {
         }
     }
 
+    // Keep prior adoptions in per-pass blame. The top-level list is
+    // the current map plus any settled local choices, one row per key.
+    fn active_evidence(&self) -> Value {
+        let active = self.trace.ledger.previous.as_ref().map(|b| &b.pins);
+        let mut seen = BTreeSet::new();
+        let mut rows: Vec<_> = self
+            .evidence
+            .iter()
+            .rev()
+            .filter(|row| {
+                let Some(key) = row.get("key").and_then(Value::as_str).and_then(Digest::from_hex)
+                else {
+                    return true;
+                };
+                self.trace.replacement.as_ref().map_or_else(
+                    || active.is_none_or(|set| set.contains(&key)) || self.pins.contains(&key),
+                    |target| target.contains(&key),
+                ) && seen.insert(key)
+            })
+            .cloned()
+            .collect();
+        rows.reverse();
+        Value::Array(rows)
+    }
+
+    fn comparison_label(&self, at: &Site) -> &'static str {
+        self.checked_slots.get(at).map_or("reader", |a| match a {
+            SiteAnswer::Confirmed => "confirmed",
+            SiteAnswer::Blinded => "blinded",
+            SiteAnswer::Refuted => "refuted",
+            SiteAnswer::Unobserved => "unobserved",
+        })
+    }
+
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
@@ -968,12 +1023,7 @@ impl Projection {
             .iter()
             .map(|(at, l)| {
                 let (path, lo, hi, slot) = coordinates(at);
-                let answer = self.checked_slots.get(at).map_or("reader", |a| match a {
-                    SiteAnswer::Confirmed => "confirmed",
-                    SiteAnswer::Blinded => "blinded",
-                    SiteAnswer::Refuted => "refuted",
-                    SiteAnswer::Unobserved => "unobserved",
-                });
+                let answer = self.comparison_label(at);
                 let classes = self.classes(at);
                 if l.rungs().len() == 1 {
                     for &class in &classes {
@@ -1030,12 +1080,17 @@ impl Projection {
         let guards = self.live_guards();
         json_obj(vec![
             ("ledger", self.trace.ledger.report()),
+            ("ledger_skips", self.skipped_sites()),
+            ("pins_reverted", json_u64(self.trace.decisions.removed as u64)),
+            ("terminal_baseline", self.trace.terminal.map_or(Value::Null, json_u64)),
             ("elements", self.trace.ledger.audit.json()),
+            ("spent_repairs", self.trace.ledger.audit.spent()),
+            ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
-            ("pins", Value::Array(self.evidence.clone())),
+            ("pins", self.active_evidence()),
             (
                 "pending_pins",
                 Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
@@ -1110,6 +1165,7 @@ impl Projection {
                 .iter()
                 .all(|t| t.round0_status == Status::Ok && t.final_map_failure().is_none())
             && basis.pre_image_gaps(driver, err)?.is_empty();
+        let map_pins: BTreeSet<_> = plan.pins.pins.iter().copied().collect();
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
@@ -1122,17 +1178,26 @@ impl Projection {
             }
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
-            let choosing = pass < budget && !recheck;
+            let choosing = pass < budget && !recheck && self.trace.terminal.is_none();
             // Only settled pins survive a map. Never judge a projection
             // whose shared opening has already been reset by another pin:
             // the new plan must also recompute its dependent spellings.
             let settled = self.pins.iter().any(|k| !self.trials.pending.contains_key(k));
-            if !recheck && settled {
+            if !recheck
+                && (self.trace.replacement.is_some() || (settled && self.trace.terminal.is_none()))
+            {
                 let round = gate.as_ref().expect("only a judgment can add pins").verify_round;
                 for (key, _) in std::mem::take(&mut self.trials.pending) {
                     self.pins.remove(&key);
                 }
+                let target = self
+                    .trace
+                    .replacement
+                    .take()
+                    .unwrap_or_else(|| map_pins.union(&self.pins).copied().collect());
+                self.remember_writes();
                 self.trace.ledger.audit.remove_unjudged();
+                self.pins = target.difference(&map_pins).copied().collect();
                 self.replan(basis.round, basis_id, round);
                 self.trace.counts = counts;
                 self.trace.blame = self.blame;
@@ -1145,7 +1210,7 @@ impl Projection {
                 self.trace.refutations = refutations;
                 return Ok(Outcome::Replan(Box::new(Replan {
                     survey: self.survey,
-                    pins: self.pins,
+                    pins: target,
                     trace: self.trace,
                 })));
             }
@@ -1278,7 +1343,7 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let round = if recheck || pass == budget {
+            let round = if !choosing {
                 driver.take_gate_round()?
             } else {
                 driver.take_round()?
@@ -1313,7 +1378,7 @@ impl Projection {
             };
             if recheck {
                 self.withdrawal.rechecks.push(round);
-            } else if pass == budget {
+            } else if !choosing {
                 terminal = Some(round);
             }
             pending = Some(round);
@@ -1401,8 +1466,10 @@ impl Projection {
                 &movers,
                 &verdict,
                 &report,
-                &evidence.diagnosed,
+                &evidence,
             );
+            self.trials.charge_created(&self.ladders, &mut blame);
+            self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
             self.splits = std::mem::take(&mut blame.splits);
             let undo = blame.rejected_pairs(
                 std::mem::take(&mut self.paired),
@@ -1439,8 +1506,31 @@ impl Projection {
                 &mut blame,
                 overlay_id,
             );
+            if choosing {
+                self.trace.replacement = self.trace.ledger.audit.decide(
+                    &mut self.trace.decisions,
+                    &map_pins,
+                    &blame,
+                    &self.ladders,
+                );
+                self.save_best(&map_pins, &blame, context.table, &live);
+            }
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if choosing && blame.issue_stop().is_none() && !clean {
+                if pass + 1 >= budget && self.trace.saved.is_some() {
+                    self.trace.replacement = None;
+                    self.select_at_limit(&map_pins, context.table);
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    gate = Some(verdict);
+                    continue;
+                }
+                if self.trace.replacement.is_some() {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    gate = Some(verdict);
+                    continue;
+                }
+            }
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
                 for at in undo {
                     self.history.entry(at.clone()).or_default().push((
@@ -1491,7 +1581,7 @@ impl Projection {
             // attributes it to the same original spelling. A terminal
             // verification never changes the image or adopts more pins.
             if let Some(mut batch) = replay {
-                batch.limit = pass + 1 >= budget;
+                batch.limit = false;
                 transition.apply(&mut self, &batch, round, context, &movers);
                 // Even undoing the final hard pin changes the image.
                 continue;
@@ -1502,16 +1592,32 @@ impl Projection {
                     &mut blame.failures,
                     &mut self.pins,
                 );
-            if choosing && (fresh || withdrew) {
+            // Rejection just removed the wrap. Read the original site's
+            // evidence in the restored context, not under the failed cut.
+            let restored;
+            let context_live = if withdrew {
+                restored = movers
+                    .difference(&self.pins)
+                    .filter(|key| {
+                        !self.shared_writes.contains(key) && !self.withdrawal.entities.contains(key)
+                    })
+                    .copied()
+                    .collect();
+                &restored
+            } else {
+                &live
+            };
+            let retry = choosing && self.prepare_retries(&mut blame, context.table, context_live);
+            if choosing && (fresh || withdrew || retry) {
                 let batch = Batch {
                     failures: blame.failures.clone(),
                     units: blame.units.clone(),
-                    limit: pass + 1 >= budget,
+                    limit: false,
                     evidence_round: Some(round),
                 };
                 let changed = transition.apply(&mut self, &batch, round, context, &movers);
                 self.steps += u64::from(withdrew && !changed);
-                if blame.retry(changed || withdrew) {
+                if blame.retry(changed || withdrew || retry) {
                     continue;
                 }
             } else {
@@ -1525,9 +1631,20 @@ impl Projection {
                 && blame.no_verdict.is_empty()
                 && blame.failures.is_empty()
                 && blame.units.is_empty()
-                && self.discard_unobserved(pass + 1 >= budget)
+                && self.discard_unobserved(false)
             {
                 continue;
+            }
+            if choosing && blame.no_verdict.is_empty() {
+                if let Some(target) =
+                    self.trace.ledger.audit.next_batch(&mut self.trace.decisions, &map_pins)
+                {
+                    self.trace.replacement = Some(target);
+                    continue;
+                }
+                if self.select_best(&map_pins) {
+                    continue;
+                }
             }
             // The default publication gate may freeze a reader. A subset
             // never inherits the old verdict, even in unshared files.

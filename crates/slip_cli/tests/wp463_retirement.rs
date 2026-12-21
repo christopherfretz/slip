@@ -332,7 +332,8 @@ fn assert_retirement(
     // WP-489 re-plans with only the binding pinned. The two
     // co-writers of the old opening are not permanent pins.
     let [binding] = rows(ladders, "pins") else { panic!("{ladders:?}") };
-    assert_eq!(binding.get("reason").unwrap().as_str(), Some("binding"));
+    assert_eq!(binding.get("reason").unwrap().as_str(), Some("terminal"));
+    assert_eq!(binding.get("refuted_by").unwrap().as_str(), Some("binding"));
     assert_eq!(binding.get("rung").unwrap().as_u64(), Some(0));
     assert_eq!(binding.get("lo").unwrap().as_u64(), Some(HEADER.find("pick(1)").unwrap() as u64));
     assert_eq!(binding.get("verify_round").unwrap().as_u64(), Some(START));

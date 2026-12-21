@@ -69,7 +69,7 @@ pub fn read(
     Some(diagnostics)
 }
 
-pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
+pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Route, Site, UnitEvidence};
 
 pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 
@@ -78,6 +78,7 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 #[derive(Default)]
 pub(crate) struct Evidence {
     pub diagnosed: Diagnostics,
+    pub routes: std::collections::BTreeMap<Digest, Vec<Route>>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub imports: std::collections::BTreeSet<slip_digest::records::Import>,
     pub missing: bool,
@@ -99,6 +100,8 @@ impl Evidence {
     }
 }
 
+mod routes;
+pub(crate) use routes::{intersects, read_routes};
 mod placement;
 pub(crate) use placement::{read_placement, write_placement};
 
@@ -113,6 +116,11 @@ pub(crate) fn write_ladder(
     shard: &Shard,
     unit: &UnitEvidence,
 ) -> std::io::Result<()> {
+    if !unit.cut_short {
+        // Route transport is independent. Failure must not suppress
+        // either diagnostic sites or the verdict's source points.
+        let _ = routes::write(dir, plan, shard, &unit.routes);
+    }
     if let Some(verdict) = &shard.verdict {
         return write_sources(dir, plan, shard, verdict);
     }
@@ -195,7 +203,7 @@ pub(crate) fn read_ladder(
         }
     }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics, openings })
+    Some(UnitEvidence { cut_short, diagnostics, openings, routes: Vec::new() })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the

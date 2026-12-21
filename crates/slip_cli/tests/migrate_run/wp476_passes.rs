@@ -185,7 +185,19 @@ fn wp476_final_gate_replays_the_origin_and_drops_the_suffix() {
 const TEMPLATE: &str = "namespace legacy { template<class T> int f(T*){return 0;} }";
 const SHARED: &str = "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n";
 
-fn shared(root: &Path, limit: &str, b: &str, policy: &str, options: &[&str]) -> Value {
+// Looking up h before FUN lets one reader report the second unrooted
+// spelling even while the other reader still rejects the macro.
+const STAGED: &str =
+    "#define FUN ::legacy::f\nstatic int use(){auto v=legacy::h();return FUN(v);}\n";
+
+fn shared(
+    root: &Path,
+    limit: &str,
+    header: &str,
+    b: &str,
+    policy: &str,
+    options: &[&str],
+) -> Value {
     let command = |decl: &str, shadow: &str| {
         format!(
             "{decl}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
@@ -196,7 +208,7 @@ fn shared(root: &Path, limit: &str, b: &str, policy: &str, options: &[&str]) -> 
         limit,
         &command(TEMPLATE, ""),
         policy,
-        &[("b.cpp", &command(b, " int h(); ")), ("shared.h", SHARED)],
+        &[("b.cpp", &command(b, " int h(); ")), ("shared.h", header)],
         &[options, &["--no-old-spelling-aliases"]].concat(),
     )
 }
@@ -215,41 +227,81 @@ fn fun(sites: &Value) -> &Value {
     shared_site(sites, 12)
 }
 
-fn shared_choices(report: &Value, limit: u64, h_rung: u64) -> &Value {
+fn shared_choices<'a>(report: &'a Value, header: &str, second_trial: usize) -> &'a Value {
     let ladder = rows(report, "rounds")[0].get("site_ladders").unwrap();
-    assert_eq!(get_u64(ladder, "judge_rounds"), Some(limit));
+    let trials = rows(ladder, "blame");
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(second_trial as u64 + 2));
+    assert_eq!(trials.len(), second_trial + 2);
     let [replan] = rows(ladder, "replans") else { panic!() };
     let [pin] = rows(ladder, "pins") else { panic!() };
     assert_eq!(get_u64(pin, "lo"), Some(12));
     assert_eq!(get_u64(replan, "verify_round"), get_u64(pin, "verify_round"));
-    let h = shared_site(ladder, 52);
+    assert_eq!(pin.get("verify_round"), trials[1].get("verify_round"));
+    let [element] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_str(element, "state"), Some("accepted"));
+    assert_eq!(get_u64(ladder, "pins_reverted"), Some(0));
+    // The pin leaves h's context unchanged. Each unrooted write is
+    // rejected exactly once, even when both failures precede the replan.
+    let lo = header.find("legacy::h").unwrap() as u64;
+    let h = shared_site(ladder, lo);
     assert_eq!(get_u64(h, "candidates"), Some(3));
-    assert_eq!(get_u64(h, "rung"), Some(h_rung));
-    // The pin changes the plan at trial 1. Both the old and the fresh
-    // plan try rung 1 of h before the fresh plan tries rung 2.
-    let trials = rows(ladder, "blame");
-    let mut expected = vec![(0, 1), (2, 1), (3, 2)];
-    if h_rung == 0 {
-        expected.push((4, 0));
-    }
+    assert_eq!(get_u64(h, "rung"), Some(3));
+    let [skipped] = rows(ladder, "ledger_skips") else { panic!() };
+    assert_eq!(get_u64(skipped, "lo"), Some(lo));
+    assert_eq!(skipped.get("path"), h.get("path"));
     let failed = rows(h, "refutations");
-    assert_eq!(failed.len(), expected.len());
-    for (row, (trial, rung)) in failed.iter().zip(expected) {
+    assert_eq!(failed.len(), 2);
+    for (row, (trial, rung)) in failed.iter().zip([(0, 1), (second_trial, 2)]) {
         assert_eq!(row.get("verify_round"), trials[trial].get("verify_round"));
         assert_eq!(get_u64(row, "rung"), Some(rung));
     }
     ladder
 }
 
-// Replanning after the f pin retries the unrooted spelling of h.
-// At J=4 the rooted trial has no choosing sweep left. The two terminal
-// comparisons withdraw the remaining edits and confirm the base.
+// With the nested call, lookup of FUN masks the second h diagnostic
+// until f is pinned. The shadow h returns int, so the template still
+// fails at its origin and the pin must leave before another choice.
 #[test]
 fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     let root = test_root("wp476-gain-limit");
-    let result = shared(&root, "4", TEMPLATE, "", &["--site-ladders"]);
-    let ladder = shared_choices(&result, 4, 0);
-    assert_eq!(rows(ladder, "blame").len(), 6);
+    let result = shared(&root, "4", SHARED, TEMPLATE, "", &["--site-ladders"]);
+    let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
+    let [first, origin, failed, _, terminal, confirmed] = rows(ladder, "blame") else { panic!() };
+    let [apply, undo] = rows(ladder, "replans") else { panic!() };
+    assert!(rows(ladder, "pins").is_empty());
+    let [pin] = rows(origin, "pins") else { panic!() };
+    let [element] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_u64(pin, "lo"), Some(12));
+    assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+    assert_eq!(pin.get("verify_round"), origin.get("verify_round"));
+    assert_eq!(apply.get("verify_round"), pin.get("verify_round"));
+    assert_eq!(rows(apply, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+    assert_eq!(undo.get("verify_round"), failed.get("verify_round"));
+    assert!(rows(undo, "pins").is_empty());
+    assert_eq!(get_str(element, "state"), Some("reverted"));
+    assert_eq!(get_u64(ladder, "pins_reverted"), Some(1));
+    assert_eq!(get_u64(&result, "pins_added"), Some(0));
+    let h = shared_site(ladder, 52);
+    assert_eq!(get_u64(h, "candidates"), Some(3));
+    assert_eq!(get_u64(h, "rung"), Some(0));
+    let [initial] = rows(h, "refutations") else { panic!() };
+    assert_eq!(initial.get("verify_round"), first.get("verify_round"));
+    assert_eq!(get_u64(initial, "rung"), Some(1));
+    // The second rejected write belongs to the discarded map. Its
+    // evidence remains in the ledger even after restoring the baseline.
+    for lo in [12, 52] {
+        assert!(rows(ladder.get("ledger").unwrap(), "refuted").iter().any(|e| {
+            e.get("verify_round") == failed.get("verify_round")
+                && get_u64(e.get("site").unwrap(), "lo") == Some(lo)
+                && get_str(e, "quality") == Some("root")
+        }));
+    }
+    assert_eq!(ladder.get("terminal_baseline"), origin.get("verify_round"));
+    assert_eq!(ladder.get("terminal_verify_round"), terminal.get("verify_round"));
+    assert!(!rows(terminal, "refutations").is_empty());
+    assert!(rows(confirmed, "refutations").is_empty());
+    assert_eq!(confirmed.get("overlay"), result.get("overlay"));
     assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
     assert!(rows(result.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
@@ -258,14 +310,14 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
 #[test]
 fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
     let root = test_root("wp476-gain");
-    let one = shared(&root, "5", TEMPLATE, "", &["--site-ladders"]);
+    let one = shared(&root, "5", STAGED, TEMPLATE, "", &["--site-ladders"]);
     let first_patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(first_patch.contains("FUN(::acme::h())"));
+    assert!(first_patch.contains("auto v=::acme::h();return FUN(v);"));
     assert!(!first_patch.contains("+#define FUN"));
-    let result = shared(&root, "5", TEMPLATE, "", TWO);
+    let result = shared(&root, "5", STAGED, TEMPLATE, "", TWO);
     let [first, second] = rows(&result, "rounds") else { panic!("{result:?}") };
     assert_eq!(first.get("edit_set_id"), rows(&one, "rounds")[0].get("edit_set_id"));
-    let ladder = shared_choices(&result, 5, 3);
+    let ladder = shared_choices(&result, STAGED, 1);
     let site = fun(ladder);
     assert_eq!(get_u64(site, "rung"), Some(0));
     assert_eq!(get_u64(site, "candidates"), Some(0));
@@ -295,13 +347,13 @@ fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
     let overlay =
         Overlay::from_bytes(&load(Object::Overlay, get_str(&result, "overlay").unwrap())).unwrap();
     let f = &overlay.files[overlay.find(root.join("src/shared.h").as_os_str().as_bytes()).unwrap()];
-    assert_eq!(f.pre.content, content_digest(SHARED.as_bytes()));
-    let expected = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    assert_eq!(f.pre.content, content_digest(STAGED.as_bytes()));
+    let expected = STAGED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
     assert_eq!(store.read_blob(&f.post.content).unwrap().unwrap(), expected.as_bytes());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
         patch.contains("+#define FUN ::acme::f")
-            && patch.contains("+static int use(){return FUN(::acme::h());}")
+            && patch.contains("+static int use(){auto v=::acme::h();return FUN(v);}")
     );
     wp343_compile_image(
         "wp476-gain",
@@ -310,7 +362,7 @@ fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
         &["m.cpp", "b.cpp"],
         &patch,
     );
-    assert_eq!(get_u64(&result, "sweeps"), Some(10));
+    assert_eq!(get_u64(&result, "sweeps"), Some(8));
     check_bound(&result);
 }
 
@@ -319,28 +371,64 @@ fn wp476_every_choice_refutes_and_confirmation_stays_within_the_bound() {
     let root = test_root("wp476-bound");
     let src = "namespace acme { inline int f(int) {return 9;} }\nnamespace legacy { inline int f(long x) {return x;} }\nnamespace legacy { template<class T> inline int call(T x) { return f(x); } }\nnamespace legacy { int unrelated() { return 3; } }\nint main() { return legacy::call(3) - legacy::unrelated(); }\n";
     let result = run(&root, src, &["--site-ladders", "--passes"]);
-    let [first, next] = rows(&result, "passes") else { panic!() };
-    assert_eq!(get_str(first, "state"), Some("banked"));
-    assert_eq!(get_str(next, "state"), Some("no_advance"));
-    // Each pass tries the widened forwarder once. Both repeats must
-    // be charged without spending another choice on the same image.
-    assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
-    assert_eq!(get_u64(&result, "widening_count"), Some(0));
-    assert_eq!(get_u64(&result, "sweeps"), Some(12));
+    let [no_gain] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(no_gain, "state"), Some("no_advance"));
+    assert_eq!(get_u64(&result, "sweeps"), Some(7));
     let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
-    let (confirmation, choices) = rows(ladder, "blame").split_last().unwrap();
-    assert_eq!(choices.len(), 3);
+    let (choices, checks) = rows(ladder, "blame").split_at(3);
     for b in choices {
         assert!(
             get_u64(b, "sites_refuted").unwrap() + get_u64(b, "units_refuted").unwrap() > 0,
             "{b:?}"
         );
     }
-    assert_eq!(confirmation.get("verify_round"), ladder.get("terminal_verify_round"));
+    // Choice three refutes the forwarder. The terminal comparison
+    // restores the preceding image with the declaration pin. Only
+    // withdrawal can clear the unresolved call in that image.
+    let [terminal, confirmation] = checks else { panic!() };
+    assert_eq!(ladder.get("terminal_baseline"), choices[1].get("verify_round"));
+    assert_eq!(terminal.get("verify_round"), ladder.get("terminal_verify_round"));
+    assert_eq!(terminal.get("overlay"), choices[1].get("overlay"));
+    assert_eq!(rows(terminal, "refutations"), rows(&choices[1], "refutations"));
+    assert_eq!(
+        rows(ladder.get("withdrawal").unwrap(), "recheck_rounds"),
+        std::slice::from_ref(confirmation.get("verify_round").unwrap())
+    );
     assert_eq!(confirmation.get("overlay"), result.get("overlay"));
     assert!(rows(confirmation, "refutations").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
     check_bound(&result);
+
+    // One more judgment clears the co-location and banks the independent move.
+    let longer = run_with_options(&root, "4", src, "", &[], &["--site-ladders", "--passes"]);
+    let [first, next] = rows(&longer, "passes") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_u64(first, "movers_gained"), Some(1));
+    assert_eq!(get_str(next, "state"), Some("no_advance"));
+    assert_eq!(get_u64(&longer, "sweeps"), Some(10));
+    let fresh = rows(&longer, "rounds")[0].get("site_ladders").unwrap();
+    assert_eq!(get_u64(fresh, "judge_rounds"), Some(4));
+    let [_, forwarder, pin] = rows(fresh, "elements") else { panic!() };
+    assert_eq!(get_str(forwarder, "kind"), Some("forwarder"));
+    assert_eq!(get_str(forwarder, "state"), Some("refuted"));
+    assert_eq!(get_str(pin, "kind"), Some("co_location"));
+    assert_eq!(get_str(pin, "state"), Some("accepted"));
+    let (accepted, attempts) = rows(fresh, "blame").split_last().unwrap();
+    assert_eq!(attempts.len(), choices.len());
+    for (left, right) in attempts.iter().zip(choices) {
+        assert_eq!(rows(left, "refutations"), rows(right, "refutations"));
+    }
+    assert_eq!(accepted.get("verify_round"), first.get("judge_round"));
+    assert_eq!(accepted.get("overlay"), longer.get("overlay"));
+    assert!(rows(accepted, "refutations").is_empty());
+    assert!(
+        fs::read_to_string(root.join("final.patch"))
+            .unwrap()
+            .contains("+namespace acme { int unrelated")
+    );
+    check_bound(&longer);
 }
 
 // Preserve the whole published report except the extra pass summary
@@ -377,7 +465,7 @@ fn published(mut report: Value) -> Value {
 #[test]
 fn wp476_pass_one_keeps_the_ladder_withdrawal_rechecks_after_j() {
     let root = test_root("wp476-rechecks");
-    // The last choice adds a forwarder that changes overload resolution.
+    // At J = 1 the terminal comparison precedes any forwarder trial.
     // Losing the private write is insufficient. Only withdrawing the
     // shared header on the second recheck saves the independent move.
     let main = r#"#define BAD
@@ -449,12 +537,12 @@ int main(){return bad()-legacy::unrelated();}
     let mut expected = Overlay::from_bytes(&load(Object::Overlay, original)).unwrap();
     expected.edits = bank.flat;
     assert_eq!(load(Object::Overlay, bank.overlay), expected.to_bytes());
-    // Eight sites after the forwarder repair, three movers, two readers.
+    // Seven sites without a forwarder, three movers, two readers.
     // The second pass has fewer sites and movers. J = 1 and R = 2.
-    assert_eq!(get_u64(first, "proposed"), Some(8));
-    let w = 1 + 8 + 3 + 8 * 2;
-    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2 + 2));
-    assert_eq!(get_u64(&result, "sweeps"), Some(12));
+    assert_eq!(get_u64(first, "proposed"), Some(7));
+    let w = 1 + 7 + 3 + 7 * 2;
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2));
+    assert_eq!(get_u64(&result, "sweeps"), Some(10));
     check_bound(&result);
     assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
     assert_eq!(published(one), published(result));
@@ -465,16 +553,16 @@ fn wp476_disagreeing_readers_keep_and_list_the_contested_macro() {
     let root = test_root("wp476-contested");
     let b = "namespace legacy { int f(int*); }";
     let policy = "stay legacy::f(int*)";
-    let one = shared(&root, "5", b, policy, &["--site-ladders"]);
+    let one = shared(&root, "5", SHARED, b, policy, &["--site-ladders"]);
     let patch = fs::read(root.join("final.patch")).unwrap();
-    let result = shared(&root, "5", b, policy, TWO);
+    let result = shared(&root, "5", SHARED, b, policy, TWO);
     let [first, second] = rows(&result, "passes") else { panic!() };
     assert_eq!(get_str(second, "state"), Some("no_advance"));
     assert_eq!(get_u64(second, "movers_gained"), Some(0));
     assert_eq!(first.get("image"), second.get("image"));
     assert_eq!(one.get("overlay"), result.get("overlay"));
     assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
-    let ladder = shared_choices(&result, 5, 3);
+    let ladder = shared_choices(&result, SHARED, 2);
     let pin = &rows(ladder, "pins")[0];
     assert_eq!(get_str(pin, "repair"), Some("co_location"));
     assert_eq!(rows(pin, "classes")[0].as_str(), Some("contested"));
@@ -640,10 +728,10 @@ fn wp476_header_only_second_pass_reads_both_banked_sources() {
         "5",
         &source(""),
         "",
-        &[("b.cpp", &source("int h();")), ("shared.h", SHARED), ("defs.h", &defs)],
+        &[("b.cpp", &source("int h();")), ("shared.h", STAGED), ("defs.h", &defs)],
         PIN_TWO,
     );
-    shared_choices(&result, 5, 3);
+    shared_choices(&result, STAGED, 1);
     let [a, b] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_str(a, "state"), Some("banked"));
     assert_eq!(get_str(b, "state"), Some("banked"));
@@ -659,7 +747,7 @@ fn wp476_header_only_second_pass_reads_both_banked_sources() {
     };
     let judged = overlay(get_str(trial, "overlay").unwrap());
     let published = overlay(get_str(&result, "overlay").unwrap());
-    let shared = SHARED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
+    let shared = STAGED.replace("::legacy::f", "::acme::f").replace("legacy::h", "::acme::h");
     for (file, expected) in [
         ("m.cpp", source("").replace("namespace legacy", "namespace acme")),
         ("b.cpp", source("int h();").replace("namespace legacy", "namespace acme")),
