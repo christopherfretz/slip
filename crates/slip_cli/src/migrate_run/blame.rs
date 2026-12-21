@@ -491,7 +491,6 @@ pub(super) enum Vote {
     Diagnostic,
     Finding(Digest),
     Binding,
-    Repair,
 }
 
 #[derive(Clone, Default)]
@@ -587,9 +586,8 @@ impl Round {
         let row = self.sites.entry(at.clone()).or_default();
         row.vote = true;
         row.readers.extend(readers);
-        for &reader in readers {
-            row.counts.entry((reader, Vote::Repair)).or_insert(1);
-        }
+        // This projects an existing rejection to the responsible repair.
+        // Its diagnostic or finding already counts at the observed site.
         row.helped.extend(readers);
         self.failures.entry(at.clone()).or_insert("repair");
     }

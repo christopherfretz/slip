@@ -6,7 +6,9 @@ fn request(n: u64) -> Site {
 
 fn at(place: &Site) -> blame::Round {
     let mut result = blame::Round::default();
-    result.repair_vote(place, &BTreeSet::from([THIRD]));
+    let row = result.sites.entry(place.clone()).or_default();
+    row.readers.insert(THIRD);
+    row.counts.insert((THIRD, blame::Vote::Diagnostic), 1);
     result
 }
 
@@ -154,4 +156,34 @@ fn wp534_an_unchanged_vote_is_never_help() {
     run.p.trace.ledger.audit.elements[0].signals.helped.insert(THIRD);
     run.judge_votes(&[THIRD], None, &[], at(&place));
     assert!(run.elements()[0].signals.helped.is_empty());
+}
+
+#[test]
+fn wp534_projecting_a_diagnostic_to_the_request_is_not_another_refutation() {
+    // The same old call fails in both images. On the trial image only,
+    // the route also charges the import's requester (WP-517).
+    for new_diagnostic in [false, true] {
+        let (mut run, slots) = pairs(1, false);
+        let requester = request(0);
+        let original = request(1);
+        control(&mut run, &original);
+        let vote = (THIRD, blame::Vote::Diagnostic);
+        let mut trial = blame::Round::default();
+        trial.repair_vote(&requester, &BTreeSet::from([THIRD]));
+        trial
+            .routes
+            .entry(slots[0].clone())
+            .or_default()
+            .entry(THIRD)
+            .or_default()
+            .insert(original.clone());
+        trial
+            .sites
+            .entry(original)
+            .or_default()
+            .counts
+            .insert(vote, 1 + usize::from(new_diagnostic));
+        run.judge_votes(&[THIRD], None, &[], trial);
+        assert_eq!(run.elements()[0].harmed.contains(&THIRD), new_diagnostic);
+    }
 }

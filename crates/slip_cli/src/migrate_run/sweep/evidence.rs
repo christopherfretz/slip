@@ -639,7 +639,7 @@ impl Audit {
         if !previous.rejected.is_disjoint(&current.rejected) {
             blame.report_unplaced();
         }
-        self.compare_sites(&trial, previous, current, ladders, table);
+        self.compare_sites(&trial, previous, current, ladders, table, blame);
         self.measured.clone_from(&trial);
         self.settle_trials(trial, current, blame);
     }

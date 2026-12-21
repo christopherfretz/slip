@@ -246,3 +246,56 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
     assert_eq!(passes[5].get("overlay"), result.get("overlay"));
     assert!(rows(&result, "frozen_observers").is_empty());
 }
+
+#[test]
+fn wp534_same_nominee_at_equal_offsets_has_two_distinct_requesters() {
+    // A bad import forces the two retargets into a shared isolated trial.
+    // The generated reader remains rejected. Neither retarget owns the
+    // other reader's diagnostic, even at the same offset and content key.
+    let root = test_root("wp534-two-directives");
+    let header = "struct Base {}; struct Child : Base {};\n\
+                  namespace legacy { inline int anchor(){return 4;} }\n\
+                  #ifdef THIRD\nnamespace acme { constexpr int Name0(Child){return 2;} }\n#endif\n\
+                  namespace legacy { inline int Name0(int){return 1;} }\n\
+                  namespace legacy { inline int Name1(int){return 1;} }\n";
+    let generated = "int value0=legacy::Name0(42);\nint value1=legacy::Name1(42);\n";
+    let third = "#define THIRD\n#include \"def.h\"\nusing namespace legacy;\n\
+                 constexpr int Name0(Base){return 1;}\nconstexpr int v0=Name0(Child{});\n\
+                 static_assert(v0==1);\n";
+    let first = "namespace legacy { inline int moving0(){return 4;} }\n\
+                 using namespace legacy;\nint x0(){return moving0();}\n";
+    let result = run_with_options(
+        &root,
+        "20",
+        "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
+        "stay legacy::anchor\n",
+        &[
+            ("def.h", header),
+            ("gen.inc", generated),
+            ("third.cpp", third),
+            ("d.cpp", first),
+            ("e.cpp", &first.replace('0', "1")),
+        ],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let ladder = report(&result);
+    let isolated = &rows(ladder, "blame")[3];
+    assert_eq!(get_str(isolated.get("isolation").unwrap(), "stage"), Some("accepted"));
+    assert_eq!(rows(isolated, "trial_elements").len(), 2);
+    for name in ["/d.cpp", "/e.cpp"] {
+        let reader = unit(&result, name).get("observer").unwrap();
+        let (vote, retarget) = rows(isolated, "trial_elements")
+            .iter()
+            .find_map(|v| {
+                let element = &rows(ladder, "elements")[get_u64(v, "element")? as usize];
+                get_str(element.get("origin")?, "path")?.ends_with(name).then_some((v, element))
+            })
+            .unwrap();
+        assert_eq!(get_str(retarget, "kind"), Some("directive_retarget"));
+        assert_eq!(rows(retarget, "readers"), std::slice::from_ref(reader));
+        assert_eq!(rows(retarget, "helped_readers"), std::slice::from_ref(reader));
+        assert_eq!(get_u64(vote, "helped"), Some(1));
+        assert_eq!(get_u64(vote, "harmed"), Some(0));
+    }
+}

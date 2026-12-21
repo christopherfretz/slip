@@ -11,7 +11,12 @@ fn subjects(origin: &Origin, ladders: &Ladders, table: &Physical) -> BTreeSet<Di
             result.insert(*k);
         }
         Origin::Site(SiteId::Range(r)) => {
-            if let Some(l) = ladders.sites.get(&Site::Range(r.clone())) {
+            // A written nomination has a content key shared by equal
+            // directives. Match the write by its exact range. A lookup
+            // through it can still name the directive in its route.
+            if !ladders.nominations.contains_key(r)
+                && let Some(l) = ladders.sites.get(&Site::Range(r.clone()))
+            {
                 result.extend(&l.subjects);
             }
             if let Some(pairs) = table.old_names.get(&r.path).and_then(|s| s.get(&(r.lo, r.hi))) {
@@ -48,6 +53,7 @@ impl Audit {
         current: &Baseline,
         ladders: &Ladders,
         table: &Physical,
+        blame: &blame::Round,
     ) {
         let both: BTreeSet<_> =
             previous.rejected.intersection(&current.rejected).copied().collect();
@@ -85,12 +91,26 @@ impl Audit {
             let name = |key: &Digest| table.names.get(key).map(|(scope, d)| (scope, &d.name));
             let names: BTreeSet<_> = keys.iter().filter_map(name).collect();
             e.signals.helped.retain(|reader| !observed.contains(reader));
+            // Charge a failed lookup to the introduction on its route,
+            // comparing the lookup itself across images. Its projection
+            // back to the repair is not an extra diagnostic.
+            let mut routes = BTreeMap::<Origin, BTreeSet<Digest>>::new();
+            if let Some(seen) = e.change.as_ref().and_then(|at| blame.routes.get(at)) {
+                for (&reader, uses) in seen {
+                    for at in uses {
+                        let origin = Origin::of(&Source::Site(at.clone()), ladders);
+                        routes.entry(origin).or_default().insert(reader);
+                    }
+                }
+            }
             for (&origin, participants) in &sites {
-                if !e.requesters.contains_key(origin)
-                    && write.as_ref() != Some(origin)
-                    && keys.is_disjoint(participants)
-                    && !participants.iter().filter_map(name).any(|n| names.contains(&n))
-                {
+                let own = &e.origin == origin
+                    || e.requesters.contains_key(origin)
+                    || write.as_ref() == Some(origin)
+                    || !keys.is_disjoint(participants)
+                    || participants.iter().filter_map(name).any(|n| names.contains(&n));
+                let linked = routes.get(origin);
+                if !own && linked.is_none() {
                     continue;
                 }
                 let counts = |round| self.signals.get(&(round, origin.clone())).map(|s| &s.counts);
@@ -100,6 +120,7 @@ impl Audit {
                     for (key, n) in rows.into_iter().flatten() {
                         let reader = key.0;
                         if observed.contains(&reader)
+                            && (own || linked.is_some_and(|readers| readers.contains(&reader)))
                             && other.and_then(|o| o.get(key)).is_none_or(|m| n > m)
                         {
                             if growth {
