@@ -27,6 +27,7 @@ fn wp471_replayed_pin_that_breaks_the_same_confirmed_site_is_traced() {
     };
     assert!(transition.compare(&mut p, &batch.failures, &table, true).is_none());
     let failures = BTreeMap::from([(victim.clone(), "binding")]);
+    p.judge_failures(&batch.failures, 1, &movers, &table);
     for (round, repair) in [(1, "wrap"), (2, "co_location"), (3, "hard_pin")] {
         // Each replacement starts from the same confirmed image.
         assert!(transition.apply(&mut p, &batch, round, cx, &movers));
@@ -37,6 +38,7 @@ fn wp471_replayed_pin_that_breaks_the_same_confirmed_site_is_traced() {
         p.checked_slots.insert(origin.clone(), SiteAnswer::Confirmed);
         p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
         p.blame.push(json_obj(vec![]));
+        p.judge_failures(&failures, round + 1, &movers, &table);
         let replay = transition.compare(&mut p, &failures, &table, true);
         let pass = p.blame.last().unwrap();
         for field in ["sites_newly_refuted", "implicated_pins", "undone_repairs"] {
@@ -124,14 +126,12 @@ fn wp471_a_staying_declaration_cannot_take_a_wrap() {
     let cx = Context { table: &table, rule: &rule };
     let mut p = plan(Reason::SpellRejected);
     let movers = BTreeSet::from([MOVING, OTHER]);
-    // The unit pin is adopted first. The opening is still live when
-    // the site repair is selected in the same batch.
-    let batch = Batch {
-        units: BTreeMap::from([(MOVING, "binding")]),
-        failures: BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]),
-        ..Batch::default()
-    };
-    assert!(Transition::default().apply(&mut p, &batch, 1, cx, &movers));
+    // Establish the unit pin before judging the site. Simultaneous
+    // requests would try the text repair before changing the plan.
+    let units = BTreeMap::from([(MOVING, "binding")]);
+    assert!(p.repair_units(&units, 1, cx, &movers));
+    let failures = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    p.judged_step(&failures, 2, false, &movers, Some(cx));
     let repair = &p.trials.records[1];
     assert_eq!(repair.get("kind").unwrap().as_str(), Some("hard_pin"));
     assert!(!p.ladders.sites.keys().any(|s| matches!(s, Site::Insert(_))));
@@ -148,7 +148,7 @@ fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
         if already_pinned {
             p.pins.insert(MOVING);
         }
-        p.step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(cx));
+        p.judged_step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(cx));
         let report = p.report(1, None);
         let counts = report.get("hard_pin_no_candidate_by_class").unwrap();
         assert_eq!(counts.get("spell_rejected"), (!already_pinned).then(|| json_u64(1)).as_ref());

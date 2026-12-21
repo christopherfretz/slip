@@ -62,7 +62,13 @@ fn wp466_settled_wrap_pin_credits_the_repair_that_restored_the_opening() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let movers = BTreeSet::from([MOVING, OTHER]);
     let failed = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
-    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert!(p.judged_step(
+        &failed,
+        2,
+        false,
+        &movers,
+        Some(Context { table: &table, rule: &rule })
+    ));
     assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 0);
     assert!(p.ladders.sites.iter().all(|(s, l)| !matches!(s, Site::Insert(_)) || l.number() == 0));
     assert_eq!(p.pins, movers);
@@ -106,7 +112,13 @@ fn wp466_co_location_settles_only_its_own_opening() {
     let mut failed =
         BTreeMap::from([(site(FILE, 140, 141), "binding"), (site(FILE, 150, 151), "diagnostic")]);
     assert!(!p.trials.rejected_trials(&mut p.ladders, &mut failed, &mut p.pins));
-    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert!(p.judged_step(
+        &failed,
+        2,
+        false,
+        &movers,
+        Some(Context { table: &table, rule: &rule })
+    ));
     assert_eq!(p.pins, movers);
     assert_eq!(p.evidence.len(), movers.len());
     for key in movers {
@@ -192,7 +204,7 @@ fn wp466_wrap_must_also_cover_physical_dependants_in_the_opening() {
         });
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-        assert!(p.step(
+        assert!(p.judged_step(
             &failed,
             1,
             false,
@@ -213,7 +225,13 @@ fn wp466_wrap_retries_its_origin_for_any_refutation_in_the_opening() {
         let cx = Some(Context { table: &table, rule: &rule });
         let movers = BTreeSet::from([MOVING, OTHER]);
         let origin = site(FILE, 42, 43);
-        assert!(p.step(&BTreeMap::from([(origin.clone(), "diagnostic")]), 1, false, &movers, cx));
+        assert!(p.judged_step(
+            &BTreeMap::from([(origin.clone(), "diagnostic")]),
+            1,
+            false,
+            &movers,
+            cx
+        ));
         let at = site(FILE, 60, 61);
         p.ladders.sites.get_mut(&at).unwrap().subjects = subjects;
         let mut rejected = BTreeMap::from([(at, "binding")]);
@@ -223,7 +241,7 @@ fn wp466_wrap_retries_its_origin_for_any_refutation_in_the_opening() {
         assert!(
             p.ladders.sites.iter().all(|(s, l)| !matches!(s, Site::Insert(_)) || l.number() == 0)
         );
-        assert!(p.step(&rejected, 2, false, &movers, cx));
+        assert!(p.judged_step(&rejected, 2, false, &movers, cx));
         assert_eq!(p.evidence[0].get("repair").unwrap().as_str(), Some("hard_pin"));
         assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 0);
     }
@@ -290,7 +308,7 @@ fn wp466_wrap_checks_writers_missing_from_the_block_inventory() {
     table.add_written(survey.as_bytes()).unwrap();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-    assert!(p.step(
+    assert!(p.judged_step(
         &failed,
         1,
         false,
@@ -391,11 +409,23 @@ fn wp466_unit_repair_that_restores_a_wrapped_opening_gets_the_credit() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let movers = BTreeSet::from([MOVING, OTHER]);
     let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-    assert!(p.step(&failed, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert!(p.judged_step(
+        &failed,
+        1,
+        false,
+        &movers,
+        Some(Context { table: &table, rule: &rule })
+    ));
     assert_eq!(p.trials.pending[&MOVING].0.get("repair").unwrap().as_str(), Some("wrap"));
     assert_eq!(p.ladders.sites[&opening].number(), 1);
     let failed = BTreeMap::from([(sibling.clone(), "binding")]);
-    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert!(p.judged_step(
+        &failed,
+        2,
+        false,
+        &movers,
+        Some(Context { table: &table, rule: &rule })
+    ));
     assert_eq!(p.ladders.sites[&opening].number(), 0);
     assert_eq!(p.ladders.sites[&sibling].number(), 0);
     assert!(p.trials.pending.is_empty());

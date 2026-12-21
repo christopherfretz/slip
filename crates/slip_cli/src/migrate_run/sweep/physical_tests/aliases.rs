@@ -33,7 +33,13 @@ fn fixture() -> (Projection, Physical) {
 fn trial(p: &mut Projection, table: &Physical, reason: &'static str) -> String {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let failures = BTreeMap::from([(site(FILE, 42, 43), reason)]);
-    p.step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(Context { table, rule: &rule }));
+    p.judged_step(
+        &failures,
+        1,
+        false,
+        &BTreeSet::from([MOVING]),
+        Some(Context { table, rule: &rule }),
+    );
     p.trials.records[0].get("kind").unwrap().as_str().unwrap().to_owned()
 }
 
@@ -426,7 +432,7 @@ fn wp511_moving_name_must_be_a_subject_of_the_refuted_site() {
     // refuted here, and both declarations are moving.
     p.ladders.sites.get_mut(&at).unwrap().subjects = BTreeSet::from([OTHER]);
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
-    p.step(
+    p.judged_step(
         &BTreeMap::from([(at, "diagnostic")]),
         1,
         false,

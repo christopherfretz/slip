@@ -232,6 +232,7 @@ fn wp522_spent_wrap_cannot_introduce_a_forwarder_during_an_isolated_trial() {
     assert_eq!(retry.ladders.sites, before);
     assert_eq!(retry.trace.ledger.audit.pending, [1]);
     // The next fresh comparison can now request the forwarder.
+    retry.judge_failures(&BTreeMap::new(), 4, &live, &table);
     retry.trace.decisions.schedule.observed();
     let mut failures = BTreeMap::from([(at.clone(), "diagnostic")]);
     assert!(retry.trials.rejected_trials(&mut retry.ladders, &mut failures, &mut retry.pins,));
@@ -358,6 +359,7 @@ fn wp522_unselected_pair_waits_for_the_fresh_turn() {
     assert!(
         p.ladders.sites.iter().all(|(at, l)| !matches!(at, Site::Insert(_)) || l.number() == 0)
     );
+    p.judge_failures(&BTreeMap::new(), 4, &live, &table);
     p.trace.decisions.schedule.observed();
     p.ladders = next_map;
     p.replay_writes(cx, &live);

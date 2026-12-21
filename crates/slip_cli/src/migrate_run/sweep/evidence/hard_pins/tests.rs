@@ -1,0 +1,223 @@
+//! Exercise the real repair order, including the ledger comparison
+//! between a successful import and the residual pin requests.
+use super::*;
+use slip_model::migrate::MigrateRule;
+
+const SITE_KEY: Digest = Digest([21; 32]);
+const UNIT_KEY: Digest = Digest([22; 32]);
+
+fn judge(p: &mut Projection, cx: Context<'_>, live: &BTreeSet<Digest>, round: u64, batch: &Batch) {
+    let mut blame = blame::Round::default();
+    for site in batch.failures.keys() {
+        blame.binding(site.clone(), false);
+    }
+    blame.units.clone_from(&batch.units);
+    p.observe_judgment(
+        1,
+        cx.table,
+        &[],
+        live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: round, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([round as u8; 32]),
+    );
+}
+
+fn add_pin(p: &mut Projection, path: &[u8]) -> Batch {
+    let at = site(path, 2, 3);
+    let mut claims = Proposals::default();
+    claims.observe(at.clone(), &[SITE_KEY], Reason::None);
+    p.ladders.sites.extend(claims.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+    Batch { failures: BTreeMap::from([(at, "binding")]), ..Batch::default() }
+}
+
+#[test]
+fn wp542_import_is_judged_before_site_and_unit_pins_in_either_order() {
+    for path in [b"/a", b"/z"] {
+        let (mut p, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
+        table.anchors.clear();
+        live.extend([SITE_KEY, UNIT_KEY]);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &table, rule: &rule };
+        let mut pins = add_pin(&mut p, path);
+        pins.units.insert(UNIT_KEY, "diagnostic");
+        let mut mixed = pins.clone();
+        mixed.failures.insert(at.clone(), "diagnostic");
+        let mut transition = Transition::default();
+        judge(&mut p, cx, &live, 1, &mixed);
+        assert!(transition.apply(&mut p, &mixed, 1, cx, &live));
+        let audit = &p.trace.ledger.audit;
+        assert_eq!(audit.pending, [0]);
+        assert_eq!(audit.elements[0].kind, "forwarder");
+        assert!(p.pins.is_empty() && p.trials.hard.is_empty() && p.evidence.is_empty());
+        assert_eq!(p.trials.records.len(), 1);
+        assert!(p.waiting_for_pins);
+        judge(&mut p, cx, &live, 2, &pins);
+        assert!(transition.apply(&mut p, &pins, 2, cx, &live));
+        let audit = &p.trace.ledger.audit;
+        assert_eq!(audit.elements[0].state, "accepted");
+        assert_eq!(audit.pending, [1, 2]);
+        assert!(
+            audit
+                .pending
+                .iter()
+                .all(|&id| audit.elements[id].is_pin() && audit.elements[id].evidence_round == 2)
+        );
+        assert_eq!(p.pins, BTreeSet::from([SITE_KEY, UNIT_KEY]));
+        assert_eq!(p.trials.active_writes().next(), Some((&at, "forwarder")));
+    }
+}
+
+#[test]
+fn wp542_only_repair_needs_a_judged_failure_of_the_old_spelling() {
+    let (mut p, mut table, _, live) = physical_tests::wrap_and_forwarder();
+    table.lookups.clear();
+    let at = site(b"/src/n.cpp", 120, 126);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let batch = Batch { failures: BTreeMap::from([(at.clone(), "binding")]), ..Batch::default() };
+    let mut transition = Transition::default();
+    assert_ne!(p.ladders.sites[&at].number(), 0);
+    judge(&mut p, cx, &live, 1, &batch);
+    // The cursor was restored after the vote on the edited spelling.
+    p.ladders.undo(&at);
+    assert!(!transition.apply(&mut p, &batch, 1, cx, &live));
+    assert!(p.pins.is_empty() && p.trace.ledger.audit.pending.is_empty());
+    judge(&mut p, cx, &live, 2, &batch);
+    assert!(transition.apply(&mut p, &batch, 2, cx, &live));
+    assert_eq!(p.pins, BTreeSet::from([Digest([2; 32])]));
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.pending, [0]);
+    assert_eq!(audit.elements[0].kind, "hard_pin");
+    assert_eq!(audit.elements[0].evidence_round, 2);
+}
+
+#[test]
+fn wp542_queued_import_blocks_a_fresh_pin_until_it_settles() {
+    let (mut p, mut table, at, mut live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    live.insert(SITE_KEY);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let pins = add_pin(&mut p, b"/pin");
+    let import = Batch { failures: BTreeMap::from([(at, "diagnostic")]), ..Batch::default() };
+    let mut transition = Transition::default();
+    judge(&mut p, cx, &live, 1, &import);
+    assert!(transition.apply(&mut p, &import, 1, cx, &live));
+    let pending = std::mem::take(&mut p.trace.ledger.audit.pending);
+    p.trace.decisions.schedule.enqueue(2, &pending);
+    judge(&mut p, cx, &live, 3, &pins);
+    assert!(!transition.apply(&mut p, &pins, 3, cx, &live));
+    assert!(p.pins.is_empty() && p.trace.ledger.audit.pending.is_empty());
+    let group = p.trace.decisions.schedule.pop().unwrap();
+    p.trace.ledger.audit.pending = group.ids;
+    judge(&mut p, cx, &live, 4, &pins);
+    assert!(transition.apply(&mut p, &pins, 4, cx, &live));
+    assert_eq!(p.pins, BTreeSet::from([SITE_KEY]));
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "accepted");
+}
+
+#[test]
+fn wp542_co_location_waits_for_an_unrelated_spelling_vote() {
+    let (mut p, mut table, at, live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    table.lookups.clear();
+    table.names.insert(Digest([3; 32]), table.names[&Digest([1; 32])].clone());
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut batch = Batch { failures: BTreeMap::from([(at, "diagnostic")]), ..Batch::default() };
+    let other = site(b"/src/n.cpp", 120, 126);
+    batch.failures.insert(other.clone(), "binding");
+    judge(&mut p, cx, &live, 1, &batch);
+    let mut transition = Transition::default();
+    assert!(transition.apply(&mut p, &batch, 1, cx, &live));
+    assert_eq!(p.ladders.sites[&other].number(), 0);
+    assert!(p.pins.is_empty() && p.trace.ledger.audit.pending.is_empty());
+    batch.failures.remove(&other);
+    judge(&mut p, cx, &live, 2, &batch);
+    assert!(transition.apply(&mut p, &batch, 2, cx, &live));
+    let audit = &p.trace.ledger.audit;
+    assert_eq!(audit.pending, [0]);
+    assert_eq!(audit.elements[0].kind, "co_location");
+    assert_eq!(p.pins, BTreeSet::from([Digest([1; 32])]));
+}
+
+#[test]
+fn wp542_definition_recheck_cannot_replan_over_a_wrap_trial() {
+    let (mut p, table, at, mut live) = physical_tests::wrap_and_forwarder();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    live.insert(UNIT_KEY);
+    let batch = Batch { failures: BTreeMap::from([(at, "diagnostic")]), ..Batch::default() };
+    judge(&mut p, cx, &live, 1, &batch);
+    assert!(Transition::default().apply(&mut p, &batch, 1, cx, &live));
+    assert!(!p.repair_recheck(RecheckFailure::Unit(UNIT_KEY), &table, &live, Some(1)));
+    assert!(!p.pins.contains(&UNIT_KEY));
+    assert_eq!(p.trace.ledger.audit.pending, [0]);
+    assert_eq!(p.trace.ledger.audit.elements[0].kind, "wrap");
+}
+
+#[test]
+fn wp542_fresh_pin_replan_cannot_introduce_a_new_import() {
+    let (mut previous, table, at, mut live) = physical_tests::wrap_and_forwarder();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    live.insert(SITE_KEY);
+    let pins = add_pin(&mut previous, b"/pin");
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), false);
+    previous.observe_judgment(
+        1,
+        &table,
+        &[],
+        &live,
+        &publication_tests::checked(),
+        &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([1; 32]),
+    );
+    previous.step_before_replan(&mut blame, 1, cx, &live);
+    assert_eq!(previous.trials.active_writes().next(), Some((&at, "wrap")));
+    previous.trace.cursor.spend(&at, "wrap");
+    judge(&mut previous, cx, &live, 2, &pins);
+    assert!(Transition::default().apply(&mut previous, &pins, 2, cx, &live));
+    assert_eq!(previous.pins, BTreeSet::from([SITE_KEY, Digest([1; 32])]));
+    previous.remember_writes();
+    let (mut retry, _, _, _) = physical_tests::wrap_and_forwarder();
+    retry.resume(previous.trace);
+    retry.read_ledger(&table, &live, None, None, 3).unwrap();
+    retry.replay_writes(cx, &live);
+    assert_eq!(retry.trials.active_writes().collect::<Vec<_>>(), [(&at, "wrap"); 2]);
+    assert_eq!(retry.trace.ledger.audit.pending, [1]);
+}
+
+#[test]
+fn wp542_retried_spelling_precedes_a_declaration_pin() {
+    let (mut p, table, _, mut live) = physical_tests::wrap_and_forwarder();
+    let at = site(b"/src/n.cpp", 120, 126);
+    p.ladders.undo(&at);
+    live.insert(UNIT_KEY);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut batch = Batch {
+        failures: BTreeMap::from([(at.clone(), "binding")]),
+        units: BTreeMap::from([(UNIT_KEY, "diagnostic")]),
+        ..Batch::default()
+    };
+    judge(&mut p, cx, &live, 1, &batch);
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), false);
+    assert!(p.prepare_retries(&mut blame, &table, &live));
+    assert_eq!(p.ladders.sites[&at].number(), 1);
+    batch.failures = blame.failures;
+    assert!(batch.failures.is_empty());
+    let mut transition = Transition::default();
+    assert!(!transition.apply(&mut p, &batch, 1, cx, &live));
+    assert!(p.pins.is_empty());
+    judge(&mut p, cx, &live, 2, &batch);
+    assert!(transition.apply(&mut p, &batch, 2, cx, &live));
+    assert_eq!(p.pins, BTreeSet::from([UNIT_KEY]));
+}
