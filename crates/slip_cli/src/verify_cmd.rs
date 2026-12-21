@@ -437,7 +437,8 @@ fn collect_ladder(
         if !verdict.findings.is_empty()
             && let Some((s, id)) = bound
         {
-            crate::verify_diagnostics::restore_sources(s.dir, s.plan, id, verdict);
+            evidence.incomplete |=
+                crate::verify_diagnostics::restore_sources(s.dir, s.plan, id, verdict).is_none();
         }
         return;
     }
@@ -446,7 +447,10 @@ fn collect_ladder(
     }
     let data = bound
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
-        .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
+        .unwrap_or_else(|| {
+            evidence.incomplete = true;
+            crate::verify_diagnostics::unavailable(shard)
+        });
     if !data.cut_short
         && let Some(rows) = routes
     {

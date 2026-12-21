@@ -90,7 +90,24 @@ pub(super) struct Context<'a> {
     pub rule: &'a MigrateRule,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Advertisement {
+    slot: Site,
+    keys: [Digest; 2],
+    alias: Option<(Digest, String, String)>,
+}
+
 impl Trials {
+    pub fn imports(&self, set: &EditSet) -> Vec<Advertisement> {
+        self.applied(set)
+            .map(|slot| Advertisement {
+                keys: self.created[&slot],
+                alias: self.aliases.get(&slot).cloned(),
+                slot,
+            })
+            .collect()
+    }
+
     pub fn skip(&mut self, at: &Site, kind: &'static str) {
         self.attempted.insert((at.clone(), kind));
     }

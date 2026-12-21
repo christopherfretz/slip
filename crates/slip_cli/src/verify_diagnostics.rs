@@ -81,6 +81,8 @@ pub(crate) struct Evidence {
     pub routes: std::collections::BTreeMap<Digest, Vec<Route>>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
+    /// Required diagnostic or finding sidecar could not be bound.
+    pub incomplete: bool,
 }
 
 impl Evidence {

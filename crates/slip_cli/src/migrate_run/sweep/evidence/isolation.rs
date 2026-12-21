@@ -74,6 +74,7 @@ impl Frame {
 }
 
 struct Control {
+    retained: Option<Box<restore::Judgment>>,
     rows: blame::Rows,
     frame: Frame,
     judged: Baseline,
@@ -146,6 +147,23 @@ impl Isolation {
 
     pub(in super::super) fn trying_pair(&self, slot: &Site) -> bool {
         self.fresh || self.active.iter().any(|id| self.frozen[id].slots.contains(slot))
+    }
+
+    // An empty replay is a restore only after a measured control.
+    // Never answer a fresh turn, rollback to a new baseline or solo trial.
+    pub(in super::super) fn restore(&mut self) -> Option<Box<restore::Judgment>> {
+        if self.fresh || !self.active.is_empty() {
+            return None;
+        }
+        self.control.as_mut()?.retained.take()
+    }
+
+    pub(in super::super) fn retaining(
+        &mut self,
+        round: u64,
+    ) -> Option<&mut Option<Box<restore::Judgment>>> {
+        let c = self.control.as_mut()?;
+        (c.judged.verify_round == round).then_some(&mut c.retained)
     }
 
     pub(in super::super) fn control(&self) -> Option<&Baseline> {
@@ -676,6 +694,7 @@ impl Projection {
                 .copied()
                 .collect();
             q.control = Some(Control {
+                retained: None,
                 rows: std::mem::take(&mut blame.rejection_rows),
                 frame: Frame::capture(self),
                 judged: current,
