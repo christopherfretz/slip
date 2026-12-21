@@ -28,6 +28,7 @@ fn checked(reverse: bool) -> MigrationReport {
 
 struct Run {
     tracks: Vec<UnitTrack>,
+    files: Vec<OverlayFile>,
     p: Projection,
     table: Physical,
     pins: BTreeSet<Digest>,
@@ -44,6 +45,7 @@ impl Run {
         p.trace.ledger.previous = Some(before);
         Self {
             tracks: vec![],
+            files: vec![],
             p,
             table,
             pins: BTreeSet::new(),
@@ -141,7 +143,7 @@ impl Run {
         let comparison = Scheduled {
             map: 1,
             tracks: &self.tracks,
-            files: &[],
+            files: &self.files,
             context: cx,
             pins: &self.pins,
             planned: &self.pins.iter().copied().collect::<Vec<_>>(),
@@ -610,3 +612,33 @@ fn wp534_repeated_diagnostic_requires_an_additional_occurrence() {
     }
 }
 mod rollback;
+
+#[test]
+fn wp541_isolation_uses_the_accepted_sibling_as_control_for_the_next_pair() {
+    let (mut run, slots) = pairs(2, false);
+    let ([mut track], mut file) = super::super::tests::wp541::retry_inputs();
+    track.observer = THIRD;
+    track.inputs = BTreeSet::from([b"/reader".to_vec()]);
+    file.path = b"/reader".to_vec();
+    run.tracks.push(track);
+    // Neither change hurts alone. After the first half advances the
+    // control, the second loses when applied on top of it.
+    run.files.push(file.clone());
+    assert!(run.judge(&[THIRD]).1);
+    run.files.clear();
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.writes().keys().collect::<Vec<_>>(), [&slots[0]]);
+    file.post.content = KEY;
+    run.files.push(file.clone());
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    run.files[0].post.content = OTHER;
+    assert!(run.judge(&[THIRD]).1);
+    assert_eq!(run.elements()[1].state, "refuted");
+    let audit = &mut run.p.trace.ledger.audit;
+    assert!(!audit.owners.eligible(&audit.elements[1]), "the losing image cannot advance");
+    audit.control_inputs(&run.tracks, &[file]);
+    assert!(!audit.owners.eligible(&audit.elements[1]), "same accepted sibling");
+    audit.control_inputs(&run.tracks, &[]);
+    assert!(audit.owners.eligible(&audit.elements[1]), "the sibling left the control");
+}

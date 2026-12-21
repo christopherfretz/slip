@@ -1915,13 +1915,14 @@ impl Projection {
                 Admission::Judged => {}
             }
             if choosing {
+                let kept = self.trace.ledger.audit.kept_writes();
                 self.trace.replacement = self.trace.ledger.audit.decide(
                     &mut self.trace.decisions,
                     &map_pins,
                     &blame,
                     &self.ladders,
                 );
-                if self.trace.replacement.is_none() && self.trace.ledger.complete {
+                if kept && self.trace.replacement.is_none() && self.trace.ledger.complete {
                     self.trace.ledger.audit.control_inputs(basis.tracks, &overlay.files);
                 }
                 self.save_best(&map_pins, &blame, context.table, &live);

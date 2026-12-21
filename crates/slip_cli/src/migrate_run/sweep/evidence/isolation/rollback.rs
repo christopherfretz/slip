@@ -239,3 +239,41 @@ impl Audit {
         self.adoptable(id).then_some(id)
     }
 }
+
+#[cfg(test)]
+#[test]
+fn wp541_reserving_the_same_step_twice_preserves_its_owner_across_maps() {
+    use slip_reduce::ladder::{Piece, Proposal};
+    let mut audit = Audit::default();
+    let table = Physical::default();
+    let at = site(b"/reader", 10, 16);
+    let text = b"name".to_vec();
+    let first = Rung::replace(vec![Piece::Literal(text.clone())]);
+    let tagged = Rung::replace(vec![Piece::Spelled { key: Digest([1; 32]), text }]);
+    // The two spellings have distinct ledger writes. Keeping the
+    // written bytes (rung zero) is a third write.
+    let writes = [first, tagged, Rung::Base];
+    for rank in [1, 7] {
+        let mut props = Proposals::default();
+        props.add(Proposal {
+            site: at.clone(),
+            rungs: writes[..2].iter().map(|r| (rank, r.clone())).collect(),
+            subjects: vec![],
+            unit: vec![],
+        });
+        let mut ladders = props.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        for (id, write) in writes.iter().enumerate() {
+            assert!(ladders.retry(&at, write));
+            let reserved = audit.reserve_step(u64::from(rank), &at, &table, &ladders);
+            if rank == 1 {
+                assert_eq!(reserved, Some(id));
+                assert_eq!(audit.pending.pop(), Some(id));
+                audit.elements[id].state = ["unattributed", "trial", "refuted"][id];
+            } else {
+                assert_eq!(reserved, (id == 1).then_some(id));
+                assert!(audit.pending.is_empty());
+            }
+        }
+        assert_eq!(audit.elements.len(), 3);
+    }
+}

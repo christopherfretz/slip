@@ -657,4 +657,4 @@ fn wp537_existing_pair_keeps_both_nomination_and_routed_request() {
     assert!(audit.routed_report().contains("requested by /reader:1..2"));
 }
 
-mod wp541;
+pub(super) mod wp541;

@@ -73,6 +73,16 @@ impl Audit {
         matches!(self.elements[id].state, "trial" | "accepted" | "covered")
     }
 
+    // A direct singleton rejection can go straight to the next repair
+    // without isolation. Its own insertion is not an input change on
+    // the retained control. Pin decisions are settled separately.
+    pub(in super::super) fn kept_writes(&self) -> bool {
+        self.measured.iter().all(|&id| {
+            let e = &self.elements[id];
+            e.is_pin() || self.adoptable(id)
+        })
+    }
+
     pub(in super::super) fn control_inputs(&mut self, tracks: &[UnitTrack], files: &[OverlayFile]) {
         use slip_model::wire::Encoder;
         let changed: BTreeMap<_, _> = files

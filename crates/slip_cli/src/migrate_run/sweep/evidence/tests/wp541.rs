@@ -28,7 +28,7 @@ fn wp541_twenty_requests_share_one_decided_pin_even_after_replanning() {
     assert_eq!(propose(&mut audit, &table, &ladders, 2, at(21), B), 1);
 }
 
-fn retry_inputs() -> ([UnitTrack; 1], OverlayFile) {
+pub(in super::super) fn retry_inputs() -> ([UnitTrack; 1], OverlayFile) {
     let tracks = [UnitTrack {
         observer: FIRST,
         inputs: BTreeSet::from([b"/input".to_vec()]),
@@ -206,6 +206,7 @@ fn wp541_waiting_import_remembers_the_control_that_judged_it() {
     audit.measure(Some(&previous), &current, &mut blame::Round::default(), &p.ladders, &table);
     assert_eq!(audit.elements[0].state, "refuted");
     assert_eq!(audit.elements[0].harmed, BTreeSet::from([FIRST]));
+    assert!(!audit.kept_writes(), "the failed singleton cannot supply a new control");
     assert_eq!(ask(audit, 4), 0);
     assert!(audit.pending.is_empty());
     // Removing a changed file from the overlay restores its original bytes.
