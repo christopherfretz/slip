@@ -7019,7 +7019,7 @@ fn wp287_verify_blame_lines_and_json() {
 /// overlay. The same guard applies to a non-null overlay with no patch.
 #[test]
 fn wp496_corpus_and_target_report_only_the_published_moves() {
-    for empty_patch in [false, true] {
+    for (empty_patch, has_written) in [(false, false), (true, false), (false, true), (true, true)] {
         let fx = if empty_patch {
             target_fixture()
         } else {
@@ -7033,16 +7033,41 @@ fn wp496_corpus_and_target_report_only_the_published_moves() {
         if empty_patch {
             fs::write(fx.stage.join("final.patch"), []).unwrap();
         }
+        // Legacy summaries may have no written census. If present its
+        // denominator counts declarations independently of owned keys.
+        let written = has_written.then(|| {
+            let path = fx.stage.join("summary.json");
+            let mut summary = read_json(&path);
+            *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
+                object(&[
+                    ("movers", Value::Int(2)),
+                    ("stayers", Value::Int(1)),
+                    ("moved_pct", Value::Float(66.7)),
+                ]);
+            write_json(&path, &summary);
+            object(&[
+                ("movers", Value::Int(0)),
+                ("stayers", Value::Int(3)),
+                ("moved_pct", Value::Float(0.0)),
+            ])
+        });
         let mut out = Vec::new();
         migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
         let transcript = String::from_utf8(out).unwrap();
-        assert!(transcript.contains("): moved=0.0%(0/42) wrong=0 "), "{transcript}");
+        let suffix = if has_written { " moved_written=0.0%(0/3)" } else { "" };
+        assert!(
+            transcript.contains(&format!("): moved=0.0%(0/42){suffix} wrong=0 ")),
+            "{transcript}"
+        );
         let point = read_json(&history_path(&fx.repo, "mini"));
         assert_eq!(get_u64(&point, "movers"), Some(0));
         assert_eq!(get_u64(&point, "movers_final"), Some(0));
         assert_eq!(get_u64(&point, "stayers"), Some(42));
         let result = fixture_result(&fx);
         let census = result.get("stayer_census").unwrap();
+        for doc in [&point, &result, census] {
+            assert_eq!(doc.get("written_declarations"), written.as_ref());
+        }
         assert_eq!(get_u64(census, "movers"), Some(0));
         assert_eq!(get_u64(census.get("by_rule").unwrap(), "stop:refusal_free"), Some(42));
         let last = result.get("rounds").unwrap().as_array().unwrap().last().unwrap();
@@ -7054,12 +7079,47 @@ fn wp496_corpus_and_target_report_only_the_published_moves() {
         targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap();
         let transcript = String::from_utf8(out).unwrap();
         let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
-        assert!(line.contains(" moved_owned=0.0%(0/42) "), "{line}");
+        assert!(line.contains(&format!(" moved_owned=0.0%(0/42){suffix} ")), "{line}");
+        assert_eq!(line.contains(" moved_written="), has_written, "{line}");
+        for doc in [
+            read_json(&targets::result_path(&fx.repo, "mini-all.child")),
+            read_json(&fx.repo.join("curves/mini-all.child.jsonl")),
+        ] {
+            assert_eq!(doc.get("written_declarations"), written.as_ref());
+        }
         assert!(line.contains(" moved=0.0% "), "{line}");
     }
 }
 
-/// A legacy summary names ok_fn as an attempted mover. With no overlay
+/// Even when a worker already zeroed the owned census, an attempted
+/// written count must not survive on a run with no patch.
+#[test]
+fn wp496_written_counts_are_withheld_independently_of_owned_counts() {
+    let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", false, None);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+    let last = rounds.last_mut().unwrap();
+    *edit_field(last, "movers") = Value::Int(0);
+    *edit_field(last, "stayers") = Value::Int(42);
+    let census = edit_field(&mut summary, "stayer_census");
+    *edit_field(census, "movers") = Value::Int(0);
+    *edit_field(census, "stayers") = Value::Int(42);
+    *edit_field(census, "moved_pct") = Value::Float(0.0);
+    *edit_field(edit_field(census, "by_rule"), "S2:declared_only") = Value::Int(39);
+    *edit_field(census, "written_declarations") = object(&[
+        ("movers", Value::Int(1)),
+        ("stayers", Value::Int(3)),
+        ("moved_pct", Value::Float(25.0)),
+    ]);
+    write_json(&path, &summary);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(transcript.contains("moved=0.0%(0/42) moved_written=0.0%(0/4)"), "{transcript}");
+}
+
+/// A legacy summary names `ok_fn` as an attempted mover. With no overlay
 /// the same unit must fail a moved witness and satisfy a stayed witness.
 #[test]
 fn wp496_unpublished_attempted_mover_is_a_stayer_for_witnesses() {

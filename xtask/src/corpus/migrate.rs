@@ -3092,7 +3092,8 @@ impl MigrateSummary {
     /// attempted fold in results, history, or either command's text.
     fn withhold_moves(&mut self) -> Result<(), String> {
         let p = &mut self.pins;
-        if p.movers == 0 {
+        let written = p.stayer_census.get("written_declarations").and_then(movement);
+        if p.movers == 0 && written.is_none_or(|(m, _)| m == 0) {
             return Ok(());
         }
         let owned = p
@@ -3121,16 +3122,30 @@ impl MigrateSummary {
         if self.rounds_run == 1 {
             p.movers_round1 = 0;
         }
-        p.stayer_census = obj(vec![
+        let mut census = vec![
             ("movers", u64_val(0)),
             ("stayers", u64_val(owned)),
-            ("moved_pct", Value::Float(0.0)),
+            ("moved_pct", moved_pct(0, owned).map_or(Value::Null, Value::Float)),
             (
                 "by_rule",
                 Value::Object(vec![(format!("stop:{}", self.stop_reason), u64_val(owned))]),
             ),
             ("pinned_by_class", Value::Object(Vec::new())),
-        ]);
+        ];
+        if let Some((movers, stayers)) = written {
+            let all = movers
+                .checked_add(stayers)
+                .ok_or_else(|| "migration summary written count exceeds u64".to_owned())?;
+            census.push((
+                "written_declarations",
+                obj(vec![
+                    ("movers", u64_val(0)),
+                    ("stayers", u64_val(all)),
+                    ("moved_pct", moved_pct(0, all).map_or(Value::Null, Value::Float)),
+                ]),
+            ));
+        }
+        p.stayer_census = obj(census);
         Ok(())
     }
 }
