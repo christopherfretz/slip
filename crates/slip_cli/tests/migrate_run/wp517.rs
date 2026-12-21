@@ -485,3 +485,58 @@ fn wp517_many_requests_share_one_alias_during_pin_rollback() {
     // without a dependent use and distinct movers in the others.
     split_and_pair(4, 8, 4, true);
 }
+
+#[test]
+fn wp517_third_reader_changed_call_blames_the_introduction_at_its_exact_binding() {
+    // Moving Name(int) strands a rebuilt caller. The repair imports
+    // Name(Child) too. Third.cpp parses but switches from Name(Base)
+    // to the imported overload without any diagnostic.
+    let root = test_root("wp517-silent");
+    let header = "struct Base {}; struct Child : Base {};
+namespace acme { int Name(Child); }
+namespace legacy { inline int Name(int){return 1;} }
+namespace legacy { inline int anchor(){return 4;} }
+";
+    let third =
+        "#include \"def.h\"\nint Name(Base); using namespace legacy; int result=Name(Child{});\n";
+    let result = wp438_judge::run_with_options(
+        &root,
+        "8",
+        "#include \"def.h\"\nusing namespace legacy;\n#include \"data.h\"\nusing namespace acme;\nnamespace legacy { int spare(){return 4;} }\n",
+        "stay legacy::anchor\n",
+        &[("def.h", header), ("data.h", "int value=Name(42);\n"), ("Third.cpp", third)],
+        &["--site-ladders", "--rebuilt", root.join("src/data.h").to_str().unwrap()],
+    );
+    let ladder = report(&result);
+    let trial = element(ladder, "old_spelling_alias");
+    let bad = unit(&result, "/Third.cpp").get("observer").unwrap();
+    let passes = rows(ladder, "blame");
+    let harm = rows(&passes[1], "refutations");
+    assert!(harm.iter().all(|r| get_str(r, "reason") != Some("diagnostic")));
+    let lo = third.find("Name(Child").unwrap() as u64;
+    let hi = lo + 4;
+    assert!(harm.iter().any(|r| {
+        let Some(site) = r.get("target") else { return false };
+        get_str(r, "reason") == Some("binding")
+            && get_str(site, "path").is_some_and(|path| path.ends_with("/Third.cpp"))
+            && get_u64(site, "lo") == Some(lo)
+            && get_u64(site, "hi") == Some(hi)
+    }));
+    assert!(harm.iter().any(|r| {
+        let Some(evidence) = r.get("evidence") else { return false };
+        r.get("reader") == Some(bad)
+            && get_str(evidence, "kind") == Some("Changed")
+            && evidence.get("post").is_some_and(|p| {
+                get_str(p, "node") == Some("CallExpr") && get_u64(p, "offset") == Some(hi)
+            })
+    }));
+    let [cost] = rows(&passes[1], "newly_rejected") else { panic!("{passes:?}") };
+    assert_eq!(cost.get("reader"), Some(bad));
+    assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
+    assert_eq!(get_str(trial, "state"), Some("refuted"));
+    assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
+    assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
+    let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);
+    assert!(!patch.contains("using ::acme::Name;"));
+}

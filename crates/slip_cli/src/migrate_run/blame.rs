@@ -510,6 +510,9 @@ pub(super) struct Round {
     pub first: BTreeMap<Digest, Target>,
     pub written: BTreeSet<Site>,
     pub finding_keys: BTreeMap<Digest, BTreeSet<Digest>>,
+    // Ordinary spelling slot -> observer -> actual binding, from this
+    // comparison only. Diagnostics and findings cannot populate it.
+    pub failed_bindings: BTreeMap<u64, BTreeMap<Digest, Digest>>,
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub traced_sites: Vec<Value>,
@@ -828,6 +831,68 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn wp517_route_requires_the_same_reader_buffer_binding_and_changed_introduction() {
+        use crate::verify_diagnostics::Route;
+        use slip_model::overlay::Obligation;
+
+        let (survey, mut image, ladders, movers) = fixture();
+        image.spellings.push(Obligation { file: 0, lo: 5, hi: 6, key: KEY });
+        image.validate().unwrap();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let point = |lo, hi| Written {
+            file: FileRef {
+                path: PATH.to_vec(),
+                content: content_digest(POST),
+                size: POST.len() as u64,
+            },
+            lo,
+            hi,
+            kind: Kind::Range,
+        };
+        let vote = |reader, lookup: Written, change, cut| {
+            let mut blame = Round::default();
+            blame.failed_bindings.insert(0, BTreeMap::from([(READER, Digest([5; 32]))]));
+            let evidence = UnitEvidence { cut_short: cut, ..Default::default() };
+            blame.routes(
+                &index,
+                reader,
+                Some(&evidence),
+                &[],
+                &[Route { lookup, change, directive: false }],
+            );
+            blame.routes
+        };
+        let lookup = point(5, 6);
+        let insertion = point(0, 1);
+        let slot = index.route_change(&insertion).unwrap();
+        let charged = vote(READER, lookup.clone(), insertion.clone(), false);
+        assert_eq!(charged[&slot][&READER], BTreeSet::from([range(2)]));
+        assert!(vote(KEY, lookup.clone(), insertion.clone(), false).is_empty());
+        assert!(vote(READER, lookup.clone(), insertion.clone(), true).is_empty());
+        // The lookup must be coextensive. Neither a neighbour nor an
+        // enclosing expression can use a spelling slot's answer.
+        for near in [point(4, 5), point(6, 7), point(5, 7), point(4, 6)] {
+            assert!(vote(READER, near, insertion.clone(), false).is_empty());
+        }
+        let mut stale = lookup.clone();
+        stale.file.content = content_digest(PRE);
+        assert!(vote(READER, stale, insertion.clone(), false).is_empty());
+        // A complete route through unchanged text names no insertion.
+        assert!(vote(READER, lookup.clone(), point(10, 11), false).is_empty());
+        let mut only_mark = Round::default();
+        // The finding starts immediately after the name. Without a
+        // failed binding this is not a vote, even in the same reader.
+        only_mark.routes(
+            &index,
+            READER,
+            None,
+            &[finding(3, 7)],
+            &[Route { lookup, change: insertion, directive: false }],
+        );
+        assert!(only_mark.routes.is_empty());
     }
 
     #[test]
