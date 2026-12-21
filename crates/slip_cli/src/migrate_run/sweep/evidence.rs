@@ -239,6 +239,8 @@ impl Audit {
         }
         for &reader in current.rejected.intersection(&previous.accepted) {
             let first = blame.first.get(&reader);
+            let findings = blame.finding_keys.get(&reader);
+            let changed = |key: &Digest| previous.pins.contains(key) != current.pins.contains(key);
             let (target, participants) = match first {
                 Some(blame::Target::Edited(at) | blame::Target::Unedited(at)) => {
                     (Some(Source::Site(at.clone())), transition::participants(ladders, table, at))
@@ -249,10 +251,13 @@ impl Audit {
             let mut links = Vec::new();
             for &id in &trial {
                 let e = &mut self.elements[id];
-                if participants.intersection(&e.keys).any(|key| adopted.contains(key)) {
+                let diagnostic = participants.intersection(&e.keys).any(changed);
+                let finding = findings.is_some_and(|keys| keys.intersection(&e.keys).any(changed));
+                if diagnostic || finding {
                     e.harmed.insert(reader);
                     links.push(json_u64(id as u64));
-                    if let Some(source) = &target {
+                    // An independent finding cannot explain an unrelated first diagnostic.
+                    if diagnostic && let Some(source) = &target {
                         self.causes.entry(Origin::of(source, ladders)).or_insert(id);
                     }
                 }
@@ -335,11 +340,12 @@ impl Audit {
             };
             let prior = decisions.retry.contains(&id);
             decisions.decided.insert((e.origin.clone(), e.kind));
-            e.state = if halve {
-                "split"
-            } else if direct {
+            let costly = e.harmed.len() > e.signals.helped.len();
+            e.state = if direct || (halve && costly) {
                 "reverted"
-            } else if !prior && e.harmed.len() > e.signals.helped.len() {
+            } else if halve && e.harmed.is_empty() {
+                "split"
+            } else if !prior && costly {
                 e.deferred = true;
                 decisions.deferred.insert((e.harmed.len(), id));
                 "deferred"
@@ -363,9 +369,12 @@ impl Audit {
         }
         decisions.removed += pins.difference(&remaining).count();
         if halve {
+            // Only unlinked trials still need an isolated judgment.
+            batch.retain(|&id| self.elements[id].state == "split");
             let (left, right) = batch.split_at(batch.len() / 2);
-            decisions.halves.push_front(right.to_vec());
-            decisions.halves.push_front(left.to_vec());
+            for half in [right, left].into_iter().filter(|h| !h.is_empty()) {
+                decisions.halves.push_front(half.to_vec());
+            }
         }
         (remaining != *pins).then_some(remaining)
     }
