@@ -31,3 +31,8 @@ path = "src/main.rs"
 name = "wp463_retirement"
 path = "tests/wp463_retirement.rs"
 harness = false
+
+[[test]]
+name = "wp495_status"
+path = "tests/wp495_status.rs"
+harness = false

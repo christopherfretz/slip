@@ -645,6 +645,10 @@ impl Projection {
             winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
         let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
         census.applied.retain(|k| movers.contains(k));
+        #[cfg(test)]
+        if std::env::var_os("WP495_DROP_APPLIED").is_some() {
+            census.applied.pop_first().expect("the census probe needs an applied mover");
+        }
         Ok(ResultOfPass {
             census,
             winner,
