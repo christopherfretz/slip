@@ -187,3 +187,55 @@ fn wp534_projecting_a_diagnostic_to_the_request_is_not_another_refutation() {
         assert_eq!(run.elements()[0].harmed.contains(&THIRD), new_diagnostic);
     }
 }
+
+fn surfaced_case() -> (Run, Site) {
+    let (mut run, slots) = pairs(1, false);
+    run.extra_live.insert(Digest([1; 32]));
+    control(&mut run, &request(0));
+    let mut next = at(&request(1));
+    next.failures.insert(request(1), "diagnostic");
+    let (row, more) = run.judge_votes(&[THIRD], None, &["secondary"], next);
+    assert!(!more && row.isolation.is_none());
+    let audit = &run.p.trace.ledger.audit;
+    assert!(audit.provisional(0));
+    assert_eq!(
+        audit.json().as_array().unwrap()[0].get("state").unwrap().as_str(),
+        Some("provisional")
+    );
+    let advances = audit.advances();
+    let record = &advances.as_array().unwrap()[0];
+    assert_eq!(record.get("count"), Some(&json_u64(1)));
+    let step = &record.get("steps").unwrap().as_array().unwrap()[0];
+    assert_eq!(step.get("site"), Some(&blame::location(&request(1))));
+    assert_eq!(step.get("verify_round"), Some(&json_u64(2)));
+    (run, slots[0].clone())
+}
+
+#[test]
+fn wp534_only_a_clear_reader_confirms_the_provisional_directive() {
+    let (mut run, _) = surfaced_case();
+    assert!(!run.judge(&[]).1);
+    assert!(!run.p.trace.ledger.audit.provisional(0));
+    assert_eq!(run.elements()[0].state, "accepted");
+}
+
+#[test]
+fn wp534_a_stalled_reader_isolates_the_write_even_when_its_new_site_cleared() {
+    for again in [true, false] {
+        let (mut run, slot) = surfaced_case();
+        let mut votes = blame::Round::default();
+        if again {
+            votes = at(&request(1));
+            votes.failures.insert(request(1), "diagnostic");
+        }
+        assert!(run.judge_votes(&[THIRD], None, &["secondary"], votes).1);
+        assert_eq!(run.elements()[0].state, "unattributed");
+        assert!(run.writes().is_empty());
+        assert!(run.judge_votes(&[THIRD], None, &[], at(&request(0))).1);
+        assert!(run.writes().contains_key(&slot));
+        let (row, _) = run.judge_rows(&[THIRD], None, &["secondary"]);
+        assert_eq!(row.isolation.unwrap().get("stage").unwrap().as_str(), Some("harm"));
+        assert_eq!(run.elements()[0].state, "refuted");
+        assert_eq!(run.elements()[0].harmed, BTreeSet::from([THIRD]));
+    }
+}

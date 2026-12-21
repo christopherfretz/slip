@@ -14,6 +14,10 @@ impl Rows {
         id
     }
 
+    pub(in crate::migrate_run) fn count(&self, reader: &Digest, row: &Digest) -> usize {
+        self.0.get(reader).and_then(|rows| rows.get(row)).copied().unwrap_or_default()
+    }
+
     pub(in crate::migrate_run) fn adds(&self, reader: &Digest, control: &Self) -> bool {
         let old = control.0.get(reader);
         self.0.get(reader).is_some_and(|rows| {
@@ -26,7 +30,7 @@ impl Rows {
         id: Digest,
         d: &Diagnostic,
         image: &Overlay,
-    ) {
+    ) -> Digest {
         let mut row = Encoder::new();
         row.u8(0).str(&d.message).count(d.sites.len());
         for site in &d.sites {
@@ -36,7 +40,7 @@ impl Rows {
             point(&mut row, image, &file.path, buffer, site.lo.into());
             point(&mut row, image, &file.path, buffer, site.hi.into());
         }
-        self.record(id, &row);
+        self.record(id, &row)
     }
 
     pub(super) fn finding(&mut self, id: Digest, f: &Finding, image: &Overlay) -> Digest {

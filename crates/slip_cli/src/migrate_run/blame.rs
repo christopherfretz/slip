@@ -527,6 +527,10 @@ pub(super) struct Round {
     pub routes: BTreeMap<Site, BTreeMap<Digest, BTreeSet<Site>>>,
     pub newly_rejected: Vec<Value>,
     pub rejection_rows: Rows,
+    // Stable diagnostic identities include normalized spans and preserve repeats.
+    pub diagnostic_rows: BTreeMap<(Digest, Digest), usize>,
+    pub unlocated: BTreeMap<(Digest, usize), Digest>,
+    pub new_unlocated: BTreeSet<Digest>,
     pub uncharged: BTreeSet<Digest>,
     pub isolation: Option<Value>,
     pub reused_from: Option<u64>,
@@ -732,7 +736,8 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            self.rejection_rows.diagnostic(id, d, index.image);
+            let row = self.rejection_rows.diagnostic(id, d, index.image);
+            *self.diagnostic_rows.entry((id, row)).or_default() += 1;
             let target = index.diagnostic(d);
             let first = ordinal == 0;
             if first {
@@ -757,6 +762,9 @@ impl Round {
             let mut detail = diagnostic_detail(d);
             if let Value::Object(fields) = &mut detail {
                 fields.push(("first".into(), Value::Bool(first)));
+            }
+            if target == Target::Unattributed && !unit.cut_short {
+                self.unlocated.insert((id, ordinal), row);
             }
             self.add(Some(id), "diagnostic", target, detail);
         }

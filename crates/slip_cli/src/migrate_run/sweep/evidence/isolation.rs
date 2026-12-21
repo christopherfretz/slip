@@ -108,6 +108,8 @@ pub(in super::super) struct Isolation {
     frozen: BTreeMap<usize, Frozen>,
     uncharged: BTreeSet<Digest>,
     original_rows: blame::Rows,
+    diagnostic: BTreeSet<Digest>,
+    comparisons: u64,
     added: BTreeSet<Digest>,
     control: Option<Control>,
     unavailable: BTreeSet<usize>,
@@ -151,8 +153,15 @@ fn affected(ladders: &Ladders, keys: &BTreeSet<Digest>) -> BTreeMap<Site, Rung> 
 }
 
 impl Isolation {
-    fn compare_rows(&mut self, current: &Baseline, blame: &blame::Round) {
+    fn compare_rows(&mut self, current: &Baseline, blame: &mut blame::Round) {
         if let Some(control) = &self.control {
+            for (&(reader, _), row) in &blame.unlocated {
+                if control.judged.rejected.contains(&reader)
+                    && blame.rejection_rows.count(&reader, row) > control.rows.count(&reader, row)
+                {
+                    blame.new_unlocated.insert(reader);
+                }
+            }
             self.added = current
                 .rejected
                 .intersection(&control.judged.rejected)
@@ -195,7 +204,7 @@ impl Isolation {
 
     fn row(&self, p: &Projection, stage: &str, rejected_without: &BTreeSet<Digest>) -> Value {
         let control = self.control();
-        json_obj(vec![
+        let mut result = json_obj(vec![
             ("bundle_round", json_u64(self.round)),
             ("stage", Value::Str(stage.into())),
             ("elements", ids(&self.active)),
@@ -210,7 +219,15 @@ impl Isolation {
                     p.trace.decisions.schedule.waiting.iter().map(|v| ids(&v.ids)).collect(),
                 ),
             ),
-        ])
+        ]);
+        if !self.diagnostic.is_empty()
+            && let Value::Object(fields) = &mut result
+        {
+            fields.push(("cause".into(), Value::Str("unattributed_new_diagnostic".into())));
+            fields.push(("diagnostic_readers".into(), keys(&self.diagnostic)));
+            fields.push(("diagnostic_comparisons".into(), json_u64(self.comparisons)));
+        }
+        result
     }
 }
 
@@ -491,7 +508,16 @@ impl Element {
         // Preserve an existing WP-517 request vote. A solo delta with
         // no route discharges the creator, not all shared requesters.
         if self.requesters.values().all(|r| r.spent.is_none()) {
-            self.requesters.get_mut(&self.origin).unwrap().spent = Some(round);
+            if let Some(owner) = self.requesters.get_mut(&self.origin) {
+                owner.spent = Some(round);
+            } else {
+                // A routed directive need not have a local diagnostic.
+                // Reject the pair, without spending any per-name alias.
+                debug_assert_eq!(self.kind, "directive_pair");
+                for r in self.requesters.values_mut() {
+                    r.spent = Some(round);
+                }
+            }
         }
     }
 }
@@ -548,11 +574,15 @@ impl Projection {
             frozen: BTreeMap::new(),
             uncharged: blame.uncharged.clone(),
             original_rows: std::mem::take(&mut blame.rejection_rows),
+            diagnostic: blame.new_unlocated.clone(),
+            comparisons: 0,
             added: BTreeSet::new(),
             control: None,
             unavailable: BTreeSet::new(),
         };
         if let Some(old) = self.trace.isolation.take() {
+            q.diagnostic.extend(old.diagnostic);
+            q.comparisons = old.comparisons;
             q.dependents = old.dependents;
             q.sources = old.sources;
             q.frozen = old.frozen;
@@ -707,8 +737,12 @@ impl Projection {
         if let Some(control) = &q.control
             && (fresh || !q.active.is_empty())
         {
-            let harm: BTreeSet<_> =
-                current.rejected.intersection(&control.judged.accepted).copied().collect();
+            let harm: BTreeSet<_> = current
+                .rejected
+                .intersection(&control.judged.accepted)
+                .chain(&blame.new_unlocated)
+                .copied()
+                .collect();
             let active = &q.active;
             let inseparable = self.trace.ledger.audit.groups(active).len() == 1;
             let mut remaining = Vec::new();
@@ -823,11 +857,23 @@ impl Projection {
         if let Some(q) = ongoing.as_mut() {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
+        let steps = self.surfaced(blame, live);
+        blame.new_unlocated.retain(|reader| !steps.contains_key(reader));
+        let ledger = &mut self.trace.ledger;
+        let current = ledger.previous.as_ref();
+        let mut steps = Some(steps);
+        if ongoing.is_none()
+            && blame.uncharged.is_empty()
+            && let Some(current) = current
+        {
+            ledger.audit.advance_readers(current, steps.take().unwrap(), blame);
+        }
         let audit = &self.trace.ledger.audit;
         let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
         let spent_single = audit.spent_single(self.last_round);
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
             && (grew
+                || !blame.new_unlocated.is_empty()
                 || !blame.newly_rejected.is_empty()
                 || audit
                     .measured
@@ -835,7 +881,10 @@ impl Projection {
                     .any(|&id| audit.elements[id].direct_rejection(blame, &self.ladders)));
         if !audit.measured.is_empty()
             && (fresh_failed
-                || (ongoing.is_none() && ((grew && !spent_single) || !blame.uncharged.is_empty())))
+                || (ongoing.is_none()
+                    && ((grew && !spent_single)
+                        || !blame.uncharged.is_empty()
+                        || !blame.new_unlocated.is_empty())))
         {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.
@@ -849,6 +898,10 @@ impl Projection {
         let Some(mut q) = ongoing else {
             return false;
         };
+        // Count actual controls and probes, excluding restores and unrelated fresh turns.
+        if !q.fresh && (q.control.is_none() || !q.active.is_empty()) {
+            q.comparisons += 1;
+        }
         let fresh = std::mem::take(&mut q.fresh);
         if fresh {
             q.active = std::mem::take(&mut self.trace.ledger.audit.measured);
@@ -883,6 +936,10 @@ impl Projection {
             return true;
         }
         let advance = self.judge_subset(&mut q, blame, pins, cx, live, fresh);
+        if advance && !q.active.is_empty() {
+            let ledger = &mut self.trace.ledger;
+            ledger.audit.advance_readers(ledger.previous.as_ref().unwrap(), steps.unwrap(), blame);
+        }
         if !budget {
             for &id in self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids) {
                 self.trace.ledger.audit.elements[id].isolation.as_mut().unwrap().state =
