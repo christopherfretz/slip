@@ -8729,3 +8729,36 @@ fn zz_wp532_failed_substitution_adds_no_resident() {
     let n: usize = facts.iter().map(|f| f.program_wide.len() + f.local.len()).sum();
     assert_eq!(n, 4, "{facts:?}");
 }
+
+// Review probe: local-map entries that can share one key in one file.
+// Overloads differ by disc (parameter types); a function and a function
+// template by kind. Same-key candidates: one using-declaration spelled two
+// ways (its disc is the key of the scope named), identical content units.
+#[test]
+fn zz_wp532_same_key_pairs_keep_the_first_name() {
+    let facts = zz532_facts(
+        "zz532-samekey",
+        "namespace source { int pick(int); long pick(long); }\n\
+         namespace acme { static int pick(char){return 1;} static int pick(short){return 2;}\n\
+         template<class T> static int pick(T){return 3;} }\n\
+         namespace acme { using ::source::pick; }\n\
+         namespace acme { using source::pick; }\n\
+         namespace acme { static_assert(true); static_assert( true ); }\n\
+         namespace legacy { int g(); }\n",
+    );
+    let mut rows: Vec<String> = Vec::new();
+    for f in &facts {
+        for e in &f.local {
+            rows.push(format!("{:?} {} {}", e.kind, &format!("{}", e.key)[..8], e.name));
+        }
+    }
+    eprintln!("LOCAL {}", rows.join(" | "));
+    let count = |k: &str| rows.iter().filter(|r| r.starts_with(k)).count();
+    // The two spellings share one key and print one name; overloads and
+    // the template are three keys; two shadows; the two assertions one key.
+    assert_eq!(count("UsingDeclaration "), 1, "{rows:?}");
+    assert_eq!(count("UsingShadow "), 2, "{rows:?}");
+    assert_eq!(count("StaticAssert "), 1, "{rows:?}");
+    assert_eq!(count("Function "), 2, "{rows:?}");
+    assert_eq!(count("FunctionTemplate "), 1, "{rows:?}");
+}
