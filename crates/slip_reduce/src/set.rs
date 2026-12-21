@@ -366,7 +366,8 @@ impl Builder {
         let pid = self.pid(&s.path)?;
         let choice = cx.ladders.and_then(|ls| ls.sites.get(&crate::ladder::Site::Range(s.clone())));
         let out = if cx.ladders.is_some() {
-            crate::outcome::chosen_range(choice, claims)?
+            let check = crate::outcome::chosen_range(choice, claims.clone());
+            check.map_err(|e| format!("{e} at {}:{}..{} nomination={:?} body={:?} chosen={:?} claims={:?}", String::from_utf8_lossy(&s.path), s.lo, s.hi, cx.ladders.unwrap().nominations.get(&s), cx.ladders.unwrap().bodies.get(&s), choice.map(|l| l.chosen()), claims.iter().map(|(stance,p,v)| (stance,p,v.tiers,v.reason,v.notes.iter().map(|n| String::from_utf8_lossy(n)).collect::<Vec<_>>())).collect::<Vec<_>>()))?
         } else {
             site(&s, claims, &observed, cx.selected)
         };
