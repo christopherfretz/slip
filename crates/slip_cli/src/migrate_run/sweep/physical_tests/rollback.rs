@@ -204,6 +204,24 @@ fn wp471_unit_pin_is_undone_once_for_a_found_key_or_adl_bringer() {
 }
 
 #[test]
+fn wp471_two_refused_spellings_in_one_cut_keep_one_pending_wrap() {
+    let mut p = plan(Reason::SpellRejected);
+    let first = site(FILE, 42, 43);
+    let second = site(FILE, 45, 46);
+    p.ladders.sites.insert(second.clone(), p.ladders.sites[&first].clone());
+    let table = repairs_at_origin();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let failures = BTreeMap::from([(first, "diagnostic"), (second, "diagnostic")]);
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    assert!(p.step(&failures, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    // The second spelling is already covered. A hard pin here would
+    // cancel the first cut before the judge ever saw it.
+    assert!(p.trials.pending.contains_key(&MOVING));
+    assert!(p.evidence.is_empty());
+    assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+}
+
+#[test]
 fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
     let (mut p, table) = shared_opening();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();

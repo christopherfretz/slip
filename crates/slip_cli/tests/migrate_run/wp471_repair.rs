@@ -32,6 +32,7 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     }
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
     let last = repairs.last().unwrap();
+    assert_eq!(pin.get("classes"), site.get("classes"));
     assert_eq!(pin.get("repair"), last.get("kind"));
     assert_eq!(pin.get("verify_round"), last.get("verify_round"));
     assert_eq!(rows(last, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
@@ -60,6 +61,34 @@ int main(){return legacy::other()-5;}
     assert!(words.contains("namespace legacy { template<class T> int pick"));
     assert!(words.contains("} namespace acme {"));
     assert!(patch.contains("return acme::other()-5"));
+}
+
+#[test]
+fn wp471_refused_call_wraps_both_declarations_around_an_independent_mover() {
+    // The refused call forces a single repair for both writers of pick.
+    // Each needs a separate cut on its own side of other.
+    let source = "namespace missing {}
+namespace legacy {
+template<class T> int pick(T t); int other(){return 5;} template<class T> int pick(T t) {
+#define acme missing
+return t ? legacy::pick(t-1) : 0;
+#undef acme
+}
+}
+int main(){return legacy::other()-5;}
+";
+    let (_, patch) = repair("wp471-separated", source, "", "legacy::pick", &["wrap"]);
+    let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        words.matches("} namespace legacy { template<class T> int pick").count(),
+        2,
+        "{patch}"
+    );
+    assert!(
+        words.contains("} namespace acme { int other(){return 5;} } namespace legacy {"),
+        "{patch}"
+    );
+    assert!(patch.contains("return acme::other()-5"), "{patch}");
 }
 
 #[test]

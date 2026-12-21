@@ -24,6 +24,8 @@ fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
     assert_eq!(result.pins, BTreeSet::from([MOVING]));
     let [pin] = rows("pins") else { panic!("{:?}", result.report) };
     assert_eq!(pin.get("key"), Some(&Value::Str(MOVING.to_string())));
+    // Abandonment credits the proposed opening that was reset.
+    assert_eq!(pin.get("classes"), Some(&Value::Array(vec![Value::Str("proposed".into())])));
     assert_eq!(pin.get("repair").unwrap().as_str(), Some("abandoned"));
     assert_eq!(pin.get("reason").unwrap().as_str(), Some("verify_rejected"));
     assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
@@ -65,6 +67,7 @@ fn wp466_settled_wrap_pin_credits_the_repair_that_restored_the_opening() {
         assert_eq!(pin.get("repair").unwrap().as_str(), Some("hard_pin"));
         assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
         assert_eq!(pin.get("reason").unwrap().as_str(), Some("binding"));
+        assert_eq!(pin.get("classes"), Some(&Value::Array(vec![Value::Str("unedited".into())])));
         assert_eq!(pin.get("lo"), Some(&json_u64(60)));
         assert_eq!(pin.get("hi"), Some(&json_u64(61)));
         assert!(p.explain.contains(&format!(
