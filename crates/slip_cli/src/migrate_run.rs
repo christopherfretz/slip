@@ -1099,6 +1099,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     continue;
                 }
             };
+            // Match the exact pass-local insertions before composition
+            // replaces the winner's set and the frame takes its trials.
+            let pass_widening =
+                result.winner.as_ref().map(|winner| result.trials.widening(&winner.set));
             let mut advance = false;
             if a.passes > 1 {
                 let mut state = "abandoned";
@@ -1272,8 +1276,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_pins = result.pins;
             sweep_created = result.created;
             aliases.extend(result.aliases);
-            if let Some(winner) = &result.winner {
-                widening.extend(result.trials.widening(&winner.set));
+            if let Some(rows) = pass_widening {
+                widening.extend(rows);
             }
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
