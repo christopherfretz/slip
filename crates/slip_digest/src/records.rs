@@ -131,7 +131,7 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+    walk::run_post(input, options, kept, relax, |w, written, output| {
         placement.clear();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
