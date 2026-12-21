@@ -67,6 +67,13 @@ fn wp536_never_instantiated_site_is_listed() {
     let rows =
         json.get("spellings").unwrap().get("never_instantiated").unwrap().as_array().unwrap();
     assert_eq!(rows.len(), 1);
+    let site = &rows[0];
+    assert_eq!(site.get("observer").unwrap().as_str().unwrap(), shard.observer.to_string());
+    assert_eq!(site.get("index").unwrap().as_u64(), Some(0));
+    assert_eq!(site.get("patterns").unwrap().as_u64(), Some(1));
+    assert!(site.get("file").unwrap().as_str().unwrap().ends_with("/a.cpp"));
+    let start = site.get("lo").unwrap().as_u64().unwrap();
+    assert_eq!(site.get("hi").unwrap().as_u64(), Some(start + 10));
 }
 
 #[test]
