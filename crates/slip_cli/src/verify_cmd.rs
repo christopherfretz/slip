@@ -344,6 +344,11 @@ pub(crate) fn verify_pass(
         } else {
             None
         };
+        if let (Some(evidence), Some(MapShard::Read { status: Status::Ok, id })) =
+            (&mut evidence, map)
+        {
+            evidence.pre_shards.insert(o.id, id);
+        }
         let position = positions[&o.id];
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
