@@ -11,8 +11,21 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     assert!(rows(&summary, "frozen_observers").is_empty());
     let lo = source.find(name).unwrap() as u64;
     let site = rows(result, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
-    assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
-    assert_eq!(get_u64(site, "candidates"), Some(2));
+    if kinds.last() == Some(&"co_location") {
+        // After the pinned family is replanned, the original is the
+        // only spelling. Both failed candidates belong to the first map.
+        let [step] = rows(result, "replans") else { panic!("{result:?}") };
+        let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+        assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+        assert_eq!(rows(step, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+        assert_eq!(get_u64(step.get("counts").unwrap(), "spell_rejected"), Some(1));
+        assert_eq!(rows(pin, "classes"), [Value::Str("spell_rejected".into())]);
+        assert_eq!(rows(site, "classes"), [Value::Str("unedited".into())]);
+        assert_eq!(get_u64(site, "candidates"), Some(0));
+    } else {
+        assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
+        assert_eq!(get_u64(site, "candidates"), Some(2));
+    }
     assert_eq!(get_str(site, "comparison"), Some("confirmed"));
     assert_eq!(get_u64(site, "rung"), Some(0));
     let failures = rows(site, "refutations");
