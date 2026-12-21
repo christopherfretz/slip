@@ -12,15 +12,32 @@ const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy 
 const CLEAR: &str = "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
     namespace legacy { int owned_fn() { return 1; } }\n\
     int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
-// A dropped nomination can pass WP-492 only when every other finding
-// also passes. The read-only header skips an include on an owned macro
-// (WP-477). The nomination is still the only direct mismatch, but its
-// reader cannot be accepted by outcome. A missing or inexact directive
-// witness would instead put the reader among definite rejections.
-const SKIPPED: &str = "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n";
-fn pending() -> String {
-    format!("{CLEAR}#define OWN_FLAG 1\n#include \"dep/observe.h\"\n")
+// WP-350's discarded partial match leaves an operand row miss. R2
+// can waive it unless this reader also used a relaxed pair. Moving
+// the function changes its stringized name, providing that pair until
+// the rollback restores the call. Neither condition alone blocks R2.
+const DISCARDED: &str = "template<class...> using void_t = void;\n\
+    template<class T> T &&dv();\n\
+    struct Agg { using X = Agg; };\n\
+    template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+    template<class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr int v = 1; };\n\
+    static_assert(P<int>::v == 0);\n";
+
+fn logged(name: &str) -> String {
+    format!(
+        "void log_call(const char *, int);\n\
+        #define TRACE(expr) log_call(#expr, expr)\n\
+        inline void logged() {{ TRACE(legacy::{name}()); }}\n"
+    )
 }
+
+fn nominated() -> String {
+    format!("{CLEAR}{DISCARDED}{}", logged("owned_fn"))
+}
+
+#[path = "wp492_pending.rs"]
+mod wp492_pending;
+
 const B: &str =
     "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n";
 /// A mover whose out-of-line member is defined in a read-only header: the
@@ -102,7 +119,7 @@ fn wp492_clear_contest_after_one_retry() {
     assert_eq!(get_u64(&sites[0], "witnesses"), Some(0));
 }
 
-/// The contest with the skipped dependency publishes its move with the
+/// The contest with a discarded match publishes its move with the
 /// dropped nomination reported (the gate publishes it unverified).
 #[test]
 fn wp474_nomination_only_publishes_without_a_prior_repair() {
@@ -112,8 +129,7 @@ fn wp474_nomination_only_publishes_without_a_prior_repair() {
             ("dep/keep.h", DEP),
             ("own.h", OWN_YAML),
             ("uses.h", "using namespace yaml;\n"),
-            ("a.cpp", &pending()),
-            ("dep/observe.h", SKIPPED),
+            ("a.cpp", &nominated()),
             ("b.cpp", B),
         ],
         &["a.cpp", "b.cpp"],
@@ -134,8 +150,7 @@ fn wp474_gate_freeze_then_nomination_only_still_publishes() {
             ("dep/keep.h", DEP),
             ("own.h", OWN_YAML),
             ("uses.h", "using namespace yaml;\n"),
-            ("a.cpp", &pending()),
-            ("dep/observe.h", SKIPPED),
+            ("a.cpp", &nominated()),
             ("b.cpp", B),
             ("h.h", H),
             ("dep/impl.h", IMPL),
@@ -185,7 +200,7 @@ fn strict_run(
             ("own.h", OWN_YAML),
             ("uses.h", uses),
             ("a.cpp", reader),
-            ("dep/observe.h", SKIPPED),
+            ("dep/observe.h", wp492_pending::SKIPPED),
             ("b.cpp", B),
             ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
             ("q.cpp", q),
@@ -198,14 +213,19 @@ fn nominated_after_rollback(tag: &str, judge: &str) {
     let root = test_root(tag);
     let summary = strict_run(
         &root,
-        &pending(),
+        &nominated(),
         judge,
         wp438_judge::SOURCE,
         "using namespace yaml;\n",
         Q,
         &["--max-rounds", "20"],
     );
-    let rounds = rounds_of(&summary);
+    check_withdrawal(&summary, judge);
+    published_remainder(&root, &summary, "+namespace acme::detail");
+}
+
+fn check_withdrawal(summary: &Value, judge: &str) {
+    let rounds = rounds_of(summary);
     let withdrawal = rounds.iter().position(|r| get_u64(r, "frozen_added") == Some(1)).unwrap();
     let gate = rounds[withdrawal + 1..].iter().find_map(|r| get_field(r, "publication")).unwrap();
     if judge != "0" {
@@ -235,34 +255,76 @@ fn nominated_after_rollback(tag: &str, judge: &str) {
     for key in ["rejected", "no_pre_image"] {
         assert!(checked.get(key).unwrap().as_array().unwrap().is_empty());
     }
-    assert_pending_stop(&root, &summary, checked);
 }
 
-// The nomination clears on the frozen reader. Rolling back its edits does
-// not supply the missing ownership evidence, so this strict gate must stop.
-fn assert_pending_stop(root: &Path, summary: &Value, checked: &Value) {
-    assert_eq!(get_u64(checked, "nomination_only"), Some(0));
-    assert_eq!(get_u64(checked, "unverified"), Some(1));
-    assert_eq!(get_str(summary, "stop_reason"), Some("unattributed_ownership"));
-    assert_eq!(get_str(summary, "plan_state"), Some("incomplete"));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+fn published_remainder(root: &Path, summary: &Value, expected: &str) {
+    use slip_model::Shard;
+
+    let gates: Vec<_> = rounds_of(summary).iter().filter_map(|r| r.get("publication")).collect();
+    let (last, prior) = gates.split_last().unwrap();
+    assert_eq!(get_u64(last, "unverified"), Some(0));
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"));
+    assert!(get_str(summary, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains(expected), "{patch}");
+    assert!(!patch.contains("uses.h"), "{patch}");
+    let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+    assert_eq!(changed, ["m.cpp"]);
+
+    // Check the same reader on each side of the rollback. Its discarded
+    // match remains, but the changed string and R2 refusal disappear.
+    let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
+    let observer = Digest::from_hex(get_str(unit(summary, "/a.cpp"), "observer").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let read = |gate: &Value| {
+        let round = get_u64(gate, "verify_round").unwrap();
+        let bytes = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+        Shard::from_bytes(&bytes).unwrap()
+    };
+    let count = |shard: &Shard, key: &str| {
+        shard.counters.iter().find(|c| c.name == key).map_or(0, |c| c.value)
+    };
+    assert!(!prior.is_empty());
+    for gate in prior {
+        let before = read(gate);
+        assert_eq!(count(&before, "verify.findings.nominations_clear"), 2);
+        assert_eq!(count(&before, "verify.relaxed.strings"), 1);
+        assert_eq!(count(&before, "verify.outcome.refused.r2"), 1);
+        assert!(before.by_outcome.is_none());
+    }
+    let after = read(last);
+    assert_eq!(count(&after, "verify.relaxed.strings"), 0);
+    assert_eq!(count(&after, "verify.outcome.refused.r2"), 0);
+    assert!(after.by_outcome.unwrap().waived.iter().any(|row| {
+        row.kind == "operands" && row.cause == "kiln/spec-row-miss" && row.keys == 1
+    }));
 }
 
 // q.cpp's fixed-point withdrawal requires a fully verified remainder.
 // After the gate withholds a.cpp for the dropped nomination, b.cpp still
 // moves shared() in uses.h. This keeps a.cpp unverified for one more gate.
 fn shared_retry(root: &Path, options: &[&str]) -> Value {
+    let uses = format!(
+        "#ifndef OMIT\nusing namespace yaml;\n\
+        namespace legacy {{ inline int shared() {{ return 1; }} }}\n{}#endif\n",
+        logged("shared")
+    );
     let summary = strict_run(
         root,
-        &pending(),
+        &format!("{CLEAR}{DISCARDED}"),
         "0",
         "namespace legacy { int spare(); }\n",
-        "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n",
+        &uses,
         &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
         options,
     );
-    let rounds = rounds_of(&summary);
+    check_shared_retry(&summary);
+    summary
+}
+
+fn check_shared_retry(summary: &Value) {
+    let rounds = rounds_of(summary);
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     assert_eq!(frozen.len(), 2);
     for (file, cause, round) in [("/q.cpp", "inline_view", 3), ("/a.cpp", "nomination_only", 4)] {
@@ -283,14 +345,18 @@ fn shared_retry(root: &Path, options: &[&str]) -> Value {
         assert_eq!(get_u64(gate, "frozen_added"), Some(added));
         assert_eq!(get_u64(gate, "pins_added"), Some(0));
     }
-    summary
 }
 
 #[test]
-fn wp474_held_nomination_retries_the_shared_writer_but_ownership_still_blocks() {
+fn wp474_held_nomination_retries_the_shared_writer_and_publishes() {
     let root = test_root("wp474-held-nomination");
     let summary = shared_retry(&root, &["--max-rounds", "4", "--max-pins", "2"]);
-    let rounds = rounds_of(&summary);
+    check_shared_pin(&summary);
+    published_remainder(&root, &summary, "+namespace acme { int spare(); }");
+}
+
+fn check_shared_pin(summary: &Value) {
+    let rounds = rounds_of(summary);
     // No new gate repair is available. The retry itself must pin the
     // writer, then a fresh verification must check the held reader.
     let retry = &rounds[4];
@@ -307,7 +373,6 @@ fn wp474_held_nomination_retries_the_shared_writer_but_ownership_still_blocks() 
     for key in ["rejected", "no_pre_image"] {
         assert!(checked.get(key).unwrap().as_array().unwrap().is_empty());
     }
-    assert_pending_stop(&root, &summary, checked);
 }
 
 /// A gate withdrawal can leave an otherwise accepted write in a shared
@@ -365,7 +430,7 @@ fn wp474_shared_writer_still_retries_with_a_residue_budget() {
 
 #[test]
 fn wp474_shared_retry_cannot_publish_past_the_pin_or_round_limit() {
-    // One fewer pin or one fewer ordinary round than the full retry.
+    // One fewer pin or one fewer ordinary round than the publishing twin.
     for (limit, value, stop) in
         [("--max-pins", "1", "max_pins"), ("--max-rounds", "3", "max_rounds")]
     {
