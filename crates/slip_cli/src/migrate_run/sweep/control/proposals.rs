@@ -40,7 +40,7 @@ fn insert(l: &Ladders, slots: &BTreeSet<Site>, kind: &'static str) -> Option<Del
 
 impl Engine<'_, '_> {
     fn install(&mut self, change: &Change, round: u64) -> Option<Delta> {
-        let p = &mut self.p;
+        let p = &mut *self.p;
         let (slots, kind) = match change {
             Change::Pair(at, pair) => {
                 let slot = pair.try_pair(at, &mut p.ladders, self.context.rule)?;
@@ -94,7 +94,7 @@ impl Engine<'_, '_> {
 
     fn remove(&mut self, c: &Control, target: &Delta) -> bool {
         let Some(group) = c.accepted.iter().find(|u| u.contains(target)) else { return false };
-        let p = &mut self.p;
+        let p = &mut *self.p;
         let mut slots = BTreeSet::new();
         for d in group {
             match self.changes.get(d) {
@@ -104,7 +104,7 @@ impl Engine<'_, '_> {
                     }
                 }
                 Some(Change::Soft { at, kind: "wrap", .. }) => {
-                    slots.extend(p.trials.wrap_slots(at))
+                    slots.extend(p.trials.wrap_slots(at));
                 }
                 Some(Change::Soft { .. } | Change::Pair(..)) => {
                     let Delta::Insert { kind, .. } = d else { return false };
@@ -183,16 +183,15 @@ impl Engine<'_, '_> {
         d
     }
 
-    pub(super) fn next_units(
-        &mut self,
-        c: &Control,
-        ledger: &protocol::Ledger,
-    ) -> Result<Vec<Unit>> {
+    pub(super) fn next_units(&mut self, c: &Control, ledger: &protocol::Ledger) -> Vec<Unit> {
         let m = &c.judgment.evidence;
         m.frame.restore(self.p);
+        // Keep the inverse recipes of accepted units only. In particular
+        // a G5 retry must use the current request and its new cuts.
+        self.changes.retain(|d, _| c.accepted.iter().any(|u| u.contains(d)));
         let mut units = Vec::new();
         let mut repairs = BTreeSet::new();
-        for at in m.blame.failures.keys() {
+        for at in m.failures.keys() {
             let Some(l) = self.p.ladders.sites.get(at) else { continue };
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
                 continue;
@@ -210,7 +209,7 @@ impl Engine<'_, '_> {
             }
         }
         self.soft_units(m, ledger, &repairs, &mut units);
-        Ok(units)
+        units
     }
 
     fn soft_units(
@@ -221,12 +220,8 @@ impl Engine<'_, '_> {
         units: &mut Vec<Unit>,
     ) {
         let round = m.verdict.verify_round;
-        let cuts = Rc::new(self.p.alias_cuts(
-            repairs,
-            &m.blame.failures,
-            &self.movers,
-            Some(self.context),
-        ));
+        let cuts =
+            Rc::new(self.p.alias_cuts(repairs, &m.failures, &self.movers, Some(self.context)));
         let mut pairs = BTreeMap::new();
         let mut widen = BTreeMap::<Vec<u8>, Requests>::new();
         for at in repairs {
@@ -294,7 +289,7 @@ impl Engine<'_, '_> {
         for (path, requests) in widen {
             for (&(lo, hi), readers) in &self.context.table.old_readers[&path] {
                 let at = site(&path, lo, hi);
-                if m.blame.failures.contains_key(&at) || !self.p.ladders.sites.contains_key(&at) {
+                if m.failures.contains_key(&at) || !self.p.ladders.sites.contains_key(&at) {
                     continue;
                 }
                 let req: Requests = requests

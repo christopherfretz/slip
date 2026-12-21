@@ -104,7 +104,7 @@ impl Ledger {
     ) {
         let inputs = readers
             .iter()
-            .flat_map(|id| &trial.readers[id].inputs)
+            .flat_map(|id| trial.readers[id].inputs.iter())
             .map(|file| (file.clone(), files.get(file).copied()))
             .collect::<BTreeMap<_, _>>();
         for delta in &unit.deltas {

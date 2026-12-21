@@ -59,7 +59,7 @@ pub struct Reader {
     pub accepted: bool,
     pub rows: BTreeSet<Digest>,
     pub untargeted: BTreeSet<Digest>,
-    pub inputs: BTreeSet<Vec<u8>>,
+    pub inputs: Rc<BTreeSet<Vec<u8>>>,
 }
 
 #[derive(Debug)]
@@ -84,6 +84,16 @@ impl<I, E> Control<I, E> {
     }
 }
 
+/// A repeat is confined to one reader. Reconciliation requires matching
+/// whole-image evidence for the same declaration. A reader-only result
+/// cannot by itself replace the cached judgment.
+#[derive(Debug)]
+pub enum Retry<E> {
+    Rejected,
+    Disagreed,
+    Reconciled { reader: Reader, evidence: E },
+}
+
 /// The caller supplies the real image builder and judge. Project must not
 /// change the control, even on failure. All forward images use the same
 /// plan and base files, without file creation, pins or key-adding repairs.
@@ -106,13 +116,16 @@ pub trait Driver {
     fn judged_id(&self, original: ImageId, _judgment: &Judgment<Self::Evidence>) -> ImageId {
         original
     }
-    /// Re-run this one reader and update both its answer and the evidence.
+    /// Aggregate obligations can block publication even when every reader
+    /// is accepted. Such a block is never charged to individual readers.
+    fn gate(&self, judgment: &Judgment<Self::Evidence>) -> bool;
+    /// Re-run this one reader without mutating the cached judgment.
     fn retry(
         &mut self,
         image: &Self::Image,
         reader: Digest,
-        judgment: &mut Judgment<Self::Evidence>,
-    ) -> Result<(), Self::Error>;
+        judgment: &Judgment<Self::Evidence>,
+    ) -> Result<Retry<Self::Evidence>, Self::Error>;
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,
@@ -146,6 +159,8 @@ pub enum Stop {
     Published,
     Rejected,
     RegressionWithoutDifference,
+    ReaderRetryDisagreed,
+    GateRejected,
     BudgetExhausted,
 }
 
@@ -155,6 +170,8 @@ impl Stop {
             Self::Published => "published",
             Self::Rejected => "rejected",
             Self::RegressionWithoutDifference => "regression_without_difference",
+            Self::ReaderRetryDisagreed => "reader_retry_disagreed",
+            Self::GateRejected => "gate_rejected",
             Self::BudgetExhausted => "budget_exhausted",
         }
     }
@@ -199,8 +216,8 @@ pub struct Generation {
     pub untargeted: u64,
 }
 
-/// Published means that the final whole-image judgment accepted every reader.
-/// The caller still applies the ordinary publication gate. On error or stopped
+/// Published means the final judgment accepted every reader and passed the
+/// ordinary publication gate on that same image. On error or stopped
 /// search never publish. The cache drops on return, leaving the control's
 /// judgment uniquely owned.
 #[derive(Debug)]

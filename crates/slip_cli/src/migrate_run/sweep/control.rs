@@ -29,7 +29,12 @@ struct Prepared {
 
 // Every field here can change when trying a different half of a bundle.
 // The judgment cache, run counters and declaration discoveries are shared.
+type InitialSites = BTreeMap<Site, slip_reduce::ladder::Ladder>;
+type ReaderFiles = Rc<BTreeSet<Vec<u8>>>;
+
 struct Frame {
+    initial: Option<Rc<InitialSites>>,
+    removed: BTreeSet<Site>,
     ladders: Ladders,
     trials: Trials,
     local: BTreeSet<Digest>,
@@ -41,10 +46,13 @@ struct Frame {
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     missing_view: BTreeMap<Site, Site>,
     checked: BTreeMap<Site, SiteAnswer>,
+    initial_answers: Vec<Option<SiteAnswer>>,
 }
 impl Frame {
     fn capture(p: &Projection) -> Self {
         Self {
+            initial: None,
+            removed: BTreeSet::new(),
             ladders: p.ladders.clone(),
             trials: p.trials.clone(),
             local: p.pins.clone(),
@@ -56,10 +64,33 @@ impl Frame {
             nominations: p.nominations.clone(),
             missing_view: p.missing_view.clone(),
             checked: p.checked_slots.clone(),
+            initial_answers: vec![],
         }
+    }
+    // Prepared projections are short lived. Judgments, by contrast, are
+    // retained to the end of the sweep. Store their sites relative to one
+    // immutable initial map, including a tombstone for any removed site.
+    fn cached(p: &Projection, initial: &Rc<InitialSites>) -> Self {
+        let mut frame = Self::capture(p);
+        frame.removed =
+            initial.keys().filter(|s| !p.ladders.sites.contains_key(*s)).cloned().collect();
+        frame.ladders.sites.retain(|at, l| initial.get(at) != Some(l));
+        frame.initial_answers = initial.keys().map(|at| frame.checked.remove(at)).collect();
+        frame.initial = Some(initial.clone());
+        frame
     }
     fn restore(&self, p: &mut Projection) {
         p.ladders.clone_from(&self.ladders);
+        if let Some(initial) = &self.initial {
+            p.ladders.sites.extend(
+                initial
+                    .iter()
+                    .filter(|(s, _)| {
+                        !self.removed.contains(*s) && !self.ladders.sites.contains_key(*s)
+                    })
+                    .map(|(s, l)| (s.clone(), l.clone())),
+            );
+        }
         p.trials.clone_from(&self.trials);
         p.pins.clone_from(&self.local);
         p.shared_writes.clone_from(&self.shared);
@@ -70,6 +101,14 @@ impl Frame {
         p.nominations.clone_from(&self.nominations);
         p.missing_view.clone_from(&self.missing_view);
         p.checked_slots.clone_from(&self.checked);
+        if let Some(initial) = &self.initial {
+            p.checked_slots.extend(
+                initial
+                    .keys()
+                    .zip(&self.initial_answers)
+                    .filter_map(|(at, v)| v.map(|v| (at.clone(), v))),
+            );
+        }
         p.nomination_votes.clear();
         p.directive_skips.clear();
     }
@@ -88,6 +127,8 @@ struct Engine<'a, 'b> {
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
     changes: BTreeMap<Delta, Change>,
+    initial: Rc<InitialSites>,
+    input_sets: BTreeMap<protocol::Digest, ReaderFiles>,
 }
 impl protocol::Driver for Engine<'_, '_> {
     type Image = Prepared;
@@ -109,22 +150,26 @@ impl protocol::Driver for Engine<'_, '_> {
     ) -> protocol::ImageId {
         protocol::ImageId { declared: answer.evidence.declared_id.0, ..original }
     }
+    fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
+        answer.evidence.ready
+    }
     fn retry(
         &mut self,
         image: &Prepared,
         reader: protocol::Digest,
-        answer: &mut protocol::Judgment<Measured>,
-    ) -> Result<()> {
+        answer: &protocol::Judgment<Measured>,
+    ) -> Result<protocol::Retry<Measured>> {
         let retry = self.evaluate(image, Some((Digest(reader), &answer.evidence)))?;
+        // The publication evidence is folded across observers. A different
+        // result for just one of them cannot certify that original fold.
         if retry.readers.get(&reader).is_some_and(|r| r.accepted) {
-            // A one-reader comparison cannot authorize publication. The
-            // verdict and all claims must refer to a single complete pass.
-            *answer = self.evaluate(image, None)?;
+            Ok(protocol::Retry::Disagreed)
+        } else {
+            Ok(protocol::Retry::Rejected)
         }
-        Ok(())
     }
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
-        self.next_units(c, ledger)
+        Ok(self.next_units(c, ledger))
     }
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
         c.judgment.evidence.frame.restore(self.p);
@@ -175,6 +220,8 @@ pub(super) fn run(
         && basis.pre_image_gaps(driver, err)?.is_empty();
     let counts = Counts { joined: p.ladders.sites.len() as u64, ..Counts::default() };
     let mut engine = Engine {
+        initial: Rc::new(p.ladders.sites.clone()),
+        input_sets: BTreeMap::new(),
         p: &mut p,
         basis,
         offers,
@@ -243,7 +290,7 @@ pub(super) fn run(
             stop = if image.unchanged { "base_verified" } else { "refusal_free" };
         }
         gate = Some(m.verdict);
-        refutations = m.blame.refutations;
+        refutations = m.refutations;
     }
     let mut pass =
         p.finish(winner, stop, counts, None, gate, context.table, &owned, judges, 1, refutations);
@@ -251,4 +298,45 @@ pub(super) fn run(
         fields.push(("judged_control".into(), report));
     }
     Ok(Outcome::Done(Box::new(pass)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_reduce::ladder::{Piece, Proposal};
+
+    #[test]
+    fn wp550_cached_frame_restores_added_removed_and_replaced_sites() {
+        let mut p = Projection::default();
+        let at = |i| site(b"/h", i, i + 1);
+        let mut offers = Proposals::default();
+        for i in 0..100 {
+            offers.add(Proposal {
+                site: at(i),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![Digest([1; 32])],
+                unit: vec![],
+            });
+            p.checked_slots.insert(at(i), SiteAnswer::Confirmed);
+        }
+        p.ladders = offers.reduce(|_, _| Base { rank: 1, start: false });
+        let initial = Rc::new(p.ladders.sites.clone());
+        let original = Frame::cached(&p, &initial);
+        assert!(original.ladders.sites.is_empty() && original.checked.is_empty());
+        p.ladders.undo(&at(1));
+        let moved = p.ladders.sites.remove(&at(2)).unwrap();
+        p.ladders.sites.insert(at(101), moved);
+        p.checked_slots.remove(&at(2));
+        p.checked_slots.insert(at(101), SiteAnswer::Refuted);
+        let changed = Frame::cached(&p, &initial);
+        assert_eq!(changed.ladders.sites.len(), 2);
+        assert_eq!(changed.checked.len(), 1);
+        let captured = (p.ladders.clone(), p.checked_slots.clone());
+        original.restore(&mut p);
+        assert_eq!(p.ladders.sites, *initial);
+        assert_eq!(p.checked_slots.len(), 100);
+        assert!(p.checked_slots.values().all(|a| *a == SiteAnswer::Confirmed));
+        changed.restore(&mut p);
+        assert_eq!((p.ladders, p.checked_slots), captured);
+    }
 }

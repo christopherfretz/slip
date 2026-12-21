@@ -10,7 +10,8 @@ type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, BTreeSet<protocol::Dig
 
 pub(super) struct Measured {
     pub(super) frame: Frame,
-    pub(super) blame: blame::Round,
+    pub(super) failures: BTreeMap<Site, &'static str>,
+    pub(super) refutations: Vec<crate::migrate_run::issues::Issue>,
     pub(super) verdict: publication::Verdict,
     pub(super) refuted: withdraw::Refuted,
     pub(super) evidence: Evidence,
@@ -50,11 +51,16 @@ impl Engine<'_, '_> {
         let basis = Basis { selected, ..*self.basis };
         let overlay_id = Digest(image.id.overlay);
         let overlay = Image::overlay(overlay_id, Arc::clone(&image.overlay));
-        let created = self
-            .discovered
-            .get(&overlay_id)
-            .cloned()
-            .unwrap_or_else(|| self.p.trials.created(&image.set));
+        let created = if retry.is_some() {
+            // Replay the advertisement of the original whole judgment,
+            // including shadows discovered there, not a later projection.
+            self.p.trials.created(&image.set)
+        } else {
+            self.discovered
+                .get(&overlay_id)
+                .cloned()
+                .unwrap_or_else(|| self.p.trials.created(&image.set))
+        };
         let mut cpu = 0;
         let round = if retry.is_some() {
             self.driver.take_gate_round()?
@@ -153,22 +159,16 @@ impl Engine<'_, '_> {
             p.splits.clone_from(&blame.splits);
         }
         let mut ready = whole
-            && !evidence.incomplete
-            && image.choices.len() == image.sites.len()
-            && publishable(
+            && gate(
+                p,
+                image,
+                &evidence,
                 &checked,
                 &verdict,
-                image.choices.len(),
                 self.basis.plan.observers.len(),
-            )
-            && p.withdrawal.retired.values().all(|set| set.is_subset(&base_readers))
-            && blame.can_accept();
-        if ready {
-            for slot in p.trials.missing_imports(&image.set) {
-                blame.missing_import(slot);
-            }
-            ready = blame.can_accept();
-        }
+                &base_readers,
+                &mut blame,
+            );
         let mut requests = Requests::new();
         let mut readers = answers(
             &report,
@@ -185,13 +185,6 @@ impl Engine<'_, '_> {
                 readers.entry(o.id.0).or_default();
             }
             ready &= readers.values().all(|r| r.accepted);
-            // A global failure with no per-reader target cannot approve the
-            // image. Never invent a requester for it.
-            if !ready && readers.values().all(|r| r.accepted) {
-                for r in readers.values_mut() {
-                    r.accepted = false;
-                }
-            }
             let id = Digest(image.id.overlay);
             record(&mut self.counts, &checked, round, cpu, id, &blame);
             p.blame.push(blame.json(round, &id, &checked, &report));
@@ -207,9 +200,20 @@ impl Engine<'_, '_> {
                 p.flush(self.basis, round, &self.counts, p.withdrawal.start)?;
             }
         }
-        let frame = Frame::capture(p);
-        let evidence =
-            Measured { frame, blame, verdict, refuted, evidence, ready, requests, declared_id };
+        let frame = Frame::cached(p, &self.initial);
+        share_inputs(&mut readers, &mut self.input_sets);
+        let evidence = placement(evidence);
+        let evidence = Measured {
+            frame,
+            failures: blame.failures,
+            refutations: blame.refutations,
+            verdict,
+            refuted,
+            evidence,
+            ready,
+            requests,
+            declared_id,
+        };
         Ok(protocol::Judgment { evidence, readers })
     }
 }
@@ -339,7 +343,7 @@ fn answers(
             && !verdict.no_pre_image.contains(&id)
             && !blame.no_verdict.contains(&id)
             && (o.tier == MigrationTier::Unchanged || checked.parsed_readers.contains(&id));
-        reader.inputs = opened.unwrap_or_default();
+        reader.inputs = Rc::new(opened.unwrap_or_default());
         diagnostic_rows(blame, id, reader, requests);
         if verdict.rejected.contains_key(&id) {
             for f in report.ladder_findings(&id) {
@@ -394,4 +398,52 @@ fn answers(
         }
     }
     readers
+}
+
+// Retain only what the census and published creation list consume. The
+// per-image diagnostic records have already been reduced to reader rows.
+fn placement(evidence: Evidence) -> Evidence {
+    Evidence {
+        placement: evidence.placement,
+        created: evidence.created,
+        missing: evidence.missing,
+        ..Default::default()
+    }
+}
+
+fn share_inputs(
+    readers: &mut BTreeMap<protocol::Digest, protocol::Reader>,
+    input_sets: &mut BTreeMap<protocol::Digest, ReaderFiles>,
+) {
+    for (&id, r) in readers {
+        if let Some(paths) = input_sets.get(&id).filter(|p| **p == r.inputs) {
+            r.inputs = paths.clone();
+        } else {
+            input_sets.insert(id, r.inputs.clone());
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gate(
+    p: &Projection,
+    image: &Prepared,
+    evidence: &Evidence,
+    checked: &MigrationReport,
+    verdict: &publication::Verdict,
+    observers: usize,
+    base_readers: &BTreeSet<Digest>,
+    blame: &mut blame::Round,
+) -> bool {
+    if evidence.incomplete
+        || image.choices.len() != image.sites.len()
+        || !publishable(checked, verdict, image.choices.len(), observers)
+        || !p.withdrawal.retired.values().all(|set| set.is_subset(base_readers))
+    {
+        return false;
+    }
+    for slot in p.trials.missing_imports(&image.set) {
+        blame.missing_import(slot);
+    }
+    blame.can_accept()
 }

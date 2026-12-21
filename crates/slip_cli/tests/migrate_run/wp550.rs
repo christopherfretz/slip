@@ -13,8 +13,8 @@ fn imports(n: usize, harm: bool) {
         let header = format!(
             "namespace acme {{ int Name{i}(double); }}\nnamespace legacy {{ inline int Name{i}(int){{return 1;}} }}\nnamespace legacy {{ inline int other{i}(){{return 4;}} }}\nnamespace legacy {{ int extra{i}(); }}\n#define USE{i}(acme) legacy::Name{i}(42)\n"
         );
-        (if i == 0 { &mut source } else { &mut independent })
-            .push_str(&format!("#include \"{name}\"\nint value{i}=USE{i}(arg);\n"));
+        let body = if i == 0 { &mut source } else { &mut independent };
+        writeln!(body, "#include \"{name}\"\nint value{i}=USE{i}(arg);").unwrap();
         files.push((name, header));
     }
     if n > 1 {

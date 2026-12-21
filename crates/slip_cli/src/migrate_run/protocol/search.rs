@@ -1,7 +1,7 @@
 //! One control, one cache of whole judgments, and a stack of pending halves.
 use super::{
     BTreeMap, BTreeSet, Control, Decision, Digest, Driver, Files, Generation, ImageId, Judgment,
-    Ledger, Outcome, Rc, Reader, Readers, State, Stop, Trial, Unit, UnitId,
+    Ledger, Outcome, Rc, Reader, Readers, Retry, State, Stop, Trial, Unit, UnitId,
 };
 
 type Judged<E> = (ImageId, Rc<Judgment<E>>);
@@ -131,7 +131,6 @@ impl<D: Driver> Search<'_, D> {
                     continue;
                 }
                 if !self.trial(control, &batch, &mut halves, &mut generation)? {
-                    self.out.stop = Stop::RegressionWithoutDifference;
                     self.out.forward_stop = self.out.stop.as_str();
                     break;
                 }
@@ -141,7 +140,10 @@ impl<D: Driver> Search<'_, D> {
             generation.control = Some(control.id);
             generation.accepted.clone_from(&control.accepted);
             self.out.generations.push(generation);
-            if self.out.stop == Stop::RegressionWithoutDifference {
+            if matches!(
+                self.out.stop,
+                Stop::RegressionWithoutDifference | Stop::ReaderRetryDisagreed
+            ) {
                 return Ok(false);
             }
         }
@@ -193,23 +195,15 @@ impl<D: Driver> Search<'_, D> {
             if before.accepted
                 && !after.accepted
                 && !changed_input(&after.inputs, previous, current)
+                && let Some(stop) = self.retry_reader(&image, id, reader, &mut judgment)?
             {
-                // A cached answer has no other owner here: this image is not
-                // the control, and queued halves store no evidence.
-                self.cache.remove(&id);
-                let answer = Rc::get_mut(&mut judgment)
-                    .expect("only cache holds a second judgment reference");
-                self.driver.retry(&image, reader, answer)?;
-                self.out.reader_retries += 1;
-                self.cache.insert(id, Rc::clone(&judgment));
-                if !judgment.readers.get(&reader).is_some_and(|r| r.accepted) {
-                    self.out.states.push(State::Charge);
-                    self.out.ledger.decline(batch, "regression_without_difference");
-                    self.out.failure_readers.insert(reader);
-                    trial.regressed.insert(reader);
-                    trial.suspects.insert(reader, BTreeSet::new());
-                    return Ok(false);
-                }
+                self.out.stop = stop;
+                self.out.states.push(State::Charge);
+                self.out.ledger.decline(batch, stop.as_str());
+                self.out.failure_readers.insert(reader);
+                trial.regressed.insert(reader);
+                trial.suspects.insert(reader, BTreeSet::new());
+                return Ok(false);
             }
         }
         compare(&control.judgment, &judgment, trial);
@@ -223,6 +217,35 @@ impl<D: Driver> Search<'_, D> {
             self.charge(control, batch, &image, &judgment, trial, halves)?;
         }
         Ok(true)
+    }
+
+    fn retry_reader(
+        &mut self,
+        image: &D::Image,
+        id: ImageId,
+        reader: Digest,
+        answer: &mut Rc<Judgment<D::Evidence>>,
+    ) -> Result<Option<Stop>, D::Error> {
+        self.out.reader_retries += 1;
+        let (corrected, evidence) = match self.driver.retry(image, reader, answer)? {
+            Retry::Rejected => return Ok(Some(Stop::RegressionWithoutDifference)),
+            Retry::Disagreed => return Ok(Some(Stop::ReaderRetryDisagreed)),
+            Retry::Reconciled { reader, evidence } => (reader, evidence),
+        };
+        if !corrected.accepted {
+            return Ok(Some(Stop::RegressionWithoutDifference));
+        }
+        // Never replace other readers or index a changed declaration under
+        // the old key. A successful correction also fixes the cached answer.
+        let mut readers = answer.readers.clone();
+        readers.insert(reader, corrected);
+        let updated = Judgment { evidence, readers };
+        if self.driver.judged_id(id, &updated).declared != id.declared {
+            return Ok(Some(Stop::ReaderRetryDisagreed));
+        }
+        *answer = Rc::new(updated);
+        self.cache.insert(id, Rc::clone(answer));
+        Ok(None)
     }
 
     fn retreat(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
@@ -242,6 +265,10 @@ impl<D: Driver> Search<'_, D> {
                 return Ok(());
             }
             replace(control, image, id, answer);
+        }
+        if !self.driver.gate(&control.judgment) {
+            self.out.stop = Stop::GateRejected;
+            return Ok(());
         }
         self.out.states.push(State::Publish);
         self.out.stop = Stop::Published;
@@ -360,7 +387,7 @@ impl<D: Driver> Search<'_, D> {
                     let inputs = readers
                         .iter()
                         .chain([improved])
-                        .flat_map(|id| &answer.readers[id].inputs)
+                        .flat_map(|id| answer.readers[id].inputs.iter())
                         .map(|path| (path.clone(), full.get(path).copied()))
                         .collect();
                     let regression =

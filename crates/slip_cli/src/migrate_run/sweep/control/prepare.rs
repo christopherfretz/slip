@@ -1,11 +1,8 @@
 //! Materialize the actual image before searching the judgment cache.
 use super::*;
 impl Engine<'_, '_> {
-    pub(super) fn prepare(&mut self, initial: Option<Digest>) -> Result<Option<Prepared>> {
+    fn edits(&mut self, initial: Option<Digest>) -> Result<Option<(Digest, EditSet, bool)>> {
         let basis = self.basis;
-        let movers = &self.movers;
-        let context = self.context;
-        let previous_stays = BTreeSet::new();
         self.p.trials.share_anchors(&mut self.p.ladders);
         let (id, set) = if let Some(first_id) = initial {
             (first_id, basis.ordinary.clone())
@@ -37,6 +34,33 @@ impl Engine<'_, '_> {
         if unchanged && basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(None);
         }
+        Ok(Some((id, set, unchanged)))
+    }
+    // Rechecking definition candidates changes the expected keys. Confine
+    // this to a copy so even a failed projection leaves the control intact.
+    fn rechecked(&self, applied: &BTreeSet<Digest>) -> Result<Option<Offers>> {
+        let mut offers = self.offers.clone();
+        let affected =
+            self.basis
+                .tracks
+                .iter()
+                .filter(|t| {
+                    t.inputs.iter().any(|path| {
+                        self.context.table.declarations.get(path).is_some_and(|keys| {
+                            keys.iter().any(|row| !row.keys.is_disjoint(applied))
+                        })
+                    })
+                })
+                .map(|t| t.observer)
+                .collect();
+        let live = self.movers.difference(applied).copied().collect();
+        let refusal =
+            offers.recheck_definitions(self.basis, self.context.rule, &live, &affected)?;
+        Ok(refusal.is_none().then_some(offers))
+    }
+    pub(super) fn prepare(&mut self, initial: Option<Digest>) -> Result<Option<Prepared>> {
+        let basis = self.basis;
+        let Some((id, set, unchanged)) = self.edits(initial)? else { return Ok(None) };
         let stays = self
             .p
             .pins
@@ -44,32 +68,17 @@ impl Engine<'_, '_> {
             .chain(&self.p.shared_writes)
             .copied()
             .collect();
-        let applied = if unchanged { movers } else { &stays };
-        if applied != &previous_stays {
-            let delta: BTreeSet<_> =
-                applied.symmetric_difference(&previous_stays).copied().collect();
-            let affected = basis
-                .tracks
-                .iter()
-                .filter(|t| {
-                    t.inputs.iter().any(|path| {
-                        context.table.declarations.get(path).is_some_and(|keys| {
-                            keys.iter().any(|row| !row.keys.is_disjoint(&delta))
-                        })
-                    })
-                })
-                .map(|t| t.observer)
-                .collect();
-            let live = movers.difference(applied).copied().collect();
-            if let Some(failure) =
-                self.offers.recheck_definitions(basis, context.rule, &live, &affected)?
-            {
-                let _ = failure;
-                return Ok(None);
-            }
-        }
-        let actions = self.offers.sweep_actions(&self.p.ladders);
-        let mut choices = self.offers.sweep_choices(&actions);
+        let applied = if unchanged { &self.movers } else { &stays };
+        let local;
+        let offers = if applied.is_empty() {
+            &*self.offers
+        } else {
+            let Some(rechecked) = self.rechecked(applied)? else { return Ok(None) };
+            local = rechecked;
+            &local
+        };
+        let actions = offers.sweep_actions(&self.p.ladders);
+        let mut choices = offers.sweep_choices(&actions);
         choices.retain(|site, choice| {
             let Some(retired) = self.p.withdrawal.retired.get(&site.physical()) else {
                 return true;
