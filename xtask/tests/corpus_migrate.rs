@@ -7010,3 +7010,5 @@ fn wp287_verify_blame_lines_and_json() {
         assert!(migrate::verify_blame(&json::parse(bad).unwrap()).is_err());
     }
 }
+#[path = "zz_wp492_harness.rs"]
+mod zz_wp492_harness;
