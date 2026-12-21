@@ -530,17 +530,30 @@ pub(crate) fn fold(
             )?;
         }
         for slot in &ladders.repairs {
-            let Ok(file) = edits.files.binary_search_by(|f| f.path.cmp(&slot.path)) else {
-                continue;
-            };
             let ladder = &ladders.sites[&crate::ladder::Site::Insert(slot.clone())];
             let crate::ladder::Rung::Write { token: Some(token), pieces } = ladder.chosen() else {
                 continue;
             };
+            // A kept directive can be this reader's only repair in a
+            // file with no map claim. Use the reader's recorded input
+            // identity for that write, just as for a macro body.
+            let file = if let Ok(i) = edits.files.binary_search_by(|f| f.path.cmp(&slot.path)) {
+                &edits.files[i]
+            } else {
+                let Some(inputs) = &shard.inputs else { continue };
+                let Ok(i) = inputs.binary_search_by(|f| f.path.cmp(&slot.path)) else { continue };
+                let f = &inputs[i];
+                put(
+                    records,
+                    Key::File { path: f.path.clone(), size: f.size, content: f.content },
+                    Val::File,
+                )?;
+                f
+            };
             if !ctx.request.ownership.is_owned(&slot.path)
                 || token.lo >= token.hi
-                || token.hi > edits.files[file].size
-                || slot.at > edits.files[file].size
+                || token.hi > file.size
+                || slot.at > file.size
             {
                 return Err("invalid migration repair placement".into());
             }

@@ -91,13 +91,16 @@ fn wp534_out_of_line_definition_reports_the_unrouted_parameters_and_body() {
     );
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
-    assert_eq!(passes.len(), 4);
-    assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
+    assert_eq!(passes.len(), 6);
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(4));
     assert_eq!(get_str(&result, "stop_reason"), Some("incomplete_verification"));
     assert_eq!(rows(ladder, "aliases").len(), 0);
     assert_eq!(rows(&result, "frozen_observers").len(), 1);
-    assert_eq!(get_str(&rows(ladder, "elements")[0], "state"), Some("accepted"));
-    let remaining = &passes[1];
+    let elements = rows(ladder, "elements");
+    assert_eq!(get_str(&elements[0], "kind"), Some("directive_pair"));
+    assert_eq!(get_str(&elements[0], "state"), Some("reverted"));
+    assert_eq!(get_str(&elements[1], "state"), Some("accepted"));
+    let remaining = &passes[3];
     assert_eq!(remaining.get("unattributed_only"), Some(&Value::Bool(true)));
     let counts = remaining.get("unattributed_by_cause").unwrap();
     let absent = counts.get("no_unique_preimage_site").unwrap();
@@ -147,9 +150,13 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    // Both original directives need openings on the rollback. The
-    // first pin loses that context and is offered again on the new map.
-    assert_eq!(passes.len(), 6);
+    // WP-537 adds the new nominee locally after restoring both openings.
+    assert_eq!(passes.len(), 7);
+    assert!(rows(ladder, "pins").is_empty());
+    assert!(
+        rows(ladder, "elements").iter().any(|e| get_str(e, "kind") == Some("directive_pair")
+            && get_str(e, "state") == Some("accepted"))
+    );
     assert_eq!(get_str(passes[2].get("isolation").unwrap(), "stage"), Some("control"));
     let call = rows(&passes[1], "refutations")
         .iter()
@@ -179,8 +186,8 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::First;"));
     assert!(!patch.contains("using ::acme::Name;"));
-    assert!(rows(&passes[5], "refutations").is_empty());
-    assert_eq!(passes[5].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[6], "refutations").is_empty());
+    assert_eq!(passes[6].get("overlay"), result.get("overlay"));
     wp343_compile_image(
         "wp534-ambiguity",
         &root.join("src"),

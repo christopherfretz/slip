@@ -4,7 +4,7 @@ use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::*;
 
-fn ambiguous_image(reverse: bool, stay: bool) -> String {
+fn ambiguous_image(reverse: bool, stay: bool, qualified: bool) -> String {
     let root = test_root("wp517-ambiguity");
     let header = "namespace acme { int Name(double); }\n\
                   namespace legacy { inline int Name(int){return 1;} }\n\
@@ -15,10 +15,17 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
     let generated = root.join("src/gen.inc");
     let result = run_configured(
         &root,
-        "5",
+        "8",
         source,
         if stay { "stay legacy::Name\n" } else { "" },
-        &[("def.h", header), ("gen.inc", "int value=Name(42);\n"), ("third.cpp", other)],
+        &[
+            ("def.h", header),
+            (
+                "gen.inc",
+                if qualified { "int value=legacy::Name(42);\n" } else { "int value=Name(42);\n" },
+            ),
+            ("third.cpp", other),
+        ],
         &["--site-ladders", "--rebuilt", generated.to_str().unwrap()],
         |db| {
             if reverse {
@@ -41,8 +48,16 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
                 && get_str(r.get("evidence").unwrap(), "message")
                     .is_some_and(|s| s.contains("ambiguous"))
         }));
-        assert_eq!(rows(ladder, "pins").len(), 1);
-        assert!((2..=5).contains(&get_u64(ladder, "judge_rounds").unwrap()));
+        if qualified {
+            assert_eq!(rows(ladder, "pins").len(), 1);
+            assert_eq!(get_u64(ladder, "judge_rounds"), Some(6));
+        } else {
+            // WP-537 can repair the unqualified use locally without
+            // importing the overload into the other reader's scope.
+            assert!(rows(ladder, "pins").is_empty());
+            assert_eq!(get_str(element(ladder, "directive_pair"), "state"), Some("accepted"));
+            assert_eq!(blame.len(), 6);
+        }
     }
     assert!(rows(ladder, "aliases").is_empty());
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
@@ -51,7 +66,12 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
     assert_eq!(blame.last().unwrap().get("overlay"), result.get("overlay"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int other(){return 4;} }"), "{patch}");
-    assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")));
+    if qualified || stay {
+        assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")));
+    } else {
+        assert!(patch.contains("+namespace acme { inline int Name(int)"));
+        assert!(patch.contains("using namespace legacy; using namespace ::acme;"));
+    }
     wp343_compile_image(
         "wp517-ambiguity",
         &root.join("src"),
@@ -63,8 +83,9 @@ fn ambiguous_image(reverse: bool, stay: bool) -> String {
 }
 
 pub(super) fn ambiguity(reverse: bool) {
-    let expected = ambiguous_image(reverse, true);
-    assert_eq!(ambiguous_image(reverse, false), expected);
+    let expected = ambiguous_image(reverse, true, true);
+    assert_eq!(ambiguous_image(reverse, false, true), expected);
+    ambiguous_image(reverse, false, false);
 }
 
 #[test]
@@ -243,7 +264,7 @@ fn check_shared_checkpoint(dir: &Path, pass: &Value, trial: &Value, spent: u64) 
     let ladder = doc.get("site_ladders").unwrap();
     let alias = element(ladder, "old_spelling_alias");
     assert_eq!(rows(alias, "requesters"), rows(trial, "requesters"));
-    assert_eq!(get_u64(ladder, "spent_repairs"), Some(spent));
+    assert_eq!(get_u64(ladder, "spent_repairs"), Some(2 + spent));
     if spent == 0 {
         assert!(rows(alias, "spent_repairs").is_empty());
     } else {
@@ -308,9 +329,20 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }
             assert_eq!(rows(request, "readers"), std::slice::from_ref(observer));
         }
         let passes = rows(ladder, "blame");
-        check_shared_checkpoint(&dir, &passes[0], trial, 0);
-        check_shared_checkpoint(&dir, &passes[1], trial, 1);
-        let changed: Vec<_> = rows(&passes[1], "refutations")
+        // Neither source has another map edit. Both directive additions
+        // must reach the image and fail before the shared alias is tried.
+        assert_eq!(passes.len(), 5);
+        assert_ne!(passes[0].get("overlay"), passes[1].get("overlay"));
+        assert_eq!(
+            rows(&passes[1], "refutations")
+                .iter()
+                .filter(|r| get_str(r, "reason") == Some("directive_pair"))
+                .count(),
+            2
+        );
+        check_shared_checkpoint(&dir, &passes[2], trial, 0);
+        check_shared_checkpoint(&dir, &passes[3], trial, 1);
+        let changed: Vec<_> = rows(&passes[3], "refutations")
             .iter()
             .filter(|r| get_str(r.get("evidence").unwrap(), "kind") == Some("Changed"))
             .collect();
@@ -323,7 +355,7 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }
         assert!(rows(ladder, "aliases").is_empty());
         assert!(rows(&result, "frozen_observers").is_empty());
         let last = passes.last().unwrap();
-        assert_ne!(last.get("verify_round"), passes[1].get("verify_round"));
+        assert_ne!(last.get("verify_round"), passes[3].get("verify_round"));
         assert!(rows(last, "refutations").is_empty() && rows(last, "no_verdict").is_empty());
         assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -567,6 +599,11 @@ fn wp517_many_requests_share_one_alias_during_pin_rollback() {
 
 #[test]
 fn wp517_third_reader_changed_call_blames_the_introduction_at_its_exact_binding() {
+    silent_change(true);
+    silent_change(false);
+}
+
+fn silent_change(qualified: bool) {
     // Moving Name(int) strands a rebuilt caller. The repair imports
     // Name(Child) too. Third.cpp parses but switches from Name(Base)
     // to the imported overload without any diagnostic.
@@ -583,10 +620,26 @@ namespace legacy { inline int anchor(){return 4;} }
         "8",
         "#include \"def.h\"\nusing namespace legacy;\n#include \"data.h\"\nusing namespace acme;\nnamespace legacy { int spare(){return 4;} }\n",
         "stay legacy::anchor\n",
-        &[("def.h", header), ("data.h", "int value=Name(42);\n"), ("Third.cpp", third)],
+        &[
+            ("def.h", header),
+            (
+                "data.h",
+                if qualified { "int value=legacy::Name(42);\n" } else { "int value=Name(42);\n" },
+            ),
+            ("Third.cpp", third),
+        ],
         &["--site-ladders", "--rebuilt", root.join("src/data.h").to_str().unwrap()],
     );
     let ladder = report(&result);
+    if !qualified {
+        assert_eq!(get_str(element(ladder, "directive_pair"), "state"), Some("accepted"));
+        assert_eq!(rows(ladder, "blame").len(), 2);
+        assert!(rows(ladder, "pins").is_empty() && rows(ladder, "aliases").is_empty());
+        let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);
+        assert!(patch.contains("using namespace legacy; using namespace ::acme;"));
+        assert!(!patch.contains("+++ Third.cpp"));
+        return;
+    }
     let trial = element(ladder, "old_spelling_alias");
     let bad = unit(&result, "/Third.cpp").get("observer").unwrap();
     let passes = rows(ladder, "blame");
@@ -613,21 +666,11 @@ namespace legacy { inline int anchor(){return 4;} }
     assert_eq!(cost.get("reader"), Some(bad));
     assert_eq!(rows(cost, "elements"), std::slice::from_ref(trial.get("id").unwrap()));
     assert_eq!(get_str(trial, "state"), Some("refuted"));
-    // The old requester stays rejected. Its two new findings point
-    // directly into the import. Only Third.cpp is newly rejected.
+    // WP-516 advertises both shadows, so only the silent change in
+    // Third.cpp harms this alias. The requester has no Added finding.
     let requester = unit(&result, "/m.cpp").get("observer").unwrap();
-    let harmed = rows(trial, "harmed_readers");
-    assert_eq!(harmed.len(), 2);
-    assert!(harmed.contains(bad) && harmed.contains(requester));
-    let added: Vec<_> = harm.iter().filter(|r| r.get("reader") == Some(requester)).collect();
-    assert_eq!(added.len(), 2);
-    for r in added {
-        let target = r.get("target").unwrap();
-        assert!(get_str(target, "path").unwrap().ends_with("/def.h"));
-        assert_eq!(get_u64(target, "lo"), get_u64(target, "hi"));
-        assert!(get_str(target, "slot").is_some());
-        assert_eq!(get_str(r.get("evidence").unwrap(), "kind"), Some("Added"));
-    }
+    assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+    assert!(!harm.iter().any(|r| r.get("reader") == Some(requester)));
     let [spent] = rows(trial, "spent_repairs") else { panic!("{trial:?}") };
     assert_eq!(spent.get("verify_round"), passes[1].get("verify_round"));
     let patch = remainder(&root, &result, &["m.cpp", "Third.cpp"]);

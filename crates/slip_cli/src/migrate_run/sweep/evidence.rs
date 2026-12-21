@@ -20,6 +20,8 @@ enum Origin {
 impl Origin {
     fn of(source: &Source, ladders: &Ladders) -> Self {
         match source {
+            // A route may name a read-only use with no ladder of its own.
+            Source::Site(Site::Range(r)) => Self::Site(SiteId::Range(r.clone())),
             Source::Site(at) => Self::Site(SiteId::new(ladders, at, ladders.sites[at].chosen())),
             Source::Unit(k) => Self::Unit(*k),
         }
