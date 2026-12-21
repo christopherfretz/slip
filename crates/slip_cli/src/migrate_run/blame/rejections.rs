@@ -14,6 +14,10 @@ impl Rows {
         id
     }
 
+    pub(in crate::migrate_run) fn count(&self, reader: &Digest, row: &Digest) -> usize {
+        self.0.get(reader).and_then(|rows| rows.get(row)).copied().unwrap_or_default()
+    }
+
     pub(in crate::migrate_run) fn adds(&self, reader: &Digest, control: &Self) -> bool {
         let old = control.0.get(reader);
         self.0.get(reader).is_some_and(|rows| {
@@ -39,7 +43,7 @@ impl Rows {
         self.record(id, &row)
     }
 
-    pub(super) fn finding(&mut self, id: Digest, f: &Finding, image: &Overlay) {
+    pub(super) fn finding(&mut self, id: Digest, f: &Finding, image: &Overlay) -> Digest {
         let mut row = Encoder::new();
         row.u8(1).u8(f.kind as u8).bytes(&f.file);
         for key in [f.key, f.pre, f.post] {
@@ -62,7 +66,7 @@ impl Rows {
                 }
             }
         }
-        self.record(id, &row);
+        self.record(id, &row)
     }
 }
 

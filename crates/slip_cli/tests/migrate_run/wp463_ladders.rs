@@ -1311,9 +1311,24 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
         &["--site-ladders"],
     );
     let ladder = report(&summary);
-    let [first, split, after] = rows(ladder, "blame") else {
-        panic!("expected two directive trials")
+    // WP-534. After the split on legacy, measure the rollback and
+    // isolate the helpful yaml retarget before guarding legacy.
+    let [first, split, control, solo, after] = rows(ladder, "blame") else {
+        panic!("expected the rollback and isolated yaml trial")
     };
+    assert_eq!(rows(control, "refutations"), rows(first, "refutations"));
+    assert_eq!(get_str(control.get("isolation").unwrap(), "stage"), Some("control"));
+    assert_eq!(get_str(solo.get("isolation").unwrap(), "stage"), Some("accepted"));
+    let [trial] = rows(solo, "trial_elements") else { panic!() };
+    let yaml = &rows(ladder, "elements")[get_u64(trial, "element").unwrap() as usize];
+    assert_eq!(get_str(yaml, "kind"), Some("directive_retarget"));
+    assert_eq!(get_str(yaml, "state"), Some("accepted"));
+    assert_eq!(
+        get_u64(yaml.get("origin").unwrap(), "lo"),
+        Some(source.find("yaml;").unwrap() as u64)
+    );
+    assert_eq!(get_u64(trial, "helped"), Some(1));
+    assert_eq!(get_u64(trial, "harmed"), Some(0));
     let rejected = rows(first, "refutations");
     assert_eq!(rejected.len(), 2);
     for name in ["legacy", "yaml"] {

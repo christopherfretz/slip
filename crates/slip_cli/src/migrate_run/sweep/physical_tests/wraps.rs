@@ -322,7 +322,7 @@ fn wp466_withdrawal_settles_both_halves_before_the_next_judge() {
         p.explain,
         format!("adopted\t{MOVING}\tjudge\t2\topening\t/src/n.cpp+10..16\twithdrawal\n")
     );
-    let events = p.withdrawal.json();
+    let events = p.withdrawal.json(&p.trace.ledger.audit.dependencies);
     let event = &events.get("events").unwrap().as_array().unwrap()[0];
     assert_eq!(event.get("writes"), Some(&json_u64(4)));
 }

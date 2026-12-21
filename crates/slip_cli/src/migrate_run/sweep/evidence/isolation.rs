@@ -153,8 +153,15 @@ fn affected(ladders: &Ladders, keys: &BTreeSet<Digest>) -> BTreeMap<Site, Rung> 
 }
 
 impl Isolation {
-    fn compare_rows(&mut self, current: &Baseline, blame: &blame::Round) {
+    fn compare_rows(&mut self, current: &Baseline, blame: &mut blame::Round) {
         if let Some(control) = &self.control {
+            for (&(reader, _), row) in &blame.unlocated {
+                if control.judged.rejected.contains(&reader)
+                    && blame.rejection_rows.count(&reader, row) > control.rows.count(&reader, row)
+                {
+                    blame.new_unlocated.insert(reader);
+                }
+            }
             self.added = current
                 .rejected
                 .intersection(&control.judged.rejected)
@@ -472,6 +479,15 @@ impl Isolation {
     }
 }
 
+impl Audit {
+    // A direct singleton vote already advances the original repair order.
+    // No sibling needs protecting and another rollback repeats the comparison.
+    fn spent_single(&self, round: u64) -> bool {
+        matches!(self.measured.as_slice(), [id] if
+            self.elements[*id].requesters.values().any(|r| r.spent == Some(round)))
+    }
+}
+
 impl Projection {
     pub(in crate::migrate_run) fn project_isolation(&mut self, pins: &[Digest]) -> bool {
         let Some(mut q) = self.trace.isolation.take() else { return false };
@@ -521,6 +537,23 @@ impl Projection {
         ids
     }
 
+    // Carry the ordinary nomination continuation into a rollback. A
+    // rejected retarget may still have a split guard to try first.
+    fn rollback_nomination(&mut self, id: usize, blame: &blame::Round) -> Option<Site> {
+        let e = &self.trace.ledger.audit.elements[id];
+        let slot = e.change.as_ref()?;
+        if let Some(origin) = self.missing_view.remove(slot) {
+            return Some(origin);
+        }
+        let guard =
+            self.guards.contains_key(slot) && self.splits.get(slot).is_some_and(|p| p.len() == 1);
+        let spent = e.kind == "directive_retarget"
+            && e.requesters.values().any(|r| r.spent == Some(self.last_round));
+        (matches!(slot, Site::Range(_))
+            && (blame.failures.get(slot) == Some(&"directive_pair") || spent && !guard))
+            .then(|| slot.clone())
+    }
+
     fn begin_isolation(
         &mut self,
         blame: &mut blame::Round,
@@ -564,6 +597,7 @@ impl Projection {
         let mut missing = BTreeSet::new();
         for &id in &ids {
             let f = Frozen::capture(&self.trace.ledger.audit.elements[id], self, &identity);
+            let missing_view = self.rollback_nomination(id, blame);
             let e = &mut self.trace.ledger.audit.elements[id];
             e.isolation = Some(Evidence {
                 round: self.last_round,
@@ -576,7 +610,6 @@ impl Projection {
                 self.trace.decisions.decided.insert((e.origin.clone(), e.kind));
                 target.retain(|k| !e.keys.contains(k));
             }
-            let missing_view = e.change.as_ref().and_then(|slot| self.missing_view.remove(slot));
             let direct = missing_view.is_some() || e.direct_rejection(blame, &original.projected);
             for slot in &f.slots {
                 self.ladders.undo(slot);
@@ -589,7 +622,7 @@ impl Projection {
                     independent.remove(&Site::Range(r.clone()));
                 }
             }
-            if direct || e.harmed.len() > e.signals.helped.len() {
+            if e.grew || !e.useful() && (direct || e.harmed.len() > e.signals.helped.len()) {
                 e.reject(self.last_round, &BTreeSet::new(), "direct_or_excess_harm");
                 if let Some(at) = missing_view {
                     e.state = "reverted";
@@ -707,7 +740,7 @@ impl Projection {
             let harm: BTreeSet<_> = current
                 .rejected
                 .intersection(&control.judged.accepted)
-                .chain(&q.added)
+                .chain(&blame.new_unlocated)
                 .copied()
                 .collect();
             let active = &q.active;
@@ -716,8 +749,10 @@ impl Projection {
             let mut reject = Vec::new();
             for &id in active {
                 let e = &mut self.trace.ledger.audit.elements[id];
-                if e.direct_rejection(blame, &self.ladders)
-                    || e.harmed.len() > e.signals.helped.len()
+                if e.grew
+                    || (inseparable || !e.useful())
+                        && (e.direct_rejection(blame, &self.ladders)
+                            || e.harmed.len() > e.signals.helped.len())
                     || (inseparable && !harm.is_empty())
                 {
                     let readers = if inseparable { harm.clone() } else { e.harmed.clone() };
@@ -823,8 +858,11 @@ impl Projection {
             q.compare_rows(self.trace.ledger.previous.as_ref().unwrap(), blame);
         }
         let audit = &self.trace.ledger.audit;
+        let grew = audit.measured.iter().any(|&id| audit.elements[id].grew);
+        let spent_single = audit.spent_single(self.last_round);
         let fresh_failed = ongoing.as_ref().is_some_and(|q| q.fresh)
-            && (ongoing.as_ref().is_some_and(|q| !q.added.is_empty())
+            && (grew
+                || !blame.new_unlocated.is_empty()
                 || !blame.newly_rejected.is_empty()
                 || audit
                     .measured
@@ -833,7 +871,9 @@ impl Projection {
         if !audit.measured.is_empty()
             && (fresh_failed
                 || (ongoing.is_none()
-                    && (!blame.uncharged.is_empty() || !blame.new_unlocated.is_empty())))
+                    && ((grew && !spent_single)
+                        || !blame.uncharged.is_empty()
+                        || !blame.new_unlocated.is_empty())))
         {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.

@@ -156,6 +156,19 @@ impl Projection {
                 {
                     self.trace.context.insert(at.clone(), parents.clone());
                 }
+                if blame.sites.get(at).is_none_or(|s| s.readers.is_empty()) {
+                    let observers = tracks
+                        .iter()
+                        .filter(|t| t.inputs.contains(coordinates(at).0))
+                        .filter(|t| {
+                            readers
+                                .get(&t.observer)
+                                .is_some_and(|visible| !visible.is_disjoint(&parents))
+                        })
+                        .map(|t| t.observer)
+                        .collect();
+                    audit.context_readers.insert((round, origin.clone()), observers);
+                }
                 audit.contexts.insert((round, origin), parents);
             }
         }
@@ -241,6 +254,34 @@ impl Audit {
             && self.contexts.get(&key).is_none_or(|parents| self.admissible(parents))
     }
 
+    // Dependency loss is a withdrawal of a proposal. Recording the cause
+    // must never enable the separate file-reset phase or freeze a reader.
+    pub(super) fn withdraw_child(&mut self, id: usize, missing: &Parents) {
+        let e = &self.elements[id];
+        let mut readers = e.signals.readers.clone();
+        for &parent in missing {
+            readers.extend(&self.elements[parent].harmed);
+        }
+        if readers.is_empty() {
+            for (origin, request) in &e.requesters {
+                if let Some(ids) = self.context_readers.get(&(request.round, origin.clone())) {
+                    readers.extend(ids);
+                }
+            }
+        }
+        debug_assert!(!missing.is_empty() && !readers.is_empty());
+        self.dependencies.events.push(json_obj(vec![
+            ("cause", Value::Str("missing_parent".into())),
+            ("verify_round", json_u64(self.judged)),
+            ("evidence_round", json_u64(e.evidence_round)),
+            ("element", json_u64(id as u64)),
+            ("parents", ids(missing)),
+            ("readers", keys(&readers)),
+        ]));
+        self.dependencies.readers.extend(readers);
+        self.elements[id].state = "withdrawn";
+    }
+
     // The unit of isolation is a connected set of proposals that must be
     // tried together. Work iteratively: dependency chains and cycles never
     // recurse. Preserve the previous pin-size ordering for independent ids.
@@ -276,7 +317,19 @@ impl Audit {
     }
 
     pub(super) fn split(&self, decisions: &mut Decisions, ids: &[usize]) {
-        let groups = self.groups(ids);
+        let (helpful, groups): (Vec<_>, Vec<_>) = self
+            .groups(ids)
+            .into_iter()
+            .partition(|g| g.iter().any(|&id| self.elements[id].useful()));
+        // With no lower-priority sibling, keep the fair bisection.
+        let groups = if groups.is_empty() {
+            helpful
+        } else {
+            for group in helpful {
+                decisions.schedule.enqueue(decisions.pass, &group);
+            }
+            groups
+        };
         let (left, right) = groups.split_at(groups.len() / 2);
         for half in [left, right].into_iter().filter(|half| !half.is_empty()) {
             let batch: Vec<_> = half.iter().flatten().copied().collect();
@@ -331,11 +384,14 @@ impl Projection {
         let mut slots = BTreeSet::new();
         let mut reset = BTreeSet::new();
         let mut changed = false;
-        for e in &mut audit.elements {
+        for id in 0..audit.elements.len() {
+            let e = &audit.elements[id];
             if !matches!(e.state, "trial" | "accepted") || e.birth.is_subset(&present) {
                 continue;
             }
-            e.state = "withdrawn";
+            let missing = e.birth.difference(&present).copied().collect();
+            audit.withdraw_child(id, &missing);
+            let e = &audit.elements[id];
             changed = true;
             if e.is_pin() {
                 reset.extend(&e.keys);

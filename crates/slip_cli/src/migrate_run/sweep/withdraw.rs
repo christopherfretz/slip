@@ -18,6 +18,14 @@ pub(super) struct Withdrawal {
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
 }
 
+// Dependency withdrawals belong to the full trial history. A new map
+// replaces the current file resets but keeps these earlier decisions.
+#[derive(Default)]
+pub(super) struct Dependencies {
+    pub(super) events: Vec<Value>,
+    pub(super) readers: BTreeSet<Digest>,
+}
+
 fn path(at: &Site) -> &[u8] {
     match at {
         Site::Range(r) => &r.path,
@@ -55,13 +63,25 @@ impl Withdrawal {
         !self.events.is_empty()
     }
 
-    pub(super) fn json(&self) -> Value {
+    pub(super) fn json(&self, dependencies: &Dependencies) -> Value {
         json_obj(vec![
-            ("readers", ids(self.readers.keys().copied())),
+            (
+                "readers",
+                ids(self
+                    .readers
+                    .keys()
+                    .copied()
+                    .chain(dependencies.readers.iter().copied())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()),
+            ),
             ("entities", ids(self.entities.iter().copied())),
             ("recheck_rounds", Value::Array(self.rechecks.iter().copied().map(json_u64).collect())),
             ("multiple_rechecks", Value::Bool(self.rechecks.len() > 1)),
-            ("events", Value::Array(self.events.clone())),
+            (
+                "events",
+                Value::Array(dependencies.events.iter().chain(&self.events).cloned().collect()),
+            ),
         ])
     }
 }

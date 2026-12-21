@@ -170,12 +170,18 @@ impl Isolation {
     pub(super) fn retire_dependents(&mut self, p: &mut Projection, advanced: bool) {
         let audit = &mut p.trace.ledger.audit;
         self.dependents.retain_mut(|d| {
-            let gone = d.parents.iter().any(|&id| {
-                matches!(
-                    audit.elements[id].state,
-                    "reverted" | "refuted" | "unavailable" | "withdrawn"
-                )
-            });
+            let missing: birth::Parents = d
+                .parents
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    matches!(
+                        audit.elements[id].state,
+                        "reverted" | "refuted" | "unavailable" | "withdrawn"
+                    )
+                })
+                .collect();
+            let gone = !missing.is_empty();
             if !gone && d.applied && advanced {
                 return false;
             }
@@ -183,7 +189,11 @@ impl Isolation {
                 for &id in &d.proposals {
                     let e = &mut audit.elements[id];
                     if e.state != "refuted" {
-                        e.state = if gone { "withdrawn" } else { "parked" };
+                        if gone {
+                            audit.withdraw_child(id, &missing);
+                        } else {
+                            e.state = "parked";
+                        }
                     }
                 }
                 p.trace.predecessors.remove(&d.site);
