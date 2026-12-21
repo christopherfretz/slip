@@ -1,6 +1,6 @@
 //! Run-long observations. A map's cursor, insertion rank and unit number
 //! never cross the boundary as identities. Only completed comparisons
-//! write this ledger. In WP-509 the sweep does not consult it for choices.
+//! write this ledger.
 use super::*;
 use slip_model::edits::Side;
 use slip_model::hash::tagged_digest;
@@ -48,7 +48,7 @@ impl SiteId {
         }
     }
 
-    fn encode(&self, e: &mut Encoder) {
+    pub(super) fn encode(&self, e: &mut Encoder) {
         match self {
             Self::Range(r) => {
                 e.u8(0).bytes(&r.path).uv(r.lo).uv(r.hi);

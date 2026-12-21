@@ -81,6 +81,7 @@ impl Element {
 pub(super) struct Audit {
     elements: Vec<Element>,
     pending: Vec<usize>,
+    measured: Vec<usize>,
     signals: BTreeMap<(u64, Origin), blame::Signals>,
     causes: BTreeMap<Origin, usize>,
     pub(super) replay: Option<u64>,
@@ -209,6 +210,7 @@ impl Audit {
                 ("elements", Value::Array(links)),
             ]));
         }
+        self.measured = trial.iter().copied().filter(|&i| self.elements[i].is_pin()).collect();
         for id in trial {
             let e = &mut self.elements[id];
             let still_refuted = match &e.origin {
@@ -229,5 +231,145 @@ impl Audit {
                 ("harmed_readers", keys(&e.harmed)),
             ]));
         }
+    }
+}
+
+// Decisions use the same participant join and first diagnostic as the audit.
+#[derive(Default)]
+pub(super) struct Decisions {
+    decided: BTreeSet<(Origin, &'static str)>,
+    retry: BTreeSet<usize>,
+    deferred: BTreeSet<(usize, usize)>,
+    halves: std::collections::VecDeque<Vec<usize>>,
+    pub removed: usize,
+}
+
+impl Audit {
+    pub(super) fn decide(
+        &mut self,
+        decisions: &mut Decisions,
+        pins: &BTreeSet<Digest>,
+        blame: &blame::Round,
+        ladders: &Ladders,
+    ) -> Option<BTreeSet<Digest>> {
+        let batch = std::mem::take(&mut self.measured);
+        let mut changed = false;
+        let mut remaining = pins.clone();
+        let lost = blame
+            .newly_rejected
+            .iter()
+            .filter(|r| matches!(r.get("elements"),Some(Value::Array(v)) if v.is_empty()))
+            .count();
+        let halve = batch.len() > 1 && 2 * lost > blame.newly_rejected.len();
+        for &id in &batch {
+            let e = &mut self.elements[id];
+            let direct = match &e.origin {
+                Origin::Site(site) => blame.failures.keys().any(|at| {
+                    SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
+                        && blame
+                            .sites
+                            .get(at)
+                            .is_none_or(|s| s.quality() != ledger::Quality::Follow)
+                }),
+                Origin::Unit(key) => {
+                    blame.units.contains_key(key)
+                        && blame
+                            .declarations
+                            .get(key)
+                            .is_none_or(|s| s.quality() != ledger::Quality::Follow)
+                }
+            };
+            let prior = decisions.retry.contains(&id);
+            decisions.decided.insert((e.origin.clone(), e.kind));
+            e.state = if halve {
+                "split"
+            } else if direct {
+                "reverted"
+            } else if !prior && e.harmed.len() > e.signals.helped.len() {
+                decisions.deferred.insert((e.harmed.len(), id));
+                "deferred"
+            } else {
+                "accepted"
+            };
+            if e.state != "accepted" {
+                changed = true;
+                remaining.retain(|k| !e.keys.contains(k));
+            }
+        }
+        if !changed {
+            return None;
+        }
+        // Two elements may share an identity. Release a key only when
+        // the last element requiring it has also been reverted.
+        for e in &self.elements {
+            if e.state == "accepted" && e.is_pin() {
+                remaining.extend(e.keys.intersection(pins).copied());
+            }
+        }
+        decisions.removed += pins.difference(&remaining).count();
+        if halve {
+            let (left, right) = batch.split_at(batch.len() / 2);
+            decisions.halves.push_front(right.to_vec());
+            decisions.halves.push_front(left.to_vec());
+        }
+        (remaining != *pins).then_some(remaining)
+    }
+
+    pub(super) fn next_batch(
+        &mut self,
+        decisions: &mut Decisions,
+        pins: &BTreeSet<Digest>,
+    ) -> Option<BTreeSet<Digest>> {
+        loop {
+            let next = if let Some(group) = decisions.halves.pop_front() {
+                group
+            } else {
+                let (_, id) = decisions.deferred.pop_first()?;
+                decisions.retry.insert(id);
+                vec![id]
+            };
+            let mut after = pins.clone();
+            for id in next {
+                let e = &mut self.elements[id];
+                if e.keys.is_subset(pins) {
+                    e.state = "covered";
+                    continue;
+                }
+                after.extend(&e.keys);
+                e.harmed.clear();
+                e.state = "trial";
+                self.pending.push(id);
+            }
+            if after != *pins {
+                return Some(after);
+            }
+        }
+    }
+
+    pub(super) fn restore_decisions(
+        &self,
+        decisions: &Decisions,
+        ladders: &Ladders,
+        trials: &mut Trials,
+        units: &mut BTreeSet<Digest>,
+    ) {
+        for at in ladders.sites.keys() {
+            let origin = Origin::of(&Source::Site(at.clone()), ladders);
+            for kind in ["co_location", "hard_pin", "macro_body"] {
+                if decisions.decided.contains(&(origin.clone(), kind)) {
+                    trials.advance_past(at, kind);
+                }
+            }
+        }
+        for (origin, _) in &decisions.decided {
+            if let Origin::Unit(k) = origin {
+                units.insert(*k);
+            }
+        }
+    }
+}
+impl Element {
+    fn is_pin(&self) -> bool {
+        !self.keys.is_empty() && !matches!(self.kind, "wrap" | "forwarder" | "no_subject")
     }
 }

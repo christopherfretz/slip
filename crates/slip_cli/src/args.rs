@@ -510,6 +510,7 @@ pub struct MigrateRunArgs {
     pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
+    pub ladder_ledger: Option<PathBuf>,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -1551,6 +1552,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--passes",
         "--judge-rounds",
         "--site-ladders",
+        "--ladder-ledger",
         "--patch",
         "--vfs",
         "--declared",
@@ -1590,6 +1592,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let site_ladders = values.flag("--site-ladders");
+    let ladder_ledger = values.one("--ladder-ledger").map(PathBuf::from);
+    if ladder_ledger.is_some() && !site_ladders {
+        return usage("`--ladder-ledger` requires `--site-ladders`");
+    }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1622,6 +1628,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         passes: passes.unwrap_or(1),
         judge_rounds,
         site_ladders,
+        ladder_ledger,
         patch,
         vfs,
         declared,
