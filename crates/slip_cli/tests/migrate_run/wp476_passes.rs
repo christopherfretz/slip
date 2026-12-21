@@ -315,12 +315,7 @@ fn published(mut report: Value) -> Value {
     report
 }
 
-#[test]
-fn wp476_pass_one_keeps_the_ladder_withdrawal_rechecks_after_j() {
-    let root = test_root("wp476-rechecks");
-    // The last choice adds a forwarder that changes overload resolution.
-    // Losing the private write is insufficient. Only withdrawing the
-    // shared header on the second recheck saves the independent move.
+fn withdraw_then_try(root: &Path, good: &str, options: &[&str]) -> Value {
     let main = r#"#define BAD
 #include "common.h"
 int bad() { return legacy::call(3); }
@@ -332,21 +327,28 @@ namespace legacy { inline int f(long x) {return x;} }
 namespace legacy { template<class T> inline int call(T x) { return f(x); } }
 #endif
 ";
+    run_with_options(
+        root,
+        "1",
+        main,
+        "stay legacy::call\n",
+        &[("common.h", common), ("good.cpp", good)],
+        options,
+    )
+}
+
+#[test]
+fn wp476_pass_one_keeps_the_ladder_withdrawal_rechecks_after_j() {
+    let root = test_root("wp476-rechecks");
+    // The last choice adds a forwarder that changes overload resolution.
+    // Losing the private write is insufficient. Only withdrawing the
+    // shared header on the second recheck saves the independent move.
     let good = r#"#include "common.h"
 namespace legacy { int unrelated() {return 3;} }
 int bad();
 int main(){return bad()-legacy::unrelated();}
 "#;
-    let attempt = |options: &[&str]| {
-        run_with_options(
-            &root,
-            "1",
-            main,
-            "stay legacy::call\n",
-            &[("common.h", common), ("good.cpp", good)],
-            options,
-        )
-    };
+    let attempt = |options: &[&str]| withdraw_then_try(&root, good, options);
     let one = attempt(&["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int unrelated()"));
@@ -402,6 +404,59 @@ int main(){return bad()-legacy::unrelated();}
 }
 
 #[test]
+fn wp476_final_gate_replays_after_withdrawal_rechecks() {
+    let root = test_root("wp476-late-replay");
+    // S cannot move beside the alias. Both passes retry the bad
+    // forwarder in common.h and recheck twice after the last choice.
+    let good = r#"#include "common.h"
+namespace acme { using S=int; }
+namespace legacy { struct S; int other(){return 0;} }
+int main(){return legacy::other();}
+"#;
+    let result = withdraw_then_try(&root, good, TWO);
+    let passes = rows(&result, "passes");
+    assert_eq!(passes.len(), 2);
+    for pass in passes {
+        assert_eq!(get_str(pass, "state"), Some("banked"));
+        assert_eq!(get_u64(pass, "sweeps"), Some(5));
+    }
+    let rounds = rows(&result, "rounds");
+    for round in rounds {
+        let ladder = round.get("site_ladders").unwrap();
+        assert_eq!(get_u64(ladder, "judge_rounds"), Some(1));
+        assert_eq!(rows(ladder.get("withdrawal").unwrap(), "recheck_rounds").len(), 2);
+    }
+    // Ten pass sweeps already exceed N * (1 + J) + R = 6. The final
+    // gate still has to repair the earlier reference and drop pass 2.
+    let [replay] = rows(&result, "replays") else { panic!("expected one replay") };
+    assert_eq!(get_str(replay, "action"), Some("step_back"));
+    let [hit] = rows(replay, "refuted") else { panic!("{replay:?}") };
+    assert_eq!(get_u64(hit, "pass"), Some(1));
+    let site = hit.get("site").unwrap();
+    assert!(get_str(site, "path").unwrap().ends_with("/good.cpp"));
+    assert_eq!(get_u64(site, "lo"), Some(good.find("legacy::other").unwrap() as u64));
+    assert_eq!(rows(replay, "dropped").len(), 3);
+    assert!(rows(replay, "dropped").iter().all(|v| get_u64(v, "pass") == Some(2)));
+    assert_eq!(get_u64(&result, "sweeps"), Some(13));
+    check_bound(&result);
+    let gate = rounds[1].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
+    assert!(get_u64(gate, "verify_round") > get_u64(&passes[1], "judge_round"));
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(&result, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+int main(){return acme::other();}"), "{patch}");
+    wp343_compile_image(
+        "wp476-late-replay",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "good.cpp"],
+        &patch,
+    );
+}
+
+#[test]
 fn wp476_disagreeing_readers_keep_and_list_the_contested_macro() {
     let root = test_root("wp476-contested");
     let b = "namespace legacy { int f(int*); }";
@@ -444,6 +499,57 @@ fn wp476_abandoned_second_pass_retains_the_exact_first_patch() {
     assert_eq!(get_u64(&result, "sweeps"), Some(3));
     assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
     check_bound(&result);
+    assert_eq!(published(one), published(result));
+}
+
+#[test]
+fn wp476_judged_abandon_restores_the_complete_first_result() {
+    let root = test_root("wp476-judged-abandon");
+    // As in the two-reader gain control, h moves first. The refuted
+    // macro call keeps f in legacy, also holding hook's shared opening.
+    // The retry can move f, but the other macro and a shadowed pick
+    // consume the choices. The terminal comparison sees hook merge
+    // with a declaration in a different reader's read-only header.
+    let main = r#"namespace legacy { template<class T> int f(T*){return 0;} int hook(int x){return x;} }
+namespace legacy { inline int* h(){return nullptr;} }
+namespace sub { namespace acme {}
+#include "shared.h"
+}
+namespace legacy { int pick(int t){return t;} }
+namespace legacy { int outer(int x){return x;} }
+namespace other { int outer(int*); }
+#define acme other
+#define OUT ::legacy::outer
+int user(){return OUT(legacy::pick(0));}
+#undef acme
+"#;
+    let b = r#"namespace legacy { template<class T> int f(T*){return 0;} }
+namespace legacy { inline int* h(){return nullptr;} }
+namespace sub { namespace acme {int h();}
+#include "shared.h"
+}
+"#;
+    let files = [
+        ("b.cpp", b),
+        ("shared.h", SHARED),
+        ("d.cpp", "#include \"dep/d.h\"\n"),
+        ("dep/d.h", "namespace acme { int hook(int); }\n"),
+    ];
+    let attempt = |options: &[&str]| run_with_options(&root, "5", main, "", &files, options);
+    let one = attempt(&["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+static int use(){return FUN(::acme::h());}"), "{patch}");
+    let result = attempt(TWO);
+    let [first, last] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_str(last, "state"), Some("abandoned"));
+    assert_eq!(get_str(last, "cause"), Some("unresolved_ownership"));
+    assert_eq!(get_u64(last, "sweeps"), Some(7));
+    assert!(get_u64(last, "judge_round") > get_u64(first, "judge_round"));
+    assert_eq!(get_u64(last.get("refuted_by_cause").unwrap(), "diagnostic"), Some(5));
+    assert_eq!(last.get("image"), first.get("image"));
+    check_bound(&result);
+    assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
     assert_eq!(published(one), published(result));
 }
 
