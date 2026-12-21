@@ -216,6 +216,14 @@ fn wp534_ambiguous_alias_loses_while_the_other_alias_is_kept() {
     assert_eq!(get_u64(right, "reapplied"), Some(1));
     let [solo] = rows(&passes[3], "trial_elements") else { panic!() };
     assert_eq!(solo.get("element"), right.get("id"));
+    assert_eq!(get_str(passes[3].get("isolation").unwrap(), "stage"), Some("accepted"));
+    let [retry] = rows(&passes[4], "trial_elements") else { panic!() };
+    assert_eq!(retry.get("element"), wrong.get("id"));
+    assert_eq!(get_str(passes[4].get("isolation").unwrap(), "stage"), Some("harm"));
+    let [rejected] = rows(&passes[4], "newly_rejected") else { panic!() };
+    assert_eq!(rejected.get("reader"), Some(bad));
+    assert_eq!(get_str(passes[5].get("isolation").unwrap(), "stage"), Some("restored"));
+    assert_eq!(passes[5].get("overlay"), passes[3].get("overlay"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::First;"));
     assert!(!patch.contains("using ::acme::Name;"));

@@ -258,3 +258,109 @@ fn wp537_an_ambiguous_constant_with_no_moving_subject_refutes_a_directive() {
                 == Some(main.find("value").unwrap() as u64)
     }));
 }
+
+#[test]
+fn wp537_operator_found_by_ordinary_lookup_refutes_a_directive() {
+    let header =
+        conflicting("struct T {}; int operator+(T, long);", "int operator+(foreign::T, int);");
+    let main = format!("{FOREIGN}int unrelated = foreign::T{{}} + 1;\n{INCLUDE}");
+    let (summary, patch) = run(&main, &header, STAY, USES);
+    rejected_pair(&summary, &patch);
+}
+
+#[test]
+fn wp537_operator_in_the_rebuilt_include_refutes_a_directive() {
+    let header =
+        conflicting("struct T {}; int operator+(T, long);", "int operator+(foreign::T, int);");
+    let uses = format!("int unrelated = foreign::T{{}} + 1;\n{USES}");
+    let (summary, patch) = run(&format!("{FOREIGN}{INCLUDE}"), &header, STAY, &uses);
+    rejected_pair(&summary, &patch);
+}
+
+#[test]
+fn wp537_constant_from_a_rebound_call_refutes_a_directive() {
+    let header = conflicting("char choose(double);", "long long choose(int);");
+    let main =
+        format!("{FOREIGN}constexpr int k = sizeof(choose(short{{1}}));\nint arr[k];\n{INCLUDE}");
+    let (summary, patch) = run(&main, &header, STAY, USES);
+    rejected_pair(&summary, &patch);
+}
+
+// Known limit (safe stop): when an added nominee silently rebinds a dependent
+// call inside a function template, Kiln's judge reports an unattributed Changed
+// finding at the UnresolvedLookupExpr. The publication gate holds: the pair
+// stays unrefuted, the reader freezes, and no patch is published.
+#[test]
+fn wp537_dependent_call_rebound_only_in_instantiation_stops_safely_unattributed() {
+    let header = conflicting("int choose(double);", "int choose(int);");
+    let main = format!(
+        "{FOREIGN}template<class T> int use(T t) {{ return choose(t); }}\nint unrelated = use(short{{1}});\n{INCLUDE}"
+    );
+    let (summary, patch) = run(&main, &header, STAY, USES);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
+    assert!(patch.is_empty(), "expected empty patch on safe stop, got:\n{patch}");
+    assert!(
+        rows(&summary, "frozen_observers").iter().any(|o| {
+            get_str(o, "main_path").is_some_and(|s| s.ends_with("/m.cpp"))
+                && get_str(o, "cause") == Some("verify_rejected")
+        }),
+        "expected m.cpp frozen: {:?}",
+        summary.get("frozen_observers")
+    );
+    let map = report(&summary);
+    let pair = rows(map, "elements")
+        .iter()
+        .find(|e| get_str(e, "kind") == Some("directive_pair"))
+        .expect("directive_pair element");
+    assert_eq!(get_str(pair, "state"), Some("accepted"));
+    let offset = main.find("choose(t)").unwrap() as u64;
+    let blame = rows(map, "blame");
+    assert!(
+        blame.iter().skip(1).any(|b| {
+            rows(b, "refutations").iter().any(|r| {
+                get_str(r, "blame") == Some("unattributed")
+                    && r.get("evidence").is_some_and(|e| {
+                        get_str(e, "kind") == Some("Changed")
+                            && e.get("pre").is_some_and(|pre| {
+                                get_str(pre, "node") == Some("UnresolvedLookupExpr")
+                                    && get_u64(pre, "offset") == Some(offset)
+                            })
+                    })
+            })
+        }),
+        "expected unattributed Changed UnresolvedLookupExpr finding: {blame:?}"
+    );
+}
+
+#[test]
+fn wp537_macro_written_directive_requests_no_pair_and_falls_back_to_aliases() {
+    let main = "#include \"t.h\"\n#define USE_OLD using namespace legacy;\nUSE_OLD\n#include \"gen.inc\"\nusing namespace acme;\n";
+    let (summary, patch) = run(main, SPLIT, STAY, USES);
+    fallback(&summary, &patch);
+    assert!(
+        !rows(report(&summary), "elements")
+            .iter()
+            .any(|e| get_str(e, "kind").unwrap().starts_with("directive_")),
+        "macro-written directive must not request a directive edit: {:?}",
+        rows(report(&summary), "elements")
+    );
+    assert!(!patch.contains("+++ m.cpp"), "{patch}");
+}
+
+#[test]
+fn wp537_incomplete_route_through_directive_requests_no_pair() {
+    // Only an out-of-line definition whose body names have no complete route
+    // through `using namespace legacy;` is in gen.inc: no directive_pair may
+    // be requested from an incomplete or absent route record.
+    let extra = format!("{SPLIT}namespace legacy {{ struct Holder {{ int m(); }}; }}\n");
+    let uses = "int legacy::Holder::m() { A a; return 0; }\n";
+    let main = format!("{SOURCE}using namespace acme;\n");
+    let (summary, _patch) = run(&main, &extra, STAY, uses);
+    assert!(
+        !rows(report(&summary), "elements")
+            .iter()
+            .any(|e| get_str(e, "kind") == Some("directive_pair")),
+        "incomplete route must not request a directive_pair: {:?}",
+        rows(report(&summary), "elements")
+    );
+}

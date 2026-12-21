@@ -51,6 +51,15 @@ fn ambiguous_image(reverse: bool, stay: bool, qualified: bool) -> String {
         if qualified {
             assert_eq!(rows(ladder, "pins").len(), 1);
             assert_eq!(get_u64(ladder, "judge_rounds"), Some(6));
+            assert_eq!(blame.len(), 7);
+            assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
+            let trial = element(ladder, "old_spelling_alias");
+            assert_eq!(get_str(trial, "state"), Some("refuted"));
+            let bad = unit(&result, "/third.cpp").get("observer").unwrap();
+            assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
+            assert_eq!(get_str(blame[3].get("isolation").unwrap(), "stage"), Some("harm"));
+            assert_eq!(get_str(blame[4].get("isolation").unwrap(), "stage"), Some("restored"));
+            assert_eq!(blame[4].get("overlay"), blame[2].get("overlay"));
         } else {
             // WP-537 can repair the unqualified use locally without
             // importing the overload into the other reader's scope.
