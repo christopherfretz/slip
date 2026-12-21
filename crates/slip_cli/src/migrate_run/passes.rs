@@ -195,6 +195,7 @@ pub(super) const REPLAYS: u64 = 2;
 pub(super) struct Log {
     pub rows: Vec<Value>,
     pub sweeps: u64,
+    pub created_rechecks: u64,
     withdrawal_bound: u64,
     pub replays: Vec<Value>,
 }
@@ -209,6 +210,7 @@ impl Log {
         limit
             .saturating_mul(rounds.saturating_add(1).saturating_add(self.withdrawal_bound))
             .saturating_add(REPLAYS)
+            .saturating_add(self.created_rechecks)
     }
 
     pub fn record(

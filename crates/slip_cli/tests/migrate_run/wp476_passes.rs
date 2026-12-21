@@ -365,7 +365,10 @@ fn published(mut report: Value) -> Value {
     }
     let Value::Object(fields) = &mut report else { panic!() };
     fields.retain(|(key, _)| {
-        !matches!(key.as_str(), "passes" | "replays" | "sweeps" | "sweep_bound")
+        !matches!(
+            key.as_str(),
+            "passes" | "replays" | "sweeps" | "sweep_bound" | "created_rechecks"
+        )
     });
     strip_costs(&mut report);
     report
@@ -410,7 +413,9 @@ int main(){return bad()-legacy::unrelated();}
     let [first, last] = rows(&result, "passes") else { panic!() };
     assert_eq!(get_str(first, "state"), Some("banked"));
     assert_eq!(get_u64(first, "movers_gained"), Some(1));
-    assert_eq!(get_u64(first, "sweeps"), Some(5));
+    assert_eq!(get_u64(&one, "created_rechecks"), Some(1));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(2));
+    assert_eq!(get_u64(first, "sweeps"), Some(6));
     assert_eq!(first.get("image"), last.get("image"));
     assert_eq!(get_str(last, "state"), Some("no_advance"));
     assert_eq!(get_u64(last, "movers_gained"), Some(0));
@@ -448,8 +453,8 @@ int main(){return bad()-legacy::unrelated();}
     // The second pass has fewer sites and movers. J = 1 and R = 2.
     assert_eq!(get_u64(first, "proposed"), Some(8));
     let w = 1 + 8 + 3 + 8 * 2;
-    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2));
-    assert_eq!(get_u64(&result, "sweeps"), Some(10));
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2 + 2));
+    assert_eq!(get_u64(&result, "sweeps"), Some(12));
     check_bound(&result);
     assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
     assert_eq!(published(one), published(result));

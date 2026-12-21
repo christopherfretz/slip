@@ -1558,8 +1558,8 @@ impl Projection {
                 <= withdrawal_bound
         );
         // One additional comparison per changed advertisement, including replans.
-        let withdrawal_bound = withdrawal_bound.saturating_add(driver.import_rechecks.len() as u64);
-        debug_assert!(judges <= budget.saturating_add(withdrawal_bound));
+        let bound = budget.saturating_add(withdrawal_bound);
+        debug_assert!(judges <= bound.saturating_add(driver.import_rechecks.len() as u64));
         Ok(Outcome::Done(Box::new(self.finish(
             winner,
             stop,

@@ -1184,6 +1184,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 } else if result.stop == "no_advance" || result.stop == "base_verified" {
                     state = "no_advance";
                 }
+                pass_log.created_rechecks = judge_driver.import_rechecks.len() as u64;
                 pass_log.record(
                     &result,
                     gained,
