@@ -171,10 +171,11 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     let sides = summary.get("sides").unwrap();
     assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
     let blame = rows(result, "blame");
-    assert_eq!(rows(result, "replans").len(), pins.len());
+    let replans = rows(result, "replans");
     // The new plan can wrap the neighbours of k independently. Only
     // the fresh judgment can pin a second target in that opening.
     if class == "found_split" {
+        assert_eq!(replans.len(), pins.len());
         let [first, second] = pins else { panic!("{pins:?}") };
         assert_eq!(first.get("unit"), Some(&Value::Bool(true)));
         assert_eq!(get_str(second, "reason"), Some("finding"));
@@ -183,7 +184,17 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
         assert_eq!(rows(sides, "movers").len(), 1);
     } else {
         let [pin] = pins else { panic!("{pins:?}") };
-        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+        // The paste hides the second diagnostic's subject. WP-534 measures
+        // the rollback before the budget restores the last terminal pin.
+        let [trial, rollback, restored] = replans else { panic!() };
+        assert_eq!(rows(trial, "pins"), rows(restored, "pins"));
+        assert_eq!(rows(trial, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+        assert!(rows(rollback, "pins").is_empty());
+        for (i, stage) in [(1, "unattributed"), (2, "control")] {
+            assert_eq!(get_str(blame[i].get("isolation").unwrap(), "stage"), Some(stage));
+        }
+        assert_eq!(get_str(pin, "reason"), Some("terminal"));
+        assert_eq!(get_str(pin, "refuted_by"), Some("diagnostic"));
         assert_eq!(get_u64(pin, "rung"), Some(0));
         assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
         assert_eq!(get_u64(&blame[0], "sites_refuted"), Some(1));
@@ -288,7 +299,8 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
                     && rows(s, "refutations").iter().any(|r| {
                         get_u64(pin, "verify_round") == get_u64(r, "verify_round")
                             && get_u64(pin, "rung") == get_u64(r, "rung")
-                            && get_str(pin, "reason") == get_str(r, "reason")
+                            && get_str(pin, "refuted_by").or_else(|| get_str(pin, "reason"))
+                                == get_str(r, "reason")
                     })
             }));
         }
