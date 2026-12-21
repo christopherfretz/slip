@@ -621,12 +621,30 @@ impl Origin {
 }
 
 fn step(frame: &mut Frame, at: &Site, force: bool) -> BTreeSet<Digest> {
-    if !force && frame.ladders.advance(at) {
+    let mut pending = BTreeSet::from([at.clone()]);
+    if let Some(base) = &frame.base
+        && let Some(hit) = frame.ladders.sites.get(at)
+    {
+        let members = frame.creations.alias_members(&base.flat, &hit.subjects);
+        // Undo the two writes of the comparison together. Restoring
+        // only the old use strands it in the namespace just vacated.
+        if !members.is_empty() {
+            pending.extend(
+                frame
+                    .ladders
+                    .sites
+                    .iter()
+                    .filter(|(_, l)| l.number() != 0 && !l.subjects.is_disjoint(&members))
+                    .map(|(s, _)| s.clone()),
+            );
+        }
+    }
+    if pending.len() == 1 && !force && frame.ladders.advance(at) {
         return BTreeSet::new();
     }
+    let direct = pending.clone();
     // Atomic peers may themselves name multiple movers. Close over those
     // declarations before resetting any independent uses of their keys.
-    let mut pending = BTreeSet::from([at.clone()]);
     let mut units = BTreeSet::new();
     let mut seen = BTreeSet::new();
     while let Some(site) = pending.pop_first() {
@@ -641,7 +659,7 @@ fn step(frame: &mut Frame, at: &Site, force: bool) -> BTreeSet<Digest> {
         for key in ladder
             .subjects
             .intersection(&frame.movers)
-            .filter(|_| &site == at || ladder.unit.is_some())
+            .filter(|_| direct.contains(&site) || ladder.unit.is_some())
         {
             added |= units.insert(*key);
         }

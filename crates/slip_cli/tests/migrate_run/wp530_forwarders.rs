@@ -158,10 +158,8 @@ fn shared_reader(shadow: &str) -> String {
     )
 }
 
-// The editable macro bodies below get actual write proposals. WP-514
-// records aliases only for refused claims, so both switch settings now
-// exercise the forwarder schedule. A rebuilt reader supplies a real
-// alias alongside the forwarder, including when a later wrap is undone.
+// A rebuilt reader supplies an alias alongside the forwarder,
+// including when a later wrap is undone.
 #[test]
 fn wp514_rebuilt_alias_and_forwarder_keep_separate_origins() {
     for replay in [false, true] {
@@ -568,28 +566,10 @@ fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
     const OLD: &str = "namespace legacy { using ::acme::pick; }";
     const NEW: &str = "namespace acme { using ::acme::pick; }";
     let root = test_root("wp530-move");
-    let declared = root.join("declared");
-    let defs = "namespace legacy { inline int pick(int){return 1;} }\n\
-                namespace legacy { template<class T> int f(T* x){return pick(*x);} }\n";
-    let summary = run_with_options(
-        &root,
-        "6",
-        &shared_reader(""),
-        "",
-        &[
-            ("b.cpp", &shared_reader("int h();")),
-            // Give the two readers' disagreement about h its own first
-            // diagnostic before the dependent call through the macro.
-            (
-                "shared.h",
-                "static int* head(){return legacy::h();}\n\
-                 #define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n",
-            ),
-            ("defs.h", defs),
-        ],
-        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
-    );
+    let summary = move_caller(&root, true);
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    assert_eq!(get_u64(&summary, "alias_count"), Some(0));
+
     let keys = creation(&rounds_of(&summary)[0], OLD);
     provenance(&summary, &[(1, &keys)]);
     let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
@@ -611,4 +591,70 @@ fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
     assert!(!patch.contains(OLD));
     assert!(patch.contains("namespace acme { template<class T> int f(T* x){return pick(*x);} }"));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], NEW);
+}
+
+fn move_caller(root: &Path, before: bool) -> Value {
+    // A macro defined before f's own declaration has no earlier
+    // import cut. The same macro in shared.h can instead request f.
+    let body = "#define FUN ::legacy::f\n";
+    let defs = format!(
+        "{}namespace legacy {{ inline int pick(int){{return 1;}} }}\n\
+                namespace legacy {{ template<class T> int f(T* x){{return pick(*x);}} }}\n",
+        if before { body } else { "" }
+    );
+    let shared = format!(
+        "static int* head(){{return legacy::h();}}\n\
+        {}static int use(){{return FUN(legacy::h());}}\n",
+        if before { "" } else { body }
+    );
+    let declared = root.join("declared");
+    run_with_options(
+        root,
+        "6",
+        &shared_reader(""),
+        "",
+        &[("b.cpp", &shared_reader("int h();")), ("shared.h", &shared), ("defs.h", &defs)],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
+    )
+}
+
+#[test]
+fn wp535_replay_restores_the_import_opening_with_its_macro_read() {
+    let root = test_root("wp535-move");
+    let summary = move_caller(&root, false);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&summary, "alias_count"), Some(1));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = rows(&summary, "passes") else { panic!() };
+    let keys = import_keys(&rounds_of(&summary)[0], IMPORT_F, "old_spelling_alias");
+    let header = root.join("src/defs.h");
+    import_offset(&store, &bank(&store, first, &keys), &header, IMPORT_F);
+    import_offset(
+        &store,
+        &bank(&store, second, &keys),
+        &header,
+        "namespace acme { using ::acme::f; }",
+    );
+    let [replay] = rows(&summary, "replays") else { panic!() };
+    assert_eq!(get_str(replay, "action"), Some("step_back"));
+    let [hit] = rows(replay, "refuted") else { panic!() };
+    let [alias] = rows(&summary, "aliases") else { panic!() };
+    assert_eq!(get_u64(hit, "pass"), Some(2));
+    assert_eq!(get_u64(alias, "editable_requesters"), Some(1));
+    assert_eq!(rows(alias, "sites"), std::slice::from_ref(hit.get("site").unwrap()));
+    let [shadow] = rows(alias, "shadows") else { panic!() };
+    let units = rows(&summary, "created_units");
+    assert_eq!(units.len(), 2);
+    for unit in units {
+        assert_eq!(get_u64(unit, "pass"), Some(1));
+        assert_eq!(get_str(unit, "repair"), Some("old_spelling_alias"));
+        assert_eq!(unit.get("insertion"), alias.get("insertion"));
+        assert!(keys.contains(&id(unit, "key")));
+        let undone = strs(replay, "units_undone").contains(&id(unit, "unit").to_string());
+        assert_eq!(undone, id(unit, "key") != id(shadow, "key"));
+    }
+    super::wp511_alias::verified_readers(&root, &summary);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("+#define FUN ::acme::f"));
+    publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT_F);
 }

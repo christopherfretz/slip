@@ -244,3 +244,45 @@ fn wp535_elaborated_type_boundary_uses_the_same_judged_import_as_plain_type() {
         );
     }
 }
+
+#[test]
+fn wp535_rebuilt_definition_through_a_directive_keeps_the_function_in_its_namespace() {
+    let root = test_root("wp535-directive-definition");
+    let header = "namespace legacy::split { inline int spare(){ return 2; } }\n\
+                  namespace legacy::split { inline int moved(){return 4;} }\n\
+                  namespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }\n";
+    let generated = "int i=split::spare();\nstatic A g(C &c) { return A(); }\n\
+                     B sub::f(C &c) { A a; return B(); }\n";
+    let result = run_with_options(
+        &root,
+        "10",
+        "#include \"t.h\"\nusing namespace legacy;\n#include \"gen.inc\"\n",
+        "stay legacy::split::spare\n",
+        &[("t.h", header), ("gen.inc", generated), ("b.cpp", "#include \"t.h\"\n")],
+        &["--site-ladders", "--rebuilt", root.join("src/gen.inc").to_str().unwrap()],
+    );
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let at = generated.find("sub::f").unwrap() as u64;
+    assert!(rows(report(&result), "repairs").iter().any(|r| {
+        get_str(r, "kind") == Some("hard_pin")
+            && get_u64(r, "lo") == Some(at)
+            && rows(r, "skipped").iter().any(|s| {
+                get_str(s, "kind") == Some("old_spelling_alias")
+                    && get_str(s, "reason") == Some("no_uneditable_old_name")
+                    && get_str(s, "cause") == Some("declarator_id")
+            })
+    }));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("using ::acme::sub::f;"));
+    assert_eq!(get_u64(&result, "alias_count"), Some(3));
+    for name in ["A", "B", "C"] {
+        assert!(patch.contains(&format!("using ::acme::{name};")));
+    }
+    wp343_compile_image(
+        "wp535",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}
