@@ -1,0 +1,10 @@
+free DeclId(27) ExprId(2) "old::get(x)" [ArrayToPointerDecay] Decays
+free DeclId(27) ExprId(2) "::acme::get(x)" [ArrayToPointerDecay] Decays
+call-operator DeclId(27) ExprId(2) "old::get(x)" [ArrayToPointerDecay] Unknown
+call-operator DeclId(27) ExprId(2) "::acme::get(x)" [ArrayToPointerDecay] Unknown
+if-expression DeclId(27) ExprId(2) "old::get(x)" [ArrayToPointerDecay] Decays
+if-expression DeclId(27) ExprId(2) "::acme::get(x)" [ArrayToPointerDecay] Decays
+if-declaration DeclId(27) ExprId(2) "old::get(x)" [ArrayToPointerDecay] Unknown
+if-declaration DeclId(27) ExprId(2) "::acme::get(x)" [ArrayToPointerDecay] Unknown
+size DeclId(27) ExprId(1) "old::get(x)" [] LengthObserved
+size DeclId(27) ExprId(1) "::acme::get(x)" [] LengthObserved
