@@ -165,6 +165,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wp515_a_created_route_must_fit_wholly_inside_an_insertion_in_its_file() {
+        let mut overlay = image();
+        let mut site = alias(10).1;
+        let span = OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 30 };
+        overlay.files[0].spans = vec![span];
+        assert!(inserted(&overlay, &site));
+        site.lo -= 1;
+        assert!(!inserted(&overlay, &site));
+        site.lo += 1;
+        site.hi = 31;
+        assert!(!inserted(&overlay, &site));
+        site.hi = 30;
+        assert!(inserted(&overlay, &site));
+        overlay.files[0].spans[0].pre_hi += 1;
+        overlay.files[0].post.size -= 1;
+        assert!(!inserted(&overlay, &site));
+        site.file = b"/s/other.h".to_vec();
+        assert!(!inserted(&overlay, &site));
+    }
+
     fn use_of_choose() -> Use {
         Use {
             site: Source { file: b"/s/gen.inc".to_vec(), lo: 10, hi: 16 },

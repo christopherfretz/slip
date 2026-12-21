@@ -12,6 +12,17 @@ fn twin(tag: &str, body: &str) -> Shard {
 }
 
 fn with_route(tag: &str, body: &str, old: &str, new: &str) -> Shard {
+    overlay_case(tag, body, old, new, None, true)
+}
+
+fn overlay_case(
+    tag: &str,
+    body: &str,
+    old: &str,
+    new: &str,
+    rewritten: Option<&str>,
+    with_spans: bool,
+) -> Shard {
     let before = "namespace legacy { constexpr int choose(long){return 1;} }\n";
     let moved = "namespace acme { constexpr int choose(long){return 1;} }\n";
     let after = format!("{moved}namespace legacy {{ using ::acme::choose; }}\n");
@@ -53,6 +64,22 @@ fn with_route(tag: &str, body: &str, old: &str, new: &str) -> Shard {
         spelling_roles: vec![],
         residue: vec![],
     };
+    if let Some(text) = rewritten {
+        // Same bytes, but the run replaced them. Neither the directive nor
+        // a use in an applied span counts as unchanged text.
+        t.store.publish_blob(source.as_bytes()).unwrap();
+        let lo = source.find(text).unwrap() as u64;
+        let hi = lo + text.len() as u64;
+        overlay.files.insert(
+            0,
+            OverlayFile {
+                path: bytes(&t.subject.join("a.cpp")),
+                pre: content(&source),
+                post: content(&source),
+                spans: vec![OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo, post_hi: hi }],
+            },
+        );
+    }
     if old != new {
         t.store.publish_blob(new.as_bytes()).unwrap();
         overlay.files.push(OverlayFile {
@@ -66,6 +93,13 @@ fn with_route(tag: &str, body: &str, old: &str, new: &str) -> Shard {
                 post_hi: new.len() as u64,
             }],
         });
+    }
+    if !with_spans {
+        // A legacy overlay has no applied spans on *any* file. A mixed
+        // overlay would stop at the byte-coverage guard before comparison.
+        for file in &mut overlay.files {
+            file.spans.clear();
+        }
     }
     overlay.validate().unwrap();
     let image = Image::overlay(content_id(&overlay.to_bytes()).unwrap(), overlay.into());
@@ -192,4 +226,74 @@ fn wp515_dependent_defaults_unevaluated_operands_and_discarded_arms_refuse_a_new
             "{tag}: {v:?}"
         );
     }
+}
+
+fn refused(s: Shard, reason: &str) {
+    assert!(s.by_outcome.is_none(), "{:?}", s.by_outcome);
+    let v = s.verdict.unwrap();
+    assert_eq!(v.kind, VerdictKind::Mismatch, "{v:?}");
+    assert_eq!(
+        v.findings
+            .iter()
+            .filter(|f| f.name.contains("witness ") && f.name.contains(reason))
+            .count(),
+        2,
+        "{v:?}"
+    );
+}
+
+#[test]
+fn wp515_applied_span_cannot_pair_the_directive_or_its_use_even_with_identical_bytes() {
+    for (tag, text, reason) in [
+        ("wp515-dirspan", "using namespace legacy;", "directive changed"),
+        ("wp515-usespan", "choose", "edited use"),
+    ] {
+        refused(overlay_case(tag, "int a=choose(1L);", "", "", Some(text), true), reason);
+    }
+}
+
+#[test]
+fn wp515_unselected_candidate_through_a_second_directive_refuses() {
+    let route = "namespace misc { constexpr int choose(char){return 9;} } namespace legacy { using namespace misc; }\n";
+    refused(
+        with_route("wp515-transunsel", "int a=choose(1L);", route, route),
+        "inexact pre-image route",
+    );
+}
+
+#[test]
+fn wp515_using_whose_qualifier_crosses_an_inline_namespace_or_directive_refuses() {
+    for (tag, route) in [
+        (
+            "wp515-inlineq",
+            "namespace misc { inline namespace v1 { int stay(); } } namespace legacy { using misc::stay; }",
+        ),
+        (
+            "wp515-udirq",
+            "namespace misc { int stay(); } namespace hub { using namespace misc; } namespace legacy { using hub::stay; }",
+        ),
+    ] {
+        refused(
+            with_route(tag, "int a=choose(1L); int c=stay();", route, route),
+            "inexact pre-image route",
+        );
+    }
+}
+
+#[test]
+fn wp515_spanless_same_length_edit_cannot_prove_an_unchanged_using() {
+    let before = "namespace misc {int stay();} namespace legacy { using ::misc::stay; }\n";
+    let after = before.replace("::misc::stay", "  misc::stay");
+    assert_eq!(before.len(), after.len());
+    refused(
+        overlay_case(
+            "wp515-spanless",
+            "int c=stay(); int a=choose(1L);",
+            before,
+            &after,
+            None,
+            false,
+        ),
+        "using declaration was edited",
+    );
 }
