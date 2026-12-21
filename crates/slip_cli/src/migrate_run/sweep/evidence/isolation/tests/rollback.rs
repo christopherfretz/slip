@@ -178,3 +178,59 @@ fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
     run.p.step(&settled.failures, run.round, false, &BTreeSet::new(), Some(cx));
     assert_ne!(run.writes()[&later], original);
 }
+
+#[test]
+fn wp549_parked_spelling_reserves_the_write_but_allows_an_alias_at_base() {
+    let (mut run, _) = pairs(2, false);
+    let at = fresh_site(&mut run);
+    let (donor, mut table, key) = physical_tests::aliases::queued_alias();
+    let opening = site(b"/src/decl.h", 10, 16);
+    run.p.ladders.sites.insert(opening.clone(), donor.ladders.sites[&opening].clone());
+    run.p.ladders.sites.get_mut(&at).unwrap().subjects = BTreeSet::from([key]);
+    table
+        .old_names
+        .entry(b"/fresh".to_vec())
+        .or_default()
+        .insert((5, 6), BTreeSet::from([(key, key)]));
+    run.table = table;
+    run.extra_live.insert(key);
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    assert!(run.judge(&[THIRD]).1);
+    let mut q = run.p.trace.isolation.take().unwrap();
+    assert_eq!(run.elements()[2].kind, "spelling_step");
+    let mut blame = blame::Round::default();
+    blame.binding(at.clone(), false);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    let live = BTreeSet::from([key]);
+    // An outstanding write must not take a second step.
+    let before = run.writes()[&at].clone();
+    assert!(!q.try_fresh(&mut run.p, &mut blame, cx, &live));
+    assert_eq!(run.writes()[&at], before);
+    // A subsequent control can already have put this range at base.
+    // The old name now fails there. Repair it at a different slot.
+    run.p.ladders.undo(&at);
+    run.p.last_round += 1;
+    run.p.observe_judgment(
+        1,
+        &run.table,
+        &[],
+        &live,
+        &checked(false),
+        &publication::Verdict {
+            verify_round: run.p.last_round,
+            checked: true,
+            ..Default::default()
+        },
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([run.p.last_round as u8; 32]),
+    );
+    assert!(q.try_fresh(&mut run.p, &mut blame, cx, &live));
+    assert_eq!(run.p.ladders.sites[&at].number(), 0);
+    assert_eq!(run.elements().len(), 4);
+    assert_eq!(run.elements()[3].kind, "old_spelling_alias");
+    assert_eq!(run.p.trials.alias_slots().len(), 1);
+    assert!(run.p.trace.unserved.is_empty());
+    assert!(run.p.pins.is_empty());
+}

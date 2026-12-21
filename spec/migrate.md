@@ -4384,6 +4384,10 @@ without a named anchor and the comparison of every delivered use.
 [WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
 when the admitting lookup gives no answer under `--site-ladders`.
 
+[WP-549](landed/migrate/WP-549.md) describes the per-expansion
+comparison of a function name in a macro body and the import of
+several overloads requested at one written extent.
+
 With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
 also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
