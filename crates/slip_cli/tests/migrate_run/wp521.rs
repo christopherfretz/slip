@@ -68,7 +68,35 @@ fn wp521_one_diagnosis_trials_three_names_then_publishes_the_clean_image() {
     let doc = json::parse(&checkpoint).unwrap();
     let early = doc.get("site_ladders").unwrap();
     counts(&rows(early, "blame")[0], 1, 2);
-    assert_eq!(rows(early, "repairs"), rows(ladder, "repairs"));
+    // The judgment can add the observed shadow list to a provisional
+    // import. Its request, insertion and trigger must survive unchanged.
+    let final_requests = rows(ladder, "repairs");
+    assert_eq!(final_requests.len(), 3);
+    for (before, after) in rows(early, "repairs").iter().zip(final_requests) {
+        for field in [
+            "kind",
+            "verify_round",
+            "path",
+            "lo",
+            "hi",
+            "entity",
+            "insertion",
+            "text",
+            "keys",
+            "skipped",
+            "widened_from",
+        ] {
+            assert_eq!(before.get(field), after.get(field), "{field}");
+        }
+        // Each of these three names has only the requested target.
+        assert_eq!(before.get("created"), after.get("created"));
+        if after.get("shadows").is_some() {
+            let [shadow] = rows(after, "shadows") else { panic!("{after:?}") };
+            assert_eq!(shadow.get("target"), after.get("entity"));
+            assert_eq!(shadow.get("key"), rows(after, "created").get(1));
+            assert_eq!(shadow.get("widening"), Some(&Value::Bool(false)));
+        }
+    }
     let [original, b, c] = rows(early, "repairs") else { panic!("{early:?}") };
     assert!(original.get("widened_from").is_none());
     let reader = unit(&result, "/m.cpp").get("observer");
