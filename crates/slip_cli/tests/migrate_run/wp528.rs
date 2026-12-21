@@ -194,8 +194,18 @@ fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
     assert_eq!(get_u64(&rows(&result, "rounds")[0], "movers"), Some(1));
     let passes = rows(ladder, "blame");
     assert_eq!(passes.len(), 14);
-    assert_eq!(passes[12].get("overlay"), passes[9].get("overlay"));
-    assert_eq!(rows(&passes[13], "trial_elements").len(), 2);
+    // Hard pins wait for all four aliases to settle. Three are ready
+    // on the restored control, and the last depends on those exact ids.
+    assert_eq!(passes[11].get("overlay"), passes[2].get("overlay"));
+    let parents: Vec<_> = rows(&passes[12], "trial_elements")
+        .iter()
+        .map(|row| row.get("element").unwrap().clone())
+        .collect();
+    assert_eq!(parents.len(), 3);
+    let [last] = rows(&passes[13], "trial_elements") else { panic!() };
+    let pin = &rows(ladder, "elements")[get_u64(last, "element").unwrap() as usize];
+    assert_eq!(get_str(pin, "kind"), Some("hard_pin"));
+    assert_eq!(rows(pin, "birth_context"), parents);
 }
 
 // Two overload keys with identical rendered text. The noncalling bridge

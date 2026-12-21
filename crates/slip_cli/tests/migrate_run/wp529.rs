@@ -216,16 +216,19 @@ fn wp529_harmful_alias_saves_one_judgment_and_reattributes_the_restored_control(
 }
 
 #[test]
-fn wp529_two_restores_reuse_one_control_then_accepted_pins_replace_it() {
+fn wp529_three_restores_reuse_one_control_then_accepted_pins_replace_it() {
     let root = test_root("wp529-successive");
-    let summary = compare(&root, 4, 14, &[(6, 3), (9, 3), (13, 10)]);
+    let summary = compare(&root, 4, 14, &[(6, 3), (9, 3), (12, 3)]);
     let ladder = report(&summary);
     let passes = rows(ladder, "blame");
-    let advanced = &passes[9];
+    // Pending aliases keep the same pin-free control through three
+    // restores. Each pin bundle then needs a real, distinct comparison.
+    let advanced = &passes[12];
     assert_ne!(advanced.get("overlay"), passes[2].get("overlay"));
-    assert_eq!(get_str(advanced.get("isolation").unwrap(), "stage"), Some("fresh_turn"));
-    assert_eq!(rows(advanced, "trial_elements").len(), 2);
-    for trial in rows(advanced, "trial_elements") {
+    assert_ne!(passes[13].get("overlay"), advanced.get("overlay"));
+    assert_eq!(rows(advanced, "trial_elements").len(), 3);
+    assert_eq!(rows(&passes[13], "trial_elements").len(), 1);
+    for trial in passes[12..].iter().flat_map(|p| rows(p, "trial_elements")) {
         let element = &rows(ladder, "elements")[get_u64(trial, "element").unwrap() as usize];
         assert_eq!(get_str(element, "kind"), Some("hard_pin"));
         assert_eq!(get_str(element, "state"), Some("accepted"));
