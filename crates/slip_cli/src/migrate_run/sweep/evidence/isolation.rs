@@ -866,6 +866,21 @@ impl Projection {
         fresh
     }
 
+    fn rollback_trial(
+        &mut self,
+        blame: &mut blame::Round,
+        pins: &BTreeSet<Digest>,
+        cx: Context<'_>,
+        live: &BTreeSet<Digest>,
+        budget: bool,
+    ) -> bool {
+        self.begin_isolation(blame, pins, cx, live);
+        if !budget {
+            self.stop_isolation(pins);
+        }
+        true
+    }
+
     pub(in super::super) fn isolate(
         &mut self,
         blame: &mut blame::Round,
@@ -898,11 +913,7 @@ impl Projection {
             // The fresh turn made its own changes. Freeze those, too,
             // without overtaking reservations from the earlier split.
             self.trace.isolation = ongoing.take();
-            self.begin_isolation(blame, pins, cx, live);
-            if !budget {
-                self.stop_isolation(pins);
-            }
-            return true;
+            return self.rollback_trial(blame, pins, cx, live, budget);
         }
         let Some(mut q) = ongoing else {
             return false;
@@ -939,11 +950,7 @@ impl Projection {
                 q.accepted.retain(|id| !stalled.contains(id));
                 blame.rejection_rows = q.control.take().unwrap().rows;
                 self.trace.isolation = Some(q);
-                self.begin_isolation(blame, pins, cx, live);
-                if !budget {
-                    self.stop_isolation(pins);
-                }
-                return true;
+                return self.rollback_trial(blame, pins, cx, live, budget);
             }
         }
         if !budget {
