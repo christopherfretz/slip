@@ -204,6 +204,20 @@ impl Isolation {
         }
     }
 
+    // Until the first measured control, rollback and stripping can
+    // themselves change a reader. Report only what this transition parks.
+    pub(super) fn undone<'a>(
+        &'a self,
+        audit: &'a Audit,
+        round: u64,
+    ) -> impl Iterator<Item = (&'a Element, &'a BTreeSet<Site>)> {
+        self.frozen.iter().filter_map(move |(&id, frozen)| {
+            let element = &audit.elements[id];
+            (self.control.is_none() && element.isolation.as_ref()?.round == round)
+                .then_some((element, &frozen.slots))
+        })
+    }
+
     pub(in super::super) fn control(&self) -> Option<&Baseline> {
         self.control.as_ref().map(|c| &c.judged)
     }

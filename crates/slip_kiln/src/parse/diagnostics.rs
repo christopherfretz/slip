@@ -25,7 +25,10 @@ impl Capture {
     pub fn clear(&mut self) {
         match self {
             Self::Points(points) => points.clear(),
-            Self::Ladder(unit) => *unit = UnitEvidence::default(),
+            Self::Ladder(unit) => {
+                *unit =
+                    UnitEvidence { record_misses: unit.record_misses, ..UnitEvidence::default() }
+            }
         }
     }
 }
@@ -33,6 +36,11 @@ impl Capture {
 /// A reader with errors. A stopped reader supplies refutations only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitEvidence {
+    /// Preserve negative header lookups for an optional image report.
+    pub record_misses: bool,
+    /// The final parse's lookup misses, including a stopped parse. Absent
+    /// when this capture was not requested or no log was returned.
+    pub missed: Option<Vec<(String, String)>>,
     pub cut_short: bool,
     /// Written lookups through a changed import or directive (WP-517).
     pub routes: Vec<Route>,
