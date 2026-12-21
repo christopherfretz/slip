@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use slip_model::json::{self, Value};
@@ -1015,25 +1015,10 @@ pub(crate) fn closure_selection(
     let args = corpus::cmake_args(c, &configure, &cc, &cxx);
     let log = scratch.join("configure.log");
     say(out, &format!("closure: configuring {} (log {})", t.name, log.display()));
-    let file =
-        fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
-    let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
     let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
     cmd.args(&args).current_dir(&build);
-    let status = slip_exec::process::Child::spawn_command(
-        &mut cmd,
-        slip_exec::process::Io {
-            stdin: Stdio::null(),
-            stdout: Stdio::from(file),
-            stderr: Stdio::from(err),
-        },
-        &slip_exec::process::Limits::default(),
-    )
-    .and_then(|mut c| c.wait())
-    .map_err(|e| format!("cannot run cmake: {e}"))?;
-    if !status.success() {
-        return Err(format!("cmake failed ({status}); the log is {}", log.display()));
-    }
+    let status = super::support_tests::run_to_log(&mut cmd, "cmake", &log)?;
+    super::support_tests::checked(status, "cmake", &log)?;
     let model = closure::read_codemodel(&build)?;
     let db = fs::read(layout.database())
         .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
