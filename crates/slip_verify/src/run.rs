@@ -1424,15 +1424,19 @@ pub struct Report {
     first_error_points: BTreeMap<u64, (Vec<u8>, u64)>,
 }
 
+fn initial_use_counts(declared: &Declared) -> BTreeMap<Digest, u64> {
+    declared
+        .changed()
+        .iter()
+        .chain(declared.created())
+        .chain(declared.removed())
+        .map(|&k| (k, 0))
+        .collect()
+}
+
 impl Report {
     pub fn new(header: Header, declared: &Declared) -> Report {
-        let used = declared
-            .changed()
-            .iter()
-            .chain(declared.created())
-            .chain(declared.removed())
-            .map(|&k| (k, 0))
-            .collect();
+        let used = initial_use_counts(declared);
         let rules = declared.rules().rules().len();
         let namespace_rules: Vec<bool> = declared
             .rules()
