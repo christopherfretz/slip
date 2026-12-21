@@ -38,6 +38,16 @@ impl Case {
         sweep.finish(&Offers::default(), &ContestTally::default())
     }
 
+    // The next private reference loses its target when the preceding
+    // write is withdrawn. Recheck each smaller image.
+    fn next_withdrawal(&self, p: &Projection) -> withdraw::Refuted {
+        let mut slots = withdraw::Refuted::default();
+        if let Some(key) = self.private.iter().find(|k| !p.withdrawal.entities.contains(k)) {
+            slots.keys.insert(*key);
+        }
+        slots
+    }
+
     fn judge(
         &self,
         p: &mut Projection,
@@ -114,9 +124,7 @@ fn run(case: &Case, coverage: &mut Coverage) {
     let mut progress = Progress::default();
     let mut transition = Transition::default();
     let mut queued = BTreeSet::new();
-    let mut round = 0;
-    let mut changes = 0;
-    let mut rechecks = 0;
+    let (mut round, mut changes, mut rechecks) = (0, 0, 0);
     loop {
         let target =
             p.trace.replacement.take().unwrap_or_else(|| pins.union(&p.pins).copied().collect());
@@ -145,12 +153,7 @@ fn run(case: &Case, coverage: &mut Coverage) {
             "{case:?} judgments={round} L={longest} B={changes} R={rechecks}"
         );
         if p.trace.terminal.is_some() {
-            // The next private reference loses its target when the
-            // preceding write is withdrawn. Recheck each smaller image.
-            let mut slots = withdraw::Refuted::default();
-            if let Some(key) = case.private.iter().find(|k| !p.withdrawal.entities.contains(k)) {
-                slots.keys.insert(*key);
-            }
+            let slots = case.next_withdrawal(&p);
             if !p.withdraw(&[], &verdict, &table, &live, changes + 1, slots) {
                 break;
             }

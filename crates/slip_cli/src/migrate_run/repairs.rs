@@ -521,6 +521,16 @@ impl Trials {
             || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key)
     }
 
+    fn register_wrap(&mut self, at: &Site, mut trial: Wrap, slots: Vec<Slot>) {
+        for (slot, _, _) in slots {
+            let s = Site::Insert(slot);
+            trial.halves.insert(s.clone());
+            self.creators.insert(s.clone(), at.clone());
+            self.origins.entry(s).or_default().insert(at.clone());
+        }
+        self.wraps.insert(at.clone(), trial);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn choose(
         &mut self,
@@ -563,22 +573,7 @@ impl Trials {
             }
             let fresh = self.attempted.insert((at.clone(), name));
             let reason = if fresh { missing } else { "already_tried" };
-            let mut fields = vec![("kind", Value::Str(name.into()))];
-            let language = matches!(
-                reason,
-                "declarator_id"
-                    | "specialization_target"
-                    | "friend_declaration"
-                    | "elaborated_type"
-            );
-            let reason = if language {
-                fields.push(("cause", Value::Str(reason.into())));
-                "no_uneditable_old_name"
-            } else {
-                reason
-            };
-            fields.push(("reason", Value::Str(reason.into())));
-            skipped.push(json_obj(fields));
+            skipped.push(skipped_repair(name, reason));
             fresh
         };
         if let Site::Range(r) = at
@@ -601,7 +596,7 @@ impl Trials {
                     attempt(name, "covered_by_same_round_wrap");
                 }
             } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
-                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
+                && let Some((key, trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
                 // pin is still tentative. A settled pin cannot take one.
                 && movers.contains(&key)
@@ -610,13 +605,7 @@ impl Trials {
             {
                 keys = BTreeSet::from([key]);
                 kind = "wrap";
-                for (slot, _, _) in slots {
-                    let s = Site::Insert(slot);
-                    trial.halves.insert(s.clone());
-                    self.creators.insert(s.clone(), at.clone());
-                    self.origins.entry(s).or_default().insert(at.clone());
-                }
-                self.wraps.insert(at.clone(), trial);
+                self.register_wrap(at, trial, slots);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
                 && Self::insert_import(&self.created, &proposal, ladders)
@@ -739,6 +728,22 @@ impl Trials {
         record.push(("text", Value::Str(spelling)));
         self.records.push(json_obj(record));
     }
+}
+
+fn skipped_repair(name: &str, reason: &str) -> Value {
+    let mut fields = vec![("kind", Value::Str(name.into()))];
+    let language = matches!(
+        reason,
+        "declarator_id" | "specialization_target" | "friend_declaration" | "elaborated_type"
+    );
+    let reason = if language {
+        fields.push(("cause", Value::Str(reason.into())));
+        "no_uneditable_old_name"
+    } else {
+        reason
+    };
+    fields.push(("reason", Value::Str(reason.into())));
+    json_obj(fields)
 }
 
 fn wrap(
