@@ -16,3 +16,18 @@ belongs with the named layer when the stack lands.
 | #352 with #340 | `wp476_passes.rs` · `wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree`, `wp476_header_only_second_pass_reads_both_banked_sources`, `wp476_shared_replan_cannot_spend_a_fifth_choice_at_four` | Four choices in pass one, nine total sweeps for the gain | Pinning `f` changes the image against which `h` is judged. The new map must try rung one again. Its rejected rungs are 1, 1, 2 across both maps. At four choices withdrawal confirms the base. At five the rooted `::acme::h` wins and the banked tree releases `FUN`, taking ten sweeps. |
 | #352 with #340 and #337 | `wp476_passes.rs` · `wp476_disagreeing_readers_keep_and_list_the_contested_macro` | Both final site lists show `contested` after four choices | The first map and co-location pin record the contest. Both passes refute the trial and its original. After co-location the fresh maps see the unedited `FUN`. The fifth choice again releases only `h` and pass two gains nothing. |
 | #357 with #337 and #352 | `wp495_census.rs` · `wp495_a_moved_definition_cannot_cover_a_held_declaration` | The declaration of `y` stayed while its definition moved, with `stay_not_honoured` in the census | Both attempted declarators are rejected at the same written name. The second diagnostic pins the split key. The fresh map keeps both declarations in `legacy` with `S6:pin` and moves only the independent `z`, just as when `y` was pinned from the start. |
+
+## Temporary exclusions on the integration branch
+
+Each owning layer restores its tests. The combined head must run all ten before landing.
+
+- WP-500 · `wp463_ladders.rs` · `wp465_out_of_line_member_holds_the_partial_from_its_header` — Unowned directive diagnostics freeze the reader.
+- WP-500 · `wp489_stepback.rs` · `wp489_nomination_reader_gets_both_directive_edits` — An unowned directive diagnostic blocks the replan.
+- WP-500 · `wp489_stepback.rs` · `wp489_member_and_mover_in_different_readers` — An unowned directive diagnostic blocks the cross-reader replan.
+- WP-501 · `wp468_body.rs` · `wp468_yaml` — A macro-list delivery is missing from the census.
+- WP-502 · `wp468_body.rs` · `wp468_definition_refuted` — A pinned definition loses the checked Keep comparison.
+- WP-502 · `wp468_body.rs` · `wp468_refuted` — A declaration diagnostic loses the delivering macro.
+- WP-502 · `wp495_census.rs` · `wp495_a_moved_definition_cannot_cover_a_held_declaration` — A split declarator blocks an independent mover.
+- WP-502 · `wp476_passes.rs` · `wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree` — A fresh map needs the fifth choice.
+- WP-502 · `wp476_passes.rs` · `wp476_disagreeing_readers_keep_and_list_the_contested_macro` — The contested macro is recorded before the fresh map.
+- WP-502 · `wp476_passes.rs` · `wp476_header_only_second_pass_reads_both_banked_sources` — A fresh map needs the fifth choice for header edits.

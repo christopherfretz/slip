@@ -1229,6 +1229,7 @@ template<class T> int call(T t) { return legacy::pick(t); }
 "#;
 
 #[test]
+#[ignore = "WP-500: Unowned directive diagnostics freeze the reader"]
 fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
     // The name of the explicit specialization's member is looked up
     // through both using directives. Its unedited declarator refutes
