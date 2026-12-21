@@ -5098,6 +5098,8 @@ RuleUse := rules: digest            rules_id
            kept:  list<KeptUse>     WP-220 fix round 2: one per key of Declared.kept some entity has, strictly ascending by index
            named: list<Named>       WP-220 fix round 2: the entities the counts stand for; ascending (not strictly)
            named_more: uv × 3       per how (`direct`, `kept_via`, `kept_unfit`), the entities not listed
+           created: list<CreatedImport>  optional non-empty tail (WP-512), strictly ascending in field order
+CreatedImport := rule: uv, declaration: digest, shadow: digest, resolved: bool
 Use     := rule: uv, via: uv, direct: uv, kept_via: uv
 KeptUse := index: uv                index into Declared.kept
            held:  uv                entities with the key as their own, unmapped key, of a fit kind (§9.2)
@@ -5263,7 +5265,34 @@ overlay and which pre shards it was made with; M1's shards did not
 
 ### 9.2 Stale observers and unused rules
 
-**Stale.** An observer is **stale** for a rule `r` if its `direct(r)` or
+**Used created imports** (WP-512). The walk still records the raw counts
+and their names. For each namespace rule whose direct count includes both a
+using-declaration and its shadow, it can also report their distinct
+mapped keys in `created` when both occur in `Declared.created`. This
+evidence is independent of the 64-name diagnostic sample. The shadow's
+key includes the mapped key of the imported entity. Kiln links the
+shadow to its introducing declaration and target.
+
+A reader sets `resolved` only when Kiln records a selected lookup route
+through that shadow (including the selection for an instantiation) and
+the target's namespace chain was mapped by the same rule. An injected
+enumerator takes that chain from its enclosing enum. Presence among the
+candidates, a lookup that bypasses the import and a target that stayed
+in another namespace supply no such evidence.
+
+The run groups sightings by rule and both keys. For a sighting to count,
+comparison must have consumed both created exemptions. The pair is used
+if at least one such reader selected the import and verified, including
+verification by outcome. Comparison still checks the binding against the
+pre-image. A changed binding remains a reader finding. A shared header
+can declare the import for every reader even if only one uses the name,
+so a single verified lookup suffices, in any order. For each counted
+sighting of a used pair, subtract just those two entities from the raw
+direct count and its reported names. An unused import stays direct.
+This rule changes neither a reader verdict nor the treatment of a kept
+or changed exemption.
+
+**Stale.** An observer is **stale** for a rule `r` if its remaining `direct(r)` or
 its `kept_via(r)` is not 0, whatever the rule's kind (`kept_via(r)` counts
 the kept entities `r` reached, through their own key or a level of their
 namespace chain, below, for any kind of rule; WP-220 fix round 2). For a
@@ -5647,6 +5676,15 @@ members' `direct` and `kept_via` are as above: the owned view's key is
 the level their chain climbs.
 
 ### 9.3 What is added to the run (§7)
+
+**Created import evidence** (WP-512). Each reported key must be declared
+created, occur at most once per rule and account for one keyed direct
+name of that rule or one of its unsampled direct entities. An inconsistent
+shard fails the observer. An absent list gives no evidence. Apply §9.2
+before testing the run for stale pairs. When all selected readers
+verify and no other finding remains, the aggregate verifies, by outcome
+if required by a reader. A used pair cannot improve a reader verdict or
+remove any other finding.
 
 **This run's shard.** To the condition of §7 (its content id is the
 `shard` of the observer's last `Job` entry in the run's record) M2 adds:
