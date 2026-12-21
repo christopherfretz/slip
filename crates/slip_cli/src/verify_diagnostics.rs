@@ -78,6 +78,7 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 #[derive(Default)]
 pub(crate) struct Evidence {
     pub diagnosed: Diagnostics,
+    pub created: std::collections::BTreeSet<(Digest, Digest)>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
 }
@@ -99,7 +100,7 @@ impl Evidence {
 }
 
 mod placement;
-pub(crate) use placement::{read_placement, write_placement};
+pub(crate) use placement::{Placement, read_placement, write_placement};
 
 const KINDS: &[Kind] =
     &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];

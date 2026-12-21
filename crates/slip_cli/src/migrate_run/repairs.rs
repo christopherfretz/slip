@@ -25,7 +25,7 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, (&'static str, [Digest; 2])>,
     aliases: BTreeMap<Site, (Digest, String)>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
@@ -81,10 +81,16 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created
+            .iter()
+            .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
-        self.applied(set).flat_map(|slot| self.created[&slot]).collect()
+        self.applied(set).flat_map(|slot| self.created[&slot].1).collect()
     }
 
     fn applied<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
@@ -106,7 +112,7 @@ impl Trials {
         self.applied(set)
             .filter_map(|slot| {
                 let (entity, text) = self.aliases.get(&slot)?;
-                let keys = self.created[&slot];
+                let keys = self.created[&slot].1;
                 Some((
                     keys,
                     json_obj(vec![
@@ -369,7 +375,7 @@ impl Trials {
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
-                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
+                && (self.created.get(&Site::Insert(proposal.slot.0.clone())).map(|e| &e.1)
                     == Some(&proposal.created)
                     || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
             {
@@ -379,7 +385,7 @@ impl Trials {
             } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
                 && let Ok(target) = alias
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some(target))
-                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
+                && (self.created.get(&Site::Insert(proposal.slot.0.clone())).map(|e| &e.1)
                     == Some(&proposal.created)
                     || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
             {
@@ -454,7 +460,10 @@ impl Trials {
                 record.push(("entity", Value::Str(entity.to_string())));
                 record.push(("insertion", super::blame::location(&site)));
             }
-            self.created.insert(site, created);
+            self.created.insert(
+                site,
+                (if alias.is_some() { "old_spelling_alias" } else { "forwarder" }, created),
+            );
             added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
         }
         record.push(("created", Value::Array(added)));
