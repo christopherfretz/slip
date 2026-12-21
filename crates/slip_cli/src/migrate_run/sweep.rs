@@ -31,6 +31,7 @@ mod cursor;
 mod directives;
 mod evidence;
 pub(super) mod ledger;
+mod restore;
 mod transition;
 mod widen;
 mod withdraw;
@@ -364,6 +365,7 @@ pub(super) struct Trace {
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     judges: u64,
+    reused: u64,
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
@@ -1202,7 +1204,8 @@ impl Projection {
             ("sites", Value::Array(rows)),
             ("macro_definitions", Value::Array(self.definitions.clone())),
         ];
-        if let Some(schedule) = self.trace.decisions.schedule(passes, self.trace.terminal.is_some())
+        if let Some(schedule) =
+            self.trace.decisions.schedule(passes + self.trace.reused, self.trace.terminal.is_some())
         {
             fields.push(("pin_schedule", schedule));
         }
@@ -1450,33 +1453,67 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let round = if choosing { driver.take_round()? } else { driver.take_gate_round()? };
-            let mut evidence = crate::verify_diagnostics::Evidence::new();
-            let mut cpu = 0;
-            let comparison =
-                driver.compare_imports(overlay_id, round, created, |round, created| {
-                    let declared = declare(applied, created)?;
-                    let declared_id =
-                        basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-                    judges += 1;
-                    let (report, checked, cost) = basis.compare(
-                        round,
-                        (overlay_id, &image),
-                        (&declared, declared_id),
-                        &sites,
-                        Some(&mut evidence),
-                        err,
-                    )?;
-                    cpu += cost;
-                    self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
-                    Ok(((report, checked), self.trials.created(&set)))
-                })?;
-            let (round, (report, checked)) = match comparison {
-                std::ops::ControlFlow::Continue(ok) => ok,
-                std::ops::ControlFlow::Break(reason) => {
-                    gate = None;
-                    stop = reason;
-                    break;
+            let mut round =
+                if choosing { driver.take_round()? } else { driver.take_gate_round()? };
+            let declared = declare(applied, &created)?;
+            let mut declared_id =
+                basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
+            let cached = choosing
+                .then(|| {
+                    self.restore(&restore::Input {
+                        basis,
+                        overlay_id,
+                        declared_id,
+                        sites: &sites,
+                        created: &created,
+                        set: &set,
+                    })
+                })
+                .flatten();
+            let source = cached.as_ref().map(|saved| saved.source);
+            let (report, checked, evidence, cpu) = if let Some(saved) = cached {
+                self.trace.reused += 1;
+                self.trials.read_imports(basis.store, &set, &overlay, &saved.evidence.imports);
+                (saved.report, saved.checked, saved.evidence, 0)
+            } else {
+                let mut evidence = crate::verify_diagnostics::Evidence::new();
+                let mut cpu = 0;
+                let mut first = Some(declared);
+                let comparison =
+                    driver.compare_imports(overlay_id, round, created, |round, created| {
+                        let declared = if let Some(initial) = first.take() {
+                            initial
+                        } else {
+                            let updated = declare(applied, created)?;
+                            declared_id = basis
+                                .store
+                                .publish_declared(&updated.to_bytes())
+                                .map_err(problem)?;
+                            updated
+                        };
+                        judges += 1;
+                        let (report, checked, cost) = basis.compare(
+                            round,
+                            (overlay_id, &image),
+                            (&declared, declared_id),
+                            &sites,
+                            Some(&mut evidence),
+                            err,
+                        )?;
+                        cpu += cost;
+                        self.trials.read_imports(basis.store, &set, &overlay, &evidence.imports);
+                        Ok(((report, checked), self.trials.created(&set)))
+                    })?;
+                match comparison {
+                    std::ops::ControlFlow::Continue((last, (report, checked))) => {
+                        round = last;
+                        (report, checked, evidence, cpu)
+                    }
+                    std::ops::ControlFlow::Break(reason) => {
+                        gate = None;
+                        stop = reason;
+                        break;
+                    }
                 }
             };
             if recheck {
@@ -1484,6 +1521,15 @@ impl Projection {
             } else if !choosing {
                 terminal = Some(round);
             }
+            let created = self.trials.created(&set);
+            let input = restore::Input {
+                basis,
+                overlay_id,
+                declared_id,
+                sites: &sites,
+                created: &created,
+                set: &set,
+            };
             pending = Some(round);
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
@@ -1624,11 +1670,24 @@ impl Projection {
                 &mut blame,
                 overlay_id,
             );
-            self.trace.decisions.pass = pass + 1;
-            if choosing && self.isolate(&mut blame, &map_pins, context, &live, pass + 1 < budget) {
+            self.trace.decisions.pass = pass + self.trace.reused + u64::from(source.is_none());
+            let more = pass + u64::from(source.is_none()) < budget;
+            let isolated = choosing && self.isolate(&mut blame, &map_pins, context, &live, more);
+            if let Some(source) = source {
+                blame.reused_from = Some(source);
+            }
+            if isolated {
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 refutations.append(&mut blame.refutations);
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                self.retain_control(
+                    &input,
+                    round,
+                    source.unwrap_or(round),
+                    report,
+                    checked,
+                    evidence,
+                );
                 gate = Some(verdict);
                 transition = Transition::default();
                 progress = Progress::default();
@@ -1654,7 +1713,7 @@ impl Projection {
                 break;
             }
             if choosing && blame.issue_stop().is_none() && !clean {
-                if pass + 1 >= budget && self.trace.saved.is_some() {
+                if !more && self.trace.saved.is_some() {
                     self.trace.replacement = None;
                     self.select_at_limit(&map_pins, context.table);
                     record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -1713,6 +1772,10 @@ impl Projection {
                 break;
             }
             if clean {
+                // A bank reads sidecars at the worker round, not the checkpoint.
+                if let Some(source) = source {
+                    decision.verify_round = source;
+                }
                 self.placement = evidence;
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 basis.publish(&set, id)?;
@@ -2042,6 +2105,9 @@ fn record(
     id: Digest,
     blame: &blame::Round,
 ) {
+    if blame.reused_from.is_some() {
+        return;
+    }
     let failures = &blame.failures;
     let n = |a| checked.sites.iter().filter(|s| **s == a).count() as u64;
     let mut classes = BTreeMap::new();

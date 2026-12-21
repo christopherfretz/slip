@@ -248,6 +248,13 @@ pub(super) struct Basis<'a> {
     pub heads: &'a HeadObligations,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Settings {
+    pub args: VerifyArgs,
+    pub pre: u64,
+    pub observe: Option<slip_model::migrate::MigrateRule>,
+}
+
 impl Basis<'_> {
     #[allow(clippy::too_many_lines, reason = "the pass binds one basis, image and verify report")]
     pub fn run(
@@ -504,6 +511,32 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    // The round labels the output shards. Bind every other option identically
+    // for a worker dispatch and for matching an isolation control.
+    pub(super) fn settings(&self, overlay_id: Digest, ladder: bool) -> Settings {
+        let args = VerifyArgs {
+            plan: OsString::from(self.plan_id.to_string()),
+            round: 0,
+            declared: None,
+            image: ImageArgs::default(),
+            overlay: Some(overlay_id),
+            // The CLI display caps must not discard evidence for a later site.
+            findings: if ladder { u64::MAX } else { DEFAULT_FINDINGS },
+            locate: if ladder { u64::MAX } else { DEFAULT_LOCATE },
+            report: None,
+            strict_names: false,
+            strict_strings: false,
+            strict_patterns: true,
+            harness_selection: None,
+            run: self.args.run.clone(),
+        };
+        Settings {
+            args,
+            pre: self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
+            observe: self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule.clone()),
+        }
+    }
+
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -516,22 +549,9 @@ impl Basis<'_> {
     ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
         let (overlay_id, image) = image;
         let (declared, declared_id) = declaration;
-        let args = VerifyArgs {
-            plan: OsString::from(self.plan_id.to_string()),
-            round,
-            declared: None,
-            image: ImageArgs::default(),
-            overlay: Some(overlay_id),
-            // The CLI display caps must not discard evidence for a later site.
-            findings: if evidence.is_some() { u64::MAX } else { DEFAULT_FINDINGS },
-            locate: if evidence.is_some() { u64::MAX } else { DEFAULT_LOCATE },
-            report: None,
-            strict_names: false,
-            strict_strings: false,
-            strict_patterns: true,
-            harness_selection: None,
-            run: self.args.run.clone(),
-        };
+        let settings = self.settings(overlay_id, evidence.is_some());
+        let mut args = settings.args;
+        args.round = round;
         let (verification, report) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
@@ -539,10 +559,10 @@ impl Basis<'_> {
             (declared, declared_id),
             image,
             self.selected,
-            self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
+            settings.pre,
             true,
             evidence,
-            self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
+            settings.observe.as_ref(),
             err,
         )?;
         let checked = report
