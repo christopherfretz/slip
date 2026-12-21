@@ -105,7 +105,7 @@ pub struct Options {
     /// The database is a whole target slice.
     pub closed_world: bool,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub site_ladders: bool,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
@@ -574,7 +574,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             unobserved,
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
-            residue_budget: residue_budget.unwrap_or(0),
+            residue_budget,
             site_ladders,
             judge_rounds,
             jobs,
@@ -1153,8 +1153,8 @@ fn execute_run(
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
     }
-    if opts.residue_budget > 0 {
-        m_args.extend(["--residue-budget".into(), opts.residue_budget.to_string().into()]);
+    if let Some(budget) = opts.residue_budget {
+        m_args.extend(["--residue-budget".into(), budget.to_string().into()]);
     }
 
     say(
@@ -1188,7 +1188,7 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
+    let summary = parse_migrate_summary(&summary_val, opts.residue_budget.unwrap_or(0))?;
     let used = judge_usage(opts, &summary_val)?;
     let judge_label = used.map_or_else(String::new, |n| {
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
@@ -1693,13 +1693,13 @@ fn execute_run(
             say(out, &line);
         }
     }
-    let residue_fields = if opts.residue_budget > 0 {
+    let residue_fields = if let Some(budget) = opts.residue_budget.filter(|&n| n > 0) {
         say(
             out,
             &format!(
                 "residue: {} site(s) of budget {}, {} unverified observer(s)",
                 summary.residue.sites.len(),
-                opts.residue_budget,
+                budget,
                 totals.unverified,
             ),
         );
@@ -1716,7 +1716,7 @@ fn execute_run(
             );
         }
         vec![
-            ("residue_budget", u64_val(opts.residue_budget)),
+            ("residue_budget", u64_val(budget)),
             ("residue_count", u64_val(summary.residue.sites.len() as u64)),
             (
                 "residue",

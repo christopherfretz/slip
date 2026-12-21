@@ -1957,12 +1957,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the next round (R-loop, WP-295; design 09 §11.3):
   - a round with new pins or newly failed maps joins both sets and runs again
     within the round and pin limits;
-  - it stops with `pin_none` when the round's refusals include a `pin none`
-    site and the round offers neither a new pin nor a new freeze. When a
-    positive residue budget admits every remaining site, the stop is
-    `residue` and the accepted plan carries those sites (`migrate.md` §8.3);
-  - it stops with `stuck` when no refusal is `pin none` and there is neither
-    a new pin nor a new freeze;
+  - at a fixed point the run tries the named subject and then the
+    reporting readers under `migrate.md` §8.3 (WP-474). An explicit residue
+    budget retains the stop unless it admits every remaining site, in
+    which case the stop is `residue`. A global refusal with no narrower
+    reader bound covers the selection. Explicit limits still apply.
+    A repaired run with no surviving write can verify its unchanged image
+    and stop with `base_verified`;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
     would take the pins in force past `n`, and with `max_rounds` in round
     `--max-rounds`;
@@ -1970,7 +1971,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - a set with a blocking refusal is never applied.
 
   The target registry can supply an inherited integer `residue_budget`,
-  with 0 as the default. With admitted residue, verify considers every
+  including explicit zero. An absent budget leaves the flag omitted and
+  allows bounded rollback. Explicit zero preserves strict refusal.
+  With admitted residue, verify considers every
   selected observer, including those whose main file was not edited.
   The result reports the site list and its count beside moved percentages
   and judge counts. Observers that see residue have outcome
@@ -2058,7 +2061,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   publication gate rejected, or a unit refuted by the ownership fold or a
   spelling obligation). For these unit pins the run's `refutations` list
   records the specific cause, evidence and adopted key
-  ([WP-477](landed/migrate/WP-477.md)). A pin none of these names is `unattributed`
+  ([WP-477](landed/migrate/WP-477.md)). A pin recovered from a refusal's subject
+  or a write shared with a held reader uses `source=rollback` with that
+  refusal's class or `shared_with_held_reader`. A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
   With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
   caller set it) each round also writes the refusal-chain census
@@ -2248,8 +2253,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the fold failed. A `refusal_free` run with frozen observers and only the
   reducer's `no_edit` sentinel still reports `partial`. The raw
   `edit_set_state` preserves the reducer's verdict for that empty set.
-  The plan is `incomplete` for a stop other than `refusal_free` or
-  `residue`, a failed round-zero survey, or a failed final map of an
+  A `base_verified` stop also preserves the raw reduction verdict. The
+  ordinary rollback reports `partial` with frozen readers or `complete`
+  with none. The ladder sweep reports its checked base as `complete`.
+  The plan is `incomplete` for a stop other than `refusal_free`,
+  `base_verified` or `residue`, a failed round-zero survey, or a failed final map of an
   unfrozen observer. An incomplete plan's overlay and patch are diagnostic.
   A `refusal_free` run without those failures is `partial` with frozen
   observers and `complete` with an empty frozen set. A `residue` stop

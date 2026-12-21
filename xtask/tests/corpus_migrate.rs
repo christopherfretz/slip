@@ -1728,6 +1728,25 @@ fn classify_unit_covers_mapped_observer_outcomes() {
 }
 
 #[test]
+fn wp474_explicit_zero_reaches_migrate_run() {
+    let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("record-slip-args"), []).unwrap();
+    let mut args = fixture_args(&fx, "1");
+    args.extend(strs(&["--residue-budget", "0"]));
+    migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap();
+    let log = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let migrate = log.lines().find(|l| l.starts_with("migrate ")).unwrap();
+    assert!(
+        migrate
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|w| w == ["--residue-budget", "0"]),
+        "{log}"
+    );
+}
+
+#[test]
 fn llvm_defaults_and_parse_args_validation() {
     let fx = Fixture::new("llvm-defaults");
     let layout = Layout::new(&fx.root, "llvm");
@@ -1736,9 +1755,12 @@ fn llvm_defaults_and_parse_args_validation() {
     let (corpus, opts) = parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme"])).unwrap();
     assert_eq!(corpus, "llvm");
     assert_eq!(opts.max_rounds, DEFAULT_MAX_ROUNDS);
-    assert_eq!(opts.residue_budget, 0);
+    assert_eq!(opts.residue_budget, None);
     let argv = strs(&["llvm", "--from", "llvm", "--to", "acme", "--residue-budget"]);
-    assert_eq!(parse_args(&[argv.clone(), strs(&["0"])].concat()).unwrap().1, opts);
+    assert_eq!(
+        parse_args(&[argv.clone(), strs(&["0"])].concat()).unwrap().1.residue_budget,
+        Some(0)
+    );
     for suffix in [strs(&["-1"]), strs(&["0", "--residue-budget", "1"]), vec![]] {
         assert!(parse_args(&[argv.clone(), suffix].concat()).is_err());
     }
