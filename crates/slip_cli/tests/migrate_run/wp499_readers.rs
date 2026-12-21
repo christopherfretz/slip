@@ -130,6 +130,9 @@ fn clear_preprocessing_keeps_the_same_image_and_is_order_independent() {
 #[test]
 fn direct_skipped_and_probed_owned_files_withhold_their_cut() {
     for (label, source) in [
+        // Unlike a header lookup, an embed probe need not create a file
+        // buffer. Its tie depends on the consulted path alone.
+        ("wp499-embed-probe", "#if __has_embed(\"src/edit.h\")\n#endif\n"),
         ("wp499-direct", "#include \"src/edit.h\"\n"),
         ("wp499-skipped", "#if 0\n#include \"src/edit.h\"\n#endif\n"),
         ("wp499-probed", "#if __has_include(\"src/edit.h\")\n#endif\n"),
