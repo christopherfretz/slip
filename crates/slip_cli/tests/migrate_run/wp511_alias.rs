@@ -71,7 +71,7 @@ pub(super) fn verified_readers(root: &Path, result: &Value) {
     let id = |row: &Value, key: &str| Digest::from_hex(get_str(row, key).unwrap()).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan = id(result, "plan");
-    let gate = rows(result, "rounds")[0].get("publication").unwrap();
+    let gate = rows(result, "rounds").last().unwrap().get("publication").unwrap();
     let round = get_u64(gate, "verify_round").unwrap();
     assert_eq!(rows(result, "units").len(), 2);
     for reader in rows(result, "units") {
@@ -301,4 +301,55 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
     assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
     assert_eq!(get_u64(repair, "lo"), Some("namespace legacy { ".len() as u64));
     stayed(&root, &result);
+}
+
+/// The second pass reconsiders the wrap around S. Its input also
+/// contains an import that did not exist in the original source tree.
+#[test]
+fn wp511_banked_alias_survives_a_second_pass() {
+    let root = test_root("wp511-banked-alias");
+    let rebuilt = root.join("src/gen.inc");
+    let declared = root.join("declared");
+    let source = "namespace acme { using S=int; }\n\
+                  namespace legacy { struct S; int other(){return 0;} }\n\
+                  int main(){return legacy::other();}\n";
+    let result = run_with_options(
+        &root,
+        "3",
+        source,
+        "",
+        &[
+            ("b.cpp", "namespace legacy { struct Name {}; }\n#include \"gen.inc\"\n"),
+            ("gen.inc", "legacy::Name x;\n"),
+        ],
+        &[
+            "--site-ladders",
+            "--passes",
+            "2",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+            "--declared",
+            declared.to_str().unwrap(),
+        ],
+    );
+    let [first, _] = rows(&result, "passes") else { panic!("{result:?}") };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    let initial = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+    let [alias] = rows(initial, "aliases") else { panic!("{initial:?}") };
+    let keys: BTreeSet<_> =
+        rows(alias, "created").iter().map(|v| v.as_str().unwrap().to_owned()).collect();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(declared_keys(&root), keys);
+    verified_readers(&root, &result);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("namespace legacy { using ::acme::Name; }").count(), 1, "{patch}");
+    wp343_compile_image(
+        "wp511-banked-alias",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
 }
