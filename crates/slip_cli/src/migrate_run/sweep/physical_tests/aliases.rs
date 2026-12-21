@@ -353,22 +353,25 @@ fn wp521_replan_does_not_regenerate_a_refuted_widened_import() {
     };
     add_sites(&mut first);
     let cx = Context { table: &table, rule: &rule };
+    let judge_step = |p: &mut Projection, round: u64, blame: &mut blame::Round, overlay: u8| {
+        p.observe_judgment(
+            round,
+            &table,
+            &[],
+            &live,
+            &publication_tests::checked(),
+            &publication::Verdict { verify_round: round, checked: true, ..Default::default() },
+            &BTreeSet::new(),
+            blame,
+            Digest([overlay; 32]),
+        );
+        p.step_before_replan(blame, round, cx, &live);
+    };
     // Round 1: seed rejected -> direct alias for seed + widened alias for hidden.
     let mut blame1 = blame::Round::default();
     blame1.binding(seed.clone(), false);
     blame1.sites.get_mut(&seed).unwrap().readers.insert(reader);
-    first.observe_judgment(
-        1,
-        &table,
-        &[],
-        &live,
-        &publication_tests::checked(),
-        &publication::Verdict { verify_round: 1, checked: true, ..Default::default() },
-        &BTreeSet::new(),
-        &mut blame1,
-        Digest([18; 32]),
-    );
-    first.step_before_replan(&mut blame1, 1, cx, &live);
+    judge_step(&mut first, 1, &mut blame1, 18);
     assert_eq!(first.trials.records.len(), 2);
     let hidden_slot = first
         .trials
@@ -379,18 +382,7 @@ fn wp521_replan_does_not_regenerate_a_refuted_widened_import() {
     // Round 2: refute ONLY hidden's widened import slot so cursor spends hidden.
     let mut blame2 = blame::Round::default();
     blame2.binding(hidden_slot, false);
-    first.observe_judgment(
-        2,
-        &table,
-        &[],
-        &live,
-        &publication_tests::checked(),
-        &publication::Verdict { verify_round: 2, checked: true, ..Default::default() },
-        &BTreeSet::new(),
-        &mut blame2,
-        Digest([19; 32]),
-    );
-    first.step_before_replan(&mut blame2, 2, cx, &live);
+    judge_step(&mut first, 2, &mut blame2, 19);
     let records_before_replan = first.trials.records.len();
     assert_eq!(records_before_replan, 2);
     // Simulate a pin replan: rebuild Trials from scratch and replay writes.
