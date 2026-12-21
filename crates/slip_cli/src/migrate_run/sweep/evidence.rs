@@ -239,6 +239,49 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
+    // A co-location changes the placement of the declaration, not the
+    // spelling of its triggering lookup. Judge the body by its surveyed
+    // extent even when the new plan no longer offers that lookup.
+    pub(super) fn charge_placements(
+        &mut self,
+        table: &Physical,
+        ladders: &Ladders,
+        blame: &mut blame::Round,
+        round: u64,
+    ) {
+        for &id in &self.pending {
+            let e = &mut self.elements[id];
+            if e.kind != "co_location" {
+                continue;
+            }
+            let Origin::Site(SiteId::Range(source)) = &e.origin else { continue };
+            let mut readers = BTreeSet::new();
+            for (at, signal) in &blame.sites {
+                if signal.quality() == ledger::Quality::Follow {
+                    continue;
+                }
+                let Site::Range(r) = at else { continue };
+                if table
+                    .declarations
+                    .get(&r.path)
+                    .into_iter()
+                    .flatten()
+                    .any(|d| d.lo <= r.lo && r.hi <= d.hi && !d.keys.is_disjoint(&e.keys))
+                {
+                    readers.extend(&signal.helped);
+                }
+            }
+            if readers.is_empty() {
+                continue;
+            }
+            let at = Site::Range(source.clone());
+            if ladders.sites.contains_key(&at) {
+                blame.repair_vote(&at, &readers);
+            }
+            e.requesters.get_mut(&e.origin).unwrap().spent = Some(round);
+        }
+    }
+
     pub(super) fn charge_directives(&self, ladders: &Ladders, blame: &mut blame::Round) {
         for (slot, &id) in &self.directives {
             if !matches!(self.elements[id].state, "trial" | "accepted")
@@ -446,22 +489,23 @@ impl Audit {
         let halve = batch.len() > 1 && 2 * lost > blame.newly_rejected.len();
         for &id in &batch {
             let e = &mut self.elements[id];
-            let direct = match &e.origin {
-                Origin::Site(site) => blame.failures.keys().any(|at| {
-                    SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
-                        && blame
-                            .sites
-                            .get(at)
-                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
-                }),
-                Origin::Unit(key) => {
-                    blame.units.contains_key(key)
-                        && blame
-                            .declarations
-                            .get(key)
-                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
-                }
-            };
+            let direct = e.requesters.values().any(|r| r.spent.is_some())
+                || match &e.origin {
+                    Origin::Site(site) => blame.failures.keys().any(|at| {
+                        SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
+                            && blame
+                                .sites
+                                .get(at)
+                                .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                    }),
+                    Origin::Unit(key) => {
+                        blame.units.contains_key(key)
+                            && blame
+                                .declarations
+                                .get(key)
+                                .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                    }
+                };
             let prior = decisions.retry.contains(&id);
             decisions.decided.insert((e.origin.clone(), e.kind));
             e.state = if halve {

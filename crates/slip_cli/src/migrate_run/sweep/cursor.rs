@@ -333,7 +333,19 @@ impl Projection {
             true
         });
         for (at, rung) in &retry {
-            self.ladders.retry(at, rung);
+            if self.ladders.retry(at, rung)
+                && rung != &Rung::Base
+                && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
+            {
+                self.trace.ledger.audit.nomination(
+                    self.last_round,
+                    at,
+                    at,
+                    "directive_retarget",
+                    table,
+                    &self.ladders,
+                );
+            }
         }
         extra || !retry.is_empty()
     }
