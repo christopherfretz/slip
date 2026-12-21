@@ -1,0 +1,161 @@
+//! A rejected change of view leaves the original directive in place.
+//! Keep its nominee visible first, then pin its recorded opening members.
+use super::*;
+use slip_model::edits::{Side, TokenRange};
+use slip_model::keys::Parent;
+use slip_model::migrate::{MigrateRule, namespace_parent};
+use slip_reduce::ladder::Insertion;
+
+#[derive(Clone)]
+pub(in crate::migrate_run) struct Anchor {
+    pub origin: Site,
+    pub namespace: String,
+    pub text: String,
+    pub created: BTreeSet<Digest>,
+}
+
+impl Anchor {
+    pub fn json(&self, slot: &Site) -> Value {
+        json_obj(vec![
+            ("insertion", blame::location(slot)),
+            ("origin", blame::location(&self.origin)),
+            ("namespace", Value::Str(self.namespace.clone())),
+            ("text", Value::Str(self.text.clone())),
+            (
+                "created",
+                Value::Array(self.created.iter().map(|k| Value::Str(k.to_string())).collect()),
+            ),
+        ])
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Request {
+    pub round: u64,
+    pub readers: BTreeSet<Digest>,
+    pub members: BTreeSet<Digest>,
+    pub skipped: Vec<Value>,
+}
+
+impl Request {
+    fn skip(&mut self, kind: &str, reason: &str) {
+        self.skipped.push(json_obj(vec![
+            ("kind", Value::Str(kind.into())),
+            ("reason", Value::Str(reason.into())),
+        ]));
+    }
+}
+
+impl Projection {
+    pub(super) fn after_nomination(&mut self, at: &Site, cx: Context<'_>, round: u64) -> bool {
+        let Some((evidence, readers)) = self.trace.ledger.audit.nomination_evidence(at) else {
+            return false;
+        };
+        let mut request = Request { round: evidence, readers, ..Request::default() };
+        match self.anchor(at, cx, &mut request) {
+            Ok((slot, anchor)) => {
+                let record = anchor.json(&slot);
+                self.trace.ledger.audit.anchor(round, at, &slot, &record, cx.table, &self.ladders);
+                self.trials.anchors.insert(slot, anchor);
+                self.requests.insert(at.clone(), request);
+                true
+            }
+            Err(reason) => {
+                request.skip("namespace_anchor", reason);
+                if request.members.is_empty() {
+                    request.skip("hard_pin", "opening_unknown");
+                }
+                self.requests.insert(at.clone(), request);
+                false
+            }
+        }
+    }
+
+    fn anchor(
+        &mut self,
+        at: &Site,
+        cx: Context<'_>,
+        request: &mut Request,
+    ) -> std::result::Result<(Site, Anchor), &'static str> {
+        let Site::Range(r) = at else { return Err("uneditable") };
+        let (&extent, owners) = cx
+            .table
+            .directives
+            .get(&r.path)
+            .and_then(|rows| rows.range(..=(r.lo, u64::MAX)).next_back())
+            .ok_or("uneditable")?;
+        let &(a, b, key, _) = owners.first().ok_or("uneditable")?;
+        if owners.len() != 1 || a > r.lo || b < r.hi {
+            return Err("uneditable");
+        }
+        let rows = cx
+            .table
+            .nominees
+            .get(&r.path)
+            .and_then(|rows| rows.get(&extent))
+            .ok_or("opening_unknown")?;
+        let mut keys = BTreeSet::new();
+        for id in &request.readers {
+            for row in rows.get(id).ok_or("opening_unknown")? {
+                keys.extend(row.members.as_ref().ok_or("opening_unknown")?);
+            }
+        }
+        request.members = keys;
+        if cx.table.anchors_disabled {
+            return Err("disabled");
+        }
+        let mut records = request.readers.iter().flat_map(|id| &rows[id]);
+        let first = records.next().ok_or("opening_unknown")?;
+        for row in std::iter::once(first).chain(records) {
+            if !row.skip.is_empty() {
+                return Err(match row.skip.as_str() {
+                    "block_scope" => "block_scope",
+                    "enclosing_scope" => "enclosing_scope",
+                    "namespace_alias" => "namespace_alias",
+                    "uneditable" => "uneditable",
+                    _ => "opening_unknown",
+                });
+            }
+            if row.token_end != first.token_end || row.inline != first.inline {
+                return Err("different_openings");
+            }
+        }
+        let path = self
+            .survey
+            .directives
+            .get(&(r.path.clone(), extent.0))
+            .filter(|v| v.len() == 1)
+            .and_then(|v| v.first())
+            .ok_or("opening_unknown")?;
+        if path.len() != first.inline.len() || path.is_empty() {
+            return Err("unwritten_path");
+        }
+        let mut created = BTreeSet::new();
+        let mut text = String::new();
+        for (i, part) in path.iter().enumerate() {
+            if first.inline[i] {
+                text.push_str("inline ");
+            }
+            text.push_str("namespace ");
+            text.push_str(std::str::from_utf8(part).map_err(|_| "uneditable")?);
+            text.push_str(" {");
+            if i + 1 < path.len() {
+                text.push(' ');
+            }
+            if let Parent::Unit(id) = namespace_parent(&path[..=i]) {
+                created.insert(id);
+            }
+        }
+        text.push_str(&"} ".repeat(path.len()));
+        text.pop();
+        let slot = Insertion { path: r.path.clone(), at: extent.0, side: Side::Before, rank: 2 };
+        let token = TokenRange { lo: extent.0, hi: first.token_end };
+        if !self.ladders.insert_repair(&[(slot.clone(), token, text.as_bytes().to_vec())], key) {
+            return Err("no_free_anchor");
+        }
+        Ok((
+            Site::Insert(slot),
+            Anchor { origin: at.clone(), namespace: MigrateRule::format_path(path), text, created },
+        ))
+    }
+}

@@ -46,7 +46,7 @@ mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
 mod physical;
-pub use physical::{DeclarationRoot, Physical, Written};
+pub use physical::{DeclarationRoot, Nominee, Physical, Written};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};

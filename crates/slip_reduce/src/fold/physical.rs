@@ -13,6 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
 type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
+/// Kiln's exact lexical openings at a particular using-directive in one reader.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Nominee {
+    pub token_end: u64,
+    pub skip: String,
+    pub inline: Vec<bool>,
+    pub expansion: Option<(Vec<u8>, u64)>,
+    pub members: Option<BTreeSet<Digest>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
     pub bodies: super::Bodies,
@@ -43,6 +53,8 @@ pub struct Physical {
     pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
     pub alias_skips: ByExtent<BTreeSet<String>>,
     pub aliases_disabled: bool,
+    pub anchors_disabled: bool,
+    pub nominees: ByExtent<BTreeMap<Digest, BTreeSet<Nominee>>>,
     /// Root closing tokens usable even for declarations in nested namespaces.
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -337,6 +349,14 @@ impl Physical {
     /// Merge identical extents across observers. Conflicting anchors
     /// make the declaration unavailable as an insertion target.
     pub fn add_written(&mut self, bytes: &[u8]) -> Result<(), slip_model::wire::Error> {
+        self.add_reader_written(bytes, Digest([0; 32]))
+    }
+
+    pub fn add_reader_written(
+        &mut self,
+        bytes: &[u8],
+        reader: Digest,
+    ) -> Result<(), slip_model::wire::Error> {
         let mut d = slip_model::wire::Decoder::new(bytes);
         for _ in 0..d.count()? {
             let path = d.bytes()?;
@@ -372,6 +392,29 @@ impl Physical {
                     d.digest()?,
                     d.bool()?,
                 ));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                let token_end = d.uv()?;
+                let skip = d.str()?.to_owned();
+                let inline = (0..d.count()?).map(|_| d.bool()).collect::<Result<_, _>>()?;
+                let expansion = if d.bool()? { Some((d.bytes()?.to_vec(), d.uv()?)) } else { None };
+                let members = if d.bool()? {
+                    Some((0..d.count()?).map(|_| d.digest()).collect::<Result<_, _>>()?)
+                } else {
+                    None
+                };
+                self.nominees
+                    .entry(path)
+                    .or_default()
+                    .entry(extent)
+                    .or_default()
+                    .entry(reader)
+                    .or_default()
+                    .insert(Nominee { token_end, skip, inline, members, expansion });
             }
         }
         if d.remaining() != 0 {

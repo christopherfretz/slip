@@ -240,6 +240,36 @@ impl Audit {
         self.directives.insert(slot.clone(), id);
     }
 
+    pub(super) fn nomination_evidence(&self, at: &Site) -> Option<(u64, BTreeSet<Digest>)> {
+        let e = &self.elements[*self.directives.get(at)?];
+        Some((e.evidence_round, e.signals.readers.clone()))
+    }
+
+    pub(super) fn anchor(
+        &mut self,
+        round: u64,
+        at: &Site,
+        slot: &Site,
+        record: &Value,
+        table: &Physical,
+        ladders: &Ladders,
+    ) {
+        let previous = self.replay;
+        self.replay = self.nomination_evidence(at).map(|(round, _)| round);
+        let id = self.propose(
+            round,
+            &Source::Site(at.clone()),
+            "namespace_anchor",
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            record,
+            table,
+            ladders,
+        );
+        self.replay = previous;
+        self.directives.insert(slot.clone(), id);
+    }
+
     pub(super) fn rejected_placement(&self, at: &Site) -> Option<&BTreeSet<Digest>> {
         let Site::Range(r) = at else { return None };
         self.rejected_placements.get(r)

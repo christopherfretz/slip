@@ -512,6 +512,7 @@ pub struct MigrateRunArgs {
     pub site_ladders: bool,
     pub ladder_ledger: Option<PathBuf>,
     pub no_old_spelling_aliases: bool,
+    pub no_namespace_anchors: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -646,6 +647,7 @@ const FLAGS: &[&str] = &[
     "--placement-assumptions",
     "--site-ladders",
     "--no-old-spelling-aliases",
+    "--no-namespace-anchors",
     "--assert-flatten-i4",
     "--members-only",
     "--json",
@@ -1572,6 +1574,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--site-ladders",
         "--ladder-ledger",
         "--no-old-spelling-aliases",
+        "--no-namespace-anchors",
         "--patch",
         "--vfs",
         "--declared",
@@ -1611,6 +1614,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let (site_ladders, ladder_ledger, passes, judge_rounds) = ladder_options(&values)?;
+    let no_namespace_anchors = values.flag("--no-namespace-anchors");
+    if no_namespace_anchors && !site_ladders {
+        return usage("`--no-namespace-anchors` requires `--site-ladders`");
+    }
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
@@ -1636,6 +1643,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         site_ladders,
         ladder_ledger,
         no_old_spelling_aliases,
+        no_namespace_anchors,
         patch: values.one("--patch").map(PathBuf::from),
         vfs: values.one("--vfs").map(PathBuf::from),
         declared: values.one("--declared").map(PathBuf::from),
