@@ -225,8 +225,7 @@ fn wp514_adl_uses_the_existing_forwarder_without_an_old_spelling_trial() {
 
 #[test]
 fn wp514_resident_overload_requires_the_complete_shadow_list() {
-    // WP-516 will advertise the actual using and both shadows. Until
-    // then this alias must be withdrawn even for the unchanged long call.
+    // WP-516 replaces the provisional pair with the three judged keys.
     let root = test_root("wp514-partial");
     let header = "namespace acme {constexpr int choose(int){return 2;}}\n\
 namespace legacy {constexpr int choose(long){return 1;}}\n\
@@ -238,18 +237,14 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }\n";
         get_str(&rows(ladder, "repairs")[0], "text"),
         Some(" namespace legacy { using ::acme::choose; } ")
     );
-    let findings = rows(&rows(ladder, "blame")[1], "refutations");
-    for node in ["using_declaration", "using_shadow"] {
-        assert!(
-            findings.iter().filter_map(|f| f.get("evidence")).any(|e| {
-                get_str(e, "kind") == Some("Added")
-                    && e.get("post").and_then(|p| get_str(p, "node")) == Some(node)
-            }),
-            "{findings:?}"
-        );
-    }
-    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    let [alias] = rows(ladder, "aliases") else { panic!("{ladder:?}") };
+    assert_eq!(rows(alias, "created").len(), 3);
+    assert_eq!(rows(alias, "shadows").len(), 2);
+    assert_eq!(get_u64(&result, "widening_count"), Some(1));
+    assert_eq!(get_u64(&result, "created_rechecks"), Some(1));
+    assert!(rows(ladder, "pins").is_empty());
     assert!(
-        !fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
+        fs::read_to_string(root.join("final.patch")).unwrap().contains("using ::acme::choose;")
     );
 }

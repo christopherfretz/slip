@@ -2217,3 +2217,76 @@ fn wp512_late_use_removes_only_its_provisional_read_only_note() {
     assert!(!report.to_text().contains("/s/used.h"));
     assert_eq!(report.stale(), [stale(0, 2, 1)]);
 }
+
+#[test]
+fn wp516_one_selected_shadow_covers_its_group_only_in_either_reader_order() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+    let keys: Vec<_> = (0..5).map(|n| common::named_key(How::Direct, 0, n)).collect();
+    let mut run = Run::new(vec![], None);
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys.clone(),
+        vec![],
+    )
+    .unwrap();
+    for user in [Some(1), Some(2), None] {
+        let mut report = run.report();
+        for obs in [1, 2] {
+            let mut image = run.ok(obs, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 5)]);
+            image.verdict.as_mut().unwrap().used = keys.clone();
+            let imports = &mut image.rule_use.as_mut().unwrap().created;
+            for (declaration, shadow) in [(0, 1), (0, 2), (3, 4)] {
+                imports.push(CreatedImport {
+                    rule: 0,
+                    declaration: keys[declaration],
+                    shadow: keys[shadow],
+                    resolved: shadow == 2 && user == Some(obs),
+                });
+            }
+            add(&mut report, &common::with_named(&image));
+        }
+        assert_eq!(count(&report, State::Verified), 2, "{}", report.to_text());
+        let left = if user.is_some() { 2 } else { 5 };
+        assert_eq!(report.stale(), [stale(0, 1, left), stale(0, 2, left)]);
+        if user.is_some() {
+            let text = report.to_text();
+            assert!(text.contains("e0_3") && text.contains("e0_4"), "{text}");
+            assert!(
+                !text.contains("e0_0") && !text.contains("e0_1") && !text.contains("e0_2"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp516_import_standing_cannot_cover_an_unconsumed_shadow() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+    let keys: Vec<_> = (0..3).map(|n| common::named_key(How::Direct, 0, n)).collect();
+    let mut run = Run::new(vec![], None);
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys.clone(),
+        vec![],
+    )
+    .unwrap();
+    for selected in [1, 2] {
+        let mut image = run.ok(1, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 3)]);
+        image.verdict.as_mut().unwrap().used = keys[..2].to_vec();
+        for shadow in [1, 2] {
+            image.rule_use.as_mut().unwrap().created.push(CreatedImport {
+                rule: 0,
+                declaration: keys[0],
+                shadow: keys[shadow],
+                resolved: selected == shadow,
+            });
+        }
+        let mut report = run.report();
+        add(&mut report, &common::with_named(&image));
+        assert_eq!(report.stale(), [stale(0, 1, if selected == 1 { 1 } else { 3 })]);
+    }
+}
