@@ -1146,7 +1146,7 @@ fn overlay_walk<'o>(
             }
             None => (None, expansions::BodyChecks::default()),
         };
-        let through = Through { loaded, read, spellings, exact, body };
+        let through = Through { body, loaded, read, spellings, exact };
         return Ok((shard, Some((output, lookups)), Some(through)));
     }
 }

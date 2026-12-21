@@ -1315,6 +1315,7 @@ impl Projection {
             })
             .collect();
         let guards = self.live_guards();
+        let pending = self.trials.pending.values().map(|(row, _)| row.clone()).collect();
         let mut fields = vec![
             ("ledger", self.trace.ledger.report()),
             ("ledger_skips", self.skipped_sites()),
@@ -1332,10 +1333,7 @@ impl Projection {
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", self.active_evidence()),
-            (
-                "pending_pins",
-                Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
-            ),
+            ("pending_pins", Value::Array(pending)),
             ("scheduled_without_context", json_u64(self.trace.scheduled_without_context)),
             ("blame", self.trace.widening.report(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
