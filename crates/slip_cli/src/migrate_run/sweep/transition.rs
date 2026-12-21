@@ -51,7 +51,7 @@ pub(super) struct Transition {
     confirmed: BTreeSet<Site>,
 }
 
-fn participants(ladders: &Ladders, table: &Physical, at: &Site) -> BTreeSet<Digest> {
+pub(super) fn participants(ladders: &Ladders, table: &Physical, at: &Site) -> BTreeSet<Digest> {
     let mut keys = ladders.sites[at].subjects.clone();
     if let Some(unit) = ladders.sites[at].unit {
         for peer in &ladders.units[&unit] {

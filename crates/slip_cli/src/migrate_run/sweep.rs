@@ -25,6 +25,7 @@ use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
 mod directives;
+pub(super) mod ledger;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -311,6 +312,7 @@ pub(super) struct Replan {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    pub ledger: ledger::Ledger,
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     judges: u64,
@@ -410,7 +412,7 @@ pub(super) struct Projection {
     shared_writes: BTreeSet<Digest>,
     placement: crate::verify_diagnostics::Evidence,
     declarations: census::Declarators,
-    trace: Trace,
+    pub trace: Trace,
     pub ladders: Ladders,
     definitions: Vec<Value>,
     survey: blame::Survey,
@@ -966,6 +968,7 @@ impl Projection {
             .collect();
         let guards = self.live_guards();
         json_obj(vec![
+            ("ledger", self.trace.ledger.report()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
@@ -1236,6 +1239,7 @@ impl Projection {
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
+            let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {
                 // A lost reader cannot refute an edit or confirm a retired
                 // reader's base image. Record this attempt without making
@@ -1243,6 +1247,17 @@ impl Projection {
                 self.last_round = round;
                 self.checked_slots.clear();
                 blame.no_verdict.clone_from(&verdict.missing);
+                self.observe_judgment(
+                    basis.round,
+                    context.table,
+                    &plan.pins.pins,
+                    &live,
+                    &checked,
+                    &verdict,
+                    &BTreeSet::new(),
+                    &blame,
+                    overlay_id,
+                );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 if choosing {
@@ -1263,6 +1278,17 @@ impl Projection {
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
                 self.checked_slots.clear();
+                self.observe_judgment(
+                    basis.round,
+                    context.table,
+                    &plan.pins.pins,
+                    &live,
+                    &checked,
+                    &verdict,
+                    &BTreeSet::new(),
+                    &blame,
+                    overlay_id,
+                );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 stop = "pass_abandoned";
                 break;
@@ -1319,6 +1345,17 @@ impl Projection {
             let clean = blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
+            self.observe_judgment(
+                basis.round,
+                context.table,
+                &plan.pins.pins,
+                &live,
+                &checked,
+                &verdict,
+                &base_readers,
+                &blame,
+                overlay_id,
+            );
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
             if choosing && !undo.is_empty() && blame.issue_stop().is_none() {

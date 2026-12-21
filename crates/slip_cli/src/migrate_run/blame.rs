@@ -102,7 +102,7 @@ impl Survey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Target {
+pub(super) enum Target {
     Edited(Site),
     Unit(Digest),
     Unedited(Site),
@@ -454,8 +454,29 @@ fn run_wide(
     ])
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Signals {
+    pub readers: BTreeSet<Digest>,
+    pub first: Option<bool>,
+    pub vote: bool,
+}
+
+impl Signals {
+    pub fn quality(&self) -> super::sweep::ledger::Quality {
+        use super::sweep::ledger::Quality;
+        match (self.vote, self.first) {
+            (true, _) | (_, None) => Quality::Vote,
+            (_, Some(true)) => Quality::Root,
+            (_, Some(false)) => Quality::Follow,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Round {
+    pub sites: BTreeMap<Site, Signals>,
+    pub declarations: BTreeMap<Digest, Signals>,
+    pub first: BTreeMap<Digest, Target>,
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
@@ -479,6 +500,17 @@ impl Round {
 
     fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
         let name = target.name();
+        let signals = match &target {
+            Target::Edited(at) | Target::Unedited(at) => {
+                Some(self.sites.entry(at.clone()).or_default())
+            }
+            Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+            Target::Unattributed => None,
+        };
+        if let Some(signals) = signals {
+            signals.readers.extend(reader);
+            signals.vote |= reason != "diagnostic";
+        }
         let value = match target {
             Target::Edited(site) | Target::Unedited(site) => {
                 let value = location(&site);
@@ -551,8 +583,8 @@ impl Round {
     ) {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
-        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
-        diagnostics.sort_unstable_by(|a, b| {
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
+        diagnostics.sort_by(|(_, a), (_, b)| {
             let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
             a.message.cmp(&b.message).then_with(|| {
                 a.sites
@@ -561,8 +593,27 @@ impl Round {
                     .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
             })
         });
-        for d in diagnostics {
-            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+        for (ordinal, d) in diagnostics {
+            let target = index.diagnostic(d);
+            let first = ordinal == 0;
+            if first {
+                self.first.insert(id, target.clone());
+            }
+            let signals = match &target {
+                Target::Edited(at) | Target::Unedited(at) => {
+                    Some(self.sites.entry(at.clone()).or_default())
+                }
+                Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+                Target::Unattributed => None,
+            };
+            if let Some(signals) = signals {
+                signals.first = Some(first || signals.first == Some(true));
+            }
+            let mut detail = diagnostic_detail(d);
+            if let Value::Object(fields) = &mut detail {
+                fields.push(("first".into(), Value::Bool(first)));
+            }
+            self.add(Some(id), "diagnostic", target, detail);
         }
     }
 

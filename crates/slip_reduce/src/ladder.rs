@@ -38,6 +38,18 @@ pub enum Rung {
 }
 
 impl Rung {
+    /// Content only. The constant empty slot deliberately contributes
+    /// no map-local allocation rank or physical place to the digest.
+    pub fn content_id(&self) -> Digest {
+        let (stance, token, pieces) = match self {
+            Self::Base => (InsertStance::Keep, None, &[][..]),
+            Self::Write { pieces, token } => (InsertStance::Insert, *token, pieces.as_slice()),
+        };
+        let slot =
+            Insertion { path: Vec::new(), at: 0, side: slip_model::edits::Side::After, rank: 0 };
+        insert_variant(&slot, stance, token, pieces)
+    }
+
     pub fn replace(pieces: Vec<Piece>) -> Self {
         Self::Write { pieces, token: None }
     }

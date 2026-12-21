@@ -1,0 +1,385 @@
+//! Run-long observations. A map's cursor, insertion rank and unit number
+//! never cross the boundary as identities. Only completed comparisons
+//! write this ledger. In WP-509 the sweep does not consult it for choices.
+use super::*;
+use slip_model::edits::Side;
+use slip_model::hash::tagged_digest;
+use slip_model::wire::Encoder;
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum SiteId {
+    Range(Range),
+    Insert { path: Vec<u8>, at: u64, side: Side, text: Digest },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum WriteId {
+    Base,
+    Write(Digest),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct Ctx(pub Digest);
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct Choice {
+    pub site: SiteId,
+    pub write: WriteId,
+    pub ctx: Ctx,
+    pub unit: Option<Digest>,
+}
+
+impl SiteId {
+    pub fn new(ladders: &Ladders, at: &Site, rung: &Rung) -> Self {
+        match at {
+            Site::Range(r) => Self::Range(r.clone()),
+            Site::Insert(i) => {
+                // A reset insertion still denotes the original proposal.
+                // Canonicalize alternate proposals independently of rank.
+                let text = |r: &Rung| match r {
+                    Rung::Base => None,
+                    Rung::Write { pieces, .. } => Some(Rung::replace(pieces.clone()).content_id()),
+                };
+                let text = text(rung)
+                    .or_else(|| ladders.sites[at].rungs().iter().filter_map(|(_, r)| text(r)).min())
+                    .unwrap_or_else(|| Rung::Base.content_id());
+                Self::Insert { path: i.path.clone(), at: i.at, side: i.side, text }
+            }
+        }
+    }
+
+    fn encode(&self, e: &mut Encoder) {
+        match self {
+            Self::Range(r) => {
+                e.u8(0).bytes(&r.path).uv(r.lo).uv(r.hi);
+            }
+            Self::Insert { path, at, side, text } => {
+                e.u8(1).bytes(path).uv(*at).u8(*side as u8).digest(text);
+            }
+        }
+    }
+}
+
+impl From<&Rung> for WriteId {
+    fn from(rung: &Rung) -> Self {
+        match rung {
+            Rung::Base => Self::Base,
+            Rung::Write { .. } => Self::Write(rung.content_id()),
+        }
+    }
+}
+
+fn unit_id(ladders: &Ladders, members: &[Site], at: &Site, proposed: &Rung) -> Digest {
+    let pairs: BTreeSet<_> = members
+        .iter()
+        .map(|s| {
+            let rung = if s == at { proposed } else { ladders.sites[s].chosen() };
+            (SiteId::new(ladders, s, rung), WriteId::from(rung))
+        })
+        .collect();
+    let mut e = Encoder::new();
+    for (place, write) in pairs {
+        place.encode(&mut e);
+        match write {
+            WriteId::Base => {
+                e.u8(0);
+            }
+            WriteId::Write(d) => {
+                e.u8(1).digest(&d);
+            }
+        }
+    }
+    tagged_digest("slip.ladder.unit.v1", e.as_bytes())
+}
+
+pub(crate) struct Identities<'a> {
+    table: &'a Physical,
+    live: &'a BTreeSet<Digest>,
+    openings: BTreeMap<&'a [u8], Vec<(u64, u64, u8)>>,
+    units: BTreeMap<Digest, Digest>,
+}
+
+impl<'a> Identities<'a> {
+    pub fn new(ladders: &Ladders, table: &'a Physical, live: &'a BTreeSet<Digest>) -> Self {
+        let mut selected = BTreeMap::<&[u8], BTreeSet<(u64, u64)>>::new();
+        for (at, l) in &ladders.sites {
+            if l.number() != 0 {
+                let (path, lo, hi, _) = coordinates(at);
+                selected.entry(path).or_default().insert((lo, hi));
+            }
+        }
+        let mut delivered = BTreeSet::new();
+        for (token, body) in &table.bodies.sites {
+            if !selected
+                .get(token.path.as_slice())
+                .is_some_and(|w| w.contains(&(token.lo, token.hi)))
+            {
+                continue;
+            }
+            for row in &body.observations {
+                if matches!(&row.delivery, slip_model::migrate::body::Delivery::Opening(_)) {
+                    delivered.insert((row.invocation.as_slice(), row.offset));
+                }
+            }
+        }
+        let mut openings = BTreeMap::new();
+        for (path, roots) in &table.roots {
+            let mut spans = Vec::new();
+            for root in roots {
+                let mut state = u8::from(delivered.contains(&(path.as_slice(), root.open)));
+                if let Some(writes) = selected.get(path.as_slice()) {
+                    for (lo, hi) in root.sites.intersection(writes) {
+                        state = state.max(if lo == hi { 2 } else { 1 });
+                    }
+                }
+                spans.push((root.open, root.end, state));
+            }
+            spans.sort_unstable();
+            openings.insert(path.as_slice(), spans);
+        }
+        let units = ladders
+            .units
+            .iter()
+            .filter_map(|(&id, members)| {
+                let at = members.first()?;
+                Some((id, unit_id(ladders, members, at, ladders.sites[at].chosen())))
+            })
+            .collect();
+        Self { table, live, openings, units }
+    }
+
+    pub fn choice(&self, ladders: &Ladders, at: &Site, rung: &Rung) -> Choice {
+        let l = &ladders.sites[at];
+        let unit = l.unit.map(|id| {
+            if rung == l.chosen() {
+                self.units[&id]
+            } else {
+                unit_id(ladders, &ladders.units[&id], at, rung)
+            }
+        });
+        let (path, lo, hi, _) = coordinates(at);
+        let opening = self.openings.get(path).and_then(|spans| {
+            let end = spans.partition_point(|&(open, ..)| open <= lo);
+            spans[..end].iter().rev().find(|&&(_, end, _)| hi <= end)
+        });
+        let mut e = Encoder::new();
+        e.u8(opening.map_or(3, |&(_, _, state)| state));
+        for key in transition::participants(ladders, self.table, at) {
+            e.digest(&key).bool(self.live.contains(&key));
+        }
+        Choice {
+            site: SiteId::new(ladders, at, rung),
+            write: WriteId::from(rung),
+            ctx: Ctx(tagged_digest("slip.ladder.context.v1", e.as_bytes())),
+            unit,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum Quality {
+    Follow,
+    Root,
+    Vote,
+}
+
+impl Quality {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Root => "root",
+            Self::Vote => "vote",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Refutation {
+    pub verify_round: u64,
+    pub quality: Quality,
+}
+
+#[derive(Clone)]
+pub(crate) struct Baseline {
+    pub pins: BTreeSet<Digest>,
+    pub chosen: BTreeMap<SiteId, WriteId>,
+    pub rejected: BTreeSet<Digest>,
+    pub accepted: BTreeSet<Digest>,
+    pub base_readers: BTreeSet<Digest>,
+    pub refuted: BTreeSet<SiteId>,
+    pub overlay: Digest,
+    pub verify_round: u64,
+    pub score: (usize, usize, usize, u64),
+}
+
+#[derive(Default)]
+pub(crate) struct Ledger {
+    pub refuted: BTreeMap<Choice, Refutation>,
+    pub confirmed: BTreeMap<Choice, u64>,
+    pub previous: Option<Baseline>,
+    pub best: Option<Baseline>,
+    pub would_skip: BTreeMap<u64, u64>,
+}
+
+impl Ledger {
+    fn record(&mut self, choice: Choice, round: u64, quality: Quality) {
+        let row = self.refuted.entry(choice).or_insert(Refutation { verify_round: round, quality });
+        if quality >= row.quality {
+            *row = Refutation { verify_round: round, quality };
+        }
+    }
+
+    fn baseline(b: &Baseline) -> Value {
+        json_obj(vec![
+            ("verify_round", json_u64(b.verify_round)),
+            ("overlay", Value::Str(b.overlay.to_string())),
+            ("pins", json_u64(b.pins.len() as u64)),
+            ("chosen", json_u64(b.chosen.len() as u64)),
+            ("refuted", json_u64(b.refuted.len() as u64)),
+            ("rejected", json_u64(b.rejected.len() as u64)),
+            ("accepted", json_u64(b.accepted.len() as u64)),
+            ("base_readers", json_u64(b.base_readers.len() as u64)),
+        ])
+    }
+
+    pub fn report(&self) -> Value {
+        json_obj(vec![
+            (
+                "ledger_would_skip",
+                Value::Array(
+                    self.would_skip
+                        .iter()
+                        .map(|(&map, &n)| {
+                            json_obj(vec![("map_round", json_u64(map)), ("count", json_u64(n))])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("confirmed", json_u64(self.confirmed.len() as u64)),
+            (
+                "refuted",
+                Value::Array(
+                    self.refuted
+                        .iter()
+                        .map(|(c, r)| {
+                            let place = match &c.site {
+                                SiteId::Range(s) => blame::location(&Site::Range(s.clone())),
+                                SiteId::Insert { path, at, side, text } => json_obj(vec![
+                                    (
+                                        "path",
+                                        Value::Str(String::from_utf8_lossy(path).into_owned()),
+                                    ),
+                                    ("at", json_u64(*at)),
+                                    ("side", Value::Str(format!("{side:?}"))),
+                                    ("text", Value::Str(text.to_string())),
+                                ]),
+                            };
+                            json_obj(vec![
+                                ("site", place),
+                                (
+                                    "write",
+                                    Value::Str(match c.write {
+                                        WriteId::Base => "base".into(),
+                                        WriteId::Write(d) => d.to_string(),
+                                    }),
+                                ),
+                                ("unit", c.unit.map_or(Value::Null, |d| Value::Str(d.to_string()))),
+                                ("ctx", Value::Str(c.ctx.0.to_string())),
+                                ("verify_round", json_u64(r.verify_round)),
+                                ("quality", Value::Str(r.quality.name().into())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("previous", self.previous.as_ref().map_or(Value::Null, Self::baseline)),
+            ("best", self.best.as_ref().map_or(Value::Null, Self::baseline)),
+        ])
+    }
+}
+
+impl Projection {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn observe_judgment(
+        &mut self,
+        map: u64,
+        table: &Physical,
+        pins: &[Digest],
+        live: &BTreeSet<Digest>,
+        checked: &MigrationReport,
+        verdict: &publication::Verdict,
+        base_readers: &BTreeSet<Digest>,
+        blame: &blame::Round,
+        overlay: Digest,
+    ) {
+        let ledger = &mut self.trace.ledger;
+        let round = verdict.verify_round;
+        let ids = Identities::new(&self.ladders, table, live);
+        ledger.confirmed.clear();
+        let mut chosen = BTreeMap::new();
+        let mut refuted = BTreeSet::new();
+        let mut repeats = 0;
+        let mut learned = Vec::new();
+        for (at, l) in &self.ladders.sites {
+            let choice = ids.choice(&self.ladders, at, l.chosen());
+            chosen.insert(choice.site.clone(), choice.write);
+            if ledger.refuted.contains_key(&choice) {
+                repeats += 1;
+            }
+            if let Some(&reason) = blame.failures.get(at) {
+                refuted.insert(choice.site.clone());
+                let quality = if self.checked_slots.get(at) == Some(&SiteAnswer::Refuted) {
+                    Quality::Vote
+                } else if let Some(row) = blame.sites.get(at) {
+                    row.quality()
+                } else if reason == "diagnostic" {
+                    Quality::Follow
+                } else {
+                    Quality::Vote
+                };
+                learned.push((choice, quality));
+            } else if self.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) {
+                ledger.confirmed.insert(choice, round);
+            }
+        }
+        for (choice, quality) in learned {
+            ledger.record(choice, round, quality);
+        }
+        *ledger.would_skip.entry(map).or_default() += repeats;
+        let rejected: BTreeSet<_> = verdict.rejected.keys().copied().collect();
+        let accepted = checked
+            .observers
+            .iter()
+            .map(|o| o.observer)
+            .filter(|id| {
+                !rejected.contains(id)
+                    && !blame.no_verdict.contains(id)
+                    && !verdict.missing.contains(id)
+                    && !verdict.no_pre_image.contains(id)
+            })
+            .collect();
+        let pins: BTreeSet<_> = pins.iter().chain(&self.pins).copied().collect();
+        let uncertain: BTreeSet<_> = verdict.missing.union(&blame.no_verdict).copied().collect();
+        let score = (
+            rejected.union(&uncertain).count(),
+            refuted.len() + blame.units.len(),
+            pins.len(),
+            round,
+        );
+        let current = Baseline {
+            pins,
+            chosen,
+            rejected,
+            accepted,
+            base_readers: base_readers.clone(),
+            refuted,
+            overlay,
+            verify_round: round,
+            score,
+        };
+        if uncertain.is_empty() && ledger.best.as_ref().is_none_or(|b| score < b.score) {
+            ledger.best = Some(current.clone());
+        }
+        ledger.previous = Some(current);
+    }
+}
