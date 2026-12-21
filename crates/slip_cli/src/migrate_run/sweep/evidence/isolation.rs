@@ -2,6 +2,7 @@
 //! against the last clean control, never against the preceding failed probe.
 use super::*;
 use std::sync::Arc;
+mod dependents;
 
 fn ids(group: &[usize]) -> Value {
     Value::Array(group.iter().map(|&id| json_u64(id as u64)).collect())
@@ -30,6 +31,7 @@ impl Evidence {
 
 #[derive(Clone)]
 struct Frame {
+    required: BTreeMap<Site, birth::Parents>,
     projected: Ladders,
     trials: Trials,
     local: BTreeSet<Digest>,
@@ -41,6 +43,7 @@ struct Frame {
 impl Frame {
     fn capture(p: &Projection) -> Self {
         Self {
+            required: p.trace.required.clone(),
             projected: p.ladders.clone(),
             trials: p.trials.clone(),
             local: p.pins.clone(),
@@ -60,6 +63,7 @@ impl Frame {
     }
 
     fn restore(&self, p: &mut Projection) {
+        p.trace.required.clone_from(&self.required);
         p.ladders.clone_from(&self.projected);
         self.restore_repairs(p);
     }
@@ -85,6 +89,7 @@ struct Control {
 }
 
 pub(in super::super) struct Isolation {
+    dependents: Vec<dependents::Dependent>,
     round: u64,
     active: Vec<usize>,
     accepted: Vec<usize>,
@@ -344,6 +349,10 @@ impl Isolation {
             evidence_round: Some(p.last_round),
             ..Default::default()
         };
+        let mut reserved = BTreeSet::new();
+        for d in &self.dependents {
+            batch.failures.remove(&d.site);
+        }
         for id in p.trace.decisions.schedule.waiting.iter().flat_map(|group| &group.ids) {
             let e = &p.trace.ledger.audit.elements[*id];
             for origin in e.requesters.keys().chain(std::iter::once(&e.origin)) {
@@ -359,7 +368,20 @@ impl Isolation {
             }
             for at in &self.frozen[id].slots {
                 batch.failures.remove(at);
+                reserved.extend(self.sources[id].trials.reservation(at));
             }
+        }
+        if !reserved.is_empty() {
+            batch.failures.retain(|at, _| {
+                !Trials::reserved_import(
+                    cx,
+                    at,
+                    &p.ladders,
+                    &p.repair_subjects(at, live),
+                    live,
+                    &reserved,
+                )
+            });
         }
         if batch.failures.is_empty() && batch.units.is_empty() {
             return false;
@@ -452,6 +474,7 @@ impl Projection {
         let ids = self.take_trial_ids();
         let original = Arc::new(Frame::capture(self));
         let mut q = Isolation {
+            dependents: Vec::new(),
             round: self.last_round,
             active: vec![],
             accepted: vec![],
@@ -466,6 +489,7 @@ impl Projection {
             unavailable: BTreeSet::new(),
         };
         if let Some(old) = self.trace.isolation.take() {
+            q.dependents = old.dependents;
             q.sources = old.sources;
             q.frozen = old.frozen;
             q.accepted = old.accepted;
@@ -535,6 +559,8 @@ impl Projection {
                 independent.insert(at, "directive_pair");
             }
         }
+        q.park_dependents(self, &mut independent, cx, live);
+        q.retire_dependents(self, false);
         blame.failures = independent;
         self.step_before_replan(blame, self.last_round, cx, live);
         if &target != pins {
@@ -574,6 +600,7 @@ impl Projection {
             let live = movers.difference(&self.pins).copied().collect();
             q.validate(self, table, &live);
             if q.unavailable.is_empty() {
+                changed |= q.project_dependents(self);
                 break;
             }
             changed = true;
@@ -588,6 +615,7 @@ impl Projection {
                 e.isolation.as_mut().unwrap().state = "projection_changed";
                 self.spend_isolated(id);
             }
+            q.retire_dependents(self, false);
             self.trace.decisions.schedule.unavailable(retry);
             q.unavailable.clear();
             q.schedule(self, pins);
@@ -667,6 +695,7 @@ impl Projection {
                 }
             }
         }
+        q.retire_dependents(self, advance);
         if q.restore_for_fresh {
             blame.isolation = Some(q.row(self, "restored", &BTreeSet::new()));
         }

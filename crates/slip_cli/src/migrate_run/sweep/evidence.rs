@@ -2,6 +2,7 @@
 //! the next image, even when planning replaced every ladder in between.
 use super::ledger::{Baseline, SiteId};
 
+pub(super) mod birth;
 pub(super) mod isolation;
 use super::*;
 
@@ -44,6 +45,7 @@ impl Request {
 }
 
 struct Element {
+    birth: birth::Parents,
     requesters: BTreeMap<Origin, Request>,
     change: Option<Site>,
     id: usize,
@@ -85,6 +87,7 @@ impl Element {
     fn json(&self) -> Value {
         json_obj(vec![
             ("id", json_u64(self.id as u64)),
+            ("birth_context", birth::ids(&self.birth)),
             ("requesters", Value::Array(self.requesters.values().map(Request::json).collect())),
             (
                 "spent_repairs",
@@ -126,6 +129,8 @@ impl Element {
 
 #[derive(Default)]
 pub(super) struct Audit {
+    contexts: BTreeMap<(u64, Origin), birth::Parents>,
+    present: birth::Parents,
     elements: Vec<Element>,
     imports: BTreeMap<SiteId, usize>,
     directives: BTreeMap<Site, usize>,
@@ -158,6 +163,7 @@ impl Audit {
                 .insert(Origin::Reader(reader), Request { site, round, signals, spent: None });
         }
         self.elements.push(Element {
+            birth: BTreeSet::new(),
             isolation: None,
             requesters,
             change: None,
@@ -272,6 +278,11 @@ impl Audit {
             self.imports.insert(key, id);
         }
         self.elements.push(Element {
+            birth: self
+                .contexts
+                .get(&(evidence_round, origin.clone()))
+                .cloned()
+                .unwrap_or_default(),
             requesters: BTreeMap::from([(origin.clone(), request)]),
             change: introduction.cloned(),
             id,
