@@ -1076,7 +1076,7 @@ impl Projection {
                     continue;
                 }
                 changed |= choice.trial;
-                if choice.kind == "old_spelling_alias" && replay.is_none() {
+                if choice.kind == "old_spelling_alias" {
                     diagnosed.insert(at);
                 }
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {

@@ -43,6 +43,7 @@ impl Projection {
         failures: &BTreeMap<Site, &'static str>,
         diagnosed: BTreeSet<&Site>,
     ) {
+        let replay_only = self.trace.replay_only();
         let audit = &mut self.trace.ledger.audit;
         let widening = &mut self.trace.widening;
         // Rebuilding the map can regenerate the same request before
@@ -96,9 +97,12 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &at,
-                    movers,
-                    &self.pins,
+                    (movers, &self.pins),
                     round,
+                    |slot, text| {
+                        !replay_only
+                            || matches!(&at, Site::Range(r) if audit.accepted_alias(r, slot, text))
+                    },
                 ) {
                     Ok(choice) => choice,
                     Err("no_free_anchor") => {
@@ -111,17 +115,10 @@ impl Projection {
                 tally.widened += 1;
                 let record = self.trials.records.last_mut().unwrap();
                 let Value::Object(fields) = record else { unreachable!() };
-                let triggers = requests
-                    .iter()
-                    .map(|(reader, (source, prior))| {
-                        json_obj(vec![
-                            ("reader", Value::Str(reader.to_string())),
-                            ("origin", blame::location(source)),
-                            ("verify_round", json_u64(*prior)),
-                        ])
-                    })
-                    .collect();
-                fields.push(("widened_from".into(), Value::Array(triggers)));
+                fields.push(("widened_from".into(), widened_from(&requests)));
+                if replay_only {
+                    continue;
+                }
                 let replay = audit.replay.replace(evidence);
                 let id = audit.propose_write(
                     round,
@@ -147,4 +144,19 @@ impl Projection {
             }
         }
     }
+}
+
+fn widened_from(requests: &BTreeMap<Digest, (&Site, u64)>) -> Value {
+    Value::Array(
+        requests
+            .iter()
+            .map(|(reader, (source, prior))| {
+                json_obj(vec![
+                    ("reader", Value::Str(reader.to_string())),
+                    ("origin", blame::location(source)),
+                    ("verify_round", json_u64(*prior)),
+                ])
+            })
+            .collect(),
+    )
 }
