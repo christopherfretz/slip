@@ -32,6 +32,9 @@ pub enum SiteAnswer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CandidateReading {
     Answer(SiteAnswer),
+    /// A frozen reader with no changed inputs. Check that its scoped
+    /// post-parse is still at base, even when another reader has a trial.
+    BaseInputs,
     /// The verify worker has checked this reader's expected written role
     /// and key for this slot. The fold checks the slot and reads its answer.
     Slot(usize),
@@ -228,6 +231,15 @@ pub(super) struct ObserverRow {
 }
 
 impl ObserverRow {
+    fn at_base(&self, overlay: &OverlayRun) -> bool {
+        self.post_scope_known
+            && matches!(self.state, State::Verified | State::Mismatch | State::Unchanged)
+            && self.post_files.iter().all(|&index| {
+                let file = &overlay.overlay.files[index];
+                file.pre == file.post
+            })
+    }
+
     pub(super) fn new(
         id: Digest,
         state: State,
@@ -416,6 +428,34 @@ impl Report {
             }
         }
         out
+    }
+
+    /// Readers whose scoped post-parse saw no changed overlay input.
+    /// Callers retiring a trial must also check their original input set.
+    pub fn migration_base_readers(&self) -> BTreeSet<Digest> {
+        let Some(overlay) = &self.overlay else { return BTreeSet::new() };
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .filter(|row| row.at_base(overlay))
+            .map(|row| row.id)
+            .collect()
+    }
+
+    /// Actual bindings of refuted spelling slots by obligation and reader.
+    /// These are the scoped answers used by the migration site comparison.
+    pub fn migration_refuted_bindings(&self) -> BTreeMap<u64, BTreeMap<Digest, Digest>> {
+        let mut bindings = BTreeMap::<_, BTreeMap<_, _>>::new();
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            if let Some(spellings) = &row.spellings {
+                for failed in &spellings.failed {
+                    if let Some(found) = failed.found {
+                        bindings.entry(failed.index).or_default().insert(row.id, found);
+                    }
+                }
+            }
+        }
+        bindings
     }
 
     /// Readers bound to this file in the recorded post-image.
@@ -869,6 +909,7 @@ impl<'a> CheckedSites<'a> {
                     && image.kept_post_range(pre.0, pre.1) == Some(post)))
         });
         let mut answer = site_answer(
+            overlay,
             file,
             physical_slots,
             readers,
@@ -910,7 +951,7 @@ impl<'a> CheckedSites<'a> {
         readers: &BTreeMap<Digest, CandidateReading>,
     ) -> bool {
         if !readers.values().all(|reading| match reading {
-            CandidateReading::Answer(_) => true,
+            CandidateReading::Answer(_) | CandidateReading::BaseInputs => true,
             CandidateReading::Slot(index) => {
                 ordinary.is_some_and(|s| s.indices.contains_key(index))
             }
@@ -948,6 +989,7 @@ fn can_scope(state: State) -> bool {
 }
 
 fn site_answer(
+    overlay: &OverlayRun,
     file: usize,
     slots: Option<&OrdinarySlots>,
     readers: &BTreeMap<Digest, CandidateReading>,
@@ -968,6 +1010,8 @@ fn site_answer(
         }
         let answer = match *reading {
             CandidateReading::Answer(answer) => answer,
+            CandidateReading::BaseInputs if row.at_base(overlay) => SiteAnswer::Confirmed,
+            CandidateReading::BaseInputs => SiteAnswer::Unobserved,
             CandidateReading::Slot(index) => row.spelling_answer(index),
         };
         let read_file = row.post_files.contains(&file);

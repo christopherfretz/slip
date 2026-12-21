@@ -94,7 +94,7 @@ impl Driver {
     }
 
     /// The next internal verify round of a judge pass.
-    fn take_round(&mut self) -> Result<u64> {
+    pub(super) fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -328,46 +328,11 @@ impl Basis<'_> {
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_round()?;
-            let args = VerifyArgs {
-                plan: OsString::from(self.plan_id.to_string()),
-                round,
-                declared: None,
-                image: ImageArgs::default(),
-                overlay: Some(overlay_id),
-                findings: DEFAULT_FINDINGS,
-                locate: DEFAULT_LOCATE,
-                report: None,
-                strict_names: false,
-                strict_strings: false,
-                strict_patterns: true,
-                harness_selection: None,
-                run: self.args.run.clone(),
-            };
-            let (verification, report) = crate::verify_cmd::verify_pass(
-                &args,
-                self.store,
-                (self.plan, self.plan_id),
-                (declared, *declared_id),
-                &image,
-                self.selected,
-                FIRST_JUDGE_ROUND,
-                true,
-                err,
-            )?;
-            let checked = report
-                .migration_verdicts(JudgeInput {
-                    plan: self.plan_id,
-                    declared: *declared_id,
-                    round,
-                    overlay: overlay_id,
-                    sites: &sites,
-                })
-                .ok_or_else(|| {
-                    Failure::Input("migration judge is missing its exact-image report".into())
-                })?;
+            let (report, checked, verify_cpu_ns) =
+                self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
             let mut pass = Pass {
                 verify_round: round,
-                verify_cpu_ns: verification.run.jobs.iter().map(|job| job.cpu_ns).sum(),
+                verify_cpu_ns,
                 overlay: overlay_id,
                 preview,
                 classes: classes_of(self.ordinary, choices.keys(), &classes),
@@ -508,6 +473,58 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    /// Compare one exact image. Both migration drivers use this boundary.
+    pub(super) fn compare(
+        &self,
+        round: u64,
+        image: (Digest, &Image),
+        declaration: (&Declared, Digest),
+        sites: &[CandidateSite],
+        err: &mut dyn Write,
+    ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
+        let (overlay_id, image) = image;
+        let (declared, declared_id) = declaration;
+        let args = VerifyArgs {
+            plan: OsString::from(self.plan_id.to_string()),
+            round,
+            declared: None,
+            image: ImageArgs::default(),
+            overlay: Some(overlay_id),
+            findings: DEFAULT_FINDINGS,
+            locate: DEFAULT_LOCATE,
+            report: None,
+            strict_names: false,
+            strict_strings: false,
+            strict_patterns: true,
+            harness_selection: None,
+            run: self.args.run.clone(),
+        };
+        let (verification, report) = crate::verify_cmd::verify_pass(
+            &args,
+            self.store,
+            (self.plan, self.plan_id),
+            (declared, declared_id),
+            image,
+            self.selected,
+            FIRST_JUDGE_ROUND,
+            true,
+            err,
+        )?;
+        let checked = report
+            .migration_verdicts(JudgeInput {
+                plan: self.plan_id,
+                declared: declared_id,
+                round,
+                overlay: overlay_id,
+                sites,
+            })
+            .ok_or_else(|| {
+                Failure::Input("migration judge is missing its exact-image report".into())
+            })?;
+
+        Ok((report, checked, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
+    }
+
     fn reduce(
         &self,
         offers: &Offers,
@@ -524,14 +541,14 @@ impl Basis<'_> {
             self.request,
             self.args.run.jobs.unwrap_or(1).max(1),
             None,
-            Some(&JudgeClaims { alternatives: &alternatives, preview }),
+            Some(&JudgeClaims { alternatives: &alternatives, preview, ladders: None }),
             Some(self.withheld),
         )
         .map_err(crate::transform::failure)?;
         Ok((id, set))
     }
 
-    fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
+    pub(super) fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
         let stored = self
             .store
             .publish_object(Object::EditSet, &set.to_bytes())

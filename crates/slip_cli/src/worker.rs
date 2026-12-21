@@ -64,6 +64,7 @@ pub struct MigratePlanWorker {
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
     pub judge_sites: bool,
+    pub physical: bool,
     /// The refusal-chain census (`spec/harness.md` §6.6).
     pub census: bool,
     placement: Option<placement::Pass>,
@@ -985,6 +986,7 @@ fn map_shard_migrate_plan(
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let discovering = mp.placement.as_ref().is_some_and(placement::Pass::discovering);
+    let mut written = mp.physical.then(Vec::new);
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
@@ -1008,12 +1010,13 @@ fn map_shard_migrate_plan(
                         let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                         let options = slip_refactor::relocate::digest_options(&rules, &ro);
                         let digest_out = slip_digest::digest(input, &options);
-                        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                        let obs_facts = slip_refactor::relocate::extract_with_declarations(
                             unit,
                             &digest_out,
                             rule,
                             ownership,
                             &classify_path,
+                            written.as_mut(),
                         )?;
                         Ok::<_, String>((digest_out, obs_facts))
                     })
@@ -1102,7 +1105,11 @@ fn map_shard_migrate_plan(
                 .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
             let census =
                 mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
-            for (kind, encoded) in std::iter::once(regular).chain(judge).chain(census) {
+            for (kind, encoded) in std::iter::once(regular)
+                .chain(judge)
+                .chain(census)
+                .chain(written.map(|rows| ("written", rows)))
+            {
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)
@@ -1334,6 +1341,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 transform_id,
                 sites_dir: args.migrate_sites_dir.clone(),
                 judge_sites: args.migrate_judge_sites,
+                physical: args.migrate_physical,
                 census: args.migrate_census,
                 placement,
                 fact_placement,

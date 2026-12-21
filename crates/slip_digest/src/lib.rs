@@ -232,6 +232,7 @@ mod fp;
 mod gpat;
 mod groups;
 mod keys;
+pub use keys::forwarder_keys;
 mod local;
 mod macro_walk;
 pub mod map;
