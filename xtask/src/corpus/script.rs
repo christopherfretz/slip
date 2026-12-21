@@ -197,7 +197,8 @@ fn slip_stage(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let output = cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let output = slip_run::output_child(&mut cmd)
+        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let wall_ns = elapsed_ns(started);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let log = work.join(format!("{name}.log"));

@@ -166,24 +166,76 @@ pub fn run(slip: &Path, args: &[OsString]) -> Result<Ran, String> {
     run_to(slip, args, Stdio::inherit())
 }
 
+/// Spawns `cmd` as its own process group registered in `slip_exec::process`
+/// (so `xtask corpus`'s signal forwarder reaches it and its descendants),
+/// captures stdout and stderr concurrently, waits for exit, and returns
+/// [`std::process::Output`].
+pub fn output_child(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+    use slip_exec::process::{Child, Io, Limits};
+    let mut child = Child::spawn_command(
+        cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() },
+        &Limits::default(),
+    )?;
+    let out_pipe = child.take_stdout();
+    let err_pipe = child.take_stderr();
+    let (stdout, stderr, status) = std::thread::scope(|s| {
+        let out_t = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = out_pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_t = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = err_pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let status = child.wait();
+        let stdout = out_t.join().unwrap_or_default();
+        let stderr = err_t.join().unwrap_or_default();
+        (stdout, stderr, status)
+    });
+    Ok(std::process::Output { status: status?, stdout, stderr })
+}
+
 /// [`run`], with `slip`'s standard error sent to `stderr` (a log file, so
 /// that it does not interleave with what the caller prints).
 pub fn run_to(slip: &Path, args: &[OsString], stderr: Stdio) -> Result<Ran, String> {
+    use slip_exec::process::{Child, Io, Limits};
     use std::os::unix::process::ExitStatusExt;
     let shown = slip.display();
-    let out = Command::new(slip)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(stderr)
-        .output()
-        .map_err(|e| format!("cannot run {shown}: {e}"))?;
-    let status = match (out.status.code(), out.status.signal()) {
+    let mut cmd = Command::new(slip);
+    cmd.args(args);
+    let mut child = Child::spawn(
+        &cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr },
+        &Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let out_pipe = child.take_stdout();
+    let (stdout_bytes, status) = std::thread::scope(|s| {
+        let out_t = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = out_pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let status = child.wait();
+        let stdout_bytes = out_t.join().unwrap_or_default();
+        (stdout_bytes, status)
+    });
+    let status = status.map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let status = match (status.code(), status.signal()) {
         (Some(code), _) => code,
         (None, Some(sig)) => return Err(format!("{shown} was killed by signal {sig}")),
         (None, None) => return Err(format!("{shown} ended without an exit status")),
     };
-    let stdout = String::from_utf8(out.stdout)
+    let stdout = String::from_utf8(stdout_bytes)
         .map_err(|e| format!("the output of {shown} is not UTF-8: {e}"))?;
     Ok(Ran { status, stdout })
 }

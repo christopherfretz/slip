@@ -1007,15 +1007,19 @@ pub(crate) fn closure_selection(
     let file =
         fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = BuildEnv::new(&path, &tmp, &jobs)?
-        .command(&cmake)
-        .args(&args)
-        .current_dir(&build)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run cmake: {e}"))?;
+    let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
+    cmd.args(&args).current_dir(&build);
+    let status = slip_exec::process::Child::spawn(
+        &cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::from(file),
+            stderr: Stdio::from(err),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .and_then(|mut c| c.wait())
+    .map_err(|e| format!("cannot run cmake: {e}"))?;
     if !status.success() {
         return Err(format!("cmake failed ({status}); the log is {}", log.display()));
     }

@@ -587,11 +587,17 @@ pub(crate) fn run_to_log(
     let file =
         fs::File::create(log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    cmd.stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run {what}: {e}"))
+    let mut child = slip_exec::process::Child::spawn(
+        cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::from(file),
+            stderr: Stdio::from(err),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {what}: {e}"))?;
+    child.wait().map_err(|e| format!("cannot run {what}: {e}"))
 }
 
 pub(crate) fn checked(

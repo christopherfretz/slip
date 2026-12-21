@@ -1553,17 +1553,19 @@ fn run_streamed(
     prefix: &str,
     out: &mut dyn Write,
 ) -> Result<Ran, String> {
+    use slip_exec::process::{Child, Io, Limits};
     use std::os::unix::process::ExitStatusExt;
     let shown = slip.display();
-    let mut child = Command::new(slip)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let mut cmd = Command::new(slip);
+    cmd.args(args);
+    let mut child = Child::spawn(
+        &cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::inherit() },
+        &Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {shown}: {e}"))?;
     let mut text = Vec::new();
-    if let Some(pipe) = child.stdout.take() {
+    if let Some(pipe) = child.take_stdout() {
         let mut r = std::io::BufReader::new(pipe);
         loop {
             let mut line = Vec::new();
@@ -2532,9 +2534,16 @@ fn run_units(
             let (tx, next) = (tx.clone(), &next);
             s.spawn(move || {
                 loop {
+                    if slip_exec::signals::interrupted().is_some() {
+                        break;
+                    }
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(u) = units.get(i) else { break };
                     let token = pool.acquire();
+                    if slip_exec::signals::interrupted().is_some() {
+                        drop(token);
+                        break;
+                    }
                     let pair = clang_run(u, identified, None, tmp)
                         .and_then(|pre| Ok((pre, clang_run(u, identified, Some(vfs), tmp)?)));
                     drop(token);

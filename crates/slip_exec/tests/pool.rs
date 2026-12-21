@@ -1578,6 +1578,86 @@ fn s7_sigterm_while_the_pool_runs() {
     interrupted_run(SIGTERM);
 }
 
+/// WP-524: a worker killed directly with `SIGKILL` mid-job cannot return a
+/// jobserver token itself; because the coordinator holds the token for each
+/// worker and releases it on reap/finish, the private FIFO is whole again
+/// when the coordinator exits. Synchronises on a ready file + FIFO token
+/// drop (no sleeps for ordering).
+#[test]
+fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
+    let dir = scratch("wp524-worker-sigkill");
+    let (fifo_path, _holder) = fifo(&dir, POOL_TOKENS);
+    let pool = Pool::from_fifo(&fifo_path).unwrap().with_jobs(3);
+    assert_eq!(jobserver::status(&fifo_path).unwrap(), POOL_TOKENS);
+
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg, &wait_arg]);
+    let opts = options(3, config(0, None));
+    let store = open(&dir);
+    let tmp_dir = store.root().join("tmp");
+
+    let fifo_for_killer = fifo_path.clone();
+    let gate_for_killer = gate.clone();
+    let killer = std::thread::spawn(move || {
+        let start = Instant::now();
+        // Wait deterministically for this test's own workers (identified by
+        // `<pid>.d` inside this test's private `<store>/tmp`, avoiding any
+        // parallel test's workers) and at least 1 checked-out FIFO token.
+        let victim = loop {
+            let pids: Vec<u32> = fs::read_dir(&tmp_dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name();
+                    let s = name.to_str()?;
+                    let pid: u32 = s.strip_suffix(".d")?.parse().ok()?;
+                    worker_alive(pid).then_some(pid)
+                })
+                .collect();
+            let idle = jobserver::status(&fifo_for_killer).unwrap();
+            if pids.len() >= 2 && idle < POOL_TOKENS {
+                break pids[0];
+            }
+            assert!(
+                start.elapsed() < DEADLINE,
+                "timed out waiting for workers ({pids:?}) and checked-out tokens (idle={idle})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let status = proc::program("kill")
+            .args(["-KILL", &victim.to_string()])
+            .status()
+            .expect("kill -KILL victim worker");
+        assert!(status.success(), "kill -KILL {victim} failed: {status}");
+        // Wait until the victim worker is gone, then release the gate so the
+        // coordinator reaps/retries and completes cleanly.
+        let reap_start = Instant::now();
+        while worker_alive(victim) {
+            assert!(reap_start.elapsed() < DEADLINE, "victim {victim} survived SIGKILL");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(&gate_for_killer, b"go\n").unwrap();
+    });
+
+    let sampler = FakeSampler::new(Mode::Constant(0));
+    let r = run_bounded(store, &obs, &scratch_worker(1), &opts, &pool, &sampler);
+    killer.join().unwrap();
+    let s = r.result.expect("coordinator finishes after worker SIGKILL retry");
+    check_run(&s, &r.store, &obs, 3);
+    assert!(
+        s.ends[End::Crashed as usize] >= 1,
+        "expected at least one crashed attempt from SIGKILL: {:?}",
+        s.ends
+    );
+    assert_eq!(
+        jobserver::status(&fifo_path).unwrap(),
+        POOL_TOKENS,
+        "every jobserver token must be back in the FIFO after worker SIGKILL"
+    );
+}
+
 /// Wraps `fake_worker(1)` in `/bin/sh -c 'sleep 0.3; exec "$@"'` so
 /// the sampler observes the pre-exec shell image under realistic load.
 fn late_exec_worker(inner: WorkerCommand) -> WorkerCommand {
