@@ -1575,7 +1575,16 @@ impl Projection {
                 overlay_id,
             );
             self.trace.decisions.pass = pass + 1;
-            if choosing && self.isolate(&mut blame, &map_pins, context, &live, pass + 1 < budget) {
+            if choosing
+                && self.isolate(
+                    &mut blame,
+                    &map_pins,
+                    context,
+                    &live,
+                    basis.tracks,
+                    pass + 1 < budget,
+                )
+            {
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 refutations.append(&mut blame.refutations);
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);

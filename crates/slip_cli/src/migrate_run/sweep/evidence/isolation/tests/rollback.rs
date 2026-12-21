@@ -2,8 +2,12 @@
 use super::*;
 
 fn fresh_site(run: &mut Run) -> Site {
+    spelling(run, 5)
+}
+
+fn spelling(run: &mut Run, offset: u64) -> Site {
     use slip_reduce::ladder::{Piece, Proposal};
-    let at = site(b"/fresh", 5, 6);
+    let at = site(b"/fresh", offset, offset + 1);
     let mut props = Proposals::default();
     props.add(Proposal {
         site: at.clone(),
@@ -124,4 +128,53 @@ fn wp523_rollback_pair_is_retried_after_the_older_group() {
     assert!(!run.writes().contains_key(&pair));
     assert!(!run.judge(&[]).1);
     assert_eq!(run.round - 1, 6);
+}
+
+#[test]
+fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
+    let (mut run, _) = pairs(2, false);
+    let at = fresh_site(&mut run);
+    let later = spelling(&mut run, 12);
+    let original = run.writes()[&later].clone();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    run.p.splits.entry(at.clone()).or_default().insert(blame::directives::Split {
+        end: 8,
+        key: KEY,
+        path: rule.from.clone(),
+    });
+    run.tracks.push(UnitTrack {
+        observer: THIRD,
+        pending_sites: None,
+        main_path: b"/fresh".to_vec(),
+        round0_status: Status::Ok,
+        inputs: BTreeSet::from([b"/fresh".to_vec()]),
+        refusal_reasons: BTreeSet::new(),
+        proposed_edits_last_round: false,
+        survey_indeterminate: BTreeMap::new(),
+        paired_routes: 0,
+        udir_witness: BTreeMap::new(),
+        rounds: vec![],
+    });
+    assert!(run.judge_at(&[THIRD], Some(at)).1);
+    let slot = run.elements()[2].change.clone().unwrap();
+    assert!(run.judge(&[THIRD]).1);
+    assert!(run.judge_at(&[THIRD], Some(later.clone())).1);
+    assert!(run.judge_at(&[THIRD], Some(later.clone())).1);
+    let (before, more) = run.judge_at(&[THIRD], Some(later.clone()));
+    assert!(more);
+    let row = before.isolation.unwrap();
+    let [wait] = row.get("deferred_failures").unwrap().as_array().unwrap() else { panic!() };
+    assert_eq!(wait.get("elements"), Some(&ids(&[2])));
+    assert_eq!(wait.get("reader"), Some(&Value::Str(THIRD.to_string())));
+    assert!(run.writes().contains_key(&slot));
+    assert_eq!(run.writes()[&later], original);
+    let (settled, more) = run.judge_at(&[THIRD], Some(later.clone()));
+    assert!(!more);
+    assert_eq!(run.round - 1, 6);
+    assert_eq!(run.elements()[2].state, "accepted");
+    assert!(settled.failures.contains_key(&later));
+    assert!(run.p.trace.ledger.previous.as_ref().unwrap().rejected.contains(&THIRD));
+    let cx = Context { table: &run.table, rule: &rule };
+    run.p.step(&settled.failures, run.round, false, &BTreeSet::new(), Some(cx));
+    assert_ne!(run.writes()[&later], original);
 }

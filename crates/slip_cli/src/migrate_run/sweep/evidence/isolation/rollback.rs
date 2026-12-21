@@ -10,6 +10,7 @@ impl Isolation {
         blame: &mut blame::Round,
         table: &Physical,
         live: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
     ) -> bool {
         if self.control.is_some() || self.stripped || !p.trace.ledger.complete {
             return false;
@@ -71,9 +72,11 @@ impl Isolation {
         if ids.is_empty() {
             return false;
         }
+        let context = Arc::new(ContextBeforeStrip::capture(blame, &ids, &self.frozen, tracks));
         let mut parked = BTreeSet::new();
         for &id in &ids {
-            let f = &self.frozen[&id];
+            let f = self.frozen.get_mut(&id).unwrap();
+            f.context = Some(context.clone());
             for at in &f.slots {
                 if let Some(old) = &f.prior {
                     let restored = p.ladders.retry(at, old);
@@ -119,5 +122,101 @@ impl Frozen {
                 && p.ladders.retry(at, written.chosen());
         }
         !self.slots.is_empty() && install(&self.slots, source, p)
+    }
+}
+
+// WP-528 joins the other direction above this layer. Here the stripped
+// edits are the absent part of a reader's original comparison.
+pub(super) struct ContextBeforeStrip {
+    readers: BTreeMap<Digest, BTreeSet<usize>>,
+    seen: BTreeSet<(Source, Digest)>,
+}
+
+impl ContextBeforeStrip {
+    fn capture(
+        blame: &blame::Round,
+        ids: &[usize],
+        frozen: &BTreeMap<usize, Frozen>,
+        tracks: &[UnitTrack],
+    ) -> Self {
+        let mut readers = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for t in tracks {
+            let visible: BTreeSet<_> = ids
+                .iter()
+                .copied()
+                .filter(|id| {
+                    frozen[id].slots.iter().any(|slot| t.inputs.contains(coordinates(slot).0))
+                })
+                .collect();
+            if !visible.is_empty() {
+                readers.insert(t.observer, visible);
+            }
+        }
+        for (at, signals) in &blame.sites {
+            seen.extend(signals.readers.iter().map(|&r| (Source::Site(at.clone()), r)));
+        }
+        for (&unit, signals) in &blame.declarations {
+            seen.extend(signals.readers.iter().map(|&r| (Source::Unit(unit), r)));
+        }
+        Self { readers, seen }
+    }
+}
+
+impl Isolation {
+    pub(super) fn defer_missing(
+        &self,
+        p: &Projection,
+        blame: &mut blame::Round,
+        batch: &mut Batch,
+    ) {
+        let mut deferred = Vec::new();
+        let mut ready = |source: Source, signals: Option<&blame::Signals>| {
+            let Some(signals) = signals else { return true };
+            let mut complete = signals.readers.is_empty();
+            for &reader in &signals.readers {
+                let missing: Vec<_> = p
+                    .trace
+                    .decisions
+                    .schedule
+                    .waiting
+                    .iter()
+                    .flat_map(|g| g.ids.iter().copied())
+                    .filter(|id| {
+                        self.frozen[id].context.as_ref().is_some_and(|c| {
+                            c.readers.get(&reader).is_some_and(|set| set.contains(id))
+                                && !c.seen.contains(&(source.clone(), reader))
+                        })
+                    })
+                    .collect();
+                if missing.is_empty() {
+                    complete = true;
+                } else {
+                    deferred.push(json_obj(vec![
+                        ("reader", Value::Str(reader.to_string())),
+                        ("source", source.json()),
+                        ("elements", ids(&missing)),
+                    ]));
+                }
+            }
+            complete
+        };
+        batch.failures.retain(|at, _| ready(Source::Site(at.clone()), blame.sites.get(at)));
+        batch.units.retain(|k, _| ready(Source::Unit(*k), blame.declarations.get(k)));
+        if !deferred.is_empty()
+            && let Some(Value::Object(fields)) = &mut blame.isolation
+        {
+            fields.push(("deferred_failures".into(), Value::Array(deferred)));
+        }
+    }
+}
+
+impl Projection {
+    pub(in crate::migrate_run::sweep) fn awaiting_step(&self, slot: &Site) -> bool {
+        self.trace.isolation.as_ref().is_some_and(|q| {
+            self.trace.decisions.schedule.waiting.iter().flat_map(|g| &g.ids).any(|id| {
+                q.frozen.get(id).is_some_and(|f| f.context.is_some() && f.slots.contains(slot))
+            })
+        })
     }
 }

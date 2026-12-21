@@ -487,22 +487,39 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
     assert_eq!(rows(&passes[1], "newly_rejected").len(), readers);
     assert_eq!(rows(&passes[1], "refutations").len(), 2 * readers);
     assert_eq!(get_u64(ladder, "pins_reverted"), Some(pin_count as u64));
-    // WP-523. The uncharged comparison cannot approve even the alias.
-    // Keep all independent steps fixed from the judged rollback onwards.
+    // The first rollback has the paired directives but lacks their
+    // opening. Strip the pairs, judge both older groups, then replay
+    // the pairs against the restored alias in two reserved groups.
     assert_eq!(get_u64(&passes[1], "uncharged_newly_rejected"), Some(readers as u64));
-    assert_eq!(passes.len(), 5);
-    for (pass, stage) in passes[1..].iter().zip(["unattributed", "control", "accepted", "accepted"])
-    {
+    assert_eq!(passes.len(), 8);
+    for (pass, stage) in passes[1..].iter().zip([
+        "unattributed",
+        "steps_queued",
+        "control",
+        "accepted",
+        "accepted",
+        "accepted",
+        "accepted",
+    ]) {
         assert_eq!(get_str(pass.get("isolation").unwrap(), "stage"), Some(stage));
     }
-    assert_eq!(
-        passes[3].get("isolation").unwrap().get("control_overlay"),
-        passes[2].get("overlay")
-    );
-    assert_eq!(
-        passes[4].get("isolation").unwrap().get("control_overlay"),
-        passes[3].get("overlay")
-    );
+    for pair in passes[3..].windows(2) {
+        assert_eq!(
+            pair[1].get("isolation").unwrap().get("control_overlay"),
+            pair[0].get("overlay")
+        );
+    }
+    let deferred = rows(passes[5].get("isolation").unwrap(), "deferred_failures");
+    assert_eq!(deferred.len(), readers - usize::from(unused_last));
+    for row in deferred {
+        let [id] = rows(row, "elements") else { panic!() };
+        let Value::Int(id) = id else { panic!() };
+        let e = &rows(ladder, "elements")[usize::try_from(*id).unwrap()];
+        assert_eq!(get_str(e, "kind"), Some("directive_pair"));
+        assert_eq!(get_str(e, "state"), Some("accepted"));
+        assert_eq!(rows(e, "readers"), std::slice::from_ref(row.get("reader").unwrap()));
+        assert_eq!(row.get("source").unwrap().get("path"), e.get("origin").unwrap().get("path"));
+    }
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     for (idx, pass) in passes[2..].iter().enumerate() {
         let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
@@ -517,13 +534,18 @@ fn split_and_pair(pin_count: usize, requests: usize, readers: usize, unused_last
                 .unwrap_or_else(|| panic!("no edit in {path}"));
             String::from_utf8(store.read_blob(&f.post.content).unwrap().unwrap()).unwrap()
         };
-        assert_eq!(post("def.h").matches("using ::acme::Name;").count(), usize::from(idx == 2));
+        assert_eq!(post("def.h").matches("using ::acme::Name;").count(), usize::from(idx >= 3));
+        let mut pairs = 0;
         for i in 0..readers {
-            assert_eq!(
-                post(&format!("b{i}.cpp")).lines().nth(1),
-                Some("using namespace legacy; using namespace ::acme;")
-            );
+            let file = format!("b{i}.cpp");
+            let text = post(&file);
+            match text.lines().nth(1) {
+                Some("using namespace legacy; using namespace ::acme;") => pairs += 1,
+                Some("using namespace legacy;") => (),
+                other => panic!("unexpected directive in {file}: {other:?}"),
+            }
         }
+        assert_eq!(pairs, [readers, 0, 0, 0, readers / 2, readers][idx]);
     }
     assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));

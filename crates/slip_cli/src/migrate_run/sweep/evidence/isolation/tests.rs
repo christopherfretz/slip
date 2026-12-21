@@ -29,6 +29,7 @@ struct Run {
     table: Physical,
     pins: BTreeSet<Digest>,
     reverse: bool,
+    tracks: Vec<UnitTrack>,
     round: u64,
 }
 
@@ -37,7 +38,7 @@ impl Run {
         let mut before = super::super::tests::image(1, &[]);
         before.accepted.extend([THIRD, OTHER]);
         p.trace.ledger.previous = Some(before);
-        Self { p, table, pins: BTreeSet::new(), reverse: false, round: 1 }
+        Self { p, table, pins: BTreeSet::new(), reverse: false, tracks: vec![], round: 1 }
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
@@ -82,7 +83,12 @@ impl Run {
             blame.rejection_rows.diagnostic(THIRD, &d, &overlay);
         }
         if let Some(at) = failure {
-            blame.binding(at, false);
+            blame.binding(at.clone(), false);
+            for t in &self.tracks {
+                if t.inputs.contains(coordinates(&at).0) {
+                    blame.sites.entry(at.clone()).or_default().readers.insert(t.observer);
+                }
+            }
         }
         let report = checked(self.reverse);
         let mut verdict =
@@ -106,14 +112,17 @@ impl Run {
             &mut blame,
             Digest([self.round as u8; 32]),
         );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, true);
+        let more = p.isolate(&mut blame, &self.pins, cx, &live, &self.tracks, true);
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
         p.skip_unavailable(&self.pins, &self.table, &live);
-        if !more && rejected.is_empty() {
-            assert_eq!(publishable(&report, &verdict, 1, 2), missing.is_empty());
+        if !more {
+            assert_eq!(
+                publishable(&report, &verdict, 1, 2),
+                rejected.is_empty() && missing.is_empty()
+            );
         }
         (blame, more)
     }

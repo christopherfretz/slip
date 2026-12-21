@@ -40,7 +40,7 @@ fn judge(
     );
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table, rule: &rule };
-    p.isolate(&mut blame, &pins.iter().copied().collect(), cx, &live, true)
+    p.isolate(&mut blame, &pins.iter().copied().collect(), cx, &live, &[], true)
 }
 
 fn project(p: &mut Projection, table: &Physical, pins: &[Digest]) {

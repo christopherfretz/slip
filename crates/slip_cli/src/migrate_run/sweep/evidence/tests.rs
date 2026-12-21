@@ -326,7 +326,7 @@ fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
             table: &table,
             rule: &slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap(),
         };
-        assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), true));
+        assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), &[], true));
         assert_eq!(p.trace.replacement, Some(before.pins));
         let audit = &p.trace.ledger.audit;
         assert_eq!(audit.elements[a].state, "reverted");
@@ -358,7 +358,7 @@ fn wp523_equal_linked_help_cannot_override_an_uncharged_reader() {
         table: &table,
         rule: &slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap(),
     };
-    assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), true));
+    assert!(p.isolate(&mut blame, &after.pins, cx, &BTreeSet::new(), &[], true));
     assert_eq!(p.trace.replacement, Some(before.pins));
     for id in [a, b] {
         assert_eq!(p.trace.ledger.audit.elements[id].state, "unattributed");
