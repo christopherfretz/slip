@@ -33,7 +33,9 @@ pub(super) struct Trials {
     created: BTreeMap<Site, Requested>,
     observed: BTreeMap<Site, slip_digest::records::Import>,
     attempts: BTreeMap<Site, Vec<usize>>,
-    aliases: BTreeMap<Site, (Digest, String)>,
+    aliases: BTreeMap<Site, (Digest, String, String)>,
+    shared_anchors: BTreeMap<Site, Site>,
+    pub anchors: BTreeMap<Site, super::sweep::anchors::Anchor>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -112,7 +114,69 @@ impl Trials {
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
-        self.applied(set).flat_map(|slot| self.keys(&slot)).collect()
+        let mut keys: BTreeSet<_> =
+            self.applied(set).flat_map(|slot| self.keys(&slot)).collect();
+        for (_, anchor) in self.live_anchors(set) {
+            keys.extend(&anchor.created);
+        }
+        keys
+    }
+
+    /// An applied old-spelling import can provide the same opening.
+    /// Suppress only the empty block and restore it if the import loses
+    /// its own comparison. No text or declaration survives on its own.
+    pub fn share_anchors(&mut self, ladders: &mut Ladders) {
+        for (at, anchor) in &self.anchors {
+            let Site::Insert(slot) = at else { continue };
+            if let Some(old) = self.shared_anchors.get(at) {
+                if ladders.sites.get(old).is_some_and(|l| l.number() != 0) {
+                    continue;
+                }
+                self.shared_anchors.remove(at);
+                if let Some(rung) = ladders.sites[at]
+                    .rungs()
+                    .iter()
+                    .find(|(_, r)| *r != slip_reduce::ladder::Rung::Base)
+                    .map(|(_, r)| r.clone())
+                {
+                    ladders.retry(at, &rung);
+                }
+            }
+            if ladders.sites[at].number() == 0 {
+                continue;
+            }
+            if let Some((alias, _)) = self.aliases.iter().find(|(alias, (_, _, path))| {
+                matches!(alias,Site::Insert(i) if i.path==slot.path && i.at<=slot.at)
+                    && path == &anchor.namespace
+                    && ladders.sites[*alias].number() != 0
+            }) {
+                ladders.undo(at);
+                self.shared_anchors.insert(at.clone(), alias.clone());
+            }
+        }
+    }
+
+    pub fn live_anchors<'a>(
+        &'a self,
+        set: &'a EditSet,
+    ) -> impl Iterator<Item = (Site, super::sweep::anchors::Anchor)> + 'a {
+        self.anchors.iter().filter_map(|(at, anchor)| {
+            let slot = self.shared_anchors.get(at).unwrap_or(at);
+            let Site::Insert(i) = slot else { return None };
+            if !set.insertions.edits.iter().any(|e| {
+                e.at == i.at
+                    && e.side == i.side
+                    && e.rank == i.rank
+                    && set.files[e.file as usize].path == i.path
+            }) {
+                return None;
+            }
+            let mut live = anchor.clone();
+            if let Some((_, text, _)) = self.aliases.get(slot) {
+                live.text.clone_from(text);
+            }
+            Some((slot.clone(), live))
+        })
     }
 
     fn applied<'a>(&'a self, set: &'a EditSet) -> impl Iterator<Item = Site> + 'a {
@@ -133,7 +197,7 @@ impl Trials {
     pub fn live_aliases(&self, set: &EditSet) -> BTreeMap<Vec<Digest>, Value> {
         self.applied(set)
             .filter_map(|slot| {
-                let (entity, text) = self.aliases.get(&slot)?;
+                let (entity, text, _) = self.aliases.get(&slot)?;
                 let keys = self.keys(&slot);
                 Some((
                     keys.clone(),
@@ -490,7 +554,7 @@ impl Trials {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finish_choice(
+    pub(super) fn finish_choice(
         &mut self,
         at: &Site,
         round: u64,
@@ -547,8 +611,8 @@ impl Trials {
             let site = Site::Insert(slot.0);
             self.creators.entry(site.clone()).or_insert_with(|| at.clone());
             self.origins.entry(site.clone()).or_default().insert(at.clone());
-            if let Some(entity) = alias {
-                self.aliases.insert(site.clone(), (entity, spelling.clone()));
+            if let Some((entity, path)) = alias {
+                self.aliases.insert(site.clone(), (entity, spelling.clone(), path));
                 record.push(("entity", Value::Str(entity.to_string())));
                 record.push(("insertion", super::blame::location(&site)));
             }
@@ -617,11 +681,11 @@ struct Requested {
     target: Digest,
 }
 
-struct Import {
+pub(super) struct Import {
     key: Digest,
     slot: Slot,
     created: Requested,
-    alias: Option<Digest>,
+    alias: Option<(Digest, String)>,
 }
 
 /// The exact refuted claim must name a single moving entity. Importing
@@ -776,7 +840,7 @@ fn forwarder(
             key: target,
             created: Requested { literal: text.clone(), provisional: created, target: found },
             slot: (slot, TokenRange { lo, hi }, text),
-            alias: holder.is_none().then_some(found),
+            alias: holder.is_none().then(|| (found, MigrateRule::format_path(into))),
         });
     }
     None

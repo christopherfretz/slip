@@ -60,9 +60,6 @@ impl Projection {
                         continue;
                     }
                     let path = &point.file.path;
-                    let Some(rows) = cx.table.directives.get(path) else {
-                        continue;
-                    };
                     let offset = u64::from(point.lo);
                     let image = overlay.find(path).map(|i| &overlay.files[i]);
                     let mut pre = offset;
@@ -83,6 +80,35 @@ impl Projection {
                             pre = prev.pre_hi + (offset - prev.post_hi);
                         }
                     }
+                    if let Some((&(lo, hi), by_reader)) = cx
+                        .table
+                        .nominees
+                        .get(path)
+                        .and_then(|rows| rows.range(..=(pre, u64::MAX)).next_back())
+                        && pre < hi
+                        && by_reader
+                            .get(&id)
+                            .is_some_and(|rows| rows.iter().any(|r| r.skip == "uneditable"))
+                    {
+                        let mut charged = false;
+                        for row in &by_reader[&id] {
+                            let (file, at) =
+                                row.expansion.as_ref().map_or((path, lo), |(f, a)| (f, *a));
+                            for slot in self.trials.anchors.keys() {
+                                if matches!(slot,Site::Insert(i) if &i.path==file && i.at==at)
+                                    && self.ladders.sites[slot].number() != 0
+                                {
+                                    self.anchor_votes.entry(slot.clone()).or_default().insert(id);
+                                    charged = true;
+                                }
+                            }
+                        }
+                        if !charged {
+                            self.directive_skips.entry(site(path, lo, hi)).or_default().insert(id);
+                        }
+                        continue;
+                    }
+                    let Some(rows) = cx.table.directives.get(path) else { continue };
                     let Some((&(lo, hi), owners)) = rows.range(..=(pre, u64::MAX)).next_back()
                     else {
                         continue;
@@ -237,6 +263,9 @@ impl Projection {
             self.paired.insert(at.clone());
         } else {
             self.ladders.undo(at);
+            if !limit && let Some(cx) = context {
+                return self.after_nomination(at, cx, round);
+            }
         }
         true
     }

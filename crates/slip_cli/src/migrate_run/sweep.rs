@@ -23,6 +23,7 @@ use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+pub(super) mod anchors;
 mod baseline;
 mod census;
 mod cursor;
@@ -357,6 +358,7 @@ pub(super) struct ResultOfPass {
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<Vec<Digest>>,
+    pub anchors: BTreeMap<Site, anchors::Anchor>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -438,6 +440,9 @@ impl Progress {
 pub(super) struct Projection {
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
+    requests: BTreeMap<Site, anchors::Request>,
+    directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
+    anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,
@@ -710,6 +715,13 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
+            if let Some(anchor) = self.trials.anchors.get(at) {
+                let origin = anchor.origin.clone();
+                self.ladders.undo(at);
+                repairs.insert(origin);
+                changed = true;
+                continue;
+            }
             let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
             if self.step_nomination(at, number, limit, context, round) {
@@ -717,7 +729,7 @@ impl Projection {
                 continue;
             }
             let l = &self.ladders.sites[at];
-            if l.unit.is_some() || number == 0 {
+            if l.unit.is_some() || number == 0 || self.requests.contains_key(at) {
                 repairs.insert(at.clone());
             } else if limit {
                 self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
@@ -737,25 +749,45 @@ impl Projection {
             let l = &self.ladders.sites[at];
             let unit = l.unit;
             let number = l.number();
-            let subjects = self.repair_subjects(at, movers);
-            let direct = subjects.clone();
+            let subjects = self.requests.get(at).map_or_else(
+                || self.repair_subjects(at, movers),
+                |req| req.members.intersection(movers).copied().collect(),
+            );
+            let direct=subjects.clone();
             let (keys, kind, element) = if let Some(cx) = context {
                 self.trace.cursor.apply_spent(&target, &mut self.trials);
                 let before = self.trials.records.len();
-                let choice = self.trials.choose(
-                    cx,
-                    &mut self.ladders,
-                    &target,
-                    at == &target && number == 0 && failures[at] != "repair",
-                    subjects,
-                    movers,
-                    &self.pins,
-                    round,
-                    !self.trace.cursor.provisional.contains(at),
-                );
+                let request = self.requests.get(at);
+                let choice = if let Some(req) = request {
+                    self.trials.finish_choice(
+                        at,
+                        round,
+                        "hard_pin",
+                        direct.clone(),
+                        (cx.table, movers, &self.pins),
+                        req.skipped.clone(),
+                        None,
+                    )
+                } else {
+                    self.trials.choose(
+                        cx,
+                        &mut self.ladders,
+                        &target,
+                        at == &target && number == 0 && failures[at] != "repair",
+                        subjects,
+                        movers,
+                        &self.pins,
+                        round,
+                        !self.trace.cursor.provisional.contains(at),
+                    )
+                };
                 changed |= choice.trial;
                 let element = self.trials.records.get(before).map(|record| {
-                    self.trace.ledger.audit.propose_write(
+                    let replay = self.trace.ledger.audit.replay;
+                    if let Some(req) = request {
+                        self.trace.ledger.audit.replay = Some(req.round);
+                    }
+                    let id = self.trace.ledger.audit.propose_write(
                         round,
                         &Source::Site(at.clone()),
                         choice.kind,
@@ -765,7 +797,9 @@ impl Projection {
                         cx.table,
                         &self.ladders,
                         choice.introduction.as_ref(),
-                    )
+                    );
+                    self.trace.ledger.audit.replay = replay;
+                    id
                 });
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
@@ -776,7 +810,13 @@ impl Projection {
             };
             self.impacts.push(Impact { source: Source::Site(target), kind, keys: keys.clone() });
             changed |= number != 0;
-            let cause = PinCause { at, round, rung: number, kind, reason: failures[at] };
+            let cause = PinCause {
+                at,
+                round,
+                rung: number,
+                kind,
+                reason: failures.get(at).copied().unwrap_or("namespace_anchor"),
+            };
             if let Some(id) = unit {
                 units.entry(id).or_insert(cause);
             }
@@ -1093,6 +1133,27 @@ impl Projection {
             ("unrepaired", self.trace.ledger.audit.unrepaired()),
             ("guard_count", json_u64(guards.len() as u64)),
             ("guards", Value::Array(guards)),
+            (
+                "directive_skips",
+                Value::Array(
+                    self.directive_skips
+                        .iter()
+                        .map(|(at, ids)| {
+                            json_obj(vec![
+                                ("origin", blame::location(at)),
+                                (
+                                    "readers",
+                                    Value::Array(
+                                        ids.iter().map(|d| Value::Str(d.to_string())).collect(),
+                                    ),
+                                ),
+                                ("namespace_anchor", Value::Str("uneditable".into())),
+                                ("hard_pin", Value::Str("opening_unknown".into())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", self.active_evidence()),
@@ -1222,6 +1283,7 @@ impl Projection {
             if !complete {
                 break;
             }
+            self.trials.share_anchors(&mut self.ladders);
             let (id, set) = if let Some(first_id) = initial.take() {
                 (first_id, basis.ordinary.clone())
             } else {
@@ -1470,6 +1532,9 @@ impl Projection {
                 &evidence,
             );
             self.trials.charge_created(&self.ladders, &mut blame);
+            for (slot, ids) in std::mem::take(&mut self.anchor_votes) {
+                blame.repair_vote(&slot, &ids);
+            }
             self.trace.ledger.audit.charge_directives(&self.ladders, &mut blame);
             self.trace.ledger.audit.charge_placements(
                 context.table,
@@ -1764,8 +1829,14 @@ impl Projection {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
         census.report(&mut report);
+        let anchors: BTreeMap<_, _> =
+            winner.as_ref().into_iter().flat_map(|w| self.trials.live_anchors(&w.set)).collect();
         let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
         if let Value::Object(fields) = &mut report {
+            fields.push((
+                "namespace_anchor_residue".into(),
+                Value::Array(anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect()),
+            ));
             fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
         }
         ResultOfPass {
@@ -1773,6 +1844,7 @@ impl Projection {
             shared_writes: self.shared_writes,
             judges,
             withdrawal_bound,
+            anchors,
             aliases: aliases.into_keys().collect(),
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,

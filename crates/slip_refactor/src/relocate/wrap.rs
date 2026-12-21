@@ -741,6 +741,7 @@ pub(super) fn written_declarations(
     let ast = unit.ast();
     let sm = unit.sm();
     let mut rows = std::collections::BTreeSet::new();
+    let mut members = BTreeMap::<_, std::collections::BTreeSet<Digest>>::new();
     for d in ast.decls.ids() {
         if is_synthetic_or_invalid(ast, d)
             || !ns.under_from(ast, d)
@@ -753,6 +754,15 @@ pub(super) fn written_declarations(
         // in the independent census, or manufacturing a tag site for it.
         let key = if super::namespace_scope_unit(ast, keys, d) == keys.entity(d) {
             let Ok(key) = keys.unit_id(d) else { continue };
+            // Keep lexical opening identities. Redeclarations of the
+            // same namespace need not all precede a particular directive.
+            let mut outer = ast.decls.lexical_ctx(d);
+            while let Some(parent) = outer {
+                if ast.decls.get(parent).kind() == DeclKind::Namespace {
+                    members.entry(parent).or_default().insert(key);
+                }
+                outer = ast.decls.lexical_ctx(parent);
+            }
             Some(key)
         } else if ast
             .decls
@@ -813,8 +823,11 @@ pub(super) fn written_declarations(
         }
     }
     write_directives(&mut e, unit, keys, ns, ownership, path_of);
+    nominees::write(&mut e, unit, ns, ownership, path_of, &members);
     e.into_bytes()
 }
+
+mod nominees;
 
 fn write_directives(
     e: &mut slip_model::wire::Encoder,
@@ -850,7 +863,17 @@ fn write_directives(
         if !ownership.is_owned(&path) {
             continue;
         }
-        let Ok(key) = keys.content_key_id(d) else { continue };
+        // A block directive is compared inside its function and has no
+        // independent content key. Its bound namespace identifies the
+        // spelling trial only. Opening members supply any later pin.
+        let key = match keys.content_key_id(d) {
+            Ok(key) => key,
+            Err(_) => {
+                let Some(target) = ast.using_target(d) else { continue };
+                let Ok(key) = keys.key_id(target) else { continue };
+                key
+            }
+        };
         let guard = ast
             .using_target(d)
             .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));

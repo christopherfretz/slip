@@ -1,0 +1,200 @@
+//! Empty openings and the last visible declaration at a using-directive.
+use super::wp438_judge::run_with_options;
+use super::wp463_ladders::{report, rows};
+use super::*;
+
+const SHARED: &str =
+    "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
+const LATER: &str = "namespace legacy { inline int unrelated(){return 2;} }\n";
+const DEP: &str = "namespace legacy { int anchor(); }\n";
+const EXTRA: &str = "namespace legacy { int spare(){return 4;} }\n";
+const THIRD: &str = "#include \"dep/anchor.h\"\nnamespace acme { int pick(int); }\nint pick(int);\n#include \"shared.h\"\nint c(){return pick(1);}\n";
+const MAIN: &str = "#include \"shared.h\"\nint x(){return moving();}\n";
+const SECOND: &str = "#include \"shared.h\"\nint b(){return moving();}\n";
+
+fn trial<'a>(report: &'a Value, kind: &str) -> &'a Value {
+    let mut elements = rows(report, "elements").iter().filter(|e| get_str(e, "kind") == Some(kind));
+    let one = elements.next().unwrap_or_else(|| panic!("missing {kind} in {report:?}"));
+    assert!(elements.next().is_none());
+    one
+}
+
+fn published(root: &Path, summary: &Value, pins: u64) -> String {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(summary, "pins_added"), Some(pins));
+    assert!(rows(summary, "frozen_observers").is_empty());
+    let ladder = report(summary);
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    assert_eq!(get_str(trial(ladder, "directive_retarget"), "state"), Some("reverted"));
+    let last = rows(ladder, "blame").last().unwrap();
+    assert_eq!(last.get("overlay"), summary.get("overlay"));
+    assert!(rows(last, "refutations").is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "wp518",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+    patch
+}
+
+#[test]
+fn wp518_nested_and_inline_reopen_the_full_path() {
+    for inline in ["", "inline "] {
+        let root = test_root("wp518-nested");
+        let nested = |src: &str| {
+            src.replace("legacy {", &format!("legacy {{ {inline}namespace detail {{"))
+                .replace(" }\n", " } }\n")
+                .replace("namespace legacy;", "namespace legacy::detail;")
+        };
+        let third = THIRD.replace(
+            "namespace acme { int pick(int); }",
+            &format!("namespace acme {{ {inline}namespace detail {{ int pick(int); }} }}"),
+        );
+        let result = run_with_options(
+            &root,
+            "8",
+            &format!("{}{EXTRA}", MAIN.replace("moving()", "1")),
+            "",
+            &[
+                ("dep/anchor.h", &nested(DEP)),
+                ("shared.h", &nested(SHARED)),
+                ("b.cpp", &SECOND.replace("moving()", "1")),
+                ("c.cpp", &third),
+            ],
+            &["--site-ladders"],
+        );
+        let patch = published(&root, &result, 0);
+        let [anchor] = rows(&result, "namespace_anchor_residue") else { panic!("{patch}") };
+        assert_eq!(get_str(anchor, "namespace"), Some("legacy::detail"));
+        assert_eq!(rows(anchor, "created").len(), 2);
+        assert!(patch.contains(&format!("+namespace legacy {{ {inline}namespace detail {{}} }} using namespace legacy::detail;")),"{patch}");
+    }
+}
+
+#[test]
+fn wp518_rebuilt_use_shares_the_alias_opening() {
+    let root = test_root("wp518-use");
+    let generated = root.join("src/gen.inc");
+    let result = run_with_options(
+        &root,
+        "8",
+        &format!("#include \"shared.h\"\n#include \"gen.inc\"\n{EXTRA}"),
+        "",
+        &[
+            ("dep/anchor.h", DEP),
+            ("shared.h", SHARED),
+            ("b.cpp", SECOND),
+            ("c.cpp", THIRD),
+            ("gen.inc", "int x(){return moving();}\n"),
+        ],
+        &["--site-ladders", "--rebuilt", generated.to_str().unwrap()],
+    );
+    let patch = published(&root, &result, 0);
+    let [anchor] = rows(&result, "namespace_anchor_residue") else { panic!("{patch}") };
+    let [alias] = rows(report(&result), "aliases") else { panic!("{patch}") };
+    assert_eq!(anchor.get("insertion"), alias.get("insertion"));
+    assert_eq!(patch.matches("namespace legacy { using ::acme::moving; }").count(), 1);
+    assert!(!patch.contains("namespace legacy {}") && !patch.contains("+++ gen.inc"));
+}
+
+fn pin(reason: &str) {
+    let root = test_root("wp518-pin");
+    let (mut shared, mut dep, mut main, mut second, mut third) =
+        (SHARED.to_owned(), DEP.to_owned(), MAIN.to_owned(), SECOND.to_owned(), THIRD.to_owned());
+    let mut options = vec!["--site-ladders"];
+    match reason {
+        "disabled" => options.push("--no-namespace-anchors"),
+        "block_scope" => {
+            shared = shared.replace(
+                "using namespace legacy;",
+                "inline int test(){using namespace legacy; return pick(1);}",
+            );
+            for src in [&mut main, &mut second] {
+                *src = format!("int pick(int);\n{}", src.replace("moving()", "test()"));
+            }
+        }
+        "refuted" => {
+            // The third reader spells the nominee through an alias of
+            // legacy. Reopening that alias is invalid in this reader.
+            shared=shared.replace("using namespace legacy;","#ifdef TEST_ALIAS\n#define legacy alt\n#endif\nusing namespace legacy;\n#ifdef TEST_ALIAS\n#undef legacy\n#endif");
+            dep.push_str("namespace alt=legacy;\n");
+            third.insert_str(0, "#define TEST_ALIAS\n");
+        }
+        _ => unreachable!(),
+    }
+    shared.push_str(LATER);
+    let result = run_with_options(
+        &root,
+        "8",
+        &format!("{main}{EXTRA}"),
+        "",
+        &[("dep/anchor.h", &dep), ("shared.h", &shared), ("b.cpp", &second), ("c.cpp", &third)],
+        &options,
+    );
+    let patch = published(&root, &result, 1);
+    let ladder = report(&result);
+    let pin = trial(ladder, "hard_pin");
+    assert_eq!(rows(pin, "keys").len(), 1);
+    assert_eq!(pin.get("requesters"), trial(ladder, "directive_retarget").get("requesters"));
+    assert_eq!(get_str(pin, "state"), Some("accepted"));
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    assert!(patch.contains("+namespace acme { inline int unrelated()"), "{patch}");
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(!patch.contains("+namespace acme { inline int moving()"));
+    assert!(!patch.contains("namespace legacy {}"));
+    if reason == "refuted" {
+        let anchor = trial(ladder, "namespace_anchor");
+        assert_eq!(get_str(anchor, "state"), Some("reverted"));
+        assert_eq!(rows(anchor, "spent_repairs").len(), 1);
+        assert_eq!(pin.get("verify_round"), rows(anchor, "spent_repairs")[0].get("verify_round"));
+    } else {
+        assert_eq!(result.get("namespace_anchors"), Some(&Value::Bool(reason != "disabled")));
+        assert!(
+            !rows(ladder, "elements")
+                .iter()
+                .any(|e| get_str(e, "kind") == Some("namespace_anchor"))
+        );
+        let [skip] = rows(pin, "skipped") else { panic!("{pin:?}") };
+        assert_eq!(get_str(skip, "reason"), Some(reason));
+    }
+}
+
+#[test]
+fn wp518_disabled_pins_only_the_visible_opening() {
+    pin("disabled");
+}
+#[test]
+fn wp518_block_scope_skips_the_opening_and_pins() {
+    pin("block_scope");
+}
+#[test]
+fn wp518_refuted_anchor_pins_only_its_original_readers_mover() {
+    pin("refuted");
+}
+
+#[test]
+fn wp518_macro_directives_wait_for_kiln_opening_evidence() {
+    // Kiln's UsingDirectiveOpeningIndex returns MacroSpelling today.
+    // Until Kiln supplies the macro directive opening row, a later
+    // redeclaration cannot serve as a guessed subject.
+    for directive in [
+        "#define NOMINATE using namespace legacy;\nNOMINATE",
+        "#define NOMINATE legacy\nusing namespace NOMINATE;",
+    ] {
+        let root = test_root("wp518-macro");
+        let source = format!(
+            "namespace legacy {{ int moving(); }}\n{directive}\nnamespace legacy {{ int later(); }}\n"
+        );
+        let result = run_with_options(&root, "8", &source, "", &[], &["--site-ladders"]);
+        let ladder = report(&result);
+        let [skip] = rows(ladder, "directive_skips") else { panic!("{ladder:?}") };
+        assert_eq!(get_str(skip, "namespace_anchor"), Some("uneditable"));
+        assert_eq!(get_str(skip, "hard_pin"), Some("opening_unknown"));
+        assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+        assert!(rows(ladder, "pins").is_empty());
+        assert!(!rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+    }
+}

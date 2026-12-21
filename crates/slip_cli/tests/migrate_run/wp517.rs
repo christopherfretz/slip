@@ -323,7 +323,7 @@ namespace legacy { namespace Intrinsic { inline int moved(){return 3;} } }
     }
 }
 
-fn directive(harm: bool) {
+fn directive(harm: bool, order: &[&str]) {
     let root = test_root("wp517-directive");
     let shared = "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
     let third = if harm {
@@ -333,7 +333,8 @@ fn directive(harm: bool) {
     } else {
         "namespace acme { int resident; }\n#include \"shared.h\"\nint c(){return moving();}\n"
     };
-    let result = wp438_judge::run_with_options(
+    let declared = root.join("declared");
+    let result = run_configured(
         &root,
         "8",
         "#include \"shared.h\"\nint x(){return moving();}\nnamespace legacy { int spare(){return 4;} }\n",
@@ -344,7 +345,10 @@ fn directive(harm: bool) {
             ("b.cpp", "#include \"shared.h\"\nint b(){return moving();}\n"),
             ("c.cpp", third),
         ],
-        &["--site-ladders"],
+        &["--site-ladders", "--declared", declared.to_str().unwrap()],
+        |db| {
+            write_cdb(db.parent().unwrap(), oracle::oracle().as_command_word(), order);
+        },
     );
     let ladder = report(&result);
     let trial = element(ladder, "directive_retarget");
@@ -353,12 +357,25 @@ fn directive(harm: bool) {
     assert_eq!(first.len(), if harm { 2 } else { 3 });
     assert!(first.iter().all(|r| r.get("target") == trial.get("origin")));
     if harm {
-        // WP-518 extends the exhausted directive ladder. Today withdrawal
-        // reaches the base after the two original readers reject again.
-        assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
-        assert!(passes.len() <= 8 && !rows(&result, "frozen_observers").is_empty());
-        assert!(rows(passes.last().unwrap(), "refutations").is_empty());
-        assert_eq!(passes.last().unwrap().get("overlay"), result.get("overlay"));
+        let patch = remainder(&root, &result, order);
+        assert_eq!(passes.len(), 3);
+        assert!(rows(&result, "frozen_observers").is_empty());
+        assert!(rows(ladder, "pins").is_empty());
+        assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
+        let anchor = element(ladder, "namespace_anchor");
+        assert_eq!(get_str(anchor, "state"), Some("accepted"));
+        assert_eq!(anchor.get("requesters"), trial.get("requesters"));
+        assert_eq!(anchor.get("verify_round"), passes[1].get("verify_round"));
+        assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(1));
+        let [row] = rows(&result, "namespace_anchor_residue") else { panic!("{result:?}") };
+        assert_eq!(get_str(row, "namespace"), Some("legacy"));
+        let declared = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
+        let [created] = declared.created() else { panic!("missing created namespace") };
+        assert_eq!(rows(row, "created"), [Value::Str(created.to_string())]);
+        assert!(patch.contains("+namespace legacy {} using namespace legacy;"), "{patch}");
+        assert!(patch.contains("+namespace acme { inline int moving()"));
+        assert_eq!(patch.matches("::acme::moving()").count(), 2);
+        assert!(!patch.contains("+++ c.cpp"));
         let bad = unit(&result, "/c.cpp").get("observer").unwrap();
         assert_eq!(get_str(trial, "state"), Some("reverted"));
         assert_eq!(rows(trial, "harmed_readers"), std::slice::from_ref(bad));
@@ -376,7 +393,6 @@ fn directive(harm: bool) {
         }
         assert!(rows(&passes[1], "refutations").iter().any(|r| r.get("reader") == Some(bad) && get_str(r, "reason") == Some("diagnostic")));
         assert_eq!(rows(trial, "spent_repairs").len(), 1);
-        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
     } else {
         let patch = remainder(&root, &result, &["m.cpp", "b.cpp", "c.cpp"]);
         assert_eq!(get_str(trial, "state"), Some("accepted"));
@@ -384,15 +400,32 @@ fn directive(harm: bool) {
         assert!(rows(trial, "spent_repairs").is_empty());
         assert_eq!(passes.len(), 2);
         assert!(patch.contains("+using namespace ::acme;"));
+        assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+        assert!(rows(&result, "namespace_anchor_residue").is_empty());
+        assert!(
+            !rows(ladder, "elements")
+                .iter()
+                .any(|e| get_str(e, "kind") == Some("namespace_anchor"))
+        );
+        assert!(!patch.contains("namespace legacy {}"));
     }
 }
 
 #[test]
 fn wp517_shared_retarget_helps_two_readers_but_a_third_reverts_it() {
-    directive(true);
+    for order in [
+        ["m.cpp", "b.cpp", "c.cpp"],
+        ["m.cpp", "c.cpp", "b.cpp"],
+        ["b.cpp", "m.cpp", "c.cpp"],
+        ["b.cpp", "c.cpp", "m.cpp"],
+        ["c.cpp", "m.cpp", "b.cpp"],
+        ["c.cpp", "b.cpp", "m.cpp"],
+    ] {
+        directive(true, &order);
+    }
 }
 
 #[test]
 fn wp517_shared_retarget_survives_when_every_reader_accepts() {
-    directive(false);
+    directive(false, &["m.cpp", "b.cpp", "c.cpp"]);
 }

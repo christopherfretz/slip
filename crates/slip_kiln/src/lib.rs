@@ -97,8 +97,9 @@ pub mod kiln {
     pub mod directive_witnesses {
         pub use kiln_driver::{
             DirectiveLookup, DirectiveWitness, DirectiveWitnessGap, DirectiveWitnessUnknown,
-            MovedDeclarations, UsingDeclarationRoutes, UsingDirectiveWitnessIndex,
-            UsingDirectiveWitnesses, using_declaration_routes,
+            MovedDeclarations, UsingDeclarationRoutes, UsingDirectiveOpeningError,
+            UsingDirectiveOpeningIndex, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+            using_declaration_routes,
         };
     }
 

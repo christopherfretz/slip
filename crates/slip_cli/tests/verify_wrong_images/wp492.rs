@@ -345,3 +345,35 @@ fn wp492_following_using_declaration_and_directive_compare_independently() {
         assert_eq!(c.report.migration_definite_rejections().rejected.len(), 1);
     }
 }
+
+#[test]
+fn wp518_anchor_hides_the_namespace_whose_overload_won() {
+    // Both images compile. A misplaced opening shadows ambient::legacy
+    // and the unchanged pick(1) silently falls back to the long overload.
+    let before = "namespace ambient { namespace legacy { int pick(int){return 1;} } }
+using namespace ambient;
+int pick(long){return 2;}
+namespace observer {
+using namespace legacy;
+int read(){return pick(1);}
+}
+int main(){return observer::read();}
+namespace legacy { int moving(){return 3;} }
+";
+    let wrong = before
+        .replace("using namespace legacy;", "namespace legacy {} using namespace legacy;")
+        .replace("namespace legacy { int moving", "namespace acme { int moving");
+    let work =
+        Scratch::from_root(common::work_root, "wp518-shadow").unwrap().canonicalized().unwrap();
+    let source = work.join("reader.cpp");
+    for (image, code) in [(before, 1), (wrong.as_str(), 2)] {
+        fs::write(&source, image).unwrap();
+        super::wp291::link_run(
+            super::oracle::oracle().link().env("TMPDIR", &*work),
+            &source,
+            &work.join("reader"),
+            code,
+        );
+    }
+    single("anchor-shadow", "", before, &wrong).refused();
+}

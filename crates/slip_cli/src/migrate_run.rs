@@ -567,6 +567,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut widening = BTreeSet::new();
+    let mut namespace_anchors = BTreeMap::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -866,7 +867,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     let raw = fs::read(&path)
                         .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
                     if let Some(table) = &mut fold_out.physical {
-                        table.add_written(&raw).map_err(|e| Failure::Input(e.to_string()))?;
+                        table
+                            .add_reader_written(&raw, obs.id)
+                            .map_err(|e| Failure::Input(e.to_string()))?;
                     }
                 }
                 tally.add(&sites);
@@ -1005,6 +1008,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             offers.add_readers(&tracks);
             let table = fold_out.physical.as_mut().expect("ladder fold");
             pass.old_spellings(table, !a.no_old_spelling_aliases);
+            table.anchors_disabled = a.no_namespace_anchors;
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the
             // complete physical stay set for a shared definition.
@@ -1236,6 +1240,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if let Some(winner) = &result.winner {
                 widening.extend(result.trials.widening(&winner.set));
             }
+            namespace_anchors.extend(result.anchors);
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
             let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
@@ -1898,6 +1903,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     };
     aliases.retain(|keys| keys.iter().all(published));
     widening.retain(|(declaration, shadow, _)| published(declaration) && published(shadow));
+    namespace_anchors.retain(|_, anchor| anchor.created.iter().all(published));
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2060,6 +2066,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         unfrozen_failed,
         !frozen.is_empty(),
     );
+    if overlay_id.is_none() {
+        namespace_anchors.clear();
+    }
+    let namespace_anchor_count = namespace_anchors.len() as u64;
     let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
     if overlay_id.is_none() {
         widening.clear();
@@ -2119,6 +2129,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         .collect(),
                 ),
             ));
+            fields.push(("namespace_anchors".into(), Value::Bool(!a.no_namespace_anchors)));
+            fields.push(("namespace_anchor_count".into(), json_u64(namespace_anchor_count)));
+            fields.push((
+                "namespace_anchor_residue".into(),
+                Value::Array(
+                    namespace_anchors.iter().map(|(slot, anchor)| anchor.json(slot)).collect(),
+                ),
+            ));
         }
         if a.passes > 1 {
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
@@ -2134,7 +2152,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         share = format!(
-            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} created_rechecks={repeats} widening_count={}",
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count} created_rechecks={repeats} widening_count={} namespace_anchor_count={namespace_anchor_count}",
             !a.no_old_spelling_aliases,
             widening.len()
         );
@@ -2163,6 +2181,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    for (slot, anchor) in &namespace_anchors {
+        let (path, lo, _, _) = sweep::coordinates(slot);
+        let _ = writeln!(
+            out,
+            "{}:{lo} namespace anchor residue {}",
+            String::from_utf8_lossy(path),
+            anchor.namespace
+        );
+    }
     if a.site_ladders
         && unpublished.is_none()
         && let Some(guards) = rounds

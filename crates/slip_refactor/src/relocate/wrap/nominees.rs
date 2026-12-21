@@ -1,0 +1,119 @@
+//! Per-reader opening membership for a rejected using-directive.
+use super::*;
+use slip_kiln::kiln::ast::decl::NamespaceData;
+use slip_kiln::kiln::directive_witnesses::{
+    UsingDirectiveOpeningError, UsingDirectiveOpeningIndex,
+};
+use std::collections::BTreeSet;
+
+pub(super) fn write(
+    e: &mut slip_model::wire::Encoder,
+    unit: &Unit<'_>,
+    ns: &mut super::super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+    members: &BTreeMap<DeclId, BTreeSet<Digest>>,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let index = unit.pp_record().map(|pp| UsingDirectiveOpeningIndex::new(ast, sm, pp));
+    let mut rows = BTreeSet::new();
+    for (d, terminal) in super::super::requalify::udir::directive_targets(unit) {
+        let Some(target) = ast.using_target(d) else { continue };
+        if !ns.info_of_ns(ast, target).under_from {
+            continue;
+        }
+        let Some(extent) = ast.decl_extents.get(d) else { continue };
+        let start = extent.full.lo;
+        let begin = if start.is_macro() { sm.expansion_span(start).lo } else { start };
+        let Some((file, lo)) = sm.offset_of(begin) else { continue };
+        let path = path_of(file);
+        if !ownership.is_owned(&path) {
+            continue;
+        }
+        let Some((_, after)) = unit.token_end(begin).and_then(|end| sm.offset_of(end)) else {
+            continue;
+        };
+        let end = extent.semi().map_or(extent.full.hi, |s| s.lo);
+        let hi = if end.is_macro() { sm.expansion_span(end).hi } else { end };
+        let hi =
+            sm.offset_of(hi).filter(|&(f, o)| f == file && o > lo).map_or(after, |(_, o)| o + 1);
+        let mut skip = match ast.decls.get(d).ctx().map(|c| ast.decls.get(c).kind()) {
+            Some(DeclKind::TranslationUnit) => "",
+            Some(DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export) => {
+                "enclosing_scope"
+            }
+            _ => "block_scope",
+        };
+        let mut inline = Vec::new();
+        let keys = match index.as_ref().map(|i| i.query(terminal)) {
+            Some(Ok(site)) => {
+                if !site.aliases.is_empty() {
+                    skip = "namespace_alias";
+                }
+                for part in site.qualifier.iter().chain([&site.nominated]) {
+                    inline.push(
+                        ast.decls
+                            .namespace(ast.first(part.namespace))
+                            .is_some_and(NamespaceData::is_inline),
+                    );
+                }
+                Some(
+                    site.nominated
+                        .openings
+                        .iter()
+                        .flat_map(|o| {
+                            members.get(&o.definition.decl).into_iter().flatten().copied()
+                        })
+                        .collect::<BTreeSet<_>>(),
+                )
+            }
+            Some(Err(UsingDirectiveOpeningError::MacroSpelling)) => {
+                // Kiln currently returns MacroSpelling for both a macro
+                // using token and a macro nominee. Diagnostics can name the
+                // spelling in the definition, independently of expansion.
+                let written = sm.spelling_loc(ast.written_refs.get(terminal).range.lo);
+                if let Some((file, lo)) = sm.offset_of(written)
+                    && let Some((end, hi)) = unit.token_end(written).and_then(|p| sm.offset_of(p))
+                    && file == end
+                {
+                    rows.insert((
+                        path_of(file),
+                        lo,
+                        hi,
+                        hi,
+                        "uneditable",
+                        Vec::new(),
+                        None,
+                        Some((path.clone(), sm.offset_of(begin).unwrap().1)),
+                    ));
+                }
+                skip = "uneditable";
+                None
+            }
+            _ => {
+                skip = "opening_unknown";
+                None
+            }
+        };
+        rows.insert((path, lo, hi, after, skip, inline, keys, None));
+    }
+    e.count(rows.len());
+    for (file, lo, hi, after, skip, inline, keys, expansion) in rows {
+        e.bytes(&file).uv(lo.into()).uv(hi.into()).uv(after.into()).str(skip).count(inline.len());
+        for flag in inline {
+            e.bool(flag);
+        }
+        e.bool(expansion.is_some());
+        if let Some((path, at)) = expansion {
+            e.bytes(&path).uv(at.into());
+        }
+        e.bool(keys.is_some());
+        if let Some(keys) = keys {
+            e.count(keys.len());
+            for key in keys {
+                e.digest(&key);
+            }
+        }
+    }
+}
