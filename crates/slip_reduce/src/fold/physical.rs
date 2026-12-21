@@ -23,7 +23,9 @@ pub struct Physical {
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
     pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
-    /// Units with a file-scope qualified declaration outside any root.
+    /// Classes whose text writes the friend, from physical links only.
+    pub friend_writers: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// File-scope qualified declarations and the units tied to their text.
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,

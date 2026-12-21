@@ -1845,6 +1845,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             census::recount(fold, &checked.placement);
         }
         if let Some(last) = rounds.last_mut() {
+            // The last round now reports the T(0) comparison. Its
+            // placement evidence may differ from the banked pass.
+            if checked.clean
+                && let Some(Value::Object(fields)) = &mut last.ladder_report
+                && let Some((_, missing)) =
+                    fields.iter_mut().find(|(k, _)| k == "placement_missing")
+            {
+                *missing = Value::Bool(checked.placement.missing);
+            }
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
             last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
             last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);

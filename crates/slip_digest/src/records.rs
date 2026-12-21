@@ -152,6 +152,9 @@ pub fn digest_with_placement(
             if (dest || source)
                 && let (Some(id), _) = record_unit_id(w, u, false)
             {
+                // Migration roots are siblings. The fold requires a common
+                // parent and RuleScope::namespaces preserves the discriminator.
+                // Keep the source check explicit for every occurrence.
                 placement
                     .entry(id)
                     .and_modify(|moved| *moved &= dest && !source)
@@ -1341,6 +1344,46 @@ mod tests {
             assert!(err.contains("acme") && err.contains("carries no cause"), "{err}");
         })
         .expect("real key cycle snippet parses");
+    }
+
+    #[test]
+    fn wp501_placement_requires_every_declaration_in_a_single_judge_walk() {
+        let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+        let judge = |src: &str| {
+            let files = [("main.cpp", src)];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let options =
+                    super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+                let mut placement = std::collections::BTreeMap::new();
+                super::digest_with_placement(&input, &options, &[], None, &mut placement);
+                assert_eq!(placement.len(), 1, "{src}: {placement:?}");
+                placement.into_iter().next().unwrap()
+            })
+            .unwrap()
+        };
+        let (key, moved) = judge("namespace acme { int f(); }");
+        assert!(moved);
+        for src in [
+            "namespace legacy { int f(); }",
+            "namespace legacy { int f(); } namespace acme { int f(); }",
+            "namespace acme { int f(); } namespace legacy { int f(); }",
+        ] {
+            assert_eq!(judge(src), (key, false), "{src}");
+        }
     }
 
     fn ns_rule(from: &str, to: &str) -> slip_model::keys::Rule {

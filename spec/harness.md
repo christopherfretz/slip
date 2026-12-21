@@ -2033,7 +2033,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   by file for local entities. This includes instantiated friends. Part
   records are not declarations. Repeated sightings in one or more
   commands contribute one unit. The final comparison of a composed or
-  replayed image takes precedence over the intermediate counts.
+  replayed image takes precedence over the intermediate counts. Its
+  placement evidence also determines the last round's `placement_missing`
+  flag. A verified identity and an abandoned pass count no movers.
 
   Each ladder comparison takes these observations from the existing
   digest walk. A temporary, uncapped table per observer stores the plan
@@ -2048,9 +2050,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 
   Separately, audit the applied spans against each opening or leading
   cut and each qualified declarator outside the openings. A kept
-  declarator can follow its moved binding. For a macro opening join the
-  invocation file, offset and delivered unit key to the token in the
-  replacement list, even if the definition is in a different file.
+  declarator can follow its moved binding. A class opening writes the
+  friends tied to its text. A qualified member definition can propagate
+  the class's outside status to those friends without declaring them
+  again. Require a separate write for each actual qualified declarator.
+  For a macro opening join the invocation file, offset and delivered
+  unit key to the token in the replacement list, even if the definition
+  is in a different file.
   The round's `site_ladders.moved_without_span` lists moved keys for
   which this audit finds incomplete coverage. A missing span neither
   proves a stay nor identifies a refutation. The checked plan retains

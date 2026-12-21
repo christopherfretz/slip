@@ -1270,6 +1270,7 @@ fn fold_from_summary(
     // WA4: reverse map for S7 "iff" propagation (dependent -> primary).
     let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut physical_friends: HashSet<(Digest, Digest)> = HashSet::new();
+    let mut friend_writers = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
@@ -1754,6 +1755,9 @@ fn fold_from_summary(
                             });
                         }
                         physical_friends.insert(unordered_link(link.dependent, link.primary));
+                        if options.physical_only {
+                            friend_writers.entry(link.dependent).or_default().insert(link.primary);
+                        }
                     }
                 }
                 FACT_KIND_EXISTING => {
@@ -2229,6 +2233,7 @@ fn fold_from_summary(
     if let Some(table) = &mut physical {
         table.bodies = bodies;
         table.outside = outside;
+        table.friend_writers = friend_writers;
         // A macro opening with a WP-426 file cut is writable. Check
         // only the availability of this edit kind here. The actual
         // first mover and cut follow the completed physical closure.

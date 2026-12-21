@@ -1591,13 +1591,13 @@ pub(super) fn record_sides(
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
     let identity = result.stop == "base_verified";
-    let moved = result.winner.is_some() && !identity;
+    let applied = result.census.published(result.winner.is_some(), &result.stop);
     let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
         let held = result.census.held.get(&key);
-        if moved && result.census.applied.contains(&key) {
+        if applied.contains(&key) {
             continue;
         }
         if pinned {
@@ -1631,15 +1631,15 @@ pub(super) fn record_sides(
             at: None,
         });
     }
-    fold.stayer_units.retain(|key| !result.census.applied.contains(key));
+    fold.stayer_units.retain(|key| !applied.contains(key));
     fold.stayer_units.sort_unstable();
-    fold.stay_why.retain(|w| !result.census.applied.contains(&w.key));
+    fold.stay_why.retain(|w| !applied.contains(&w.key));
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units = result.census.applied.iter().copied().collect();
+    fold.mover_units = applied.iter().copied().collect();
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
-    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned)
+    census::check(&fold.mover_units, applied, &fold.stayer_units, &owned)
 }
 
 #[cfg(test)]

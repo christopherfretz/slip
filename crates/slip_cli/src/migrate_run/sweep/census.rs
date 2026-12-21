@@ -47,7 +47,27 @@ pub(in crate::migrate_run) struct Census {
     pub missing: bool,
 }
 
+fn written_spans(image: Option<&Overlay>) -> BTreeMap<&[u8], Spans> {
+    let mut written = BTreeMap::new();
+    for file in image.into_iter().flat_map(|i| &i.files) {
+        if file.pre != file.post {
+            written.insert(
+                file.path.as_slice(),
+                file.spans.iter().map(|s| (s.pre_lo, s.pre_hi)).collect(),
+            );
+        }
+    }
+    written
+}
+
 impl Census {
+    // A span audit alone cannot credit an identity or an abandoned pass.
+    // Use this same set for the stayer reasons and both final inventories.
+    pub(super) fn published(&self, winner: bool, stop: &str) -> &BTreeSet<Digest> {
+        static EMPTY: BTreeSet<Digest> = BTreeSet::new();
+        if winner && stop != "base_verified" { &self.applied } else { &EMPTY }
+    }
+
     pub(super) fn reconcile(
         &mut self,
         evidence: &crate::verify_diagnostics::Evidence,
@@ -137,13 +157,7 @@ impl Census {
                 chosen.entry(file).or_default().insert(span);
             }
         }
-        let mut written: BTreeMap<&[u8], Spans> = BTreeMap::new();
-        for file in image.into_iter().flat_map(|i| &i.files) {
-            if file.pre != file.post {
-                written
-                    .insert(&file.path, file.spans.iter().map(|s| (s.pre_lo, s.pre_hi)).collect());
-            }
-        }
+        let written = written_spans(image);
         // One obligation per opening, plus one for each qualified
         // declarator outside an opening. Repeated readings of one physical
         // declaration and multiple declarations in one root agree.
@@ -186,9 +200,16 @@ impl Census {
                 alternatives.iter().any(|at| written.get(path).is_some_and(|w| w.contains(at)));
             *complete.entry(key).or_insert(true) &= covered;
         };
+        let mut rooted_friends = BTreeMap::<Digest, BTreeSet<Digest>>::new();
         for (file, roots) in &table.roots {
             for root in roots {
                 for &key in &root.units {
+                    if let Some(writers) = table.friend_writers.get(&key) {
+                        rooted_friends
+                            .entry(key)
+                            .or_default()
+                            .extend(writers.intersection(&root.units));
+                    }
                     if let Some(tokens) = deliveries.get(&(file.as_slice(), root.open, key)) {
                         for token in tokens {
                             require(key, &token.path, &Spans::from([(token.lo, token.hi)]), None);
@@ -215,7 +236,14 @@ impl Census {
                     require(key, file, &Spans::from([at]), None);
                     found = true;
                 }
-                if !found && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
+                // MembersFact propagates a class's outside status to the
+                // friends its text writes. A qualified member definition
+                // does not redeclare those friends. The opening above
+                // already requires a write for each of them. Still require
+                // every actual out-of-line friend declarator separately.
+                if !found
+                    && rooted_friends.get(&key).is_none_or(|writers| writers.is_disjoint(keys))
+                    && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
                 {
                     require(key, file, &Spans::new(), None);
                 }
@@ -257,6 +285,16 @@ pub(super) fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp501_identity_and_abandonment_cannot_credit_a_span() {
+        let mut audit = Census::default();
+        let key = Digest([9; 32]);
+        audit.applied.insert(key);
+        assert!(audit.published(true, "refusal_free").contains(&key));
+        assert!(audit.published(true, "base_verified").is_empty());
+        assert!(audit.published(false, "pass_abandoned").is_empty());
+    }
 
     #[test]
     fn wp495_corrupt_movers_are_an_internal_error_even_at_equal_counts() {
@@ -396,6 +434,21 @@ mod tests {
         let complete = Census::measure(&table, &names, &ladders, Some(&image));
         assert_eq!(complete.applied, units);
         assert!(complete.held.is_empty());
+
+        // WP-501. An outside observation with no declarator is covered
+        // only for a friend written by the same class in this opening.
+        let friend = Digest([8; 32]);
+        let mut tied = table.clone();
+        tied.roots.get_mut(&file).unwrap()[0].units.insert(friend);
+        tied.outside.get_mut(&file).unwrap().insert(friend);
+        let covered =
+            |t: &Physical, n: &Declarators| Census::measure(t, n, &ladders, Some(&image)).applied;
+        assert_eq!(covered(&tied, &names), units);
+        tied.friend_writers.insert(friend, units.clone());
+        assert!(covered(&tied, &names).contains(&friend));
+        names.direct.get_mut(&file).unwrap().insert(friend, Spans::from([(57, 66)]));
+        assert_eq!(covered(&tied, &names), units);
+        names.direct.get_mut(&file).unwrap().remove(&friend);
         image.files[0].spans.remove(1);
         let partial = Census::measure(&table, &names, &ladders, Some(&image));
         assert!(partial.applied.is_empty() && partial.held.is_empty());
