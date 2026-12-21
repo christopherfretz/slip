@@ -140,4 +140,48 @@ mod tests {
             assert_eq!(ladders.sites[&at].rungs().len(), 2);
         }
     }
+
+    #[test]
+    fn wp520_both_sided_macro_body_without_admit_trial_keeps_ordinary_candidates() {
+        let at = super::super::site(b"shared.h", 17, 26);
+        let mut trials = Trials::default();
+        let make_claim = |notes: Vec<Vec<u8>>| Claim {
+            file: 0,
+            lo: 17,
+            hi: 26,
+            stance: Stance::Replace,
+            pieces: vec![],
+            subjects: vec![],
+            reason: Reason::None,
+            tiers: tiers::T2,
+            macro_site: None,
+            votes: 1,
+            notes,
+        };
+        let write = |text: &[u8]| Proposal {
+            site: at.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(text.to_vec())]))],
+            subjects: vec![],
+            unit: vec![],
+        };
+        let stay_write = write(b"::legacy::sub::");
+        let c_stay = make_claim(vec![format!("body_member s {}", Digest([1; 32])).into_bytes()]);
+        trials.observe(&at, Digest([4; 32]), &c_stay);
+        assert!(trials.stage(&c_stay, write(b"::legacy::sub::")).is_none());
+
+        let move_write = write(b"::acme::sub::");
+        let c_move = make_claim(vec![format!("body_member m {}", Digest([2; 32])).into_bytes()]);
+        trials.observe(&at, Digest([5; 32]), &c_move);
+        assert!(trials.stage(&c_move, write(b"::acme::sub::")).is_none());
+
+        let mut proposals = Proposals::default();
+        assert!(
+            trials.finish(&mut proposals).is_empty(),
+            "complete both-sided T2 site with no admit_body_trial must emit no uses_disagree skip"
+        );
+        let ladders = proposals.reduce(|_, _| Base { rank: 10, start: false });
+        assert_eq!(ladders.sites[&at].rungs().len(), 3);
+        assert!(ladders.sites[&at].rungs().iter().any(|(_, r)| r == &stay_write.rungs[0].1));
+        assert!(ladders.sites[&at].rungs().iter().any(|(_, r)| r == &move_write.rungs[0].1));
+    }
 }

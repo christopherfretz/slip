@@ -3,6 +3,7 @@
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::*;
+use slip_model::{Plan, Shard};
 
 const DEP: &str = "namespace legacy { namespace Intrinsic { enum Keeper {keep=42}; } }\n";
 const SHARED: &str = r#"#include "dep/a.h"
@@ -200,4 +201,97 @@ fn wp520_two_expansions_in_one_reader_can_disagree() {
     assert_eq!(get_str(a, "reader").unwrap(), get_str(b, "reader").unwrap());
     assert_ne!(get_str(a, "member").unwrap(), get_str(b, "member").unwrap());
     assert!(!patch.contains("+#define CASE"));
+}
+
+#[test]
+fn wp520_readonly_both_readers_moving_never_gets_a_body_trial_or_edit() {
+    let root = test_root("wp520-readonly-both-movers");
+    let dir = root.join("rounds");
+    let a = "#include \"a.hpp\"\n#include \"dep/body.h\"\nnamespace legacy { int spare; }\nint f(int x){switch(x){CASE(first) return 1;} return 0;}\n";
+    let b = "#include \"a.hpp\"\n#include \"dep/body.h\"\nint g(int x){switch(x){CASE(second) return 1;} return 0;}\n";
+    let summary = run_configured(
+        &root,
+        "6",
+        a,
+        "",
+        &[("dep/a.h", DEP), ("dep/body.h", BODY), ("a.hpp", SHARED), ("b.cpp", b)],
+        &["--site-ladders", "--no-old-spelling-aliases", "--rounds-dir", dir.to_str().unwrap()],
+        |_| {},
+    );
+    let pass = &rows(report(&summary), "blame")[0];
+    let round = get_u64(pass, "verify_round").unwrap();
+    let first =
+        json::parse(&fs::read(dir.join(format!("site-ladders-{round}.json"))).unwrap()).unwrap();
+    let ladders = first.get("site_ladders").unwrap();
+    for s in rows(ladders, "sites") {
+        assert!(
+            !get_str(s, "path").unwrap().ends_with("/dep/body.h"),
+            "read-only dep/body.h must never enter site_ladders (blocked upstream by rows.rs:2085 body_site / rows.rs:1153 head_site and guarded at claims.rs:1084,:1326): {s:?}"
+        );
+    }
+    // Check map shards directly: no claim or `admit_image_lookup_failed: `
+    // trial report may be emitted for read-only dep/body.h.
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan_id = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    let map_rounds = rows(&summary, "rounds").len().max(1) as u64;
+    for map_round in 1..=map_rounds {
+        for entry in &plan.observers {
+            if let Some(bytes) =
+                store.read_shard(&plan_id, Phase::Map, map_round, &entry.id).unwrap()
+            {
+                let shard = Shard::from_bytes(&bytes).unwrap();
+                if let Some(edits) = shard.edits {
+                    for c in &edits.claims {
+                        if let Some(file) = edits.files.get(c.file as usize)
+                            && file.path.ends_with(b"/dep/body.h")
+                        {
+                            assert!(
+                                !c.notes.iter().any(|n| n == b"admit_body_trial"),
+                                "read-only dep/body.h claim must not carry admit_body_trial: {c:?}"
+                            );
+                        }
+                    }
+                    for r in &edits.reports {
+                        if let Some(place) = r.place
+                            && let Some(file) = edits.files.get(place.file as usize)
+                            && file.path.ends_with(b"/dep/body.h")
+                        {
+                            assert!(
+                                !r.message.starts_with(b"admit_image_lookup_failed: "),
+                                "read-only dep/body.h must not emit trial lookup note: {r:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("dep/body.h"), "{patch}");
+}
+
+#[test]
+fn wp520_guarded_staying_expansion_is_incomplete_and_emits_no_uses_disagree_skip() {
+    let a = "#include \"a.hpp\"\nnamespace legacy { int spare; }\nint f(int x){switch(x){CASE(first) return 1;} return 0;}\n";
+    // Defining `legacy` as a macro after including `a.hpp` triggers H5
+    // `captured` (`l.guard = Some(Guard { reason: MacroBody, cause: "captured" })`)
+    // on the staying reader's landing while keeping the macro tokens plain
+    // (`site_reads.guard == None`).
+    let b = "#include \"a.hpp\"\n#define legacy 0\nint g(int x){switch(x){CASE(keep) return 1;} return 0;}\n";
+    let (summary, first, patch) =
+        run("wp520-guarded-landing", &format!("{SHARED}{BODY}"), a, b, false);
+    let site = head(&first);
+    assert_eq!(
+        get_u64(site, "candidates"),
+        Some(0),
+        "guarded reader makes trial incomplete: {site:?}"
+    );
+    assert!(
+        rows(&first, "ledger_skips").is_empty(),
+        "guarded staying landing must not establish a uses_disagree ledger_skips row: {first:?}"
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+    assert!(!patch.contains("+#define CASE"), "{patch}");
 }

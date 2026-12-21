@@ -3214,4 +3214,95 @@ int cl::flag = 1;
             .unwrap();
         res.unwrap();
     }
+
+    #[test]
+    fn wp520_macro_rooted_refuses_inexact_or_dependent_terminal_on_body_head() {
+        const SRC: &[u8] = b"\
+namespace legacy { namespace Intrinsic { int foo(int x); int foo(double x); } }
+#define CALL(fn) legacy::Intrinsic::fn
+int concrete_use() { return CALL(foo)(1); }
+template <class T> int dep_use(T t) { return CALL(foo)(t); }
+";
+        let scratch = Scratch::in_test_root_or_temp("wp520-macro-rooted-dep-terminal").unwrap();
+        let tree = Tree::new(&scratch, "u", &[("m.cpp", SRC)]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        (opts.pp_record, opts.written) = (true, true);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let own = Ownership {
+                    owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let (sites, builder) = (Sites::new(unit, &own), MigrateClaimBuilder::new());
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let main = unit.main_file().unwrap();
+                let head_lo =
+                    u32::try_from(unit.sm().text(main).find("legacy::Intrinsic::fn").unwrap())
+                        .unwrap();
+                let head_hi = head_lo + u32::try_from("legacy::Intrinsic".len()).unwrap();
+                let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
+                let input = slip_digest::Input {
+                    ast,
+                    sm: unit.sm(),
+                    subject_path: &path,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let why = Why::Admit(AdmitCause::NonPlainChildOpening);
+                let (mut saw_plain, mut saw_dep) = (false, false);
+                for (id, row) in ast.written_refs.iter() {
+                    if row.role == RefRole::Nns {
+                        continue;
+                    }
+                    let Ok((comps, _)) = chain(ast, id) else { continue };
+                    if comps.len() != 3 {
+                        continue;
+                    }
+                    let qualifiers: Vec<Vec<DeclId>> = comps[..2]
+                        .iter()
+                        .map(|&qid| {
+                            let qrow = ast.written_refs.get(qid);
+                            vec![qrow.found.or(qrow.entity).unwrap()]
+                        })
+                        .collect();
+                    let view = qualifiers[1][0];
+                    let ask = Ask {
+                        unit,
+                        rule: &rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: None,
+                        requal: None,
+                        retained: None,
+                        keep_verdict: None,
+                        refuse_wrapped_retained: false,
+                        split_reference: false,
+                        anchor: id,
+                        terminal: id,
+                        site: (main, head_lo, head_hi),
+                        tier: Tier::MacroBody,
+                        qualifiers,
+                        head: true,
+                        missing_session: std::cell::Cell::new(false),
+                    };
+                    let flagged = row.flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) != 0;
+                    let result = macro_rooted(&ask, &mut keys, (Side::S, view), why);
+                    if flagged {
+                        assert!(result.is_none(), "dependent/inexact terminal must return None");
+                        saw_dep = true;
+                    } else {
+                        assert!(result.is_some(), "plain body head control must succeed");
+                        saw_plain = true;
+                    }
+                }
+                assert!(saw_plain && saw_dep, "expected both plain and dependent expansions");
+            })
+            .unwrap();
+        res.unwrap();
+    }
 }
