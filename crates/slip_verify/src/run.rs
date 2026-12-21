@@ -5960,6 +5960,14 @@ fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> Stri
 mod tests {
     use super::*;
 
+    #[test]
+    fn wp492_mixed_waived_total_checks_each_overflow() {
+        assert_eq!(waived_total(u64::MAX - 3, 1, 1), Some(u64::MAX));
+        assert_eq!(waived_total(u64::MAX, 1, 0), None);
+        assert_eq!(waived_total(u64::MAX - 2, 1, 1), None);
+        assert_eq!(waived_total(0, 0, u64::MAX / 2 + 1), None);
+    }
+
     fn finding(kind: FindingKind, key: Option<Digest>) -> Finding {
         Finding {
             kind,

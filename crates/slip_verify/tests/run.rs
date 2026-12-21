@@ -30,6 +30,8 @@ mod acceptance;
 mod first_error;
 #[path = "run/migration.rs"]
 mod migration;
+#[path = "run/nomination_sites.rs"]
+mod nomination_sites;
 #[path = "run/residue.rs"]
 mod residue;
 
