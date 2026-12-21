@@ -171,9 +171,10 @@ fn wp528_accepted_pins_do_not_reset_an_isolated_alias_on_restore() {
         )
         .unwrap();
     }
+    // Fourteen search judgments plus the two reserved for a terminal image.
     let result = run_configured(
         &root,
-        "14",
+        "16",
         "#include \"def.h\"\n#include \"gen.inc\"\nnamespace legacy {int spare;}\n",
         "stay legacy::anchor\n",
         &[("def.h", &header), ("gen.inc", &generated), ("third.cpp", &third)],

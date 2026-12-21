@@ -283,32 +283,6 @@ fn wp529_three_restores_reuse_one_control_then_accepted_pins_replace_it() {
 }
 
 #[test]
-fn wp542_eleven_judgments_leave_an_unjudged_withdrawal_unpublished() {
-    let root = test_root("wp542-eleven");
-    fixture(&root, 4);
-    let dir = root.join("on");
-    let out = command(&root, &dir, 11, true).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
-    assert_eq!(get_u64(&summary, "judge_rounds"), Some(11));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(rows(&summary, "changed_files").is_empty());
-    assert!(fs::read(dir.join("final.patch")).unwrap().is_empty());
-    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
-    assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
-    let ladder = report(&summary);
-    let last = rows(ladder, "blame").last().unwrap();
-    assert_eq!(last.get("verify_round"), gate.get("verify_round"));
-    assert_eq!(rows(last, "no_verdict").len(), 2);
-    let [trial] = rows(last, "trial_elements") else { panic!() };
-    assert_eq!(get_u64(trial, "element"), Some(13));
-    let withdrawal = &rows(ladder, "elements")[13];
-    assert_eq!(get_str(withdrawal, "kind"), Some("withdrawal"));
-    assert_eq!(get_str(withdrawal, "state"), Some("trial"));
-}
-
-#[test]
 fn wp529_restart_after_control_judges_that_control_again() {
     let root = test_root("wp529-restart");
     fixture(&root, 1);
@@ -349,6 +323,8 @@ pub(super) fn interrupt(root: &Path, dir: &Path, budget: usize, control: u64) ->
     json::parse(&fs::read(path).unwrap()).unwrap()
 }
 
+// The same eleven-judgment budget used to leave an unjudged withdrawal.
+// With a reserve that last trial must have a verdict for both readers.
 #[test]
 fn wp543_four_harmful_aliases_reserve_the_last_withdrawal_check() {
     let root = test_root("wp543-harmful-aliases");
@@ -397,6 +373,7 @@ fn wp543_four_harmful_aliases_reserve_the_last_withdrawal_check() {
     );
     assert_eq!(end.get("published"), Some(&Value::Bool(false)));
     assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert!(rows(&summary, "changed_files").is_empty());
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
     assert!(fs::read(dir.join("final.patch")).unwrap().is_empty());
 }
