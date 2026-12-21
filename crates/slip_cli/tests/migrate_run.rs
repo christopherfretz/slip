@@ -2504,6 +2504,8 @@ mod wp329_retained_spelling;
 
 #[path = "migrate_run/wp218_split_lookup.rs"]
 mod wp218_split_lookup;
+#[path = "migrate_run/zz_wp509_r3.rs"]
+mod zz_wp509_r3;
 #[path = "migrate_run/wp438_judge.rs"]
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
