@@ -5,6 +5,13 @@ use crate::verify_diagnostics::{Evidence, Kind, UnitEvidence};
 use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Piece, Proposal};
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct Choice {
+    key: Digest,
+    text: Vec<u8>,
+    later: Option<(String, Vec<u8>)>,
+}
+
 fn replacement(
     unit: &UnitEvidence,
     path: &[u8],
@@ -83,7 +90,7 @@ impl Projection {
                     if pre >= hi || owners.len() != 1 {
                         continue;
                     }
-                    let &(a, b, key) = owners.first().unwrap();
+                    let &(a, b, key, guard) = owners.first().unwrap();
                     let at = site(path, a, b);
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
                         || self.ladders.sites.get(&at).is_some_and(|l| {
@@ -106,7 +113,24 @@ impl Projection {
                         continue;
                     };
                     self.survey.directive_sites.insert((path.clone(), offset), at.clone());
-                    self.nominations.entry(at.clone()).or_default().insert((key, text));
+                    let old = names.first().unwrap();
+                    let name = MigrateRule::format_path(old);
+                    let later = guard
+                        .then(|| {
+                            let (file, first) = unit.openings.get(&name)?;
+                            if file != path || *first <= offset {
+                                return None;
+                            }
+                            let suffix =
+                                slip_refactor::relocate::requalify::guarded_nomination(old)?;
+                            Some((name, suffix))
+                        })
+                        .flatten();
+                    self.nominations.entry(at.clone()).or_default().insert(Choice {
+                        key,
+                        text,
+                        later,
+                    });
                     readers.entry(at).or_insert(id);
                 }
             }
@@ -117,10 +141,18 @@ impl Projection {
             };
             let mut offers = Proposals::default();
             if choices.len() == 1 {
-                let (key, text) = choices.first().unwrap();
+                let Choice { key, text, later } = choices.first().unwrap();
+                let mut rungs = vec![(1, Rung::replace(vec![Piece::Literal(text.clone())]))];
+                if let Some((name, suffix)) = later {
+                    let mut guarded = text.clone();
+                    guarded.extend_from_slice(b"; ");
+                    guarded.extend(suffix);
+                    rungs.push((2, Rung::replace(vec![Piece::Literal(guarded)])));
+                    self.guards.insert(at.clone(), (*key, name.clone()));
+                }
                 offers.add(Proposal {
                     site: at.clone(),
-                    rungs: vec![(1, Rung::replace(vec![Piece::Literal(text.clone())]))],
+                    rungs,
                     subjects: vec![*key],
                     unit: vec![],
                 });

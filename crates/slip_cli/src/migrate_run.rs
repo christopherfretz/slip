@@ -2074,6 +2074,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.site_ladders
+        && unpublished.is_none()
+        && let Some(guards) = rounds
+            .last()
+            .and_then(|r| r.ladder_report.as_ref())
+            .and_then(|r| r.get("guards"))
+            .and_then(Value::as_array)
+            .filter(|guards| !guards.is_empty())
+    {
+        let _ = writeln!(out, "{} namespace guard(s)", guards.len());
+        for item in guards {
+            let field = |key| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let lo = item.get("lo").and_then(Value::as_u64).unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "{}:{lo} directive {} guard {}",
+                field("file"),
+                field("directive"),
+                field("namespace")
+            );
+        }
+    }
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }

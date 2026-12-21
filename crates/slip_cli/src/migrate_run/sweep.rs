@@ -383,7 +383,8 @@ impl Progress {
 pub(super) struct Projection {
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
-    nominations: BTreeMap<Site, BTreeSet<(Digest, Vec<u8>)>>,
+    nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
+    guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,
     declarations: census::Declarators,
     trace: Trace,
@@ -617,8 +618,18 @@ impl Projection {
             } else if number != 0
                 && matches!(at,Site::Range(r) if self.ladders.nominations.contains_key(r))
             {
-                self.ladders.undo(at);
-                changed = true;
+                // The moved-only spelling parsed. Its R1 dropped part
+                // can now name the later, staying view through a guard.
+                if !limit
+                    && number == 1
+                    && self.guards.contains_key(at)
+                    && self.splits.get(at).is_some_and(|p| p.len() == 1)
+                {
+                    changed |= self.ladders.advance(at);
+                } else {
+                    self.ladders.undo(at);
+                    changed = true;
+                }
             } else if l.unit.is_some() || number == 0 {
                 repairs.insert(at.clone());
             } else if limit {
@@ -954,7 +965,26 @@ impl Projection {
                 ])
             })
             .collect();
+        let guards = self
+            .guards
+            .iter()
+            .filter_map(|(at, (directive, name))| {
+                let ladder = self.ladders.sites.get(at)?;
+                if ladder.number() != 2 {
+                    return None;
+                }
+                let (file, lo, _, _) = coordinates(at);
+                Some(json_obj(vec![
+                    ("file", Value::Str(String::from_utf8_lossy(file).into_owned())),
+                    ("lo", json_u64(lo)),
+                    ("directive", Value::Str(directive.to_string())),
+                    ("namespace", Value::Str(name.clone())),
+                ]))
+            })
+            .collect::<Vec<_>>();
         json_obj(vec![
+            ("guard_count", json_u64(guards.len() as u64)),
+            ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),

@@ -824,16 +824,20 @@ pub(super) fn written_declarations(
             continue;
         }
         let Ok(key) = keys.content_key_id(d) else { continue };
-        directives.insert((path, lo, hi, name.lo, name.hi, key));
+        let guard = ast
+            .using_target(d)
+            .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));
+        directives.insert((path, lo, hi, name.lo, name.hi, key, guard));
     }
     e.count(directives.len());
-    for (file, lo, hi, a, b, key) in directives {
+    for (file, lo, hi, a, b, key, guard) in directives {
         e.bytes(&file)
             .uv(u64::from(lo))
             .uv(u64::from(hi) + 1)
             .uv(u64::from(a))
             .uv(u64::from(b))
-            .digest(&key);
+            .digest(&key)
+            .bool(guard);
     }
     e.into_bytes()
 }

@@ -32,7 +32,7 @@ pub struct Physical {
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
     /// Each using-directive extent maps to its nomination and content key.
-    pub directives: ByExtent<BTreeSet<(u64, u64, Digest)>>,
+    pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -304,6 +304,7 @@ impl Physical {
                     d.uv()?,
                     d.uv()?,
                     d.digest()?,
+                    d.bool()?,
                 ));
             }
         }
