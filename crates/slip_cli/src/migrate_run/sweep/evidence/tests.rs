@@ -312,6 +312,35 @@ fn wp517_findings_charge_new_or_released_keys_once_and_only_in_their_reader() {
 }
 
 #[test]
+fn wp510_only_the_newly_adopted_family_can_charge_a_trial() {
+    let (table, ladders) = fixture();
+    let victim = neighbour();
+    let place = SiteId::new(&ladders, &victim, &Rung::Base);
+    for already_stayed in [false, true] {
+        let mut audit = Audit::default();
+        let mut before = image(1, if already_stayed { &[A, PEER] } else { &[] });
+        before.accepted.insert(FIRST);
+        before.confirmed.insert(place.clone());
+        let mut after = image(2, &[A, PEER, B]);
+        after.rejected.insert(FIRST);
+        after.refuted.insert(place.clone());
+        let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+        let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+        let mut blame = blame::Round::default();
+        blame.binding(victim.clone(), false);
+        blame.first.insert(FIRST, blame::Target::Unedited(victim.clone()));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        assert_eq!(audit.elements[a].harmed.contains(&FIRST), !already_stayed);
+        assert!(audit.elements[b].harmed.is_empty());
+        let links = if already_stayed { vec![] } else { vec![json_u64(a as u64)] };
+        for rows in [&blame.traced_sites, &blame.newly_rejected] {
+            let [row] = rows.as_slice() else { panic!("expected one observation") };
+            assert_eq!(row.get("elements"), Some(&Value::Array(links.clone())));
+        }
+    }
+}
+
+#[test]
 fn wp517_split_rejects_linked_excess_harm_without_a_solo_retry() {
     let (table, ladders) = fixture();
     for reverse in [false, true] {
@@ -367,4 +396,63 @@ fn wp517_split_preserves_a_trial_with_as_much_linked_help_as_harm() {
     assert_eq!(audit.next_batch(&mut decisions, &pins), Some(after.pins));
     assert_eq!(audit.pending, [b]);
     assert_eq!(audit.elements[a].reapplied, 0);
+}
+
+#[test]
+fn wp509_only_the_newly_pinned_participant_harms_the_reader() {
+    let [staying, moved, reader] = [1, 2, 3].map(|n| Digest([n; 32]));
+    let at = site(b"/call.cpp", 10, 14);
+    let mut proposals = Proposals::default();
+    proposals.observe(at.clone(), &[staying, moved], Reason::None);
+    let ladders = proposals.reduce(|_, _| Base { rank: 0, start: false });
+    let table = Physical::default();
+    let mut audit = Audit::default();
+    for key in [staying, moved] {
+        let keys = BTreeSet::from([key]);
+        audit.propose(
+            1,
+            &Source::Unit(key),
+            "hard_pin",
+            &keys,
+            &keys,
+            &Value::Null,
+            &table,
+            &ladders,
+        );
+    }
+    let previous = Baseline {
+        pins: BTreeSet::from([staying]),
+        chosen: BTreeMap::new(),
+        rejected: BTreeSet::new(),
+        accepted: BTreeSet::from([reader]),
+        base_readers: BTreeSet::new(),
+        confirmed: BTreeSet::new(),
+        refuted: BTreeSet::new(),
+        overlay: Digest([4; 32]),
+        verify_round: 1,
+        score: (0, 0, 1, 1),
+    };
+    let current = Baseline {
+        pins: BTreeSet::from([staying, moved]),
+        accepted: BTreeSet::new(),
+        rejected: BTreeSet::from([reader]),
+        overlay: Digest([5; 32]),
+        verify_round: 2,
+        score: (1, 1, 2, 2),
+        ..previous.clone()
+    };
+    let mut blame = blame::Round::default();
+    blame.first.insert(reader, blame::Target::Unedited(at));
+    audit.measure(Some(&previous), &current, &mut blame, &ladders, &table);
+    let [new] = blame.newly_rejected.as_slice() else { panic!() };
+    assert_eq!(new.get("reader"), Some(&Value::Str(reader.to_string())));
+    assert_eq!(new.get("elements"), Some(&Value::Array(vec![json_u64(1)])));
+    let all = audit.json();
+    for elements in [all.as_array().unwrap(), blame.elements.as_slice()] {
+        let [old, new] = elements else { panic!() };
+        assert_eq!(old.get("harmed"), Some(&json_u64(0)));
+        assert_eq!(old.get("harmed_readers"), Some(&Value::Array(vec![])));
+        assert_eq!(new.get("harmed"), Some(&json_u64(1)));
+        assert_eq!(new.get("harmed_readers"), Some(&keys(&BTreeSet::from([reader]))));
+    }
 }

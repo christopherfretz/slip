@@ -325,6 +325,7 @@ impl Projection {
         let mut learned = Vec::new();
         for (at, l) in &self.ladders.sites {
             let choice = ids.choice(&self.ladders, at, l.chosen());
+            self.trace.cursor.pending_retries.remove(&choice);
             chosen.insert(choice.site.clone(), choice.write);
             if ledger.refuted.contains_key(&choice) {
                 repeats += 1;
