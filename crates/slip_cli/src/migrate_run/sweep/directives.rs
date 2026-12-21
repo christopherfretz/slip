@@ -1,7 +1,7 @@
 //! A diagnostic in a written using-directive belongs to the directive,
 //! independently of whether the planner proposed a spelling at that name.
 use super::*;
-use crate::verify_diagnostics::{Evidence, Kind, UnitEvidence};
+use crate::verify_diagnostics::{Diagnostics, Kind, UnitEvidence};
 use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Piece, Proposal};
 
@@ -45,7 +45,7 @@ impl Projection {
         cx: Context<'_>,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &Evidence,
+        evidence: &Diagnostics,
     ) {
         self.nominations.clear();
         self.survey.directive_sites.clear();
