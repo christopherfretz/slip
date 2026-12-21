@@ -3,6 +3,7 @@
 use super::ledger::{Baseline, SiteId};
 
 pub(super) mod birth;
+mod carry;
 pub(super) mod isolation;
 use super::*;
 
@@ -45,6 +46,8 @@ impl Request {
 }
 
 struct Element {
+    retained: Option<Box<carry::Retained>>,
+    unavailable: Option<&'static str>,
     birth: birth::Parents,
     requesters: BTreeMap<Origin, Request>,
     change: Option<Site>,
@@ -85,7 +88,7 @@ impl Element {
     }
 
     fn json(&self) -> Value {
-        json_obj(vec![
+        let mut value = json_obj(vec![
             ("id", json_u64(self.id as u64)),
             ("birth_context", birth::ids(&self.birth)),
             ("requesters", Value::Array(self.requesters.values().map(Request::json).collect())),
@@ -123,7 +126,13 @@ impl Element {
             ("helped_readers", keys(&self.signals.helped)),
             ("harmed", json_u64(self.harmed.len() as u64)),
             ("harmed_readers", keys(&self.harmed)),
-        ])
+        ]);
+        if let Some(reason) = self.unavailable
+            && let Value::Object(fields) = &mut value
+        {
+            fields.push(("unavailable_reason".into(), Value::Str(reason.into())));
+        }
+        value
     }
 }
 
@@ -164,6 +173,8 @@ impl Audit {
                 .insert(Origin::Reader(reader), Request { site, round, signals, spent: None });
         }
         self.elements.push(Element {
+            retained: None,
+            unavailable: None,
             birth: BTreeSet::new(),
             isolation: None,
             requesters,
@@ -282,6 +293,8 @@ impl Audit {
             self.imports.insert(key, id);
         }
         self.elements.push(Element {
+            retained: None,
+            unavailable: None,
             birth: self
                 .contexts
                 .get(&(evidence_round, origin.clone()))

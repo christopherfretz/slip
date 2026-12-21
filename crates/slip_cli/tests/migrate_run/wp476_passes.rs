@@ -297,13 +297,20 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     let h = shared_site(ladder, 52);
     assert_eq!(get_u64(h, "candidates"), Some(3));
     assert_eq!(get_u64(h, "rung"), Some(0));
-    let [initial, rejected] = rows(h, "refutations") else { panic!() };
-    assert_eq!(rejected.get("verify_round"), failed.get("verify_round"));
-    assert_eq!(get_u64(rejected, "rung"), Some(2));
+    // Reverting the pin restores the site's earlier context and cursor.
+    let [initial] = rows(h, "refutations") else { panic!() };
     assert_eq!(initial.get("verify_round"), first.get("verify_round"));
     assert_eq!(get_u64(initial, "rung"), Some(1));
-    // The second rejected write belongs to the discarded map. Its
-    // evidence remains in both the site history and the ledger even after restoring the baseline.
+    assert!(rows(h, "birth_context").is_empty());
+    // The discarded map really tried the second spelling. Its rejection
+    // remains in the ledger in the context that supplied the pin.
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let id = Digest::from_hex(get_str(failed, "overlay").unwrap()).unwrap();
+    let image =
+        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
+    let header = image.files.iter().find(|f| f.path.ends_with(b"/shared.h")).unwrap();
+    let text = String::from_utf8(store.read_blob(&header.post.content).unwrap().unwrap()).unwrap();
+    assert!(text.contains("return FUN(acme::h());"), "{text}");
     for lo in [12, 52] {
         assert!(rows(ladder.get("ledger").unwrap(), "refuted").iter().any(|e| {
             e.get("verify_round") == failed.get("verify_round")

@@ -305,6 +305,7 @@ impl Projection {
         if !self.trace.ledger.audit.decide_withdrawal(trial.element) {
             return false;
         }
+        self.restored = true;
         self.ladders = trial.ladders;
         self.trials = trial.trials;
         self.evidence.truncate(trial.evidence);
@@ -493,6 +494,7 @@ impl Projection {
         ledger.audit.spent_in(blame, round);
         ledger.complete = uncertain.is_empty() && blame.context_missing.is_empty();
         ledger.previous = Some(current);
+        self.retain_accepted(table, live);
     }
 }
 

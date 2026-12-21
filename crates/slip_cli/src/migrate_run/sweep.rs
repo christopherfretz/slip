@@ -471,6 +471,7 @@ impl Progress {
 #[derive(Default)]
 pub(super) struct Projection {
     body_skips: Vec<Value>,
+    restored: bool,
     splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
     paired: BTreeSet<Site>,
     missing_view: BTreeMap<Site, Site>,
@@ -1359,6 +1360,10 @@ impl Projection {
             }
             if !complete {
                 break;
+            }
+            if std::mem::take(&mut self.restored) {
+                self.carry_accepted(context.table, &movers);
+                initial = None;
             }
             self.trials.share_anchors(&mut self.ladders);
             let (id, set) = if let Some(first_id) = initial.take() {

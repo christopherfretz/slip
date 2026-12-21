@@ -11,7 +11,7 @@ fn ids(group: &[usize]) -> Value {
 pub(super) struct Evidence {
     round: u64,
     uncharged: BTreeSet<Digest>,
-    state: &'static str,
+    pub(super) state: &'static str,
     control: Option<(u64, Digest)>,
     since: Vec<usize>,
 }
@@ -71,6 +71,7 @@ impl Frame {
     fn restore(&self, p: &mut Projection) {
         p.trace.predecessors.clone_from(&self.predecessors);
         p.trace.required.clone_from(&self.required);
+        p.restored = true;
         p.ladders.clone_from(&self.projected);
         self.restore_repairs(p);
     }

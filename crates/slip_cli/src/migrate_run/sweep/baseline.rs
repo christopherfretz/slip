@@ -250,6 +250,7 @@ impl Projection {
         let Some(saved) = self.trace.saved.take() else { return };
         self.trace.required = saved.required;
         self.trace.predecessors = saved.predecessors;
+        self.restored = true;
         self.ladders = saved.projected;
         self.pins = saved.local;
         self.shared_writes = saved.shared;
