@@ -129,8 +129,11 @@ impl Projection {
             let direct: BTreeSet<_> = if let Some(unit) = l.unit
                 && l.chosen() != &Rung::Base
             {
-                if !self.trace.direct_refutation(&ids.choice(&self.ladders, at, l.chosen())) {
-                    continue;
+                // A provisional retry can directly refute this exact
+                // selection, including its peers, after we save the map.
+                let chosen = ids.choice(&self.ladders, at, l.chosen());
+                if !self.trace.direct_refutation(&chosen) {
+                    missing.push(chosen);
                 }
                 // Atomic definition edits may carry actual declarations.
                 // A reference in the same unit is not itself a declaration.
@@ -339,3 +342,6 @@ fn wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context() {
         assert_eq!(p.trace.replacement, pin.then(|| live.clone()));
     }
 }
+
+#[cfg(test)]
+mod atomic;
