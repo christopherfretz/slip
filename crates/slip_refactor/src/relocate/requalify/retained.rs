@@ -947,7 +947,7 @@ pub(super) mod tests {
     fn wp499_withheld_file_refuses_a5_split_and_directive_sessions() {
         check_withheld_sessions(
             "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\nconstexpr int size = PATH_MAX;\n",
-            PlacementOptions::with_a5_allowlist(["PATH_MAX"]),
+            &PlacementOptions::with_a5_allowlist(["PATH_MAX"]),
             false,
         );
     }
@@ -956,12 +956,12 @@ pub(super) mod tests {
     fn wp499_withheld_file_refuses_a6_split_and_directive_sessions() {
         check_withheld_sessions(
             "#include \"before.h\"\n",
-            PlacementOptions::default().with_a6_observed_configurations(true),
+            &PlacementOptions::default().with_a6_observed_configurations(true),
             true,
         );
     }
 
-    fn check_withheld_sessions(prefix: &str, placement: PlacementOptions, a6: bool) {
+    fn check_withheld_sessions(prefix: &str, placement: &PlacementOptions, a6: bool) {
         use slip_kiln::placement_checks::{Closed, Policy};
 
         let source = format!("{prefix}namespace legacy {{\nint move();\nint stay();\n}}\n");
@@ -976,7 +976,7 @@ pub(super) mod tests {
             let mut opts = ParseOptions::default();
             opts.written = true;
             opts.pp_record = true;
-            opts.placement = Some(&placement);
+            opts.placement = Some(placement);
             opts.placement_checks = Some(&policy);
             let (_, result) = tree
                 .parse(&observer, &opts, |unit| {
@@ -1014,7 +1014,7 @@ pub(super) mod tests {
                         &segments,
                         acme,
                         &[],
-                        &placement,
+                        placement,
                     )
                     .unwrap();
                     assert_eq!(split.split_cut_assumed_external_macros().is_none(), a6);
@@ -1036,7 +1036,7 @@ pub(super) mod tests {
                         &[opening],
                         acme,
                         &additions,
-                        &placement,
+                        placement,
                     )
                     .unwrap();
                     assert_eq!(directive.directive_assumed_external_macros().is_none(), a6);
