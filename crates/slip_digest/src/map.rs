@@ -32,7 +32,9 @@ use slip_model::transform::Ownership;
 
 use crate::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, STACK_SIZE, digest};
 
-/// The walk over a finished unit. `subject` maps the real path of an
+/// The walk over a finished unit with no error diagnostics. Use
+/// [`map_unit`] when that precondition has not yet been checked.
+/// `subject` maps the real path of an
 /// input to its subject path (`spec/verify.md` §5.1); the identity for the
 /// map phase.
 ///

@@ -21,6 +21,17 @@ an ordinary determinate unit. The same comparison applies to each
 content-keyed declaration and its operand unit (§2.4 of `digest.md`).
 No agreement of indeterminacy causes is evidence of equality (WP-475).
 
+**Constructor completeness assumption (WP-504).** Under Kiln
+`spec/ast.md` §8.6, a valid constructor definition with a body and no
+`PatternMemInits` record supplies the complete resolved list, including
+implicit initializers, only if its ctor-initializer has no error. A body,
+a clear `INVALID` flag and a nonempty list together give no such assurance.
+Slip requires zero error diagnostics for the whole translation unit
+on each side. Both `map_unit` and `map_unit_owned` skip the digest walk
+on diagnosed units. A diagnosed image provides no digest for comparison,
+even if both lists have the same entries. This applies to the strict
+stream and to the tree comparison alike.
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image

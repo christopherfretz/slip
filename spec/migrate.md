@@ -2840,11 +2840,63 @@ combines their pin sets per site as a commutative, associative join:
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
 
+**Bounded rollback (WP-474).** At a fixed point (`pin_none` or
+`stuck`), the run first pins any live mover the refusal names as its
+subject. If none is available and no explicit residue budget applies,
+the run withholds the reporting readers. A complete observer list
+identifies them. For a sampled list or one without an observer, the
+recorded inputs identify every reader of the refused physical file.
+This applies to range and insertion refusals and to unproved guarded
+pairs and stringized splits. A choice deferred by the judge remains
+available once the hard refusal is repaired.
+
+For a file-less subject refusal whose reporting set is sampled, read
+the contributing maps again. A mixed follower uses every record of the
+subject, including an unselected follower. A flag refusal uses the
+records carrying that flag. The recovered population must match the
+recorded observer count. A discrepancy loses the bound and withholds the
+whole selection, even if every sampled observer was recovered. The set's
+sample and bytes are unchanged.
+
+For `header_units`, withdraw the selected G1 readers and the insertion
+writers. G1 remains in force for the plan, so even an unrelated writer
+cannot insert. A global refusal without a narrower bound, or a refused
+file with no known reader, covers the whole selection. The result still
+requires a complete verify of the base. The round records the original
+cause. A withheld reader is frozen by S8 and contributes no claims.
+No edit may survive in any of its inputs, even through another reader.
+A shared write pins its live subjects, or withholds its remaining readers
+if no subject is left. The run re-folds and checks the surviving image.
+The pin and round limits apply before joining a repair.
+
+With no surviving mover or write, a bounded repair can leave only
+`no_edit`, plus `no_observer` if the run withheld every selected reader.
+The run may then offer the base itself to the publication gate. The base
+overlay binds the selected main files to their plan content and changes
+no bytes. The refused edit set stays refused and is never applied.
+A successful check of that candidate gives `base_verified`. Both the
+identity candidate and any image after a fixed-point withdrawal require
+a checked verdict without a rejected reader, a pre-image gap or an
+unverified reader. If the ordinary gate would publish and this stricter
+check fails, withdraw the still-contributing readers that verify marked
+unverified, including those with only a cleared nomination. Their causes
+are `unverified` and `nomination_only` respectively. Re-fold and verify the
+remainder, including the inputs of every withdrawn reader. Only a new
+withdrawal earns another gate round. A reader already withheld may still
+see a shared write, so try the shared-write repair above before concluding
+there is no repair. A repeated unverified result alone cannot release the
+image or earn another round. Readers without a pre-image remain separate.
+
+An ordinary publication-gate repair alone does not impose that requirement
+on later non-identity images. A nomination-only reader on such an image
+continues to be reported as unverified.
+
 **D-3, residue budget.** After the ordinary pin and directive fallback loop
 settles, `slip migrate run --residue-budget N` may accept the remaining image
-with up to N distinct incurable physical sites. The default is 0. Corpus
-targets may set the same budget. With zero, or if the list exceeds the budget,
-the ordinary refusal and withheld image are returned. Sites that can still
+with up to N distinct incurable physical sites. With no option the run
+admits no residue and can withhold readers as above. Corpus targets may
+set a positive budget. With explicit zero, or if the list exceeds the
+explicit budget, the ordinary refusal and withheld image are returned. Sites that can still
 grow the pin or directive fallback set are processed before this decision.
 
 A residue site is a located final site refusal for which the migration has no
@@ -2893,8 +2945,8 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-A reader whose only direct findings are cleared nominations is not verified,
-but it is not rejected: it is published unverified, and counted as
+A reader whose only direct findings are cleared nominations is unverified.
+Outside the strict rollback above, it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
@@ -2902,17 +2954,30 @@ reaching a moved declaration, and one Kiln cannot answer exactly
 (`revisit7/s2`..`s9`). For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
-   subjects to pin, except those already pinned or staying.
+   subjects to pin, except those already pinned or staying. For a parsed
+   mismatch, a failed ordinary spelling with a recorded answering key in
+   the bound post-image also supplies such a point. When no point identifies
+   a subject, intersect the direct finding keys with subjects of edits in
+   files the reader read. These repairs use an existing rejection. Missing
+   coverage or a displayed source location alone supplies no such evidence.
 2. With no such subject, a reader whose listed direct findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the
    bringer, through its refusal.
 3. With no subject left, the reader is frozen with cause `verify_rejected`:
-   its shards are read as unparsed, so its own unvouched files keep their text.
+   its shards are read as unparsed and the bounded rollback above protects
+   all of its inputs.
 4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
 5. In the last round, a reader not yet frozen is frozen instead of pinned.
+
+A gate pin for an active reader is a trial. If the next check still rejects
+that reader, withdraw the trial before freezing the reader. A key also
+needed by a repaired reader or an already frozen reader remains pinned.
+The gate records the withdrawn keys in `pins_withdrawn`. The earlier
+`pins_added` counts and pin explanations remain historical, while the
+round's `pins_total` counts the keys still in force.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
@@ -2922,8 +2987,8 @@ reader is checked, it is frozen with cause `pre_image_unavailable`, so it
 claims nothing and its own unvouched files keep their text, and it is listed
 under `no_pre_image`. This holds too for a reader frozen earlier for a failed
 round map: that freeze keeps its unvouched files, but it is mapped every round
-and a recovered map contributes claims, so only a gate cause (`verify_rejected`,
-`pre_image_unavailable`) withholds it. Verify reads the image only when every
+and a recovered map contributes claims unless the gate or a bounded rollback
+has also withheld it. Verify reads the image only when every
 reader without a pre-image is withheld, and the image publishes only when
 verify read it, rejected no reader and found no outstanding ownership
 or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
@@ -4686,10 +4751,9 @@ nomination (`respell_admissible_projected` over all written components),
 rooted. A nomination that is not contiguous tier-0 file text has no such
 edit. A directive written by a macro, whole or in part, never reaches this
 point: the directive classification refuses it first (`macro_body`, or
-`crossing` for a macro argument), before any projected session forms. That
-refusal currently pins nothing, so the run stops `pin_none` rather than
-ending as an ordinary refusal. This is a known defect that predates WP-263
-and is tracked as a follow-up; it is not the intended outcome.
+`crossing` for a macro argument), before any projected session forms. When
+the refusal pins nothing, the run can withhold its readers under §8.3.
+The macro keeps its written spelling.
 
 The plan must deliver the edit as this directive's own claim. The claim
 writes the same certified path over the same range and keeps the written

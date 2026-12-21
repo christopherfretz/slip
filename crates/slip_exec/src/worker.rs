@@ -19,9 +19,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 3 since WP-172, which added
-/// [`Job::files`] after [`Job::post`] (§5.2 "Protocol 3").
-pub const PROTOCOL: u64 = 3;
+/// The protocol version sent in `Ready`: 4 since WP-482, which added
+/// [`ToWorker::Image`] (§5.2 "Protocol 4").
+pub const PROTOCOL: u64 = 4;
 
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
@@ -74,8 +74,24 @@ impl Job {
     }
 }
 
+/// The coordinator's running-executable identity hint (WP-482, §5.2).
+///
+/// The worker accepts `digest` only after verifying via `fstat` on its own
+/// `/proc/self/exe` that `(st_dev, st_ino) == (dev, ino)` (Linux only);
+/// otherwise it hashes its own executable locally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageIdentity {
+    pub dev: u64,
+    pub ino: u64,
+    pub digest: Digest,
+}
+
 /// What a worker does with one observer (§5.1).
 pub trait Task {
+    /// Called at most once before the first job when the coordinator sends
+    /// [`ToWorker::Image`]. The default ignores the hint.
+    fn coordinator_image(&mut self, _image: ImageIdentity) {}
+
     /// Do one observer's work and return the shard to publish.
     /// An `Err` is an internal failure of the worker, not a diagnostic about
     /// the subject: diagnostics are a shard with status `diagnosed`.
@@ -89,6 +105,9 @@ pub enum ToWorker {
     Job(Box<Job>),
     /// Tag 2.
     Exit,
+    /// Tag 3: optional coordinator executable identity hint, sent at most once
+    /// before the first `Job` (WP-482).
+    Image(ImageIdentity),
 }
 
 /// A message to the coordinator (§5.2).
@@ -144,6 +163,9 @@ impl ToWorker {
             ToWorker::Exit => {
                 e.uv(2);
             }
+            ToWorker::Image(image) => {
+                e.uv(3).uv(image.dev).uv(image.ino).digest(&image.digest);
+            }
         }
         e.into_bytes()
     }
@@ -174,6 +196,7 @@ impl ToWorker {
                 }))
             }
             2 => ToWorker::Exit,
+            3 => ToWorker::Image(ImageIdentity { dev: d.uv()?, ino: d.uv()?, digest: d.digest()? }),
             _ => return Err(unknown_tag(at)),
         };
         d.finish()?;
@@ -353,12 +376,26 @@ pub fn serve(
     let ready = ToCoordinator::Ready { protocol: PROTOCOL, tool: options.tool.clone() };
     write_frame(&mut output, &ready.encode())?;
     let mut done = 0u64;
-    let mut cpu_before = proc_cpu_ns();
+    let mut image_seen = false;
+    // WP-482: start job 0's `cpu_ns` at process start (0) so startup and any
+    // worker image identity check are accounted for in the run record.
+    let mut cpu_before = Some(0u64);
     while done < options.max_jobs {
         let Some(frame) = read_frame(&mut input, FRAME_MAX)? else { return Ok(()) };
         let job = match ToWorker::decode(&frame) {
             Ok(ToWorker::Job(job)) => job,
             Ok(ToWorker::Exit) => return Ok(()),
+            Ok(ToWorker::Image(image)) => {
+                if done > 0 || image_seen {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected Image message",
+                    ));
+                }
+                image_seen = true;
+                task.coordinator_image(image);
+                continue;
+            }
             Err(e) => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
