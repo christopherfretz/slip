@@ -94,7 +94,14 @@ fn wp509_first_and_follow_pin_chains_keep_emission_order_and_closure_edges() {
          int main(){{return sizeof(XX_TYPE(legacy::Box<long>)) + XX(legacy::another());}}\n\
          namespace legacy {{ int spare; }}\n"
     );
-    let summary = run_with_options(&root, "4", &source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "4",
+        &source,
+        "",
+        &[],
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     let ladder = report(&summary);
     let pins = rows(ladder, "pins");
     assert_eq!(pins.len(), 3, "{ladder:?}");
@@ -147,7 +154,7 @@ fn wp509_pin_harms_a_previously_accepted_reader_through_its_first_diagnostic() {
         source,
         "",
         &[("foo.h", &header), ("b.cpp", other)],
-        &["--site-ladders"],
+        &["--site-ladders", "--no-old-spelling-aliases"],
     );
     let ladder = report(&summary);
     let reader = rows(&summary, "units")

@@ -42,7 +42,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--passes <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
+       cargo xtask corpus target run <target> [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
@@ -866,6 +866,7 @@ pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
     pub site_ladders: bool,
+    pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub assert_flatten_i4: bool,
@@ -904,6 +905,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
+            "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
+                o.no_old_spelling_aliases = true;
+            }
             "--passes" if o.passes.is_none() => {
                 o.passes =
                     Some(if bare_passes { 2 } else { migrate::parse_limit(arg, &value()?, 1)? });
@@ -931,6 +935,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--site-ladders"
+            | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
             | "--plan-only"
@@ -949,6 +954,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             a if o.target.is_empty() => a.clone_into(&mut o.target),
             a => return Err(format!("unexpected argument `{a}`")),
         }
+    }
+    if o.no_old_spelling_aliases && !o.site_ladders {
+        return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
     if o.passes.is_some() && !o.site_ladders {
         return Err("--passes requires --site-ladders".into());
@@ -1099,6 +1107,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
+        no_old_spelling_aliases: o.no_old_spelling_aliases,
         passes: o.passes,
         judge_rounds: o.judge_rounds,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
@@ -1277,6 +1286,13 @@ fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String
             "judge_rounds",
             point.get("judge_rounds").and_then(Value::as_u64).map(|n| n.to_string()),
         );
+        if let Some(enabled) = point.get("old_spelling_aliases").and_then(Value::as_bool) {
+            put("old_spelling_aliases", Some(enabled.to_string()));
+            put(
+                "alias_count",
+                point.get("alias_count").and_then(Value::as_u64).map(|n| n.to_string()),
+            );
+        }
     }
 }
 

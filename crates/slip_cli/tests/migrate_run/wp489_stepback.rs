@@ -1,5 +1,7 @@
 //! A pin discovered by the judge must produce the same plan as a policy
 //! stay known before the first map. Use identical paths but fresh stores.
+//! Disable old-spelling imports in the pin and policy runs to preserve
+//! the transition under test.
 use super::*;
 use slip_model::editset::{Basis, basis_id};
 use slip_model::formats::content_id;
@@ -163,7 +165,14 @@ fn pair_with_readers(
             source,
             policy,
             files,
-            &["--site-ladders", "--max-rounds", "1", "--rounds-dir", dir.to_str().unwrap()],
+            &[
+                "--site-ladders",
+                "--no-old-spelling-aliases",
+                "--max-rounds",
+                "1",
+                "--rounds-dir",
+                dir.to_str().unwrap(),
+            ],
         );
         capture(root, summary, direct)
     };
@@ -218,7 +227,7 @@ fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
             source,
             policy,
             files,
-            &["--site-ladders", "--max-rounds", "1"],
+            &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
         );
         capture(root, summary, &[])
     };
@@ -296,7 +305,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
         MACRO_SPECIALIZATION,
         PICK,
         &[],
-        &["--site-ladders", "--max-rounds", "1"],
+        &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
     );
     let initial = capture(&root, first, &[]);
     assert!(rows(report(&initial.summary), "pins").is_empty());
@@ -584,7 +593,8 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     // Pinning f leaves the context of h unchanged.
     let second = "namespace legacy { int h(){return 7;} }\nnamespace sub { namespace acme {} int g(){return legacy::h();} }\n";
     let files = [("b.cpp", second)];
-    let args = ["--site-ladders", "--rounds-dir", rounds.to_str().unwrap()];
+    let args =
+        ["--site-ladders", "--no-old-spelling-aliases", "--rounds-dir", rounds.to_str().unwrap()];
     let after = run_with_options(&root, "3", source, "", &files, &args);
     let stepped = capture(&root, after, &[]);
     assert_eq!(stepped.edits.round, 2);

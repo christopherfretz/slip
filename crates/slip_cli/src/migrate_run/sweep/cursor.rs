@@ -70,6 +70,9 @@ impl Trace {
                 "wrap" => {
                     self.cursor.writes.insert(id, "wrap");
                 }
+                "old_spelling_alias" => {
+                    self.cursor.writes.insert(id, "old_spelling_alias");
+                }
                 "forwarder" => {
                     self.cursor.writes.insert(id, "forwarder");
                 }
@@ -169,11 +172,11 @@ impl Projection {
             if self.trace.quality(&choice).is_none() {
                 continue;
             }
-            if kind == "forwarder" {
+            if matches!(kind, "forwarder" | "old_spelling_alias") {
                 self.trials.advance_past(at, "wrap");
             }
             self.trace.cursor.bases.insert(at.clone(), key);
-            failures.insert(at.clone(), "repair");
+            failures.insert(at.clone(), if kind == "old_spelling_alias" { kind } else { "repair" });
         }
         if !failures.is_empty() {
             self.trace.cursor.provisional = failures.keys().cloned().collect();

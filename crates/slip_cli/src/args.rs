@@ -511,6 +511,7 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub ladder_ledger: Option<PathBuf>,
+    pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -644,6 +645,7 @@ const FLAGS: &[&str] = &[
     "--closed-world",
     "--placement-assumptions",
     "--site-ladders",
+    "--no-old-spelling-aliases",
     "--assert-flatten-i4",
     "--members-only",
     "--json",
@@ -1569,6 +1571,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judge-rounds",
         "--site-ladders",
         "--ladder-ledger",
+        "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
         "--declared",
@@ -1608,12 +1611,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let (site_ladders, ladder_ledger, passes, judge_rounds) = ladder_options(&values)?;
-    let patch = values.one("--patch").map(PathBuf::from);
-    let vfs = values.one("--vfs").map(PathBuf::from);
-    let declared = values.one("--declared").map(PathBuf::from);
-    let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
-    let summary = values.one("--summary").map(PathBuf::from);
-    let relative_to = values.one("--relative-to").map(PathBuf::from);
+    let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
+    if no_old_spelling_aliases && !site_ladders {
+        return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
+    }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1634,12 +1635,13 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         ladder_ledger,
-        patch,
-        vfs,
-        declared,
-        rounds_dir,
-        summary,
-        relative_to,
+        no_old_spelling_aliases,
+        patch: values.one("--patch").map(PathBuf::from),
+        vfs: values.one("--vfs").map(PathBuf::from),
+        declared: values.one("--declared").map(PathBuf::from),
+        rounds_dir: values.one("--rounds-dir").map(PathBuf::from),
+        summary: values.one("--summary").map(PathBuf::from),
+        relative_to: values.one("--relative-to").map(PathBuf::from),
         run: values.run()?,
     }))
 }

@@ -69,6 +69,14 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
+        if enabled {
+            self.survey.old_components = std::mem::take(&mut table.old_components);
+        } else {
+            table.old_names.clear();
+        }
+    }
+
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
@@ -343,6 +351,7 @@ pub(super) struct ResultOfPass {
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
+    pub aliases: BTreeSet<[Digest; 2]>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -724,6 +733,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    at == &target && number == 0 && failures[at] != "repair",
                     subjects,
                     movers,
                     &self.pins,
@@ -743,7 +753,7 @@ impl Projection {
                         &self.ladders,
                     )
                 });
-                if matches!(choice.kind, "forwarder" | "provisional") {
+                if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -1424,6 +1434,7 @@ impl Projection {
                     );
                 }
             }
+            self.survey.alias_slots = self.trials.alias_slots();
             blame.attribute(
                 &self.survey,
                 &overlay,
@@ -1714,11 +1725,16 @@ impl Projection {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
         census.report(&mut report);
+        let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
+        if let Value::Object(fields) = &mut report {
+            fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
+        }
         ResultOfPass {
             census,
             shared_writes: self.shared_writes,
             judges,
             withdrawal_bound,
+            aliases: aliases.into_keys().collect(),
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2390,6 +2406,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod aliases;
     mod rollback;
     mod wraps;
 

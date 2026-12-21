@@ -565,6 +565,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut sweep_created = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -1001,6 +1002,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
+            let table = fold_out.physical.as_mut().expect("ladder fold");
+            pass.old_spellings(table, !a.no_old_spelling_aliases);
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the
             // complete physical stay set for a shared definition.
@@ -1227,6 +1230,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
+            aliases.extend(result.aliases);
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
             let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
@@ -1879,6 +1883,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    // A replay may discard a previously banked insertion. Count only
+    // imports in the declaration of the published image.
+    aliases.retain(|keys| {
+        keys.iter().all(|k| {
+            final_declared.as_ref().map_or_else(
+                || sweep_created.contains(k),
+                |decl| decl.created().binary_search(k).is_ok(),
+            )
+        })
+    });
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2041,6 +2055,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         unfrozen_failed,
         !frozen.is_empty(),
     );
+    let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2073,6 +2088,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if a.site_ladders
+            && let Value::Object(fields) = &mut doc
+        {
+            fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
+            fields.push(("alias_count".into(), json_u64(alias_count)));
+        }
         if a.passes > 1 {
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
         }
@@ -2086,7 +2107,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && let Some(fold) = &final_fold
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
-        share = format!(", {m} movers, {s} stayers");
+        share = format!(
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
+            !a.no_old_spelling_aliases
+        );
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");

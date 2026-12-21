@@ -1,5 +1,6 @@
 //! Pinning T repairs the pasted use, but can separate its equality
 //! operator from the three callers that found it by argument-dependent lookup.
+//! Disable old-spelling imports so the use reaches the pin trial.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -21,7 +22,14 @@ fn compare(tag: &str, header: &str, limit: &str) -> (Value, case_scratch::Scratc
         ("b1.cpp", readers[1].as_str()),
         ("b2.cpp", readers[2].as_str()),
     ];
-    let summary = run_with_options(&root, limit, MAIN, "", &files, &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        limit,
+        MAIN,
+        "",
+        &files,
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     (summary, root)
 }
 
@@ -139,7 +147,7 @@ int main(){return legacy::other();}
         src,
         "",
         &[("b.cpp", second)],
-        &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+        &["--site-ladders", "--no-old-spelling-aliases", "--rounds-dir", dir.to_str().unwrap()],
     );
     let ledger = fs::read_to_string(dir.join("ladder-ledger-2.txt")).unwrap();
     assert!(ledger.lines().any(|line| line.ends_with(" wrap")), "{ledger}");

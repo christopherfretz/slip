@@ -164,12 +164,9 @@ impl Audit {
     pub(super) fn refuted_trials(&mut self, failed: BTreeSet<Site>, ladders: &Ladders) {
         for at in failed {
             let origin = Origin::of(&Source::Site(at), ladders);
-            if let Some(element) = self
-                .elements
-                .iter_mut()
-                .rev()
-                .find(|e| e.origin == origin && matches!(e.kind, "wrap" | "forwarder"))
-            {
+            if let Some(element) = self.elements.iter_mut().rev().find(|e| {
+                e.origin == origin && matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias")
+            }) {
                 element.state = "refuted";
             }
         }
@@ -178,7 +175,7 @@ impl Audit {
     pub(super) fn remove_unjudged(&mut self) {
         self.pending.retain(|&id| {
             let e = &mut self.elements[id];
-            if matches!(e.kind, "wrap" | "forwarder") {
+            if matches!(e.kind, "wrap" | "forwarder" | "old_spelling_alias") {
                 e.state = "reverted";
                 false
             } else {
@@ -442,7 +439,8 @@ impl Audit {
 }
 impl Element {
     fn is_pin(&self) -> bool {
-        !self.keys.is_empty() && !matches!(self.kind, "wrap" | "forwarder" | "no_subject")
+        !self.keys.is_empty()
+            && !matches!(self.kind, "wrap" | "forwarder" | "old_spelling_alias" | "no_subject")
     }
 }
 
