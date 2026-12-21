@@ -91,7 +91,7 @@ struct Case {
     /// Pairs step 2r accepted.
     relaxed: usize,
     /// Keys with equal projected outcomes, computed by step 3.
-    equal_outcomes: Vec<Digest>,
+    equal_outcomes: Vec<outcome::EqualOutcome>,
 }
 
 impl Case {

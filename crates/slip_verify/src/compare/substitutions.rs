@@ -3,7 +3,7 @@
 //! one side and reached only through an attempt on the other.
 use super::{AttemptFeed, Digest, Occ, RelaxedContext};
 
-fn records(feeds: &[AttemptFeed], key: Digest) -> &[AttemptFeed] {
+pub(super) fn records(feeds: &[AttemptFeed], key: Digest) -> &[AttemptFeed] {
     &feeds[feeds.partition_point(|f| f.key < key)..feeds.partition_point(|f| f.key <= key)]
 }
 
@@ -32,7 +32,33 @@ pub(super) fn equal(
     if !bound(p, left) || !bound(q, right) {
         return Some(false);
     }
-    Some(selected(left) == selected(right))
+    if selected(left) != selected(right) {
+        return Some(false);
+    }
+    Some(![(left, right), (right, left)].into_iter().any(|(here, there)| {
+        here.iter().enumerate().any(|(i, _)| unmatched_incomplete(here, i, there))
+    }))
+}
+
+/// An unplaced occurrence needs a strict counterpart even when the mapped
+/// outcome agrees. This includes all attempt edges and the exact diagnostic.
+/// Both lists are ordered by (key, digest), as in the comparison.
+fn unmatched_incomplete(here: &[AttemptFeed], i: usize, there: &[AttemptFeed]) -> bool {
+    let Some(f) = here.get(i).filter(|f| f.unplaced.is_some()) else { return false };
+    let id = (f.key, f.digest);
+    let first = |rows: &[AttemptFeed]| rows.partition_point(|r| (r.key, r.digest) < id);
+    let rank = i - first(here);
+    there.get(first(there) + rank).is_none_or(|r| (r.key, r.digest) != id)
+}
+
+/// Whether this side record refused an otherwise equal mapped outcome.
+/// Report separately from an actual difference in the selected rows.
+pub fn place_refused(here: &[AttemptFeed], i: usize, there: &[AttemptFeed]) -> bool {
+    if !unmatched_incomplete(here, i, there) {
+        return false;
+    }
+    let key = here[i].key;
+    selected(records(here, key)) == selected(records(there, key))
 }
 
 fn selected(

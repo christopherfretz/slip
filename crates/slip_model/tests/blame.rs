@@ -321,6 +321,7 @@ fn attempt() -> slip_model::verdict::AttemptBlame {
         kind: "Deduction".into(),
         pre: true,
         unplaced: None,
+        place_refused: false,
         places: vec!["foo.h:2:5".into(), "outer key".into()],
         failure: Some("NoViableCallee".into()),
         diagnostic: Some("err_no_matching_function".into()),
@@ -333,6 +334,7 @@ fn wp494_attempts_round_trip_with_or_without_a_finding() {
         let mut b = if mismatch { sample() } else { Blame::default() };
         let mut post = attempt();
         post.pre = false;
+        post.place_refused = mismatch;
         post.unplaced = Some("unrecorded-selection".into());
         post.places.clear();
         post.failure = None;
@@ -352,6 +354,7 @@ fn wp494_attempts_round_trip_with_or_without_a_finding() {
             .digest(&d(3))
             .str("Deduction")
             .bool(true)
+            .bool(false)
             .u8(0)
             .u8(1)
             .str("NoViableCallee")
@@ -363,6 +366,7 @@ fn wp494_attempts_round_trip_with_or_without_a_finding() {
         e.digest(&d(3))
             .str("Deduction")
             .bool(false)
+            .bool(mismatch)
             .u8(1)
             .str("unrecorded-selection")
             .u8(0)
@@ -392,6 +396,10 @@ fn wp494_attempt_section_requires_records_and_named_kinds_and_reasons() {
     }
     w.section(70, &[0]);
     assert!(Shard::from_bytes(&w.finish()).unwrap_err().what.contains("empty attempt_blame"));
+    let mut invalid = attempt();
+    invalid.place_refused = true;
+    s.blame = Some(Blame { attempts: vec![invalid], ..Blame::default() });
+    assert!(s.validate().unwrap_err().contains("without Kiln's reason"));
     for empty_kind in [false, true] {
         let mut a = attempt();
         if empty_kind {

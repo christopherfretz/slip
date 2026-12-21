@@ -3,6 +3,6 @@ tier 0
 refused r1
 finding changed template <class> int outer::legacy::use(type-parameter-0-0 &)
 finding derived_changed outer::legacy::use<lib::stream>(lib::stream &)::<definition>
-findings 2
+findings 4
 attempt pre Deduction
 attempt pre PartialMatch

@@ -1,1 +1,10 @@
-accept
+states mismatch verified_by_outcome
+tier 1
+not_waived none
+findings 4
+waived substitution/attempts base_clause 1
+waived substitution/attempts deduction 1
+waived substitution/attempts partial_match 2
+attempt pre BaseClause
+attempt pre Deduction
+attempt pre PartialMatch

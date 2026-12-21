@@ -7,3 +7,9 @@ charged library keys from <string>, which kept the observer out of the verified-
 for the pure dependent value forms (std::basic_string's npos) close it, and the image is verified,
 as it was before Kiln WP-5018 (Kiln 500ee506e).
 clang++-19 -std=c++17: both images compile.
+
+WP-494 reports this acceptance by outcome. The pre-image alone has four
+attempt keys, one base clause, one deduction and two partial matches.
+All four strict differences remain visible and waived. The selected
+overload stays the same. The k1-changed-overload twin checks a change
+to that selection.

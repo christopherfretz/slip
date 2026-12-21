@@ -1,1 +1,6 @@
-accept
+states mismatch verified_by_outcome
+tier 1
+not_waived none
+findings 2
+waived substitution/attempts deduction 2
+attempt pre Deduction

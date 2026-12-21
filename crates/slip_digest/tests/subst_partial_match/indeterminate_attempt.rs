@@ -11,7 +11,7 @@ use super::*;
 use slip_model::digests::Unit;
 use slip_model::verdict::FindingKind;
 use slip_verify::compare::{RelaxedContext, compare_groups_full};
-use slip_verify::outcome::{Image, KeyFacts, Refused, by_outcome, not_waived};
+use slip_verify::outcome::{EqualOutcome, Image, KeyFacts, Refused, by_outcome, not_waived};
 
 /// The traits, a message whose member's base-clause Kiln leaves
 /// unaccounted (as libstdc++'s `std::unique_ptr` member does), and
@@ -153,7 +153,7 @@ impl Pair {
     fn tier(
         &self,
         c: &slip_verify::compare::Comparison,
-        attempts: &[Digest],
+        attempts: &[EqualOutcome],
     ) -> (Result<slip_model::verdict::ByOutcome, Refused>, Vec<slip_model::verdict::NotWaived>)
     {
         let (pg, qg) = (
@@ -206,16 +206,15 @@ fn wp299_the_lost_attempt_is_decided_and_waived_at_r4() {
         "{:?}",
         c.findings
     );
-    assert!(
-        c.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate),
-        "{:?}",
-        c.findings
-    );
-    assert!(c.equal_outcomes.contains(&p.attempt));
+    // The lost alias contributes its own strict difference (WP-494).
+    assert_eq!(c.findings.iter().filter(|f| f.kind == FindingKind::DerivedChanged).count(), 1);
+    assert!(c.equal_outcomes.iter().any(|w| w.key() == p.attempt));
     let (tier, nw) = p.tier(&c, &c.equal_outcomes);
     assert!(tier.is_ok(), "{tier:?}");
     assert!(nw.is_empty(), "{nw:?}");
-    let (tier, _) = p.tier(&c, &[]);
+    let mut without_attempt = c.equal_outcomes.clone();
+    without_attempt.retain(|w| w.key() != p.attempt);
+    let (tier, _) = p.tier(&c, &without_attempt);
     assert_eq!(tier, Err(Refused::Units { key: p.attempt }));
 }
 

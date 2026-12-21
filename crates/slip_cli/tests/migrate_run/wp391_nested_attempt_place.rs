@@ -10,7 +10,7 @@
 //! int>`, the match of the partial specialization of `detector`) are each
 //! linked to the key of the substitution they were made in, up to that
 //! deduction (through the alias `is_detected<HasF, int>`, which succeeded
-//! and is lost with it): each is proven with it, and none is a finding.
+//! and is lost with it). Each strict difference has equal mapped outcomes.
 //!
 //! The operand units of the alias templates (`HasF::<operands>`,
 //! `is_detected::<operands>`) stay `derived_changed`: proving them needs
@@ -60,7 +60,15 @@ stay legacy::use()
         .collect();
     assert_eq!(
         changed,
-        ["legacy::HasF::<operands>", "legacy::is_detected::<operands>"],
+        [
+            "bindings in alias legacy::HasF<int>",
+            "bindings in alias legacy::is_detected<legacy::HasF, int>",
+            "bindings in alias std::enable_if_t<false, int>",
+            "bindings in deduction of template <class> typename enable_if<is_detected<legacy::HasF, T>::value, int>::type legacy::h(const type-parameter-0-0 &)<int>",
+            "bindings in the match of legacy::detector<void, template-parameter-0-0, type-parameter-0-1...> for <void, legacy::HasF, int>",
+            "legacy::HasF::<operands>",
+            "legacy::is_detected::<operands>",
+        ],
         "{:?}",
         r.report
     );

@@ -1,8 +1,8 @@
 //! Kiln's outcome selection under Slip's declaration correspondence.
 use super::{FastMap, Stream, Walk, Written, attempt, built_root, write_slot};
 use slip_kiln::kiln::ast::written_refs::{
-    KeyOutcomeMembership, OutcomeFailReason, OutcomeRowRef, ROUTES_COMPLETE, SelectionPlace,
-    SubstKeyOutcomeHandles, SubstKeyOwner,
+    KeyOutcomeMembership, OutcomeFailReason, OutcomeRowRef, PlaceIncomplete, ROUTES_COMPLETE,
+    SelectionPlace, SubstKeyOutcomeHandles, SubstKeyOwner,
 };
 use slip_kiln::kiln::source::Loc;
 use slip_model::relaxed::{AttemptFeed, EntryPoint, OutcomeRow, SubstitutionOutcome};
@@ -13,6 +13,19 @@ pub(super) fn membership_tag(m: KeyOutcomeMembership) -> u64 {
         KeyOutcomeMembership::EvidenceOnly => 2,
         KeyOutcomeMembership::Unplaced(reason) => 3 + reason as u64,
         _ => 0,
+    }
+}
+
+// A produced use can give the key InOutcome membership even when Kiln
+// separately marked another place incomplete. Unplaced can also be inherited.
+pub(super) fn unplaced(
+    membership: KeyOutcomeMembership,
+    direct: Option<PlaceIncomplete>,
+) -> Option<PlaceIncomplete> {
+    match membership {
+        KeyOutcomeMembership::Unplaced(reason) => Some(reason),
+        KeyOutcomeMembership::InOutcome | KeyOutcomeMembership::EvidenceOnly => direct,
+        _ => Some(PlaceIncomplete::Unplaced),
     }
 }
 
@@ -127,16 +140,14 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     let mut result = Vec::with_capacity(keys.len());
     // The hash table only answers owner queries. Visit in recorded order.
     for u in written {
-        let Some(id) = u.substitution().and_then(|part| part.key) else { continue };
+        let Some(part) = u.substitution() else { continue };
+        let Some(id) = part.key else { continue };
         let h = ast.subst_key_outcome_handles(id, w.sm);
         let membership = index.key_membership(id);
         let outcome =
             (!matches!(membership, KeyOutcomeMembership::EvidenceOnly)).then(|| project(w, &h));
-        let unplaced = match membership {
-            KeyOutcomeMembership::Unplaced(reason) => Some(format!("{reason:?}")),
-            KeyOutcomeMembership::InOutcome | KeyOutcomeMembership::EvidenceOnly => None,
-            _ => Some("Unknown".to_owned()),
-        };
+        let unplaced = unplaced(membership, refs.subst_place_incomplete(id))
+            .map(|reason| format!("{reason:?}"));
         let mut places = Vec::new();
         for &(owner, role) in index.key_owners(id) {
             let loc = match owner {
@@ -167,6 +178,7 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
             key: u.key,
             digest: u.digest,
             kind: format!("{:?}", h.kind),
+            census: super::outcome_facts(w, part),
             outcome,
             unplaced,
             places,

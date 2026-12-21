@@ -3,5 +3,5 @@ states mismatch
 finding derived_changed lib::g<outer::legacy::F>(outer::legacy::F)::<definition>
 group_field lib::g<outer::legacy::F>(outer::legacy::F)::<definition> => UnaryOperator
 class 1 1 derived_changed UnaryOperator
-findings 1
+findings 2
 attempt post Deduction

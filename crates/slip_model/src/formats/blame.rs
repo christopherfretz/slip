@@ -78,6 +78,9 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         return Some((Loc::Section, "a blame section in a shard whose status is not ok"));
     }
     for (i, a) in b.attempts.iter().enumerate() {
+        if a.place_refused && a.unplaced.is_none() {
+            return Some((Loc::Attempt(i), "a place refusal without Kiln's reason"));
+        }
         if a.kind.is_empty() || a.unplaced.as_ref().is_some_and(String::is_empty) {
             return Some((Loc::Attempt(i), "empty substitution kind or unplaced reason"));
         }
@@ -269,7 +272,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Blame> {
 pub(super) fn encode_attempts(e: &mut Encoder, b: &Blame) {
     e.count(b.attempts.len());
     for a in &b.attempts {
-        e.digest(&a.key).str(&a.kind).bool(a.pre);
+        e.digest(&a.key).str(&a.kind).bool(a.pre).bool(a.place_refused);
         for value in [&a.unplaced, &a.failure, &a.diagnostic] {
             e.bool(value.is_some());
             if let Some(s) = value {
@@ -293,6 +296,7 @@ pub(super) fn decode_attempts(d: &mut Decoder<'_>, b: &mut Blame, o: &mut Offset
             key: d.digest()?,
             kind: string(d)?,
             pre: d.bool()?,
+            place_refused: d.bool()?,
             unplaced: dec_opt(d, string)?,
             failure: dec_opt(d, string)?,
             diagnostic: dec_opt(d, string)?,
@@ -312,6 +316,7 @@ pub(super) fn render_attempts(b: &Blame) -> Value {
                     ("key", json_digest(&a.key)),
                     ("kind", string(&a.kind)),
                     ("pre", Value::Bool(a.pre)),
+                    ("place_refused", Value::Bool(a.place_refused)),
                     ("unplaced", json_opt(a.unplaced.as_ref(), string)),
                     ("failure", json_opt(a.failure.as_ref(), string)),
                     ("diagnostic", json_opt(a.diagnostic.as_ref(), string)),
@@ -325,15 +330,16 @@ pub(super) fn render_attempts(b: &Blame) -> Value {
 pub(super) fn read_attempts(v: &Value, at: &At<'_>) -> JResult<Vec<AttemptBlame>> {
     let string = |v: &Value, at: &At<'_>| Ok(read_str(v, at)?.to_owned());
     read_list(v, at, |v, at| {
-        let [key, kind, pre, unplaced, failure, diagnostic, places] = read_record(
+        let [key, kind, pre, place_refused, unplaced, failure, diagnostic, places] = read_record(
             v,
             at,
-            ["key", "kind", "pre", "unplaced", "failure", "diagnostic", "places"],
+            ["key", "kind", "pre", "place_refused", "unplaced", "failure", "diagnostic", "places"],
         )?;
         Ok(AttemptBlame {
             key: read_digest(key, &at.key("key"))?,
             kind: string(kind, &at.key("kind"))?,
             pre: read_bool(pre, &at.key("pre"))?,
+            place_refused: read_bool(place_refused, &at.key("place_refused"))?,
             unplaced: read_opt(unplaced, &at.key("unplaced"), string)?,
             failure: read_opt(failure, &at.key("failure"), string)?,
             diagnostic: read_opt(diagnostic, &at.key("diagnostic"), string)?,

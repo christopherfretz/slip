@@ -5,6 +5,6 @@ finding changed outer::legacy::use(short)
 finding derived_indeterminate bindings in deduction of template <class, class> typename enable_if<!kit::is_reference_v<OS> && kit::is_base_of_v<raw_ostream, OS>, type-parameter-0-0 &&>::type outer::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<lib::message, short>
 finding derived_indeterminate bindings in the base-clause of kit::nothrow_dc<kit::del<int>>
 not_waived r1 changed 1 changed
-findings 3
+findings 4
 attempt pre Deduction
 attempt pre Alias

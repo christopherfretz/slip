@@ -3,5 +3,5 @@ states mismatch
 finding changed outer::legacy::f()
 group_field outer::legacy::f() => UnaryOperator
 class 1 1 changed UnaryOperator
-findings 1
+findings 2
 attempt pre Deduction

@@ -1,0 +1,4 @@
+WP-494. K1 with a conversion from Str to Meta. The pre-image still selects
+a::begin(ref<Str()>) by exact match. The post-image calls the moved overload
+b::begin(ref<Meta()>) and converts the argument. Both calls return int.
+The changed callee must refuse even when the other attempts are listed.

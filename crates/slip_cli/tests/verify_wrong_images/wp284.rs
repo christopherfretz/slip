@@ -238,9 +238,9 @@ check_forms! {
     wp284_check_wp342_w3_partial_flip => "wp342/w3-partial-flip", Refused;
     wp284_check_wp342_w4_candidate_added => "wp342/w4-candidate-added", Refused;
     wp284_check_wp342_w5_callee_flip => "wp342/w5-callee-flip", Refused;
-    wp284_check_wp345_a1_operator_candidate_left => "wp345/a1-operator-candidate-left", Strict;
+    wp284_check_wp345_a1_operator_candidate_left => "wp345/a1-operator-candidate-left", ByOutcome;
     wp284_check_wp345_a2_converting_ctor_candidate_left =>
-        "wp345/a2-converting-ctor-candidate-left", Strict;
+        "wp345/a2-converting-ctor-candidate-left", ByOutcome;
     wp284_check_wp345_a4_range_for_candidate_left =>
         "wp345/a4-range-for-candidate-left", ByOutcome;
     wp284_check_wp345_w3_operator_callee_changed => "wp345/w3-operator-callee-changed", Refused;

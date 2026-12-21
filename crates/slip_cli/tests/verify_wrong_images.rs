@@ -1304,6 +1304,7 @@ wrong_images! {
     // WP-5033 for a class operand, WP-5061 for `std::string`.
     wp386_k1_one_sided_is_convertible_verified_since_kiln_wp5033 => "wp386/k1-is-convertible-base-clause";
     wp386_k1_string_operand_verified_since_kiln_wp5061 => "wp386/k1-is-convertible-base-clause-string";
+    wp386_k1_changed_overload_refuses => "wp386/k1-changed-overload";
     // Kiln WP-5139 closes the variable-initializer keys that charged K2.
     wp386_k2_optional_eq_verified_since_kiln_wp5139 => "wp386/k2-optional-eq";
     // WP-345: a failed attempt on one side only is compared through the

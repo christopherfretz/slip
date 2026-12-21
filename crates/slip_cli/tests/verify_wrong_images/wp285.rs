@@ -158,7 +158,17 @@ pub(super) fn line<'a>(out: &'a Out, prefix: &str) -> Option<&'a str> {
 
 /// The run is accepted by outcome (never strictly) and lists `strings`
 /// changed string literals of `holder`.
-pub(super) fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u64) {
+fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u64) {
+    assert_with_attempts(r, out, holder, strings, 0);
+}
+
+pub(super) fn assert_with_attempts(
+    r: &Renamed,
+    out: &Out,
+    holder: &str,
+    strings: u64,
+    attempts: usize,
+) {
     let shown = r.shown(out);
     assert_eq!(out.code(), Some(0), "{shown}");
     assert!(out.stdout.lines().any(|l| l == "state verified_by_outcome"), "{shown}");
@@ -168,7 +178,12 @@ pub(super) fn assert_by_outcome(r: &Renamed, out: &Out, holder: &str, strings: u
         path_str(&r.pre.join("m.cpp"))
     );
     assert!(out.stdout.lines().any(|l| l == note), "{note}: {shown}");
-    assert!(!out.stdout.lines().any(|l| l.starts_with("finding ")), "{shown}");
+    let findings: Vec<_> = out.stdout.lines().filter(|l| l.starts_with("finding ")).collect();
+    assert_eq!(findings.len(), attempts, "{shown}");
+    assert!(
+        findings.iter().all(|l| l.starts_with("finding derived_changed bindings in ")),
+        "{shown}"
+    );
 }
 
 /// The run is not accepted: `not_verified`, `tier not_accepted`, exit 1,
@@ -540,10 +555,12 @@ fn wp285_other_entity_is_changed() {
 #[test]
 fn wp285_attempt_beside_a_string_is_discharged_without_a_namespace_rule() {
     let r = rename_with(ATTEMPT_KEPT, "right", &["--report", "report.json"]);
-    assert_by_outcome(&r, &r.out, "t()", 1);
+    assert_with_attempts(&r, &r.out, "t()", 1, 1);
     let shown = r.shown(&r.out);
     let bytes = std::fs::read(r.work.join("report.json")).expect("report.json");
     let report = slip_model::json::parse(&bytes).expect("the report");
     let classes = report.get("classes").and_then(slip_model::json::Value::as_array);
-    assert!(classes.is_none_or(<[_]>::is_empty), "{shown}");
+    let [class] = classes.unwrap() else { panic!("{shown}") };
+    assert_eq!(class.get("class").unwrap().as_str(), Some("derived_changed no_pair"));
+    assert_eq!(class.get("keys").unwrap().as_u64(), Some(1));
 }

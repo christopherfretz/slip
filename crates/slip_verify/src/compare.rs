@@ -6,9 +6,11 @@
 //! preconditions on its inputs are those of §4.2.
 
 mod substitutions;
+use crate::outcome::EqualOutcome;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
+pub use substitutions::place_refused;
 
 use slip_model::Digest;
 use slip_model::declared::Declared;
@@ -374,8 +376,8 @@ pub struct Comparison {
     pub accepted: Vec<Accepted>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
-    /// Indeterminate substitution keys whose mapped outcomes agree.
-    pub equal_outcomes: Vec<Digest>,
+    /// Findings with equal mapped substitution outcomes, in key order.
+    pub equal_outcomes: Vec<EqualOutcome>,
 }
 
 /// A group given to `compare_groups` that breaks a precondition. `post`
@@ -1339,7 +1341,7 @@ fn compare_derived(
     accepted: &mut Vec<Accepted>,
     relaxed_stats: &mut RelaxedStats,
     parents: &HashMap<Digest, (bool, bool)>,
-    equal_outcomes: &mut Vec<Digest>,
+    equal_outcomes: &mut Vec<EqualOutcome>,
     one_sided_derived: &mut Vec<OneSidedDerived>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
@@ -1349,8 +1351,20 @@ fn compare_derived(
             if !equal {
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             } else if pk.iter().chain(qk).any(|o| o.indeterminate) {
-                equal_outcomes.push(key);
+                equal_outcomes.push(EqualOutcome { key, strict_change: None });
                 findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+            } else if pk.iter().map(|o| o.digest).ne(qk.iter().map(|o| o.digest)) {
+                // Equal projections can clear this strict difference only
+                // in step 5. Without a bound record it stays a refusal.
+                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                if let Some(cx) = relaxed
+                    && let Some(feed) = substitutions::records(cx.post_attempts, key)
+                        .first()
+                        .or_else(|| substitutions::records(cx.pre_attempts, key).first())
+                {
+                    equal_outcomes
+                        .push(EqualOutcome { key, strict_change: Some(feed.census.clone()) });
+                }
             }
             continue;
         }

@@ -777,7 +777,7 @@ fn signature_checks_substitution_attempts_without_counting_them_as_findings() {
     let extra = r#","substitution_attempts":[{
         "observer":"ab","main":"/r/a.cpp","total":1,
         "listed":[{"key":"cd","kind":"alias","pre":true,"places":["p"],"failure":null,"diagnostic":null}],
-        "unplaced":[{"kind":"alias","reason":"class_definition","pre":1,"post":1}]
+        "unplaced":[{"kind":"alias","reason":"class_definition","pre":1,"post":1,"refused_pre":1,"refused_post":0}]
     }]"#;
     let read = |s: &str| verify_cli::signature(&report(s, FINDINGS, AGREEMENT), "/r");
     assert_eq!(read(extra).unwrap(), read("").unwrap());
@@ -787,6 +787,11 @@ fn signature_checks_substitution_attempts_without_counting_them_as_findings() {
     }
     assert!(read(&extra.replace(r#""total":1"#, r#""total":2"#)).is_err());
     assert!(read(&extra.replace(r#"["p"]"#, "[0]")).is_err());
+    for (key, count) in [("refused_pre", 1), ("refused_post", 0)] {
+        let field = format!(r#""{key}":{count}"#);
+        assert!(read(&extra.replace(&field, &format!(r#""{key}":2"#))).is_err());
+        assert!(read(&extra.replace(&format!(",{field}"), "")).is_err());
+    }
 }
 
 /// Re-check b MF2's class (design-220r §4, "consumed, not sampled"; "exact or

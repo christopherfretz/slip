@@ -27,6 +27,7 @@ fn feed(digest: u8, selected: bool) -> AttemptFeed {
         key: d(42),
         digest: d(digest),
         kind: "PartialMatch".to_owned(),
+        census: ("partial_match", "pick".into()),
         outcome: selected.then(|| SubstitutionOutcome {
             head: d(3),
             failure: None,
@@ -88,7 +89,7 @@ fn one_sided_evidence_never_excuses_a_produced_or_unplaced_key() {
     let selected = feed(2, true);
     let mut unknown = selected.clone();
     unknown.unplaced = Some("ClassDefinition".to_owned());
-    assert!(compare(std::slice::from_ref(&evidence), &[]).findings.is_empty());
+    by_outcome(&compare(std::slice::from_ref(&evidence), &[]));
     for a in [selected, unknown] {
         for c in [
             compare(std::slice::from_ref(&a), &[]),
@@ -105,9 +106,7 @@ fn one_sided_evidence_never_excuses_a_produced_or_unplaced_key() {
 fn selected_rows_keep_multiplicity_position_and_recorded_tie_order() {
     let before = feed(1, true);
     let after = feed(2, true);
-    assert!(
-        compare(std::slice::from_ref(&before), std::slice::from_ref(&after)).findings.is_empty()
-    );
+    by_outcome(&compare(std::slice::from_ref(&before), std::slice::from_ref(&after)));
     for n in 0..8 {
         let mut twin = after.clone();
         let o = twin.outcome.as_mut().unwrap();
@@ -128,7 +127,61 @@ fn selected_rows_keep_multiplicity_position_and_recorded_tie_order() {
     }
 }
 
+fn by_outcome(c: &Comparison) {
+    use slip_verify::outcome::{Image, PRECONDITIONS, by_outcome, not_waived};
+    assert_eq!(c.findings.len(), 1);
+    assert_eq!(c.findings[0].kind, FindingKind::DerivedChanged);
+    let counters = PRECONDITIONS.map(|name| slip_model::Counter { name: name.into(), value: 0 });
+    let image = Image { keys: &[], groups: &[], counters: &counters };
+    let tier = by_outcome(&c.findings, &image, &image, 0, &c.equal_outcomes).unwrap();
+    assert_eq!(tier.keys, 1);
+    assert_eq!(tier.waived[0].cause, "substitution/attempts");
+    assert_eq!(tier.waived[0].kind, "partial_match");
+    assert_eq!(tier.templates[0].name, "pick");
+    assert!(not_waived(&c.findings, &image, &image, 0, &c.equal_outcomes).is_empty());
+    assert!(by_outcome(&c.findings, &image, &image, 0, &[]).is_err());
+    let gap = Image { counters: &[], ..image };
+    assert!(by_outcome(&c.findings, &gap, &image, 0, &c.equal_outcomes).is_err());
+    let mut other = c.findings.clone();
+    other[0].kind = FindingKind::DerivedIndeterminate;
+    assert!(by_outcome(&other, &image, &image, 0, &c.equal_outcomes).is_err());
+    assert!(!not_waived(&other, &image, &image, 0, &c.equal_outcomes).is_empty());
+    other[0].kind = FindingKind::DerivedChanged;
+    other[0].key = Some(d(99));
+    assert!(by_outcome(&other, &image, &image, 0, &c.equal_outcomes).is_err());
+}
+
+#[test]
+fn unplaced_occurrences_require_a_strict_counterpart() {
+    let mut record = feed(1, true);
+    let one = std::slice::from_ref(&record);
+    let c = compare(one, one);
+    assert!(c.findings.is_empty());
+    assert!(c.equal_outcomes.is_empty());
+    record.unplaced = Some("UnsweptHook".into());
+    let one = std::slice::from_ref(&record);
+    assert!(compare(one, one).findings.is_empty());
+    let mut changed = record.clone();
+    changed.digest = d(2);
+    let two = std::slice::from_ref(&changed);
+    wp494_change(&compare(one, two));
+    wp494_change(&compare(two, one));
+    let mut complete = record.clone();
+    complete.unplaced = None;
+    by_outcome(&compare(std::slice::from_ref(&complete), &[feed(2, true)]));
+    // Identical strict occurrences may come from distinct groups.
+    let here = [complete, record];
+    let there = [feed(1, true)];
+    assert!(!slip_verify::compare::place_refused(&here, 0, &there));
+    assert!(!slip_verify::compare::place_refused(&here, 1, &there));
+    let mut third = feed(2, true);
+    third.unplaced = Some("ClassDefinition".into());
+    let more = [feed(1, true), third];
+    assert!(slip_verify::compare::place_refused(&more, 1, &here));
+}
+
 fn wp494_change(c: &Comparison) {
+    assert!(c.equal_outcomes.is_empty());
     assert_eq!(c.findings.len(), 1);
     assert_eq!(c.findings[0].kind, FindingKind::DerivedChanged);
 }
@@ -177,7 +230,7 @@ fn selected_occurrences_are_a_multiset_even_when_evidence_reorders_them() {
     a.outcome.as_mut().unwrap().head = d(4);
     let mut after = a.clone();
     after.digest = d(3);
-    assert!(compare(&[a, b.clone()], &[b, after]).findings.is_empty());
+    by_outcome(&compare(&[a, b.clone()], &[b, after]));
 }
 
 #[test]
@@ -197,8 +250,8 @@ fn missing_or_stale_membership_is_not_evidence() {
     let mut other = feed(2, false);
     other.key = d(43);
     let (p, q) = (std::slice::from_ref(&a), std::slice::from_ref(&b));
-    assert!(compare(p, q).findings.is_empty());
-    assert!(compare(&[], q).findings.is_empty());
+    by_outcome(&compare(p, q));
+    by_outcome(&compare(&[], q));
     for stale in [
         compare_bound(p, q, &[], &[]),
         compare_bound(p, q, q, q),
@@ -218,18 +271,18 @@ fn each_occurrence_uses_its_own_membership() {
     let mut changed = feed(3, true);
     changed.outcome.as_mut().unwrap().head = d(30);
     for group in [[a.clone(), b.clone()], [b.clone(), feed(3, false)]] {
-        assert!(compare(&group, std::slice::from_ref(&b)).findings.is_empty());
+        by_outcome(&compare(&group, std::slice::from_ref(&b)));
         wp494_change(&compare(&group, std::slice::from_ref(&changed)));
     }
     let mut unplaced = feed(4, true);
     unplaced.unplaced = Some("ClassDefinition".into());
-    assert!(compare(&[b], std::slice::from_ref(&unplaced)).findings.is_empty());
+    wp494_change(&compare(&[b], std::slice::from_ref(&unplaced)));
     wp494_change(&compare(&[changed], &[unplaced]));
     let mut extra = feed(3, false);
     extra.failure = Some("Missing".into());
     extra.diagnostic = Some("unknown name".into());
     extra.places.push("x.h:4".into());
-    assert!(compare(&[a], &[extra]).findings.is_empty());
+    by_outcome(&compare(&[a], &[extra]));
 }
 
 #[test]

@@ -6,8 +6,8 @@ finding derived_changed outer::is_detected::<operands>
 group_field outer::legacy::use() => ImplicitCastExpr
 group_reason outer::HasF::<operands> => -
 class 1 1 changed ImplicitCastExpr
-class 1 2 derived_changed no_pair
-findings 3
+class 1 7 derived_changed no_pair
+findings 8
 attempt pre Deduction
 attempt pre Alias
 attempt pre PartialMatch

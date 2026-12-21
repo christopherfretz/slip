@@ -11,6 +11,8 @@ use super::{Digest, Value, bytes, digest, obj, path, text, uv};
 struct Counts {
     pre: u64,
     post: u64,
+    refused_pre: u64,
+    refused_post: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -30,8 +32,10 @@ impl Command {
                 let n = cmd.unplaced.entry((row.kind.clone(), reason.clone())).or_default();
                 if row.pre {
                     n.pre += 1;
+                    n.refused_pre += u64::from(row.place_refused);
                 } else {
                     n.post += 1;
+                    n.refused_post += u64::from(row.place_refused);
                 }
             } else {
                 cmd.evidence.push(row.clone());
@@ -67,6 +71,8 @@ impl Command {
                     ("reason", Value::Str(reason.clone())),
                     ("pre", uv(n.pre)),
                     ("post", uv(n.post)),
+                    ("refused_pre", uv(n.refused_pre)),
+                    ("refused_post", uv(n.refused_post)),
                 ])
             })
             .collect();
@@ -104,11 +110,13 @@ impl Command {
         for ((kind, reason), n) in &self.unplaced {
             let _ = writeln!(
                 out,
-                "  unplaced {} {} pre {} post {}",
+                "  unplaced {} {} pre {} post {} refused pre {} post {}",
                 text(kind),
                 text(reason),
                 n.pre,
-                n.post
+                n.post,
+                n.refused_pre,
+                n.refused_post
             );
         }
     }

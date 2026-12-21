@@ -325,6 +325,9 @@ pub struct AttemptFeed {
     pub key: Digest,
     pub digest: Digest,
     pub outcome: Option<SubstitutionOutcome>,
+    /// Kiln kind word and template display name for the outcome census.
+    /// Neither participates in equality of the mapped outcomes.
+    pub census: (&'static str, String),
     pub unplaced: Option<String>,
     pub kind: String,
     pub places: Vec<String>,

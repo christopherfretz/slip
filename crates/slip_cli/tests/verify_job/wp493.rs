@@ -82,15 +82,17 @@ fn one_side(v: &Shard, side: OneSidedSide, name: &str) -> Digest {
 // counted separately and must never satisfy a check for differing evidence.
 fn evidence(v: &Shard) -> Vec<&AttemptBlame> {
     let b = v.blame.as_ref().expect("missing substitution records");
-    assert!(b.reasons.is_empty());
     let rows: Vec<_> = b.attempts.iter().filter(|a| a.unplaced.is_none()).collect();
     assert!(!rows.is_empty(), "{b:?}");
     rows
 }
 
-fn accepted(v: &Shard) {
+fn by_outcome(v: &Shard) {
     let verdict = v.verdict.as_ref().unwrap();
-    assert!(verdict.kind == VerdictKind::Verified || v.by_outcome.is_some(), "{v:?}");
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    let section = v.by_outcome.as_ref().expect("missing outcome tier");
+    assert_eq!(section.keys, verdict.total);
+    assert!(!evidence(v).is_empty());
 }
 
 // The string claim has to cover the qualified name for G-str. A bare tree
@@ -162,7 +164,7 @@ void use(Stream &o) { Printer::PrintValue(@::X{}, &o); }
 ";
     // The lost ADL candidate changes evidence. Both calls select the ellipsis.
     let v = migrate("b", &stays, source);
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     let print = rows
         .iter()
@@ -206,7 +208,7 @@ void t() { auto l = [] { CHECK(f()); }; l(); }
     // The failed deductions use different array bounds. G-str still
     // accepts the changed spelling and both calls use the member.
     let v = migrate("d", &stays, source);
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     let a = rows.iter().find(|a| a.pre && a.kind == "Deduction").unwrap();
     let b = rows.iter().find(|a| !a.pre && a.kind == "Deduction").unwrap();
@@ -274,7 +276,7 @@ using Detail::operator|;
     );
     // The built-in wins even with the two extra pre-image attempts.
     let v = migrate(name, &stays, source);
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     for kind in ["Deduction", "PartialMatch"] {
         assert!(rows.iter().any(|r| r.pre && r.kind == kind), "{rows:?}");
@@ -309,7 +311,7 @@ int use(Stream &s, @::X x) { return s << x; }
 ";
     // The helper instantiated to deduce the return type remains one-sided.
     let v = migrate("f", stays, source);
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     assert!(rows.iter().any(|r| r.pre
         && r.kind == "Deduction"
@@ -379,12 +381,30 @@ template<class T> struct Switch<T, decltype(declval<Stream &>() << declval<T>())
 };
 int f() { return Switch<@::X>::n; }
 ";
-    // Only the failed deduction differs. Compare the partial's outcome
-    // even if Kiln cannot yet place the selection in either image.
+    // Equal partial outcomes cannot clear an incomplete selection place.
     let v = migrate("h", &stays, source);
-    accepted(&v);
+    refused(&v);
+    let blame = v.blame.as_ref().unwrap();
+    let [reason] = blame.reasons.as_slice() else { panic!("{blame:?}") };
+    assert_eq!(
+        blame.names[usize::try_from(reason.name).unwrap()],
+        "place/incomplete UnrecordedSelection"
+    );
+    let field = blame.fields.iter().find(|f| f.finding == reason.finding).unwrap();
+    assert_eq!(blame.names[usize::try_from(field.name).unwrap()], "edges");
+    let partial = &v.verdict.as_ref().unwrap().findings[usize::try_from(reason.finding).unwrap()];
+    assert_eq!(partial.kind, DerivedChanged);
+    assert_ne!(partial.pre, partial.post);
+    for pre in [false, true] {
+        assert!(blame.attempts.iter().any(|r| r.pre == pre
+            && Some(r.key) == partial.key
+            && r.kind == "PartialMatch"
+            && r.unplaced.as_deref() == Some("UnrecordedSelection")
+            && r.place_refused));
+    }
     assert!(evidence(&v).iter().any(|r| r.pre && r.kind == "Deduction"));
     let name = "bindings in the match of Switch<type-parameter-0-0, decltype(declval<Stream &>() << declval<T>())> for <old_root::X, void>";
+    assert_eq!(partial.name, name);
     // Enabling the pre-image operator makes the partial win there.
     let w = migrate("hw", &stays.replace("== 0", "!= 0"), source);
     refused(&w);

@@ -66,6 +66,14 @@ fn strict_membership_tags_separate_the_roles_and_the_reasons() {
 }
 
 #[test]
+fn a_produced_use_cannot_clear_an_incomplete_place() {
+    for reason in PlaceIncomplete::ALL {
+        assert_eq!(super::unplaced(KeyOutcomeMembership::InOutcome, Some(reason)), Some(reason));
+        assert_eq!(super::unplaced(KeyOutcomeMembership::Unplaced(reason), None), Some(reason));
+    }
+}
+
+#[test]
 fn projected_roles_follow_the_live_index_for_every_key() {
     with_keys(|w, keys| {
         let index = w.ast.subst_outcome_index();
@@ -84,11 +92,11 @@ fn projected_roles_follow_the_live_index_for_every_key() {
             let selected = !matches!(membership, KeyOutcomeMembership::EvidenceOnly);
             assert_eq!(feed.outcome.is_some(), selected, "{membership:?}");
             let reason = if let KeyOutcomeMembership::Unplaced(r) = membership {
-                Some(format!("{r:?}"))
+                Some(r)
             } else {
-                None
+                w.ast.written_refs.subst_place_incomplete(id)
             };
-            assert_eq!(feed.unplaced, reason);
+            assert_eq!(feed.unplaced, reason.map(|r| format!("{r:?}")));
         }
     });
 }

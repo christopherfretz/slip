@@ -197,8 +197,8 @@ pub struct Blame {
     /// One entry per listed determinate finding with a key, strictly
     /// ascending by `finding`: its field.
     pub fields: Vec<FindingName>,
-    /// Legacy attempt reasons in section 67, strictly ascending by
-    /// `finding`. New writers leave this empty.
+    /// Attempt reasons in section 67, strictly ascending by `finding`.
+    /// New writers name the incomplete place and Kiln's reason.
     pub reasons: Vec<FindingName>,
     /// Per class (`<kind> <reason or field>`), how many of the verdict's
     /// determinate findings, listed or not, have it. Strictly ascending by
@@ -207,7 +207,7 @@ pub struct Blame {
 }
 
 /// One side of a differing attempt, or a committed key whose membership
-/// Kiln could not place. Unplaced keys are compared like outcome keys.
+/// Kiln could not place. Unplaced keys also need a strict counterpart.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AttemptBlame {
     /// The substitution key under the run's correspondence.
@@ -218,6 +218,8 @@ pub struct AttemptBlame {
     pub pre: bool,
     /// Kiln's reason for an unplaced key, absent for evidence alone.
     pub unplaced: Option<String>,
+    /// This occurrence refused on Kiln's incomplete place.
+    pub place_refused: bool,
     /// All source or outer places of this key on this side.
     pub places: Vec<String>,
     /// Kiln's failure class, when the attempt failed.

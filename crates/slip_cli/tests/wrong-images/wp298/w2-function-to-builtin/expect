@@ -3,5 +3,5 @@ states mismatch
 finding changed outer::legacy::f()
 group_field outer::legacy::f() => CXXOperatorCallExpr
 class 1 1 changed CXXOperatorCallExpr
-findings 1
+findings 2
 attempt pre Deduction

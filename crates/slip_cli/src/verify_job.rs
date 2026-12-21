@@ -495,7 +495,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
-    post.blame = blame_section(&v, &determinate, sides.0.as_ref(), sides.1.as_ref());
+    post.blame =
+        blame_section(&v, &determinate, sides.0.as_ref(), sides.1.as_ref(), &attempt_records);
     if !attempt_records.is_empty() {
         post.blame.get_or_insert_with(Blame::default).attempts = attempt_records;
     }
@@ -1459,8 +1460,8 @@ struct Post {
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
-    /// Indeterminate keys with equal substituted outcomes.
-    equal_outcomes: Vec<Digest>,
+    /// Findings with equal mapped substitution outcomes.
+    equal_outcomes: Vec<outcome::EqualOutcome>,
     /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
@@ -1891,9 +1892,9 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
+    attempts: &[AttemptBlame],
 ) -> Option<Blame> {
     if v.kind != VerdictKind::Mismatch || determinate.is_empty() {
         return None;
@@ -1906,12 +1907,22 @@ fn blame_section(
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
     let mut fields = Vec::new();
-    let reasons = Vec::new();
+    let refusals: BTreeMap<_, _> = attempts
+        .iter()
+        .filter(|a| a.place_refused)
+        .filter_map(|a| Some((a.key, format!("place/incomplete {}", a.unplaced.as_ref()?))))
+        .collect();
+    let mut reasons = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
+        if f.kind == FindingKind::DerivedChanged
+            && let Some(reason) = f.key.and_then(|k| refusals.get(&k))
+        {
+            reasons.push((i as u64, reason.as_str()));
+        }
     }
     let names: Vec<String> = fields
         .iter()
@@ -2101,7 +2112,7 @@ fn not_waived_of(
     pre: TierSide<'_>,
     post: TierSide<'_>,
     relaxed: usize,
-    attempts: &[Digest],
+    attempts: &[outcome::EqualOutcome],
 ) -> Vec<NotWaived> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
@@ -2129,14 +2140,14 @@ struct TierSide<'a> {
 /// [`tier`] over each image's [`TierSide`]: R4 reads every group of `g`
 /// (ascending by class and file) in each image; `relaxed` is the count of
 /// relaxed pairs step 2r accepted (WP-350's R2 operand rule); `attempts`
-/// the keys R4 waives as one-sided failed attempts (WP-299).
+/// the equal mapped substitution outcomes (WP-494).
 fn tier_of(
     findings: &[Finding],
     g: &[(GroupClass, Vec<u8>)],
     pre: TierSide<'_>,
     post: TierSide<'_>,
     relaxed: usize,
-    attempts: &[Digest],
+    attempts: &[outcome::EqualOutcome],
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     if findings.is_empty() {
         return None;
@@ -3630,7 +3641,7 @@ mod tests {
 
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
-            let b = blame_section(&v, &determinate, None, None).unwrap();
+            let b = blame_section(&v, &determinate, None, None, &[]).unwrap();
             assert_eq!(b.names, [NO_PAIR, UNTRACED]);
             assert_eq!(
                 b.fields,
@@ -3654,8 +3665,8 @@ mod tests {
             // Not beside another verdict, nor without a determinate finding.
             let mut other = v.clone();
             other.kind = VerdictKind::Verified;
-            assert_eq!(blame_section(&other, &determinate, None, None), None);
-            assert_eq!(blame_section(&v, &[], None, None), None);
+            assert_eq!(blame_section(&other, &determinate, None, None, &[]), None);
+            assert_eq!(blame_section(&v, &[], None, None, &[]), None);
         }
     }
 }

@@ -177,11 +177,9 @@ fn s7_4_a_mismatch_outside_the_tier_is_not_accepted() {
     assert!(a.observers[1].reasons.contains(&Reason::TierRule { rule: "r3".into() }));
 }
 
-/// §7.4: a shard whose section 49 waives a `derived_changed` finding is
-/// not believed (§7.2: every waived finding is `derived_indeterminate`):
-/// `failed`, not by outcome.
+/// A determinate strict difference requires a matching attempt waiver.
 #[test]
-fn s7_4_a_derived_changed_finding_is_never_by_outcome() {
+fn s7_4_a_derived_changed_finding_requires_the_exact_attempt_census() {
     let mut s = tier_shard(2, 2, true);
     let v = s.verdict.as_mut().unwrap();
     v.findings[0].kind = FindingKind::DerivedChanged;
@@ -190,10 +188,23 @@ fn s7_4_a_derived_changed_finding_is_never_by_outcome() {
         .chain([Counter { name: "verify.outcome.waived".into(), value: 2 }])
         .collect();
     s.counters.sort_by(|a, b| a.name.cmp(&b.name));
-    let a = plain(2, &[verified(1), s]).acceptance();
+    let a = plain(2, &[verified(1), s.clone()]).acceptance();
     assert_eq!(a.observers[1].state, State::Failed);
     assert_eq!(a.observers[1].tier, Tier::NotAccepted);
     assert_eq!(a.run, Tier::NotAccepted);
+    let section = s.by_outcome.as_mut().unwrap();
+    section.waived[0].keys = 1;
+    section.waived.insert(
+        0,
+        slip_model::verdict::Waived {
+            cause: "substitution/attempts".into(),
+            kind: "deduction".into(),
+            keys: 1,
+        },
+    );
+    assert_eq!(plain(2, &[verified(1), s.clone()]).acceptance().run, Tier::ByOutcome);
+    s.by_outcome.as_mut().unwrap().waived[0].keys = 2;
+    assert_eq!(plain(2, &[verified(1), s]).acceptance().observers[1].state, State::Failed);
 }
 
 /// §7.4: a partial run is never by outcome (`partial`), whatever its

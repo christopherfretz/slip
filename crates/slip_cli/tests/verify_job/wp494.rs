@@ -2,7 +2,7 @@
 //! namespace marked `@` moves. Declarations in stay.h stay put. The
 //! stringized case also uses WP-493's overlay for the changed spelling.
 
-use super::{DerivedChanged, accepted, evidence, migrate, refused, row};
+use super::{DerivedChanged, by_outcome, evidence, migrate, refused, row};
 const UNKNOWN: &str = "sema_undeclared_var_use";
 const NO_VIABLE: &str = "sema_ovl_no_viable_function_in_call";
 
@@ -148,7 +148,7 @@ template<class T> using Read = decltype(choose(T{}));
 using R = Read<@::X>;
 ",
     );
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     assert!(rows.iter().any(|r| r.pre && r.kind == "Deduction"));
     assert!(rows.iter().all(|r| r.pre));
@@ -190,7 +190,7 @@ extern int (*f)();
 #define CHECK(x) do { old_root::sink s; if (x) s << #x; } while (0)",
         "namespace @ { void t() { CHECK(f()); } }",
     );
-    accepted(&v);
+    by_outcome(&v);
     let rows = evidence(&v);
     let a = rows.iter().find(|a| a.pre && a.kind == "Deduction").unwrap();
     let b = rows.iter().find(|a| !a.pre && a.kind == "Deduction").unwrap();
@@ -215,7 +215,7 @@ int use(@::X x) { return probe(x); }
 }
 
 fn partial_reasons(v: &super::Shard, pre: &str) {
-    accepted(v);
+    by_outcome(v);
     let records = evidence(v);
     let before = records.iter().find(|r| r.pre && r.kind == "PartialMatch").unwrap();
     let after = records.iter().find(|r| !r.pre && r.kind == "PartialMatch").unwrap();
@@ -225,7 +225,7 @@ fn partial_reasons(v: &super::Shard, pre: &str) {
 }
 
 fn diagnostics(v: &super::Shard, pre: &str, post: &str) {
-    accepted(v);
+    by_outcome(v);
     let records = evidence(v);
     let before = records.iter().find(|r| r.pre && r.kind == "Deduction").unwrap();
     let after = records.iter().find(|r| !r.pre && r.kind == "Deduction").unwrap();
@@ -305,13 +305,17 @@ D<int>* p = nullptr;
         for pre in [false, true] {
             assert!(records.iter().any(|r| r.pre == pre && r.kind == "BaseClause"));
         }
+        // The base contributes a strict difference, waived by R4.
+        // Only the independent differences can count against R1.
+        refused(&v);
+        let base = row(&v, DerivedChanged, "bindings in the base-clause of D<int>", "slots");
+        assert!(records.iter().all(|r| Some(r.key) == base.key));
+        let blocked: u64 = v.causes.as_ref().unwrap().not_waived.iter().map(|n| n.keys).sum();
+        assert_eq!(blocked, 1);
         assert!(
-            !v.verdict
-                .as_ref()
-                .unwrap()
-                .findings
-                .iter()
-                .any(|f| f.name == "bindings in the base-clause of D<int>")
+            v.verdict.as_ref().unwrap().findings.iter().any(|f| {
+                f.kind == DerivedChanged && f.name == "D<int>::<definition>::<operands>"
+            })
         );
         return;
     }
@@ -349,6 +353,44 @@ fn wp494_reused_base_attempt_only() {
 }
 
 #[test]
+fn wp494_unplaced_partial_requires_the_exact_failure_diagnostic() {
+    let v = migrate(
+        "wp494_unplaced_diagnostic",
+        "namespace old_root { int helper(int); }",
+        "namespace @ { struct X {}; }
+template<class T, class = void> struct Switch { static constexpr int n = 0; };
+template<class T> struct Switch<T, decltype(helper(T{}))> { static constexpr int n = 1; };
+int f() { return Switch<@::X>::n; }
+",
+    );
+    refused(&v);
+    let [finding] = v.verdict.as_ref().unwrap().findings.as_slice() else {
+        panic!("one strict delta")
+    };
+    assert_eq!(finding.kind, DerivedChanged);
+    assert_ne!(finding.pre, finding.post);
+    let blame = v.blame.as_ref().unwrap();
+    let [field] = blame.fields.as_slice() else { panic!("one field") };
+    assert_eq!(blame.names[usize::try_from(field.name).unwrap()], "attempt");
+    let [reason] = blame.reasons.as_slice() else { panic!("one place refusal") };
+    assert_eq!(
+        blame.names[usize::try_from(reason.name).unwrap()],
+        "place/incomplete UnrecordedSelection"
+    );
+    let rows = &blame.attempts;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| Some(r.key) == finding.key));
+    for (pre, id) in [(true, NO_VIABLE), (false, UNKNOWN)] {
+        assert!(rows.iter().any(|r| r.pre == pre
+            && r.kind == "PartialMatch"
+            && r.place_refused
+            && r.unplaced.as_deref() == Some("UnrecordedSelection")
+            && r.failure.as_deref() == Some("NoViableCallee")
+            && r.diagnostic.as_deref() == Some(id)));
+    }
+}
+
+#[test]
 fn wp494_bare_variable_use_is_compared() {
     let v = migrate(
         "wp494_bare",
@@ -359,12 +401,13 @@ template<class U, class V> struct is_base { static constexpr bool value = __is_b
 static_assert(!is_base<A, @::B>::value);
 ",
     );
-    accepted(&v);
+    assert_eq!(super::kind(&v), super::VerdictKind::Verified);
     let rows = &v.blame.as_ref().unwrap().attempts;
     for pre in [false, true] {
         assert!(rows.iter().any(|r| r.pre == pre
             && r.kind == "VarInit"
-            && r.unplaced.as_deref() == Some("UnsweptHook")));
+            && r.unplaced.as_deref() == Some("UnsweptHook")
+            && !r.place_refused));
     }
 }
 

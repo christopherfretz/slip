@@ -2157,9 +2157,11 @@ The observer is **verified** when there is no finding.
    (§7), and the tier is recorded in the shard's `by_outcome` section
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
-   - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key; no other kind (so none of the emitted rule's `derived_only_pre`
-     and `derived_only_post`). A difference on a using-directive or a
+   - **R1. Findings.** Each finding has a key and is either
+     `derived_indeterminate` or a `derived_changed` for which step 3
+     proved equal mapped substitution outcomes with differing strict
+     digests. The latter requires the equality record for that very key.
+     A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
      (`revisit7/s2-using-directive`). Such findings are counted in
@@ -2216,11 +2218,14 @@ The observer is **verified** when there is no finding.
      of a table that is not whole or keys that are off
      (`substitution/off`, `/prefix-keys`, `/module-keys`,
      `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
-   - Every indeterminate key of either walk is a finding, and every
-     finding's key is indeterminate in some walk (§4 steps 1 and 3);
-     inputs that disagree leave the observer out.
+   - Every indeterminate key of either walk is a finding. Every
+     `derived_indeterminate` must have a walk that records it as such.
+     For a determinate strict difference the R4 equality record supplies
+     the key kind and template. Inconsistent inputs leave the observer out.
 
-   The section lists the waived keys (the verdict's `total`), per
+   A determinate strict difference counts under `substitution/attempts`
+   in the waiver census. It adds no cause to either walk. The section
+   lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
    class word; the kind is Kiln's key kind word, or `sentinel`), and the
    16 templates with the most waived keys (keys descending, then name) and
@@ -2262,8 +2267,8 @@ The observer is **verified** when there is no finding.
      and R4 that it fails, in that order: `r1` for a finding of another
      kind (`cause` its key's cause as above, else its finding kind; `kind`
      its finding kind) or without a key (`cause` `no_key`); `inputs` for a
-     key another finding has (`duplicate_key`) or that neither walk has
-     indeterminate (`no_walk`); `r2` with the first cause of the image
+     key another finding has (`duplicate_key`) or an indeterminate finding
+     that neither walk has indeterminate (`no_walk`); `r2` with the first cause of the image
      whose unit kinds R2 refuses and those kinds joined by `+`, or with
      kind `operands_beside_relaxed`; `r3` once under **each** cause of the
      key, in either image, that R3 does not waive, with Kiln's key kind
@@ -2299,8 +2304,10 @@ The observer is **verified** when there is no finding.
    `blame` section (`model.md` §8, id 67) has the classes of every
    determinate finding (how many findings of each), and, for the listed
    findings (the verdict's first `limit`), the field of each determinate
-   finding with a key. Older stores may include a reason with a
-   `derived_changed` finding. New writers leave the reasons list empty.
+   finding with a key. When a strict substitution difference with equal
+   mapped outcomes refuses on an incomplete place, name its
+   `derived_changed` finding's reason as `place/incomplete` followed
+   by a space and Kiln's reason. Older stores may include other reasons.
    [Section 70](landed/model/WP-494.md) carries substitution evidence
    independently of this list. Neither section affects any verdict.
 
@@ -2474,8 +2481,16 @@ function deduction leaves its selection in the enclosing record. Slip
 does not infer membership from a key's kind, failure, holder or place.
 
 - Compare the occurrences Kiln labels `InOutcome` and `Unplaced`.
-  An incomplete place alone leaves the verdict unchanged. The report
-  counts unplaced keys by command, kind and reason on each side.
+  Every occurrence Kiln marks `Unplaced` or directly marks with
+  `subst_place_incomplete` must also have a strict counterpart on
+  the other side, with the same key and full digest, including attempts
+  and exact failure diagnostics. Check multiplicity in both directions.
+  A produced use can set membership to `InOutcome` while another place
+  remains incomplete. Neither the kind nor the reason selects the rule.
+  A missing strict counterpart gives `derived_changed` and cannot
+  satisfy R4, even with equal mapped outcomes. Report the counts on
+  each side by command, kind and reason, including how many refused
+  on this check after their outcomes compared equal.
 - For `EvidenceOnly` the entire occurrence is evidence, including its
   arguments and failure class. List differences even when every outcome
   agrees. An attempt can have several owners.
@@ -2503,9 +2518,15 @@ and incomplete projections also require the strict digest to agree.
 Use Kiln's selected routes and produced delegations. The operator search
 table, attempt edges and routes excluded by Kiln are evidence.
 
-A difference gives `derived_changed`. When the projected outcomes agree,
-a key with an indeterminate occurrence keeps its `derived_indeterminate`
-finding and satisfies R4. The other by-outcome conditions still apply.
+An outcome difference gives `derived_changed` and fails R1. When the
+mapped outcomes agree and every incomplete place has a strict counterpart,
+an indeterminate key keeps its `derived_indeterminate` finding and
+satisfies R4. For a
+determinate key, a difference in the strict digest multiset, including
+a one-sided attempt, gives `derived_changed` with an R4 equality record.
+Only the by-outcome tier can waive this difference. Unchanged strict
+digests with equal projections add no finding. The other by-outcome
+conditions still apply.
 The [report](landed/verify/WP-494.md) names the differences in attempts
 separately from findings. The group comparison needs no proof over
 holders or enclosing attempts.
@@ -4147,12 +4168,13 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
-  `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
-  in `verified`: the two counts are apart and never summed. A shard whose
-  section waives findings its counters say are not all
-  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
-  section's `keys`, or that has the counter without the section, is not
-  believed: the observer is `failed` (§7).
+  `mismatch` and `not_verified`. Only observers with exclusively
+  indeterminate findings count in `indeterminate_only`. The sum of the
+  section's `substitution/attempts` rows must equal the `derived_changed`
+  counter. All remaining findings must be `derived_indeterminate`.
+  A disagreement, overflow, a `verify.outcome.waived` count different
+  from the section's `keys`, or that counter without the section makes
+  the observer `failed` (§7).
 - `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
   "What was not waived"): an `indeterminate` or `derived_indeterminate`
   group has `cause`, the cause the shard of its shown finding (the one

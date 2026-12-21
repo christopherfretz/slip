@@ -82,6 +82,7 @@ pub(super) fn records(left: &[AttemptFeed], right: &[AttemptFeed]) -> Vec<Attemp
                 kind: f.kind.clone(),
                 pre,
                 unplaced: f.unplaced.clone(),
+                place_refused: slip_verify::compare::place_refused(here, i, there),
                 places: f.places.clone(),
                 failure: f.failure.clone(),
                 diagnostic: f.diagnostic.clone(),
@@ -97,6 +98,7 @@ mod tests {
     use super::*;
     use slip_model::Digest;
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+    use slip_model::relaxed::{OutcomeRow, SubstitutionOutcome};
 
     fn overlay(spans: Vec<OverlaySpan>) -> Overlay {
         let content = Digest([0; 32]);
@@ -115,12 +117,62 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wp494_entry_translation_observes_both_boundaries_and_insertion_affinity() {
-        let edits = overlay(vec![
+    fn edits() -> Overlay {
+        overlay(vec![
             OverlaySpan { pre_lo: 3, pre_hi: 5, post_lo: 3, post_hi: 6 },
             OverlaySpan { pre_lo: 12, pre_hi: 12, post_lo: 13, post_hi: 15 },
-        ]);
+        ])
+    }
+
+    fn interior(point: impl FnOnce(&mut SubstitutionOutcome) -> &mut Option<EntryPoint>) {
+        let digest = Digest([1; 32]);
+        let mut outcome = SubstitutionOutcome {
+            head: digest,
+            failure: None,
+            rows: vec![OutcomeRow { lo: None, hi: None, directive: None, payload: digest }],
+            incomplete: false,
+        };
+        *point(&mut outcome) = Some((b"/a.h".to_vec(), 4));
+        let mut feeds = [AttemptFeed {
+            key: digest,
+            digest,
+            outcome: Some(outcome),
+            census: ("deduction", "pick".into()),
+            unplaced: None,
+            kind: "Deduction".into(),
+            places: vec![],
+            failure: None,
+            diagnostic: None,
+        }];
+        align(&mut feeds, None);
+        assert!(!feeds[0].outcome.as_ref().unwrap().incomplete);
+        align(&mut feeds, Some(&edits()));
+        assert!(feeds[0].outcome.as_ref().unwrap().incomplete);
+    }
+
+    #[test]
+    fn wp494_interior_failure_marks_outcome_incomplete() {
+        interior(|o| &mut o.failure);
+    }
+
+    #[test]
+    fn wp494_interior_lo_marks_outcome_incomplete() {
+        interior(|o| &mut o.rows[0].lo);
+    }
+
+    #[test]
+    fn wp494_interior_hi_marks_outcome_incomplete() {
+        interior(|o| &mut o.rows[0].hi);
+    }
+
+    #[test]
+    fn wp494_interior_directive_marks_outcome_incomplete() {
+        interior(|o| &mut o.rows[0].directive);
+    }
+
+    #[test]
+    fn wp494_entry_translation_observes_both_boundaries_and_insertion_affinity() {
+        let edits = edits();
         for (before, end, expected) in [
             (2, false, 2),
             (3, false, 3),

@@ -2477,6 +2477,7 @@ fn attempt_record(key: u8, pre: bool, reason: Option<&str>) -> slip_model::verdi
         pre,
         kind: "PartialMatch".into(),
         unplaced: reason.map(str::to_owned),
+        place_refused: false,
         places: vec!["a.h:2:5".into(), "outer X".into()],
         failure: Some(if pre { "Constraint" } else { "NoViableCallee" }.into()),
         diagnostic: (!pre).then(|| "sema_no_viable_function".into()),
@@ -2540,6 +2541,8 @@ fn wp494_attempts_report_both_classes_all_owners_and_absence() {
     assert_eq!(class.get("kind").unwrap().as_str(), Some("Class"));
     assert_eq!(class.get("pre").unwrap().as_u64(), Some(1));
     assert_eq!(class.get("post").unwrap().as_u64(), Some(0));
+    assert_eq!(class.get("refused_pre").unwrap().as_u64(), Some(0));
+    assert_eq!(class.get("refused_post").unwrap().as_u64(), Some(0));
     assert_eq!(partial.get("kind").unwrap().as_str(), Some("PartialMatch"));
     assert_eq!(partial.get("pre").unwrap().as_u64(), Some(2));
     assert_eq!(partial.get("post").unwrap().as_u64(), Some(1));
@@ -2560,12 +2563,23 @@ fn wp494_attempts_are_per_observer_even_when_findings_share_a_group() {
             mismatch(obs, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "same")]);
         let mut b = wp287_blame(&["A"], &[(0, 0)], &[], &[("derived_changed A", 1)]);
         b.attempts.push(attempt_record(obs, false, None));
+        let mut refused = attempt_record(1, obs == 1, Some("UnrecordedSelection"));
+        refused.place_refused = true;
+        b.attempts.push(refused);
         shard.blame = Some(b);
         report.add(&d(obs), b"/a.cpp", Some(&shard), MAP_OK);
     }
     let j = report.to_json();
     assert_eq!(j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap().len(), 1);
-    assert_eq!(j.get("substitution_attempts").unwrap().as_array().unwrap().len(), 2);
+    let commands = j.get("substitution_attempts").unwrap().as_array().unwrap();
+    assert_eq!(commands.len(), 2);
+    for (i, cmd) in commands.iter().enumerate() {
+        let [count] = cmd.get("unplaced").unwrap().as_array().unwrap() else { panic!() };
+        assert_eq!(count.get("refused_pre").unwrap().as_u64(), Some(u64::from(i == 0)));
+        assert_eq!(count.get("refused_post").unwrap().as_u64(), Some(u64::from(i == 1)));
+    }
+    assert!(report.to_text().contains("UnrecordedSelection pre 1 post 0 refused pre 1 post 0"));
+    assert!(report.to_text().contains("UnrecordedSelection pre 0 post 1 refused pre 0 post 1"));
     assert_eq!(report.to_text().matches("substitution attempts 1 observer").count(), 2);
 }
 

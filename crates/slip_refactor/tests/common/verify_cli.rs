@@ -1083,12 +1083,15 @@ fn substitution_attempts(v: &Value) -> Result<(), String> {
             members_known(
                 row,
                 "substitution_attempts[].unplaced[]",
-                &["kind", "reason", "pre", "post"],
+                &["kind", "reason", "pre", "post", "refused_pre", "refused_post"],
             )?;
             str_of(row, "kind")?;
             str_of(row, "reason")?;
-            uv_of(row, "pre")?;
-            uv_of(row, "post")?;
+            for (side, refused) in [("pre", "refused_pre"), ("post", "refused_post")] {
+                if uv_of(row, refused)? > uv_of(row, side)? {
+                    return Err("the report: too many unplaced refusals".into());
+                }
+            }
         }
     }
     Ok(())

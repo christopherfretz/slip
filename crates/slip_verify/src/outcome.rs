@@ -82,6 +82,39 @@ pub struct KeyFacts {
     pub template: String,
 }
 
+/// Census cause for strict differences with proved equal outcomes (WP-494).
+pub(crate) const ATTEMPTS: &str = "substitution/attempts";
+
+/// A step 3 equality witness. Only the comparison can construct one.
+/// A determinate strict difference supplies its own census values because
+/// neither walk has an indeterminate key to name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EqualOutcome {
+    pub(crate) key: Digest,
+    pub(crate) strict_change: Option<(&'static str, String)>,
+}
+
+impl EqualOutcome {
+    /// The substitution key the two bound projections agree on.
+    pub fn key(&self) -> Digest {
+        self.key
+    }
+}
+
+fn witness(key: Digest, equal: &[EqualOutcome]) -> Option<&EqualOutcome> {
+    equal.binary_search_by_key(&key, |e| e.key).ok().map(|i| &equal[i])
+}
+
+fn eligible(f: &Finding, equal: &[EqualOutcome]) -> bool {
+    let strict =
+        f.key.and_then(|key| witness(key, equal)).is_some_and(|w| w.strict_change.is_some());
+    match f.kind {
+        FindingKind::DerivedIndeterminate => !strict,
+        FindingKind::DerivedChanged => strict,
+        _ => false,
+    }
+}
+
 /// One image as the tier reads it.
 #[derive(Clone, Copy, Debug)]
 pub struct Image<'a> {
@@ -196,7 +229,7 @@ pub enum Refused {
     Precondition { post: bool, counter: &'static str },
     /// R5: an image's substitution table is not whole or its keys are off.
     NotWhole { post: bool, cause: String },
-    /// R1: a finding of another kind than `derived_indeterminate`.
+    /// R1: neither an indeterminate derived key nor a proved strict difference.
     Finding(FindingKind),
     /// R1: a finding without a key.
     NoKey,
@@ -271,7 +304,7 @@ pub fn by_outcome(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
-    equal_outcomes: &[Digest],
+    equal_outcomes: &[EqualOutcome],
 ) -> Result<ByOutcome, Refused> {
     if findings.is_empty() {
         return Err(Refused::NoFinding);
@@ -290,10 +323,10 @@ pub fn by_outcome(
             }
         }
     }
-    // R1: every finding is `derived_indeterminate`, with a key.
+    // R1 also admits strict substitution differences proved equal in step 3.
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
     for f in findings {
-        if f.kind != FindingKind::DerivedIndeterminate {
+        if !eligible(f, equal_outcomes) {
             return Err(Refused::Finding(f.kind));
         }
         keys.push(f.key.ok_or(Refused::NoKey)?);
@@ -303,8 +336,7 @@ pub fn by_outcome(
         // §4 gives one finding per key; two would be a defect upstream.
         return Err(Refused::Inconsistent { key: w[0] });
     }
-    // Every indeterminate key of either walk is a finding (§4 steps 1 and
-    // 3), and every finding's key is indeterminate in some walk.
+    // Every indeterminate key of either walk is a finding (§4 steps 1 and 3).
     for image in [pre, post] {
         if let Some(k) = image.keys.iter().find(|k| keys.binary_search(&k.key).is_err()) {
             return Err(Refused::Inconsistent { key: k.key });
@@ -319,7 +351,14 @@ pub fn by_outcome(
         let p = facts(pre, key).map(|i| &pre.keys[i]);
         let q = facts(post, key).map(|i| &post.keys[i]);
         if p.is_none() && q.is_none() {
-            return Err(Refused::Inconsistent { key: *key });
+            let Some((kind, template)) =
+                witness(*key, equal_outcomes).and_then(|w| w.strict_change.as_ref())
+            else {
+                return Err(Refused::Inconsistent { key: *key });
+            };
+            *census.entry((ATTEMPTS.to_owned(), (*kind).to_owned())).or_insert(0) += 1;
+            *templates.entry(clip(template)).or_insert(0) += 1;
+            continue;
         }
         key_rules(key, p, q, pre, post, relaxed, equal_outcomes)?;
         let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
@@ -361,7 +400,7 @@ fn key_rules(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
-    equal_outcomes: &[Digest],
+    equal_outcomes: &[EqualOutcome],
 ) -> Result<(), Refused> {
     // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
     // a waivable spec-row miss, in each image that has the key
@@ -385,7 +424,7 @@ fn key_rules(
         }
     }
     // R4. A committed substitution compares the mapped outcome.
-    if !(same_units(key, pre.groups, post.groups) || equal_outcomes.binary_search(key).is_ok()) {
+    if !(same_units(key, pre.groups, post.groups) || witness(*key, equal_outcomes).is_some()) {
         return Err(Refused::Units { key: *key });
     }
     Ok(())
@@ -460,7 +499,7 @@ pub fn not_waived(
     pre: &Image<'_>,
     post: &Image<'_>,
     relaxed: usize,
-    equal_outcomes: &[Digest],
+    equal_outcomes: &[EqualOutcome],
 ) -> Vec<NotWaived> {
     let mut out: BTreeMap<(&'static str, String, String), u64> = BTreeMap::new();
     let mut add = |rule: &'static str, cause: &str, kind: &str, n: u64| {
@@ -498,12 +537,14 @@ pub fn not_waived(
         };
         let fresh = keys.insert(key);
         let (p, q) = (facts_of(pre.keys, &key), facts_of(post.keys, &key));
-        if f.kind != FindingKind::DerivedIndeterminate {
+        if !eligible(f, equal_outcomes) {
             add("r1", finding_cause(&key, pre.keys, post.keys).unwrap_or(kind), kind, 1);
         } else if !fresh {
             add("inputs", DUPLICATE_KEY, kind, 1);
         } else if p.is_none() && q.is_none() {
-            add("inputs", NO_WALK, kind, 1);
+            if f.kind != FindingKind::DerivedChanged {
+                add("inputs", NO_WALK, kind, 1);
+            }
         } else if let Err(r) = key_rules(&key, p, q, pre, post, relaxed, equal_outcomes) {
             let first = |k: &KeyFacts| k.causes.first().cloned().unwrap_or_default();
             let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
