@@ -15,8 +15,8 @@ pub(crate) struct Split {
 impl Index<'_> {
     fn written_target(&self, mark: &Mark, post: bool) -> Option<Site> {
         let point = mark.source?;
-        let (end, split) = point.directive?;
-        if (post && !split) || self.content(&mark.file, post)? != point.buffer {
+        let (end, _) = point.directive?;
+        if self.content(&mark.file, post)? != point.buffer {
             return None;
         }
         let index = if post { &self.post } else { &self.pre };
@@ -28,11 +28,27 @@ impl Index<'_> {
         edits.next().is_none().then(|| edit.site.clone())
     }
 
+    // A finding on a trial directive charges the edit inside its
+    // recorded extent even if the new nominee is not itself split.
+    pub(super) fn nomination(&self, f: &Finding, ladders: &Ladders) -> Option<Site> {
+        let loc = f.location.as_ref()?;
+        let at = match f.kind {
+            FindingKind::Added | FindingKind::Changed => self.written_target(&loc.post, true)?,
+            FindingKind::Removed => self.written_target(&loc.pre, false)?,
+            _ => return None,
+        };
+        matches!(&at,Site::Range(r) if ladders.nominations.contains_key(r)).then_some(at)
+    }
+
     pub(super) fn split_pairs(&self, findings: &[Finding]) -> BTreeMap<usize, (Site, Split)> {
         let mut added = BTreeMap::new();
         for (i, f) in findings.iter().enumerate().filter(|(_, f)| f.kind == FindingKind::Added) {
-            if let (Some(_), Some(at)) =
-                (f.key, f.location.as_ref().and_then(|p| self.written_target(&p.post, true)))
+            if f.location
+                .as_ref()
+                .and_then(|p| p.post.source?.directive)
+                .is_some_and(|(_, split)| split)
+                && let (Some(_), Some(at)) =
+                    (f.key, f.location.as_ref().and_then(|p| self.written_target(&p.post, true)))
             {
                 added.entry(at).or_insert_with(Vec::new).push(i);
             }

@@ -627,6 +627,8 @@ impl Round {
                 let target = if let Some((at, pair)) = pairs.get(&i) {
                     self.splits.entry(at.clone()).or_default().insert(pair.clone());
                     Target::Edited(at.clone())
+                } else if let Some(at) = index.nomination(f, ladders) {
+                    Target::Edited(at)
                 } else {
                     index.finding(f)
                 };
