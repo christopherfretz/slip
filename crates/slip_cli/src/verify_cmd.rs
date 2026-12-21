@@ -239,7 +239,8 @@ pub(crate) fn verify_pass(
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+    options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if closed_world {
@@ -300,11 +301,8 @@ pub(crate) fn verify_pass(
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         if let Some(evidence) = &mut evidence {
-            let binding = slip_model::Binding {
-                overlay: image.overlay_id(),
-                declared: declared_id,
-                pre: pre_round,
-            };
+            let overlay = image.overlay_id();
+            let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
             let expected = (o.id, a.round, binding);
             collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
         }
@@ -331,7 +329,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, a.findings as usize, &|pos| {
+        .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
@@ -414,6 +412,12 @@ fn collect_ladder(
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
     evidence.insert(observer, data);
+}
+
+// The in-process planner needs every made key for repair. Standalone
+// verify (including harness selections) retains its display limit.
+fn ownership_limit(a: &VerifyArgs, migration: bool) -> usize {
+    if migration && a.harness_selection.is_none() { usize::MAX } else { a.findings as usize }
 }
 
 // An unchanged candidate outside the overlay needs the exact pre-shard
@@ -737,6 +741,7 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -778,6 +783,7 @@ mod tests {
             cpu_ns: 0,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }
     }
 

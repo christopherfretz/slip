@@ -232,15 +232,37 @@ fn wp489_member_and_mover_in_different_readers() {
 #[test]
 fn wp489_macro_opens_namespace_and_specializes() {
     let root = test_root("wp489-macro");
-    let after = pair(
+    // The writable macro now succeeds by itself. Keep the full step-back
+    // oracle by adding a qualified use that cannot be respelled.
+    let first = run_with_options(
         &root,
         "10",
         MACRO_SPECIALIZATION,
-        &[],
         PICK,
-        "stay legacy::yaml::SequenceElementTraits\n",
+        &[],
+        &["--site-ladders", "--max-rounds", "1"],
     );
-    assert_eq!(rows(report(&after.summary), "pins").len(), 4);
+    let initial = capture(&root, first, &[]);
+    assert!(rows(report(&initial.summary), "pins").is_empty());
+    assert!(rows(report(&initial.summary), "replans").is_empty());
+    assert!(initial.patch.contains("+#define IS_SEQUENCE(TYPE) namespace acme"));
+    fs::rename(root.join("store"), root.join("accepted")).unwrap();
+    let source = format!(
+        "{MACRO_SPECIALIZATION}#define ID(x) (#x, x)\nint probe() {{return ID(sizeof(legacy::yaml::SequenceElementTraits<int>));}}\n"
+    );
+    let after = pair(&root, "10", &source, &[], PICK, "stay legacy::yaml::SequenceElementTraits\n");
+    let pins = rows(report(&after.summary), "pins");
+    assert_eq!(pins.len(), 4);
+    assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 3);
+    let trigger = pins.iter().find(|p| get_str(p, "reason") == Some("diagnostic")).unwrap();
+    assert_eq!(
+        get_u64(trigger, "lo"),
+        Some(source.find("legacy::yaml::SequenceElementTraits<int>").unwrap() as u64)
+    );
+    assert_eq!(rows(trigger, "classes"), [Value::Str("stringized".into())]);
+    assert_eq!(get_str(trigger, "repair"), Some("hard_pin"));
+    assert!(!after.patch.contains("+#define IS_SEQUENCE"));
+    assert!(after.patch.contains("+namespace acme { int spare()"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Reconcile the final cursor positions with what apply actually wrote.
 //! Both measurements use Kiln's pre-image declaration locations. Neither
-//! uses write subjects: a reference to a held unit may itself be edited.
+//! infers movement from write subjects: a reference to a held unit may itself be edited.
 use super::{Digest, Ladders, Overlay, Site};
 use slip_reduce::fold::Physical;
 use slip_refactor::relocate::requalify::{Side, SiteProposal};
@@ -43,6 +43,17 @@ pub(super) struct Census {
 }
 
 impl Census {
+    pub(super) fn account_wraps(
+        &mut self,
+        trials: &super::Trials,
+        set: &slip_model::editset::EditSet,
+        image: &Overlay,
+    ) {
+        for key in trials.wrapped_in(set, image) {
+            self.applied.remove(&key);
+        }
+    }
+
     pub fn measure(
         table: &Physical,
         declarations: &Declarators,

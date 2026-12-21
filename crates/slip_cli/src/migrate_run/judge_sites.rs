@@ -566,9 +566,9 @@ impl Offers {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, readers) in &self.by_site {
             for offer in readers.values() {
-                if offer.original == Stance::Keep {
-                    // A reader proposing no change contributes only its
-                    // comparison. Do not turn its backups into a write.
+                if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
+                    // Uncontested keeps are comparison points. A refused
+                    // site may also use another reader's alternatives.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
                     continue;
                 }
@@ -730,6 +730,53 @@ impl Offers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp471_only_a_refusal_activates_the_keep_readers_alternative() {
+        use slip_model::edits::Reason;
+        use slip_reduce::ladder::{Base, Proposals};
+
+        let site = Site {
+            file: FileRef { path: b"/src/shared.h".to_vec(), size: 1, content: Digest([1; 32]) },
+            lo: 0,
+            hi: 1,
+        };
+        let expected = ExpectedBinding {
+            key: Digest([2; 32]),
+            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+        };
+        let write = JudgeAction::Replace(b"::acme::f".to_vec());
+        let keep = Offer {
+            site: site.clone(),
+            original: Stance::Keep,
+            start: JudgeRung::Keep,
+            candidates: vec![
+                Candidate {
+                    rung: JudgeRung::Keep,
+                    action: JudgeAction::Keep,
+                    expected,
+                    certified: true,
+                },
+                Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: write.clone(),
+                    expected,
+                    certified: false,
+                },
+            ],
+        };
+        let mut offers = Offers::default();
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        // The second reader supplies only a refusal. Its shard has no replacement bytes.
+        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
+        {
+            let mut proposals = Proposals::default();
+            proposals.observe(site.physical(), &[expected.key], reason);
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+        }
+    }
 
     #[test]
     fn wp465_named_failure_is_evidence_only_for_the_original_successful_inputs() {
@@ -1043,11 +1090,12 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
+            token_homes: None,
             read_only_cuts: None,
             made_by: None,
-            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -1151,6 +1199,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(checked.sites, [SiteAnswer::Unobserved]);
+        assert!(checked.failed_spellings.is_empty());
         assert!(checked.parsed_readers.contains(&a));
         assert!(checked.parsed_readers.contains(&b));
         assert_eq!(checked.observers[1].observer, b);
@@ -1361,6 +1410,82 @@ mod tests {
         assert_eq!(ladder.chosen(), &write(b'z'));
         for (maps, proposals) in [(reverse, forward), (forward, reverse), (reverse, reverse)] {
             assert_eq!(project(maps, proposals), reference);
+        }
+    }
+    #[test]
+    fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
+        use super::super::{issues, publication};
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+        let [reader, old, new, key, image, plan, declared_id] =
+            [1, 2, 3, 4, 5, 6, 7].map(|v| Digest([v; 32]));
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/shared.h".to_vec(), size: 17, content: new };
+        let overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: input.path.clone(),
+                pre: Content { size: 9, content: old },
+                post: Content { size: 17, content: new },
+                spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 2, post_lo: 1, post_hi: 10 }],
+            }],
+            spellings: vec![Obligation { file: 0, lo: 1, hi: 10, key }],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        for reason in ["unseen", "denotes_other", "passed"] {
+            let mut report = Report::new(header.clone(), &declared);
+            report.enable_migration_verdicts();
+            report.overlay(image, &overlay);
+            if reason != "unseen" {
+                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
+                let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+                report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
+            }
+            let mut checked = report
+                .migration_verdicts(JudgeInput {
+                    plan,
+                    declared: declared_id,
+                    round: 1,
+                    overlay: image,
+                    sites: &[],
+                })
+                .unwrap();
+            if reason == "unseen" {
+                // The file appeared in a failed parse. With no rejected
+                // reader to repair, the spelling must still be charged.
+                checked.unparsed_files.insert(input.path.clone());
+                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
+            }
+            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            assert!(verdict.rejected.is_empty());
+            if reason == "passed" {
+                assert!(checked.failed_spellings.is_empty());
+                assert!(verdict.accepts());
+                continue;
+            }
+            assert_eq!(checked.failed_spellings, BTreeSet::from([0]));
+            assert!(!verdict.accepts());
+            let [row] = verdict.issues.as_slice() else { panic!("{verdict:?}") };
+            assert!(
+                matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
+            );
+            assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
         }
     }
 }

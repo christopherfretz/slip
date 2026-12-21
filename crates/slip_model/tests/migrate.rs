@@ -66,6 +66,7 @@ fn base_map_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -2813,4 +2814,36 @@ fn wp264_bringer_holders_round_trip() {
     let mut e = Encoder::new();
     e.count(0);
     assert!(BringerHolders::from_bytes(&e.into_bytes()).is_err());
+}
+
+#[test]
+fn wp468_token_outside_replacement_list_is_malformed() {
+    use slip_model::migrate::body::{BodyUse, Delivery};
+    use std::collections::BTreeSet;
+
+    fn row(replacement: (u64, u64)) -> BodyUse {
+        BodyUse {
+            lo: 20,
+            hi: 26,
+            replacement,
+            name: "DECL".into(),
+            invocation: b"/src/a.cpp".to_vec(),
+            offset: 8,
+            line: 2,
+            column: 1,
+            names: BTreeSet::new(),
+            delivery: Delivery::Opening(BTreeSet::new()),
+        }
+    }
+
+    for bounds in [(10, 40), (20, 26), (20, 40), (10, 26)] {
+        let fact = BodyUse::row(&BTreeSet::from([row(bounds)]));
+        assert_eq!(BodyUse::read(&fact.payload).unwrap(), vec![row(bounds)]);
+    }
+    for bounds in [(21, 40), (10, 25)] {
+        let fact = BodyUse::row(&BTreeSet::from([row(bounds)]));
+        let err = BodyUse::read(&fact.payload).expect_err("token outside replacement list");
+        assert_eq!(err.kind, ErrorKind::Malformed);
+        assert_eq!(err.what, "token outside replacement list");
+    }
 }

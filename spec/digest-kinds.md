@@ -5685,10 +5685,11 @@ the form of the stream (WP-475).
   an empty list, a delegation and an inherited constructor instantiated
   inside a template. Neither the
   declaration's context flags nor the number of entries decides the form.
-- After a failed mem-initializer, Kiln can retain a body without setting
-  `INVALID` and return an empty list. That list is unknown. Map and verify
-  exclude diagnosed translation units before the walk, even if both
-  images have the same error.
+- After a failed mem-initializer, Kiln can retain a body with `INVALID`
+  clear. It can keep the failed entry, omit it, drop implicit initializers
+  or leave the entire list empty. Completeness is unknown in every case
+  (Kiln AST §8.6). Map and verify exclude diagnosed translation units
+  before the walk, even if both images have the same error.
 - A declaration without a body supplies no resolved initializers. Its
   empty list and presence byte 0 describe the declaration only. The
   definition, when present, has its own body and list.

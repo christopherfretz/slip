@@ -503,6 +503,7 @@ impl Fx {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -543,6 +544,7 @@ impl Fx {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             });
         }
         let started = 1_000 + round;

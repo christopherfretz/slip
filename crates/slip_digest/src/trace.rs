@@ -167,7 +167,7 @@ pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Trace
         // record a trace-pass panic in `Traced::panicked` without discarding
         // the digest output.
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            traces_into(w, written, keys, &mut traces);
+            traces_into(w, written, keys, |t, _| traces.push(t));
         }))
         .is_err();
         // Stable: of one key and digest, the first written is kept.
@@ -177,9 +177,69 @@ pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Trace
     })
 }
 
-/// Pushes onto `out` the traces of the units of `written` whose key is in
+/// One write to a unit's digest stream. Offsets are byte offsets before
+/// the write. The raw bytes are in the trace, even for a rendered type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub offset: usize,
+    pub kind: &'static str,
+    pub value: String,
+}
+
+/// The requested key's strict streams, sorted by digest, and the digest
+/// of the whole image. A missing key has no streams.
+#[derive(Debug)]
+pub struct Fields {
+    pub tu: Digest,
+    pub units: Vec<(Trace, Vec<Field>)>,
+}
+
+/// Diagnostic replay only (WP-493). Like [`trace`], but also records the
+/// field boundaries in the second writing. Never return a partial trace.
+///
+/// # Errors
+///
+/// A unit of the requested key could not be reproduced byte for byte.
+pub fn fields(input: &Input<'_>, options: &Options<'_>, key: Digest) -> Result<Fields, String> {
+    let options = Options { names: true, ..*options };
+    crate::walk::run_with(input, &options, |w, written, output| {
+        let mut units = Vec::new();
+        let _scope = crate::stream::FieldScope::new();
+        traces_into(w, written, &[key], |t, fields| units.push((t, fields)));
+        units.sort_by_key(|(t, _)| t.digest);
+        units.dedup_by_key(|(t, _)| t.digest);
+        if written.iter().any(|u| {
+            u.key == key && units.binary_search_by_key(&u.digest, |(t, _)| t.digest).is_err()
+        }) {
+            return Err(format!("unit {key} has no stable trace"));
+        }
+        // A site-9 operand can name a specialization by key alone. Give
+        // digest fields the same display names as a trace reference,
+        // including those inside the operand's embedded streams.
+        for (t, fields) in &mut units {
+            for f in fields.iter_mut().filter(|f| f.kind == "digest") {
+                let bytes = &t.stream[f.offset..f.offset + 32];
+                let i = output.names.partition_point(|(k, _)| k.as_bytes().as_slice() < bytes);
+                if let Some((k, name)) = output.names.get(i)
+                    && k.as_bytes() == bytes
+                {
+                    f.kind = "reference";
+                    f.value = slip_model::text_escape::escape(name.as_bytes());
+                }
+            }
+        }
+        Ok(Fields { tu: output.digests.tu, units })
+    })
+}
+
+/// Gives `out` the traces of the units of `written` whose key is in
 /// `keys`, in the order they were written.
-fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut Vec<Trace>) {
+fn traces_into(
+    w: &mut Walk<'_>,
+    written: &[Written],
+    keys: &[Digest],
+    mut out: impl FnMut(Trace, Vec<Field>),
+) {
     if keys.is_empty() {
         return;
     }
@@ -218,7 +278,9 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
         // `<order>`'s operand unit has its site-9 entries' marks.
         let first_only = (u.entity.is_none() && u.operands.is_none())
             || (u.owner().is_none() && content(w, u.entity));
-        out.push(made(w, u, again, first_only, &unit_keys, &mut buffers));
+        let mut again = again;
+        let fields = std::mem::take(&mut again.fields);
+        out(made(w, u, again, first_only, &unit_keys, &mut buffers), fields);
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
     }
@@ -697,6 +759,69 @@ int v = h(1);
             point.buffer.content,
             slip_model::hash::content_digest(sm.text(file).as_bytes())
         );
+    }
+
+    // The field logger starts only after the strict walk, and a
+    // failed second writing must leave no fields or recorder behind.
+    #[test]
+    fn wp493_fields_reproduce_the_ordinary_trace() {
+        with(SRC, |input| {
+            let rules = RuleTable::empty();
+            let opts = options(&rules);
+            let out = crate::digest(input, &opts);
+            let keys = all_keys(&out);
+            let ordinary = trace(input, &opts, &keys);
+            for &key in &keys {
+                let got = fields(input, &opts, key).unwrap();
+                assert_eq!(got.tu, out.digests.tu);
+                assert_eq!(
+                    got.units.iter().map(|(trace, _)| trace).collect::<Vec<_>>(),
+                    ordinary.traces.iter().filter(|t| t.key == key).collect::<Vec<_>>(),
+                );
+                for (t, rows) in got.units {
+                    assert_eq!(rows.first().map(|f| f.offset), Some(0));
+                    assert!(rows.windows(2).all(|w| w[0].offset <= w[1].offset));
+                    assert!(rows.iter().all(|f| f.offset <= t.stream.len()));
+                }
+            }
+            PERTURB.set(true);
+            let unstable = fields(input, &opts, keys[0]);
+            PERTURB.set(false);
+            assert!(unstable.is_err());
+            let before = RECORDERS.get();
+            assert!(crate::digest(input, &opts) == out);
+            assert_eq!(before, RECORDERS.get());
+        });
+    }
+
+    // §8.9. An alias template's operand can name the specialization
+    // holding the type, leaving only the KeyId in the strict stream.
+    #[test]
+    fn wp493_fields_name_referenced_specializations() {
+        let src = "template<class T> struct remove_cv { using type = T; };
+                   template<class T> using remove_cv_t = typename remove_cv<T>::type;
+                   remove_cv_t<char[7]> a; remove_cv_t<char[9]> b;";
+        with(src, |input| {
+            let rules = RuleTable::empty();
+            let opts = options(&rules);
+            let out = crate::digest(input, &opts);
+            let key = out
+                .names
+                .iter()
+                .find(|(_, n)| n == "remove_cv_t::<operands>")
+                .unwrap_or_else(|| panic!("{:?}", out.names))
+                .0;
+            let got = fields(input, &opts, key).unwrap();
+            let names = got.units[0]
+                .1
+                .iter()
+                .filter(|f| f.kind == "reference")
+                .map(|f| f.value.as_str())
+                .collect::<Vec<_>>();
+            for bound in ["[7]", "[9]"] {
+                assert!(names.iter().any(|n| n.contains("char") && n.contains(bound)), "{got:?}");
+            }
+        });
     }
 
     // §6.1 "Traces": tracing changes no digest; every unit of the source

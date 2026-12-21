@@ -308,6 +308,7 @@ fn map_shard(
         pins: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
@@ -434,6 +435,7 @@ fn round(
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run.to_bytes()).unwrap();

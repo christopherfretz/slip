@@ -1,6 +1,8 @@
 //! WP-465. Join each piece of judge evidence independently against the exact
 //! image the worker read. No tokenization or lookup is done here.
 
+mod issues;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_apply::Blobs as _;
@@ -25,6 +27,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
@@ -62,6 +65,15 @@ impl Survey {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn with_units(pairs: &[(Digest, Digest)]) -> Self {
+        let mut survey = Self::default();
+        for &(key, unit) in pairs {
+            survey.units.entry(key).or_default().insert(unit);
+        }
+        survey
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())
@@ -95,7 +107,7 @@ fn digest(id: &Digest) -> Value {
     Value::Str(id.to_string())
 }
 
-fn location(site: &Site) -> Value {
+pub(super) fn location(site: &Site) -> Value {
     let (path, lo, hi, slot) = coordinates(site);
     json_obj(vec![("path", text(path)), ("lo", json_u64(lo)), ("hi", json_u64(hi)), ("slot", slot)])
 }
@@ -194,6 +206,18 @@ impl<'a> Index<'a> {
             };
             // Never count a replaced or swallowed site as unchanged.
             let Some((post_lo, post_hi)) = post else { continue };
+            if edited {
+                for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
+                    let (lo, hi) = (*start, *end);
+                    this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    let mapped = image
+                        .find(file)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((lo, hi)) = mapped {
+                        this.post.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    }
+                }
+            }
             this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
@@ -333,12 +357,53 @@ fn diagnostic_detail(d: &Diagnostic) -> Value {
     json_obj(vec![("message", Value::Str(d.message.clone())), ("sites", Value::Array(sites))])
 }
 
+fn has_run_issues(checked: &slip_verify::run::migration::MigrationReport) -> bool {
+    use slip_verify::run::migration::MigrationReason;
+    !checked.failed_spellings.is_empty()
+        || checked.observers.iter().any(|o| o.reasons.contains(&MigrationReason::Ownership))
+}
+
+/// Preserve verify's run-wide evidence separately from site and unit
+/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// its spelling held and every reader parsed the intended image.
+fn run_wide(
+    checked: &slip_verify::run::migration::MigrationReport,
+    report: &slip_verify::run::Report,
+) -> Value {
+    if !checked.run_wide_failure && !has_run_issues(checked) {
+        return Value::Null;
+    }
+    let reasons: BTreeSet<_> =
+        checked.observers.iter().flat_map(|o| o.reasons.iter().map(|r| r.name())).collect();
+    let kept = report
+        .kept()
+        .into_iter()
+        .filter(|&(_, held, _, unfit)| held == 0 || unfit != 0)
+        .map(|(key, held, via, unfit)| {
+            json_obj(vec![
+                ("key", digest(&key)),
+                ("held", json_u64(held)),
+                ("via", json_u64(via)),
+                ("unfit", json_u64(unfit)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("reasons", Value::Array(reasons.into_iter().map(|s| Value::Str(s.into())).collect())),
+        ("kept", Value::Array(kept)),
+    ])
+}
+
 #[derive(Default)]
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
+    unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
-    pub no_verdict: BTreeSet<Digest>,
+    pub(super) no_verdict: BTreeSet<Digest>,
+    unplaced: BTreeSet<&'static str>,
+    pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
 }
@@ -392,22 +457,68 @@ impl Round {
         evidence: &Evidence,
     ) {
         self.coverage(evidence);
-        if rejected.rejected.is_empty() {
+        if rejected.accepts() {
             return;
         }
         let index = Index::new(survey, image, ladders, movers);
+        self.issues(&index, &rejected.issues, rejected.verify_round);
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                for d in &unit.diagnostics {
-                    self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
-                }
+                self.diagnostics(id, unit, &index, ladders);
             }
             for f in report.ladder_findings(&id) {
                 self.add(Some(id), "finding", index.finding(f), finding_detail(f));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
+            }
+        }
+    }
+
+    fn diagnostics(
+        &mut self,
+        id: Digest,
+        unit: &crate::verify_diagnostics::UnitEvidence,
+        index: &Index<'_>,
+        ladders: &Ladders,
+    ) {
+        // The engine may deliver independent errors in a different order.
+        // Keep the frame chain inside each error intact and retain repeats.
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
+        diagnostics.sort_unstable_by(|(_, a), (_, b)| {
+            let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
+            a.message.cmp(&b.message).then_with(|| {
+                a.sites
+                    .iter()
+                    .map(|s| (&s.file, site(s)))
+                    .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
+            })
+        });
+        for (n, d) in diagnostics {
+            let target = index.diagnostic(d);
+            if let Target::Unit(key) = target
+                && let Some(tags) = self.tags.remove(&(id, n))
+            {
+                for (writer, at) in tags {
+                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                        self.unit_tags.entry(key).or_default().insert(at);
+                    }
+                }
+            }
+            self.add(Some(id), "diagnostic", target, diagnostic_detail(d));
+        }
+    }
+
+    // Keep unit attribution in the report. For the repair only, a
+    // diagnostic pointing at that unit's own unchanged declaring tag
+    // permits the same guarded cut as a direct site refutation.
+    pub fn place_tag_repairs(&mut self) {
+        for (key, tags) in &self.unit_tags {
+            if tags.len() == 1
+                && let Some(reason) = self.units.remove(key)
+            {
+                self.failures.entry(tags.first().unwrap().clone()).or_insert(reason);
             }
         }
     }
@@ -420,14 +531,28 @@ impl Round {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
     }
 
-    pub fn json(&mut self, round: u64, overlay: &Digest, run_wide: Value) -> Value {
+    pub fn retry(&self, changed: bool) -> bool {
+        changed || !self.no_verdict.is_empty()
+    }
+
+    pub fn json(
+        &mut self,
+        round: u64,
+        overlay: &Digest,
+        checked: &slip_verify::run::migration::MigrationReport,
+        report: &slip_verify::run::Report,
+    ) -> Value {
+        self.json_with_evidence(round, overlay, run_wide(checked, report))
+    }
+
+    fn json_with_evidence(&mut self, round: u64, overlay: &Digest, evidence: Value) -> Value {
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }
         json_obj(vec![
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
-            ("run_wide", run_wide),
+            ("run_wide", evidence),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
@@ -529,6 +654,23 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn wp468_member_names_follow_the_post_image_only_while_the_body_is_live() {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
+        let diagnostic = diag(&[(Kind::Caret, 10)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(0)));
+        // A shared call point for two different active names cannot
+        // identify which name to undo.
+        survey.body_locations.entry(range(4)).or_default().insert((PATH.to_vec(), 6, 7));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Unattributed);
+        ladders.undo(&range(0));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(4)));
     }
 
     #[test]
@@ -693,12 +835,74 @@ mod tests {
         round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &Evidence::new());
         assert!(!round.can_accept());
         assert_eq!(round.unattributed, BTreeSet::from([READER]));
-        let row = round.json(1, &KEY, Value::Null);
+        let row = round.json_with_evidence(1, &KEY, Value::Null);
         assert_eq!(row.get("counts").unwrap().get("unattributed"), Some(&json_u64(1)));
         let [one] = row.get("refutations").unwrap().as_array().unwrap() else { panic!("{row:?}") };
         assert_eq!(one.get("reader"), Some(&digest(&READER)));
         assert_eq!(one.get("reason").unwrap().as_str(), Some("rejected_reader"));
         assert_eq!(one.get("blame").unwrap().as_str(), Some("unattributed"));
+    }
+
+    #[test]
+    fn wp465_ambiguous_declarations_and_unchanged_names_do_not_select_a_subject() {
+        let (mut survey, image, mut ladders, mut movers) = fixture();
+        let other = Digest([19; 32]);
+        movers.insert(other);
+        survey.members.entry(PATH.to_vec()).or_default().insert(MemberUnit {
+            lo: 6,
+            hi: 7,
+            key: other,
+        });
+        let original = ladders.sites[&range(2)].clone();
+        ladders.sites.insert(range(6), original);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // The point at 10 names two survey declarations sharing a span.
+        // The general caret there only supplies an unedited site.
+        for chain in [
+            [(Kind::Declaration, 10), (Kind::Caret, 5)],
+            [(Kind::Caret, 5), (Kind::Declaration, 10)],
+        ] {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        for chain in [[(Kind::Frame, 5), (Kind::Frame, 10)], [(Kind::Frame, 10), (Kind::Frame, 5)]]
+        {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        // 4 is just beyond the first edited spelling, 6 just beyond the
+        // unchanged one. The next byte must not inherit either subject.
+        for offset in [4, 6, 9, 11] {
+            assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, offset)])), Target::Unattributed);
+        }
+    }
+
+    #[test]
+    fn wp465_order_and_multiplicity_do_not_change_blame_or_coverage() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut errors = vec![
+            diag(&[(Kind::Caret, 2)]),
+            diag(&[]),
+            diag(&[(Kind::Frame, 7)]),
+            diag(&[(Kind::Caret, 2)]),
+        ];
+        let run = |errors: Vec<Diagnostic>| {
+            let unit = UnitEvidence { cut_short: true, diagnostics: errors };
+            let mut round = Round::default();
+            round.coverage(&Evidence::from([(READER, unit.clone())]));
+            round.diagnostics(READER, &unit, &index, &ladders);
+            assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
+            assert_eq!(round.counts["unattributed"], 1);
+            assert_eq!(round.counts["edited"], 3);
+            assert_eq!(round.rows.len(), 4);
+            assert_eq!(round.no_verdict, BTreeSet::from([READER]));
+            assert!(!round.can_accept());
+            let report = round.json_with_evidence(1, &KEY, Value::Null);
+            assert!(!round.can_accept());
+            report
+        };
+        let forward = run(errors.clone());
+        errors.reverse();
+        assert_eq!(forward, run(errors));
     }
 
     #[test]
@@ -710,8 +914,63 @@ mod tests {
         )]));
         assert_eq!(round.no_verdict, BTreeSet::from([READER]));
         assert!(!round.can_accept());
+        assert!(round.retry(false));
         let mut next = Round::default();
         next.coverage(&Evidence::new());
         assert!(next.can_accept());
+        assert!(!next.retry(false));
+    }
+
+    #[test]
+    fn wp471_made_key_does_not_prove_the_declarations_file() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (mut survey, image, ladders, movers) = fixture();
+        let header = b"/src/unchanged.h";
+        survey.files.insert(header.to_vec(), content(PRE));
+        let member = Digest([5; 32]);
+        survey.units.entry(member).or_default().insert(KEY);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let made = |file: &[u8]| Source::Made { file: file.to_vec(), key: member };
+        assert_eq!(index.issue(&made(PATH)), Target::Unit(KEY));
+        assert_eq!(index.issue(&made(header)), Target::Unit(KEY));
+
+        // Even an unambiguous moving key in a known unit cannot establish
+        // that the made declaration came from a file read on either side.
+        let issue = Issue::new("ownership_merge", made(b"/outside/unchanged.h"), vec![]);
+        let mut blame = Round::default();
+        blame.issues(&index, &[issue], 3);
+        assert_eq!(blame.issue_stop(), Some("unattributed_ownership"));
+        assert!(!blame.can_accept());
+        assert!(blame.units.is_empty());
+        assert_eq!(blame.refutations[0].entity, None);
+        assert_eq!(blame.counts["unattributed"], 1);
+    }
+
+    #[test]
+    fn wp471_pending_uses_the_applied_span_without_a_key_fallback() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let pending = |lo, hi| Source::Pending { file: 0, lo, hi };
+        assert_eq!(index.issue(&pending(7, 9)), Target::Edited(range(4)));
+        // The declaration at pre-image offset 6 now starts at 10.
+        // A nearby declaration does not identify the write to a directive.
+        let mut blame = Round::default();
+        let issue = Issue::new("ownership_pending", pending(10, 11), vec![]);
+        blame.issues(&index, &[issue], 3);
+        assert_eq!(blame.issue_stop(), Some("unattributed_ownership"));
+        assert!(blame.units.is_empty() && blame.failures.is_empty());
+    }
+
+    #[test]
+    fn wp471_spelling_uses_the_post_slot_before_its_expected_unit() {
+        use crate::migrate_run::issues::Source;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let target = |lo, hi, key| index.issue(&Source::Spelling { file: 0, lo, hi, key });
+        assert_eq!(target(7, 9, KEY), Target::Edited(range(4)));
+        assert_eq!(target(5, 6, KEY), Target::Unedited(range(2)));
+        assert_eq!(target(10, 11, KEY), Target::Unit(KEY));
+        assert_eq!(target(10, 11, READER), Target::Unattributed);
     }
 }
