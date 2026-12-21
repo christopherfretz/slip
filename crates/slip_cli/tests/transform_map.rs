@@ -1439,13 +1439,13 @@ fn wp291_wp288_widened_places_cannot_hide_either_overload_change() {
             );
             assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
             assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
-            if !widened {
-                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
-            } else {
+            if widened {
                 // The adjacent width encloses two independent writes. One
                 // invalid place makes the entire declaration unmappable.
                 assert_eq!(counter(shard, "verify.sites.refused.unmappable_place"), 1, "{file}");
                 assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 0, "{file}");
+            } else {
+                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
             }
         }
     };
