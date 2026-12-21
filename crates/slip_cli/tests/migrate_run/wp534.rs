@@ -213,7 +213,7 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
     let ladder = report(&result);
     let passes = rows(ladder, "blame");
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    assert_eq!(passes.len(), 6);
+    assert_eq!(passes.len(), 8);
     let missing = |pass: usize, spelling: &str| {
         rows(&passes[pass], "refutations").iter().any(|r| {
             let site = r.get("target").unwrap();
@@ -221,29 +221,36 @@ fn wp534_unmasking_the_call_again_after_rollback_stops_at_the_pin() {
                 && get_u64(site, "lo") == Some(generated.find(spelling).unwrap() as u64)
         })
     };
-    for pass in [0, 2] {
-        assert!(missing(pass, "legacy::First"));
-        assert!(missing(pass + 1, "legacy::Name"));
-    }
+    assert!(missing(0, "legacy::First"));
+    assert!(missing(1, "legacy::Name"));
+    assert!(missing(2, "legacy::First"));
+    assert!(missing(3, "legacy::First"));
+    assert!(missing(5, "legacy::Name"));
+    // Only the retarget in third.cpp owns the ambiguous call. The
+    // independent m.cpp retarget gets the first isolated trial.
+    let [retarget] = rows(&passes[3], "trial_elements") else { panic!() };
+    let owner = &rows(ladder, "elements")[get_u64(retarget, "element").unwrap() as usize];
+    assert_eq!(get_str(owner, "kind"), Some("directive_retarget"));
+    assert!(get_str(owner.get("origin").unwrap(), "path").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_u64(retarget, "harmed"), Some(0));
+    assert_eq!(get_str(passes[4].get("isolation").unwrap(), "stage"), Some("dependent_refuted"));
+    assert_eq!(get_str(passes[5].get("isolation").unwrap(), "stage"), Some("accepted"));
     let attempts: Vec<_> = rows(ladder, "elements")
         .iter()
         .filter(|e| get_str(e, "text").is_some_and(|s| s.contains("using ::acme::Name;")))
         .collect();
-    let [parked, wrong] = attempts.as_slice() else { panic!("{attempts:?}") };
-    assert_eq!(get_str(parked, "state"), Some("withdrawn"));
-    assert_eq!(get_str(wrong, "state"), Some("refuted"));
-    let report = ladder.get("withdrawal").unwrap();
-    let [event] = rows(report, "events") else { panic!("{report:?}") };
-    assert_eq!(get_str(event, "cause"), Some("missing_parent"));
-    assert_eq!(event.get("element"), parked.get("id"));
-    assert_eq!(event.get("verify_round"), passes[1].get("verify_round"));
-    assert!(!rows(event, "parents").is_empty());
-    assert!(!rows(event, "readers").is_empty());
-    assert_eq!(rows(event, "readers"), rows(report, "readers"));
+    let [dependent, retry] = attempts.as_slice() else { panic!("{attempts:?}") };
+    assert_eq!(get_str(dependent, "state"), Some("refuted"));
+    assert_eq!(get_str(retry, "state"), Some("refuted"));
+    assert!(rows(dependent, "birth_context").contains(owner.get("id").unwrap()));
+    assert!(!rows(retry, "birth_context").contains(owner.get("id").unwrap()));
+    assert_eq!(dependent.get("verify_round"), passes[1].get("verify_round"));
+    assert_eq!(retry.get("verify_round"), passes[5].get("verify_round"));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
     assert_eq!(rows(ladder, "pins").len(), 1);
     assert_eq!(rows(ladder, "aliases").len(), 1);
-    assert!(rows(&passes[5], "refutations").is_empty());
-    assert_eq!(passes[5].get("overlay"), result.get("overlay"));
+    assert!(rows(&passes[7], "refutations").is_empty());
+    assert_eq!(passes[7].get("overlay"), result.get("overlay"));
     assert!(rows(&result, "frozen_observers").is_empty());
 }
 
