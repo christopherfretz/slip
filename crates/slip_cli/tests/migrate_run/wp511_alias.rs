@@ -145,20 +145,51 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
     }
 }
 
-fn stayed(root: &Path, result: &Value) {
+fn stayed(root: &Path, result: &Value, anchored: bool) {
     assert_eq!(get_u64(result, "alias_count"), Some(0));
     assert!(rows(report(result), "aliases").is_empty());
-    assert!(declared_keys(root).is_empty());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int other"), "{patch}");
-    assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")), "{patch}");
+    if anchored {
+        // WP-533 keeps the directive valid. The sole created key is its
+        // empty namespace, never a using-declaration or a shadow of Name.
+        let [anchor] = rows(result, "namespace_anchor_residue") else { panic!("{patch}") };
+        assert_eq!(get_str(anchor, "text"), Some("namespace legacy {}"));
+        let [key] = rows(anchor, "created") else { panic!("{anchor:?}") };
+        assert_eq!(declared_keys(root), BTreeSet::from([key.as_str().unwrap().to_owned()]));
+        let ladder = report(result);
+        let [pin] = rows(ladder, "pins") else { panic!("{patch}") };
+        assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+        let alias = &rows(ladder, "repairs")[0];
+        assert_eq!(alias.get("entity"), pin.get("key"));
+        assert!(!rows(alias, "created").contains(key));
+        assert!(rows(ladder, "elements").iter().any(|element| {
+            get_str(element, "kind") == Some("old_spelling_alias")
+                && get_str(element, "state") == Some("refuted")
+        }));
+        let sides = result.get("sides").unwrap();
+        assert_eq!(rows(sides, "stayers"), std::slice::from_ref(pin.get("key").unwrap()));
+        assert_eq!(rows(sides, "movers").len(), 1);
+        assert!(patch.contains(&format!(" {FN}")), "{patch}");
+        let additions: Vec<_> =
+            patch.lines().filter(|s| s.starts_with('+') && s.contains("Name")).collect();
+        assert_eq!(
+            additions,
+            [
+                "+int Name(double); namespace legacy {} using namespace legacy; int result=Name(0.4);"
+            ]
+        );
+    } else {
+        assert!(declared_keys(root).is_empty());
+        assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("Name")), "{patch}");
+    }
 }
 
 #[test]
 fn wp511_off_falls_through_to_the_existing_pin() {
     let root = test_root("wp511-off");
     let result = run(&root, FN, CALL, "", &[], true);
-    stayed(&root, &result);
+    stayed(&root, &result, false);
     let ladder = report(&result);
     assert_eq!(rows(ladder, "pins").len(), 1);
     let repair = &rows(ladder, "repairs")[0];
@@ -288,7 +319,7 @@ fn wp511_full_judge_rejects_overload_adl_ambiguity_and_conflicts() {
         }
         let use_site = if tag == "overload" { "int value=legacy::Name(true);" } else { CALL };
         let result = run(&root, &format!("{pre}{FN}{post}"), use_site, policy, &extra, false);
-        stayed(&root, &result);
+        stayed(&root, &result, tag == "ambiguous");
         let ladder = report(&result);
         assert_eq!(rows(ladder, "pins").len(), 1, "{tag}");
         let first = &rows(ladder, "repairs")[0];
@@ -354,7 +385,7 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
                 "S1g\trebuilt_opening\tlegacy::Name(int)\t",
             )
         };
-        stayed(&root, &result);
+        stayed(&root, &result, false);
         assert!(rows(report(&result), "repairs").is_empty());
         let stays = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
         assert!(stays.contains(reason), "{stays}");
