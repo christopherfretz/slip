@@ -1972,6 +1972,7 @@ fn by_outcome_section(keys: u64) -> slip_model::verdict::ByOutcome {
         }],
         templates: vec![WaivedTemplate { name: "std::vector".into(), keys }],
         templates_more: 0,
+        nominations: Vec::new(),
     }
 }
 
@@ -2616,4 +2617,61 @@ fn wp287_overlay_read_by_path_and_identity_per_state() {
     r.add(&d(1), b"/1.cpp", Some(&verified(1)), MAP_OK);
     assert_eq!(r.to_json().get("overlay_read"), None);
     assert!(!r.to_text().contains("overlay_read"), "{}", r.to_text());
+}
+
+#[test]
+fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
+    use slip_model::verdict::{ByOutcome, ClearedNomination, DirectiveSite, Waived};
+    use slip_verify::run::{
+        NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_COUNTER, NOMINATIONS_WITNESSED_COUNTER,
+    };
+    let mut s = mismatch(
+        1,
+        vec![
+            finding(FindingKind::Removed, 9, "d.h", ""),
+            finding(FindingKind::Added, 10, "d.h", ""),
+        ],
+    );
+    s.by_outcome = Some(ByOutcome {
+        keys: 2,
+        waived: vec![Waived {
+            cause: "nomination/clear".into(),
+            kind: "using_directive".into(),
+            keys: 2,
+        }],
+        templates: vec![],
+        templates_more: 0,
+        nominations: vec![ClearedNomination {
+            removed: key(9),
+            added: key(10),
+            sites: vec![DirectiveSite { file: b"d.h".to_vec(), line: 7, column: 3 }],
+        }],
+    });
+    for name in [NOMINATIONS_COUNTER, NOMINATIONS_CLEAR_COUNTER, "verify.outcome.waived"] {
+        s.counters.push(Counter { name: name.into(), value: 2 });
+    }
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(state(Some(&s), MAP_OK), State::Mismatch);
+    for name in [
+        NOMINATIONS_CLEAR_COUNTER,
+        NOMINATIONS_WITNESSED_COUNTER,
+        "verify.findings.nomination_gap.not_recorded",
+    ] {
+        let mut bad = s.clone();
+        bad.counters.retain(|c| c.name != name);
+        bad.counters.push(Counter { name: name.into(), value: 1 });
+        bad.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(state(Some(&bad), MAP_OK), State::Failed);
+    }
+    let mut bad = s.clone();
+    bad.by_outcome.as_mut().unwrap().nominations[0].added = key(11);
+    assert_eq!(state(Some(&bad), MAP_OK), State::Failed);
+    s.verdict.as_mut().unwrap().findings.clear();
+    let mut r = Report::new(header(vec![], 101), &Declared::none());
+    for i in 1..=101 {
+        s.observer = d(i);
+        r.add(&d(i), b"a.cpp", Some(&s), MAP_OK);
+    }
+    assert_eq!(r.to_text().matches("nomination a.cpp d.h:7:3 witnesses 0").count(), 101);
+    assert_eq!(r.to_json().get("verified_by_outcome").unwrap().as_array().unwrap().len(), 101);
 }

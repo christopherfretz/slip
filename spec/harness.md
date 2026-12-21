@@ -726,8 +726,8 @@ binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a 
 their binary's seconds leave, at least 0.1 s each). Comments start with
 `#`; any other line, a duplicate key or a negative number fails the
 step. Only the balance depends on the numbers. Regenerate the table from
-a green CI run's downloaded `gate-*` artifacts (and optional
-`runner-timing` artifact) with
+a green CI run's downloaded `gate-*` artifacts (and `runner-timing` artifact,
+or `--run-id <id> --date <YYYY-MM-DD>` when absent) with
 `python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> --output bench/ci-shards.toml`.
 
 `cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
@@ -2250,9 +2250,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     least the wall-clock sample taken immediately before the child was
     spawned. A missing or repeated line, an unreadable or invalid record,
     or a mismatch in provenance, plan, round, phase or job coverage fails
-    the run before counting the record's RSS. Syntactically malformed JSON
-    or an identity-matched report that does not establish a consistent
-    verdict gives `indeterminate:verify_report`.
+    the run before counting the record's RSS. Malformed report JSON, a
+    disagreement with the verify process status or an identity-matched
+    report with inconsistent observer outcomes also fails the run. The
+    harness must not drop the report and count zero disagreements.
     A report with status 4 supplies acceptance only if it has at least
     one non-accepting observer and each such observer has residue with an
     underlying `verified` or `unchanged` grade. An independent failure
@@ -2285,13 +2286,20 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `verified`: both judges accept and the final map completed without
     freezing the observer.
   - `verified_by_outcome` (WP-342; `verify.md` §4 step 5): `clang` accepts
-    and the verify report lists the observer in `verified_by_outcome` (a
-    `mismatch` of indeterminate findings only, as many as
-    `observers.verified_by_outcome`, each once, not rejected by the
-    agreement check; a report that disagrees with itself gives
-    `indeterminate:verify_report`), and the final map completed without
-    freezing the observer. Counted apart from `verified` in the transcript,
-    the result's `totals` and the history point, never summed with it.
+    and the verify report lists the observer in `verified_by_outcome`
+    (as many distinct observers as `observers.verified_by_outcome`, each
+    once, subject to the agreement and migration verdicts), and the final
+    map completed without freezing the observer. A mismatch may include
+    indeterminate findings and the exact removed and added findings of
+    cleared directive pairs (WP-492). Count a repeated pair once across
+    its written sites. Each site must have zero witnesses, each key must
+    belong to one pair and the number of keys must equal `nominations`,
+    `nominations_clear` and `findings - indeterminate` in `not_verified`.
+    For every waived mismatch, `keys` must equal `findings`. A count
+    alone supplies no waiver. The separate pattern-only waiver still
+    needs the matching residue and effective closed-world premise. Counted
+    apart from `verified` in the transcript, the result's `totals` and
+    the history point, never summed with it.
     Where the tier cannot apply (a frozen or unparsed unit) the unit is
     `indeterminate` with verify's cause, as before the tier.
   - `refused`: planning refused or withheld edits, a judge rejected a
