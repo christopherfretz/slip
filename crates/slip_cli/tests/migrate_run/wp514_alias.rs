@@ -42,7 +42,14 @@ fn accepted(root: &Path, result: &Value, count: usize) {
     assert!(rows(ladder, "pins").is_empty());
     assert_eq!(rows(alias, "sites").len(), count);
     assert_eq!(rows(ladder, "repairs").len(), count);
-    let first = &rows(ladder, "blame")[0];
+    // The directed repair fails on Intrinsic. Only after restoring the
+    // original nomination does the alias get its own comparison.
+    let [pair, import] = rows(ladder, "elements") else { panic!() };
+    assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+    assert_eq!(get_str(pair, "state"), Some("reverted"));
+    assert_eq!(rows(pair, "requesters").len(), count);
+    assert_eq!(get_str(import, "state"), Some("accepted"));
+    let first = &rows(ladder, "blame")[2];
     for r in rows(ladder, "repairs") {
         assert_eq!(get_str(r, "kind"), Some("old_spelling_alias"));
         assert_eq!(r.get("verify_round"), first.get("verify_round"));
@@ -73,7 +80,7 @@ fn wp514_split_directive_reaches_the_mover_through_the_trial() {
     let root = test_root("wp514-split");
     let result = run(&root, SPLIT, DIRECTIVE, &format!("{OLD}{USE}"), STAY, &[]);
     accepted(&root, &result, 2);
-    assert_eq!(get_u64(report(&result), "judge_rounds"), Some(2));
+    assert_eq!(get_u64(report(&result), "judge_rounds"), Some(4));
 }
 
 #[test]
@@ -305,6 +312,18 @@ fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
     let root = test_root("wp514-pinned-target");
     let other = format!("#include \"def.h\"\n#define SECOND\n{source}");
     let result = run(&root, &whole(), &source, &generated, STAY, &[("second.cpp", &other)]);
+    hard_repairs(&result, &generated, "AttributeSet", 1, &["route_unknown"]);
+    let pair = &rows(report(&result), "elements")[0];
+    assert_eq!(get_str(pair, "kind"), Some("directive_pair"));
+    assert_eq!(get_str(pair, "state"), Some("reverted"));
+
+    // Keep the same-batch pin control by placing the directive beyond
+    // the editor's reach. The second use must then ask for an alias.
+    let root = test_root("wp514-pinned-rebuilt");
+    let generated = format!("using namespace legacy;\n{generated}");
+    let source = "#include \"gen.inc\"\nusing namespace acme;\n";
+    let other = format!("#include \"def.h\"\n#define SECOND\n{source}");
+    let result = run(&root, &whole(), source, &generated, STAY, &[("second.cpp", &other)]);
     let repairs = hard_repairs(
         &result,
         &generated,
