@@ -4335,6 +4335,9 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+[WP-527](landed/migrate/WP-527.md) covers dependent argument names
+without a named anchor and the comparison of every delivered use.
+
 [WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
 when the admitting lookup gives no answer under `--site-ladders`.
 
