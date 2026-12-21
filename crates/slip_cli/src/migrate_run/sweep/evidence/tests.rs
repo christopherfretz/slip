@@ -379,3 +379,5 @@ fn wp517_split_preserves_a_trial_with_as_much_linked_help_as_harm() {
 }
 
 mod wp522;
+mod zz_review_solo_retry;
+mod zz_review_spent_wrap;
