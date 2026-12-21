@@ -116,7 +116,7 @@ int x=keep();
 }
 
 /// In m.cpp the first staying opening follows the directive. Trying
-/// ::acme makes choice ambiguous there and fails to name a namespace in
+/// `::acme` makes `choice` ambiguous there and fails to name a namespace in
 /// b.cpp. Neither reader supplies the R1 pair needed to try the guard.
 #[test]
 fn wp500_diagnostic_without_a_split_pair_skips_the_late_opening_guard() {
