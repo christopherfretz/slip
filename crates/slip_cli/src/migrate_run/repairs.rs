@@ -20,6 +20,11 @@ pub(super) const REPAIR_ORDER: [&str; 4] =
 
 #[derive(Clone, Default)]
 pub(super) struct Trials {
+    /// Predicted sites have no prior refutation of the base spelling.
+    widened: BTreeSet<Site>,
+    // Charge a rejected introduction to its exact requester without
+    // inventing a base failure for the ledger or terminal pin selection.
+    rejected_predictions: BTreeSet<Site>,
     pub exhausted: BTreeSet<Site>,
     pub hard: BTreeSet<Site>,
     attempted: BTreeSet<(Site, &'static str)>,
@@ -331,7 +336,8 @@ impl Trials {
         }
     }
 
-    pub fn charge_created(&self, ladders: &Ladders, blame: &mut super::blame::Round) {
+    pub fn charge_created(&mut self, ladders: &Ladders, blame: &mut super::blame::Round) {
+        self.rejected_predictions.clear();
         for (slot, owner) in &self.creators {
             if ladders.sites[slot].number() == 0 {
                 continue;
@@ -363,7 +369,13 @@ impl Trials {
                 }
             }
             for (at, readers) in requests {
-                blame.repair_vote(&at, &readers);
+                // A vote against a predicted insertion alone cannot
+                // refute the original spelling or authorize a pin there.
+                if self.widened.contains(&at) {
+                    self.rejected_predictions.insert(at);
+                } else {
+                    blame.repair_vote(&at, &readers);
+                }
             }
         }
     }
@@ -375,7 +387,7 @@ impl Trials {
         ladders: &Ladders,
         failures: &BTreeMap<Site, &'static str>,
     ) -> BTreeSet<Site> {
-        let mut rejected = BTreeSet::new();
+        let mut rejected = self.rejected_predictions.clone();
         for (slot, sources) in &self.origins {
             if ladders.sites[slot].number() == 0 {
                 continue;
@@ -424,17 +436,25 @@ impl Trials {
                     }
                 }
             }
-            failures.entry(source.clone()).or_insert("repair");
+            if self.widened.contains(source) {
+                self.skip(source, "old_spelling_alias");
+            } else {
+                failures.entry(source.clone()).or_insert("repair");
+            }
         }
         self.origins.retain(|at, sources| {
             if rejected.is_disjoint(sources) {
                 return true;
             }
             failures.remove(at);
+            for source in sources.iter() {
+                self.widened.remove(source);
+            }
             self.creators.remove(at);
             ladders.undo(at);
             false
         });
+        self.rejected_predictions.clear();
         !rejected.is_empty()
     }
 
@@ -445,6 +465,46 @@ impl Trials {
     ) -> bool {
         created.get(&Site::Insert(proposal.slot.0.clone())) == Some(&proposal.created)
             || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key)
+    }
+
+    /// Only try an import. A failed prediction must leave every other
+    /// repair, the base spelling and the pin set exactly as they were.
+    pub fn predict_alias(
+        &mut self,
+        cx: Context<'_>,
+        ladders: &mut Ladders,
+        at: &Site,
+        movers: &BTreeSet<Digest>,
+        pins: &BTreeSet<Digest>,
+        round: u64,
+    ) -> Result<Choice, &'static str> {
+        let Site::Range(r) = at else { return Err("not_base") };
+        let Some(l) = ladders.sites.get(at) else { return Err("not_base") };
+        if l.number() != 0
+            || l.unit.is_some()
+            || ladders.bodies.contains_key(r)
+            || ladders.dropped.contains_key(at)
+            || self.widened.contains(at)
+            || self.exhausted.contains(at)
+            || self.attempted.contains(&(at.clone(), "old_spelling_alias"))
+        {
+            return Err("unavailable");
+        }
+        let stays = |key: &Digest| !movers.contains(key) || pins.contains(key);
+        let target = alias_target(cx, r, true, &l.subjects, &stays).map_err(|_| "no_route")?;
+        let proposal = forwarder(cx, r, &stays, ladders, Some(target))
+            .filter(|p| Self::insert_import(&self.created, p, ladders))
+            .ok_or("no_free_anchor")?;
+        self.widened.insert(at.clone());
+        Ok(self.finish_choice(
+            at,
+            round,
+            "old_spelling_alias",
+            BTreeSet::new(),
+            (cx.table, movers, pins),
+            Vec::new(),
+            Some(proposal),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]

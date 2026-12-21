@@ -33,6 +33,12 @@ impl Memory {
         }
     }
 
+    pub(super) fn alias_spent(&self, base: &Choice) -> bool {
+        self.spent
+            .get(&base.fingerprint())
+            .is_some_and(|kinds| kinds.contains("old_spelling_alias"))
+    }
+
     pub(super) fn apply_spent(&self, at: &Site, trials: &mut Trials) {
         if let Some(spent) = self.bases.get(at).and_then(|id| self.spent.get(id)) {
             for &kind in spent {

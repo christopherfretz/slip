@@ -31,6 +31,7 @@ mod directives;
 mod evidence;
 pub(super) mod ledger;
 mod transition;
+mod widen;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
 
@@ -70,7 +71,15 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
-    pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
+    pub fn old_spellings(
+        &mut self,
+        table: &mut Physical,
+        enabled: bool,
+        ownership: &slip_model::transform::Ownership,
+    ) {
+        // An owned file may also have refused spellings (e.g. a paste).
+        // They can request an alias directly, but cannot seed a prediction.
+        table.old_readers.retain(|path, _| enabled && !ownership.is_owned(path));
         if enabled {
             self.survey.old_components = std::mem::take(&mut table.old_components);
         } else {
@@ -331,6 +340,7 @@ pub(super) struct Replan {
 pub(super) struct Trace {
     pub ledger: ledger::Ledger,
     cursor: cursor::Memory,
+    widening: widen::Widening,
     decisions: evidence::Decisions,
     replacement: Option<BTreeSet<Digest>>,
     saved: Option<Box<baseline::Saved>>,
@@ -756,6 +766,7 @@ impl Projection {
         let (mut changed, repairs) = self.step_sites(failures, round, limit, context);
         let mut adopted = BTreeMap::new();
         let mut units = BTreeMap::new();
+        let mut diagnosed = BTreeSet::new();
         for at in &repairs {
             let target = self.body_repair(at, round, failures);
             if self.trials.exhausted.contains(&target) {
@@ -801,10 +812,14 @@ impl Projection {
                         cx.table,
                         &self.ladders,
                         choice.introduction.as_ref(),
+                        None,
                     );
                     self.trace.ledger.audit.replay = replay;
                     id
                 });
+                if choice.kind == "old_spelling_alias" {
+                    diagnosed.insert(at);
+                }
                 if matches!(choice.kind, "forwarder" | "provisional" | "old_spelling_alias") {
                     continue;
                 }
@@ -839,6 +854,9 @@ impl Projection {
         }
         if let Some(cx) = context {
             self.hold_ties(cx.table, movers, round);
+            if !diagnosed.is_empty() {
+                self.widen_aliases(cx, movers, round, failures, diagnosed);
+            }
         }
         self.steps += u64::from(changed);
         changed
@@ -1145,7 +1163,7 @@ impl Projection {
                 "pending_pins",
                 Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
             ),
-            ("blame", Value::Array(self.blame.clone())),
+            ("blame", self.trace.widening.report(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
             ("withdrawal", self.withdrawal.json()),
             (
