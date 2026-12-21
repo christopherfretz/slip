@@ -438,6 +438,15 @@ impl Trials {
         !rejected.is_empty()
     }
 
+    fn insert_import(
+        created: &BTreeMap<Site, [Digest; 2]>,
+        proposal: &Import,
+        ladders: &mut Ladders,
+    ) -> bool {
+        created.get(&Site::Insert(proposal.slot.0.clone())) == Some(&proposal.created)
+            || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn choose(
         &mut self,
@@ -513,9 +522,7 @@ impl Trials {
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
-                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
-                    == Some(&proposal.created)
-                    || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
+                && Self::insert_import(&self.created, &proposal, ladders)
             {
                 kind = "forwarder";
                 import = Some(proposal);
@@ -523,9 +530,7 @@ impl Trials {
             } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
                 && let Ok(target) = alias
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some(target))
-                && (self.created.get(&Site::Insert(proposal.slot.0.clone()))
-                    == Some(&proposal.created)
-                    || ladders.insert_repair(std::slice::from_ref(&proposal.slot), proposal.key))
+                && Self::insert_import(&self.created, &proposal, ladders)
             {
                 kind = "old_spelling_alias";
                 import = Some(proposal);

@@ -1,15 +1,17 @@
-//! After the last choice, remove writes monotonically. No new candidate
-//! enters this phase, and every image still goes through the whole judge.
+//! After the last choice, propose file resets to the judgment ledger.
+//! No new candidate enters this phase. A harmful reset has one terminal
+//! recheck of the restored projection.
 use super::*;
 use crate::migrate_run::UnitTrack;
 use slip_reduce::fold::{FrozenFile, FrozenMapFailure, FrozenObserver, Physical};
 
-#[derive(Clone,Default)]
+#[derive(Clone, Default)]
 pub(super) struct Withdrawal {
     pub(super) readers: BTreeMap<Digest, FrozenObserver>,
     pub(super) entities: BTreeSet<Digest>,
     pub(super) rechecks: Vec<u64>,
     pub(super) events: Vec<Value>,
+    pub(super) file_event: Option<u64>,
     pub(super) start: Option<u64>,
     initial_readers: BTreeSet<Digest>,
     pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
@@ -344,6 +346,9 @@ impl Projection {
                     }
                 }
             }
+        }
+        if !affected.is_empty() {
+            self.withdrawal.file_event = Some(verdict.verify_round);
         }
         self.withdrawal.events.push(json_obj(vec![
             ("verify_round", json_u64(verdict.verify_round)),

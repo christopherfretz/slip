@@ -216,8 +216,8 @@ pub(crate) struct Baseline {
 #[derive(Default)]
 pub(crate) struct Ledger {
     pub(super) audit: evidence::Audit,
-    withdrawal:Option<Box<WithdrawalTrial>>,
-    pub(super) restored_withdrawal:Option<u64>,
+    withdrawal: Option<Box<WithdrawalTrial>>,
+    pub(super) restored_withdrawal: Option<u64>,
     pub refuted: BTreeMap<Choice, Refutation>,
     pub confirmed: BTreeMap<Choice, u64>,
     pub previous: Option<Baseline>,
@@ -229,53 +229,80 @@ pub(crate) struct Ledger {
 /// The physical choices of one ledger element live until its
 /// immediate recheck. The prior reader diagnosis remains in blame.
 struct WithdrawalTrial {
-    element:usize,
-    ladders:Ladders,
-    trials:Trials,
-    withdrawal:withdraw::Withdrawal,
-    evidence:usize,
-    explain:usize,
+    element: usize,
+    round: u64,
+    ladders: Ladders,
+    trials: Trials,
+    withdrawal: withdraw::Withdrawal,
+    evidence: usize,
+    explain: usize,
 }
 
 impl Projection {
-    pub(super) fn propose_withdrawal(&mut self,tracks:&[crate::migrate_run::UnitTrack],verdict:&publication::Verdict,table:&Physical,movers:&BTreeSet<Digest>,plan_round:u64,slots:withdraw::Refuted)->bool {
-        let mut readers:BTreeSet<_>=verdict.rejected.keys().copied().collect();
-        if readers.is_empty(){readers.clone_from(&slots.readers);}
-        let before=self.withdrawal.clone();
-        let ladders=self.ladders.clone();
-        let trials=self.trials.clone();
-        let evidence=self.evidence.len();
-        let explain=self.explain.len();
-        if !self.withdraw(tracks,verdict,table,movers,plan_round,slots){return false;}
-        let event=self.withdrawal.events.last_mut().expect("withdrawal event");
-        if readers.is_empty() || event.get("files").and_then(Value::as_array).is_none_or(<[_]>::is_empty) {
+    pub(super) fn propose_withdrawal(
+        &mut self,
+        tracks: &[crate::migrate_run::UnitTrack],
+        verdict: &publication::Verdict,
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
+        plan_round: u64,
+        slots: withdraw::Refuted,
+    ) -> bool {
+        let mut readers: BTreeSet<_> = verdict.rejected.keys().copied().collect();
+        if readers.is_empty() {
+            readers.clone_from(&slots.readers);
+        }
+        let before = self.withdrawal.clone();
+        let ladders = self.ladders.clone();
+        let trials = self.trials.clone();
+        let evidence = self.evidence.len();
+        let explain = self.explain.len();
+        if !self.withdraw(tracks, verdict, table, movers, plan_round, slots) {
+            return false;
+        }
+        let event = self.withdrawal.events.last_mut().expect("withdrawal event");
+        if readers.is_empty() || self.withdrawal.file_event != Some(verdict.verify_round) {
             return true;
         }
-        let removed=self.withdrawal.entities.difference(&before.entities).copied().collect();
-        let element=self.trace.ledger.audit.withdrawal(verdict.verify_round,&readers,removed);
-        if let Value::Object(fields)=event {fields.push(("element".into(),json_u64(element as u64)));}
-        self.trace.ledger.withdrawal=Some(Box::new(WithdrawalTrial{element,ladders,trials,withdrawal:before,evidence,explain}));
+        let removed = self.withdrawal.entities.difference(&before.entities).copied().collect();
+        let element = self.trace.ledger.audit.withdrawal(verdict.verify_round, &readers, removed);
+        if let Value::Object(fields) = event {
+            fields.push(("element".into(), json_u64(element as u64)));
+        }
+        self.trace.ledger.withdrawal = Some(Box::new(WithdrawalTrial {
+            element,
+            round: verdict.verify_round,
+            ladders,
+            trials,
+            withdrawal: before,
+            evidence,
+            explain,
+        }));
         true
     }
 
     /// A recheck has exactly one trial, so the ledger can charge
     /// every newly rejected reader to that file reset. Restore that
     /// exact projection once. The next comparison ends the pass.
-    pub(super) fn decide_withdrawal(&mut self)->bool {
-        let Some(trial)=self.trace.ledger.withdrawal.take() else {return false};
-        if !self.trace.ledger.audit.decide_withdrawal(trial.element){return false;}
-        self.ladders=trial.ladders;
-        self.trials=trial.trials;
+    pub(super) fn decide_withdrawal(&mut self) -> bool {
+        let Some(trial) = self.trace.ledger.withdrawal.take() else { return false };
+        if !self.trace.ledger.audit.decide_withdrawal(trial.element) {
+            return false;
+        }
+        self.ladders = trial.ladders;
+        self.trials = trial.trials;
         self.evidence.truncate(trial.evidence);
         self.explain.truncate(trial.explain);
-        self.withdrawal.readers=trial.withdrawal.readers;
-        self.withdrawal.entities=trial.withdrawal.entities;
-        self.withdrawal.retired=trial.withdrawal.retired;
-        let event=self.withdrawal.events.last_mut().unwrap();
-        self.trace.ledger.restored_withdrawal=event.get("verify_round").and_then(Value::as_u64);
-        if let Value::Object(fields)=event {
-            fields.push(("state".into(),Value::Str("reverted".into())));
-            fields.push(("reverted_at".into(),json_u64(self.last_round)));
+        let events = std::mem::take(&mut self.withdrawal.events);
+        let rechecks = std::mem::take(&mut self.withdrawal.rechecks);
+        self.withdrawal = trial.withdrawal;
+        self.withdrawal.events = events;
+        self.withdrawal.rechecks = rechecks;
+        let event = self.withdrawal.events.last_mut().unwrap();
+        self.trace.ledger.restored_withdrawal = Some(trial.round);
+        if let Value::Object(fields) = event {
+            fields.push(("state".into(), Value::Str("reverted".into())));
+            fields.push(("reverted_at".into(), json_u64(self.last_round)));
         }
         true
     }

@@ -44,6 +44,18 @@ pub(super) fn run_configured(
     options: &[&str],
     configure: impl FnOnce(&Path),
 ) -> Value {
+    run_with_report(root, limit, source, policy, additional, options, configure).0
+}
+
+pub(super) fn run_with_report(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    configure: impl FnOnce(&Path),
+) -> (Value, String) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -94,7 +106,7 @@ pub(super) fn run_configured(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
-    json::parse(&fs::read(summary).unwrap()).unwrap()
+    (json::parse(&fs::read(summary).unwrap()).unwrap(), out)
 }
 
 fn count(summary: &Value, name: &str) -> u64 {

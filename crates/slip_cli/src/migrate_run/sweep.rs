@@ -1560,11 +1560,11 @@ impl Projection {
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
             if self.decide_withdrawal() {
-                gate=Some(verdict);
+                gate = Some(verdict);
                 continue;
             }
             if self.trace.ledger.restored_withdrawal.is_some() && !clean {
-                gate=Some(verdict);
+                gate = Some(verdict);
                 break;
             }
             if choosing && blame.issue_stop().is_none() && !clean {
@@ -1707,8 +1707,14 @@ impl Projection {
             }
             // The default publication gate may freeze a reader. A subset
             // never inherits the old verdict, even in unshared files.
-            if !self.propose_withdrawal(basis.tracks, decision, context.table, &movers, basis.round, refuted)
-            {
+            if !self.propose_withdrawal(
+                basis.tracks,
+                decision,
+                context.table,
+                &movers,
+                basis.round,
+                refuted,
+            ) {
                 if decision.issues.iter().any(super::issues::Issue::ownership) {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {

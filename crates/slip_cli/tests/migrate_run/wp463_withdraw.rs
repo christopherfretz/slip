@@ -185,33 +185,49 @@ const SPLIT_INPUTS: [(&str, &str); 5] = [
 /// diagnostic belongs to the trial, not to the original request.
 #[test]
 fn wp518_withdrawal_does_not_break_clean_readers() {
-    let root=test_root("wp518-withdraw-cascade");
-    let summary=run_with_options(&root,"1",SPLIT_WRITER,"stay legacy::fixed\n",&SPLIT_INPUTS,&["--site-ladders"]);
-    let ladder=rows(&summary,"rounds")[0].get("site_ladders").unwrap();
-    let events=rows(ladder.get("withdrawal").unwrap(),"events");
-    let writer=rows(&summary,"units").iter().find(|r|get_str(r,"main_path").unwrap().ends_with("m.cpp")).unwrap().get("observer").unwrap();
+    let root = test_root("wp518-withdraw-cascade");
+    let summary = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        &SPLIT_INPUTS,
+        &["--site-ladders"],
+    );
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let events = rows(ladder.get("withdrawal").unwrap(), "events");
+    let writer = rows(&summary, "units")
+        .iter()
+        .find(|r| get_str(r, "main_path").unwrap().ends_with("m.cpp"))
+        .unwrap()
+        .get("observer")
+        .unwrap();
     for event in events {
-        assert_eq!(rows(event,"rejected_readers"),std::slice::from_ref(writer));
+        assert_eq!(rows(event, "rejected_readers"), std::slice::from_ref(writer));
     }
-    for reader in rows(&summary,"units") {
-        if reader.get("observer")!=Some(writer) {
-            assert_ne!(rows(reader,"refusal_reasons"),[Value::Str("verify_rejected".into())]);
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    for reader in rows(&summary, "units") {
+        assert!(get_u64(reader, "withdrawal_start_verify_round").is_none());
+        if reader.get("observer") == Some(writer) {
+            assert_eq!(rows(reader, "refusal_reasons"), [Value::Str("verify_rejected".into())]);
+        } else {
+            assert!(rows(reader, "refusal_reasons").is_empty(), "{reader:?}");
         }
     }
-    let [event]=events else {panic!("{events:?}")};
-    assert_eq!(get_str(event,"state"),Some("reverted"));
-    let trial=&rows(ladder,"elements")[get_u64(event,"element").unwrap() as usize];
-    assert_eq!(get_str(trial,"kind"),Some("withdrawal"));
-    assert_eq!(get_str(trial,"state"),Some("reverted"));
-    assert_eq!(get_u64(trial,"harmed"),Some(2));
-    assert_eq!(rows(trial,"readers"),std::slice::from_ref(writer));
-    let passes=rows(ladder,"blame");
-    let prior=passes.iter().find(|p|p.get("verify_round")==event.get("verify_round")).unwrap();
-    let restored=passes.last().unwrap();
-    assert_eq!(prior.get("overlay"),restored.get("overlay"));
-    assert_eq!(rows(prior,"refutations"),rows(restored,"refutations"));
-    assert_eq!(get_str(&summary,"stop_reason"),Some("verify_rejected"));
-    assert_eq!(summary.get("overlay"),Some(&Value::Null));
+    let [event] = events else { panic!("{events:?}") };
+    assert_eq!(get_str(event, "state"), Some("reverted"));
+    let trial = &rows(ladder, "elements")[get_u64(event, "element").unwrap() as usize];
+    assert_eq!(get_str(trial, "kind"), Some("withdrawal"));
+    assert_eq!(get_str(trial, "state"), Some("reverted"));
+    assert_eq!(get_u64(trial, "harmed"), Some(2));
+    assert_eq!(rows(trial, "readers"), std::slice::from_ref(writer));
+    let passes = rows(ladder, "blame");
+    let prior = passes.iter().find(|p| p.get("verify_round") == event.get("verify_round")).unwrap();
+    let restored = passes.last().unwrap();
+    assert_eq!(prior.get("overlay"), restored.get("overlay"));
+    assert_eq!(rows(prior, "refutations"), rows(restored, "refutations"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
 }
 
 /// The macro opening holds a static assertion. Its namespace survives
