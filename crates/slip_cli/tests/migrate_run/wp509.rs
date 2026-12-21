@@ -366,14 +366,29 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
         let vote = &rows(site, "refutations")[0];
         assert_eq!(get_u64(vote, "rung"), Some(1));
         assert_eq!(vote.get("verify_round"), first.get("verify_round"));
+        // WP-510 judges the follow again after its neighbour pins. The
+        // ledger then holds the later root for that same write.
+        let (judged, final_quality) = if quality == "follow" {
+            assert_eq!(error.get("evidence").unwrap().get("first"), Some(&Value::Bool(false)));
+            let retry = &rows(map, "blame")[2];
+            let [hit] = rows(retry, "refutations") else { panic!() };
+            assert_eq!(hit.get("target"), error.get("target"));
+            assert_eq!(hit.get("evidence").unwrap().get("first"), Some(&Value::Bool(true)));
+            let repeated = &rows(site, "refutations")[1];
+            assert_eq!(get_u64(repeated, "rung"), Some(1));
+            assert_eq!(repeated.get("verify_round"), retry.get("verify_round"));
+            (retry, "root")
+        } else {
+            (first, quality)
+        };
         let entry = ledger
             .iter()
             .find(|v| {
                 v.get("site") == error.get("target")
-                    && v.get("verify_round") == first.get("verify_round")
+                    && v.get("verify_round") == judged.get("verify_round")
             })
             .unwrap();
-        assert_eq!(get_str(entry, "quality"), Some(quality));
+        assert_eq!(get_str(entry, "quality"), Some(final_quality));
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");

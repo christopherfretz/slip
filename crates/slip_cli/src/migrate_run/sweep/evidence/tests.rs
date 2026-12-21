@@ -275,6 +275,35 @@ fn wp510_reversion_keeps_an_identity_still_required_by_an_accepted_element() {
 }
 
 #[test]
+fn wp510_only_the_newly_adopted_family_can_charge_a_trial() {
+    let (table, ladders) = fixture();
+    let victim = neighbour();
+    let place = SiteId::new(&ladders, &victim, &Rung::Base);
+    for already_stayed in [false, true] {
+        let mut audit = Audit::default();
+        let mut before = image(1, if already_stayed { &[A, PEER] } else { &[] });
+        before.accepted.insert(FIRST);
+        before.confirmed.insert(place.clone());
+        let mut after = image(2, &[A, PEER, B]);
+        after.rejected.insert(FIRST);
+        after.refuted.insert(place.clone());
+        let a = propose(&mut audit, &table, &ladders, 1, at(1), A);
+        let b = propose(&mut audit, &table, &ladders, 1, at(2), B);
+        let mut blame = blame::Round::default();
+        blame.binding(victim.clone(), false);
+        blame.first.insert(FIRST, blame::Target::Unedited(victim.clone()));
+        audit.measure(Some(&before), &after, &mut blame, &ladders, &table);
+        assert_eq!(audit.elements[a].harmed.contains(&FIRST), !already_stayed);
+        assert!(audit.elements[b].harmed.is_empty());
+        let links = if already_stayed { vec![] } else { vec![json_u64(a as u64)] };
+        for rows in [&blame.traced_sites, &blame.newly_rejected] {
+            let [row] = rows.as_slice() else { panic!("expected one observation") };
+            assert_eq!(row.get("elements"), Some(&Value::Array(links.clone())));
+        }
+    }
+}
+
+#[test]
 fn wp517_findings_charge_new_or_released_keys_once_and_only_in_their_reader() {
     let (table, ladders) = fixture();
     for releasing in [false, true] {
