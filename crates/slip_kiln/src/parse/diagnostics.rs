@@ -5,6 +5,8 @@ use kiln_diag::{DiagRecord, NoteKind, PrimaryRange, Subject, SubjectRole, TokenS
 use slip_model::{FileRef, MigrationDiagnostic};
 
 use super::DiagnosticInputs;
+mod expansion;
+pub(super) use expansion::Expansions;
 
 /// Which diagnostic data the caller needs for the last parse.
 #[derive(Debug)]
@@ -30,6 +32,9 @@ impl Capture {
 pub struct UnitEvidence {
     pub cut_short: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// On a completed ladder parse with errors, the first opening of each
+    /// named namespace in the image. A stopped parse has no such evidence.
+    pub openings: std::collections::BTreeMap<String, (Vec<u8>, u64)>,
 }
 
 /// One error, with the written sites that Kiln supplies in its record.
@@ -56,6 +61,8 @@ pub enum Kind {
     Frame,
     Range,
     Note,
+    Expansion,
+    StringizedToken,
 }
 
 impl UnitEvidence {
@@ -131,6 +138,53 @@ impl DiagnosticInputs {
                 _ => {}
             }
         }
+        if let Some(at) = expansion::invocation(&record.caret)
+            && let Some((index, path)) = self.by_buffer.get(&at.file)
+            && at.path == *path
+        {
+            self.expansions.append(record, at, &inputs[*index], &mut sites);
+        }
         sites
     }
+}
+
+/// Kiln's first opening, in translation-unit order. This is proposal
+/// information only. Every reader still judges the resulting image.
+pub fn namespace_openings(
+    unit: &crate::Unit<'_>,
+) -> std::collections::BTreeMap<String, (Vec<u8>, u64)> {
+    use crate::kiln::ast::{decl::DeclKind, types::TypeNames};
+    use crate::ranges::unit_order;
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut first = std::collections::BTreeMap::new();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.kind() != DeclKind::Namespace || node.name().is_empty() {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else {
+            continue;
+        };
+        let mut name = String::new();
+        ast.write_decl_name(d, true, &mut name);
+        let start = ext.full.lo;
+        first
+            .entry(name)
+            .and_modify(|old| {
+                if unit_order(sm, start, *old).is_lt() {
+                    *old = start;
+                }
+            })
+            .or_insert(start);
+    }
+    first
+        .into_iter()
+        .filter_map(|(name, start)| {
+            let pos = if start.is_macro() { sm.expansion_span(start).lo } else { start };
+            let (file, offset) = sm.offset_of(pos)?;
+            let path = unit.real_path(file)?;
+            Some((name, (path.to_vec(), u64::from(offset))))
+        })
+        .collect()
 }

@@ -1355,7 +1355,7 @@ fn parse_observer_hooked<R: Send>(
                 inputs,
                 tally,
                 value: None,
-                diagnostic_inputs: DiagnosticInputs::collect(fe, buffers),
+                diagnostic_inputs: DiagnosticInputs::collect(fe, buffers, false),
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
@@ -1384,7 +1384,8 @@ fn parse_observer_hooked<R: Send>(
             placement_discovery: std::sync::Mutex::default(),
         };
         let value = Some(f(&unit));
-        let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
+        let diagnostic_inputs =
+            capture.then(|| DiagnosticInputs::collect(fe, buffers, ladder)).flatten();
         Ok(Seen { inputs, tally, value, diagnostic_inputs })
     };
     FRONTEND_RUNS.set(observer_frontend_runs() + 1);
@@ -1518,11 +1519,12 @@ struct Seen<R> {
 
 struct DiagnosticInputs {
     errors: u32,
+    expansions: diagnostics::Expansions,
     by_buffer: BTreeMap<FileId, (usize, String)>,
 }
 
 impl DiagnosticInputs {
-    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers) -> Option<Self> {
+    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers, ladder: bool) -> Option<Self> {
         let errors = fe.diags.error_count();
         // An error that is held or captured may still be rolled back before
         // the driver adds this engine's final count to the report.
@@ -1534,7 +1536,12 @@ impl DiagnosticInputs {
             .filter(|&(file, _)| fe.sm.load_report(file).is_clean())
             .map(|(file, index)| (file, (index, fe.sm.file_name(file).to_owned())))
             .collect();
-        Some(Self { errors, by_buffer })
+        let expansions = if ladder {
+            diagnostics::Expansions::collect(fe)
+        } else {
+            diagnostics::Expansions::default()
+        };
+        Some(Self { errors, expansions, by_buffer })
     }
 
     fn append_diagnostics(
@@ -1959,6 +1966,7 @@ use crate::case_scratch;
 
 #[cfg(test)]
 mod tests {
+    mod expansion;
     use std::sync::Arc;
 
     use slip_model::hash::content_digest;
@@ -2094,6 +2102,7 @@ mod tests {
         let records = diag_records(&sm, &options, &sink.take());
         let source = super::DiagnosticInputs {
             errors: 1,
+            expansions: super::diagnostics::Expansions::default(),
             by_buffer: [(file, (0, sm.file_name(file).to_owned()))].into(),
         };
         let inputs =
@@ -2127,37 +2136,44 @@ mod tests {
         ";
         std::fs::write(root.join("main.cpp"), src).unwrap();
         let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
-        let options = ParseOptions {
-            pp_record: true,
-            written: true,
-            discard_marks: true,
-            ..Default::default()
-        };
-        let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
-            let refs = &unit.ast().written_refs;
-            assert!(refs.subst_discard_marked_len() > 0);
-            assert!(
-                refs.spec_misses()
-                    .iter()
-                    .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
-            );
-            (unit.verify_snapshot().unwrap(), refs.spec_misses().to_vec(), unit.private_main_file())
-        })
-        .unwrap();
-        let (bytes, misses, main) = value.unwrap();
-        let inputs = shard.inputs.unwrap();
-        let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
-            assert_eq!(unit.ast().written_refs.spec_misses(), misses);
-            assert_eq!(unit.private_main_file(), main);
-            assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
-            assert!(unit.pp_record().is_some());
-            // No comparison reads the independent discarded-only marks (§18.14.14).
-        });
+        for discard_marks in [true, false] {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                discard_marks,
+                ..Default::default()
+            };
+            let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
+                let refs = &unit.ast().written_refs;
+                assert_eq!(refs.subst_discard_marked_len() > 0, discard_marks);
+                assert!(
+                    refs.spec_misses()
+                        .iter()
+                        .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
+                );
+                (
+                    unit.verify_snapshot().unwrap(),
+                    refs.spec_misses().to_vec(),
+                    unit.private_main_file(),
+                )
+            })
+            .unwrap();
+            let (bytes, misses, main) = value.unwrap();
+            let inputs = shard.inputs.unwrap();
+            let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
+                assert_eq!(unit.ast().written_refs.spec_misses(), misses);
+                assert_eq!(unit.private_main_file(), main);
+                assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
+                assert!(unit.pp_record().is_some());
+                // No comparison reads the independent discarded-only marks (§18.14.14).
+            });
 
-        assert!(loaded.is_some());
-        assert!(
-            super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ()).is_none()
-        );
+            assert!(loaded.is_some());
+            assert!(
+                super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ())
+                    .is_none()
+            );
+        }
     }
 
     #[test]
@@ -2185,8 +2201,11 @@ mod tests {
         );
         let diagnostics = diag_records(&sm, &options, &sink.take());
         assert_eq!(diagnostics[0].notes.len(), 2);
-        let capture =
-            super::DiagnosticInputs { errors: 1, by_buffer: [(file, (0, name.to_owned()))].into() };
+        let capture = super::DiagnosticInputs {
+            errors: 1,
+            expansions: super::diagnostics::Expansions::default(),
+            by_buffer: [(file, (0, name.to_owned()))].into(),
+        };
         let input = FileRef {
             path: path_bytes(&path),
             size: source.len() as u64,

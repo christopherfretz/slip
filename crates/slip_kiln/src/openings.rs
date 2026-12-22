@@ -330,6 +330,26 @@ pub fn placement_admissible(
     kiln_driver::placement_admissible(ast, sm, pp, file, offset)
 }
 
+/// The opening and neighbours of a proposed cut under Kiln's A5 discovery
+/// options. A caller may use these to construct a candidate for the judge.
+/// This intentionally returns no certificate or placement assumptions.
+#[must_use]
+pub fn proposed_cut(unit: &Unit<'_>, file: FileId, offset: u32) -> Option<Placement> {
+    let evidence = kiln_driver::placement_admissible_with_options(
+        unit.ast(),
+        unit.sm(),
+        unit.pp_record()?,
+        file,
+        offset,
+        &PlacementOptions::with_a5_discover_all(),
+    )
+    .ok()?;
+    evidence
+        .assumptions
+        .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+        .then_some(evidence.placement)
+}
+
 pub use kiln_driver::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
 };

@@ -224,19 +224,27 @@ fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
 
 #[test]
 fn wp471_terminal_merge_is_unresolved_until_another_choice_is_available() {
-    // The first image cannot parse the stringized call. Pinning f
+    // The first image cannot parse the pasted call. Pinning f
     // exposes the hook merge only on the following comparison.
     let src = r"namespace legacy { int hook(int x){return x;} }
 namespace legacy { int spare(){return 0;} }
 namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 ";
     let files =
         [("b.cpp", "#include \"dep/d.h\"\n"), ("dep/d.h", "namespace acme { int hook(int); }\n")];
     for limit in ["1", "2"] {
         let root = test_root(&format!("wp471-terminal-merge-{limit}"));
-        let summary = run_with_options(&root, limit, src, "", &files, &["--site-ladders"]);
+        let summary = run_with_options(
+            &root,
+            limit,
+            src,
+            "",
+            &files,
+            &["--site-ladders", "--no-old-spelling-aliases"],
+        );
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         let passes = rows(report(&summary), "blame");
         assert_eq!(get_u64(&passes[0], "units_refuted"), Some(0));
@@ -269,13 +277,21 @@ fn wp471_terminal_spelling_with_confirmed_readers_is_unresolved() {
     let header = "namespace legacy { inline int f(int){return 0;} inline int f(double){return 1;} }
 static int g(){return legacy::f(ARG);}
 namespace legacy { inline int myfunc() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 inline int useIt() { return XX(legacy::myfunc()); }
 ";
     let src = "#define ARG 0\n#include \"shared.h\"\nnamespace legacy { int spare(){return 0;} }\n";
     let files = [("b.cpp", "#define ARG 1.1\n#include \"shared.h\"\n"), ("shared.h", header)];
     let root = test_root("wp471-terminal-spelling");
-    let summary = run_with_options(&root, "1", src, "", &files, &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "1",
+        src,
+        "",
+        &files,
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     assert_eq!(get_str(&summary, "stop_reason"), Some("unresolved_spelling"));
     assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));

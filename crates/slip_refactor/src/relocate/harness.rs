@@ -22,6 +22,38 @@ use super::blocks::{
 };
 use super::requalify::{self, Survey};
 
+/// Paste-only arguments need not have a written-reference row at all.
+/// Carry their actual operand locations from the same pre-image parse.
+#[must_use]
+pub fn pasted_arguments(unit: &Unit<'_>) -> Vec<u8> {
+    use slip_kiln::kiln::pp::{MadeKind, SpelledIn};
+    let Some(pp) = unit.pp_record() else { return Vec::new() };
+    let sm = unit.sm();
+    let mut files = BTreeMap::<&[u8], BTreeSet<u32>>::new();
+    for loc in pp.mades() {
+        let Some(made) = pp.made(sm, loc) else { continue };
+        if made.kind != MadeKind::Paste {
+            continue;
+        }
+        for &operand in made.operands {
+            if let SpelledIn::Arg(at) = pp.spelled_in(sm, operand)
+                && let Some((file, offset)) = sm.offset_of(at)
+                && let Some(path) = unit.real_path(file)
+            {
+                files.entry(path).or_default().insert(offset);
+            }
+        }
+    }
+    let mut e = slip_model::wire::Encoder::new();
+    for (path, offsets) in files {
+        e.bytes(path).count(offsets.len());
+        for offset in offsets {
+            e.uv(u64::from(offset));
+        }
+    }
+    e.into_bytes()
+}
+
 /// Environment variable that unlocks the harness-only migration path (`spec/migrate.md`
 /// §9 N-D2).
 pub const HARNESS_ENV: &str = "SLIP_HARNESS";
@@ -136,6 +168,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     // requalifier's claims are not a block plan's, WP-249), taken before the
     // requalifier's claims join it.
     let mut builder = MigrateClaimBuilder::new();
+    builder.site_ladders = judge_sites && site_ladders;
     if census {
         builder.enable_chains();
     }
@@ -146,7 +179,6 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     let mut block_plan = builder.clone();
     if judge_sites {
         builder.enable_judge_sites();
-        builder.site_ladders = site_ladders;
     }
     write_requalify_claims(
         unit,

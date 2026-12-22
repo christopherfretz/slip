@@ -278,6 +278,7 @@ fn unary_oper(op: UnaryOp) -> Option<OverloadedOperator> {
 
 /// Precomputed namespace-rule scope and per-context using-directive/declaration
 /// index for one translation unit (`m4-trusted-base-gaps.md` §3.1).
+#[derive(Default)]
 pub(crate) struct RuleScope {
     has_used_ns_rule: bool,
     /// `true` during step 1 (post-image walk), `false` during step 4 (pre-image walk).
@@ -337,20 +338,10 @@ impl RuleScope {
         )
     }
 
-    fn build(
-        ast: &Ast,
-        rules: &RuleTable,
-        is_post: bool,
-        used_ns_rules: &[Rule],
-        extra_enclosing: &[Digest],
-        carried_moved: &[Digest],
-    ) -> RuleScope {
-        let has_used_ns_rule = !used_ns_rules.is_empty();
-        let mut dest_keys: HashSet<Digest> = HashSet::new();
-        let mut source_keys: HashSet<Digest> = HashSet::new();
-        let mut target_keys: HashSet<Digest> = HashSet::new();
-        let mut enclosing_keys: HashSet<Digest> = extra_enclosing.iter().copied().collect();
-        let moved_keys: HashSet<Digest> = carried_moved.iter().copied().collect();
+    /// Same namespace identities as the judge, without building a second
+    /// lexical using-directive index for a census of written declarations.
+    pub(crate) fn namespaces(used_ns_rules: &[Rule]) -> Self {
+        let mut scope = Self::default();
         for r in used_ns_rules {
             if r.kind != KeyKind::Namespace {
                 continue;
@@ -369,10 +360,29 @@ impl RuleScope {
                 disc: r.disc,
             }
             .id();
-            dest_keys.insert(matched);
-            source_keys.insert(produced);
-            target_keys.insert(matched);
-            target_keys.insert(produced);
+            scope.dest_keys.insert(matched);
+            scope.source_keys.insert(produced);
+        }
+        scope
+    }
+
+    fn build(
+        ast: &Ast,
+        rules: &RuleTable,
+        is_post: bool,
+        used_ns_rules: &[Rule],
+        extra_enclosing: &[Digest],
+        carried_moved: &[Digest],
+    ) -> RuleScope {
+        let has_used_ns_rule = !used_ns_rules.is_empty();
+        let Self { dest_keys, source_keys, .. } = Self::namespaces(used_ns_rules);
+        let target_keys: HashSet<_> = dest_keys.union(&source_keys).copied().collect();
+        let mut enclosing_keys: HashSet<Digest> = extra_enclosing.iter().copied().collect();
+        let moved_keys: HashSet<Digest> = carried_moved.iter().copied().collect();
+        for r in used_ns_rules {
+            if r.kind != KeyKind::Namespace {
+                continue;
+            }
             if let Parent::Unit(p) = r.parent {
                 enclosing_keys.insert(p);
             }
@@ -508,7 +518,12 @@ impl RuleScope {
 
     /// Returns `(in_dest, in_source)` for `innermost_ns` and all of its
     /// enclosing ancestor namespaces.
-    fn ns_dest_source(&self, ast: &Ast, rules: &RuleTable, innermost_ns: DeclId) -> (bool, bool) {
+    pub(crate) fn ns_dest_source(
+        &self,
+        ast: &Ast,
+        rules: &RuleTable,
+        innermost_ns: DeclId,
+    ) -> (bool, bool) {
         let mut in_dest = false;
         let mut in_source = false;
         let mut cur = Some(innermost_ns);

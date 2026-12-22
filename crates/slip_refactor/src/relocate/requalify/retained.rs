@@ -153,7 +153,8 @@ impl Projection {
     }
 }
 
-/// Certifies a macro-opened root before the mapper publishes any cuts.
+/// Check a macro-opened root. Unproved ladder candidates need a complete
+/// projection too. They confer no certification on retained references.
 pub(in crate::relocate) fn check_root_cut(
     unit: &Unit<'_>,
     root: DeclId,
@@ -181,6 +182,14 @@ pub(in crate::relocate) fn check_root_cut(
         require_placed_members(session.unplaced_members())?;
         Ok(session)
     };
+    if segments.first_cut.as_ref().is_some_and(|cut| cut.proposed) {
+        // Construct the same projection under which Kiln supplied the
+        // proposed cut. Keep this session local: a retained spelling must
+        // still obtain its own proof or be compared in the new image.
+        return build(&PlacementOptions::with_a5_discover_all()).map(|_| ()).map_err(
+            |refusal: SplitSegmentRefusal| format!("split_projection:{:?}", refusal.reason),
+        );
+    }
     let certify =
         |session: &RequalSession<'_, '_>| certify_session(unit, session, &projection.segments, &[]);
     let (session, observed) = scoped_session(unit, build, certify);
@@ -1095,8 +1104,11 @@ pub(super) mod tests {
                 segments
                     .segments
                     .insert(0, RootSegment { lo: u64::from(at), hi: u64::from(at), side: Side::S });
-                segments.first_cut =
-                    Some(MacroRootCut { at: sm.loc(file, at), openings: vec![root, inner] });
+                segments.first_cut = Some(MacroRootCut {
+                    at: sm.loc(file, at),
+                    proposed: false,
+                    openings: vec![root, inner],
+                });
                 let projection =
                     Projection::from_openings(unit, &[(root, Some(&segments))]).unwrap();
                 assert_eq!(projection.edited, [root, inner]);

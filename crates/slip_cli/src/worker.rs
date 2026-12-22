@@ -1213,14 +1213,17 @@ pub(crate) fn encode_site_proposals(
         if let Some(key) = s.declaration {
             e.digest(&key);
         }
-        e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused)).count(s.found.len());
-        for (key, side) in &s.found {
-            match key {
-                Some(k) => {
-                    e.u8(1).digest(k).u8(encode_side(*side));
-                }
-                None => {
-                    e.u8(0).u8(encode_side(*side));
+        e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused));
+        for sides in [&s.found, &s.entities] {
+            e.count(sides.len());
+            for (key, side) in sides {
+                match key {
+                    Some(k) => {
+                        e.u8(1).digest(k).u8(encode_side(*side));
+                    }
+                    None => {
+                        e.u8(0).u8(encode_side(*side));
+                    }
                 }
             }
         }
@@ -1242,6 +1245,19 @@ pub(crate) fn encode_site_proposals(
         e.digest(key);
     }
     e.into_bytes()
+}
+
+fn decode_sides(
+    d: &mut slip_model::wire::Decoder<'_>,
+) -> Result<Vec<(Option<Digest>, slip_refactor::relocate::requalify::Side)>, String> {
+    let len = d.count().map_err(|e| e.to_string())?;
+    let mut sides = Vec::with_capacity(len);
+    for _ in 0..len {
+        let has_key = d.u8().map_err(|e| e.to_string())? != 0;
+        let key = if has_key { Some(d.digest().map_err(|e| e.to_string())?) } else { None };
+        sides.push((key, decode_side(d.u8().map_err(|e| e.to_string())?)?));
+    }
+    Ok(sides)
 }
 
 /// Decodes requalify [`SiteProposal`]s written by [`encode_site_proposals`].
@@ -1270,14 +1286,8 @@ pub(crate) fn decode_site_proposals(
         };
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
-        let found_len = d.count().map_err(|e| e.to_string())?;
-        let mut found = Vec::with_capacity(found_len);
-        for _ in 0..found_len {
-            let has_key = d.u8().map_err(|e| e.to_string())? != 0;
-            let key = if has_key { Some(d.digest().map_err(|e| e.to_string())?) } else { None };
-            let side = decode_side(d.u8().map_err(|e| e.to_string())?)?;
-            found.push((key, side));
-        }
+        let found = decode_sides(&mut d)?;
+        let entities = decode_sides(&mut d)?;
         let demanded_len = d.count().map_err(|e| e.to_string())?;
         let mut demanded = Vec::with_capacity(demanded_len);
         for _ in 0..demanded_len {
@@ -1303,6 +1313,7 @@ pub(crate) fn decode_site_proposals(
             declaration,
             found_breaks_h,
             found,
+            entities,
             found_refused,
             demanded,
             head,
@@ -1449,6 +1460,7 @@ fn map_shard_migrate_plan(
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let mut written = mp.physical.then(Vec::new);
+    let mut pasted = Vec::new();
     let mut loaded = base.map(|(_, id, overlay)| post::Loaded::new(overlay, *id));
     if let Some(l) = &mut loaded {
         l.index()?;
@@ -1506,6 +1518,9 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     written.as_mut(),
                 )?;
+                if mp.physical && mp.judge_sites {
+                    pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
+                }
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
                     rule,
@@ -1604,10 +1619,36 @@ fn map_shard_migrate_plan(
         });
 
         if let Some(dir) = &mp.sites_dir {
+            // The fold rejects an empty old-spelling inventory. Omit it.
+            if let Some(bytes) = &mut written
+                && !plan.old_names.is_empty()
+            {
+                let mut names = slip_model::wire::Encoder::new();
+                names.count(plan.old_names.len());
+                for row in plan.old_names {
+                    names
+                        .bytes(&row.path)
+                        .uv(row.lo)
+                        .uv(row.hi)
+                        .digest(&row.entity)
+                        .digest(&row.unit);
+                    names.count(row.components.len());
+                    for (lo, hi) in row.components {
+                        names.uv(lo).uv(hi);
+                    }
+                    names.bool(row.enumerator.is_some());
+                    if let Some(name) = row.enumerator {
+                        name.encode(&mut names);
+                    }
+                }
+                bytes.extend(names.into_bytes());
+            }
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
-            let judge = mp
-                .judge_sites
-                .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
+            let judge = mp.judge_sites.then(|| {
+                let mut raw = crate::migrate_run::judge_sites::encode(&plan.judge_sites);
+                raw.extend(pasted);
+                ("judge", raw)
+            });
             let census =
                 mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular)
@@ -1668,6 +1709,13 @@ impl VerifyTask {
             kept: None,
             published: HashSet::new(),
         }
+    }
+
+    /// Use the worker's diagnostic transport, including post-image
+    /// placement evidence for ladder jobs, in a worker serving this task.
+    pub fn configure_diagnostics(&mut self, args: &WorkerArgs) {
+        self.ladders = args.verify_ladders;
+        self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     }
 }
 
@@ -1762,6 +1810,7 @@ impl Task for VerifyTask {
         } else {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
+        let mut placement = crate::verify_diagnostics::Placement::default();
         let shard = verify_caching_diagnostics(
             store,
             job,
@@ -1770,6 +1819,7 @@ impl Task for VerifyTask {
             &mut self.published,
             capture.as_mut(),
             self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
+            self.ladders.then_some(&mut placement),
         );
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
@@ -1779,6 +1829,9 @@ impl Task for VerifyTask {
                     crate::verify_diagnostics::write(dir, job.plan, shard, &points)
                 }
                 Capture::Ladder(unit) => {
+                    let _ = crate::verify_diagnostics::write_placement(
+                        dir, job.plan, shard, &placement,
+                    );
                     crate::verify_diagnostics::write_ladder(dir, job.plan, shard, &unit)
                 }
             };
@@ -1892,11 +1945,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
-    task.verify.ladders = args.verify_ladders;
+    task.verify.configure_diagnostics(args);
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
     }
-    task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

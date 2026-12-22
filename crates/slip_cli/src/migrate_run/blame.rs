@@ -1,6 +1,7 @@
 //! WP-465. Join each piece of judge evidence independently against the exact
 //! image the worker read. No tokenization or lookup is done here.
 
+pub(super) mod directives;
 mod issues;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,13 +21,20 @@ use slip_reduce::ladder::{Ladders, Site};
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
 use crate::transform::store::StoreBlobs;
-use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
+use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
+
+type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 
 /// Facts from the adopted survey, including unchanged files omitted from
 /// the overlay. A declaration note can name a unit even when its name
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
+    pub directives: DirectivePaths,
+    pub alias_slots: BTreeSet<Site>,
+    pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
+    pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
@@ -56,6 +64,16 @@ impl Survey {
             let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
             let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
             let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_DIRECTIVES) {
+                let fact =
+                    slip_model::migrate::DirectivesFact::from_bytes(row).map_err(malformed)?;
+                for d in fact.entries {
+                    self.directives
+                        .entry((blob.file.clone(), d.file_offset))
+                        .or_default()
+                        .insert(d.nominated);
+                }
+            }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
@@ -90,7 +108,7 @@ impl Survey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Target {
+pub(super) enum Target {
     Edited(Site),
     Unit(Digest),
     Unedited(Site),
@@ -175,6 +193,7 @@ struct Interval<'a> {
     hi: u64,
     site: &'a Site,
     edited: bool,
+    delivery: bool,
 }
 
 type Intervals<'a> = BTreeMap<&'a [u8], Vec<Interval<'a>>>;
@@ -229,21 +248,58 @@ impl<'a> Index<'a> {
                 }
                 for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
                     let (lo, hi) = (*start, *end);
-                    this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    this.pre.entry(file).or_default().push(Interval {
+                        lo,
+                        hi,
+                        site,
+                        edited,
+                        delivery: true,
+                    });
                     let mapped = image
                         .find(file)
                         .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
                     if let Some((lo, hi)) = mapped {
-                        this.post.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                        this.post.entry(file).or_default().push(Interval {
+                            lo,
+                            hi,
+                            site,
+                            edited,
+                            delivery: true,
+                        });
                     }
                 }
             }
-            this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
+            if !edited && let Site::Range(r) = site {
+                for &(lo, hi) in survey.old_components.get(r).into_iter().flatten() {
+                    let kept = image
+                        .find(path)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((a, b)) = kept {
+                        for (rows, lo, hi) in [(&mut this.pre, lo, hi), (&mut this.post, a, b)] {
+                            rows.entry(path).or_default().push(Interval {
+                                lo,
+                                hi,
+                                site,
+                                edited,
+                                delivery: false,
+                            });
+                        }
+                    }
+                }
+            }
+            this.pre.entry(path).or_default().push(Interval {
+                lo,
+                hi,
+                site,
+                edited,
+                delivery: false,
+            });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
                 hi: post_hi,
                 site,
                 edited,
+                delivery: false,
             });
         }
         this
@@ -309,18 +365,70 @@ impl<'a> Index<'a> {
                 continue;
             }
             let at = Address { path, lo: site.lo.into(), hi: site.hi.into(), post: true };
+            if matches!(site.kind, Kind::Caret | Kind::Subject)
+                && let Some(at) = self.survey.directive_sites.get(&(path.clone(), at.lo))
+            {
+                found.unchanged.entry(0).or_default().insert(at.clone());
+                continue;
+            }
             let rank = match site.kind {
                 Kind::Subject | Kind::Caret => 0,
                 Kind::Frame => 1,
                 Kind::Declaration => {
+                    // A later conflict can point only to the import in
+                    // a declaration note. The import is an actual edit
+                    // with recorded origins, unlike a bare declaration.
+                    for row in self.post.get(at.path).into_iter().flatten() {
+                        if row.edited
+                            && self.survey.alias_slots.contains(row.site)
+                            && at.names(row.lo, row.hi)
+                        {
+                            found.edited.entry(2).or_default().insert(row.site.clone());
+                        }
+                    }
                     self.declaration(&mut found, at);
                     continue;
                 }
-                Kind::Range | Kind::Note => continue,
+                Kind::Range | Kind::Note | Kind::Expansion | Kind::StringizedToken => continue,
             };
             self.add(&mut found, at, rank);
         }
         found.resolve()
+    }
+
+    /// The sidecar's operands and invocation are post-image coordinates.
+    /// A body delivery mapped to a call is not itself a write in the call.
+    fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
+        let invocation = d.sites.iter().find(|s| s.kind == Kind::Expansion)?;
+        let file = &invocation.file;
+        if self.content(&file.path, true)
+            != Some(Content { size: file.size, content: file.content })
+        {
+            return None;
+        }
+        let lo = u64::from(invocation.lo);
+        let hi = u64::from(invocation.hi);
+        let tokens: BTreeSet<_> = d
+            .sites
+            .iter()
+            .filter(|s| s.kind == Kind::StringizedToken && s.file == *file && s.lo == s.hi)
+            .map(|s| u64::from(s.lo))
+            .filter(|at| (lo..hi).contains(at))
+            .collect();
+        let mut hits = BTreeSet::new();
+        for span in self.post.get(file.path.as_slice())? {
+            if span.edited
+                && !span.delivery
+                && span.lo < span.hi
+                && lo <= span.lo
+                && span.hi <= hi
+                && (tokens.is_empty() || tokens.range(span.lo..span.hi).next().is_some())
+            {
+                hits.insert(span.site.clone());
+            }
+        }
+        let via = if tokens.is_empty() { "expansion" } else { "stringized_tokens" };
+        (!hits.is_empty()).then_some((via, hits))
     }
 
     fn finding(&self, f: &Finding) -> Target {
@@ -332,6 +440,19 @@ impl<'a> Index<'a> {
             let path = mark.file.as_slice();
             if self.content(path, post) != Some(point.buffer) || point.offset >= point.buffer.size {
                 return Target::Unattributed;
+            }
+            // Kiln locates a changed string literal at the invocation.
+            // A unique live stringized argument of that exact invocation
+            // can be tried at its next rung. Ambiguity stays unattributed.
+            if !post
+                && mark.node == "StringLiteral"
+                && let Some(args) = self.survey.stringized.get(&(path.to_vec(), point.offset))
+                && let Some(intervals) = self.pre.get(path)
+            {
+                for span in intervals.iter().filter(|span| span.edited && args.contains(span.site))
+                {
+                    found.edited.entry(1).or_default().insert(span.site.clone());
+                }
             }
             located = true;
             self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);
@@ -423,8 +544,40 @@ fn run_wide(
     ])
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Signals {
+    pub readers: BTreeSet<Digest>,
+    pub helped: BTreeSet<Digest>,
+    pub first: Option<bool>,
+    pub vote: bool,
+}
+
+impl Signals {
+    fn diagnostic(&mut self, reader: Digest, first: bool) {
+        self.first = Some(first || self.first == Some(true));
+        if first {
+            self.helped.insert(reader);
+        }
+    }
+
+    pub fn quality(&self) -> super::sweep::ledger::Quality {
+        use super::sweep::ledger::Quality;
+        match (self.vote, self.first) {
+            (true, _) => Quality::Vote,
+            (_, Some(true)) => Quality::Root,
+            (_, Some(false) | None) => Quality::Follow,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Round {
+    pub sites: BTreeMap<Site, Signals>,
+    pub declarations: BTreeMap<Digest, Signals>,
+    pub first: BTreeMap<Digest, Target>,
+    pub newly_rejected: Vec<Value>,
+    pub elements: Vec<Value>,
+    pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
@@ -449,6 +602,20 @@ impl Round {
 
     fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
         let name = target.name();
+        let signals = match &target {
+            Target::Edited(at) | Target::Unedited(at) => {
+                Some(self.sites.entry(at.clone()).or_default())
+            }
+            Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+            Target::Unattributed => None,
+        };
+        if let Some(signals) = signals {
+            signals.readers.extend(reader);
+            if matches!(reason, "finding" | "binding" | "spelling") {
+                signals.vote = true;
+                signals.helped.extend(reader);
+            }
+        }
         let value = match target {
             Target::Edited(site) | Target::Unedited(site) => {
                 let value = location(&site);
@@ -496,8 +663,16 @@ impl Round {
             if let Some(unit) = evidence.get(&id) {
                 self.diagnostics(id, unit, &index, ladders);
             }
-            for f in report.ladder_findings(&id) {
-                self.add(Some(id), "finding", index.finding(f), finding_detail(f));
+            let findings = report.ladder_findings(&id);
+            let pairs = index.split_pairs(findings);
+            for (i, f) in findings.iter().enumerate() {
+                let target = if let Some((at, pair)) = pairs.get(&i) {
+                    self.splits.entry(at.clone()).or_default().insert(pair.clone());
+                    Target::Edited(at.clone())
+                } else {
+                    index.finding(f)
+                };
+                self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
@@ -515,7 +690,7 @@ impl Round {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
         let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
-        diagnostics.sort_unstable_by(|(_, a), (_, b)| {
+        diagnostics.sort_by(|(_, a), (_, b)| {
             let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
             a.message.cmp(&b.message).then_with(|| {
                 a.sites
@@ -524,10 +699,10 @@ impl Round {
                     .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
             })
         });
-        for (n, d) in diagnostics {
-            let target = index.diagnostic(d);
+        for (ordinal, d) in diagnostics {
+            let mut target = index.diagnostic(d);
             if let Target::Unit(key) = target
-                && let Some(tags) = self.tags.remove(&(id, n))
+                && let Some(tags) = self.tags.remove(&(id, ordinal))
             {
                 for (writer, at) in tags {
                     if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
@@ -535,7 +710,43 @@ impl Round {
                     }
                 }
             }
-            self.add(Some(id), "diagnostic", target, diagnostic_detail(d));
+            let first = ordinal == 0;
+            let mut detail = diagnostic_detail(d);
+            if let Value::Object(fields) = &mut detail {
+                fields.push(("first".into(), Value::Bool(first)));
+            }
+            if target == Target::Unattributed
+                && let Some((via, hits)) = index.expansion(d)
+            {
+                if let Value::Object(fields) = &mut detail {
+                    fields.push(("via".into(), Value::Str(via.into())));
+                    fields.push(("hit_count".into(), json_u64(hits.len() as u64)));
+                }
+                if hits.len() > 1 {
+                    // One diagnostic can refute several live writes. None
+                    // of those sites alone owns the first diagnostic.
+                    for at in hits {
+                        self.sites.entry(at.clone()).or_default().diagnostic(id, first);
+                        self.add(Some(id), "diagnostic", Target::Edited(at), detail.clone());
+                    }
+                    continue;
+                }
+                target = Target::Edited(hits.into_iter().next().unwrap());
+            }
+            if first {
+                self.first.insert(id, target.clone());
+            }
+            let signals = match &target {
+                Target::Edited(at) | Target::Unedited(at) => {
+                    Some(self.sites.entry(at.clone()).or_default())
+                }
+                Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
+                Target::Unattributed => None,
+            };
+            if let Some(signals) = signals {
+                signals.diagnostic(id, first);
+            }
+            self.add(Some(id), "diagnostic", target, detail);
         }
     }
 
@@ -582,6 +793,8 @@ impl Round {
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
             ("run_wide", evidence),
+            ("newly_rejected", Value::Array(std::mem::take(&mut self.newly_rejected))),
+            ("trial_elements", Value::Array(std::mem::take(&mut self.elements))),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
@@ -794,9 +1007,11 @@ mod tests {
             file: PATH.to_vec(),
             line: 99,
             column: 999,
-            source: column
-                .checked_sub(1)
-                .map(|offset| SourcePoint { offset, buffer: content(bytes) }),
+            source: column.checked_sub(1).map(|offset| SourcePoint {
+                offset,
+                buffer: content(bytes),
+                directive: None,
+            }),
             ..Mark::default()
         };
         Finding {
@@ -808,6 +1023,29 @@ mod tests {
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
         }
+    }
+
+    #[test]
+    fn wp500_a_whole_nomination_is_not_a_split_even_with_matching_marks() {
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.directives.entry((PATH.to_vec(), 2)).or_default().insert(vec![b"legacy".to_vec()]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // Enclose only the write at 4..5, which becomes 7..9 in the image.
+        let mut old = finding(3, 0);
+        old.kind = FindingKind::Removed;
+        old.location.as_mut().unwrap().pre.source.as_mut().unwrap().directive = Some((6, false));
+        let mut new = finding(0, 6);
+        new.kind = FindingKind::Added;
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().directive = Some((10, false));
+        let pair = |n: Finding| index.split_pairs(&[old.clone(), n]);
+        assert!(pair(new.clone()).is_empty());
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().directive = Some((10, true));
+        let both = pair(new.clone());
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[&0].0, range(4));
+        assert_eq!(both[&0], both[&1]);
+        new.location.as_mut().unwrap().post.source.as_mut().unwrap().buffer = content(PRE);
+        assert!(pair(new).is_empty());
     }
 
     #[test]
@@ -945,6 +1183,101 @@ mod tests {
     }
 
     #[test]
+    fn wp509_expansion_roots_require_live_writes_in_the_exact_buffer() {
+        use super::super::sweep::ledger::Quality;
+        let (mut survey, image, ladders, movers) = fixture();
+        survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let judge = |d| {
+            let mut round = Round::default();
+            let unit = UnitEvidence { diagnostics: vec![d], ..UnitEvidence::default() };
+            round.diagnostics(READER, &unit, &index, &ladders);
+            round
+        };
+        let mut both = diag(&[(Kind::Expansion, 1)]);
+        both.sites[0].hi = 9;
+        let round = judge(both.clone());
+        assert_eq!(round.failures.len(), 2);
+        assert!(!round.first.contains_key(&READER));
+        for at in [range(0), range(4)] {
+            assert_eq!(round.sites[&at].quality(), Quality::Root);
+            assert_eq!(round.sites[&at].first, Some(true));
+            assert_eq!(round.sites[&at].helped, BTreeSet::from([READER]));
+        }
+        let mut exact = both.clone();
+        exact.sites.extend(diag(&[(Kind::Caret, 7)]).sites);
+        let round = judge(exact);
+        assert_eq!(round.first[&READER], Target::Edited(range(4)));
+        assert_eq!(round.sites.len(), 1);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        // A stale image, a partial crossing, or an invocation containing
+        // only a body delivery cannot nominate an argument.
+        let mut stale = both.clone();
+        stale.sites[0].file.content = KEY;
+        assert!(judge(stale).unattributed.contains(&READER));
+        for (lo, hi) in [(2, 8), (9, 12)] {
+            both.sites[0].lo = lo;
+            both.sites[0].hi = hi;
+            assert!(judge(both.clone()).unattributed.contains(&READER));
+        }
+    }
+
+    #[test]
+    fn wp509_multi_hit_follow_never_claims_help_or_downgrades_a_root() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "a".into();
+        let mut both = diag(&[(Kind::Expansion, 1)]);
+        both.sites[0].hi = 9;
+        both.message = "z".into();
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, both.clone()], ..Default::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index, &ladders);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER]));
+        let later = &round.sites[&range(4)];
+        assert_eq!(later.readers, BTreeSet::from([READER]));
+        assert_eq!(later.first, Some(false));
+        assert_eq!(later.quality(), Quality::Follow);
+        assert!(later.helped.is_empty());
+
+        let other = Digest([17; 32]);
+        unit.diagnostics = vec![both];
+        round.diagnostics(other, &unit, &index, &ladders);
+        assert!(!round.first.contains_key(&other));
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER, other]));
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+    }
+
+    #[test]
+    fn wp509_root_is_the_first_emitted_diagnostic_in_any_reader() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "z".into();
+        let later = diag(&[(Kind::Frame, 7)]);
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, later.clone()], ..UnitEvidence::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index, &ladders);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Follow);
+        assert!(round.sites[&range(4)].helped.is_empty());
+        unit.diagnostics = vec![later];
+        let other = Digest([17; 32]);
+        round.diagnostics(other, &unit, &index, &ladders);
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
+    }
+
+    #[test]
     fn wp465_order_and_multiplicity_do_not_change_blame_or_coverage() {
         let (survey, image, ladders, movers) = fixture();
         let index = Index::new(&survey, &image, &ladders, &movers);
@@ -955,7 +1288,8 @@ mod tests {
             diag(&[(Kind::Caret, 2)]),
         ];
         let run = |errors: Vec<Diagnostic>| {
-            let unit = UnitEvidence { cut_short: true, diagnostics: errors };
+            let unit =
+                UnitEvidence { cut_short: true, diagnostics: errors, ..UnitEvidence::default() };
             let mut round = Round::default();
             round.coverage(&Evidence::from([(READER, unit.clone())]));
             round.diagnostics(READER, &unit, &index, &ladders);
@@ -979,7 +1313,7 @@ mod tests {
         let mut round = Round::default();
         round.coverage(&Evidence::from([(
             READER,
-            UnitEvidence { cut_short: true, diagnostics: vec![] },
+            UnitEvidence { cut_short: true, diagnostics: vec![], ..UnitEvidence::default() },
         )]));
         assert_eq!(round.no_verdict, BTreeSet::from([READER]));
         assert!(!round.can_accept());
@@ -1088,6 +1422,7 @@ mod tests {
         let evidence = Evidence::from([(
             READER,
             UnitEvidence {
+                openings: BTreeMap::new(),
                 cut_short: false,
                 diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
             },
@@ -1145,9 +1480,12 @@ mod tests {
 
         // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
         // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.
+        // Caret 5 sorts before caret 9. Ledger credit and tags both use the
+        // original ordinal, even though the unit sorts first in the report.
         let evidence = Evidence::from([(
             READER,
             UnitEvidence {
+                openings: BTreeMap::new(),
                 cut_short: false,
                 diagnostics: vec![
                     diag(&[(Kind::Caret, 9)]),
@@ -1160,6 +1498,9 @@ mod tests {
             round.tags.insert((READER, tag_ordinal), BTreeSet::from([(KEY, range(2))]));
             round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
             assert!(round.units.contains_key(&KEY));
+            assert_eq!(round.rows[0].get("blame"), Some(&Value::Str("unit".into())));
+            assert_eq!(round.first[&READER], Target::Unattributed);
+            assert!(!round.declarations[&KEY].helped.contains(&READER));
             round.place_tag_repairs();
             assert_eq!(round.units.contains_key(&KEY), !permit, "ordinal {tag_ordinal}");
             assert_eq!(round.failures.contains_key(&range(2)), permit, "ordinal {tag_ordinal}");

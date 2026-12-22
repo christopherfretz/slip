@@ -71,10 +71,47 @@ pub fn read(
 
 pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
 
-pub(crate) type Evidence = std::collections::BTreeMap<Digest, UnitEvidence>;
+pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 
-const KINDS: &[Kind] =
-    &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];
+/// Post-image placement is report evidence only. Never infer it from the
+/// capped section 48 samples or alter the judge verdict if it is absent.
+#[derive(Default)]
+pub(crate) struct Evidence {
+    pub diagnosed: Diagnostics,
+    pub created: std::collections::BTreeSet<(Digest, Digest)>,
+    pub placement: std::collections::BTreeMap<Digest, bool>,
+    pub missing: bool,
+}
+
+impl Evidence {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn observe(&mut self, rows: Option<Vec<(Digest, bool)>>) {
+        if let Some(rows) = rows {
+            for (key, moved) in rows {
+                self.placement.entry(key).and_modify(|m| *m &= moved).or_insert(moved);
+            }
+        } else {
+            self.missing = true;
+        }
+    }
+}
+
+mod placement;
+pub(crate) use placement::{Placement, read_placement, write_placement};
+
+const KINDS: &[Kind] = &[
+    Kind::Subject,
+    Kind::Declaration,
+    Kind::Caret,
+    Kind::Frame,
+    Kind::Range,
+    Kind::Note,
+    Kind::Expansion,
+    Kind::StringizedToken,
+];
 
 /// Bind every site to an input of this exact verify shard. Even a record
 /// without a single usable site must survive the trip to the judge.
@@ -106,6 +143,13 @@ pub(crate) fn write_ladder(
                 .ok_or_else(|| std::io::Error::other("unknown site kind"))?;
             e.uv(kind as u64).uv(input as u64).uv(u64::from(site.lo)).uv(u64::from(site.hi));
         }
+    }
+    e.count(unit.openings.len());
+    for (name, (path, offset)) in &unit.openings {
+        let input = inputs
+            .binary_search_by(|f| f.path.cmp(path))
+            .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
+        e.str(name).uv(input as u64).uv(*offset);
     }
     let path = dir.join(format!("{id}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
@@ -146,8 +190,20 @@ pub(crate) fn read_ladder(
         }
         diagnostics.push(Diagnostic { message, sites });
     }
+    let mut openings = std::collections::BTreeMap::new();
+    for _ in 0..d.count().ok()? {
+        let name = d.str().ok()?.to_owned();
+        let file = shard.inputs.as_ref()?.get(usize::try_from(d.uv().ok()?).ok()?)?;
+        let offset = d.uv().ok()?;
+        if cut_short
+            || offset >= file.size
+            || openings.insert(name, (file.path.clone(), offset)).is_some()
+        {
+            return None;
+        }
+    }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics })
+    Some(UnitEvidence { cut_short, diagnostics, openings })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the
@@ -163,7 +219,7 @@ pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
             sites: Vec::new(),
         })
         .collect();
-    UnitEvidence { cut_short: true, diagnostics }
+    UnitEvidence { cut_short: true, diagnostics, ..UnitEvidence::default() }
 }
 
 /// Only the verdict's ordinary display fields go into SHRD. Keep Kiln's
@@ -186,6 +242,10 @@ fn write_sources(
             e.bool(mark.source.is_some());
             if let Some(p) = mark.source {
                 e.uv(p.offset).uv(p.buffer.size).digest(&p.buffer.content);
+                e.bool(p.directive.is_some());
+                if let Some((end, split)) = p.directive {
+                    e.uv(end).bool(split);
+                }
             }
         }
     }
@@ -223,7 +283,16 @@ pub(crate) fn restore_sources(
                 if offset >= buffer.size || mark.file.is_empty() {
                     return None;
                 }
-                points.push((mark, SourcePoint { offset, buffer }));
+                let directive = if d.bool().ok()? {
+                    let end = d.uv().ok()?;
+                    if end <= offset || end > buffer.size {
+                        return None;
+                    }
+                    Some((end, d.bool().ok()?))
+                } else {
+                    None
+                };
+                points.push((mark, SourcePoint { offset, buffer, directive }));
             }
         }
     }

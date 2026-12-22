@@ -185,6 +185,7 @@ struct RoundSummary {
     placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     ladder_report: Option<Value>,
+    rung_zero_findings: BTreeMap<Digest, (usize, usize)>,
     /// WP-250: the publication gate's reading of a stop's image.
     publication: Option<GateRecord>,
     fold_error: Option<String>,
@@ -258,6 +259,7 @@ type HeadObligations = BTreeSet<(Vec<u8>, u64, Vec<u8>, Digest)>;
 #[derive(Clone, Debug, Default)]
 struct UnitRound {
     round: u64,
+    withdrawal_start: Option<u64>,
     refusal_reasons: BTreeSet<String>,
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
@@ -591,6 +593,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     )> = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::default();
 
@@ -598,7 +601,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut bank: Option<passes::Bank> = None;
     let mut pass_log = passes::Log::default();
     let mut saved_tracks = None;
-    let mut frames = Vec::new();
+    let mut frames: Vec<passes::Frame> = Vec::new();
     let mut final_declared = None;
     let part_loader = StoreBasisParts(&store);
 
@@ -721,6 +724,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wrap_causes: BTreeMap::new(),
                     placement_assumptions: BTreeMap::new(),
                     ladder_report: None,
+                    rung_zero_findings: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     publication: None,
                     fold_error: Some(reason.clone()),
@@ -1029,6 +1033,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
+            let table = fold_out.physical.as_mut().expect("ladder fold");
+            pass.old_spellings(table, !a.no_old_spelling_aliases);
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the
             // complete physical stay set for a shared definition.
@@ -1068,7 +1074,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &basis,
                 id,
                 &mut offers,
-                &fold_out.mover_units,
+                &fold_out,
                 repairs::Context { table, rule: &rule },
                 |extra, created| {
                     build_declared_with_repairs(
@@ -1121,7 +1127,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &result.ladders,
                         a.assert_flatten_i4,
                     )?;
-                    let stays = result
+                    let stays: BTreeSet<_> = result
                         .pins
                         .union(&result.withdrawn)
                         .copied()
@@ -1131,16 +1137,62 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if let Some(first) = &final_fold {
                         cumulative.residents.clone_from(&first.residents);
                     }
-                    let created = sweep_created.union(&result.created).copied().collect();
-                    let declared = build_declared_with_repairs(
-                        &rule,
-                        &ownership,
-                        &cumulative,
-                        &store,
-                        &strict_surveys,
-                        &stays,
-                        &created,
-                    )?;
+                    let pass = round - sweep_replans;
+                    let prior = frames.last().map(|f| &f.creations);
+                    let prospective = prior
+                        .cloned()
+                        .unwrap_or_default()
+                        .advance(
+                            pass,
+                            &flat,
+                            &result.trials,
+                            &result.created,
+                            &result.created_units,
+                        )
+                        .map_err(Failure::Input)
+                        .and_then(|creations| {
+                            // Local verification covered the entire input to this pass.
+                            // Only original units have cover records in T(0).
+                            let units = prior.map(passes::Creations::units).unwrap_or_default();
+                            cumulative.stay_set.kept.retain(|k| !units.contains(k));
+                            cumulative
+                                .stay_set
+                                .local_kept
+                                .retain(|l| !units.contains(&local_unit_key(&l.key, &l.file)));
+                            #[cfg(test)]
+                            if pass == 2 && std::env::var("WP530_CASE").as_deref() == Ok("abandon")
+                            {
+                                // Simulate a pass-1 stayer arriving without its creation link.
+                                cumulative.stay_set.kept.push(*units.first().unwrap());
+                            }
+                            let declared = build_declared_with_repairs(
+                                &rule,
+                                &ownership,
+                                &cumulative,
+                                &store,
+                                &strict_surveys,
+                                &stays.difference(&units).copied().collect(),
+                                &creations.keys(),
+                            )?;
+                            Ok((creations, declared))
+                        });
+                    let Some((creations, declared)) =
+                        passes::reconcile(pass, prospective, &mut result.stop)?
+                    else {
+                        pass_log.record(
+                            &result,
+                            0,
+                            elapsed_ns(round_start),
+                            "abandoned",
+                            bank.as_ref().map(|b| b.id),
+                        );
+                        if let Some(saved) = saved_tracks.take() {
+                            (tracks, frozen) = saved;
+                        } else {
+                            "verify_rejected".clone_into(&mut final_stop_reason);
+                        }
+                        break;
+                    };
                     let verify = result.gate.as_ref().expect("judged winner").verify_round;
                     let mut accepted = true;
                     let local_id = *judged;
@@ -1150,7 +1202,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             accepted = false;
                             state = "no_advance";
                         } else if let Some(built) =
-                            passes::combined(&store, &flat, &prior.overlay, image)?
+                            passes::combined(&store, &flat, prior, image, &creations)?
                         {
                             published = built;
                             *judged = store
@@ -1165,7 +1217,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             }
                         } else {
                             accepted = false;
-                            "unprojectable_obligations".clone_into(&mut result.stop);
+                            result.stop = creations.unprojectable(pass);
                         }
                     }
                     if accepted {
@@ -1183,8 +1235,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         frames.push(passes::Frame {
                             map_round: round,
                             base: bank.take(),
-                            trials: std::mem::take(&mut result.trials),
-                            prior_created: sweep_created.clone(),
+                            creations,
                             ladders: std::mem::take(&mut result.ladders),
                             offers,
                             retained,
@@ -1198,11 +1249,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 .collect(),
                             stayed: stays.clone(),
                         });
+                        result.created = declared.created().iter().copied().collect();
                         final_declared = Some(declared);
                         state = "banked";
                         gained = fold_out.mover_units.iter().filter(|k| !stays.contains(*k)).count()
                             as u64;
-                        result.created = created;
                         advance = round - sweep_replans < a.passes;
                     }
                 } else if result.stop == "no_advance" || result.stop == "base_verified" {
@@ -1224,6 +1275,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let all_movers = (result.stop == "base_verified")
                 .then(|| fold_out.mover_units.iter().copied().collect());
             let provisional = fold_out.mover_units.len();
+            if let Value::Object(fields) = &mut result.report {
+                fields.push(("plan_movers".into(), json_u64(provisional as u64)));
+                fields.push(("plan_stayers".into(), json_u64(fold_out.stayer_units.len() as u64)));
+            }
             let mut reported = match sweep::record_sides(fold_out, &result, &mut pinned_by, err) {
                 Ok(checked) => checked,
                 Err(code) => return Ok(code),
@@ -1231,14 +1286,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
+            aliases.extend(result.aliases);
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
-            let held = (provisional - reported.mover_units.len()) as u64;
+            let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
                 if let Some(t) = tracks.iter_mut().find(|t| t.observer == row.observer) {
-                    t.refuse(publication::FROZEN_CAUSE.into());
+                    t.refuse(row.failure.cause.clone());
+                    if row.failure.cause == publication::WITHDRAWAL_CASCADE {
+                        t.rounds.last_mut().expect("current map").withdrawal_start =
+                            result.withdrawal_start;
+                    }
                 }
             }
             let mut rs = RoundSummary {
@@ -1259,6 +1319,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
+                rung_zero_findings: result.census.findings,
                 placement_assumptions,
                 indeterminate,
                 h_violation,
@@ -1858,6 +1919,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wrap_causes: counts.wrap_causes,
             placement_assumptions,
             ladder_report: None,
+            rung_zero_findings: BTreeMap::new(),
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             publication: gate,
             fold_error: None,
@@ -1923,6 +1985,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let mut checked =
             passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+        #[cfg(test)]
+        passes::driver::challenge(
+            &basis,
+            &mut frames,
+            current,
+            &mut checked,
+            &rule,
+            &strict_surveys,
+        )?;
         pass_log.sweeps += 1;
         if !checked.clean {
             let repaired = passes::replay(
@@ -1957,7 +2028,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "verify_rejected".clone_into(&mut final_stop_reason);
             }
         }
+        if checked.clean
+            && let Some(fold) = &mut final_fold
+        {
+            census::recount(fold, &checked.placement);
+        }
         if let Some(last) = rounds.last_mut() {
+            // The last round now reports the T(0) comparison. Its
+            // placement evidence may differ from the banked pass.
+            if checked.clean
+                && let Some(Value::Object(fields)) = &mut last.ladder_report
+                && let Some((_, missing)) =
+                    fields.iter_mut().find(|(k, _)| k == "placement_missing")
+            {
+                *missing = Value::Bool(checked.placement.missing);
+            }
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
             last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
             last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
@@ -1967,13 +2052,26 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 last.movers = fold.mover_units.len() as u64;
                 last.stayers = fold.stayer_units.len() as u64;
             }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    final_edit_set.is_some(),
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
             write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    retain_published_aliases(&mut aliases, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
+    let published_creations =
+        final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
@@ -2131,6 +2229,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         !frozen.is_empty(),
         a.site_ladders,
     );
+    let alias_count = published_alias_count(overlay_id, &aliases);
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2163,7 +2262,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if a.site_ladders
+            && let Value::Object(fields) = &mut doc
+        {
+            fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
+            fields.push(("alias_count".into(), json_u64(alias_count)));
+        }
         if a.passes > 1 {
+            if overlay_id.is_some()
+                && let Some(frame) = frames.last()
+            {
+                frame.creations.report(&mut doc, &published_creations);
+            }
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
         }
         let text = json::write_pretty(&doc)
@@ -2176,11 +2286,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && let Some(fold) = &final_fold
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
-        share = format!(", {m} movers, {s} stayers");
+        share = format!(
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
+            !a.no_old_spelling_aliases
+        );
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");
         }
+        let census = stayer_census(fold, &pinned_by);
+        census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
@@ -2198,11 +2313,131 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.site_ladders
+        && unpublished.is_none()
+        && let Some(guards) = rounds
+            .last()
+            .and_then(|r| r.ladder_report.as_ref())
+            .and_then(|r| r.get("guards"))
+            .and_then(Value::as_array)
+            .filter(|guards| !guards.is_empty())
+    {
+        let _ = writeln!(out, "{} namespace guard(s)", guards.len());
+        for item in guards {
+            let field = |key| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let lo = item.get("lo").and_then(Value::as_u64).unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "{}:{lo} directive {} guard {}",
+                field("file"),
+                field("directive"),
+                field("namespace")
+            );
+        }
+    }
     placement_report.write_excluded(out);
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn alias_key_published(
+    key: &Digest,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) -> bool {
+    final_declared.map_or_else(
+        || sweep_created.contains(key),
+        |decl| decl.created().binary_search(key).is_ok(),
+    )
+}
+
+// A replay may discard a previously banked insertion. Count only
+// imports in the declaration of the published image.
+fn retain_published_aliases(
+    aliases: &mut BTreeSet<[Digest; 2]>,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) {
+    aliases
+        .retain(|keys| keys.iter().all(|k| alias_key_published(k, final_declared, sweep_created)));
+}
+
+// A failed final gate can leave the last bank's declaration intact.
+fn published_alias_count(overlay_id: Option<Digest>, aliases: &BTreeSet<[Digest; 2]>) -> u64 {
+    if overlay_id.is_some() { aliases.len() as u64 } else { 0 }
+}
+
+// At publication, keep only insertions present in the published declared set in
+// the publishing round's `site_ladders.aliases`. Any alias dropped by a later
+// replay is listed apart under `site_ladders.dropped_aliases` with the pass and
+// replay that dropped it.
+fn reconcile_published_aliases(
+    ladder_report: &mut Value,
+    published: bool,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+    replays: &[Value],
+    round: u64,
+) {
+    let Value::Object(fields) = ladder_report else { return };
+    let Some((_, Value::Array(listed))) = fields.iter_mut().find(|(k, _)| k == "aliases") else {
+        return;
+    };
+    let mut kept = Vec::with_capacity(listed.len());
+    let mut dropped = Vec::new();
+    for entry in std::mem::take(listed) {
+        let keys = entry.get("created").and_then(Value::as_array).and_then(|arr| {
+            arr.iter().map(|v| v.as_str().and_then(Digest::from_hex)).collect::<Option<Vec<_>>>()
+        });
+        let live = published
+            && keys.as_deref().is_some_and(|ks| {
+                !ks.is_empty()
+                    && ks.iter().all(|k| alias_key_published(k, final_declared, sweep_created))
+            });
+        if live {
+            kept.push(entry);
+            continue;
+        }
+        let mut item = entry;
+        let (pass, replay_num, action) = find_alias_drop(item.get("insertion"), replays, round);
+        if let Value::Object(obj) = &mut item {
+            obj.push(("pass".into(), json_u64(pass)));
+            if let Some(num) = replay_num {
+                obj.push(("replay".into(), json_u64(num)));
+            }
+            if let Some(act) = action {
+                obj.push(("action".into(), Value::Str(act.into())));
+            }
+        }
+        dropped.push(item);
+    }
+    *listed = kept;
+    if !dropped.is_empty() {
+        fields.push(("dropped_aliases".into(), Value::Array(dropped)));
+    }
+}
+
+fn find_alias_drop<'a>(
+    insertion: Option<&Value>,
+    replays: &'a [Value],
+    default_pass: u64,
+) -> (u64, Option<u64>, Option<&'a str>) {
+    if let Some(slot) = insertion {
+        for (idx, replay) in replays.iter().enumerate() {
+            if let Some(drops) = replay.get("dropped").and_then(Value::as_array) {
+                for d in drops {
+                    if d.get("site") == Some(slot) {
+                        let pass = d.get("pass").and_then(Value::as_u64).unwrap_or(default_pass);
+                        let action = replay.get("action").and_then(Value::as_str);
+                        return (pass, Some(idx as u64 + 1), action);
+                    }
+                }
+            }
+        }
+    }
+    (default_pass, None, None)
 }
 
 fn record_replayed_stayers(
@@ -3430,14 +3665,12 @@ fn record_proposals(
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
-        if let Some(residue) = residue.as_deref_mut()
-            && site.found.iter().any(|(key, _)| key.is_some())
-        {
+        if let Some(residue) = residue.as_deref_mut() {
             residue
                 .expected
                 .entry((site.path.clone(), target.1, target.2))
                 .or_default()
-                .extend(site.found.iter().filter_map(|(key, _)| *key));
+                .extend(site.concerns());
         }
         // A head site whose claim is a `replace` carries the member of every
         // landing (design macro-viability §3.4): the head is written for each,
@@ -3837,7 +4070,10 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
-        ("stayer_census", census_json(final_fold, pinned_by, unpublished)),
+        (
+            "stayer_census",
+            census::summary(final_fold, unpublished, pinned_by, rounds, site_ladders),
+        ),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
@@ -3985,17 +4221,6 @@ fn policy_report_json(fold: &FoldOutput, unpublished: Option<&Unpublished<'_>>) 
     Value::Array(entries)
 }
 
-fn census_json(
-    fold: Option<&FoldOutput>,
-    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
-    unpublished: Option<&Unpublished<'_>>,
-) -> Value {
-    unpublished.map_or_else(
-        || fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
-        |s| s.census(fold).json(),
-    )
-}
-
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
@@ -4014,13 +4239,10 @@ fn stayer_census(
     let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
     let mut pinned: BTreeMap<String, u64> = BTreeMap::new();
     for u in &fold.stayer_units {
-        let (rule, arm) = why
-            .get(u)
-            .map_or(("-", "unrecorded"), |w| (w.rule.map_or("-", stay_rule_name), w.arm.as_str()));
-        // The arm without its bracketed per-unit detail (`member[virtual=0,…]`).
-        let arm = arm.split_once('[').map_or(arm, |(a, _)| a);
-        *by_rule.entry(format!("{rule}:{arm}")).or_default() += 1;
-        if (rule, arm) == ("S6", "pin") {
+        let label = census::label(why.get(u).copied(), fold.physical.is_some());
+        let pin = label == "S6:pin";
+        *by_rule.entry(label).or_default() += 1;
+        if pin {
             let class = pinned_by.get(u).filter(|c| !c.is_empty()).map_or_else(
                 || "unattributed".to_owned(),
                 |c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","),
@@ -4120,7 +4342,7 @@ fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {
 }
 
 fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailure>) -> Value {
-    json_obj(vec![
+    let mut fields = vec![
         ("observer", Value::Str(t.observer.to_string())),
         ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
         ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
@@ -4140,7 +4362,11 @@ fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailu
         ("final_map_failed", Value::Bool(t.final_map_failure().is_some())),
         ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
         ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
-    ])
+    ];
+    if let Some(start) = t.rounds.last().and_then(|r| r.withdrawal_start) {
+        fields.push(("withdrawal_start_verify_round", json_u64(start)));
+    }
+    json_obj(fields)
 }
 
 fn unit_round_json(round: &UnitRound) -> Value {
@@ -4233,6 +4459,83 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp511_replay_counts_only_imports_in_the_published_declaration() {
+        let root = content_digest(b"legacy");
+        let import = |name: &[u8]| {
+            slip_digest::forwarder_keys(
+                root,
+                root,
+                &slip_model::keys::Name::Identifier(name.to_vec()),
+                content_digest(name),
+            )
+        };
+        let carried = import(b"Carried");
+        let dropped = import(b"Dropped");
+        let banked = BTreeSet::from([carried, dropped]);
+        let created = banked.iter().flatten().copied().collect();
+        let mut aliases = banked.clone();
+        retain_published_aliases(&mut aliases, None, &created);
+        assert_eq!(aliases, banked);
+
+        // The final replay has removed the second insertion. Even when
+        // one of its keys survives, a partial pair cannot count an import.
+        for residual in [None, Some(dropped[0]), Some(dropped[1])] {
+            let mut kept: Vec<_> = carried.into_iter().chain(residual).collect();
+            kept.sort_unstable();
+            let published = Declared::new(vec![], vec![], kept, vec![]).unwrap();
+            let mut aliases = banked.clone();
+            retain_published_aliases(&mut aliases, Some(&published), &created);
+            assert_eq!(aliases, BTreeSet::from([carried]));
+        }
+    }
+
+    #[test]
+    fn wp511_unpublished_round_drops_an_alias_still_in_the_last_bank() {
+        // A failed final gate clears the edit set but can leave the
+        // declaration of the last bank, including both import keys.
+        let root = content_digest(b"legacy");
+        let keys = slip_digest::forwarder_keys(
+            root,
+            root,
+            &slip_model::keys::Name::Identifier(b"Name".to_vec()),
+            content_digest(b"Name"),
+        );
+        let created = BTreeSet::from(keys);
+        assert_eq!(created.len(), 2);
+        let bank =
+            Declared::new(vec![], vec![], created.iter().copied().collect(), vec![]).unwrap();
+        let mut retained = BTreeSet::from([keys]);
+        retain_published_aliases(&mut retained, Some(&bank), &created);
+        assert_eq!(retained, BTreeSet::from([keys]));
+        assert_eq!(published_alias_count(None, &retained), 0);
+        assert_eq!(published_alias_count(Some(content_digest(b"overlay")), &retained), 1);
+
+        let alias = json_obj(vec![
+            ("text", Value::Str("namespace legacy { using ::acme::Name; }".into())),
+            ("created", Value::Array(keys.iter().map(|key| Value::Str(key.to_string())).collect())),
+        ]);
+        for published in [true, false] {
+            let mut last = json_obj(vec![("aliases", Value::Array(vec![alias.clone()]))]);
+            reconcile_published_aliases(&mut last, published, Some(&bank), &created, &[], 2);
+            let listed = last.get("aliases").unwrap().as_array().unwrap();
+            if published {
+                assert_eq!(listed, std::slice::from_ref(&alias));
+                assert!(last.get("dropped_aliases").is_none());
+            } else {
+                assert!(listed.is_empty());
+                let [dropped] = last.get("dropped_aliases").unwrap().as_array().unwrap() else {
+                    panic!("{last:?}")
+                };
+                assert_eq!(dropped.get("created"), alias.get("created"));
+                assert_eq!(dropped.get("text"), alias.get("text"));
+                assert_eq!(dropped.get("pass"), Some(&json_u64(2)));
+                assert!(dropped.get("replay").is_none());
+                assert!(dropped.get("action").is_none());
+            }
+        }
+    }
 
     #[test]
     fn wp464_corpus_assertion_detects_a_different_overlay() {

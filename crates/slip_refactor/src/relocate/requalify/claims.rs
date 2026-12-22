@@ -558,6 +558,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut bodies_at: HashMap<Site, BodySite> = HashMap::new();
         let mut body_edits: HashSet<Site> = HashSet::new();
         let mut judge_offers = HashMap::new();
+        let mut argument_offers = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -950,11 +951,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
                             let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
-                            let judge_target = if collect && rung == spell::Rung::Reroot {
-                                judge_views.get(&row.id).copied()
-                            } else {
-                                Some((view_side, view))
-                            };
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -1027,7 +1023,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
+                            // WP-513. Only a direct spelling has a lookup prediction
+                            // to relax. A reroot already uses the written path and
+                            // the same token and splice checks as the offer.
+                            if builder.site_ladders
+                                && builder.judge_sites.is_some()
+                                && let Err(why) = &planned
+                                && let Proposal::Spell { side, view } = row.proposal
+                                && site_reads
+                                    .get(&site)
+                                    .is_some_and(|s| s.argument_offer(tier, side))
+                                && let Some(candidate) =
+                                    spell::argument_offer(&ask, keys, rung, view, *why)
+                            {
+                                argument_offers.insert(row.id, candidate);
+                            }
                             if collect {
+                                let judge_target = if rung == spell::Rung::Reroot {
+                                    judge_views.get(&row.id).copied()
+                                } else {
+                                    Some((view_side, view))
+                                };
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -1476,9 +1492,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             } else {
                 Stage::T1
             };
-            if let Some(c) =
+            if let Some(mut c) =
                 combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
             {
+                if c.at.tier == tiers::T1
+                    && matches!(c.stance, Stance::Refuse { .. })
+                    && let Some(anchor) = landings
+                        .iter()
+                        .map(|l| l.anchor)
+                        .find(|id| argument_offers.contains_key(id))
+                {
+                    if argument_agrees(landings, &argument_offers, &argument_offers[&anchor]) {
+                        if let Some(offer) = argument_offers.remove(&anchor) {
+                            judge_offers.insert(c.anchor, offer);
+                        }
+                    } else {
+                        note_cause("t1", "uses_disagree", &mut t1_counters, &mut c.notes);
+                    }
+                }
                 claims.push(c);
             }
         }
@@ -1640,6 +1671,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // `replace`s that differ first refused (WP-375).
     let mut groups: BTreeMap<(FileId, u64, u64), Vec<Claim>> = BTreeMap::new();
     for c in claims {
+        // Keep the qualifier evidence before a refusal merges unrelated
+        // pins at the same extent. In particular, class X has no SiteProposal.
+        if builder.site_ladders {
+            record_old_name(&classifier, unit, keys, &mut ns_cache, &c, subject_path, builder);
+        }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
@@ -1735,8 +1771,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         };
         let offer = judge_offers.remove(&c.anchor).filter(|_| {
             !taken
-                && tier == tiers::T0
-                && votes == 1
+                && ((tier == tiers::T0 && votes == 1) || tier == tiers::T1)
                 && !matches!(
                     &c.stance,
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
@@ -2349,6 +2384,61 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A leading global qualifier is allowed, but it alone proves nothing.
+/// Check every component of the old root against Kiln's namespace chain.
+fn record_old_name(
+    classifier: &Classifier<'_, '_>,
+    input: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns: &mut NsCache<'_>,
+    claim: &Claim,
+    path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) {
+    let ast = input.ast();
+    let wr = &ast.written_refs;
+    let Some(chain) = components(ast, claim.anchor) else { return };
+    let n = ns.rule.from.len();
+    if chain.len() <= n
+        || !chain.iter().rev().take(n).enumerate().all(|(i, &id)| {
+            let part = wr.get(id);
+            let Some(d) = part.found.or(part.entity) else { return false };
+            ast.decls.get(d).kind() == DeclKind::Namespace
+                && ns.path_with_anon(ast, d) == ns.rule.from[..=i]
+        })
+    {
+        return;
+    }
+    // A rebuilt claim may cover only its first token. Join a diagnostic
+    // on any other component of the same written chain to that claim.
+    let components: Vec<_> = chain
+        .iter()
+        .filter_map(|&id| {
+            let range = wr.get(id).range;
+            let (file, lo) = input.sm().offset_of(range.lo)?;
+            let (last, hi) = input.sm().offset_of(range.hi)?;
+            (file == claim.at.file && file == last && lo < hi && u64::from(lo) >= claim.at.hi)
+                .then_some((u64::from(lo), u64::from(hi)))
+        })
+        .collect();
+    let anchor = wr.get(claim.anchor);
+    for d in classifier.found(claim.anchor, anchor).unwrap_or_default() {
+        let owner = namespace_scope_unit(ast, keys, d);
+        let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else { continue };
+        builder.old_names.insert(crate::relocate::blocks::OldName {
+            path: path(claim.at.file),
+            lo: claim.at.lo,
+            hi: claim.at.hi,
+            entity,
+            unit,
+            components: components.clone(),
+            enumerator: (ast.decls.get(d).kind() == DeclKind::EnumConstant)
+                .then(|| keys.designator(d))
+                .flatten(),
+        });
+    }
 }
 
 /// The namespaces each component before the anchor found, leader first.
@@ -3092,6 +3182,18 @@ struct SiteFates {
     notes: BTreeSet<Vec<u8>>,
 }
 
+impl SiteFates {
+    // Both arguments and replacement-list tokens can carry a stringizer.
+    // Only argument records with all copies accounted for can supply a write.
+    fn argument_offer(&self, tier: Tier, side: Side) -> bool {
+        tier == Tier::MacroArgument && side == Side::M && self.guard.is_none() && self.stringized()
+    }
+
+    fn stringized(&self) -> bool {
+        self.notes.iter().any(|n| n.starts_with(b"stringized "))
+    }
+}
+
 /// The fates of every written token of a tier-1 site: each component (leader
 /// through anchor) of each landing `anchors` names is a location the parser
 /// received; Kiln's `spelled_in` gives the argument token it was written as,
@@ -3154,6 +3256,29 @@ fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates
         None => None,
     };
     out
+}
+
+/// Compare the entire keyed spelling across deliveries. A keep, an
+/// unrecorded landing or a refusal without the same offer cannot vote
+/// for this write. A successful landing already has its one obligation.
+fn argument_agrees(
+    landings: &[Landing],
+    offers: &HashMap<WrittenRefId, Offer>,
+    proposed: &Offer,
+) -> bool {
+    let first = &proposed.candidates[0];
+    landings.iter().all(|l| match &l.want {
+        Want::Claim(Stance::Refuse { .. }) => offers.get(&l.anchor).is_some_and(|offer| {
+            let other = &offer.candidates[0];
+            other.expected == first.expected && other.action == first.action
+        }),
+        Want::Claim(Stance::Replace { pieces, .. }) => matches!(
+            (pieces.as_slice(), &first.action),
+            ([Piece::Spelled { key, text }], super::judge::JudgeAction::Replace(bytes))
+                if *key == first.expected.key && text == bytes
+        ),
+        _ => false,
+    })
 }
 
 /// A tier-1 respelling as one spelled piece: the whole name's text, keyed by
@@ -3974,6 +4099,25 @@ using namespace legacy::fs;
             row.class = RowClass::N;
             assert!(!independent_nomination(&[row], id));
         });
+    }
+
+    #[test]
+    fn wp513_only_a_recorded_stringized_argument_can_offer() {
+        let mut fates = SiteFates::default();
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
+        fates.notes.insert(b"stringized CHECK".to_vec());
+        assert!(fates.argument_offer(Tier::MacroArgument, Side::M));
+        assert!(!fates.argument_offer(Tier::MacroBody, Side::M));
+        assert!(!fates.argument_offer(Tier::File, Side::M));
+        for side in [Side::S, Side::Out] {
+            assert!(!fates.argument_offer(Tier::MacroArgument, side));
+        }
+        for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
+            fates.guard = Some(Guard::of_block(block));
+            assert!(!fates.argument_offer(Tier::MacroArgument, Side::M), "{block:?}");
+        }
+        fates.guard = Some(Guard::USE_UNRECORDED);
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
     }
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record

@@ -19,7 +19,13 @@ fn changed(tag: &str, ladder: bool) -> Value {
             ("hook.h", "#define OWN_FLAG legacy::target()\n"),
             ("dep/observe.h", "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n"),
         ],
-        if ladder { &["--max-rounds", "20", "--site-ladders"] } else { &["--max-rounds", "20"] },
+        // The pin after the second refutation is under test, not the import
+        // that could repair it (WP-511).
+        if ladder {
+            &["--max-rounds", "20", "--site-ladders", "--no-old-spelling-aliases"]
+        } else {
+            &["--max-rounds", "20"]
+        },
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("+++ hook.h"), "published a changed skipped-group input: {patch}");

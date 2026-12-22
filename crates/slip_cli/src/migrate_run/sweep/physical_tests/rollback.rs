@@ -155,7 +155,7 @@ fn wp471_a_policy_stayer_cannot_take_a_wrap_in_a_renamed_opening() {
         assert_eq!(subjects, BTreeSet::from([MOVING]));
         assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
         assert!(p.pins.is_empty());
-        let choice = p.trials.choose(cx, &mut p.ladders, &at, subjects, &movers, &p.pins, 1);
+        let choice = p.trials.choose(cx, &mut p.ladders, &at, true, subjects, &movers, &p.pins, 1);
         let [record] = p.trials.records.as_slice() else { panic!() };
         let kind = if moving { "wrap" } else { "no_subject" };
         assert_eq!(record.get("kind").unwrap().as_str(), Some(kind));
@@ -269,6 +269,13 @@ fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
         .collect();
     assert_eq!(halves, [1, 1]);
     assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    let insert = p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap();
+    let failed = BTreeMap::from([(insert.clone(), "diagnostic")]);
+    let rejected = p.trials.rejected_origins(&p.ladders, &failed);
+    assert_eq!(rejected, BTreeSet::from([site(FILE, 42, 43)]));
+    p.trace.ledger.audit.refuted_trials(rejected, &p.ladders);
+    let Value::Array(rows) = p.trace.ledger.audit.json() else { panic!() };
+    assert_eq!(rows[0].get("state"), Some(&Value::Str("refuted".into())));
     assert!(p.trials.rejected_trials(&mut p.ladders, &mut origin, &mut p.pins));
     assert!(p.pins.is_empty());
 }

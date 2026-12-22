@@ -339,6 +339,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
             kind,
         };
         let evidence = UnitEvidence {
+            openings: BTreeMap::new(),
             cut_short: false,
             diagnostics: vec![Diagnostic { message: String::new(), sites: vec![point] }],
         };
@@ -528,6 +529,7 @@ fn wp489_same_round_wrap_cannot_cover_a_member_in_another_file() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &site(path, 44, 45),
+            true,
             BTreeSet::from([MOVING]),
             &movers,
             &p.pins,
@@ -560,6 +562,7 @@ fn wp466_only_a_live_unpinned_mover_can_start_a_wrap() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &site(FILE, 42, 43),
+            true,
             set(true),
             &set(live),
             &set(pinned),
@@ -628,6 +631,7 @@ fn wp466_only_the_pending_cut_in_the_same_judgment_covers_a_second_site() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &at,
+            true,
             BTreeSet::from([key]),
             &BTreeSet::from([MOVING, OTHER, HELD]),
             &p.pins,
