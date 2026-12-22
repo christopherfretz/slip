@@ -98,7 +98,8 @@ impl<'a> Pair<'a> {
             "check.json",
         ];
         if t.path("none.decl").exists() {
-            args.extend(["--declared", "none.decl"]);
+            // The walk of the residue scan then takes no `.cpp`.
+            args.extend(["--declared", "none.decl", "--residue-ext", "inl"]);
         }
         let names = Self::args(&self.mains);
         args.extend_from_slice(&names);
@@ -156,11 +157,12 @@ fn header_change<'a>(pair: &Pair<'a>) -> Pair<'a> {
 }
 
 // spec/verify.md §7.4: an overlay entry with equal bytes is no edit. This is
-// the accepted run with an allowance on both surfaces, and in `apply`.
+// the accepted run with an allowance on both surfaces, and in `apply`. The
+// residue scan (spec/edits.md §8.4) reads the main of an allowed gap.
 #[test]
 fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
     let t = Tree::new("wp545-same");
-    inputs(&t, "", GAP);
+    inputs(&t, "", &format!("{GAP}// f\n"));
     let mut pair = Pair::prepare(&t, &[BAD]);
     pair.set.edits[0].pieces = vec![Piece::Literal(b"f".to_vec())];
     pair.other(HEADER, "/*gap*/");
@@ -171,6 +173,7 @@ fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
     assert_eq!(rows(&report, "acceptance.unparsed_allowed"), [Value::Str(bad.clone())]);
     let [limit] = rows(&report, "acceptance.limits") else { panic!("one named gap") };
     assert_eq!((text(limit, "limit"), text(limit, "main")), ("unparsed_allowed", &*bad));
+    assert!(checked.value("residue:").unwrap().ends_with("; mentions 1"), "{checked:?}");
     let tier = checked.value("tier").unwrap();
     assert!(tier.starts_with("strict: strict 1, by_outcome 0, not_accepted 0"), "{tier}");
     let id = checked.id("result");

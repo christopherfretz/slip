@@ -384,7 +384,8 @@ fn s8_5_a_partial_result() {
 }
 
 // §8.2, §8.5: an observer that does not parse. Without `--allow-unparsed`
-// the result is `incomplete` (status 4); with it, the state the others give.
+// the result is `incomplete` (status 4). With it, spec/verify.md §7.4: no
+// reader states that it compiled the edits, so they withdraw the allowance.
 #[test]
 fn s8_5_an_observer_that_does_not_parse() {
     let t = Tree::three_files("unparsed");
@@ -399,9 +400,10 @@ fn s8_5_an_observer_that_does_not_parse() {
     assert!(out.stderr.contains("c.cpp"), "the observer's line: {out:?}");
     let out =
         rename(&t, &plan, &["--write", "--allow-unparsed", t.path("src/c.cpp").to_str().unwrap()]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
-    assert_eq!(t.read("src/h.h"), POST_H);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.has_line("state not_verified"), "{out:?}");
+    assert!(out.stderr.contains("unparsed 1 uncovered_edit, unverified_by_unparsed 3"), "{out:?}");
+    assert_eq!(t.read("src/h.h"), "#pragma once\nint f(int);\n");
 }
 
 // §8.4: residue in a file no observer compiles: `verified_with_residue`,
@@ -1898,11 +1900,13 @@ fn s8_4_a_file_is_scanned_once_by_identity() {
 // ----- what the scan reads (§8.4; WP-076 fix round, should-fix 2) ----------
 
 // §8.4: the main files of unparsed observers are scanned, as files no
-// observer read, only with `--allow-unparsed`, and only the owned ones.
+// observer read, only with a usable `--allow-unparsed`, and only the owned
+// ones. The edits withdraw it here, so the function is given the mains.
 // `src/c.inl` (owned, an extension the walk does not take) and
 // `lib/d.cpp` (not owned) do not parse; both spell `f`.
 #[test]
 fn s8_4_unparsed_mains_are_scanned_with_allow_unparsed() {
+    use slip_cli::transform::residue::{extensions, residue};
     let t = Tree::three_files("unparsed-mains");
     t.write("src/c.inl", "int f(int);\nint broken( {\n");
     t.write("lib/d.cpp", "int f(int);\nint broken( {\n");
@@ -1939,9 +1943,17 @@ fn s8_4_unparsed_mains_are_scanned_with_allow_unparsed() {
             ".",
         ],
     );
-    let residue: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with("residue ")).collect();
-    assert_eq!(residue.len(), 1, "{out:?}");
-    assert!(residue[0].ends_with(": src/c.inl:1:5"), "{out:?}");
+    assert!(out.has_line("state not_verified"), "{out:?}");
+    assert!(!out.stdout.lines().any(|l| l.starts_with("residue ")), "{out:?}");
+    let set = edit_set(&t, "store", &out.id("edits"));
+    let trfm = t.path("store").join("transforms").join(format!("{}.trfm", out.id("transform")));
+    let transform = slip_model::Transform::from_bytes(&std::fs::read(trfm).unwrap()).unwrap();
+    let mains = ["src/c.inl", "lib/d.cpp"].map(|m| t.path(m).to_str().unwrap().as_bytes().to_vec());
+    let scan = |mains: &[Vec<u8>]| residue(&transform, &set, &[], mains, &extensions(None), 1);
+    assert!(scan(&[]).unwrap().is_empty());
+    let found = scan(&mains).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(!found[0].is_label() && found[0].file == mains[0], "{found:?}");
 }
 
 // §8.4: an included file that is not owned is not scanned. `b.cpp`
