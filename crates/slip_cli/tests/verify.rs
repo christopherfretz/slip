@@ -5611,7 +5611,12 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     };
     let observers = f.plan(&plan).observers;
     let o = observers[0].id;
+    let closed_world = std::cell::Cell::new(false);
     let send = |hint, hit| {
+        let mut worker = worker.clone();
+        if closed_world.get() {
+            worker.args.push("--closed-world".into());
+        }
         let mut options = Options::new(1, Config::with_budget(0));
         options.image_identity = hint;
         let summary = pool::run_with(
@@ -5669,6 +5674,14 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     std::fs::write(&path, broken).unwrap();
     assert_eq!(second.to_bytes(), run(false).to_bytes());
     assert_eq!(second.to_bytes(), run(true).to_bytes());
+    // spec/verify.md §7.4: a gap in the map withdraws the closed-world premise
+    // of the job, so one pre-image can be verified with it and without it. The
+    // premise acts on the walk. It is not in the key, and the saved parse
+    // gives the shard that a fresh parse gives.
+    closed_world.set(true);
+    let saved = run(true);
+    assert_eq!(saved.to_bytes(), send(None, false).to_bytes());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 /// A stuck opening cannot contain the explicit specialisation of a moved
