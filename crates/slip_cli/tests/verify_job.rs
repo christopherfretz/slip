@@ -6162,7 +6162,10 @@ fn assert_one_sided_report_contains(
         Some(v),
         Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m_id }),
     );
-    assert_eq!(report.verdict(), slip_verify::run::RunVerdict::Verified);
+    // The shard verifies using the whole-entity declaration for pick().
+    // Its one-sided keys remain visible at the by-outcome tier.
+    assert_eq!(report.verdict(), slip_verify::run::RunVerdict::NotVerified);
+    assert_eq!(report.acceptance().run, slip_verify::run::acceptance::Tier::ByOutcome);
     let json = report.to_json();
     let os = json.get("one_sided_derived").expect("one_sided_derived in report JSON");
     let listed = os.get("listed").and_then(slip_model::json::Value::as_array).unwrap();
@@ -6277,3 +6280,6 @@ mod wp487;
 
 #[path = "verify_job/wp539.rs"]
 mod wp539;
+
+#[path = "verify_job/wp540.rs"]
+mod wp540;

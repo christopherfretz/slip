@@ -55,7 +55,7 @@ pub struct SiteSide {
     /// The specialisation's entity tree (its declaration: no site).
     pub entity: EntityTree,
     /// The specialisation's definition tree (its body).
-    pub definition: EntityTree,
+    pub definition: Option<EntityTree>,
     /// The flat side of the specialisation's unit, its definition's inside.
     pub flat: FlatSide,
     /// The declared sites the definition tree holds: the index of each in
@@ -346,6 +346,7 @@ impl PackHolders {
 struct Wanted {
     entity: DeclId,
     owner: Digest,
+    direct: bool,
 }
 
 /// The post-image's map to the pre-image for [`site_sides`]: an offset in
@@ -391,11 +392,14 @@ pub fn site_sides(
             let definition = u.operands.is_none()
                 && u.resolved()
                     .is_some_and(|r| matches!(r.property, crate::demand::Property::Definition));
-            if !definition || keys.binary_search(&u.key).is_err() {
+            if keys.binary_search(&u.key).is_err() {
                 continue;
             }
-            if let (Some(entity), Some(owner)) = (u.entity, u.owner()) {
-                wanted.insert(u.key, Wanted { entity, owner });
+            let Some(entity) = u.entity else { continue };
+            if definition && let Some(owner) = u.owner() {
+                wanted.insert(u.key, Wanted { entity, owner, direct: false });
+            } else if u.part.is_none() && u.class != slip_model::digests::GroupClass::Derived {
+                wanted.insert(u.key, Wanted { entity, owner: u.key, direct: true });
             }
         }
         (FlatUnits::from_written(written, image), wanted)
@@ -407,7 +411,7 @@ pub fn site_sides(
             let side = (|| {
                 let w = wanted.get(&key).ok_or(NoSide::NotDefinition)?;
                 let e = crate::query::entity(input.ast, w.entity);
-                if pattern_origin(input.ast, e) == e {
+                if !w.direct && pattern_origin(input.ast, e) == e {
                     return Err(NoSide::NotSpecialisation);
                 }
                 let (entity, definition) = match post_to_pre {
@@ -434,17 +438,20 @@ pub fn site_sides(
                         (entity, definition)
                     }
                 };
-                let definition = definition.ok_or(NoSide::NoTree)?;
-                let held = held_sites(input, &definition, sites);
+                // A direct holder is compared at its entity tree. If it has a
+                // separate definition, edit_verdict still checks it flat.
+                let definition =
+                    if w.direct { None } else { Some(definition.ok_or(NoSide::NoTree)?) };
+                let tree = definition.as_ref().unwrap_or(&entity);
+                let held = held_sites(input, tree, sites);
                 if held.is_empty() {
                     return Err(NoSide::NoSite);
                 }
                 let template = crate::display_name(input.ast, pattern_origin(input.ast, e));
                 let body = packs.pack_free(input.ast, e).then_some(()).ok_or(PlaceRefusal::Pack);
                 let flat = flat.entity(w.owner);
-                let minimal = held
-                    .iter()
-                    .all(|&(i, place)| minimal_place(&definition, place, sites[i].write));
+                let minimal =
+                    held.iter().all(|&(i, place)| minimal_place(tree, place, sites[i].write));
                 Ok(SiteSide {
                     entity,
                     definition,
@@ -527,12 +534,16 @@ fn minimal_place(tree: &EntityTree, place: ByteRange, (lo, hi): (u32, u32)) -> b
 /// is indeterminate (condition 3).
 pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
     let sites = |s: &SiteSide| s.held.iter().map(|&(i, _)| i).collect::<Vec<_>>();
-    if !pre.minimal || !post.minimal || sites(pre) != sites(post) {
+    if pre.definition.is_some() != post.definition.is_some()
+        || !pre.minimal
+        || !post.minimal
+        || sites(pre) != sites(post)
+    {
         return Verdict::Refused(Refusal::Tree(TreeError::Unaligned));
     }
     for s in [pre, post] {
         for &(_, place) in &s.held {
-            match locate_in_tree(&s.definition, place) {
+            match locate_in_tree(s.definition.as_ref().unwrap_or(&s.entity), place) {
                 Ok(Hole::Node { .. }) => {}
                 Ok(Hole::ListRun { .. }) => {
                     return Verdict::Refused(Refusal::Tree(TreeError::Unaligned));
@@ -543,33 +554,33 @@ pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
     }
     let places = |s: &SiteSide| s.held.iter().map(|&(_, r)| r).collect::<Vec<_>>();
     let (pre_places, post_places) = (places(pre), places(post));
-    let (Some(pre_def_flat), Some(post_def_flat)) = (pre.flat.definition(), post.flat.definition())
-    else {
-        return Verdict::Refused(Refusal::Mispaired(Mispair::Definition));
-    };
-    let pre_def = Side {
-        image: Image::Tree(&pre.definition),
+    let definition = |s: &SiteSide| s.definition.is_some();
+    let pre_def = pre.definition.as_ref().zip(pre.flat.definition()).map(|(tree, flat)| Side {
+        image: Image::Tree(tree),
         places: &pre_places,
-        flat: pre_def_flat,
+        flat,
         definition: None,
-    };
-    let post_def = Side {
-        image: Image::Tree(&post.definition),
+    });
+    let post_def = post.definition.as_ref().zip(post.flat.definition()).map(|(tree, flat)| Side {
+        image: Image::Tree(tree),
         places: &post_places,
-        flat: post_def_flat,
+        flat,
         definition: None,
-    };
+    });
+    if definition(pre) && (pre_def.is_none() || post_def.is_none()) {
+        return Verdict::Refused(Refusal::Mispaired(Mispair::Definition));
+    }
     let pre_side = Side {
         image: Image::Tree(&pre.entity),
-        places: &[],
+        places: if definition(pre) { &[] } else { &pre_places },
         flat: &pre.flat,
-        definition: Some(&pre_def),
+        definition: pre_def.as_ref(),
     };
     let post_side = Side {
         image: Image::Tree(&post.entity),
-        places: &[],
+        places: if definition(post) { &[] } else { &post_places },
         flat: &post.flat,
-        definition: Some(&post_def),
+        definition: post_def.as_ref(),
     };
     edit_verdict(&pre_side, &post_side)
 }
