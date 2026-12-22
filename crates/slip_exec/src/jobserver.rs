@@ -3,9 +3,8 @@
 //! Ported from Kiln's `xtask/src/jobs.rs` (`kiln/spec/harness.md`
 //! "Jobserver"); both projects are MIT OR Apache-2.0 with the same owner.
 //! Kept: the `MAKEFLAGS` parsing, the implicit token, one helper thread that
-//! does every blocking `read`, release by `Drop`, [`Pool::release_all`] for
-//! the signal path (every byte returned exactly once), and the non-blocking
-//! `status`/`refill`. Changed: a waiter is a queue entry served by a
+//! waits for the fifo, release by `Drop`, and [`Pool::release_all`]. Changed:
+//! the helper waits without reading (below); a waiter is a queue entry served by a
 //! delivery callback (so the scheduler can receive its token over its own
 //! channel and abandon the request, §3 last paragraph), [`Pool::try_acquire`]
 //! reads without blocking, pools register themselves for [`release_all`],
@@ -19,14 +18,24 @@
 //! that is not in the pool: one job may run without reading the fifo; every
 //! further concurrent job holds one byte read from the fifo, which its
 //! [`Token`] writes back when dropped.
+//!
+//! **Every byte goes back exactly once**, however the process ends. Whenever
+//! the state is unlocked, each byte this process has read from the fifo is
+//! listed in `State::held` or back in the fifo: a read lists its byte, and a
+//! write unlists it, before the lock is gone. [`release_all`], the last act
+//! on every way out, returns what is listed and forbids any later read or
+//! write in the same locked step. A byte read outside the lock would be lost
+//! if the process ended before it was listed, and a blocking `read` cannot be
+//! made under the lock or called off. So the helper waits with `poll`, which
+//! takes nothing, and every read is a non-blocking one under the lock.
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[cfg(test)]
 mod exit_tests;
@@ -38,10 +47,6 @@ pub const DEFAULT_FIFO: &str = "/run/slip/jobserver.fifo";
 
 /// The pool size of `scripts/jobserver.sh` when `SLIP_JOBS` is unset.
 pub const DEFAULT_POOL_SIZE: usize = 8;
-
-/// How long [`Pool::release_all`] waits for a helper `read` in flight to put
-/// back the byte it may have taken.
-const HELPER_SETTLE: Duration = Duration::from_millis(200);
 
 /// How often an idle helper checks whether its pool is still in use.
 const HELPER_IDLE_CHECK: Duration = Duration::from_secs(1);
@@ -107,8 +112,8 @@ pub(crate) fn say(args: std::fmt::Arguments<'_>) {
 /// hands, or lets another one end the process (`exit_tests`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum At {
-    /// [`Pool::try_acquire`] has read a byte and not listed it yet.
-    TryRead,
+    /// A byte has been read and is not listed yet.
+    Read,
     /// The helper has unlocked and not delivered its token yet.
     Deliver,
     /// [`Token::drop`] has taken a byte off the list and not written it yet.
@@ -135,16 +140,14 @@ pub struct Pool {
 
 struct Shared {
     path: PathBuf,
-    /// Opened read+write, so neither end ever sees EOF or EPIPE.
+    /// Opened read+write, so neither end ever sees EOF or EPIPE, and
+    /// non-blocking. This is an open file description of our own: no other
+    /// client's descriptor changes, and no child of ours inherits this one
+    /// (it is close-on-exec).
     fifo: File,
-    /// A second descriptor with `O_NONBLOCK`, for [`Pool::try_acquire`]
-    /// (absent where the flag's value is not known).
-    nonblocking: Option<File>,
     state: Mutex<State>,
     /// The helper waiting for a request.
     helper: Condvar,
-    /// `reading` changed ([`Pool::release_all`] waits on it).
-    settled: Condvar,
 }
 
 impl std::fmt::Debug for Shared {
@@ -173,9 +176,8 @@ struct State {
     /// [`Pool::release_all`] ran: tokens dropped later return nothing and
     /// new ones are free (the process is exiting).
     released: bool,
-    /// The helper is in (or just back from) a `read`, so it may hold a byte
-    /// nobody has accounted for yet.
-    reading: bool,
+    /// The helper waits for the fifo to have a byte. It has none itself.
+    polling: bool,
 }
 
 /// A held parallelism slot; dropping it releases it, on every path.
@@ -268,12 +270,10 @@ impl Pool {
         if !is_fifo(path)? {
             return Err(io::Error::other("not a fifo"));
         }
-        let fifo = OpenOptions::new().read(true).write(true).open(path)?;
-        let nonblocking = open_nonblocking(path).ok();
+        let fifo = sys::open(path)?;
         let shared = Arc::new(Shared {
             path: path.to_owned(),
             fifo,
-            nonblocking,
             state: Mutex::new(State {
                 implicit_free: true,
                 pending: VecDeque::new(),
@@ -283,10 +283,9 @@ impl Pool {
                 warned: false,
                 held: Vec::new(),
                 released: false,
-                reading: false,
+                polling: false,
             }),
             helper: Condvar::new(),
-            settled: Condvar::new(),
         });
         let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
         pools.retain(|w| w.strong_count() > 0);
@@ -322,11 +321,12 @@ impl Pool {
         })
     }
 
-    /// Whether the helper thread is currently inside (or just returning from)
-    /// its blocking FIFO `read` (test synchronisation only, WP-235).
+    /// Whether the helper thread waits for the fifo to have a byte, for a
+    /// request that may be served or abandoned by now (test synchronisation
+    /// only, WP-235).
     #[doc(hidden)]
     pub fn helper_is_reading(&self) -> bool {
-        self.shared.as_ref().is_some_and(|sh| sh.lock().reading)
+        self.shared.as_ref().is_some_and(|sh| sh.lock().polling)
     }
 
     /// Number of currently queued pending requests (test synchronisation only,
@@ -363,32 +363,18 @@ impl Pool {
             return Some(t);
         }
         let sh = self.shared.as_ref()?;
-        let nb = sh.nonblocking.as_ref()?;
-        // Under the lock, so `release_all` cannot run between the read and
-        // the byte being accounted for in `held`.
         let mut st = sh.lock();
         if st.broken || st.released {
             return Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) });
         }
-        let mut byte = [0u8; 1];
-        loop {
-            return match (&*nb).read(&mut byte) {
-                Ok(1) => {
-                    at(At::TryRead, sh);
-                    st.held.push(byte[0]);
-                    Some(Token { kind: Kind::Pool(byte[0]), shared: Some(Arc::clone(sh)) })
-                }
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                // Opened read+write, so 0 is not EOF: nothing there.
-                Ok(_) => None,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => None,
-                Err(e) => {
-                    let failed = sh.fail(&mut st, &e);
-                    drop(st);
-                    failed.finish(sh);
-                    Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) })
-                }
-            };
+        match sh.take(&mut st) {
+            Ok(b) => Some(Token { kind: Kind::Pool(b?), shared: Some(Arc::clone(sh)) }),
+            Err(e) => {
+                let failed = sh.fail(&mut st, &e);
+                drop(st);
+                failed.finish(sh);
+                Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) })
+            }
         }
     }
 
@@ -491,10 +477,34 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Reads a byte if the fifo has one now, and lists it in
+    /// [`State::held`]. The state stays locked in between, so whoever ends
+    /// the process finds the byte in the fifo or on the list.
+    fn take(&self, st: &mut State) -> io::Result<Option<u8>> {
+        let mut byte = [0u8; 1];
+        loop {
+            return match (&self.fifo).read(&mut byte) {
+                // Opened read+write, so there is always a writer.
+                Ok(0) => Err(io::Error::new(ErrorKind::UnexpectedEof, "end of fifo")),
+                Ok(_) => {
+                    at(At::Read, self);
+                    st.held.push(byte[0]);
+                    Ok(Some(byte[0]))
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(None),
+                Err(e) => Err(e),
+            };
+        }
+    }
+
     /// Writes `byte`, just taken off [`State::held`], back to the fifo. The
     /// state stays locked from there to here, so whoever ends the process
     /// ([`Pool::release_all`]) finds the byte on the list or in the pool. An
-    /// error is for [`Self::warn_lost`], once the lock is gone.
+    /// error is for [`Self::warn_lost`], once the lock is gone. The write
+    /// does not block, so no one can hang on the lock: a fifo with no room
+    /// left (64 KiB on Linux) is an error, and has tokens to spare. Our own
+    /// bytes cannot fill it, since each was in it before.
     fn give_back(&self, _locked: &mut State, byte: u8) -> io::Result<()> {
         (&self.fifo).write_all(&[byte])
     }
@@ -537,20 +547,8 @@ impl Shared {
         let pending: Vec<Deliver> = st.pending.drain(..).map(|(_, d)| d).collect();
         drop(st);
         self.helper.notify_all();
-        // The helper may be blocked in `read`, and the bytes just written
-        // back wake it: the one it takes goes straight back too, but only if
-        // the process lives that long. Wait (briefly: with an empty pool it
-        // stays blocked) until it has.
-        let deadline = Instant::now() + HELPER_SETTLE;
-        let mut st = self.lock();
-        while st.reading {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            st = self.settled.wait_timeout(st, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        drop(st);
+        // A helper still in its `poll` has no byte, and reads none any more:
+        // nothing to wait for, however empty the pool is.
         for w in written {
             self.warn_lost(w);
         }
@@ -582,74 +580,61 @@ fn deliver_free(sh: &Arc<Shared>, pending: Vec<Deliver>) {
     }
 }
 
-/// Reads one byte per pending request and delivers it to the oldest; a byte
-/// nobody waits for any more goes straight back. Ends when the pool is no
-/// longer in use, after [`Pool::release_all`], or on a read error.
+/// Takes one byte per pending request and delivers it to the oldest; waits
+/// for the fifo, while it has none, without taking anything from it. Ends
+/// when the pool is no longer in use, after [`Pool::release_all`], or on an
+/// error.
 fn helper(weak: &Weak<Shared>) {
     loop {
         let Some(sh) = weak.upgrade() else { return };
-        {
-            let mut st = sh.lock();
-            loop {
-                if st.released || st.broken {
-                    return;
-                }
-                if !st.pending.is_empty() {
-                    break;
-                }
-                // Only this thread's own (temporary) reference left.
-                if Arc::strong_count(&sh) == 1 {
-                    return;
-                }
-                st = sh
-                    .helper
-                    .wait_timeout(st, HELPER_IDLE_CHECK)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
-            }
-            st.reading = true;
-        }
-        let mut byte = [0u8; 1];
-        let r = loop {
-            match (&sh.fifo).read(&mut byte) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Ok(0) => break Err(io::Error::new(ErrorKind::UnexpectedEof, "end of fifo")),
-                Ok(_) => break Ok(byte[0]),
-                Err(e) => break Err(e),
-            }
-        };
         let mut st = sh.lock();
-        let mut written = Ok(());
-        let served = match r {
-            Ok(b) => {
-                let next = if st.released { None } else { st.pending.pop_front() };
-                if let Some((_, deliver)) = next {
-                    st.held.push(b);
-                    Some((deliver, b))
-                } else {
-                    // Under the lock, so `release_all` sees `reading` clear
-                    // only once the byte is back.
-                    written = sh.give_back(&mut st, b);
-                    None
+        let request = loop {
+            if st.released || st.broken {
+                return;
+            }
+            if let Some(request) = st.pending.pop_front() {
+                break request;
+            }
+            // Only this thread's own (temporary) reference left.
+            if Arc::strong_count(&sh) == 1 {
+                return;
+            }
+            st = sh
+                .helper
+                .wait_timeout(st, HELPER_IDLE_CHECK)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        };
+        let error = match sh.take(&mut st) {
+            Ok(Some(b)) => {
+                drop(st);
+                at(At::Deliver, &sh);
+                (request.1)(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(&sh)) });
+                continue;
+            }
+            Ok(None) => {
+                // It stays the oldest, and can be served by a token dropped
+                // here or abandoned while this thread waits.
+                st.pending.push_front(request);
+                st.polling = true;
+                drop(st);
+                let ready = sys::wait_readable(&sh.fifo);
+                st = sh.lock();
+                st.polling = false;
+                match ready {
+                    Ok(()) => continue,
+                    Err(e) => e,
                 }
             }
             Err(e) => {
-                st.reading = false;
-                sh.settled.notify_all();
-                let failed = sh.fail(&mut st, &e);
-                drop(st);
-                failed.finish(&sh);
-                return;
+                st.pending.push_front(request);
+                e
             }
         };
-        st.reading = false;
-        sh.settled.notify_all();
+        let failed = sh.fail(&mut st, &error);
         drop(st);
-        sh.warn_lost(written);
-        if let Some((deliver, b)) = served {
-            at(At::Deliver, &sh);
-            deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(&sh)) });
-        }
+        failed.finish(&sh);
+        return;
     }
 }
 
@@ -708,46 +693,30 @@ pub struct RefillReport {
     pub added: usize,
 }
 
-/// Counts the idle tokens of the fifo without blocking: reads until the fifo
-/// would block and writes the same bytes back.
+/// Counts the idle tokens of the fifo. The count is the kernel's own number of
+/// unread bytes (`FIONREAD`): nothing is read, so no token can be lost or be
+/// missing from the pool for a moment, and clients may read and write
+/// meanwhile. It is the number at that instant.
 pub fn status(fifo: &Path) -> io::Result<usize> {
-    drain_and_refill(fifo, None).map(|r| r.idle)
+    sys::unread(&open_fifo(fifo)?)
 }
 
 /// Tops the pool up to `jobs` idle tokens without blocking (a pool above
 /// `jobs` is left alone). Only correct while no client holds tokens: tokens
 /// in use come back on top of the refill.
 pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport> {
-    drain_and_refill(fifo, Some(jobs))
+    let mut f = open_fifo(fifo)?;
+    let idle = sys::unread(&f)?;
+    let added = jobs.saturating_sub(idle);
+    f.write_all(&vec![b'+'; added])?;
+    Ok(RefillReport { idle, added })
 }
 
-fn drain_and_refill(path: &Path, target: Option<usize>) -> io::Result<RefillReport> {
+fn open_fifo(path: &Path) -> io::Result<File> {
     if !is_fifo(path)? {
         return Err(io::Error::other("not a fifo"));
     }
-    let mut f = open_nonblocking(path)?;
-    let mut got = Vec::new();
-    let mut buf = [0u8; 64];
-    loop {
-        match f.read(&mut buf) {
-            // Opened read+write, so there is always a writer: 0 cannot be
-            // EOF, but stop rather than spin.
-            Ok(0) => break,
-            Ok(n) => got.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => {
-                // Put back what was taken before failing.
-                let _ = f.write_all(&got);
-                return Err(e);
-            }
-        }
-    }
-    let idle = got.len();
-    let added = target.map_or(0, |t| t.saturating_sub(idle));
-    got.resize(idle + added, b'+');
-    f.write_all(&got)?;
-    Ok(RefillReport { idle, added })
+    sys::open(path)
 }
 
 #[cfg(unix)]
@@ -761,60 +730,51 @@ fn is_fifo(_: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// `O_NONBLOCK` for `OpenOptionsExt::custom_flags` (a plain constant; no
-/// `libc` dependency for one number).
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    not(any(
-        target_arch = "mips",
-        target_arch = "mips64",
-        target_arch = "sparc",
-        target_arch = "sparc64",
-        target_arch = "powerpc",
-        target_arch = "powerpc64"
-    ))
-))]
-const O_NONBLOCK: Option<i32> = Some(0o4000);
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-))]
-const O_NONBLOCK: Option<i32> = Some(0x0004);
-#[cfg(not(any(
-    all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64",
-            target_arch = "powerpc",
-            target_arch = "powerpc64"
-        ))
-    ),
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-)))]
-const O_NONBLOCK: Option<i32> = None;
+/// The system calls that the standard library has no safe form of, through
+/// `rustix`.
+#[cfg(unix)]
+mod sys {
+    use super::{File, Path, io};
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::io::{Errno, ioctl_fionbio, ioctl_fionread};
 
-/// Opens the fifo read+write with `O_NONBLOCK`.
-fn open_nonblocking(path: &Path) -> io::Result<File> {
-    let Some(flag) = O_NONBLOCK else {
-        return Err(io::Error::other("non-blocking open is not supported on this platform"));
-    };
-    let mut opts = OpenOptions::new();
-    opts.read(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, flag);
-    #[cfg(not(unix))]
-    let _ = flag;
-    opts.open(path)
+    /// Opens a fifo read+write (which does not wait for another end) and
+    /// makes this open file description non-blocking.
+    pub(super) fn open(path: &Path) -> io::Result<File> {
+        let fifo = File::options().read(true).write(true).open(path)?;
+        ioctl_fionbio(&fifo, true)?;
+        Ok(fifo)
+    }
+
+    /// Waits until a read would not block, reading nothing.
+    pub(super) fn wait_readable(fifo: &File) -> io::Result<()> {
+        loop {
+            match poll(&mut [PollFd::new(fifo, PollFlags::IN)], None) {
+                Err(Errno::INTR) => {}
+                r => return r.map(|_| ()).map_err(io::Error::from),
+            }
+        }
+    }
+
+    pub(super) fn unread(fifo: &File) -> io::Result<usize> {
+        usize::try_from(ioctl_fionread(fifo)?).map_err(io::Error::other)
+    }
+}
+
+/// No fifo ([`is_fifo`]) is ever opened here.
+#[cfg(not(unix))]
+mod sys {
+    use super::{File, Path, io};
+
+    pub(super) fn open(_: &Path) -> io::Result<File> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(super) fn wait_readable(_: &File) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(super) fn unread(_: &File) -> io::Result<usize> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }

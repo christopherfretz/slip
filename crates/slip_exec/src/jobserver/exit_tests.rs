@@ -18,12 +18,17 @@ mod proc;
 use super::*;
 use crate::signals::{self, Timing};
 use crate::store::case_scratch::Scratch;
+use std::fs::OpenOptions;
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{ExitCode, ExitStatus, Stdio};
 use std::sync::TryLockError;
+use std::time::Instant;
 
 const PROBE: &str = "SLIP_EXEC_EXIT_PROBE";
 const PROBE_DIR: &str = "SLIP_EXEC_EXIT_PROBE_DIR";
+/// What the probe prints when all that is left is to exit.
+const LAST_LINE: &str = "the tokens are returned";
 const HANG_BACKSTOP: Duration = Duration::from_mins(1);
 
 // ----- the stage --------------------------------------------------------------
@@ -119,9 +124,14 @@ fn probe() {
             None
         }
         "try-acquire" => {
-            arm(At::TryRead, false);
+            arm(At::Read, false);
             std::thread::spawn(move || std::mem::forget(other.try_acquire()));
             None
+        }
+        // The helper has just read a byte.
+        "helper" => {
+            arm(At::Read, false);
+            Some(pool.request(std::mem::forget))
         }
         // The helper has a byte for a job nobody waits for any more.
         "deliver" | "deliver-late" => {
@@ -157,6 +167,7 @@ fn end_by(end: &str, dir: &Path) -> ! {
         // `main` returns: the C library's `exit` in both cases.
         "normal" => {
             let _ = signals::finish(ExitCode::SUCCESS);
+            println!("{LAST_LINE}");
             std::process::exit(0)
         }
         "panic" => {
@@ -191,8 +202,9 @@ impl Drop for Running {
 }
 
 /// Runs the probe `window`/`end` on a pool of `tokens` and returns how it
-/// ended and the tokens in the pool once it is gone.
-fn run(window: &str, end: &str, tokens: usize) -> (ExitStatus, usize) {
+/// ended and the tokens in the pool once it is gone. With `late`, another
+/// client returns a token as soon as the probe has printed [`LAST_LINE`].
+fn run(window: &str, end: &str, tokens: usize, late: bool) -> (ExitStatus, usize) {
     let dir = Scratch::in_temp(&format!("slip-exec-exit-{window}-{end}")).unwrap();
     let fifo = dir.join("fifo");
     assert!(proc::tool("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
@@ -206,11 +218,16 @@ fn run(window: &str, end: &str, tokens: usize) -> (ExitStatus, usize) {
             .env(PROBE_DIR, dir.path())
             .env_remove("MAKEFLAGS")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(if late { Stdio::piped() } else { Stdio::null() })
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
     );
+    if late {
+        let lines = BufReader::new(probe.0.stdout.take().unwrap()).lines();
+        assert!(lines.map_while(Result::ok).any(|l| l == LAST_LINE), "the probe failed");
+        holder.write_all(b"+").unwrap();
+    }
     let started = Instant::now();
     let mut signalled = !matches!(end, "signal" | "bound");
     let ended = loop {
@@ -241,7 +258,7 @@ fn ended_as_asked(end: &str, status: ExitStatus) {
 /// Two tokens in the pool, both read by the probe: both are back.
 fn two_come_back(window: &str, ends: &[&str]) {
     for end in ends {
-        let (status, idle) = run(window, end, 2);
+        let (status, idle) = run(window, end, 2, false);
         ended_as_asked(end, status);
         assert_eq!(idle, 2, "{window}/{end}: tokens in a pool of 2");
     }
@@ -257,6 +274,12 @@ fn dropped_token_goes_back_once() {
 #[test]
 fn byte_of_try_acquire_goes_back_once() {
     two_come_back("try-acquire", &["normal", "panic", "signal"]);
+}
+
+/// A byte the helper has just read.
+#[test]
+fn byte_of_the_helper_goes_back_once() {
+    two_come_back("helper", &["normal", "panic", "signal"]);
 }
 
 /// A byte the helper is about to deliver: the end returns it, whether or not
@@ -279,8 +302,97 @@ fn second_release_waits_for_the_first() {
 #[test]
 fn empty_pool_does_not_hold_the_end() {
     for end in ["normal", "panic", "signal"] {
-        let (status, idle) = run("waiting", end, 0);
+        let (status, idle) = run("waiting", end, 0, false);
         ended_as_asked(end, status);
         assert_eq!(idle, 0, "{end}");
     }
+}
+
+/// Another client returns a token in the last moment, when the process looks
+/// at nothing any more and its helper still waits for one: the token stays in
+/// the pool. (A helper in a blocking read took it in 447 of 1,000 runs.)
+#[test]
+fn token_returned_at_the_last_moment_stays_in_the_pool() {
+    const RUNS: usize = 100;
+    let lost = (0..RUNS)
+        .filter(|_| {
+            let (status, idle) = run("waiting", "normal", 0, true);
+            ended_as_asked("normal", status);
+            assert!(idle <= 1, "{idle} tokens in a pool of 1");
+            idle == 0
+        })
+        .count();
+    assert_eq!(lost, 0, "of {RUNS} runs, this many lost the token");
+}
+
+/// The processor time of this process's helper threads so far.
+#[cfg(target_os = "linux")]
+fn helpers_ran() -> Duration {
+    let task = std::fs::read_dir("/proc/self/task").unwrap();
+    task.flatten()
+        .filter(|t| {
+            std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c == "jobserver\n")
+        })
+        .map(|t| {
+            let stat = std::fs::read_to_string(t.path().join("schedstat")).unwrap();
+            Duration::from_nanos(stat.split(' ').next().unwrap().parse().unwrap())
+        })
+        .sum()
+}
+
+/// The re-executed side of `waiting_for_a_token_costs_no_processor_time`: a
+/// process of its own, so that every helper in it is one of these eight.
+#[cfg(target_os = "linux")]
+#[test]
+fn waiting_probe() {
+    let Some(dir) = std::env::var_os(WAITING_DIR) else { return };
+    let fifo = PathBuf::from(dir).join("fifo");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let clients: Vec<_> = (0..8)
+        .map(|_| {
+            let pool = Pool::from_fifo(&fifo).unwrap();
+            let implicit = pool.acquire();
+            let tx = tx.clone();
+            let request = pool.request(move |token| tx.send(token).unwrap());
+            (pool, implicit, request)
+        })
+        .collect();
+    let waiting = || clients.iter().filter(|(pool, ..)| pool.helper_is_reading()).count();
+    let wait_for = |n| {
+        while waiting() != n {
+            std::thread::yield_now();
+        }
+    };
+    wait_for(8);
+    // One token for eight: one gets it, seven go back to waiting.
+    let mut other = OpenOptions::new().write(true).open(&fifo).unwrap();
+    other.write_all(b"+").unwrap();
+    let token = rx.recv().unwrap();
+    wait_for(7);
+    let before = helpers_ran();
+    std::thread::sleep(Duration::from_secs(2));
+    let ran = helpers_ran().checked_sub(before).unwrap();
+    assert!(ran < Duration::from_millis(20), "eight helpers waited 2 s and ran {ran:?}");
+    drop(token);
+}
+
+#[cfg(target_os = "linux")]
+const WAITING_DIR: &str = "SLIP_EXEC_WAITING_PROBE_DIR";
+
+/// Eight clients wait 2 s for a pool that stays empty: no helper spins, not
+/// even the ones that were woken for a token another one got.
+#[cfg(target_os = "linux")]
+#[test]
+fn waiting_for_a_token_costs_no_processor_time() {
+    let dir = Scratch::in_temp("slip-exec-waiting").unwrap();
+    let fifo = dir.join("fifo");
+    assert!(proc::tool("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
+    let name = format!("{}::waiting_probe", module_path!().split_once("::").unwrap().1);
+    let out = proc::program(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture", "--test-threads=1", "-q"])
+        .env(WAITING_DIR, dir.path())
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

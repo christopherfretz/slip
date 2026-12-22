@@ -447,39 +447,63 @@ ported, with these names:
   parallelism. A warning is printed for a fifo that was named and cannot be
   used, and for a later fifo I/O error (§3.1); none without `MAKEFLAGS` or
   for the descriptor forms.
-- **Inspection.** `status(fifo)` counts idle tokens without blocking (read
-  until the fifo would block, write the same bytes back); `refill(fifo, n)`
+- **Inspection.** `status(fifo)` counts idle tokens without reading any
+  (§3.1); `refill(fifo, n)`
   tops the pool up to `n` idle tokens and is only correct while no client
   holds tokens.
 
 A token is acquired by a helper thread and handed to the scheduler over a
 channel, so the scheduler never blocks in a read and can stop waiting when a
-job finishes (the implicit token becoming free) or the run is cancelled. A
-byte read after the scheduler stopped wanting it is written straight back.
+job finishes (the implicit token becoming free) or the run is cancelled. The
+helper takes no byte for a request nobody waits for any more.
 
 ### 3.1 Requests and release
 
+- **Every byte goes back exactly once**, however the process ends: `main`
+  returning, a panic, or a signal of §7. At every moment at which the
+  client's state is unlocked, each byte it has read is on its list of held
+  bytes or back in the fifo. Reading a byte and listing it is one locked
+  step; so is unlisting a byte and writing it. A byte lost makes every later
+  run on the host slower; a byte written twice oversubscribes the host.
+- **Waiting takes nothing.** The helper waits with `poll` and reads without
+  blocking, under the lock, only while a request is pending. A blocking read
+  could not keep the rule above: it takes the byte before the client can list
+  it, and a process that ends cannot call it off. The fifo is opened by path,
+  read+write and close-on-exec, and made non-blocking: that open file
+  description is the client's own, so no other client's descriptor changes and
+  no child inherits it. As the client is a writer of the fifo itself, `poll`
+  never reports a hang-up.
 - **Requests.** `request` queues a waiter served in order. Its token is
   passed to `deliver` exactly once. That happens on the caller's thread if
   the implicit token is free or acquisition is free, on the helper thread
   after a read, or on the thread dropping another token, which hands the
   token straight to the oldest waiter. `deliver` must not block. Dropping
-  the `Request` before delivery abandons it, and a byte read for it later
-  is written straight back. A token delivered into a channel nobody reads
+  the `Request` before delivery abandons it. A token delivered into a channel nobody reads
   any more is released when the channel drops it. `acquire` is a request
   served over a private channel.
 - **`try_acquire`** takes the implicit token, a free token when acquisition
-  is free, or one byte read with `O_NONBLOCK` from a second descriptor.
-  Otherwise it returns `None` and never blocks. Where `O_NONBLOCK`'s value is
-  not known for the platform, it only ever gets the implicit or a free token.
+  is free, or one byte if the fifo has one. Otherwise it returns `None` and
+  never blocks.
 - **Fallback warnings** are printed once per pool (a later fifo error), and
   once per `from_makeflags` call that names a fifo it cannot use. Every
-  message on these paths ignores write errors.
+  message on these paths ignores write errors, and is written with the state
+  unlocked, so that a full pipe on standard error holds up no other thread.
 - **`release_all`** (per pool, or for every pool of the process) writes back
   every byte held by live tokens, including tokens delivered but not
   received. It then serves pending requests free tokens and marks the pool
-  released: later drops return nothing and later acquisitions are free. It
-  waits up to 200 ms for a helper read in flight to put its byte back.
+  released: later drops return nothing and later acquisitions are free. The
+  list is emptied and written in one locked step, so a second call (a second
+  signal, or the bound of §7) returns only when the bytes of the first are in
+  the fifo. It never waits for the fifo, however empty. Every way out of the
+  process ends with it: the signal path, `signals::finish` when `main`
+  returns, and a panic (`ReleaseAtExit` in `xtask`). `SIGKILL` loses the
+  held bytes (§7).
+- **A write** does not block either. The fifo has room for every byte that
+  was read from it; a fifo filled to its limit by others is an error, with a
+  warning.
+- **`status`** is the kernel's count of unread bytes (`FIONREAD`). Nothing is
+  read, so no token is missing from the pool for a moment or lost with the
+  command, and clients may read and write meanwhile.
 - The helper thread ends once only it still refers to the pool (checked
   every second while idle), after `release_all`, or on a fifo error.
 
@@ -516,6 +540,7 @@ pub struct Token;   pub fn kind(&self) -> Kind;   // released on Drop
 pub enum Kind { Free, Implicit, Pool(u8) }
 pub struct Request; pub fn is_pending(&self) -> bool;   // Drop abandons
 pub fn release_all() -> usize;                    // every pool of the process
+pub struct ReleaseAtExit;                         // Drop calls release_all
 pub struct RefillReport { pub idle: usize, pub added: usize }
 pub fn status(fifo: &Path) -> io::Result<usize>;
 pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport>;
@@ -1162,8 +1187,8 @@ A worker does not handle signals; it dies with its process group.
   (`<bound>` in seconds with one decimal) or
   `slip: signal N: exiting without waiting for cleanup`, written from a
   thread the signal thread waits on for at most 100 ms.
-- `finish(code)` returns `code` unless the process is interrupted. If it is,
-  `finish` waits like `exit_interrupted`, which ends the process itself 5 s
+- `finish(code)` returns `code` unless the process is interrupted, after
+  `jobserver::release_all()`. If it is interrupted, `finish` waits like `exit_interrupted`, which ends the process itself 5 s
   after the bound if the signal thread has not.
 - **The coordinator.** `pool::run` is cancelled when
   `signals::interrupted()` is set or `pool::cleanup_on_signal`'s callback
@@ -2120,7 +2145,14 @@ to standard output, exiting with status 0.
   fallback, `-j`, pool + implicit bound, a freed implicit token waking a
   waiter, release on drop, error and panic, `try_acquire`, channel
   requests, abandoned requests, `release_all` exactly once, `status` and
-  `refill`.
+  `refill`, a connection no child or other client shares.
+- `crates/slip_exec/src/jobserver/exit_tests.rs` — §3.1 "Every byte goes back
+  exactly once": a re-executed probe stops a thread that has a byte in its
+  hands (a read, a delivery, a drop, `release_all` itself) and ends normally,
+  by a panic or by a signal; the end on an empty pool, a token returned at the
+  last moment, and the processor time of eight waiting clients.
+- `crates/slip_cli/tests/parse_returns_its_tokens.rs` — §3.1, with the real
+  `slip parse`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero

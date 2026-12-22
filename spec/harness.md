@@ -943,6 +943,7 @@ list files is an error: exit status 1 with `xtask lint: <reason>`.
 | Crate | Used by | Why |
 |---|---|---|
 | `signal-hook` and its dependencies `libc`, `signal-hook-registry` | `slip_exec` (and `xtask` through it) | Returning jobserver tokens and killing children on `SIGINT`/`SIGTERM` (`spec/exec.md` §7). The handler's `unsafe` stays inside the dependency. |
+| `rustix` and its dependencies `bitflags`, `linux-raw-sys` | `slip_exec` (and `xtask` through it) | Waiting for a jobserver token with `poll` (`spec/exec.md` §3.1): a blocking read takes the byte before our code can account for it (447 of 1,000 lost in the worst-case timing test). |
 
 Kiln's own dependencies (reached through the `kiln` submodule's path
 dependencies) are allowed as Kiln's lock file lists them.

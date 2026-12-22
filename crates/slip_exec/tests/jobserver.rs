@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 struct TestFifo {
     path: PathBuf,
     dir: case_scratch::Scratch,
-    _holder: File,
+    holder: File,
 }
 
 fn scratch(tag: &str) -> case_scratch::Scratch {
@@ -39,7 +39,7 @@ fn fifo(tag: &str, tokens: usize) -> TestFifo {
     assert!(ok, "mkfifo failed");
     let mut holder = OpenOptions::new().read(true).write(true).open(&path).unwrap();
     holder.write_all(&vec![b'+'; tokens]).unwrap();
-    TestFifo { path, dir, _holder: holder }
+    TestFifo { path, dir, holder }
 }
 
 fn idle(f: &TestFifo) -> usize {
@@ -359,6 +359,48 @@ fn s3_release_all_returns_each_byte_once() {
     assert_eq!(idle(&f), 2);
     // The global form finds nothing more to return for this pool.
     assert_eq!(c.release_all(), 0);
+}
+
+/// §3.1: the connection is the client's own. Another client's descriptor
+/// still blocks, and a child has no descriptor of the fifo, so nobody who
+/// expects a blocking read gets the client's non-blocking one.
+#[cfg(target_os = "linux")]
+#[test]
+fn s3_connection_is_not_shared() {
+    use std::os::fd::AsRawFd as _;
+    let f = fifo("own", 1);
+    let c = Pool::from_fifo(&f.path).unwrap();
+    let _implicit = c.acquire();
+    let _token = c.acquire();
+    let info = format!("/proc/self/fdinfo/{}", f.holder.as_raw_fd());
+    let info = std::fs::read_to_string(info).unwrap();
+    let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap().trim();
+    assert_eq!(i32::from_str_radix(flags, 8).unwrap() & 0o4000, 0, "O_NONBLOCK in {flags}");
+    let out = proc::tool("ls").args(["-l", "/proc/self/fd"]).output().unwrap();
+    let fds = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && fds.contains("0 -> "), "{fds}");
+    assert!(!fds.contains(f.path.to_str().unwrap()), "{fds}");
+}
+
+/// §3 "Inspection": `status` takes nothing, so a client that needs the only
+/// token gets it at every moment.
+#[test]
+fn s3_status_beside_a_client() {
+    let f = fifo("beside", 1);
+    let c = Pool::from_fifo(&f.path).unwrap();
+    let _implicit = c.acquire();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                assert!(idle(&f) <= 1);
+            }
+        });
+        let missed = (0..50_000).filter(|_| c.try_acquire().is_none()).count();
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(missed, 0, "the token was not in the pool");
+    });
+    assert_eq!(idle(&f), 1);
 }
 
 /// §3 "Inspection": `status` counts without blocking; `refill` tops up to
