@@ -502,3 +502,109 @@ fn wp523_accepted_retarget_cannot_restore_an_old_map_over_a_conflicting_pin() {
     assert_eq!(run.p.trace.replacement, Some(BTreeSet::new()));
     assert_eq!(run.p.ladders, planned);
 }
+
+#[test]
+fn wp533_failed_isolation_projection_keeps_accepted_keyless_retarget() {
+    use slip_reduce::ladder::{Piece, Proposal};
+    let place = site(b"/file", 16, 22);
+    let arg = site(b"/file", 40, 46);
+    let base = |with_pin| {
+        let mut proposals = Proposals::default();
+        let mut offer = |at: &Site, text: &[u8], key| {
+            proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(1, Rung::replace(vec![Piece::Literal(text.to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        };
+        offer(&place, if with_pin { b"::legacy" } else { b"::acme" }, OTHER);
+        if with_pin {
+            proposals.observe(arg.clone(), &[KEY], Reason::None);
+        } else {
+            offer(&arg, b"::acme::Value", KEY);
+        }
+        proposals.reduce(|_, _| Base { rank: u32::MAX, start: false })
+    };
+    let mut p = Projection { ladders: base(false), ..Projection::default() };
+    let Site::Range(r) = &place else { unreachable!() };
+    p.ladders.nominations.insert(r.clone(), THIRD);
+    let mut table = Physical::default();
+    table
+        .directives
+        .entry(r.path.clone())
+        .or_default()
+        .entry((0, 23))
+        .or_default()
+        .insert((16, 22, OTHER, true));
+    let audit = &mut p.trace.ledger.audit;
+    audit.nomination(1, &place, &place, "directive_retarget", &table, &p.ladders);
+    audit.propose(
+        1,
+        &Source::Site(arg.clone()),
+        "hard_pin",
+        &BTreeSet::from([KEY]),
+        &BTreeSet::from([KEY]),
+        &Value::Null,
+        &table,
+        &p.ladders,
+    );
+    let mut run = Run::new(p, table);
+    run.pins.insert(KEY);
+    // Reject initially, then judge element 0 (directive_retarget) clean so it
+    // becomes accepted and retained, while element 1 is scheduled onto a replan
+    // whose map `base(true)` conflicts with element 0's retarget (`::legacy`)
+    // and fails element 1's projection (`failed_projection() == true`).
+    assert!(run.judge(&[THIRD]).1);
+    assert!(run.judge(&[]).1);
+    // Run step 3 manually up to project_isolation + carry_accepted (exactly the
+    // migrate_run.rs:1034-1037 boundary before skip_unavailable!).
+    run.round += 1;
+    let p = &mut run.p;
+    p.last_round = run.round;
+    p.trace.decisions.pass = run.round;
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    let mut blame = blame::Round::default();
+    let report = checked(false);
+    let verdict =
+        publication::Verdict { checked: true, verify_round: run.round, ..Default::default() };
+    let live = BTreeSet::new();
+    p.observe_judgment(
+        1,
+        &run.table,
+        &run.pins.iter().copied().collect::<Vec<_>>(),
+        &live,
+        &report,
+        &verdict,
+        &BTreeSet::new(),
+        &mut blame,
+        Digest([run.round as u8; 32]),
+    );
+    assert!(p.isolate(&mut blame, &run.pins, cx, &live, true));
+    p.retain_accepted(&run.table, &live);
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "accepted");
+    let before_reapplied = p.trace.ledger.audit.elements[0].reapplied;
+    let next = p.trace.replacement.take().expect("replan for element 1");
+    run.pins = next;
+    p.ladders = base(true);
+    let pins: Vec<Digest> = run.pins.iter().copied().collect();
+    assert!(p.project_isolation(&pins));
+    // Verify project_isolation itself marked the projection failed (element 1 unavailable).
+    assert!(
+        p.trace.isolation.as_deref().is_some_and(Isolation::failed_projection),
+        "project_isolation must fail on base(true)"
+    );
+    // Exact migrate_run.rs:1037 call: under V8 (dropping the failed_projection
+    // guard), carry_accepted inspects the conflicting `base(true)` map and
+    // marks element 0 unavailable ("slot_changed").
+    p.carry_accepted(&run.table, &live, &run.pins);
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "accepted");
+    assert_eq!(p.trace.ledger.audit.elements[0].unavailable, None);
+    assert_eq!(p.trace.ledger.audit.elements[0].reapplied, before_reapplied);
+    // After skip_unavailable discards the failed projection and restores the
+    // control frame (setting p.restored = true), carry_accepted re-applies it!
+    assert!(p.skip_unavailable(&run.pins, &run.table, &live));
+    assert!(!p.trace.isolation.as_deref().is_some_and(Isolation::failed_projection));
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "accepted");
+}

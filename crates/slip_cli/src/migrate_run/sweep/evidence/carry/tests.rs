@@ -285,3 +285,331 @@ fn wp533_one_missing_owner_does_not_mask_its_sibling_in_either_order() {
         assert!(!fresh.ladders.sites.contains_key(&lost));
     }
 }
+
+fn alias_table() -> (Physical, slip_model::migrate::MigrateRule, Site) {
+    use slip_model::designator::{Designator, DesignatorHow};
+    use slip_model::keys::Name;
+    use slip_model::migrate::MigrateRule;
+    use slip_reduce::fold::DeclarationRoot;
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let mut table = Physical::default();
+    table.names.insert(
+        KEY,
+        (
+            rule.from.clone(),
+            Designator {
+                scope: vec![],
+                name: Name::Identifier(b"f".to_vec()),
+                spelling: b"f".to_vec(),
+                how: DesignatorHow::Declared,
+            },
+        ),
+    );
+    table
+        .old_names
+        .entry(b"/use.cpp".to_vec())
+        .or_default()
+        .insert((10, 14), BTreeSet::from([(KEY, KEY)]));
+    table.roots.insert(
+        b"/file".to_vec(),
+        vec![DeclarationRoot {
+            open: 10,
+            end: 91,
+            units: BTreeSet::from([KEY]),
+            sites: BTreeSet::from([(10, 16)]),
+        }],
+    );
+    table.root_closes.insert(b"/file".to_vec(), BTreeMap::from([(10, (90, 91))]));
+    (table, rule, site(b"/use.cpp", 10, 14))
+}
+
+fn alias_projection(
+    table: &Physical,
+    rule: &slip_model::migrate::MigrateRule,
+    origin: &Site,
+    prior_ranks: u32,
+) -> (Projection, Site) {
+    let mut pass = Sweep::default();
+    pass.proposals.observe(origin.clone(), &[KEY], Reason::None);
+    let open_site = site(b"/file", 10, 16);
+    pass.proposals.add(Proposal {
+        site: open_site.clone(),
+        subjects: vec![KEY],
+        rungs: vec![(1, write(b"acme"))],
+        unit: vec![],
+    });
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    if p.ladders.sites[&open_site].number() == 0 {
+        assert!(p.ladders.advance(&open_site));
+    }
+    for rank in 2..(2 + prior_ranks) {
+        let blocker = Insertion { path: b"/file".to_vec(), at: 91, side: Side::After, rank };
+        assert!(p.ladders.insert_repair(
+            &[(blocker, TokenRange { lo: 90, hi: 91 }, format!("/*{rank}*/").into_bytes())],
+            READER,
+        ));
+    }
+    let movers = BTreeSet::from([KEY]);
+    assert!(p.step(
+        &BTreeMap::from([(origin.clone(), "diagnostic")]),
+        1,
+        false,
+        &movers,
+        Some(Context { table, rule }),
+    ));
+    let target = p
+        .trials
+        .live_slots()
+        .find(|s| matches!(s, Site::Insert(_)))
+        .unwrap_or_else(|| panic!("alias import slot: {:?}", p.trials.records))
+        .clone();
+    (p, target)
+}
+
+fn alias_import() -> (Projection, Physical, slip_model::migrate::MigrateRule, Site, Site) {
+    let (table, rule, origin) = alias_table();
+    let (mut p, target) = alias_projection(&table, &rule, &origin, 0);
+    assert_eq!(p.trace.ledger.audit.elements[0].kind, "old_spelling_alias");
+    assert_eq!(p.trace.ledger.audit.elements[0].change.as_ref(), Some(&target));
+    accept(&mut p, &table);
+    assert!(p.trace.ledger.audit.elements[0].retained.as_ref().unwrap().offer.is_none());
+    (p, table, rule, origin, target)
+}
+
+#[test]
+fn wp533_non_offer_alias_import_missing_in_new_map_is_unavailable() {
+    let (p, table, _, _, _) = alias_import();
+    let mut fresh = Projection::default();
+    fresh.resume(p.trace);
+    carry(&mut fresh, &table);
+    lost(&fresh, "site_missing");
+}
+
+#[test]
+fn wp533_non_offer_alias_import_relocates_when_rank_changes() {
+    let (p, table, rule, origin, old_slot) = alias_import();
+    let (mut fresh, moved) = alias_projection(&table, &rule, &origin, 3);
+    assert_ne!(old_slot, moved, "regenerated alias import must occupy a different rank");
+    fresh.resume(p.trace);
+    carry(&mut fresh, &table);
+    let e = &fresh.trace.ledger.audit.elements[0];
+    assert_eq!(e.state, "accepted");
+    assert_eq!(e.change.as_ref(), Some(&moved));
+}
+
+#[test]
+fn wp533_non_offer_alias_import_dropped_or_changed_choice_is_unavailable() {
+    // Dropped slot: kills V9 (dropped-slot guard in Retained::matches) and V10.
+    let (mut p, table, _, origin, target) = alias_import();
+    p.ladders.dropped.insert(target, origin);
+    carry(&mut p, &table);
+    lost(&p, "choice_changed");
+
+    // Non-dropped slot with changed participants: kills V10 independently.
+    let (mut p, table, _, _, _) = alias_import();
+    p.carry_accepted(&table, &BTreeSet::from([KEY]), &BTreeSet::new());
+    lost(&p, "choice_changed");
+}
+
+fn withdrawal_track(reader: Digest, file: &[u8]) -> crate::migrate_run::UnitTrack {
+    crate::migrate_run::UnitTrack {
+        pending_sites: None,
+        observer: reader,
+        main_path: file.to_vec(),
+        round0_status: Status::Ok,
+        inputs: BTreeSet::from([file.to_vec()]),
+        refusal_reasons: BTreeSet::new(),
+        proposed_edits_last_round: false,
+        survey_indeterminate: BTreeMap::new(),
+        paired_routes: 0,
+        udir_witness: BTreeMap::new(),
+        rounds: vec![],
+    }
+}
+
+#[test]
+fn wp533_decide_withdrawal_kept_reset_retires_accepted_keyless_retarget() {
+    let (mut p, table, at) = nomination();
+    let tracks = [withdrawal_track(READER, b"/file")];
+    let mut verdict = publication::Verdict { checked: true, verify_round: 2, ..Default::default() };
+    verdict.rejected.entry(READER).or_default();
+    let movers = BTreeSet::from([KEY]);
+    assert!(p.propose_withdrawal(
+        &tracks,
+        &verdict,
+        &table,
+        &movers,
+        1,
+        withdraw::Refuted::default()
+    ));
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    // Kept reset (no harmed readers): decide_withdrawal returns false and retires the write.
+    assert!(!p.decide_withdrawal());
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "withdrawn");
+    carry(&mut p, &table);
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+}
+
+#[test]
+fn wp533_propose_withdrawal_settled_reset_retires_accepted_keyless_retarget() {
+    let (mut p, table, at) = nomination();
+    let verdict = publication::Verdict { checked: true, verify_round: 2, ..Default::default() };
+    let movers = BTreeSet::from([KEY]);
+    let slots = withdraw::Refuted { keys: BTreeSet::from([KEY]), ..Default::default() };
+    // Empty readers + entity-only reset settles immediately inside propose_withdrawal.
+    assert!(p.propose_withdrawal(&[], &verdict, &table, &movers, 1, slots));
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    assert_eq!(p.trace.ledger.audit.elements[0].state, "withdrawn");
+    carry(&mut p, &table);
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+}
+
+#[test]
+fn wp533_harmful_withdrawal_rollback_restores_and_reapplies_keyless_retarget() {
+    let (mut p, table, at) = nomination();
+    let tracks = [withdrawal_track(READER, b"/file")];
+    let mut verdict = publication::Verdict { checked: true, verify_round: 2, ..Default::default() };
+    verdict.rejected.entry(READER).or_default();
+    let movers = BTreeSet::from([KEY]);
+    assert!(p.propose_withdrawal(
+        &tracks,
+        &verdict,
+        &table,
+        &movers,
+        1,
+        withdraw::Refuted::default()
+    ));
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    // Mark the withdrawal trial harmful so decide_withdrawal rolls it back and sets restored.
+    p.trace.ledger.audit.elements[1].harmed.insert(Digest([99; 32]));
+    p.last_round = 3;
+    assert!(p.decide_withdrawal());
+    assert!(p.restored, "harmful withdrawal rollback must mark projection restored");
+    if p.trace.replacement.is_none() && std::mem::take(&mut p.restored) {
+        carry(&mut p, &table);
+    }
+    assert_eq!(p.ladders.sites[&at].number(), 1);
+    assert_eq!(p.ladders.sites[&at].chosen(), &write(b"::acme"));
+    assert_eq!(p.trace.ledger.audit.elements[0].reapplied, 1);
+}
+
+#[test]
+fn wp533_terminal_restore_best_restores_and_reapplies_keyless_retarget() {
+    let at = site(b"/file", 16, 22);
+    let Site::Range(r) = &at else { unreachable!() };
+    let mut p = projection(&at, 1);
+    let mut table = Physical::default();
+    table
+        .directives
+        .entry(r.path.clone())
+        .or_default()
+        .entry((0, 23))
+        .or_default()
+        .insert((16, 22, KEY, true));
+    // Save an earlier baseline BEFORE the keyless retarget is applied (rung 0).
+    p.trace.ledger.complete = true;
+    p.trace.ledger.previous = Some(super::super::tests::image(1, &[]));
+    p.last_round = 1;
+    p.save_best(&BTreeSet::new(), &blame::Round::default(), &table, &BTreeSet::new());
+    // Now advance and accept the keyless retarget.
+    assert!(p.ladders.advance(&at));
+    p.ladders.nominations.insert(r.clone(), READER);
+    p.guards.insert(at.clone(), (KEY, "legacy".into()));
+    p.trace.ledger.audit.nomination(2, &at, &at, "directive_retarget", &table, &p.ladders);
+    accept(&mut p, &table);
+    // Terminal selection restores the earlier projection (rung 0) and sets restored = true.
+    assert!(p.select_best(&BTreeSet::new()));
+    assert!(p.restored, "restore_best must mark projection restored");
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    if p.trace.replacement.is_none() && std::mem::take(&mut p.restored) {
+        carry(&mut p, &table);
+    }
+    assert_eq!(p.ladders.sites[&at].number(), 1);
+    assert_eq!(p.ladders.sites[&at].chosen(), &write(b"::acme"));
+    assert_eq!(p.trace.ledger.audit.elements[0].reapplied, 1);
+}
+
+#[test]
+fn wp533_transition_rollback_restores_and_reapplies_keyless_retarget() {
+    let moving = Digest([71; 32]);
+    let other = Digest([72; 32]);
+    let origin = site(b"/pin.cpp", 42, 43);
+    let victim = site(b"/pin.cpp", 120, 126);
+    let at = site(b"/file", 16, 22);
+    let Site::Range(r) = &at else { unreachable!() };
+    let mut offers = Proposals::default();
+    offers.observe(origin.clone(), &[moving], Reason::SpellRejected);
+    offers.add(Proposal {
+        site: victim.clone(),
+        subjects: vec![moving],
+        rungs: vec![(1, write(b"acme::v"))],
+        unit: vec![],
+    });
+    offers.add(Proposal {
+        site: at.clone(),
+        subjects: vec![KEY],
+        rungs: vec![(1, write(b"::acme")), (2, write(b"::other"))],
+        unit: vec![],
+    });
+    let mut p = Projection {
+        ladders: offers.reduce(|_, _| Base { rank: 0, start: true }),
+        ..Projection::default()
+    };
+    let mut table = Physical::default();
+    table
+        .directives
+        .entry(r.path.clone())
+        .or_default()
+        .entry((0, 23))
+        .or_default()
+        .insert((16, 22, KEY, true));
+    let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let movers = BTreeSet::from([moving, other]);
+    let mut transition = Transition::default();
+
+    // Confirm victim and snapshot `before` while `at` is still at rung 0.
+    p.last_round = 1;
+    p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
+    p.blame.push(json_obj(vec![]));
+    let batch = Batch {
+        failures: BTreeMap::from([(origin.clone(), "diagnostic")]),
+        evidence_round: Some(1),
+        ..Default::default()
+    };
+    assert!(transition.compare(&mut p, &batch.failures, &table, true).is_none());
+    assert!(transition.apply(&mut p, &batch, 1, cx, &movers));
+    assert_eq!(p.pins, BTreeSet::from([moving]));
+
+    // Accept the keyless retarget on the post-snapshot ladders.
+    assert!(p.ladders.advance(&at));
+    p.ladders.nominations.insert(r.clone(), READER);
+    p.guards.insert(at.clone(), (KEY, "legacy".into()));
+    p.trace.ledger.audit.nomination(2, &at, &at, "directive_retarget", &table, &p.ladders);
+    accept(&mut p, &table);
+
+    // Victim breaks under `moving`'s pin -> Transition::compare rolls back to `before`.
+    p.last_round = 2;
+    p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
+    p.blame.push(json_obj(vec![]));
+    let failures = BTreeMap::from([(victim, "binding")]);
+    assert!(transition.compare(&mut p, &failures, &table, true).is_some());
+    assert!(p.restored, "transition rollback must mark projection restored");
+    assert_eq!(p.ladders.sites[&at].number(), 0);
+    if p.trace.replacement.is_none() && std::mem::take(&mut p.restored) {
+        carry(&mut p, &table);
+    }
+    assert_eq!(p.ladders.sites[&at].number(), 1);
+    assert_eq!(p.ladders.sites[&at].chosen(), &write(b"::acme"));
+    assert_eq!(
+        p.trace
+            .ledger
+            .audit
+            .elements
+            .iter()
+            .find(|e| e.kind == "directive_retarget")
+            .unwrap()
+            .reapplied,
+        1
+    );
+}
