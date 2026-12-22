@@ -405,6 +405,16 @@ pub enum NominationWitnesses {
     Unknown(Vec<slip_model::migrate::DirectiveWitnessGap>),
 }
 
+/// One occurrence of a namespace-scope directive. The whole key is for
+/// matching only. It is never an alternate offered to the comparison.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectiveOccurrence {
+    pub whole: Digest,
+    /// The rule mapped the enclosing namespace of this partial reading.
+    pub moved_parent: bool,
+    pub site: slip_model::verdict::DirectiveSite,
+}
+
 /// What a walk produces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
@@ -439,6 +449,9 @@ pub struct Output {
     /// namespace it nominates, by display name (WP-255): how verify pairs a
     /// dropped nomination's removed and added directive. Ascending.
     pub directive_nominees: Vec<(Digest, String)>,
+    /// WP-492: every written directive by key, including repeats. A missing
+    /// identity or site on any occurrence excludes the entire key.
+    pub directives: std::collections::BTreeMap<Digest, Option<Vec<DirectiveOccurrence>>>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,
@@ -551,6 +564,10 @@ pub struct Output {
     /// observer carries one. `None` under the empty table, when no such
     /// cause was found, and when the causes were applied to `<order>`.
     pub ownership_pending: Option<OwnershipPending>,
+    /// The same site evidence when the walk applied all pending causes
+    /// to the order unit. Mutually exclusive with `ownership_pending`.
+    /// Only the latter supplies the section 44 finding.
+    pub applied_pending: Option<OwnershipPending>,
     /// Read-only skipped conditional groups whose condition (or an earlier
     /// branch) read a command-line `-D` definition or `-U` undefine, and
     /// which were not already refused by rule (2) (`spec/verify.md` §2.1
@@ -622,11 +639,11 @@ pub struct CmdlineSkippedGroup {
     pub macros: Vec<String>,
 }
 
-/// The skipped-group finding a walk dropped under the deferral of
-/// `spec/digest.md` §3.4 ([`Output::ownership_pending`]).
+/// Skipped groups found by a walk under `spec/digest.md` §3.4.
+/// See [`Output::ownership_pending`] and [`Output::applied_pending`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipPending {
-    /// The dropped causes, in the order the walk found them, without
+    /// The causes, in the order the walk found them, without
     /// duplicates: `ownership/skipped-group-in-tainted-file`,
     /// `ownership/skipped-group-reads-owned-macro`, `kiln/skipped-include-rows` (WP-216).
     pub causes: Vec<Cause>,

@@ -1452,17 +1452,17 @@ impl Projection {
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             judges += 1;
-            let (report, checked, cpu) = basis.compare(
+            // A later pass edits the banked input. Its pending groups
+            // already include any shifts made by the preceding passes.
+            let (report, checked, verdict, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
                 (&declared, declared_id),
-                &sites,
+                (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),
                 err,
             )?;
             pending = Some(round);
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {
@@ -1492,13 +1492,6 @@ impl Projection {
                 stop = "incomplete_verification";
                 break;
             }
-            super::pending::classify_with(
-                basis.store,
-                |id| self.survey.pending_sites.get(&id).copied().flatten(),
-                &report,
-                &overlay,
-                &mut verdict,
-            )?;
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
@@ -1825,6 +1818,13 @@ impl Projection {
             let post = &overlay.files[i].post;
             if post.content == point.file.content && post.size == point.file.size {
                 points.entry(i).or_default().insert(u64::from(point.lo));
+            }
+        }
+        // The blame index already matched the pending post range to
+        // the edited site. Also charge an enclosing trial at that point.
+        for issue in &verdict.issues {
+            if let super::issues::Source::Pending { file, lo, .. } = issue.source {
+                points.entry(file).or_default().insert(lo);
             }
         }
         self.trials.attribute_openings(overlay, &points, failures);
@@ -2549,6 +2549,7 @@ mod physical_tests {
     mod aliases;
     mod holds;
     mod rollback;
+    mod roots;
 
     mod wraps;
     use super::*;

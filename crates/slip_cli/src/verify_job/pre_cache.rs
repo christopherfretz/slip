@@ -305,11 +305,17 @@ mod tests {
                     let comparison =
                         compare_groups(&[], &[], &Exemptions::from_declared(&self.params.declared));
                     Some(Ok((
-                        self.pre.shard.digests.clone().unwrap(),
+                        super::super::PreImage {
+                            digests: self.pre.shard.digests.clone().unwrap(),
+                            directives: super::super::Directives::new(),
+                            keys: Vec::new(),
+                            nominations: Vec::new(),
+                            nominees: Vec::new(),
+                            string_qualified: 0,
+                            sites: crate::verify_sites::PreSites::default(),
+                        },
                         comparison,
                         None,
-                        Default::default(),
-                        crate::verify_sites::PreSites::default(),
                     )))
                 },
             )
