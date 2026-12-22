@@ -1878,6 +1878,7 @@ use crate::case_scratch;
 #[cfg(test)]
 mod tests {
     mod expansion;
+    mod zz_wp509r4;
     use std::sync::Arc;
 
     use slip_model::hash::content_digest;
