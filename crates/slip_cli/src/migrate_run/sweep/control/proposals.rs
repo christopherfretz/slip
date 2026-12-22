@@ -4,6 +4,8 @@ use super::*;
 use blame::directives::Split;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+
+mod nomination;
 type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
 
 #[derive(Clone)]
@@ -194,11 +196,7 @@ impl Engine<'_, '_> {
     }
 
     fn remember_step(&mut self, at: &Site, rung: Rung) -> Delta {
-        let l = &self.p.ladders;
-        let d = step(l, at, &rung);
-        self.changes
-            .insert(d.clone(), Change::Step(at.clone(), rung, l.sites[at].chosen().clone()));
-        d
+        nomination::remember(&self.p.ladders, &mut self.changes, at, rung)
     }
 
     pub(super) fn next_units(&mut self, c: &Control, ledger: &protocol::Ledger) -> Vec<Unit> {
@@ -209,6 +207,7 @@ impl Engine<'_, '_> {
         self.changes.retain(|d, _| c.accepted.iter().any(|u| u.contains(d)));
         let mut units = Vec::new();
         let mut repairs = BTreeSet::new();
+        let mut retargets = BTreeSet::new();
         for at in m.failures.keys() {
             let Some(l) = self.p.ladders.sites.get(at) else { continue };
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
@@ -223,14 +222,21 @@ impl Engine<'_, '_> {
                         && ledger.available(&step(&self.p.ladders, at, r))
                 });
             if let Some((_, rung)) = next {
-                let mut unit = Unit::one(self.remember_step(at, rung.clone()));
+                let Some(mut unit) =
+                    nomination::step_unit(self.p, self.context, &mut self.changes, at, rung)
+                else {
+                    continue;
+                };
+                if rung != &Rung::Base {
+                    retargets.insert(at.clone());
+                }
                 unit.requesters = m.requests.get(at).cloned().unwrap_or_default();
                 units.push(unit);
             } else if matches!(at, Site::Range(_)) {
                 repairs.insert(at.clone());
             }
         }
-        self.soft_units(m, ledger, &repairs, &mut units);
+        self.soft_units(m, ledger, &repairs, &retargets, &mut units);
         units
     }
 
@@ -239,6 +245,7 @@ impl Engine<'_, '_> {
         m: &Measured,
         ledger: &protocol::Ledger,
         repairs: &BTreeSet<Site>,
+        retargets: &BTreeSet<Site>,
         units: &mut Vec<Unit>,
     ) {
         let round = m.verdict.verify_round;
@@ -256,7 +263,12 @@ impl Engine<'_, '_> {
                 .filter(|v| v.len() == 1)
                 .map(|s| (at.clone(), s.first().unwrap().clone()))
                 .or_else(|| if base { self.routed(at, &requests) } else { None });
-            if let Some((directive, split)) = pair {
+            // A routed use can ask for an insertion in the same generation
+            // as a step on the nominee. Judge the step first. The inserted
+            // half requires the original directive to keep its old name.
+            if let Some((directive, split)) = pair
+                && !retargets.contains(&directive)
+            {
                 let change = Change::Pair(directive.clone(), split);
                 let key = pairs.get(&directive).cloned().or_else(|| self.install(&change, round));
                 if let Some(d) = key.filter(|d| ledger.available(d)) {
