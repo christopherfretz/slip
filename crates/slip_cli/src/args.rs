@@ -502,6 +502,9 @@ pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
     pub placement_assumptions: bool,
+    /// `--assert-flatten-i4`: assert Invariant I4 (`spec/edits.md` §8, M4) on
+    /// the run's accepted edit set against its built overlay.
+    pub assert_flatten_i4: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -514,7 +517,8 @@ pub struct MigrateRunArgs {
     /// `--max-pins`: stop with `max_pins` before the pins in force pass it (design
     /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
     pub max_pins: Option<u64>,
-    pub residue_budget: u64,
+    /// An explicit budget, including zero, bounds residue before any reader withdrawal.
+    pub residue_budget: Option<u64>,
     /// Total post-image judge pass limit. Zero uses C-plan only.
     pub judge_rounds: u64,
     pub site_ladders: bool,
@@ -647,6 +651,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--assert-flatten-i4",
     "--site-ladders",
     "--members-only",
     "--json",
@@ -1548,6 +1553,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--plan",
         "--closed-world",
         "--placement-assumptions",
+        "--assert-flatten-i4",
         "--db",
         "--from",
         "--to",
@@ -1599,7 +1605,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
-    let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
+    let residue_budget = values.number("--residue-budget", 0)?;
     let site_ladders = values.flag("--site-ladders");
     let judge_rounds = values
         .number("--judge-rounds", u64::from(site_ladders))?
@@ -1614,6 +1620,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         source,
         closed_world,
         placement_assumptions: values.flag("--placement-assumptions"),
+        assert_flatten_i4: values.flag("--assert-flatten-i4"),
         from,
         to,
         owned,

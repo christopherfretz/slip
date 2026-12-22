@@ -37,7 +37,7 @@ const POLICY: &str = "stay legacy::stay()\nstay legacy::hold()\nstay legacy::lat
 const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
 
 fn pinned(summary: &Value, class: &str) -> Option<u64> {
-    let census = get_field(summary, "stayer_census")?;
+    let census = fold_census(summary)?;
     get_u64(get_field(census, "pinned_by_class")?, class)
 }
 
