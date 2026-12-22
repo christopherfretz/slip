@@ -1470,8 +1470,14 @@ fn pre_image(
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
-    let parsed =
-        pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
+    let parsed = pre_cache::run(
+        store,
+        observer,
+        params,
+        pre,
+        pre_cache::Request { options: parse_opts, ladder },
+        work,
+        |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 with_input(unit, subject, |input| {
@@ -1597,7 +1603,8 @@ fn pre_image(
                     (out.digests, comparison, side, keys, sites)
                 })
             })
-        })?;
+        },
+    )?;
     let (pre_parsed, comparison, pre_side, pre_keys, sites) = match parsed {
         Ok(value) => value,
         Err(reason) => return Ok(Err(reason)),

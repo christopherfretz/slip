@@ -36,11 +36,15 @@ fn key(
     tool: Digest,
     rules: Digest,
     opts: ParseOptions<'_>,
+    ladder: bool,
 ) -> Option<Digest> {
     let mut expected = ParseOptions::default();
     expected.written_refs = true;
     expected.lookups = true;
     expected.pp_record = opts.pp_record;
+    // Only the ladder walk requests extents unconditionally. A non-ladder
+    // obligation still bypasses this cache, as it did before WP-500.
+    expected.decl_extents_only = ladder;
     if opts != expected {
         return None;
     }
@@ -70,7 +74,8 @@ fn key(
             e.uv(i);
         }
     }
-    Some(tagged_digest("slip.verify.pre.v2", e.as_bytes()))
+    let domain = if ladder { "slip.verify.pre.ladder.v1" } else { "slip.verify.pre.v2" };
+    Some(tagged_digest(domain, e.as_bytes()))
 }
 
 /// Cache reads must also check inputs inside roots and for identity
@@ -98,6 +103,12 @@ fn capture(unit: &Unit<'_>, observer: &Observer, pre: &Pre) -> Option<Vec<u8>> {
 
 type WalkResult = Option<Result<PreParse, String>>;
 
+#[derive(Clone, Copy)]
+pub(super) struct Request<'a> {
+    pub(super) options: ParseOptions<'a>,
+    pub(super) ladder: bool,
+}
+
 /// A cache hit supplies R1 and G2. Recheck R2 from the fresh walk in
 /// either case. Only a successful parse may be published.
 pub(super) fn run(
@@ -105,13 +116,14 @@ pub(super) fn run(
     observer: &Observer,
     params: &Params,
     pre: &Pre,
-    opts: ParseOptions<'_>,
+    request: Request<'_>,
     work: &mut slip_model::VerifyWork,
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
+    let Request { options: opts, ladder } = request;
     let entry = crate::survey_key::accepted_image().and_then(|tool| {
         let cache = store.verify_pre()?;
-        let id = key(observer, pre, tool, params.declared.rules_id(), opts)?;
+        let id = key(observer, pre, tool, params.declared.rules_id(), opts, ladder)?;
         Some((cache, id))
     });
     if let Some((cache, id)) = &entry
@@ -121,8 +133,9 @@ pub(super) fn run(
             observer,
             pre.shard.inputs.as_deref().unwrap_or_default(),
             &bytes,
-            |unit| walk(unit, &<[u8]>::to_vec),
+            |unit| (unit.ast().decl_extents.is_on() == ladder).then(|| walk(unit, &<[u8]>::to_vec)),
         )
+        .flatten()
     {
         work.pre_cached = true;
         return Ok(Ok(parsed.ok_or("the saved pre-image walk did not run")??));
@@ -252,12 +265,17 @@ mod tests {
         }
 
         fn id(&self, opts: ParseOptions<'_>) -> Digest {
+            self.recording_id(opts, false)
+        }
+
+        fn recording_id(&self, opts: ParseOptions<'_>, ladder: bool) -> Digest {
             key(
                 &self.observer,
                 &self.pre,
                 crate::survey_key::running_image().unwrap(),
                 self.params.declared.rules_id(),
                 opts,
+                ladder,
             )
             .unwrap()
         }
@@ -265,6 +283,10 @@ mod tests {
         // Exercise the real reader, writer and front end. The callback
         // observes the requested recording and returns an empty comparison.
         fn check_run(&self, opts: ParseOptions<'_>, expect_hit: bool) {
+            self.check_recording(opts, false, expect_hit);
+        }
+
+        fn check_recording(&self, opts: ParseOptions<'_>, ladder: bool, expect_hit: bool) {
             let mut work = slip_model::VerifyWork::default();
             let before = slip_kiln::observer_frontend_runs();
             let result = run(
@@ -272,10 +294,14 @@ mod tests {
                 &self.observer,
                 &self.params,
                 &self.pre,
-                opts,
+                Request { options: opts, ladder },
                 &mut work,
                 |unit, _| {
                     assert_eq!(unit.pp_record().is_some(), opts.pp_record);
+                    assert_eq!(unit.ast().decl_extents.is_on(), ladder);
+                    if ladder {
+                        assert!(unit.ast().decl_extents.iter().next().is_some());
+                    }
                     let comparison =
                         compare_groups(&[], &[], &Exemptions::from_declared(&self.params.declared));
                     Some(Ok((
@@ -293,7 +319,13 @@ mod tests {
             if expect_hit || self.store.verify_pre().is_none() {
                 assert_eq!(work.snapshot_bytes, 0);
             } else {
-                let entry = self.store.verify_pre().unwrap().read(&self.id(opts)).unwrap().unwrap();
+                let entry = self
+                    .store
+                    .verify_pre()
+                    .unwrap()
+                    .read(&self.recording_id(opts, ladder))
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(work.snapshot_bytes, entry.len() as u64 + 32);
             }
             assert_eq!(slip_kiln::observer_frontend_runs() - before, u64::from(!expect_hit));
@@ -338,9 +370,11 @@ mod tests {
                     crate::survey_key::running_image().unwrap(),
                     f.params.declared.rules_id(),
                     request,
+                    false,
                 )
                 .is_none()
             );
+            assert_ne!(f.recording_id(request, true), id);
             let obligated = request;
             directive_recording(&mut request, false, side).unwrap();
             assert_eq!(request, obligated);
@@ -371,16 +405,25 @@ mod tests {
         // Even with a fixed observer id the actual command must be bound.
         let mut o = f.observer.clone();
         o.command.argv.push(b"-DOTHER".to_vec());
-        assert_ne!(id, key(&o, &f.pre, tool, rules, opts).unwrap(), "command");
-        assert_ne!(id, key(&f.observer, &f.pre, tool, Digest([8; 32]), opts).unwrap(), "rules");
-        assert_ne!(id, key(&f.observer, &f.pre, Digest([9; 32]), rules, opts).unwrap(), "binary");
+        assert_ne!(id, key(&o, &f.pre, tool, rules, opts, false).unwrap(), "command");
+        assert_ne!(
+            id,
+            key(&f.observer, &f.pre, tool, Digest([8; 32]), opts, false).unwrap(),
+            "rules"
+        );
+        assert_ne!(
+            id,
+            key(&f.observer, &f.pre, Digest([9; 32]), rules, opts, false).unwrap(),
+            "binary"
+        );
         let mut record = opts;
         record.pp_record = true;
         assert_ne!(id, f.id(record), "pp_record");
         let placement = slip_kiln::openings::PlacementOptions::with_a5_discover_all();
         let checks = slip_kiln::placement_checks::Policy::Discover;
         let overlay = [(f.observer.main.path.as_slice(), std::sync::Arc::from(&b"changed"[..]))];
-        let unsupported = |other| assert_eq!(key(&f.observer, &f.pre, tool, rules, other), None);
+        let unsupported =
+            |other| assert_eq!(key(&f.observer, &f.pre, tool, rules, other, false), None);
         let mut other = opts;
         other.placement = Some(&placement);
         unsupported(other);
@@ -406,7 +449,7 @@ mod tests {
         ] {
             let mut other = opts;
             change(&mut other);
-            assert_eq!(key(&f.observer, &f.pre, tool, rules, other), None, "{other:?}");
+            assert_eq!(key(&f.observer, &f.pre, tool, rules, other, false), None, "{other:?}");
         }
     }
 
@@ -424,6 +467,7 @@ mod tests {
                 crate::survey_key::running_image().unwrap(),
                 f.params.declared.rules_id(),
                 options(),
+                false,
             )
         };
         for (field, edit) in [
@@ -509,7 +553,8 @@ mod tests {
         f.check_run(opts, true);
         let path = |k: Digest| dir.join(k.to_string());
         let other =
-            key(&f.observer, &f.pre, Digest([9; 32]), f.params.declared.rules_id(), opts).unwrap();
+            key(&f.observer, &f.pre, Digest([9; 32]), f.params.declared.rules_id(), opts, false)
+                .unwrap();
         let snapshot = cache.read(&id).unwrap().unwrap();
         cache.publish(&other, snapshot).unwrap();
         fs::remove_file(path(id)).unwrap();
@@ -525,5 +570,25 @@ mod tests {
         f.check_run(record, false);
         f.check_run(record, true);
         f.check_run(opts, true);
+
+        // The request key and the restored recording must both match.
+        // Publish real ordinary bytes with a valid ladder trailer to
+        // exercise the latter check independently of the former.
+        let mut ladder = opts;
+        ladder.decl_extents_only = true;
+        let ladder_id = f.recording_id(ladder, true);
+        assert_ne!(id, ladder_id);
+        assert_eq!(
+            key(&f.observer, &f.pre, hint.digest, f.params.declared.rules_id(), opts, true),
+            None
+        );
+        cache.publish(&ladder_id, cache.read(&id).unwrap().unwrap()).unwrap();
+        f.check_recording(ladder, true, false);
+        f.check_recording(ladder, true, true);
+        f.check_run(opts, true);
+        ladder.pp_record = true;
+        f.check_recording(ladder, true, false);
+        f.check_recording(ladder, true, true);
+        f.check_run(record, true);
     }
 }
