@@ -166,3 +166,20 @@ fn zz560_r2_qualified_later_directive_without_anchors() {
     assert_eq!(get_str(&r, "stop_reason"), Some("base_verified"), "{patch}");
     assert!(patch.is_empty(), "{patch}");
 }
+
+// The enclosing namespace opening comes from a macro. The anchor needs a file
+// spelling, so there is no third candidate.
+#[test]
+fn zz560_r2_a_macro_opening_supplies_no_anchor() {
+    for (label, open) in [
+        ("zz560-r2-macro-open", "#define OPEN namespace {\nOPEN\n"),
+        ("zz560-r2-macro-keyword", "#define NS namespace\nNS detail {\n"),
+        ("zz560-r2-macro-inline", "#define INL inline\nINL namespace detail {\n"),
+    ] {
+        let header =
+            format!("#pragma once\n#include \"bits.h\"\n{open}using namespace legacy;\n{USE}}}\n");
+        let (r, patch) = go(label, &files(header, false), &["m.cpp"], "legacy", "acme", &[]);
+        assert_eq!(get_u64(&r, "namespace_anchor_count"), Some(0), "{patch}");
+        assert!(!patch.contains("namespace legacy {}"), "{patch}");
+    }
+}
