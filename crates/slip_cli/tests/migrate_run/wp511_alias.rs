@@ -575,3 +575,87 @@ fn wp511_publishing_round_omits_replay_discarded_alias() {
     let [_, pass2] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
 }
+
+// The map's record of written declarations, friends and old spellings has no
+// version of its own. It must stay inside the run that wrote it: neither a
+// store made by another build nor the scratch files of a dead run can reach
+// the fold of a later run.
+#[test]
+fn wp511_written_records_of_another_build_are_never_read() {
+    let root = test_root("wp511-other-build");
+    let definitions = format!(
+        "{FN}namespace legacy {{ struct A {{ friend int f(A); }}; inline int f(A) {{ return 2; }} }}\n"
+    );
+    let outcome = |result: &Value| {
+        let files =
+            ["final.patch", "vfs.json", "declared"].map(|f| fs::read(root.join(f)).unwrap());
+        (files, report(result).clone(), get_u64(result, "alias_count"))
+    };
+    let first = run(&root, &definitions, CALL, "", &[], false);
+    let expected = outcome(&first);
+    assert_eq!(expected.2, Some(1));
+    let plan = Digest::from_hex(get_str(&first, "plan").unwrap()).unwrap();
+    let [unit] = rows(&first, "units") else { panic!("{first:?}") };
+    let observer = Digest::from_hex(get_str(unit, "observer").unwrap()).unwrap();
+
+    // Both map shards now name another build as their maker.
+    let store = root.join("store");
+    let other = content_digest(b"another slip binary");
+    let tool = |round| {
+        let store = Store::open(&store, Access::Shared).unwrap();
+        let raw = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
+        Shard::from_bytes(&raw).unwrap().made_by.unwrap().tool
+    };
+    let own = [tool(0), tool(1)];
+    for round in [0, 1] {
+        let store = Store::open(&store, Access::Exclusive).unwrap();
+        let path = store.shard_path(&plan, Phase::Map, round, &observer);
+        let mut shard = Shard::from_bytes(&fs::read(&path).unwrap()).unwrap();
+        shard.made_by.as_mut().unwrap().tool = other;
+        fs::write(path, shard.to_bytes()).unwrap();
+    }
+    assert_eq!([tool(0), tool(1)], [other; 2]);
+
+    // A dead run left a record with old spellings where friends now stand.
+    let mut record = slip_model::wire::Encoder::new();
+    record.count(0).count(0).count(1).bytes(b"def.h").uv(1).uv(2);
+    record.digest(&other).digest(&other).count(0).bool(false);
+    // The number is above every process id, so it never names a live one.
+    let left = store.join(format!("tmp/{}.d/migrate-sites-r1", u32::MAX));
+    fs::create_dir_all(&left).unwrap();
+    let name = format!("{observer}.written");
+    fs::write(left.join(&name), record.as_bytes()).unwrap();
+    let second = run(&root, &definitions, CALL, "", &[], false);
+    assert_eq!(outcome(&second), expected);
+    assert_eq!([tool(0), tool(1)], own, "both rounds are mapped again");
+    assert!(!left.exists(), "the dead run's records are removed");
+
+    // A later process can have the dead run's id, so its files are not stale.
+    // The run stops before its map instead of writing beside them. `exec` keeps
+    // the id of the shell that made the files.
+    fs::write(root.join("record"), record.as_bytes()).unwrap();
+    let src = root.join("src");
+    let script = "d=$1/tmp/$$.d/migrate-sites-r1; mkdir -p $d; cp $2 $d/$3; shift 3; exec \"$@\"";
+    let mut command = proc::tool("sh");
+    command.args(["-c", script, "sh"]).args([&store, &root.join("record")]).arg(&name);
+    command.arg(slip_bin()).args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    command.args(["--judge-rounds", "10", "--site-ladders", "--rebuilt"]).arg(src.join("gen.inc"));
+    for (flag, path) in [
+        ("--policy", root.join("policy")),
+        ("--db", src.join("compile_commands.json")),
+        ("--owned", src.clone()),
+        ("--readonly", src.join("dep")),
+        ("--store", store),
+        ("--summary", root.join("refused.json")),
+        ("--patch", root.join("refused.patch")),
+    ] {
+        command.arg(flag).arg(path);
+    }
+    let output = command.env("SLIP_HARNESS", "1").output().unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{text}");
+    assert!(text.contains("migrate-sites-r1: File exists"), "{text}");
+    for file in ["refused.json", "refused.patch"] {
+        assert!(!root.join(file).exists(), "{file}");
+    }
+}

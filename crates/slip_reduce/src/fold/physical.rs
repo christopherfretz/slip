@@ -575,6 +575,44 @@ fn wp511_written_old_spellings_follow_the_friend_inventory() {
 }
 
 #[test]
+fn wp511_written_rejects_a_cut_another_list_and_the_order_without_friends() {
+    let [friend, class, entity, unit] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    let old = |e: &mut slip_model::wire::Encoder| {
+        e.count(1).bytes(b"file").uv(6).uv(12).digest(&entity).digest(&unit);
+        e.count(1).uv(14).uv(18).bool(false);
+    };
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(1).bytes(b"file").uv(1).uv(9).uv(0).uv(0).bool(false);
+    let declarations = survey.as_bytes().len();
+    survey.count(1).bytes(b"file").uv(1).uv(9).uv(2).uv(3).digest(&entity).bool(true);
+    let directives = survey.as_bytes().len();
+    // Old spellings in the place of the friends.
+    let mut third = survey.as_bytes().to_vec();
+    let mut names = slip_model::wire::Encoder::new();
+    old(&mut names);
+    third.extend(names.into_bytes());
+    assert!(Physical::default().add_written(&third).is_err());
+    survey.count(1).digest(&friend).digest(&class);
+    let friends = survey.as_bytes().len();
+    old(&mut survey);
+    let whole = survey.as_bytes();
+    Physical::default().add_written(whole).unwrap();
+    for n in 0..whole.len() {
+        // Only the end of a list is an end of the record.
+        let ends = [declarations, directives, friends].contains(&n);
+        assert_eq!(Physical::default().add_written(&whole[..n]).is_ok(), ends, "cut at {n}");
+    }
+    for list in [0, 1] {
+        let extra = [whole, &[list][..]].concat();
+        let error = Physical::default().add_written(&extra).unwrap_err();
+        assert_eq!(
+            (error.kind, error.offset),
+            (slip_model::wire::ErrorKind::Malformed, whole.len())
+        );
+    }
+}
+
+#[test]
 fn wp500_written_rejects_trailing_bytes_after_friends() {
     let mut survey = slip_model::wire::Encoder::new();
     survey.count(0).count(0).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
