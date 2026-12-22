@@ -66,6 +66,8 @@ mod wp287_traced;
 mod wp475_content;
 #[path = "verify/wp475_determinate.rs"]
 mod wp475_determinate;
+#[path = "verify/wp484_prototypes.rs"]
+mod wp484_prototypes;
 #[path = "verify/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
 

@@ -203,7 +203,7 @@ pub fn header_units(plan: &Plan) -> Option<HeaderUnits> {
 /// with an observer G1 names, is refused before apply builds anything.
 /// The message names the first such observer, its main file and its hit.
 pub fn refuses_set(plan: &Plan, set: &EditSet) -> Option<String> {
-    if set.state != SetState::Accepted || set.insertions.edits.is_empty() {
+    if set.state != SetState::Accepted || !set.has_insertions() {
         return None;
     }
     let all = hits(plan);
