@@ -156,3 +156,22 @@ fn wp548_non_base_clause_key_in_failed_deduction_still_proves() {
         );
     }
 }
+
+/// A generic lambda's local deduction has no outer unit. Its placement
+/// link must leave the base clause incomplete before outer-unit lookup.
+#[test]
+fn wp548_base_clause_in_a_local_deduction_stays_incomplete() {
+    let src = format!(
+        "{PRELUDE}
+template <class T> struct B : Det<T> {{}};
+template <class F> auto pick(F f) -> decltype(f(0), 1) {{ return 1; }}
+inline int pick(...) {{ return 2; }}
+inline int use() {{
+  auto l = [](auto x) -> typename E<B<decltype(x)>::value>::type {{ return 0; }};
+  return pick(l);
+}}
+"
+    );
+    let (o, _) = digest_cpp(&src, &RuleTable::empty(), &["-fclang-compat=19"]);
+    assert_eq!(feed_of(&o, CLAUSE), (Err("place/incomplete"), vec![]));
+}
