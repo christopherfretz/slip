@@ -434,6 +434,9 @@ impl Report {
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();
+        // An image equal to the pre-image changed nothing the digest does
+        // not cover. Every frozen reader ends here.
+        let base = self.migration_base_readers();
         let mut out = DefiniteRejections::default();
         for (position, entry) in &self.not_verified {
             if outcome.contains_key(position) {
@@ -443,7 +446,10 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.definite > entry.nominations_clear => {
+                State::Mismatch
+                    if entry.definite > entry.nominations_clear
+                        || entry.unknown > 0 && !base.contains(&entry.observer) =>
+                {
                     out.rejected.insert(entry.observer);
                 }
                 State::Mismatch if entry.definite > 0 => {

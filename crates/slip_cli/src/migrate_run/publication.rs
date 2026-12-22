@@ -5,7 +5,8 @@
 //! subjects, or the reader is frozen, and the run plans again. A reader
 //! with no usable pre-image cannot be read: it is frozen before the others
 //! are checked, never published unchecked. Ownership and ordinary spelling
-//! failures refute their exact subjects. Indeterminate and residue findings
+//! failures refute their exact subjects. An indeterminate unit outside the
+//! outcome tier is definite. Indeterminate derived units, residue findings
 //! and changed lookup records are evidence, reported and not gated on
 //! ordinary images. A strict rollback also withdraws unverified readers and
 //! rechecks the remaining writes.

@@ -237,9 +237,10 @@ fn with_lookup_records(mut shard: Shard, marks: &[u64], total: u64) -> Shard {
 
 /// WP-264 (spec/migrate.md §8 step 2): the gate reverts the unit that holds
 /// a key only for a `mismatch` reader's listed definite finding: a unit of
-/// the program or, since WP-609, a derived entity. A reader whose only
-/// finding on the brought unit is indeterminate or a changed lookup record
-/// names no key there, so the gate freezes it and does not revert the unit.
+/// the program or, since WP-609, a derived entity or an indeterminate unit.
+/// A reader whose only finding on the brought unit is
+/// `derived_indeterminate` or a changed lookup record names no key there, so
+/// the gate freezes it and does not revert the unit.
 /// This test goes through `Report::add_at`, where the report builds the
 /// gate's keys.
 #[test]
@@ -251,11 +252,9 @@ fn wp264_report_names_a_brought_unit_only_by_a_definite_finding() {
         add_bound(&mut report, 1, verified(2));
         report.migration_finding_keys().remove(&d(1)).unwrap_or_default()
     };
-    for (kind, records) in [
-        (FindingKind::Indeterminate, &[][..]),
-        (FindingKind::DerivedIndeterminate, &[]),
-        (FindingKind::DerivedChanged, &[0]),
-    ] {
+    for (kind, records) in
+        [(FindingKind::DerivedIndeterminate, &[][..]), (FindingKind::DerivedChanged, &[0])]
+    {
         let keys = keys_of(vec![finding(kind, 3, "/s/shared.h", "brought")], records);
         assert!(keys.is_empty(), "{kind:?} names no unit for the revert: {keys:?}");
     }
@@ -266,6 +265,7 @@ fn wp264_report_names_a_brought_unit_only_by_a_definite_finding() {
         FindingKind::DerivedChanged,
         FindingKind::DerivedOnlyPre,
         FindingKind::DerivedOnlyPost,
+        FindingKind::Indeterminate,
     ] {
         let mut named = finding(kind, 3, "/s/shared.h", "brought");
         match kind {
@@ -276,7 +276,7 @@ fn wp264_report_names_a_brought_unit_only_by_a_definite_finding() {
         let mut findings = vec![
             named,
             finding(FindingKind::DerivedChanged, 5, "/s/shared.h", "S<int>::<operands>"),
-            finding(FindingKind::Indeterminate, 4, "/s/shared.h", "unknown"),
+            finding(FindingKind::DerivedIndeterminate, 4, "/s/shared.h", "unknown"),
         ];
         findings.sort_by_key(|f| (f.kind.rank(), f.key));
         let record = findings.iter().position(|f| f.key == Some(key(5))).unwrap();
@@ -321,6 +321,44 @@ fn the_gate_exempts_only_the_lookup_records_the_shard_counts_and_marks() {
     };
     assert!(!gate(cut(3)), "the finding not listed is a lookup record");
     assert!(gate(cut(2)), "the finding not listed is an entity's");
+}
+
+/// WP-609: a unit the digest does not cover rejects its reader, unless the
+/// reader's own outcome tier waived its rows. An unparsed reader voids the
+/// tier for a closed-world run; that is no evidence against this one.
+#[test]
+fn the_gate_rejects_an_indeterminate_unit_that_no_tier_waived() {
+    let gate = |shard: Shard, closed: bool| {
+        let mut report = report(closed, false);
+        add_parse(&mut report, 0, shard);
+        if closed {
+            add_parse(&mut report, 1, unparsed_shard(2, Status::Diagnosed, "invalid declarator"));
+        } else {
+            add_bound(&mut report, 1, verified(2));
+        }
+        let out = report.migration_definite_rejections();
+        assert!(out.nomination_only.is_empty());
+        out.rejected.contains(&d(1))
+    };
+    let row = |kind| mismatch(1, vec![finding(kind, 3, "/s/shared.h", "unknown")]);
+    for closed in [false, true] {
+        assert!(gate(row(FindingKind::Indeterminate), closed), "closed world: {closed}");
+        assert!(!gate(row(FindingKind::DerivedIndeterminate), closed), "closed world: {closed}");
+        let mut waived = row(FindingKind::Indeterminate);
+        waived.by_outcome = tier_shard(1, 1, true).by_outcome;
+        assert!(!gate(waived, closed), "closed world: {closed}");
+    }
+    // The same row in a reader whose image is its pre-image says nothing:
+    // a frozen reader keeps it. A changed unit is one there too.
+    for (kind, rejected) in [(FindingKind::Indeterminate, false), (FindingKind::Changed, true)] {
+        let mut report = report(false, false);
+        let mut shard = row(kind);
+        shard.inputs = Some(vec![FileRef { path: b"/s/other.h".to_vec(), size: 1, content: d(9) }]);
+        add_bound(&mut report, 0, shard);
+        add_bound(&mut report, 1, verified(2));
+        let out = report.migration_definite_rejections();
+        assert_eq!(out.rejected.contains(&d(1)), rejected, "{kind:?}");
+    }
 }
 
 #[test]
@@ -995,7 +1033,7 @@ fn wp465_ladder_findings_retain_definite_keys_and_both_locations_only_on_request
         add_parse(&mut report, 0, with_lookup_records(mismatch(1, findings), &[2], 1));
         let evidence = vec![
             finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "d"),
-            finding(FindingKind::Indeterminate, 5, "/s/shared.h", "e"),
+            finding(FindingKind::DerivedIndeterminate, 5, "/s/shared.h", "e"),
         ];
         add_parse(&mut report, 1, with_lookup_records(mismatch(2, evidence), &[0], 1));
         assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2)].into());

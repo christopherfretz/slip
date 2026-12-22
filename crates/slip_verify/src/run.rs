@@ -350,10 +350,21 @@ fn tier_refusal(shard: &Shard) -> Option<String> {
 /// substitution unit, [`slip_model::digests::Unit::is_lookup_record`]) is
 /// evidence only: it says which names were looked up. A changed answer that
 /// matters gives an entity a row of its own.
+///
+/// An `indeterminate` unit is definite too, unless the outcome tier waived
+/// the rows of the shard (section 49): the digest does not cover it, so its
+/// meaning may have changed and nothing else says so. The judge that reads
+/// each reader by itself accepts none either. It is counted apart: a reader
+/// that saw no edit has the same row, and there it says nothing. A
+/// `derived_indeterminate` unit stays evidence.
 struct Definite<'a> {
-    /// How many there are, listed or not.
+    /// How many there are, listed or not, but for the next.
     count: u64,
+    /// The `indeterminate` units that no tier waived.
+    unknown: u64,
     findings: &'a [Finding],
+    /// Whether an `indeterminate` unit is one.
+    indeterminate: bool,
     /// The listed lookup records, by index, ascending.
     records: &'a [u64],
 }
@@ -383,8 +394,12 @@ impl<'a> Definite<'a> {
             FindingKind::DerivedOnlyPre,
             FindingKind::DerivedOnlyPost,
         ];
+        // The tier alone, not the run's: an unparsed reader elsewhere can
+        // void the run's outcome, and says nothing about this shard.
+        let indeterminate = shard.is_none_or(|s| s.by_outcome.is_none());
+        let unknown = if indeterminate { n(FindingKind::Indeterminate) } else { 0 };
         let count = other.into_iter().map(n).sum::<u64>() + (derived - exempt);
-        Self { count, findings: &verdict.findings, records }
+        Self { count, unknown, findings: &verdict.findings, indeterminate, records }
     }
 
     /// The listed ones.
@@ -400,7 +415,8 @@ impl<'a> Definite<'a> {
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost => true,
             FindingKind::DerivedChanged => self.records.binary_search(&index).is_err(),
-            FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => false,
+            FindingKind::Indeterminate => self.indeterminate,
+            FindingKind::DerivedIndeterminate => false,
         }
     }
 }
@@ -847,6 +863,8 @@ struct NotVerified {
     listed: u64,
     /// Of `findings`, the definite ones ([`Definite`]; WP-250, WP-609).
     definite: u64,
+    /// The `indeterminate` ones that no tier waived ([`Definite`]).
+    unknown: u64,
     /// Of `definite`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
     /// `verify.findings.nominations`). R1 checks a dropped pair separately.
@@ -1973,6 +1991,7 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
+                unknown: 0,
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -2649,7 +2668,8 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
-        let (mut definite, mut nominations, mut nominations_clear) = (0, 0, 0);
+        let (mut definite, mut unknown) = (0, 0);
+        let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; 8], None);
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
@@ -2672,7 +2692,7 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
-                definite = Definite::of(ours, verdict, &counts).count;
+                Definite { count: definite, unknown, .. } = Definite::of(ours, verdict, &counts);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
@@ -2762,6 +2782,7 @@ impl Report {
                 indeterminate,
                 listed,
                 definite,
+                unknown,
                 nominations,
                 nominations_clear,
                 not_waived,
@@ -2833,6 +2854,7 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
+                unknown: 0,
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -6230,8 +6252,9 @@ mod tests {
     }
 
     /// The gate's one predicate (WP-264, WP-609): a unit of the program and
-    /// a derived entity, changed or on one side only, name their keys and
-    /// count; a marked lookup record and an indeterminate unit do neither.
+    /// a derived entity, changed, on one side only or not covered by the
+    /// digest, name their keys and count; a marked lookup record and a
+    /// `derived_indeterminate` unit do neither.
     #[test]
     fn definite_findings_are_the_units_of_entities() {
         let digest = |b: u8| Digest([b; 32]);
@@ -6240,7 +6263,7 @@ mod tests {
             (FindingKind::Removed, true),
             (FindingKind::Added, true),
             (FindingKind::DerivedChanged, true),
-            (FindingKind::Indeterminate, false),
+            (FindingKind::Indeterminate, true),
             (FindingKind::DerivedIndeterminate, false),
             (FindingKind::DerivedOnlyPre, true),
             (FindingKind::DerivedOnlyPost, true),
@@ -6249,14 +6272,24 @@ mod tests {
             let findings = [
                 finding(kind, Some(digest(1))),
                 finding(FindingKind::DerivedChanged, Some(digest(7))),
-                finding(FindingKind::Indeterminate, None),
+                finding(FindingKind::DerivedIndeterminate, Some(digest(8))),
             ];
-            let marked = Definite { count: 0, findings: &findings, records: &[1] };
+            let marked = Definite {
+                count: 0,
+                unknown: 0,
+                findings: &findings,
+                indeterminate: true,
+                records: &[1],
+            };
             let keys: Vec<_> = marked.listed().filter_map(|f| f.key).collect();
             assert_eq!(keys, if definite { vec![digest(1)] } else { vec![] }, "{kind:?}");
             // Without the marks the record counts as an entity.
             let plain = Definite { records: &[], ..marked };
             assert!(plain.listed().any(|f| f.key == Some(digest(7))), "{kind:?}");
+            // In the outcome tier only the indeterminate unit is accounted for.
+            let waived = Definite { indeterminate: false, records: &[1], ..plain };
+            let kept = definite && kind != FindingKind::Indeterminate;
+            assert_eq!(waived.listed().count(), usize::from(kept), "{kind:?}");
         }
     }
 }

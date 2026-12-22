@@ -2978,8 +2978,17 @@ every row rejects. The rule is one predicate over the report, the same for an
 ordinary run, the site ladders, the judge's image and the repairs below. A
 conservative row costs a move, as a conservative `changed` row of plain code
 does: an entity is compared by what it names, so a changed callee inside
-`sizeof` rejects although the size is the same. Lookup records,
-indeterminate findings and residue remain report evidence. The gate also
+`sizeof` rejects although the size is the same. An `indeterminate` unit
+rejects too, unless the outcome tier waived the rows of its reader
+(`verify.md` §4 step 5): the digest does not cover that unit, so its meaning
+may have changed and no other row says so. The tier is the reader's own
+(section 49), also when another reader's failure voids it for the run. A
+reader that saw no edit has the same row, and it does not reject there: its
+image is its pre-image. So a frozen reader does not stop the run. A
+`derived_indeterminate` unit does not reject: an instantiation whose digest
+is not complete stays unverified and is published (a known limit, WP-616).
+Lookup records, `derived_indeterminate` findings and residue remain report
+evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
