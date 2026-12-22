@@ -1837,18 +1837,18 @@ fn after_migration(
         for b in a.bins {
             let cl = &b.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let built = build(&cl.name, &cl.units)?;
+            let made = build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
                     "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
                     cl.name,
-                    if built.ok { "ok" } else { "FAILED" },
-                    secs(built.measured.wall_ns),
-                    built.failures.len()
+                    if made.ok { "ok" } else { "FAILED" },
+                    secs(made.measured.wall_ns),
+                    made.failures.len()
                 ),
             );
-            let ran = if built.ok {
+            let ran = if made.ok {
                 let r = a.run.run_tests(a.migr, &cl.name, &ml.build.join(&cl.binary), 1)?;
                 say(
                     out,
@@ -1864,38 +1864,38 @@ fn after_migration(
             } else {
                 None
             };
-            sides.push((built, ran));
+            sides.push((made, ran));
         }
         for ex in a.extras {
             let cl = &ex.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let mut built = build(&cl.name, &cl.units)?;
+            let mut made = build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
                     "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
                     cl.name,
-                    if built.ok { "ok" } else { "FAILED" },
-                    secs(built.measured.wall_ns),
-                    built.failures.len()
+                    if made.ok { "ok" } else { "FAILED" },
+                    secs(made.measured.wall_ns),
+                    made.failures.len()
                 ),
             );
-            if built.ok
+            if made.ok
                 && let Some(spec) = closure::static_link_spec(&model, &cl.name, &t.tests)?
             {
                 say(out, &format!("migrated: linking {} (whole-archive)", cl.name));
-                let link_wall_ns = a.run.link_static_target(a.migr, &spec, &mut built)?;
+                let link_wall_ns = a.run.link_static_target(a.migr, &spec, &mut made)?;
                 say(
                     out,
                     &format!(
                         "migrated: {} link {} in {:.0}s",
                         cl.name,
-                        if built.ok { "ok" } else { "FAILED" },
+                        if made.ok { "ok" } else { "FAILED" },
                         secs(link_wall_ns)
                     ),
                 );
             }
-            extra_sides.push(built);
+            extra_sides.push(made);
         }
     }
 

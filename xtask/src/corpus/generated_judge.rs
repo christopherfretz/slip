@@ -1,5 +1,5 @@
 //! The generated-input support measurement compiles the same generated
-//! bytes that Slip judged. CMake owns the new build directory and can
+//! bytes that Slip judged. `CMake` owns the new build directory and can
 //! regenerate its own files there. The overlay's backing files live apart.
 use super::{BTreeMap, Layout, Path, PathBuf, Run, Side, Value, content_digest, fs, read_json};
 use crate::corpus::rename::vfs_overlay;
@@ -192,14 +192,14 @@ impl Frozen {
         }
         run.apply_at(side, &stage, &patch, 1, "the corpus-relative migration patch", true)?;
         for (&name, (_, post)) in &changed {
-            let path = stage.join(name);
-            check(&path, post.content)?;
+            let file = stage.join(name);
+            check(&file, post.content)?;
             if let Some(input) = inputs.get_mut(name) {
                 *input = post.content;
             } else {
                 let dst = migrated.join(name);
                 regular(&dst)?;
-                fs::rename(&path, &dst).map_err(|e| format!("cannot install {name}: {e}"))?;
+                fs::rename(&file, &dst).map_err(|e| format!("cannot install {name}: {e}"))?;
             }
         }
         Self::write(&migrated, &stage, inputs)
@@ -426,13 +426,13 @@ target_include_directories(tiny PRIVATE "${CMAKE_BINARY_DIR}")
             expected_unparsed: vec![],
             expected_excluded: vec![],
         };
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let search = std::env::var_os("PATH").unwrap_or_default();
         let runner = Run {
             corpus: &corpus,
             shared,
-            tools: Tools::find(&corpus, Some(&path)).unwrap(),
+            tools: Tools::find(&corpus, Some(&search)).unwrap(),
             jobs: Jobserver::of_caller(None).unwrap(),
-            path,
+            path: search,
             work: root.to_owned(),
             test_timeout: support_tests::DEFAULT_TEST_TIMEOUT,
         };
