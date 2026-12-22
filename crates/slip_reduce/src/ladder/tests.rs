@@ -357,3 +357,33 @@ fn wp462_nested_ranges_sharing_an_end_are_both_kept() {
         }
     }
 }
+
+#[test]
+fn wp468_join_only_complete_ranges_in_the_same_replacement_list() {
+    let mut proposals = Proposals::default();
+    let extent = Range { path: b"/t.h".to_vec(), lo: 15, hi: 60 };
+    let definition = site(22, 28);
+    let first = site(15, 20);
+    let last = site(56, 60);
+    let comparison = Range { path: extent.path.clone(), lo: 34, hi: 40 };
+    let excluded =
+        [site(14, 16), site(58, 61), Site::Range(Range { path: b"/u.h".to_vec(), lo: 34, hi: 40 })];
+    for at in [&definition, &first, &last].into_iter().chain(&excluded) {
+        proposals.add(offer(at, 0, b"acme", 1));
+        proposals.observe(at.clone(), &[], Reason::MacroBody);
+    }
+    let name = Site::Range(comparison.clone());
+    proposals.observe(name.clone(), &[], Reason::MacroBody);
+    assert_eq!(proposals.join_body(&definition, &extent), [comparison]);
+    let result = proposals.reduce(terminal);
+    let unit = result.sites[&definition].unit.unwrap();
+    assert_eq!(result.units[&unit], [first.clone(), definition.clone(), last.clone()]);
+    for at in [first, last, name] {
+        assert!(result.sites[&at].reasons.is_empty());
+    }
+    assert!(result.sites[&definition].reasons.contains(&Reason::MacroBody));
+    for at in excluded {
+        assert!(result.sites[&at].unit.is_none());
+        assert!(result.sites[&at].reasons.contains(&Reason::MacroBody));
+    }
+}

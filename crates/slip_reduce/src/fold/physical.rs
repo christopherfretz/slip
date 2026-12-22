@@ -3,6 +3,7 @@
 //! alternative for the judge at its recorded site, never an edge of that graph.
 
 use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
+use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
@@ -14,6 +15,10 @@ type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
+    pub bodies: super::Bodies,
+    /// File-written root openings, distinct from ordinary references to
+    /// the same subjects. Used to join a primary to a body specialisation.
+    pub root_names: BTreeSet<Range>,
     links: Links,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
@@ -104,6 +109,9 @@ impl Physical {
                     }
                 }
             }
+            for &(lo, hi) in names.values().flatten() {
+                self.root_names.insert(Range { path: file.clone(), lo, hi });
+            }
             for (&open, b) in openings {
                 if !b.views.iter().any(|(path, _)| path.starts_with(&rule.from)) {
                     continue;
@@ -121,6 +129,7 @@ impl Physical {
                         inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
                     });
                 if !can_cut
+                    && !self.bodies.writes(file, open)
                     && (macros.contains(&open)
                         || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
                 {
@@ -222,6 +231,40 @@ impl Physical {
     ) -> Option<Vec<Digest>> {
         self.broken(path, lo, hi, stays)
             .filter_map(|row| choose_row_repair(row, stays))
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    }
+
+    /// The smallest recorded broken route or split overload family
+    /// involving a subject of this site. Never compare printed names.
+    pub fn smallest_tie(
+        &self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        subjects: &BTreeSet<Digest>,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) -> Option<Vec<Digest>> {
+        let families = subjects.iter().filter_map(|key| {
+            let (ns, name) = self.names.get(key)?;
+            if name.scope.iter().any(|s| s.unnamed) {
+                return None;
+            }
+            let mut split = false;
+            let mut moving = Vec::new();
+            for (other, (other_ns, d)) in &self.names {
+                if ns == other_ns && d.scope == name.scope && d.name == name.name {
+                    if stays(other) {
+                        split = true;
+                    } else {
+                        moving.push(*other);
+                    }
+                }
+            }
+            (split && !moving.is_empty()).then_some(moving)
+        });
+        self.co_location(path, lo, hi, stays)
+            .into_iter()
+            .chain(families)
             .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
     }
 

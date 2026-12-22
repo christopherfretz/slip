@@ -178,6 +178,7 @@ pub struct MigrateClaimBuilder {
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
+    pub(super) site_ladders: bool,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
@@ -206,6 +207,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            site_ladders: false,
             judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),
@@ -1014,6 +1016,17 @@ pub fn plan_blocks<L: BasisPartLoader>(
             keep_only = !mover_refusals.is_empty();
         }
 
+        // A joined definition owns this name. The map contributes no
+        // refusal or spelling at any of its individual invocations.
+        if ext.name.lo.is_macro()
+            && let Some(raw) =
+                basis.file_extension(&file_path, slip_model::migrate::body::BODY_OPENINGS)?
+            && slip_model::migrate::body::decode_offsets(&raw)
+                .map_err(|e| e.to_string())?
+                .contains(&open_offset)
+        {
+            continue;
+        }
         // Classify the root opening's name token (`ext.name`).
         let located = sites.name_token(ext.name, old_ident);
         let macro_cut = if needs_rename && !keep_only && ext.name.lo.is_macro() {

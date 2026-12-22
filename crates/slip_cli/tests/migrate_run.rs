@@ -2554,6 +2554,12 @@ mod wp438_judge;
 mod wp463_ladders;
 #[path = "migrate_run/wp465_reselected.rs"]
 mod wp465_reselected;
+#[path = "migrate_run/wp468_body.rs"]
+mod wp468_body;
+#[path = "migrate_run/wp471_convergence.rs"]
+mod wp471_convergence;
+#[path = "migrate_run/wp471_repair.rs"]
+mod wp471_repair;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
 #[path = "migrate_run/wp512_created.rs"]
