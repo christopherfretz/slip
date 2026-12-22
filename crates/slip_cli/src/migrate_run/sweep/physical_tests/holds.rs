@@ -54,6 +54,8 @@ fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
         &table,
         &movers,
         held,
+        0,
+        1,
     );
     assert_eq!(result.pins, movers);
     assert_eq!(result.pins.len() + result.held.len() + result.withdrawn.len(), 2);

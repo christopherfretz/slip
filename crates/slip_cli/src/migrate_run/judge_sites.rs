@@ -609,6 +609,12 @@ impl Offers {
             parse.written = true;
             parse.pp_record = true;
             parse.odr_uses = true;
+            let entries = basis
+                .pass
+                .and_then(|p| p.bank)
+                .map(super::passes::Bank::entries)
+                .unwrap_or_default();
+            parse.overlay = &entries;
             let (shard, answer) =
                 slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
                     recheck::recheck_definitions(unit, rule, live, sites)
@@ -684,6 +690,13 @@ impl Offers {
             }
         }
         Ok(None)
+    }
+
+    /// A retirement consumes a candidate-only slot. Such a slot requires
+    /// an offer from that observer at the site. Rechecking definitions
+    /// changes expected keys, never the set of offers.
+    pub(super) fn offered_readings(&self) -> u64 {
+        self.by_site.values().fold(0, |n, offers| n.saturating_add(offers.len() as u64))
     }
 
     pub(super) fn sweep_choices<'a>(
