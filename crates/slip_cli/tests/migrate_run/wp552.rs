@@ -245,3 +245,65 @@ fn wp552_pin_replan_keeps_a_judge_created_directive_offer() {
         &patch,
     );
 }
+
+#[test]
+fn wp552_pin_replan_recovers_the_accepted_follower_over_a_base_only_site() {
+    // The first directive cannot be retargeted because of the later
+    // read-only declaration. The second acquires a qualified spelling
+    // from the judge. A pin in another reader starts a fresh map.
+    let root = test_root("wp552-follower");
+    let src = root.join("src");
+    let rebuilt = src.join("gen.inc");
+    let s = run_with_options(
+        &root,
+        "20",
+        "#include \"x.h\"\nusing namespace legacy;\nusing namespace sub;\nvoid T::run(){}\n#include \"dep/old.h\"\n",
+        "",
+        &[
+            ("dep/empty.h", "namespace legacy {}\n"),
+            ("dep/old.h", "namespace legacy { int fixed(); }\n"),
+            (
+                "x.h",
+                "#include \"dep/empty.h\"\nnamespace legacy { namespace sub { struct T { static void run(); }; } }\n",
+            ),
+            (
+                "def.h",
+                "namespace legacy::cpu { enum Features { AES }; struct Info { int n; }; Info get(); }\nnamespace legacy { int spare; }\n",
+            ),
+            ("gen.inc", "legacy::cpu::Info legacy::cpu::get() { return {AES}; }\n"),
+            ("b.cpp", "#include \"def.h\"\n#include \"gen.inc\"\n"),
+        ],
+        &[
+            "--judged-control",
+            "--no-old-spelling-aliases",
+            "--retreat-pin-cap",
+            "8",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+        ],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let t = tier(&s);
+    assert_eq!(get_u64(&s, "judge_rounds"), Some(3));
+    assert!(!rows(t, "tier2").is_empty());
+    for trial in rows(t, "tier2") {
+        assert!(rows(trial, "not_reapplied").is_empty(), "{trial:?}");
+        assert!(rows(trial, "regressed").is_empty(), "{trial:?}");
+        assert_eq!(get_str(trial, "decision"), Some("kept"));
+    }
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    assert!(rows(&s, "frozen_observers").is_empty());
+    assert!(rows(t.get("tier3").unwrap(), "readers").is_empty());
+    assert!(patch.contains("\n+using namespace ::acme::sub;\n"), "{patch}");
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && !patch.contains("+++ gen.inc"),
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp552-follower",
+        &src,
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}

@@ -170,3 +170,100 @@ fn wp552_two_separate_pins_together_disable_the_last_bringer() {
     assert_eq!(events[0].get("decision"), Some(&Value::Str("closure_over_cap".into())));
     assert_eq!(events[0].get("size"), Some(&json_u64(2)));
 }
+
+#[test]
+fn wp552_replay_requires_the_same_directive_owner_and_nominating_reader() {
+    use slip_reduce::fold::Nominee;
+    use slip_reduce::ladder::{Piece, Proposal};
+
+    let [key, reader, other] = std::array::from_fn(|i| Digest([i as u8; 32]));
+    let at = site(b"/m.cpp", 55, 58);
+    let Site::Range(r) = &at else { unreachable!() };
+    let write = Rung::replace(vec![Piece::Literal(b"::acme::sub".to_vec())]);
+    let change = Change::Step(at.clone(), write.clone(), Rung::Base);
+    let fresh = |owner, text: Option<Rung>| {
+        let mut offers = Proposals::default();
+        offers.observe(at.clone(), &[owner], Reason::None);
+        if let Some(rung) = text {
+            offers.add(Proposal {
+                site: at.clone(),
+                subjects: vec![owner],
+                rungs: vec![(1, rung)],
+                unit: vec![],
+            });
+        }
+        Projection {
+            ladders: offers.reduce(|_, _| Base { rank: 0, start: true }),
+            ..Projection::default()
+        }
+    };
+    let mut accepted = fresh(key, Some(write.clone()));
+    assert!(accepted.ladders.advance(&at));
+    accepted.ladders.nominations.insert(r.clone(), reader);
+    let frame = Frame::capture(&accepted);
+    let mut table = Physical::default();
+    let extent = (39, 59);
+    let owner = (55, 58, key, true);
+    table.directives.entry(r.path.clone()).or_default().entry(extent).or_default().insert(owner);
+    table
+        .nominees
+        .entry(r.path.clone())
+        .or_default()
+        .entry(extent)
+        .or_default()
+        .entry(reader)
+        .or_default()
+        .insert(Nominee::default());
+
+    // An ordinary lookup at this position need not have the directive's key.
+    let mut p = fresh(other, None);
+    p.restore_nomination(&frame, &table, &change);
+    assert_eq!(p.ladders.nominations.get(r), Some(&reader));
+    assert_eq!(p.ladders.sites[&at].chosen(), &Rung::Base);
+    assert!(p.ladders.retry(&at, &write));
+    assert_eq!(p.ladders.sites[&at], accepted.ladders.sites[&at]);
+
+    for case in [
+        "owner",
+        "missing_reader",
+        "other_reader",
+        "ambiguous",
+        "offered",
+        "joined",
+        "dropped",
+        "claimed",
+    ] {
+        let mut p = fresh(other, None);
+        let mut table = table.clone();
+        let owners = table.directives.get_mut(&r.path).unwrap().get_mut(&extent).unwrap();
+        match case {
+            "owner" => *owners = BTreeSet::from([(55, 58, other, true)]),
+            "missing_reader" => table.nominees.clear(),
+            "other_reader" => {
+                let readers = table.nominees.get_mut(&r.path).unwrap().get_mut(&extent).unwrap();
+                let rows = readers.remove(&reader).unwrap();
+                readers.insert(other, rows);
+            }
+            "ambiguous" => {
+                owners.insert((55, 58, other, true));
+            }
+            "claimed" => {
+                p.ladders.nominations.insert(r.clone(), other);
+            }
+            "offered" => {
+                p = fresh(other, Some(Rung::replace(vec![Piece::Literal(b"::other".to_vec())])));
+            }
+            "joined" => p.ladders.sites.get_mut(&at).unwrap().unit = Some(key),
+            "dropped" => {
+                p.ladders.dropped.insert(at.clone(), site(b"/m.cpp", 54, 59));
+            }
+            _ => unreachable!(),
+        }
+        let before = p.ladders.sites.clone();
+        let nominations = p.ladders.nominations.clone();
+        p.restore_nomination(&frame, &table, &change);
+        assert_eq!(p.ladders.nominations, nominations, "{case}");
+        assert_eq!(p.ladders.sites, before, "{case}");
+        assert!(!p.ladders.retry(&at, &write), "{case}");
+    }
+}
