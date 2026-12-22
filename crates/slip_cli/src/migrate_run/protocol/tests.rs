@@ -48,6 +48,7 @@ struct Lab {
     files: [u8; 32],
     retreat: Option<u32>,
     soft: Vec<Unit>,
+    site_queries: usize,
     file_bits: BTreeMap<Digest, u32>,
     refused: bool,
     retry_answer: Option<Retry<u32>>,
@@ -67,6 +68,7 @@ impl Lab {
             files: [0; 32],
             retreat: None,
             soft: vec![],
+            site_queries: 0,
             file_bits: BTreeMap::new(),
             refused: false,
             retry_answer: None,
@@ -157,6 +159,7 @@ impl Driver for Lab {
         Ok((!self.refused).then(|| self.image(bits)))
     }
     fn site_retreat(&mut self, _: &TestControl) -> Vec<Unit> {
+        self.site_queries += 1;
         self.soft.clone()
     }
     fn retreat(
@@ -922,6 +925,7 @@ fn wp551_site_before_file_and_last_judgment_for_files() {
         assert_eq!(out.stop, Stop::Published);
         assert_eq!(out.judgments, 2);
         assert_eq!(out.withdrawal_trial.is_some(), budget == 2);
+        assert_eq!(lab.site_queries, usize::from(budget > 2));
         assert_eq!(out.control.unwrap().image.bits, if budget == 2 { 2 } else { 1 });
     }
 }
@@ -992,4 +996,56 @@ fn wp551_withdrawal_that_regresses_a_reader_with_no_improvement_is_discarded() {
     assert_eq!(trial.after, Readers::from([digest(0), digest(1)]));
     assert_ne!(trial.image, Some(trial.control));
     assert_eq!(out.control.unwrap().id, trial.control);
+}
+
+#[test]
+fn wp551_whole_file_tier_names_every_reader_and_keeps_no_harmful_subset() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, bits)),
+                (digest(1), reader(bits & 2 != 0, 1, bits)),
+                (digest(2), reader(bits & 2 == 0, 2, bits)),
+            ])
+        },
+        vec![],
+    );
+    lab.file_bits = BTreeMap::from([(digest(0), 1), (digest(1), 2)]);
+    let answer = lab.go();
+    assert_eq!(answer.stop, Stop::Rejected);
+    assert_eq!(answer.control.as_ref().unwrap().image.bits, 0);
+    let trace = report(&answer);
+    let rows = array(&trace, "retreat_trials");
+    assert_eq!(rows.len(), 3);
+    for (row, (count, decision)) in
+        rows.iter().zip([(2, "regression"), (1, "kept"), (2, "regression")])
+    {
+        assert_eq!(array(row, "files").len(), count);
+        assert_eq!(row.get("decision").unwrap().as_str(), Some(decision));
+    }
+    assert_eq!(array(&rows[0], "files"), array(&rows[0], "rejected_before"));
+    assert_eq!(rows[1].get("image"), rows[2].get("control"));
+}
+
+#[test]
+fn wp551_site_split_cannot_spend_the_last_file_judgment() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 4 != 0, 0, bits)),
+                (digest(1), reader(bits & 3 != 3, 1, bits)),
+            ])
+        },
+        vec![],
+    );
+    lab.soft = vec![unit(0), unit(1)];
+    lab.file_bits.insert(digest(0), 4);
+    let first = lab.image(0);
+    let out = run(&mut lab, first, Readers::from([digest(0), digest(1)]), 4, 6).unwrap();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.judgments, 4);
+    assert_eq!(out.retreat_trials[0].decision, "regression");
+    assert_eq!(out.retreat_trials[1].decision, "no_improvement");
+    assert_eq!(out.retreat_trials[2].stage, "file");
+    assert_eq!(out.control.unwrap().image.bits, 4);
 }

@@ -4383,6 +4383,8 @@ without a named anchor and the comparison of every delivered use.
 
 [WP-550](landed/migrate/WP-550.md) describes the optional
 `--judged-control` search and its publication checks.
+[WP-551](landed/migrate/WP-551.md) describes the retreat tiers, the
+reserved judgments, shrink and per-reader withdrawal costs.
 
 [WP-520](landed/migrate/WP-520.md) describes rooted macro proposals
 when the admitting lookup gives no answer under `--site-ladders`.
