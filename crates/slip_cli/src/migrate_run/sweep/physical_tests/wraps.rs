@@ -493,3 +493,70 @@ fn wp466_a_guarded_member_alone_does_not_reset_a_shared_opening() {
         assert_eq!(p.ladders.sites[&opening].number(), if root == MOVING { before } else { 0 });
     }
 }
+
+#[test]
+fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
+    let [neighbour, withdrawn, live] = [4, 5, 6].map(|n| Digest([n; 32]));
+    let movers = BTreeSet::from([MOVING, OTHER, HELD, neighbour, withdrawn, live]);
+    let first = site(FILE, 120, 126);
+    // This opening sorts before the direct hit and needs another turn of
+    // the closure. Its only link to MOVING is the shared subject OTHER.
+    let second = site(FILE, 10, 16);
+    let untouched = site(FILE, 140, 146);
+    let mut offers = Proposals::default();
+    for (at, subjects) in
+        [(&first, vec![MOVING, OTHER]), (&second, vec![OTHER, neighbour]), (&untouched, vec![live])]
+    {
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![
+                (0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())])),
+                (2, Rung::replace(vec![Piece::Literal(b"acme_v2".to_vec())])),
+            ],
+            subjects,
+            unit: vec![],
+        });
+    }
+    let ordinary = site(FILE, 4, 5);
+    offers.observe(ordinary.clone(), &[HELD, withdrawn, live, OTHER], Reason::Pasted);
+    let mut p = Projection {
+        ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
+        ..Projection::default()
+    };
+    p.survey.openings.extend([first.clone(), second.clone()]);
+    p.withdrawal.entities.insert(withdrawn);
+    p.pins.insert(MOVING);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let table = Physical::default();
+    p.undo_pinned(
+        1,
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        Some(Context { table: &table, rule: &rule }),
+        &movers,
+    );
+    assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    assert_eq!(p.ladders.sites[&untouched].number(), 1);
+    assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [OTHER, neighbour]);
+    let check = |p: &Projection, expected: &[Digest]| {
+        let held = p.base_only(&movers);
+        assert_eq!(held.len(), 1 + expected.len());
+        assert_eq!(held[&HELD].site, ordinary);
+        assert_eq!(held[&HELD].pin, None);
+        assert_eq!(held[&HELD].reason, "pasted");
+        assert_eq!(shared_writes(&held).collect::<Vec<_>>(), expected);
+        let json = p.report(2, None, &held);
+        let rows = json.get("shared_writes").unwrap().as_array().unwrap();
+        assert_eq!(rows, expected.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>());
+        for &key in expected {
+            assert_eq!(held[&key].pin, Some(MOVING));
+            assert_eq!(held[&key].reason, "shared_write");
+            assert_eq!(&held[&key].site, if key == OTHER { &first } else { &second });
+        }
+    };
+    check(&p, &[OTHER, neighbour]);
+    // The other opening and the independent observation are still at
+    // base. Neither can keep a reselected subject in the final record.
+    assert!(p.ladders.advance(&second));
+    check(&p, &[]);
+}

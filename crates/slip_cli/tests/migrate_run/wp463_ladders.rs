@@ -1522,3 +1522,67 @@ namespace legacy { void extra(){} }
 
 #[path = "wp466_wraps.rs"]
 mod wp466_wraps;
+
+#[test]
+fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
+    // k's pasted use pins it directly. The only reason kv stays is that
+    // both move through the same write. The spare changes only whether
+    // the final judgment sees a nonempty patch.
+    for (tag, spare, stop) in [
+        ("identity", "", "base_verified"),
+        ("moving", "namespace legacy { int spare; }\n", "refusal_free"),
+    ] {
+        let root = test_root(&format!("wp465-shared-record-{tag}"));
+        let source = format!(
+            "#define PV(e) ((e) + e##v)\nnamespace legacy {{ inline int k = 1; inline int kv = 2; }}\nint main() {{ return PV(legacy::k) - 3; }}\n{spare}"
+        );
+        let declared = root.join("published.decl");
+        let summary = run_with_options(
+            &root,
+            "3",
+            &source,
+            "",
+            &[],
+            &["--site-ladders", "--declared", declared.to_str().unwrap()],
+        );
+        let ladder = report(&summary);
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+        let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+        let [shared] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
+        assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+        let k = get_str(pin, "key").unwrap();
+        let kv = shared.as_str().unwrap();
+        assert_ne!(k, kv);
+        let mut keys = [Digest::from_hex(k).unwrap(), Digest::from_hex(kv).unwrap()];
+        keys.sort_unstable();
+        let decl = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
+        assert_eq!(decl.kept(), keys, "{tag}");
+        let sides = summary.get("sides").unwrap();
+        assert_eq!(rows(sides, "stayers"), keys.map(|key| Value::Str(key.to_string())));
+        assert_eq!(rows(sides, "movers").len(), usize::from(!spare.is_empty()));
+        let census = summary.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "stayers"), Some(2));
+        assert_eq!(get_u64(census, "movers"), Some(u64::from(!spare.is_empty())));
+        let round = &rows(&summary, "rounds")[0];
+        assert_eq!(get_u64(round, "stayers"), Some(2));
+        assert_eq!(get_u64(round, "movers"), get_u64(census, "movers"));
+        assert_eq!(round.get("publication").unwrap().get("checked"), Some(&Value::Bool(true)));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        if spare.is_empty() {
+            assert!(patch.is_empty());
+        } else {
+            assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+            let rules = census.get("by_rule").unwrap();
+            assert_eq!(get_u64(rules, "-:shared_write"), Some(1));
+            assert_eq!(get_u64(rules, "S6:pin"), Some(1));
+            let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+            let lo = source.find("legacy").unwrap();
+            let via = format!("-\tshared_write\tlegacy::kv\t{kv}\tvia=1:legacy::k={k}\t");
+            assert!(
+                stay.lines()
+                    .any(|line| line.starts_with(&via) && line.ends_with(&format!("m.cpp@{lo}"))),
+                "{stay}"
+            );
+        }
+    }
+}
