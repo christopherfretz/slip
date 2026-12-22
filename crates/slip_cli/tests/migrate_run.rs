@@ -2552,6 +2552,8 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
 mod wp463_ladders;
+#[path = "migrate_run/wp465_reselected.rs"]
+mod wp465_reselected;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
 
