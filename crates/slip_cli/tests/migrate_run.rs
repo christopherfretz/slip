@@ -2569,10 +2569,10 @@ mod wp550_changed;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
-#[path = "migrate_run/wp477_ownership.rs"]
-mod wp477_ownership;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
+#[path = "migrate_run/wp477_ownership.rs"]
+mod wp477_ownership;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
@@ -3420,3 +3420,6 @@ mod wp533;
 mod wp550;
 #[path = "migrate_run/wp551_report.rs"]
 mod wp551_report;
+
+#[path = "migrate_run/wp558.rs"]
+mod wp558;

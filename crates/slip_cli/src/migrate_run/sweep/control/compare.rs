@@ -17,6 +17,7 @@ pub(super) struct Measured {
     pub(super) evidence: Evidence,
     pub(super) ready: bool,
     pub(super) requests: Requests,
+    pub(super) missing_roots: BTreeSet<Site>,
     pub(super) declared_id: Digest,
 }
 
@@ -26,6 +27,23 @@ struct Comparison {
     report: Report,
     evidence: Evidence,
     cpu: u64,
+}
+
+impl Prepared {
+    fn judge_input(
+        &self,
+        plan: Digest,
+        declared: Digest,
+        round: u64,
+    ) -> slip_verify::run::migration::JudgeInput<'_> {
+        slip_verify::run::migration::JudgeInput {
+            plan,
+            declared,
+            round,
+            overlay: Digest(self.id.overlay),
+            sites: &self.sites,
+        }
+    }
 }
 
 impl Engine<'_, '_> {
@@ -124,13 +142,7 @@ impl Engine<'_, '_> {
             |id| self.p.survey.pending_sites.get(&id).copied().flatten(),
             &report,
             overlay,
-            slip_verify::run::migration::JudgeInput {
-                plan: self.basis.plan_id,
-                declared: declared_id,
-                round,
-                overlay: Digest(image.id.overlay),
-                sites: &image.sites,
-            },
+            image.judge_input(self.basis.plan_id, declared_id, round),
             BTreeSet::new(),
         )?;
         let mut base_readers = report.migration_base_readers();
@@ -204,8 +216,10 @@ impl Engine<'_, '_> {
         }
         let frame = Frame::cached(p, &self.initial);
         share_inputs(&mut readers, &mut self.input_sets);
+        let missing_roots = new_only::refuted(&verdict, overlay, &evidence.diagnosed);
         let evidence = placement(evidence);
         let evidence = Measured {
+            missing_roots,
             frame,
             failures: blame.failures,
             refutations: blame.refutations,

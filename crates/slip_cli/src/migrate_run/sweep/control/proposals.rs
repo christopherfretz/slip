@@ -9,6 +9,7 @@ type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
 #[derive(Clone)]
 pub(super) enum Change {
     Step(Site, Rung, Rung),
+    NewOnly(Box<new_only::Write>),
     Pair(Site, Split),
     Anchor(Site, BTreeSet<Digest>),
     Soft { at: Site, kind: &'static str, cuts: Rc<AliasCuts>, predicted: bool },
@@ -100,6 +101,14 @@ impl Engine<'_, '_> {
                 };
                 (slots, *kind)
             }
+            Change::NewOnly(write) => {
+                let l = p.ladders.sites.get_mut(&write.at)?;
+                if l != &write.before {
+                    return None;
+                }
+                l.clone_from(&write.after);
+                return Some((step(&p.ladders, &write.at, write.after.chosen()), None));
+            }
             Change::Step(at, rung, _) => {
                 return p.ladders.retry(at, rung).then(|| (step(&p.ladders, at, rung), None));
             }
@@ -113,6 +122,9 @@ impl Engine<'_, '_> {
         let mut slots = BTreeSet::new();
         for d in group {
             match self.changes.get(d) {
+                Some(Change::NewOnly(write)) => {
+                    p.ladders.sites.insert(write.at.clone(), write.before.clone());
+                }
                 Some(Change::Step(at, _, before)) => {
                     if !p.ladders.retry(at, before) {
                         return false;
@@ -208,6 +220,7 @@ impl Engine<'_, '_> {
     }
 
     pub(super) fn next_units(&mut self, c: &Control, ledger: &protocol::Ledger) -> Vec<Unit> {
+        self.directive_forms.observe(c);
         let m = &c.judgment.evidence;
         m.frame.restore(self.p);
         // Keep the inverse recipes of accepted units only. In particular
@@ -219,6 +232,29 @@ impl Engine<'_, '_> {
             let Some(l) = self.p.ladders.sites.get(at) else { continue };
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
                 continue;
+            }
+            if m.missing_roots.contains(at)
+                && let Some(form) = self.directive_form(at)
+            {
+                match form {
+                    new_only::Form::Blocked(reason) => {
+                        self.directive_forms.blocked.insert(at.clone(), reason);
+                    }
+                    new_only::Form::NewOnly(write, retire) => {
+                        let d = step(&self.p.ladders, at, write.after.chosen());
+                        if ledger.available(&d) {
+                            self.directive_forms.tried.insert(d.clone(), at.clone());
+                            self.changes.insert(d.clone(), Change::NewOnly(write));
+                            let mut unit = Unit::one(d);
+                            if let Some(slot) = retire {
+                                unit.deltas.insert(self.remember_step(&slot, Rung::Base));
+                            }
+                            unit.requesters = m.requests.get(at).cloned().unwrap_or_default();
+                            units.push(unit);
+                            continue;
+                        }
+                    }
+                }
             }
             // A moving subject must keep its write until a repair replaces
             // it in the same unit. Other sites can try the original spelling

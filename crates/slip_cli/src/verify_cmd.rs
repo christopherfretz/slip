@@ -1096,6 +1096,7 @@ mod tests {
                 (b"/s/a.cpp".to_vec(), 2),
             )]),
             cut_short: false,
+            namespace_misses: [0].into(),
             diagnostics: vec![
                 Diagnostic { message: "first error".into(), sites: vec![first] },
                 Diagnostic { message: "locationless".into(), sites: vec![] },
