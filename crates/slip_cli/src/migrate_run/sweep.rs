@@ -2446,12 +2446,14 @@ mod physical_tests {
         assert!(p.pins.is_empty() && p.evidence.is_empty());
     }
 
-    #[test]
-    fn wp489_only_a_declaration_refusal_can_replace_a_generic_base_hold() {
+    fn check_reference_hold(
+        reference: &Site,
+        later: Option<(Site, Reason)>,
+        reason: &str,
+        expected: &Site,
+    ) {
         use slip_reduce::fold::DeclarationRoot;
         let movers = BTreeSet::from([MOVING]);
-        let reference = site(b"/a.cpp", 10, 16);
-        let opening = site(b"/t.h", 10, 19);
         let mut table = Physical::default();
         table.roots.insert(
             b"/t.h".to_vec(),
@@ -2462,28 +2464,53 @@ mod physical_tests {
                 units: movers.clone(),
             }],
         );
+        let mut pass = Sweep::default();
+        pass.proposals.observe(reference.clone(), &[MOVING], Reason::None);
+        if let Some((at, refusal)) = later {
+            pass.proposals.observe(at, &[MOVING], refusal);
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let held = p.base_only(&movers, &table);
+        assert_eq!(held[&MOVING].reason, reason);
+        assert_eq!(&held[&MOVING].site, expected);
+        assert_eq!(held[&MOVING].pin, None);
+        p.held.insert(MOVING, Hold::shared(reference, OTHER));
+        let held = p.base_only(&movers, &table);
+        assert_eq!(held[&MOVING].reason, "shared_write");
+        assert_eq!(&held[&MOVING].site, reference);
+        assert_eq!(held[&MOVING].pin, Some(OTHER));
+    }
+
+    #[test]
+    fn wp489_only_a_declaration_refusal_can_replace_a_generic_base_hold() {
+        let reference = site(b"/a.cpp", 10, 16);
+        let opening = site(b"/t.h", 10, 19);
         for (at, reason, expected) in [
             (None, "base", &reference),
             (Some(site(b"/b.cpp", 10, 19)), "base", &reference),
             (Some(site(b"/t.h", 30, 39)), "base", &reference),
             (Some(opening.clone()), "stay_not_honoured", &opening),
         ] {
-            let mut pass = Sweep::default();
-            pass.proposals.observe(reference.clone(), &[MOVING], Reason::None);
-            if let Some(at) = at {
-                pass.proposals.observe(at, &[MOVING], Reason::StayNotHonoured);
-            }
-            let mut p = pass.finish(&Offers::default(), &ContestTally::default());
-            let held = p.base_only(&movers, &table);
-            assert_eq!(held[&MOVING].reason, reason);
-            assert_eq!(&held[&MOVING].site, expected);
-            assert_eq!(held[&MOVING].pin, None);
-            p.held.insert(MOVING, Hold::shared(&reference, OTHER));
-            let held = p.base_only(&movers, &table);
-            assert_eq!(held[&MOVING].reason, "shared_write");
-            assert_eq!(held[&MOVING].site, reference);
-            assert_eq!(held[&MOVING].pin, Some(OTHER));
+            let later = at.map(|site| (site, Reason::StayNotHonoured));
+            check_reference_hold(&reference, later, reason, expected);
         }
+    }
+
+    #[test]
+    fn wp489_a_reasonless_opening_keeps_the_plain_reference_hold() {
+        let reference = site(b"/a.cpp", 10, 16);
+        let opening = site(b"/t.h", 10, 19);
+        check_reference_hold(&reference, Some((opening, Reason::None)), "base", &reference);
+    }
+
+    #[test]
+    fn wp489_an_insertion_at_the_opening_keeps_the_plain_reference_hold() {
+        use slip_model::edits::Side;
+        use slip_reduce::ladder::Insertion;
+        let reference = site(b"/a.cpp", 10, 16);
+        let slot =
+            Site::Insert(Insertion { path: b"/t.h".to_vec(), at: 10, side: Side::Before, rank: 1 });
+        check_reference_hold(&reference, Some((slot, Reason::StayNotHonoured)), "base", &reference);
     }
 
     #[test]
