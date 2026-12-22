@@ -556,7 +556,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | comment_in_name = 48 | directive_visibility_unknown = 49
         | declarator_placement_unknown = 50 | uses_disagree = 51 | linkage_identity = 52
           29 is reserved (inline_unknown, WP-193 K1 to WP-298), never reused
-          30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
+          30 is reserved (content_key_split, WP-232), never reused
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -611,11 +611,9 @@ its first declaration, because no Kiln record told whether it is written
 (`Ast::written_inline`), so from WP-298 such an opening written without
 `inline` refuses `inline_mismatch` as in fix rounds 3 to 9, one written
 `inline` does not refuse, and a reader rejects reason 29 as a bad reason, as
-it does 30. 30 (`content_key_split`) is retired and
-reserved: WP-232's fix rounds 1 and 2 refused a content-key collision with it;
-design 232r §5.5 makes every such collision a fold error
-(`FoldError::ContentKeySplit`, `migrate.md` §2.2), so it is no longer emitted,
-and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
+it does 30. 30 (`content_key_split`, WP-232) is retired and
+reserved: copies of one content-keyed unit on two sides refuse nothing
+(`migrate.md` §2.2), so it is not emitted, and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
 malformed), as it does any unlisted reason. `stay_not_honoured` = 31 (WP-252):
 a root opening the plan would rename holds a stayer that no stayer run covers,
 so renaming it would move what must stay (rule H-F, `migrate.md` §4.4); the

@@ -4441,8 +4441,8 @@ pub enum BlockRefusalKind {
     /// pinning its subtree's movers across every observer (WP-193 fix round 4,
     /// WD1, `to_ambiguous`).
     ToAmbiguous = 5,
-    // 6 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
-    // collision is a fold error now (design 232r §5.5), never a refusal. Not reused.
+    // 6 is reserved (`content_key_split`, WP-232): copies of one content-keyed unit on
+    // two sides refuse nothing (`spec/migrate.md` §2.2). Not reused.
     /// Rule H-F (design 195-Ka §2.2, WP-252): a root opening the plan would rename
     /// holds, in its subtree, a stayer that no stayer run covers (with wraps
     /// `Unwired`, every stayer: every `Mixed` root). Recorded at the root's extent,

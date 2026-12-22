@@ -2059,6 +2059,10 @@ fn after_migration(
                 ("blocked_by_fold", u64_val(change.blocked)),
                 ("changed", Value::Bool(change.changed)),
                 ("totals", mdoc.get("totals").cloned().unwrap_or(Value::Null)),
+                (
+                    "no_verdict_readers",
+                    mdoc.get("no_verdict_readers").cloned().unwrap_or(Value::Null),
+                ),
             ]),
         ),
         (
@@ -2380,16 +2384,20 @@ mod tests {
     #[test]
     fn only_a_unit_verify_did_not_accept_excuses_a_difference() {
         let units: BTreeSet<String> =
-            names(&["v.cpp", "o.cpp", "u.cpp", "r.cpp", "i.cpp", "x.cpp"]).into_iter().collect();
+            names(&["v.cpp", "o.cpp", "u.cpp", "r.cpp", "i.cpp", "n.cpp", "x.cpp"])
+                .into_iter()
+                .collect();
         let outcomes: BTreeMap<&str, &str> = [
             ("v.cpp", "verified"),
             ("o.cpp", "verified_by_outcome"),
             ("u.cpp", "unchanged"),
             ("r.cpp", "refused"),
             ("i.cpp", "indeterminate"),
+            // A reader the gate gave no verdict (WP-574).
+            ("n.cpp", "unverified"),
         ]
         .into();
-        assert_eq!(unaccepted(&units, &outcomes), ["i.cpp", "r.cpp"]);
+        assert_eq!(unaccepted(&units, &outcomes), ["i.cpp", "n.cpp", "r.cpp"]);
     }
 
     #[test]

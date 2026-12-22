@@ -1175,7 +1175,7 @@ fn edits_unlisted_values() {
         (187, 0, 12), // reason (12 unlisted; 13 is `rebuilt`, 14 is `captured_at_instance`, 15 is `unsupported_role`, 16 is `outcome_only`)
         (187, 0, 17), // reason, the first after `outcome_only`
         (187, 0, 29), // reason 29 (`inline_unknown`) is retired (WP-298, Kiln WP-3850)
-        (187, 0, 30), // reason 30 (`content_key_split`) is retired (WP-232, design 232r §5.5)
+        (187, 0, 30), // reason 30 (`content_key_split`) is retired (WP-232)
         (189, 0, 2),  // macro opt tag
         (196, 0, 2),  // report place opt tag
         (197, 0, 3),  // severity

@@ -2598,9 +2598,12 @@ fn wp343_publish_overlay(migrate_store: &Path, verify_store: &Path, ov_id: &Dige
     let ov_bytes = mstore.read_object(Object::Overlay, ov_id).unwrap().unwrap();
     let ov = Overlay::from_bytes(&ov_bytes).unwrap();
     let vstore = Store::open(verify_store, Access::Exclusive).unwrap();
+    // Verify reads every file the overlay lists, an unchanged one too.
     for f in &ov.files {
-        if f.post.content != f.pre.content {
-            vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
+        let blob = mstore.read_blob(&f.post.content).unwrap();
+        assert!(blob.is_some() || f.post.content == f.pre.content);
+        if let Some(blob) = blob {
+            vstore.publish_blob(&blob).unwrap();
         }
     }
     vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
@@ -3270,6 +3273,9 @@ mod wp474_rollback;
 
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
+
+#[path = "migrate_run/wp574_one_key_two_sides.rs"]
+mod wp574_one_key_two_sides;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

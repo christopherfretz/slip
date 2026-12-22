@@ -38,8 +38,10 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{Derived, FoldContext, FoldOptions, FoldRule, Wraps, fold};
-use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
+use slip_reduce::fold::{Derived, FoldContext, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
+use slip_reduce::survey::{
+    SurveyCollector, SurveyHandle, SurveyReport, build_report, collect_census,
+};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -3009,139 +3011,120 @@ int main_use() { return legacy::frag_fn() + req_fn() + legacy::opened_fn(); }
     assert!(opens.opens_root);
 }
 
-/// Review 243 SF-2: the survey folds round 0 once, with no pins. WP-243 reads content-key
-/// collisions only in a round with no block refusal, so on a tree where round 0 refuses
-/// anywhere the survey saw no collision at all (design 232r §5.4's CS-1 trigger could
-/// never fire). The refused round now records the collisions it reads
-/// (`FoldOutput::provisional_collisions`) and the report notes them, without an error.
-/// `x.h` holds a true collision (block 1's `static_assert` stays beside `S`, block 3's
-/// moves with `k`) behind block 2's `macro_body` refusal at `SM`: the survey's round 0
-/// returns `Ok`, refuses, and reports the pair with both offsets. The control (no copy
-/// in block 3) refuses the same way and notes nothing.
+/// WP-574 (`spec/migrate.md` §10): the survey folds round 0 once, with no pins, so a
+/// round that refuses a block ties nothing; it lists the using-directives it would tie
+/// (`FoldOutput::provisional_ties`) and the report notes them. `x.h` holds one
+/// `using namespace ext;` beside the staying `S` and one beside `k`, which moves, behind
+/// block 2's `macro_body` refusal at `SM`. A `static_assert` split the same way is no
+/// tie. In the case with no refusal the same pair is tied at once and the note says so;
+/// with no second copy there is no note.
 #[test]
-fn survey_reports_provisional_collision_behind_round0_refusal() {
-    let x = "#pragma once\n\
-             #define SM struct P { int p; }; struct Q { int q; };\n\
-             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
-             namespace legacy { SM }\n\
-             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
-    let x_ctl = "#pragma once\n\
-                 #define SM struct P { int p; }; struct Q { int q; };\n\
-                 namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
-                 namespace legacy { SM }\n\
-                 namespace legacy { constexpr int k() { return 1; } }\n";
+fn survey_reports_directive_ties() {
+    let sm = "#define SM struct P { int p; }; struct Q { int q; };\n";
+    let first = "namespace legacy { using namespace ext; struct S { int s; }; static_assert(sizeof(long) >= 4); }\n";
+    let second = "namespace legacy { using namespace ext; static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let head = format!("#pragma once\nnamespace ext {{ struct E {{ int e; }}; }}\n{sm}{first}");
+    let refused = format!("{head}namespace legacy {{ SM }}\n{second}");
+    let plain = format!(
+        "{head}namespace legacy {{ struct P {{ int p; }}; }}\nnamespace legacy {{ struct Q {{ int q; }}; }}\n\
+         namespace legacy {{ using namespace ext; }}\n\
+         namespace legacy {{ constexpr int k() {{ return 1; }} }}\n"
+    );
+    let no_copy = refused.replace(second, &second.replace("using namespace ext; ", ""));
     let m = "#include \"x.h\"\n\
              int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
-    for (tag, xh) in [("collision", x), ("control", x_ctl)] {
+    for (tag, xh, refuses) in
+        [("refused", &refused, true), ("plain", &plain, false), ("no-copy", &no_copy, true)]
+    {
         let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
-        let fx =
-            SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])], false);
-        let census = collect_census(&fx.shards, None).unwrap();
-        let handle = SurveyHandle::new();
-        let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
-        opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
-        opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)
-            .unwrap_or_else(|e| panic!("{tag}: the survey's round 0 must not fail: {e}"));
-        let kinds: Vec<_> = out
-            .file_parts
-            .values()
-            .flat_map(|p| &p.blocks)
-            .flat_map(|b| &b.refusals)
-            .map(|r| r.kind)
-            .collect();
-        // WP-252 H-F: the `Mixed` macro-written root (`P` stays, `Q` moves) also
-        // refuses `stay_not_honoured` at its extent, before the invocation.
-        assert_eq!(
-            kinds,
-            [
-                slip_model::migrate::BlockRefusalKind::StayNotHonoured,
-                slip_model::migrate::BlockRefusalKind::MacroBody
-            ],
-            "{tag}: round 0"
-        );
-        let snap = handle.take().unwrap();
-        let root = fx.tree.root().to_string_lossy().into_owned();
-        let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-        let text = report.render_text();
-        let json = report.render_json().unwrap();
-        let at = |n| xh.match_indices("static_assert(").nth(n).unwrap().0 as u64;
-        if tag == "control" {
-            assert!(
-                out.provisional_collisions.is_empty(),
-                "{tag}: {:?}",
-                out.provisional_collisions
-            );
-            assert!(!text.contains("content_key_split"), "{tag}:\n{text}");
+        let (out, report, root) = tie_survey(&format!("wp574-survey-{tag}"), files);
+        let refusals = out.file_parts.values().flat_map(|p| &p.blocks).flat_map(|b| &b.refusals);
+        let kinds: Vec<_> = refusals.map(|r| r.kind).collect();
+        assert_eq!(!kinds.is_empty(), refuses, "{tag}: round 0: {kinds:?}");
+        let at = |n| xh.match_indices("using namespace").nth(n).unwrap().0 as u64;
+        let (listed, empty, head, tail) = if refuses {
+            let tail = " if the refused round's sides last";
+            (&out.provisional_ties, &out.directive_ties, "directive_tie provisional", tail)
+        } else {
+            (&out.directive_ties, &out.provisional_ties, "directive_tie", "")
+        };
+        assert_eq!(empty.as_slice(), [], "{tag}");
+        if tag == "no-copy" {
+            assert_eq!(listed.as_slice(), [], "{tag}");
+            assert!(!report.render_text().contains("directive_tie"), "{tag}");
             continue;
         }
-        let c = match out.provisional_collisions.as_slice() {
-            [c] => c,
-            other => panic!("{tag}: one provisional collision: {other:?}"),
-        };
-        let x_path = format!("{root}/x.h").into_bytes();
-        assert_eq!(c.staying, (x_path.clone(), at(0)), "{tag}: the staying copy");
-        assert_eq!(c.moving, (x_path, at(1)), "{tag}: the moving copy");
+        let [tie] = listed.as_slice() else { panic!("{tag}: one tie: {listed:?}") };
+        let file = format!("{root}/x.h").into_bytes();
+        assert_eq!(tie.staying, (file.clone(), at(0)), "{tag}: the staying copy");
+        assert_eq!(tie.held, [(file, at(1))], "{tag}: the copy a tie holds");
         let note = format!(
-            "content_key_split provisional: 1 in a refused round (not an error; read again \
-             once its refusals' pins are added): unit {} stays at x.h@{} and moves at x.h@{}",
-            c.id,
+            "{head}: 1 using-directive(s) with copies on both sides, 1 moving cop(ies) held\
+             {tail}: unit {} stays at x.h@{} and would move at x.h@{}",
+            tie.id,
             at(0),
             at(1)
         );
         assert!(report.notes.contains(&note), "{tag}: {:?}", report.notes);
+        let text = report.render_text();
         let (_, notes) = text.split_once("\nnotes:\n").expect("survey notes section");
-        assert!(
-            notes.lines().take_while(|line| line.starts_with("  ")).any(|line| line[2..] == note),
-            "{tag}:\n{text}"
-        );
+        assert!(notes.lines().any(|line| line.strip_prefix("  ") == Some(&note)), "{tag}:\n{text}");
+        let json = report.render_json().unwrap();
         assert!(json.contains(&note), "{tag}:\n{json}");
     }
 }
 
-/// Review 243 SF-2, the note's bound: seven true collisions behind round 0's refusal
-/// (seven distinct `static_assert`s, each beside the staying `S` and again in the moving
-/// block 3). The fold records all seven, in id order; the note counts seven, names the
-/// first five and ends `; and 2 more`.
-#[test]
-fn survey_provisional_collision_note_names_first_five() {
-    let asserts: String = (1..=7)
-        .map(|n| format!("static_assert(sizeof(long) >= {n});"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let x = format!(
-        "#pragma once\n\
-         #define SM struct P {{ int p; }}; struct Q {{ int q; }};\n\
-         namespace legacy {{ struct S {{ int s; }}; {asserts} }}\n\
-         namespace legacy {{ SM }}\n\
-         namespace legacy {{ {asserts} constexpr int k() {{ return 1; }} }}\n"
-    );
-    let m = "#include \"x.h\"\n\
-             int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
-    let files: &[(&str, &str)] = &[("x.h", &x), ("m.cpp", m)];
-    let fx = SurveyFixture::build("review243-sf2-bound", files, &[("m.cpp", &[])], false);
+/// Folds round 0 of `files` (`m.cpp` the only main file) with `S` and `P` staying and
+/// surveys it: the fold, the report and the case's root.
+fn tie_survey(tag: &str, files: &[(&str, &str)]) -> (FoldOutput, SurveyReport, String) {
+    let fx = SurveyFixture::build(tag, files, &[("m.cpp", &[])], false);
     let census = collect_census(&fx.shards, None).unwrap();
     let handle = SurveyHandle::new();
     let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-    let all = &out.provisional_collisions;
-    assert_eq!(all.len(), 7, "{all:?}");
-    assert!(all.windows(2).all(|w| w[0].id < w[1].id), "id order: {all:?}");
+    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)
+        .unwrap_or_else(|e| panic!("{tag}: the survey's round 0 must not fail: {e}"));
     let snap = handle.take().unwrap();
     let root = fx.tree.root().to_string_lossy().into_owned();
     let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+    (out, report, root)
+}
+
+/// The note's bound (`spec/migrate.md` §10): seven using-directives, each beside the
+/// staying `S` and twice in moving blocks, behind round 0's refusal. The fold lists all
+/// seven in id order; the note counts seven and their fourteen moving copies, names the
+/// first five and ends `; and 2 more`.
+#[test]
+fn survey_directive_tie_note_names_first_five() {
+    let each = |f: &dyn Fn(u32) -> String| (1..=7).map(f).collect::<Vec<_>>().join(" ");
+    let spaces = each(&|n| format!("namespace e{n} {{ struct E{n}; }}"));
+    let uses = each(&|n| format!("using namespace e{n};"));
+    let x = format!(
+        "#pragma once\n{spaces}\n\
+         #define SM struct P {{ int p; }}; struct Q {{ int q; }};\n\
+         namespace legacy {{ struct S {{ int s; }}; {uses} }}\n\
+         namespace legacy {{ SM }}\n\
+         namespace legacy {{ {uses} }}\n\
+         namespace legacy {{ {uses} constexpr int k() {{ return 1; }} }}\n"
+    );
+    let m = "#include \"x.h\"\n\
+             int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
+    let (out, report, _root) = tie_survey("wp574-survey-bound", &[("x.h", &x), ("m.cpp", m)]);
+    let all = &out.provisional_ties;
+    assert_eq!(all.len(), 7, "{all:?}");
+    assert!(all.windows(2).all(|w| w[0].id < w[1].id), "id order: {all:?}");
+    let head = "directive_tie provisional: 7 using-directive(s) with copies on both sides, \
+                14 moving cop(ies) held";
     let note = report
         .notes
         .iter()
-        .find(|n| n.starts_with("content_key_split provisional: 7 in a refused round"))
+        .find(|n| n.starts_with(head))
         .unwrap_or_else(|| panic!("{:?}", report.notes));
     assert_eq!(note.matches(" stays at x.h@").count(), 5, "{note}");
     assert!(note.ends_with("; and 2 more"), "{note}");
-    for c in &all[..5] {
-        assert!(note.contains(&format!("unit {} stays at", c.id)), "{note}");
+    for t in &all[..5] {
+        assert!(note.contains(&format!("unit {} stays at", t.id)), "{note}");
     }
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
 }

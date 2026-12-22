@@ -29,8 +29,7 @@ use slip_model::{Shard, Status};
 
 use crate::Shards;
 use crate::fold::{
-    ContentKeyCollision, EntityInfo, FoldContext, FoldOutput, FoldRule, PolicyBinding,
-    PolicyTargetForm,
+    DirectiveTie, EntityInfo, FoldContext, FoldOutput, FoldRule, PolicyBinding, PolicyTargetForm,
 };
 
 /// JSON format identifier for `slip migrate survey --format json`.
@@ -1440,40 +1439,46 @@ pub fn build_report(
     }
 }
 
-/// How many provisional collisions the survey's note names (`spec/migrate.md` §10).
-const PROVISIONAL_COLLISIONS_NAMED: usize = 5;
+/// How many tied using-directives the survey's note names (`spec/migrate.md` §10).
+const TIES_NAMED: usize = 5;
 
-/// The report's notes: the fold's notes, then (review 243 SF-2) one line for the
-/// content-key collisions read in a refused round 0, if any
-/// (`FoldOutput::provisional_collisions`): their count and the first
-/// [`PROVISIONAL_COLLISIONS_NAMED`] staying and moving copies. They are not errors (the
-/// round applies nothing and its sides are provisional), but each may be a true
-/// collision the first round with no refusal fails on (design 232r §5.4, CS-1).
+/// The report's notes: the fold's notes, then one line for the using-directives with
+/// copies on both sides, if any (`spec/migrate.md` §2.2): how many, how many copies a tie
+/// holds, and the first [`TIES_NAMED`] by unit. Round 0 ties them when it refuses no
+/// block (`FoldOutput::directive_ties`); when it does, its sides are provisional and the
+/// note says so (`FoldOutput::provisional_ties`).
 fn survey_notes(fold_out: &FoldOutput, relative_to: Option<&[u8]>) -> Vec<String> {
     let mut notes = fold_out.notes.clone();
-    let all = &fold_out.provisional_collisions;
-    if all.is_empty() {
-        return notes;
-    }
     let at = |(file, offset): &(Vec<u8>, u64)| format!("{}@{offset}", rel_path(file, relative_to));
-    let named: Vec<String> = all
-        .iter()
-        .take(PROVISIONAL_COLLISIONS_NAMED)
-        .map(|c: &ContentKeyCollision| {
-            format!("unit {} stays at {} and moves at {}", c.id, at(&c.staying), at(&c.moving))
-        })
-        .collect();
-    let more = all.len().saturating_sub(named.len());
-    let mut line = format!(
-        "content_key_split provisional: {} in a refused round (not an error; read again once \
-         its refusals' pins are added): {}",
-        all.len(),
-        named.join("; ")
-    );
-    if more > 0 {
-        let _ = write!(line, "; and {more} more");
+    for (all, head) in [
+        (&fold_out.directive_ties, "directive_tie"),
+        (&fold_out.provisional_ties, "directive_tie provisional"),
+    ] {
+        if all.is_empty() {
+            continue;
+        }
+        let held: usize = all.iter().map(|t| t.held.len()).sum();
+        let named: Vec<String> = all
+            .iter()
+            .take(TIES_NAMED)
+            .map(|t: &DirectiveTie| {
+                let first = t.held.first().map(at).unwrap_or_default();
+                format!("unit {} stays at {} and would move at {first}", t.id, at(&t.staying))
+            })
+            .collect();
+        let mut line = format!(
+            "{head}: {} using-directive(s) with copies on both sides, {held} moving cop(ies) \
+             held{}: {}",
+            all.len(),
+            if head == "directive_tie" { "" } else { " if the refused round's sides last" },
+            named.join("; ")
+        );
+        let more = all.len() - named.len();
+        if more > 0 {
+            let _ = write!(line, "; and {more} more");
+        }
+        notes.push(line);
     }
-    notes.push(line);
     notes
 }
 
