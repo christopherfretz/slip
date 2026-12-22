@@ -3,10 +3,11 @@
 //! The control is the last image in which no reader got worse. A reader got
 //! worse when the control accepted it and the trial rejects it. A reader that
 //! stays rejected with other rows is only `changed`, since a step may fix one
-//! error and uncover the next. What is published does not rest on that rule:
-//! the search publishes its control only if it stops as [`Stop::Published`],
-//! and then a whole judgment of exactly that image accepted every reader and
-//! the driver's gate. This stage never pins and never withdraws a file.
+//! error and uncover the next. In the trial of a withdrawal a row that comes
+//! back counts as worse. What is published does not rest on that rule: the
+//! search publishes its control only if it stops as [`Stop::Published`], and
+//! then a whole judgment of exactly that image accepted every reader and the
+//! driver's gate. This stage never pins and never withdraws a file.
 //!
 //! Content ids belong to the caller. They must be stable across projections,
 //! proposal order and judgments (in particular, never use an element number).
@@ -156,9 +157,10 @@ pub trait Driver {
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
     /// Apply these units, in order, to the control's image and change nothing
-    /// else. A step takes the place of the accepted step at its site. A withdrawal
-    /// removes its target alone. The other parts of the unit that brought the
-    /// replaced step or the target stay in the image, and so they stay in
+    /// else. The deltas of one unit apply in the order of the set. A step
+    /// takes the place of the accepted step at its site. A withdrawal removes
+    /// its target alone. The other parts of the unit that brought the replaced
+    /// step or the target stay in the image, and so they stay in
     /// `Control::accepted`.
     fn project(
         &mut self,
@@ -227,7 +229,8 @@ pub struct Trial {
     pub reused: bool,
     pub regressed: Readers,
     pub improved: Readers,
-    /// Rejected before and after, with other rows. No regression.
+    /// Rejected before and after, with other rows. No regression. In the
+    /// trial of a withdrawal a reader that got a row back is in `regressed`.
     pub changed: Readers,
     pub suspects: BTreeMap<Digest, BTreeSet<UnitId>>,
     pub exact: BTreeMap<Digest, UnitId>,
