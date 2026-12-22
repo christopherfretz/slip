@@ -142,7 +142,35 @@ fn wp514_unit_without_a_site_accounts_for_all_skipped_repairs() {
     let skipped = p.trials.records[0].get("skipped").unwrap().as_array().unwrap();
     assert_eq!(skipped.len(), 4);
     assert_eq!(skipped[2].get("kind").unwrap().as_str(), Some("old_spelling_alias"));
-    assert_eq!(skipped[2].get("reason").unwrap().as_str(), Some("unit_without_site"));
+    assert_skips(skipped, "unit_without_site");
+}
+
+fn assert_skips(skipped: &[Value], reason: &str) {
+    let kinds = ["wrap", "forwarder", "old_spelling_alias", "co_location"];
+    assert_eq!(skipped.len(), kinds.len());
+    for (row, kind) in skipped.iter().zip(kinds) {
+        assert_eq!(row.get("kind").unwrap().as_str(), Some(kind));
+        assert_eq!(row.get("reason").unwrap().as_str(), Some(reason));
+        assert_eq!(row.get("reasons"), Some(&Value::Array(vec![Value::Str(reason.into())])));
+    }
+}
+
+#[test]
+fn wp514_a_repeated_attempt_replaces_each_original_skip_reason() {
+    let (mut p, mut table) = fixture();
+    table.anchors.clear();
+    table.old_names.clear();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let failures = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    let movers = BTreeSet::from([MOVING]);
+    assert!(p.step(&failures, 1, false, &movers, Some(cx)));
+    assert_eq!(alias_skip(&p), "no_uneditable_old_name");
+    p.step(&failures, 2, false, &movers, Some(cx));
+    assert_eq!(p.trials.records.len(), 2);
+    let retry = &p.trials.records[1];
+    assert_eq!(retry.get("verify_round"), Some(&Value::Int(2)));
+    assert_skips(retry.get("skipped").unwrap().as_array().unwrap(), "already_tried");
 }
 
 #[test]
