@@ -48,7 +48,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -112,6 +112,7 @@ pub struct Options {
     pub max_rounds: u64,
     pub residue_budget: Option<u64>,
     pub site_ladders: bool,
+    pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
@@ -517,6 +518,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
+    let mut no_old_spelling_aliases = false;
     let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
@@ -544,6 +546,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
+            "--no-old-spelling-aliases" if !no_old_spelling_aliases => {
+                no_old_spelling_aliases = true;
+            }
             "--passes" if passes.is_none() => {
                 passes = Some(if bare_passes { 2 } else { parse_limit(arg, &value()?, 1)? });
             }
@@ -583,6 +588,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--keep" if !keep => keep = true,
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
+            | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
             | "--from"
@@ -602,6 +608,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         }
     }
 
+    if no_old_spelling_aliases && !site_ladders {
+        return Err("--no-old-spelling-aliases requires --site-ladders".into());
+    }
     if passes.is_some() && !site_ladders {
         return Err("--passes requires --site-ladders".into());
     }
@@ -623,6 +632,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget,
             site_ladders,
+            no_old_spelling_aliases,
             passes,
             judge_rounds,
             jobs,
@@ -1247,6 +1257,9 @@ fn execute_run(
     }
     if opts.site_ladders {
         m_args.push("--site-ladders".into());
+        if opts.no_old_spelling_aliases {
+            m_args.push("--no-old-spelling-aliases".into());
+        }
     }
     if let Some(n) = opts.passes {
         m_args.extend(["--passes".into(), n.to_string().into()]);
@@ -1300,9 +1313,27 @@ fn execute_run(
         summary.withhold_moves()?;
     }
     let used = judge_usage(opts, &summary_val)?;
-    let judge_label = used.map_or_else(String::new, |n| {
+    let mut judge_label = used.map_or_else(String::new, |n| {
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
     });
+    // Preserve historical records from binaries that predate WP-511.
+    let mut aliases = vec![];
+    if opts.site_ladders
+        && (opts.no_old_spelling_aliases
+            || get_field(&summary_val, "old_spelling_aliases").is_some()
+            || get_field(&summary_val, "alias_count").is_some())
+    {
+        let enabled = summary_bool(&summary_val, "old_spelling_aliases")?;
+        let count = summary_number(&summary_val, "alias_count")?;
+        if enabled == opts.no_old_spelling_aliases || (!enabled && count != 0) {
+            return Err("migration summary disagrees with old-spelling alias setting"
+                .to_owned()
+                .into());
+        }
+        aliases.push(("old_spelling_aliases", Value::Bool(enabled)));
+        aliases.push(("alias_count", u64_val(count)));
+        let _ = write!(judge_label, " old_spelling_aliases={enabled} alias_count={count}");
+    }
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
         return Err(
@@ -2142,6 +2173,7 @@ fn execute_run(
         if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
             fields.push(("written_declarations".to_owned(), written.clone()));
         }
+        fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(reuse) = survey_reuse {
@@ -2201,6 +2233,7 @@ fn execute_run(
         ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
     history.extend(judge_fields(opts, used));
+    history.extend(aliases);
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
     if let Some(written) = summary.pins.stayer_census.get("written_declarations") {

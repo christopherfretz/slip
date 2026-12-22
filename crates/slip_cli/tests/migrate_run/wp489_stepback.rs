@@ -1,5 +1,7 @@
 //! A pin discovered by the judge must produce the same plan as a policy
 //! stay known before the first map. Use identical paths but fresh stores.
+//! Disable old-spelling imports in the pin and policy runs to preserve
+//! the transition under test.
 use super::*;
 use slip_model::editset::{Basis, basis_id};
 use slip_model::formats::content_id;
@@ -259,7 +261,14 @@ pub(super) fn alternate_hold(
     fs::rename(root.join("store"), root.join("upfront")).unwrap();
     fs::rename(root.join("final.patch"), root.join("upfront.patch")).unwrap();
     let policy = format!("stay @{alternative}\n");
-    let summary = run_with_options(root, limit, source, &policy, &[], &["--site-ladders"]);
+    let summary = run_with_options(
+        root,
+        limit,
+        source,
+        &policy,
+        &[],
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     let image = capture(root, summary, &[]);
     let ladder = report(&image.summary);
     let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
@@ -299,7 +308,7 @@ fn pair_with_readers(
             source,
             policy,
             files,
-            &["--site-ladders", "--max-rounds", "1"],
+            &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
         );
         capture(root, summary, direct)
     };
@@ -348,7 +357,7 @@ fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
             source,
             policy,
             files,
-            &["--site-ladders", "--max-rounds", "1"],
+            &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
         );
         capture(root, summary, &[])
     };
@@ -456,7 +465,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
         MACRO_SPECIALIZATION,
         PICK,
         &[],
-        &["--site-ladders", "--max-rounds", "1"],
+        &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
     );
     let initial = capture(&root, first, &[]);
     assert!(rows(report(&initial.summary), "pins").is_empty());
@@ -501,7 +510,14 @@ namespace legacy { int spare() { return 42; } }
     let twin = paste_trigger(source);
     let source = if pasted { &twin } else { source };
     let run = |policy| {
-        let summary = run_with_options(&root, "2", source, policy, &[], &["--site-ladders"]);
+        let summary = run_with_options(
+            &root,
+            "2",
+            source,
+            policy,
+            &[],
+            &["--site-ladders", "--no-old-spelling-aliases"],
+        );
         capture(&root, summary, &[])
     };
     let after = run("");
@@ -683,7 +699,14 @@ fn mixed_replan(pasted: bool) {
         int call() { return XX(legacy::f()); }\n";
     let twin = paste_trigger(other);
     let other = if pasted { &twin } else { other };
-    let summary = run_with_options(&root, "4", src, "", &[("b.cpp", other)], &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "4",
+        src,
+        "",
+        &[("b.cpp", other)],
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
     let ledger = report(&summary);
     let [step] = rows(ledger, "replans") else { panic!("{ledger:?}") };
     let [pin] = rows(step, "pins") else { panic!("{step:?}") };

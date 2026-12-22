@@ -42,6 +42,8 @@ pub struct HistoryPoint {
     pub plan_only: bool,
     /// WP-463. Absent on historical and default runs.
     pub site_ladders: Option<bool>,
+    pub old_spelling_aliases: Option<bool>,
+    pub alias_count: Option<u64>,
     pub judge_rounds: Option<u64>,
 }
 
@@ -51,6 +53,9 @@ impl HistoryPoint {
             let used = self.judge_rounds.map_or_else(|| "-".into(), |n| n.to_string());
             format!(" site_ladders={enabled} judge_rounds={used}")
         });
+        if let (Some(enabled), Some(count)) = (self.old_spelling_aliases, self.alias_count) {
+            let _ = write!(label, " old_spelling_aliases={enabled} alias_count={count}");
+        }
         if let (Some((m, s)), Some((wm, ws))) = (self.owned, self.written) {
             let _ = write!(
                 label,
@@ -190,6 +195,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             written: val.get("written_declarations").and_then(migrate::movement),
             plan_only: matches!(get_field(&val, "plan_only"), Some(Value::Bool(true))),
             site_ladders: val.get("site_ladders").and_then(Value::as_bool),
+            old_spelling_aliases: val.get("old_spelling_aliases").and_then(Value::as_bool),
+            alias_count: get_u64(&val, "alias_count"),
             judge_rounds: get_u64(&val, "judge_rounds"),
         });
     }

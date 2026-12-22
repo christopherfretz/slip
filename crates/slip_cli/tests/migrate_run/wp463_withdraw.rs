@@ -50,7 +50,7 @@ fn wp463_first_withdrawal_reaches_shared_inputs() {
                 "#include \"lib.h\"\nnamespace other { namespace legacy { struct S {}; inline int other(S) { return 2; } }\n#include \"use.h\"\n}\nint ub() { return other::use2(); }\n",
             ),
         ],
-        &["--site-ladders"],
+        &["--site-ladders", "--no-old-spelling-aliases"],
     );
     let event = first_withdrawal(&summary);
     let frozen = rows(&summary, "frozen_observers");

@@ -594,6 +594,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     )> = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::default();
 
@@ -1033,6 +1034,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
+            let table = fold_out.physical.as_mut().expect("ladder fold");
+            pass.old_spellings(table, !a.no_old_spelling_aliases);
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the
             // complete physical stay set for a shared definition.
@@ -1284,6 +1287,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
+            aliases.extend(result.aliases);
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
             let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
@@ -2049,12 +2053,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 last.movers = fold.mover_units.len() as u64;
                 last.stayers = fold.stayer_units.len() as u64;
             }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    final_edit_set.is_some(),
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
             write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    retain_published_aliases(&mut aliases, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
     let published_creations =
         final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
@@ -2215,6 +2230,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         !frozen.is_empty(),
         a.site_ladders,
     );
+    let alias_count = published_alias_count(overlay_id, &aliases);
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2247,6 +2263,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if a.site_ladders
+            && let Value::Object(fields) = &mut doc
+        {
+            fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
+            fields.push(("alias_count".into(), json_u64(alias_count)));
+        }
         if a.passes > 1 {
             if overlay_id.is_some()
                 && let Some(frame) = frames.last()
@@ -2265,7 +2287,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && let Some(fold) = &final_fold
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
-        share = format!(", {m} movers, {s} stayers");
+        share = format!(
+            ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
+            !a.no_old_spelling_aliases
+        );
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");
@@ -2316,6 +2341,104 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn alias_key_published(
+    key: &Digest,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) -> bool {
+    final_declared.map_or_else(
+        || sweep_created.contains(key),
+        |decl| decl.created().binary_search(key).is_ok(),
+    )
+}
+
+// A replay may discard a previously banked insertion. Count only
+// imports in the declaration of the published image.
+fn retain_published_aliases(
+    aliases: &mut BTreeSet<[Digest; 2]>,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) {
+    aliases
+        .retain(|keys| keys.iter().all(|k| alias_key_published(k, final_declared, sweep_created)));
+}
+
+// A failed final gate can leave the last bank's declaration intact.
+fn published_alias_count(overlay_id: Option<Digest>, aliases: &BTreeSet<[Digest; 2]>) -> u64 {
+    if overlay_id.is_some() { aliases.len() as u64 } else { 0 }
+}
+
+// At publication, keep only insertions present in the published declared set in
+// the publishing round's `site_ladders.aliases`. Any alias dropped by a later
+// replay is listed apart under `site_ladders.dropped_aliases` with the pass and
+// replay that dropped it.
+fn reconcile_published_aliases(
+    ladder_report: &mut Value,
+    published: bool,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+    replays: &[Value],
+    round: u64,
+) {
+    let Value::Object(fields) = ladder_report else { return };
+    let Some((_, Value::Array(listed))) = fields.iter_mut().find(|(k, _)| k == "aliases") else {
+        return;
+    };
+    let mut kept = Vec::with_capacity(listed.len());
+    let mut dropped = Vec::new();
+    for entry in std::mem::take(listed) {
+        let keys = entry.get("created").and_then(Value::as_array).and_then(|arr| {
+            arr.iter().map(|v| v.as_str().and_then(Digest::from_hex)).collect::<Option<Vec<_>>>()
+        });
+        let live = published
+            && keys.as_deref().is_some_and(|ks| {
+                !ks.is_empty()
+                    && ks.iter().all(|k| alias_key_published(k, final_declared, sweep_created))
+            });
+        if live {
+            kept.push(entry);
+            continue;
+        }
+        let mut item = entry;
+        let (pass, replay_num, action) = find_alias_drop(item.get("insertion"), replays, round);
+        if let Value::Object(obj) = &mut item {
+            obj.push(("pass".into(), json_u64(pass)));
+            if let Some(num) = replay_num {
+                obj.push(("replay".into(), json_u64(num)));
+            }
+            if let Some(act) = action {
+                obj.push(("action".into(), Value::Str(act.into())));
+            }
+        }
+        dropped.push(item);
+    }
+    *listed = kept;
+    if !dropped.is_empty() {
+        fields.push(("dropped_aliases".into(), Value::Array(dropped)));
+    }
+}
+
+fn find_alias_drop<'a>(
+    insertion: Option<&Value>,
+    replays: &'a [Value],
+    default_pass: u64,
+) -> (u64, Option<u64>, Option<&'a str>) {
+    if let Some(slot) = insertion {
+        for (idx, replay) in replays.iter().enumerate() {
+            if let Some(drops) = replay.get("dropped").and_then(Value::as_array) {
+                for d in drops {
+                    if d.get("site") == Some(slot) {
+                        let pass = d.get("pass").and_then(Value::as_u64).unwrap_or(default_pass);
+                        let action = replay.get("action").and_then(Value::as_str);
+                        return (pass, Some(idx as u64 + 1), action);
+                    }
+                }
+            }
+        }
+    }
+    (default_pass, None, None)
 }
 
 fn record_replayed_stayers(
@@ -4337,6 +4460,83 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp511_replay_counts_only_imports_in_the_published_declaration() {
+        let root = content_digest(b"legacy");
+        let import = |name: &[u8]| {
+            slip_digest::forwarder_keys(
+                root,
+                root,
+                &slip_model::keys::Name::Identifier(name.to_vec()),
+                content_digest(name),
+            )
+        };
+        let carried = import(b"Carried");
+        let dropped = import(b"Dropped");
+        let banked = BTreeSet::from([carried, dropped]);
+        let created = banked.iter().flatten().copied().collect();
+        let mut aliases = banked.clone();
+        retain_published_aliases(&mut aliases, None, &created);
+        assert_eq!(aliases, banked);
+
+        // The final replay has removed the second insertion. Even when
+        // one of its keys survives, a partial pair cannot count an import.
+        for residual in [None, Some(dropped[0]), Some(dropped[1])] {
+            let mut kept: Vec<_> = carried.into_iter().chain(residual).collect();
+            kept.sort_unstable();
+            let published = Declared::new(vec![], vec![], kept, vec![]).unwrap();
+            let mut aliases = banked.clone();
+            retain_published_aliases(&mut aliases, Some(&published), &created);
+            assert_eq!(aliases, BTreeSet::from([carried]));
+        }
+    }
+
+    #[test]
+    fn wp511_unpublished_round_drops_an_alias_still_in_the_last_bank() {
+        // A failed final gate clears the edit set but can leave the
+        // declaration of the last bank, including both import keys.
+        let root = content_digest(b"legacy");
+        let keys = slip_digest::forwarder_keys(
+            root,
+            root,
+            &slip_model::keys::Name::Identifier(b"Name".to_vec()),
+            content_digest(b"Name"),
+        );
+        let created = BTreeSet::from(keys);
+        assert_eq!(created.len(), 2);
+        let bank =
+            Declared::new(vec![], vec![], created.iter().copied().collect(), vec![]).unwrap();
+        let mut retained = BTreeSet::from([keys]);
+        retain_published_aliases(&mut retained, Some(&bank), &created);
+        assert_eq!(retained, BTreeSet::from([keys]));
+        assert_eq!(published_alias_count(None, &retained), 0);
+        assert_eq!(published_alias_count(Some(content_digest(b"overlay")), &retained), 1);
+
+        let alias = json_obj(vec![
+            ("text", Value::Str("namespace legacy { using ::acme::Name; }".into())),
+            ("created", Value::Array(keys.iter().map(|key| Value::Str(key.to_string())).collect())),
+        ]);
+        for published in [true, false] {
+            let mut last = json_obj(vec![("aliases", Value::Array(vec![alias.clone()]))]);
+            reconcile_published_aliases(&mut last, published, Some(&bank), &created, &[], 2);
+            let listed = last.get("aliases").unwrap().as_array().unwrap();
+            if published {
+                assert_eq!(listed, std::slice::from_ref(&alias));
+                assert!(last.get("dropped_aliases").is_none());
+            } else {
+                assert!(listed.is_empty());
+                let [dropped] = last.get("dropped_aliases").unwrap().as_array().unwrap() else {
+                    panic!("{last:?}")
+                };
+                assert_eq!(dropped.get("created"), alias.get("created"));
+                assert_eq!(dropped.get("text"), alias.get("text"));
+                assert_eq!(dropped.get("pass"), Some(&json_u64(2)));
+                assert!(dropped.get("replay").is_none());
+                assert!(dropped.get("action").is_none());
+            }
+        }
+    }
 
     #[test]
     fn wp464_corpus_assertion_detects_a_different_overlay() {

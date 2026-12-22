@@ -155,7 +155,7 @@ fn wp471_a_policy_stayer_cannot_take_a_wrap_in_a_renamed_opening() {
         assert_eq!(subjects, BTreeSet::from([MOVING]));
         assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
         assert!(p.pins.is_empty());
-        let choice = p.trials.choose(cx, &mut p.ladders, &at, subjects, &movers, &p.pins, 1);
+        let choice = p.trials.choose(cx, &mut p.ladders, &at, true, subjects, &movers, &p.pins, 1);
         let [record] = p.trials.records.as_slice() else { panic!() };
         let kind = if moving { "wrap" } else { "no_subject" };
         assert_eq!(record.get("kind").unwrap().as_str(), Some(kind));
