@@ -297,3 +297,58 @@ fn wp552_pin_replan_recovers_the_accepted_follower_over_a_base_only_site() {
         &patch,
     );
 }
+
+#[test]
+fn wp552_pin_trial_keeps_the_file_scope_pair_requested_by_rebuilt_uses() {
+    // No edit of the nominee itself. The pair is a separate insertion
+    // requested through a lookup route in the generated include.
+    let root = test_root("wp552-file-pair");
+    let src = root.join("src");
+    let generated = src.join("gen.inc");
+    let other = src.join("cpu.inc");
+    let s = run_with_options(
+        &root,
+        "20",
+        "#include \"t.h\"\nusing namespace legacy;\n#include \"gen.inc\"\n",
+        "stay legacy::spare\n",
+        &[
+            (
+                "t.h",
+                "namespace acme { int x; }\nnamespace legacy { inline int spare(){ return 2; } }\nnamespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }\n",
+            ),
+            ("gen.inc", "static A g(C &c) { return A(); }\nB sub::f(C &c) { A a; return B(); }\n"),
+            (
+                "def.h",
+                "namespace legacy::cpu { enum Features { AES }; struct Info { int n; }; Info get(); }\nnamespace legacy { int moving; }\n",
+            ),
+            ("cpu.inc", "legacy::cpu::Info legacy::cpu::get() { return {AES}; }\n"),
+            ("b.cpp", "#include \"def.h\"\n#include \"cpu.inc\"\n"),
+        ],
+        &[
+            "--judged-control",
+            "--no-old-spelling-aliases",
+            "--retreat-pin-cap",
+            "8",
+            "--rebuilt",
+            generated.to_str().unwrap(),
+            "--rebuilt",
+            other.to_str().unwrap(),
+        ],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let t = tier(&s);
+    let trials = rows(t, "tier2");
+    assert!(!trials.is_empty(), "{t:?}");
+    for trial in trials {
+        assert!(rows(trial, "not_reapplied").is_empty(), "{trial:?}");
+        assert!(rows(trial, "regressed").is_empty(), "{trial:?}");
+        assert_eq!(get_str(trial, "decision"), Some("kept"));
+    }
+    assert_eq!(get_u64(&s, "judge_rounds"), Some(3));
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    assert!(patch.contains("+namespace acme { int moving; }"), "{patch}");
+    assert!(!patch.contains("+++ gen.inc") && !patch.contains("+++ cpu.inc"));
+    assert!(rows(&s, "frozen_observers").is_empty());
+    wp343_compile_image("wp552", &src, &root.join("vfs.json"), &["m.cpp", "b.cpp"], &patch);
+}
