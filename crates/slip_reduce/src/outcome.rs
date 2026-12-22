@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use slip_model::Digest;
-use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
+use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange, tiers};
 use slip_model::editset::Cause;
 
 use crate::records::{
@@ -382,11 +382,20 @@ pub(crate) fn chosen_range(
     let crate::ladder::Rung::Write { pieces, token: None } = ladder.chosen() else {
         return Ok(out);
     };
-    // A sidecar spelling inherits the original T0 claim. No candidate
-    // may manufacture a new site, anchor or macro landing.
+    // Sidecar spellings inherit the original record. A stringized
+    // argument keeps its T1 provenance and invocation in the overlay.
     let exact = claims.iter().position(|(s, p, _)| *s == Stance::Replace && p == pieces);
     let index = exact
-        .or_else(|| claims.iter().position(|(_, _, v)| v.tiers == 1))
+        .or_else(|| claims.iter().position(|(_, _, v)| v.tiers == tiers::T0))
+        .or_else(|| {
+            // Equal refusals merge across readers, including one
+            // that saw the same range outside an invocation.
+            claims.iter().position(|(stance, _, v)| {
+                *stance == Stance::Refuse
+                    && v.tiers & !tiers::T0 == tiers::T1
+                    && v.notes.iter().any(|n| n.starts_with(b"stringized "))
+            })
+        })
         .ok_or("a ladder spelling has no map record")?;
     let (_, _, mut val) = claims.into_iter().nth(index).ok_or("missing range record")?;
     val.subjects = ladder.subjects.iter().copied().collect();
