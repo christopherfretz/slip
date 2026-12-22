@@ -611,7 +611,7 @@ fn header_pair_keeps_a_legal_old_nomination_in_every_observer() {
 /// reports the first directive's nomination; the image compiles.
 #[test]
 fn wp361_kept_follower_spelled_by_a_macro_demotes_the_pair() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "macro-follower",
         &[
             ("dep/keep.h", DEP),
@@ -625,6 +625,19 @@ fn wp361_kept_follower_spelled_by_a_macro_demotes_the_pair() {
         ],
         &["a.cpp"],
     );
+    // WP-492: the ambiguity forces per-use requalification. Both the
+    // publication pass and the standalone comparison see the clear pair.
+    assert!(patch.contains("return ::acme::owned_fn() + dep_anchor() + stays_yaml();"), "{patch}");
+    let rounds = summary.get("rounds").unwrap().as_array().unwrap();
+    let gate = rounds[0].get("publication").unwrap();
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
+    assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
+    let rows = report.get("verified_by_outcome").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let sites = rows[0].get("nominations").unwrap().as_array().unwrap();
+    assert_eq!(sites.len(), 1);
+    assert_eq!(get_u64(&sites[0], "line"), Some(3));
+    assert_eq!(get_u64(&sites[0], "witnesses"), Some(0));
     assert!(!patch.contains("using namespace ::"), "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{patch}");
 }

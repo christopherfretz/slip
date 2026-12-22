@@ -303,6 +303,73 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
     stayed(&root, &result);
 }
 
+/// WP-553 beside an import. a.cpp reads the import and defers a skipped
+/// include whose macro stays as it was. c.cpp defers the same include on
+/// a macro whose definition names a moving function. The rewrite of that
+/// definition changes the deferred condition and has to be undone.
+#[test]
+fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
+    for changed in [false, true] {
+        let root = test_root(&format!("wp511-pending-{changed}"));
+        let definitions = format!("{FN}namespace legacy {{ inline int target(){{return 1;}} }}\n");
+        let mut files = vec![
+            (
+                "a.cpp",
+                "#include \"def.h\"\n#define OWN_FLAG 1\n#include \"dep/observe.h\"\nint observe();\n",
+            ),
+            ("dep/observe.h", "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n"),
+        ];
+        if changed {
+            files.push(("hook.h", "#define OWN_FLAG legacy::target()\n"));
+            files.push((
+                "c.cpp",
+                "#include \"def.h\"\n#include \"hook.h\"\n#include \"dep/observe.h\"\nint use(){return OWN_FLAG;}\n",
+            ));
+        }
+        let result = run(&root, &definitions, CALL, "", &files, false);
+        let ladder = report(&result);
+        let readers: &[&str] = if changed { &["/a.cpp", "/c.cpp"] } else { &["/a.cpp"] };
+        let carried = rows(&result, "carried_pending");
+        assert_eq!(carried.len(), readers.len(), "{carried:?}");
+        for reader in readers {
+            let id = unit(&result, reader).get("observer");
+            assert!(carried.iter().any(|row| row.get("observer") == id), "{reader}: {carried:?}");
+        }
+        assert_eq!(get_u64(&result, "alias_count"), Some(1 + u64::from(changed)), "{ladder:?}");
+        assert!(rows(ladder, "pins").is_empty());
+        let passes = rows(ladder, "blame");
+        assert!(rows(passes.last().unwrap(), "refutations").is_empty());
+        let issues = rows(&result, "refutations");
+        assert_eq!(issues.len(), usize::from(changed), "{issues:?}");
+        if let [issue] = issues {
+            assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
+            assert_eq!(issue.get("observer"), unit(&result, "/c.cpp").get("observer"));
+            let site = issue.get("site").unwrap();
+            assert!(get_str(site, "path").unwrap().ends_with("/hook.h"));
+            // The definition keeps its text. An import carries the call.
+            let repair = rows(ladder, "repairs")
+                .iter()
+                .find(|r| get_str(r, "path").unwrap().ends_with("/hook.h"))
+                .unwrap();
+            assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
+            assert_eq!(repair.get("lo"), site.get("lo"));
+        }
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(!patch.contains("+++ hook.h"), "{patch}");
+        assert!(patch.contains("+namespace acme { inline int target()"), "{patch}");
+        assert_eq!(patch.contains("using ::acme::target;"), changed, "{patch}");
+        let mut commands = vec!["m.cpp", "a.cpp"];
+        commands.extend(changed.then_some("c.cpp"));
+        wp343_compile_image(
+            "wp511-pending",
+            &root.join("src"),
+            &root.join("vfs.json"),
+            &commands,
+            &patch,
+        );
+    }
+}
+
 /// The second pass reconsiders the wrap around S. Its input also
 /// contains an import that did not exist in the original source tree.
 #[test]
