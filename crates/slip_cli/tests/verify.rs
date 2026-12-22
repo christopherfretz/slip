@@ -70,6 +70,8 @@ mod wp475_determinate;
 mod wp504_ctor_errors;
 #[path = "verify/wp545.rs"]
 mod wp545;
+#[path = "verify/zz_review_wp545_r2.rs"]
+mod zz_review_wp545_r2;
 
 use std::collections::BTreeMap;
 use std::io::Read;
