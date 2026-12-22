@@ -133,7 +133,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
         subject_path,
         judge_sites,
         false,
-        false,
+        (false, false),
     )
 }
 
@@ -155,7 +155,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
     census: bool,
-    site_ladders: bool,
+    (site_ladders, judged): (bool, bool),
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
@@ -169,6 +169,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     // requalifier's claims join it.
     let mut builder = MigrateClaimBuilder::new();
     builder.site_ladders = judge_sites && site_ladders;
+    builder.judged = builder.site_ladders && judged;
     if census {
         builder.enable_chains();
     }

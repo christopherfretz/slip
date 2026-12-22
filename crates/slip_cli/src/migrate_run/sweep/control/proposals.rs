@@ -2,6 +2,8 @@
 use super::*;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Insertion;
+use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
 pub(super) fn site_id(ladders: &Ladders, at: &Site, rung: &Rung) -> Digest {
@@ -24,10 +26,15 @@ impl Engine<'_, '_> {
         })
     }
 
+    /// Whether `at` is the target of a written using-directive, or the slot
+    /// after its semicolon where a pair writes the companion directive.
     fn directive(&self, at: &Site) -> bool {
-        let Site::Range(r) = at else { return false };
-        self.context.table.directives.get(&r.path).is_some_and(|rows| {
-            rows.values().flatten().any(|&(lo, hi, ..)| (lo, hi) == (r.lo, r.hi))
+        let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
+        self.context.table.directives.get(path).is_some_and(|rows| match at {
+            Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
+            Site::Insert(i) => {
+                (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
+            }
         })
     }
 
@@ -52,7 +59,8 @@ impl Engine<'_, '_> {
             // The original spelling is no answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
             // A directive names a scope, not the entity. Its original text
-            // is right where part of the namespace stays behind.
+            // is right where part of the namespace stays behind, and it needs
+            // no companion where the other part is not in this image.
             let last = (moves && self.directive(at) && *l.chosen() != Rung::Base)
                 .then_some(&Rung::Base);
             let next: VecDeque<_> = l

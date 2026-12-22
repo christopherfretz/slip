@@ -1,6 +1,8 @@
 //! From the chosen rungs to the image that a comparison reads.
 use super::*;
 
+pub(super) type Declare<'a> = dyn Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared> + 'a;
+
 pub(super) struct Built {
     pub overlay_id: Digest,
     pub overlay: Arc<Overlay>,
@@ -84,7 +86,7 @@ impl Projection {
         offers: &Offers,
         (id, set, unchanged): (Digest, &EditSet, bool),
         applied: &BTreeSet<Digest>,
-        declare: &control::Declare<'_>,
+        declare: &Declare<'_>,
     ) -> Result<std::result::Result<Built, Refused>> {
         let actions = offers.sweep_actions(&self.ladders);
         let mut choices = offers.sweep_choices(&actions);

@@ -652,6 +652,16 @@ pub(super) fn judge_unnamed_reroot(
         return None;
     }
     let expected = dependent_binding(ask)?;
+    let (replacement, rooted) = renamed_qualifier(ask, keys)?;
+    Some((expected, replacement, rooted))
+}
+
+/// The written qualifier with the root renamed, and the rooted spelling to
+/// try after it unless it is rooted already.
+fn renamed_qualifier(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+) -> Option<(Replacement, Option<Replacement>)> {
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     if components.len() != ask.qualifiers.len() + 1 {
         return None;
@@ -667,12 +677,15 @@ pub(super) fn judge_unnamed_reroot(
         spliced(ask, &replacement).then_some(replacement)
     };
     let replacement = spelled(lead, path, anchor, 1);
-    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+    spliced(ask, &replacement).then_some((replacement, rooted))
 }
 
 /// A dependent call written in a macro argument: propose its qualifier with the
 /// root renamed. The image's comparison of the reader decides.
-pub(super) fn argument_reroot(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Replacement> {
+pub(super) fn argument_reroot(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+) -> Option<(Replacement, Option<Replacement>)> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     if ask.tier != Tier::MacroArgument
         || ask.terminal != ask.anchor
@@ -681,15 +694,7 @@ pub(super) fn argument_reroot(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Repl
     {
         return None;
     }
-    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
-    if components.len() != ask.qualifiers.len() + 1 {
-        return None;
-    }
-    let anchor = anchor_piece(ask, keys, true).ok()?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
-    let (lead, path) = reroot(ask, global).ok()?;
-    let replacement = spelled(lead, path, anchor, 1);
-    spliced(ask, &replacement).then_some(replacement)
+    renamed_qualifier(ask, keys)
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {

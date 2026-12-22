@@ -13,11 +13,10 @@ mod prepare;
 mod proposals;
 mod rows;
 use compare::Measured;
-use image::Refused;
+use image::{Declare, Refused};
 use prepare::Prepared;
 
 type Control = protocol::Control<Prepared, Measured>;
-pub(super) type Declare<'a> = dyn Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared> + 'a;
 
 /// All of the projection that a trial can change.
 struct Frame {

@@ -919,6 +919,7 @@ mod tests {
             column: 99,
             source: Some(SourcePoint {
                 directive: Some((12, true)),
+                spelled: Some(offset + 1),
                 offset,
                 buffer: Content { size: 50, content: Digest([byte; 32]) },
             }),
