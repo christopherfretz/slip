@@ -120,6 +120,7 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
     assert_eq!(get_u64(pass, "m4.rq.judge.refuted"), Some(2));
     assert_eq!(get_u64(pass.get("sites_by_class").unwrap(), "finding"), Some(2));
     assert_eq!(get_u64(retry, "m4.rq.judge.refuted"), Some(0));
+    assert!(rows(pass, "judge_unattributed_observers").is_empty());
     let [rejected, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(rejected.get("overlay"), pass.get("overlay"));
     assert!(
