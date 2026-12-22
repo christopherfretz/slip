@@ -85,4 +85,5 @@ fn wp522_pending_retry_stays_due_outside_an_isolated_trial() {
     let (p, chosen, judged) = pending_before_judged(false);
     assert!(!p.trace.decisions.isolated());
     assert_ne!(chosen, judged, "WP-510: the pending choice remains due on a fresh turn");
+    assert_eq!(chosen, Rung::replace(vec![Piece::Literal(vec![b'a'])]));
 }
