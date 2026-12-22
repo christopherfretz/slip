@@ -578,7 +578,8 @@ impl Walk<'_> {
         }
         let ns = self.entity(self.ast.resolve_alias(target));
         // At namespace scope only: a directive or an alias at block scope
-        // is a plain reference (digest §3.4; WP-602).
+        // written in place (`nominee.rs`) is a plain reference (digest
+        // §3.4; WP-602).
         if self.directive_scope(d).is_none() {
             self.write_ref(s, ns);
             return;
@@ -602,6 +603,40 @@ impl Walk<'_> {
             Reading::None(c) => {
                 s.uv(REF_NONE).indeterminate(c);
             }
+        }
+    }
+
+    /// What the block-scope using-directive or alias `d` names, in its
+    /// nominee unit (`nominee.rs`): the namespace `target` by its own key,
+    /// or in a read-only text by the dependency view's, as at namespace
+    /// scope; by `instead` when the unit is written as an alternate.
+    pub(crate) fn write_block_nominee(
+        &mut self,
+        s: &mut Stream,
+        d: DeclId,
+        target: DeclId,
+        instead: Option<Digest>,
+    ) {
+        let ns = self.entity(self.ast.resolve_alias(target));
+        if let Some(id) = instead {
+            s.uv(REF_UNIT).digest(&id);
+            crate::units::demand(self, ns);
+            return;
+        }
+        if self.probe > 0 || !self.ns_rules() || !self.read_only_by_path(d) {
+            self.write_ref(s, ns);
+            return;
+        }
+        match self.whole_reading(d, ns) {
+            Reading::Unit(id, cause) => {
+                s.uv(REF_UNIT).digest(&id).absorb(cause);
+                crate::units::demand(self, ns);
+            }
+            Reading::None(c) => {
+                s.uv(REF_NONE).indeterminate(c);
+            }
+            // A read-only text has no part reading.
+            Reading::Plain | Reading::Part(..) => self.write_ref(s, ns),
         }
     }
 
@@ -1259,6 +1294,10 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
         {
             continue;
         }
+        if let Some((_, d)) = u.nominee() {
+            nominee_alternates(w, u, d);
+            continue;
+        }
         let Some(d) = u.entity else { continue };
         let kind = ast.decls.get(d).kind();
         if !matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias)
@@ -1303,6 +1342,37 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
             alts.sort_unstable();
             alts.dedup();
         }
+    }
+}
+
+/// The alternates of the nominee unit `u` of the block-scope declaration
+/// `d` (`nominee.rs`, WP-613): one for each other view key of its
+/// namespace, whether or not a reading by that key is whole, since a
+/// block-scope reading is never written as a part (`spec/digest.md` §3.4).
+fn nominee_alternates(w: &mut Walk<'_>, u: &mut crate::units::Written, d: DeclId) {
+    if w.read_only_by_path(d) || !w.owned(d) {
+        return;
+    }
+    let Some(target) = w.ast.using_target(d) else { return };
+    let ns = w.entity(w.ast.resolve_alias(target));
+    let keys = w.ns_view_keys(ns);
+    if keys.len() < 2 {
+        return;
+    }
+    let by_key = w.ns_by_key();
+    for (_, id) in keys {
+        if by_key.key_causes.contains_key(&id) {
+            continue;
+        }
+        if let Some(digest) = crate::nominee::naming(w, u.entity, d, id)
+            && digest != u.digest
+        {
+            let alternate = (u.key, digest);
+            u.alternates_mut().push(alternate);
+        }
+    }
+    if !u.alternates().is_empty() {
+        u.alternates_mut().sort_unstable();
     }
 }
 

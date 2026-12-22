@@ -273,6 +273,7 @@ fn write_part(
             resolved,
             default_argument,
             substitution: None,
+            nominee: None,
         })),
         cold: Written::make_cold(causes, relaxed),
     };
@@ -303,6 +304,9 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
     // A substitution unit is keyed under its `D`'s key (`subst.rs`).
     if let Some(part) = u.substitution() {
         return Some(crate::subst::key_of(w, Some(entity), part));
+    }
+    if let Some((k, _)) = u.nominee() {
+        return Some(w.map_rule(Key::nominee_of(entity.id(), k)));
     }
     if u.default_argument().is_none() && u.resolved().is_none() && u.operands.is_none() {
         return None;
@@ -408,6 +412,7 @@ pub(crate) fn definition_stream(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def
     // and the names around a unit under a local type are written
     // (`local::outer`, `local::write_scope_names`).
     w.unit.local.holder = Some(e);
+    crate::nominee::begin(w, def, false);
     crate::templ::spec_definition(w, s, e);
     if ast.decls.function(def).is_some() {
         crate::decl_func::function_definition(w, s, e, def);
@@ -1366,7 +1371,7 @@ fn instantiated(w: &Walk<'_>, x: DeclId) -> bool {
 /// `instantiated_from` or Kiln's map (`Ast::instantiated_from`). The
 /// pattern of a member template's pattern in an instantiated class is
 /// named through the template it was made from: that template's pattern.
-fn pattern_of(w: &Walk<'_>, x: DeclId) -> Option<DeclId> {
+pub(crate) fn pattern_of(w: &Walk<'_>, x: DeclId) -> Option<DeclId> {
     let ast = w.ast;
     if let Some((_, i)) = ast.spec_info(x) {
         return ast.template_info(i.template).and_then(|t| t.pattern);

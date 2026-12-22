@@ -3258,6 +3258,7 @@ fn unit_of(
             resolved: parent.resolved(),
             default_argument: parent.default_argument(),
             substitution: None,
+            nominee: None,
         })),
         cold: Written::make_cold(causes, None),
     }
@@ -3348,6 +3349,7 @@ mod tests {
                     resolved: None,
                     default_argument: None,
                     substitution: None,
+                    nominee: None,
                 })
             }),
             cold: Written::make_cold(cause.map(Causes::of).unwrap_or_default(), None),

@@ -426,17 +426,20 @@ says so in its note.
   holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
-- a using-directive and a namespace alias write the `ref` of the namespace
-  they name, through any alias, and a `using enum` that of its enumeration.
-  A namespace is a plain `ref` here, not a reading (digest §3.4 *Named
-  whole*). A using-declaration writes what its qualifier holds (§4.4
+- a using-directive and a namespace alias write a marker, and the namespace
+  they name is in a **nominee unit** beside the unit (§11.12); where no
+  declared unit holds their text they write the `ref` of the namespace,
+  through any alias, in place, a plain `ref` and not a reading (digest §3.4
+  *Named whole*). A `using enum` writes the `ref` of its enumeration. A
+  using-declaration writes what its qualifier holds (§4.4
   "Spellings", rule 11) and then, as `ref*sorted`, the entities it brings
   in, each behind any other using-declaration; a dependent one brings in
-  none, nor does a `using_if_exists` that found nothing. None of them has a
-  unit of its own in a block, so what such a declaration names is the
-  function's meaning even when nothing is found through it. A member
+  none, nor does a `using_if_exists` that found nothing. What such a
+  declaration names is the function's meaning even when nothing is found
+  through it. A member
   using-declaration of a local class writes no entities: its shadows are
-  units ([WP-602](landed/digest-kinds/WP-602.md)). The ordinary order of
+  units ([WP-602](landed/digest-kinds/WP-602.md),
+  [WP-613](landed/digest-kinds/WP-613.md)). The ordinary order of
   statements holds the order of directives;
 - an empty declaration writes nothing;
 - a block-scope declaration of a function or of a variable with linkage
@@ -496,6 +499,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
 | 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
+| 36 | `nominee` | a nominee unit (§11.12): what one block-scope using-directive or namespace alias of a unit names; its parent is that unit |
 
 ### 3.2 Name
 
@@ -510,7 +514,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 7 | `deduction_guide` | |
 | 8 | `anonymous` | the unnamed namespace |
 | 9 | `content` | nothing; `disc` includes the operand digest when present (digest §3.3) |
-| 10 | `local` | `uv`: the ordinal among the unit's local types (digest §4.3) |
+| 10 | `local` | `uv`: the ordinal among the unit's local types (digest §4.3), or among its nominee units (§11.12) |
 | 11 | `unnamed_by` | a `Name`: the name that names an unnamed class or enumeration (digest §3.3) |
 | 12 | `unnamed_ordinal` | `uv`: the ordinal among the unnamed types of the scope |
 | 13 | `property` | `uv`: a resolved property (§11.1) |
@@ -8089,6 +8093,56 @@ list (§5.5) of a class made by instantiation holds the keys of its member
 templates that are derived units, sorted with the others: a name moved
 in a member template's partly substituted signature changes its key,
 and so the class.
+
+### 11.12 Nominee units
+
+A using-directive or a namespace alias in a block has no unit in its
+scope. What it names is a unit beside the unit whose own stream holds its
+text (WP-613), so that it has alternates (digest §3.4) as one at namespace
+scope has.
+
+**When a unit exists.** Which of three forms a stream writes is read from
+the declarations alone: never from the rule table, nor from which files
+are read-only. One entity therefore has one form in both images.
+
+| The stream | Written at the declaration | The namespace is in |
+|---|---|---|
+| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body or a variable with an initialiser that no instantiation made | `uv` 8, `uv` of the kind (`KeyKind` 22 or 19), `uv` of the ordinal | the holder's nominee unit of that ordinal |
+| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) | `uv` 9, `uv` of the kind | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
+| every other: a unit keyed by content, a class or field that holds a lambda, a type's stream, an instantiated default argument | the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
+
+8 and 9 are no form of `ref` (digest §3.4), so no two of the three write
+the same bytes.
+
+**Key.** `KeyKind` `nominee` (§3.1), parent the holder's key, `Name`
+`local` with the ordinal, no discriminator. The ordinal counts the
+declarations in the order the holder's stream first meets them, from 0,
+through every nested block, lambda and local class whose text the stream
+holds. Two that name one namespace are two units; one met twice has one
+ordinal. The key says nothing of a name, a position or the namespace. So
+the units of two images pair by the order of the declarations, and the
+marker in the holder's stream fixes where each stands:
+
+- a declaration *moved* past another statement, or into another block,
+  changes the holder's stream;
+- two that change places, or one that an edit points at another namespace,
+  change the nominee units of their ordinals;
+- one *added* or *removed* changes the holder's stream, and its unit is in
+  one image only;
+- one that the edit itself *rewrites* (`using namespace old;` to
+  `using namespace new;`) keeps its ordinal, and the rule or an alternate
+  makes the two texts equal.
+
+**Stream.** `uv` of the kind, then the `ref` of the namespace, through any
+alias: its own key, or in a read-only file its key in the unmapped view, as
+*Named whole* gives it there (digest §3.4). Never `Ref::part`: a block does
+not get a second directive.
+
+**Group and cause.** It is a declared unit in the holder's group. Its cause
+is that of its own `ref` or of the holder's key, never one of the holder's
+body: a namespace that changed is found in an indeterminate function too.
+It is no operand unit and offers no relaxed pair. How it is compared is in
+`verify.md` §4 step 2.
 
 ## 12. Unsupported
 

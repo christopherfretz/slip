@@ -2095,6 +2095,28 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    prevented finding puts `k` in `used`; an exemption whose key had no
    finding of its kind is not used.
 
+   **A nominee unit** (`digest-kinds.md` §11.12, WP-613) holds what a
+   block-scope using-directive or namespace alias of another unit, its
+   *owner*, names. It is compared like any unit. Then, of the findings
+   `changed`, `removed` and `added` that nominee units have:
+
+   - the owner is in whole-entity `changed`: prevented, and the owner is
+     in `used`;
+   - the owner is in site-scoped `changed`: it is the owner's `changed`
+     finding, one with the owner's own if there is one, and §4.5 decides it
+     from the two trees, which hold the namespace;
+   - the finding is `removed` and of the owner only `R` is non-empty, or
+     `added` and only `A`: no finding. The owner's finding, or its
+     exemption, stands for it;
+   - every other one stands, whatever became of the owner: equal, found on
+     the other side, or in neither image.
+
+   An owner is found by the key alone: a nominee unit's key is a function
+   of its owner's key and an ordinal, so the check computes the keys of the
+   owners named above, ordinals from 0 while either image has the key. It
+   reads no name and no position. `indeterminate` (step 1) is never
+   prevented.
+
    A key normally has one unit on each side, and then this is the obvious
    rule: equal, different, gone, new. Several units of one key arise only
    from a content-keyed unit written in several files (equal digests, a
@@ -5274,9 +5296,11 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 
 - **Which half of a split namespace a block-scope declaration names**
   (WP-602). A rule that moves some members of a namespace and leaves others
-  splits it. A using-directive or a namespace alias at block scope refers to
-  the namespace as one entity (`digest-kinds.md` §2.4), and the halves are
-  the same entity under the rule. An image that names the other half has no
+  splits it. A using-directive or a namespace alias at block scope names one
+  of the namespace's view keys, and its nominee unit has each other one as
+  an alternate (`digest-kinds.md` §11.12). The same holds where a dependency
+  opens the destination too: the image may name the moved part, the
+  dependency's or both, since they have one name. An image that names the other half has no
   finding at the declaration; a changed reference found through it is still
   a finding of its own. Both halves are accepted on purpose: a run may keep
   the old name for the members that stay or take the new one for those that

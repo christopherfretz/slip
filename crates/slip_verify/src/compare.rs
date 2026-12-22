@@ -1364,6 +1364,7 @@ pub fn compare_groups_full(
     if let Some(e) = step2r_err {
         return Err(e);
     }
+    nominees_follow_owners(&before, &after, exemptions, &mut findings, &mut used);
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
@@ -1846,6 +1847,94 @@ fn removed_with_parent(
             }
         }
         None => false,
+    }
+}
+
+/// §4 step 2, "A nominee unit" (WP-613): what a block-scope using-directive
+/// or namespace alias of a unit names is that unit's own content, in a unit
+/// beside it. So of the `changed`, `removed` and `added` findings on a
+/// nominee unit:
+///
+/// - one whose owner is exempt by `changed` is prevented with it, and uses
+///   the owner's exemption;
+/// - one whose owner's change is declared as a site is the owner's
+///   `changed` finding, which the holed comparison decides (§4.5);
+/// - one of units the other image lacks, whose owner's units the other
+///   image lacks too, is no finding: the owner's finding, or its exemption, stands for it.
+///
+/// Every other one stands. An owner is found by its key alone: the nominee
+/// unit's key is made of it ([`Key::nominee_of`]). Ordinals start at 0
+/// without a gap.
+fn nominees_follow_owners(
+    before: &Multisets<'_>,
+    after: &Multisets<'_>,
+    exemptions: &Exemptions,
+    findings: &mut Vec<Finding>,
+    used: &mut Vec<Digest>,
+) {
+    use FindingKind::{Added, Changed, Removed};
+    let open = |f: &Finding| matches!(f.kind, Changed | Removed | Added);
+    if !findings.iter().any(open) {
+        return;
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Owner {
+        Exempt(Digest),
+        Site(Digest),
+        OnlyIn(FindingKind),
+    }
+    let has = |m: &Multisets<'_>, key: Digest| {
+        m.declared.binary_search_by(|o| o.key.cmp(&key)).is_ok()
+    };
+    let mut of: HashMap<Digest, Owner> = HashMap::new();
+    let mut follow = |owner: Digest, as_: Owner| {
+        for k in 0.. {
+            let key = Key::nominee_of(owner, k).id();
+            if !has(before, key) && !has(after, key) {
+                break;
+            }
+            of.entry(key).or_insert(as_);
+        }
+    };
+    for &o in exemptions.changed() {
+        follow(o, Owner::Exempt(o));
+    }
+    for &o in &exemptions.sites {
+        follow(o, Owner::Site(o));
+    }
+    runs(
+        &before.declared,
+        &after.declared,
+        |o| o.key,
+        |key, pk, qk| {
+            let (r, a) = differences(pk, qk);
+            match (r.is_empty(), a.is_empty()) {
+                (false, true) => follow(key, Owner::OnlyIn(Removed)),
+                (true, false) => follow(key, Owner::OnlyIn(Added)),
+                _ => {}
+            }
+        },
+    );
+    if of.is_empty() {
+        return;
+    }
+    let mut site = Vec::new();
+    findings.retain(|f| {
+        let owner = f.key.filter(|_| open(f)).and_then(|k| of.get(&k));
+        match owner {
+            Some(&Owner::Exempt(o)) => used.push(o),
+            Some(&Owner::Site(key)) => {
+                site.push(Finding { kind: Changed, key: Some(key), pre: None, post: None, ..f.clone() });
+            }
+            Some(&Owner::OnlyIn(side)) if side == f.kind => {}
+            _ => return true,
+        }
+        false
+    });
+    for f in site {
+        if !findings.iter().any(|x| x.key == f.key) {
+            findings.push(f);
+        }
     }
 }
 

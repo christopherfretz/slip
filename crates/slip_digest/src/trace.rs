@@ -71,6 +71,7 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclFlags;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
+use slip_model::digests::GroupClass;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
 use slip_model::overlay::Content;
@@ -255,6 +256,7 @@ fn traces_into(
             // A substitution unit (`subst.rs`): its root walked again; a
             // sentinel has no trace.
             _ if u.kind == KeyKind::Substitution => crate::subst::again(w, u),
+            _ if let Some((_, d)) = u.nominee() => Some(crate::nominee::again(w, u, d)),
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))
@@ -309,6 +311,7 @@ fn entity_again(w: &mut Walk<'_>, u: &Written, e: DeclId, operands: bool) -> Rec
     if operands {
         crate::operands::begin(w, e, Some(from));
     }
+    crate::nominee::begin(w, from, u.class == GroupClass::Declared);
     let mut s = if operands { Stream::new() } else { Stream::traced() };
     w.decl_stream(&mut s, from, e);
     #[cfg(test)]
@@ -486,7 +489,7 @@ fn made(
     unit_keys: &HashSet<Digest>,
     buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
-    let loc = place(w, u);
+    let loc = u.nominee().map_or_else(|| place(w, u), |(_, d)| w.ast.decls.get(d).loc());
     let (file, line, column, mut source) = located(w, loc, buffers);
     if let Some(point) = &mut source
         && let Some(d) = u.entity

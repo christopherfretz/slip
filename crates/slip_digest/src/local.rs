@@ -1065,8 +1065,9 @@ fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// `static_assert`, a `consteval` block, a template parameter and a
 /// lifetime-extended temporary their stream, with no ordinal (§9, §5.2
 /// "parent"); a typedef or alias its ordinal and stream; a
-/// using-declaration, using-directive, `using enum` or namespace alias what
-/// it names; an empty declaration nothing. A local class, enumeration or
+/// using-declaration or `using enum` what it names; a using-directive or
+/// namespace alias its place, beside a unit that holds what it names
+/// (`nominee.rs`); an empty declaration nothing. A local class, enumeration or
 /// closure type its number and its stream ([`local_type`]); a member of one its key
 /// and its stream ([`member`]). A kind §2.4 does not name is
 /// `Unaccounted`.
@@ -1117,10 +1118,13 @@ pub(crate) fn write_decl(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
             crate::own_spelling::using_qualifier(w, s, d);
         }
-        // The namespace or enumeration it names, as at namespace scope.
-        DeclKind::NamespaceAlias | DeclKind::UsingDirective | DeclKind::UsingEnum => {
-            w.decl_data(s, d, kind);
+        // Its kind and its place among them: what it names is its own
+        // unit's (§11.12, WP-613).
+        DeclKind::NamespaceAlias | DeclKind::UsingDirective => {
+            crate::nominee::write(w, s, d, kind);
         }
+        // The enumeration it names, as at namespace scope.
+        DeclKind::UsingEnum => w.decl_data(s, d, kind),
         DeclKind::UsingShadow
         | DeclKind::ConstructorUsingShadow
         | DeclKind::UnresolvedUsingIfExists

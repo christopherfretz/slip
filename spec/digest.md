@@ -1791,8 +1791,7 @@ named namespace has two view keys.
 
 *Named whole*: the namespace a using-directive at namespace scope
 nominates, and the target of a namespace alias at namespace scope. (In a
-function each is a plain `Ref::unit` with the namespace's own key,
-`digest-kinds.md` §2.4.) In a read-only file
+function see *At block scope* below.) In a read-only file
 (by the path of the file the declaration is written in) it is written
 with its key in the unmapped view (its one view key if it has no unmapped
 part), never `Ref::part`, and offers no alternate; a declaration entered
@@ -1819,8 +1818,16 @@ same file, taken together (never by those of another namespace that has
 the same mapped key). The reading for `k` is `Ref::unit(k)` if the
 reference is whole for `k`, else `Ref::part(k, view)`, `view` the own
 view of the named namespace's own unit. The unit is written with the
-reading of the namespace's own key. A directive or an alias at block
-scope is written as before.
+reading of the namespace's own key.
+
+*At block scope* (WP-613): the namespace a using-directive or an alias in a
+function names is written in a **nominee unit** beside the function's
+(`digest-kinds.md` §11.12). In an owned file it is `Ref::unit` with the
+namespace's own key, whether or not a reading by that key is whole, and
+each other view key of the namespace gives an alternate. In a read-only
+file it is what *Named whole* gives there, with no alternate. Where no
+declared unit holds the declaration's text it is a plain `Ref::unit` with
+the own key in the stream it stands in, with no alternate.
 
 **Alternates** (WP-143). For an owned whole-namespace reference
 (using-directive or namespace alias at namespace scope, `Walk::owned`,
@@ -1830,7 +1837,9 @@ of its declaration's unit, where `alt_key` and `alt_digest` are the key
 and digest the unit would have with `Ref::unit(k')` in place of the
 written reading (for a using-directive, the content key recomputed from
 `alt_digest`; for a namespace alias, the alias's own key with the
-recomputed digest). An alternate belongs to declarations, while
+recomputed digest). An owned nominee unit (WP-613) yields one for each
+other view key, under its own key, with no question of wholeness: a block
+gets no second directive. An alternate belongs to declarations, while
 `verify.md` §4 step 1a is stated on units: **a unit `(class, file, key,
 digest)` has an alternate only if every declaration that writes that
 unit offers it** (WP-143 F6; intersection when deduplicating within a

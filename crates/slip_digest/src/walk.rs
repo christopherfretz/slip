@@ -113,6 +113,8 @@ pub(crate) struct UnitState {
     /// (`tokens.rs`), moved to the walk's record when the unit's stream is
     /// hashed ([`Walk::respell_unit`]).
     pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
+    /// The block-scope directives and aliases of the unit (`nominee.rs`).
+    pub nominees: crate::nominee::State,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -271,6 +273,7 @@ impl UnitState {
             s6_generic_lambda_body,
             s6_unevaluated,
             respelled,
+            nominees,
         } = self;
         respelled.clear();
         if locals.capacity() > 256 {
@@ -317,6 +320,7 @@ impl UnitState {
         local.clear_for_pool();
         *has_templated_stream = false;
         operands.clear_for_pool();
+        nominees.clear_for_pool();
         *relax = None;
         // WP-189's G-pat state (S6 exclusions).
         *s6_lambda_requires = 0;
@@ -639,6 +643,12 @@ pub(crate) struct Walk<'a> {
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
     pub pending_operands: Option<(Hashed, crate::stream::Causes)>,
+    /// The declarations whose nominee units (`nominee.rs`) belong beside
+    /// that unit, taken by `run_kept`.
+    pub pending_nominees: Vec<DeclId>,
+    /// What [`crate::nominee::check`] checks.
+    #[cfg(debug_assertions)]
+    pub nominee_notes: crate::nominee::Notes,
     /// The operand units of the parts written since they were last taken
     /// (`demand::write_part`), taken by the arms' callers.
     pub part_operands: Vec<Written>,
@@ -1063,6 +1073,9 @@ impl<'a> Walk<'a> {
             subst_counts: crate::subst::Counts::default(),
             in_root: false,
             pending_operands: None,
+            pending_nominees: Vec::new(),
+            #[cfg(debug_assertions)]
+            nominee_notes: crate::nominee::Notes::default(),
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
             ledger: None,
@@ -2312,6 +2325,10 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             // Its operand unit (`operands.rs`, WP-156), written with its
             // stream.
             let operands = w.pending_operands.take();
+            // The units of what its block-scope directives and aliases
+            // name (`nominee.rs`, WP-613).
+            let nominees = std::mem::take(&mut w.pending_nominees);
+            let mut nominees = crate::nominee::units(w, &u, &nominees);
             // Its resolved units (`demand.rs`), after it.
             let mut resolved = Vec::new();
             crate::demand::resolved_units(w, e, &u, &mut resolved);
@@ -2324,12 +2341,15 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             let operands = operands.map(|h| crate::operands::unit(w, e, &u, h));
             written.push(u);
             written.extend(operands);
+            written.append(&mut nominees);
             written.append(&mut resolved);
         } else {
             w.hold_end(false);
             w.names_end(saved);
         }
     }
+    #[cfg(debug_assertions)]
+    crate::nominee::check(w);
 }
 
 fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {

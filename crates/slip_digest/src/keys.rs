@@ -1801,7 +1801,8 @@ impl Walk<'_> {
             | KeyKind::TemplateParamObject
             | KeyKind::UnresolvedIfExists
             | KeyKind::Substitution
-            | KeyKind::Operands => return None,
+            | KeyKind::Operands
+            | KeyKind::Nominee => return None,
         }
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);

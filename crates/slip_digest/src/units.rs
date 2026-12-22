@@ -261,6 +261,9 @@ pub(crate) struct WrittenPart {
     pub default_argument: Option<u64>,
     /// For a substitution unit (`subst.rs`, WP-267), what it is.
     pub substitution: Option<crate::subst::SubstPart>,
+    /// For a nominee unit (`nominee.rs`, WP-613), its ordinal and its
+    /// using-directive or namespace alias; its `entity` is the holder's.
+    pub nominee: Option<(u64, DeclId)>,
 }
 
 /// Cold metadata of a [`Written`] unit (indeterminate cause, view `denotes`,
@@ -372,6 +375,12 @@ impl Written {
     #[inline]
     pub(crate) fn substitution(&self) -> Option<&crate::subst::SubstPart> {
         self.part.as_deref().and_then(|p| p.substitution.as_ref())
+    }
+
+    /// For a nominee unit (`nominee.rs`), its ordinal and declaration.
+    #[inline]
+    pub(crate) fn nominee(&self) -> Option<(u64, DeclId)> {
+        self.part.as_deref().and_then(|p| p.nominee)
     }
 
     #[inline]
@@ -1256,6 +1265,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let saved = w.take_unit();
         w.unit.local.holder = Some(e);
         crate::operands::begin(w, e, Some(from));
+        crate::nominee::begin(w, from, class == UnitClass::Declared);
         let mut s = Stream::new();
         w.relax_begin(&s);
         w.decl_stream(&mut s, from, e);
@@ -1273,6 +1283,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         w.respell_unit(h.digest);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
+        w.pending_nominees = crate::nominee::finish(w);
         w.restore_unit(saved);
         #[cfg(test)]
         tests::count_read(e);
@@ -1767,11 +1778,15 @@ pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
 }
 
 /// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
-/// §11.11; a substitution unit, `spec/digest.md` §2.5).
+/// §11.11, §11.12; a substitution unit, `spec/digest.md` §2.5).
 fn is_part(kind: KeyKind) -> bool {
     matches!(
         kind,
-        KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Substitution | KeyKind::Operands
+        KeyKind::Resolved
+            | KeyKind::DefaultArgument
+            | KeyKind::Substitution
+            | KeyKind::Operands
+            | KeyKind::Nominee
     )
 }
 
