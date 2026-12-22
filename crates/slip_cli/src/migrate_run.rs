@@ -3560,14 +3560,12 @@ fn record_proposals(
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
-        if let Some(residue) = residue.as_deref_mut()
-            && site.found.iter().any(|(key, _)| key.is_some())
-        {
+        if let Some(residue) = residue.as_deref_mut() {
             residue
                 .expected
                 .entry((site.path.clone(), target.1, target.2))
                 .or_default()
-                .extend(site.found.iter().filter_map(|(key, _)| *key));
+                .extend(site.concerns());
         }
         // A head site whose claim is a `replace` carries the member of every
         // landing (design macro-viability §3.4): the head is written for each,

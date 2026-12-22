@@ -19139,3 +19139,61 @@ fn wp429_unevaluated_sfinae_traits_move_and_verify() {
     assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
     assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
 }
+
+/// WP-557: end result of the `rq_same_header_forward_decl_uncontested_on_refused_round`
+/// fixture across all three staying-header shapes (`W` forward-declared in `s.h`,
+/// defined in `w.h`):
+/// 1. Exact old fixture (owned `s.h`, `stay legacy::only()`): `s.h` is `Mixed`
+///    and wraps only `void only();` in `namespace legacy`; `class W;` in `s.h`
+///    and `class W { ... };` in `w.h` both move together into `namespace acme`.
+/// 2. Read-only staying header (`dep/s.h`): `S1Dependency` holds `legacy::W`'s
+///    shared key so `w.h` stays (`AllStayers`) alongside `dep/s.h`.
+/// 3. Unwrappable owned `Mixed` `s.h` (`StayNotHonoured` in round 1): round 1
+///    pins `legacy::W` (`S6Pin`), so round 2 holds `w.h` (`AllStayers`) and
+///    `W`'s definition never splits from its forward declaration.
+#[test]
+fn wp557_forward_decl_in_staying_or_mixed_header_end_result() {
+    let s_h = "#pragma once\nnamespace legacy {\nclass W;\nvoid only();\nvoid use(W &w);\n} // namespace legacy\n";
+    let w_h = "#pragma once\nnamespace legacy {\nclass W {\npublic:\n  int x = 0;\n};\n} // namespace legacy\n";
+    let a =
+        "#include \"w.h\"\n#include \"s.h\"\nnamespace legacy { void use(W &w) { w.x = 1; } }\n";
+    let b = "#include \"s.h\"\n#include \"w.h\"\nint g() { legacy::W w; legacy::use(w); return w.x; }\n";
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("b.cpp", &[][..])];
+
+    // Case 1: exact old fixture (owned s.h with stay legacy::only()).
+    let files1 = [("s.h", s_h), ("w.h", w_h), ("a.cpp", a), ("b.cpp", b)];
+    let done1 = converge("wp557-old-fixture-owned", &files1, &obs, "stay legacy::only()\n");
+    assert!(!done1.stays("legacy::W"), "{}", done1.summary());
+    assert!(done1.stays("legacy::only()"), "{}", done1.summary());
+    assert!(engine(&done1).accepted && engine(&done1).clang_ok, "{:?}", engine(&done1).refusals);
+    assert!(
+        engine_text(&done1, "s.h").contains(
+            "namespace acme {\nclass W;\n} namespace legacy { void only(); } namespace acme {\nvoid use(W &w);"
+        ),
+        "{}",
+        engine_text(&done1, "s.h")
+    );
+    assert!(
+        engine_text(&done1, "w.h").contains("namespace acme {\nclass W {"),
+        "{}",
+        engine_text(&done1, "w.h")
+    );
+
+    // Case 2: read-only staying header dep/s.h forward-declaring W, owned w.h defining W.
+    let a2 = "#include \"w.h\"\n#include \"dep/s.h\"\nnamespace legacy { void use(W &w) { w.x = 1; } }\n";
+    let b2 = "#include \"dep/s.h\"\n#include \"w.h\"\nint g() { legacy::W w; legacy::use(w); return w.x; }\n";
+    let files2 = [("dep/s.h", s_h), ("w.h", w_h), ("a.cpp", a2), ("b.cpp", b2)];
+    let done2 = converge("wp557-old-fixture-dep", &files2, &obs, "");
+    assert!(done2.stays("legacy::W"), "{}", done2.summary());
+    assert!(!engine(&done2).edited, "{:?}", engine(&done2).refusals);
+
+    // Case 3: owned s.h whose Mixed opening cannot wrap (macro-grouped
+    // `class W;` + `void only();`), so round 1 refuses `s.h` with
+    // `StayNotHonoured` pinning `W`; round 2 holds `w.h` (`AllStayers`).
+    let s_h3 = "#pragma once\n#define PAIR(a, b) a b\nnamespace legacy {\nPAIR(class W;, void only();)\nvoid use(W &w);\n} // namespace legacy\n";
+    let files3 = [("s.h", s_h3), ("w.h", w_h), ("a.cpp", a), ("b.cpp", b)];
+    let done3 = converge("wp557-old-fixture-unwrappable", &files3, &obs, "stay legacy::only()\n");
+    assert!(done3.refused(0, "s.h", BlockRefusalKind::StayNotHonoured), "{}", done3.summary());
+    assert!(done3.stays("legacy::W"), "{}", done3.summary());
+    assert!(!engine(&done3).edited, "{:?}", engine(&done3).refusals);
+}

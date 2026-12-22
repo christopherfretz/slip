@@ -102,8 +102,8 @@ impl Declarators {
         // Keep only follows an actual root write for that unit. It never
         // supplies movement evidence of its own.
         if s.proposal == "keep"
-            && !s.found.is_empty()
-            && s.found.iter().all(|(_, side)| *side == Side::M)
+            && !s.entities.is_empty()
+            && s.entities.iter().all(|(_, side)| *side == Side::M)
         {
             self.carried.entry(s.path.clone()).or_default().insert(key);
         } else {
@@ -967,7 +967,9 @@ mod tests {
             declaration: Some(KEY),
             retained_spelling: None,
             found_breaks_h: false,
-            found,
+            // What lookup sees outside the root: a using-declaration.
+            found: vec![(Some(Digest([9; 32])), Side::Out)],
+            entities: found,
             found_refused: false,
             demanded: vec![],
             head: None,
