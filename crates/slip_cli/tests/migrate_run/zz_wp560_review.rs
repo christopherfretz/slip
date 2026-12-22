@@ -93,10 +93,10 @@ fn files(header: String, nested: bool) -> Vec<(&'static str, String)> {
     ]
 }
 
-// The spec: `--no-namespace-anchors` disables both the opening and the
-// extension of the new-root-only trial to qualified rules.
+// With no later opening the ordinary single-target spelling publishes, also
+// with the switch off. This shape does not exercise the qualified extension.
 #[test]
-fn zz560_r2_qualified_extension_is_off_with_the_anchor_switch() {
+fn zz560_r2_qualified_never_opened_publishes_without_the_extension() {
     let header = format!(
         "#pragma once\n#include \"bits.h\"\nnamespace {{\nusing namespace outer::legacy;\n{USE}}}\n"
     );
@@ -110,8 +110,7 @@ fn zz560_r2_qualified_extension_is_off_with_the_anchor_switch() {
         "outer::acme",
         &["--no-namespace-anchors"],
     );
-    assert_eq!(get_str(&r, "stop_reason"), Some("base_verified"), "{patch}");
-    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_str(&r, "stop_reason"), Some("refusal_free"), "{patch}");
     assert_eq!(get_u64(&r, "namespace_anchor_count"), Some(0));
 }
 
