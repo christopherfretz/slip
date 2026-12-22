@@ -36,7 +36,8 @@ use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
-    BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Policy, local_unit_key,
+    BasisPartLoader, BlockRefusalKind, BringerHolders, DirectiveFallback, MigrateRule, Policy,
+    local_unit_key,
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
@@ -657,7 +658,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.bringer_holders =
             BringerHolders { units: bringer_holders.iter().copied().collect() };
 
-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        let mut folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
+        // The judged control reads no refusal of the plan, so an opening whose
+        // stay the plan cannot honour takes its pins here (WP-604).
+        while a.judged_control
+            && let Ok(out) = &folded
+            && pins.adopt_unhonoured(out, a.max_pins, &mut pinned_by)
+        {
+            fold_opts.judged_pins = true;
+            fold_opts.pins = pins.adopted.iter().copied().collect();
+            folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
+        }
+        if let Ok(out) = &mut folded {
+            pins.locate(out);
+        }
+        let mut fold_out = match folded {
             Ok(fo) => fo,
             Err(e) if bank.is_some() => {
                 pass_log.abandon_fold(
@@ -1636,19 +1651,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &judge_counts.stringized_pins,
                     &pins.pairs,
                 ));
-                for k in &new_pins {
-                    pinned_by.entry(*k).or_insert_with(|| {
-                        let mut classes = by_class.key_classes(k);
-                        if judge_counts.stringized_pins.contains(k) {
-                            classes.insert("stringized_argument_mismatch".to_owned());
-                        }
-                        if pins.pairs.contains(k) {
-                            classes.insert("directive_visibility_unknown".to_owned());
-                        }
-                        classes
-                    });
-                }
-                pins.adopted.extend(new_pins);
+                pins.adopt(new_pins, &mut pinned_by, |pins, k| {
+                    let mut classes = by_class.key_classes(k);
+                    if judge_counts.stringized_pins.contains(k) {
+                        classes.insert("stringized_argument_mismatch".to_owned());
+                    }
+                    if pins.pairs.contains(k) {
+                        classes.insert("directive_visibility_unknown".to_owned());
+                    }
+                    classes
+                });
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
                     lookup_retries = retries.len() as u64;
@@ -2650,9 +2662,68 @@ struct RunPins {
     retried_openings: BTreeSet<Digest>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
+    /// The first opening whose stay each pin of [`Self::adopt_unhonoured`] helps
+    /// the plan to honour: its file and the refusal's offset.
+    unhonoured: BTreeMap<Digest, (Vec<u8>, u64)>,
 }
 
 impl RunPins {
+    /// Puts the pins of one plan in force. A key keeps the classes it was
+    /// first pinned for.
+    fn adopt(
+        &mut self,
+        new_pins: Vec<Digest>,
+        pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+        classes: impl Fn(&Self, &Digest) -> BTreeSet<String>,
+    ) {
+        for key in &new_pins {
+            pinned_by.entry(*key).or_insert_with(|| classes(self, key));
+        }
+        self.adopted.extend(new_pins);
+    }
+
+    /// The ordinary loop's step ([`next_step`]) over the openings that `fold`
+    /// refuses because it cannot honour their stays (`spec/migrate.md` §4.4).
+    /// True if a pin is new, and the caller folds again. Each time one of the
+    /// survey's finitely many units joins the pins, so the folds end.
+    fn adopt_unhonoured(
+        &mut self,
+        fold: &FoldOutput,
+        max_pins: Option<u64>,
+        pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+    ) -> bool {
+        let mut refused = RefusalPins::default();
+        for (path, part) in &fold.file_parts {
+            for refusal in part.blocks.iter().flat_map(|block| &block.refusals) {
+                if refusal.kind != BlockRefusalKind::StayNotHonoured {
+                    continue;
+                }
+                refused.has_blocking_refusal = true;
+                refused.pin_keys.extend(&refusal.pins);
+                for key in refusal.pins.iter().filter(|key| !self.adopted.contains(key)) {
+                    self.unhonoured.entry(*key).or_insert_with(|| (path.clone(), refusal.lo));
+                }
+            }
+        }
+        let Step::Continue(new_pins) =
+            next_step(&refused, &self.adopted, false, false, false, max_pins)
+        else {
+            return false;
+        };
+        let class = BlockRefusalKind::StayNotHonoured.name();
+        self.adopt(new_pins, pinned_by, |_, _| BTreeSet::from([class.to_owned()]));
+        true
+    }
+
+    /// Names the opening of each such pin in the explanation of its stay.
+    fn locate(&self, fold: &mut FoldOutput) {
+        for why in &mut fold.stay_why {
+            if why.arm == "pin" && why.at.is_none() {
+                why.at = self.unhonoured.get(&why.key).cloned();
+            }
+        }
+    }
+
     fn collect_judge_pair_pins(
         &mut self,
         refusal_pins: &mut RefusalPins,

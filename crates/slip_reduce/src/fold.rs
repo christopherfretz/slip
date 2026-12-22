@@ -234,7 +234,8 @@ pub enum Wraps {
 pub struct FoldOptions {
     /// Ladder pass. Lookup rows are consulted only after a judge refutation.
     pub physical_only: bool,
-    /// The replan passes only pins already established by the judge.
+    /// The pins are in force on a ladder pass too: the judge established them,
+    /// or an earlier fold of the same pass could not honour a stay without them.
     pub judged_pins: bool,
     /// The migration rule (`--from`, `--to`).
     pub rule: MigrateRule,

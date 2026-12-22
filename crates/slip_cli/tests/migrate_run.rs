@@ -3322,6 +3322,9 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/wp604_stays.rs"]
+mod wp604_stays;
+
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 
