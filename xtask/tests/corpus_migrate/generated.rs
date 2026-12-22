@@ -218,7 +218,8 @@ const TAMPER: [(&str, &str, &str); 3] = [
 ];
 
 /// The build. What `project()` would find out about the compiler by compiling is
-/// given. `T1` links objects of compiles that no listed command shows, `T2` is
+/// given. `T1` links objects of compiles that no listed command shows, one with an
+/// overlay of its own that leads to the generator's header; `T2` is
 /// compiled through a launcher that drops the overlay's flag, and for a target
 /// called `own.stray*` the build of `T1` leaves an object nobody listed.
 const LISTS: &str = r#"cmake_minimum_required(VERSION 3.16)
@@ -238,7 +239,11 @@ foreach(t T1 T2)
 endforeach()
 set(part ${CMAKE_CXX_COMPILER} -I${B}/include -x c++ -c ${dep}/part.txt)
 execute_process(COMMAND ${part} -DPART=at_configure -o ${B}/at_configure.obj)
-add_custom_command(OUTPUT other_name.obj COMMAND ${part} -DPART=other_name -o other_name.obj)
+file(WRITE ${B}/own.json "{\"version\": 0, \"roots\": [{\"type\": \"file\",
+  \"name\": \"${B}/include/gen/table.inc\",
+  \"external-contents\": \"${CMAKE_SOURCE_DIR}/tools/table.in\"}]}")
+add_custom_command(OUTPUT other_name.obj
+  COMMAND ${part} -ivfsoverlay ${B}/own.json -DPART=other_name -o other_name.obj)
 add_custom_command(OUTPUT libremoved.a COMMAND ${part} -DPART=removed -o removed.o
   COMMAND ${CMAKE_AR} rcs libremoved.a removed.o COMMAND ${CMAKE_COMMAND} -E rm removed.o)
 add_custom_target(parts DEPENDS other_name.obj libremoved.a)

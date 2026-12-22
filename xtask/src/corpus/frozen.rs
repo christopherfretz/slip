@@ -26,12 +26,14 @@ use slip_model::overlay::{Content, Overlay};
 use crate::corpus::Layout;
 use crate::corpus::build_env::BuildEnv;
 use crate::corpus::closure::{TargetInfo, read_json};
-use crate::corpus::generated::{GeneratedRun, read_regular, unlinked};
+use crate::corpus::generated::{GeneratedRun, read_regular};
 use crate::corpus::migrate::say;
 use crate::corpus::rename::vfs_overlay;
 use crate::corpus::support_tests::{Built, Run, Side, checked, run_to_log};
 use crate::transform::run::read_commands;
 
+/// Refuses a copy reached through a link too: the overlay names the files as the
+/// build's commands do.
 fn check(path: &Path, expected: Digest) -> Result<(), String> {
     if content_digest(&read_regular(path)?) != expected {
         return Err(format!("{} does not have the bytes the migration wrote", path.display()));
@@ -213,8 +215,6 @@ impl Frozen {
         let stage = stage(side);
         make_dir(&side.file("tmp"))?;
         fs::create_dir(&stage).map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
-        // The overlay names the files as the build's commands do.
-        unlinked(&stage)?;
         for (name, pre) in &generated.inputs {
             copy_checked(&generated.root.join(name), &stage.join(name), *pre)?;
         }
