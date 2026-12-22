@@ -544,9 +544,11 @@ provisional (a unit in a refused span reads as moving, although its refusal's
 pins keep it in place next round). It lists what it would tie in
 `FoldOutput::provisional_ties`, which `slip migrate survey` reports (§10); the
 first round with no block refusal decides. The site-ladder pass takes no pins
-from a refusal, so its fold ties at once. `BlockRefusalKind` 6
-(`content_key_split`, WP-232) is reserved: a reader rejects a part that holds it
-as malformed. No name is matched; a unit with no key stays out. A blob written
+from a refusal, so its fold ties at once. The ladders can withdraw a file after the
+fold; that ties nothing, and a copy in another file stays moved. Verify compares
+what each reader finds, and the withdrawn reader, whose kept copy the plan does
+not list, has no verdict (§8.3). `BlockRefusalKind` 6 (`content_key_split`,
+WP-232) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
