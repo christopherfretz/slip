@@ -9605,3 +9605,26 @@ fn wp477_only_a_unique_member_owner_can_receive_the_refutation() {
         assert_eq!(result.member_owners, expected);
     }
 }
+
+#[test]
+fn wp558_physical_fold_refreshes_the_namespace_witness_after_a_stay() {
+    let entities = vec![owned(d(1), KeyKind::Class, "legacy::Bits", false)];
+    let rows = vec![OwnershipFact { entities, local: vec![] }.into_row(), members_row(&[d(1)])];
+    let mut store = BTreeMap::new();
+    let id = put_blob(&mut store, &FactBlob::new(b"/src/bits.h".to_vec(), rows));
+    let shards = VecShards { items: vec![(d(2), Some(make_shard(d(2), true, vec![id])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.physical_only = true;
+
+    let first = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(first.mover_units, [d(1)]);
+    let moved = |key: &Digest| first.mover_units.contains(key);
+    assert!(first.physical.unwrap().namespace_moves(&rule().from, &moved));
+
+    // Even a stale caller with the first mover set cannot release a
+    // namespace held by the new map.
+    opts.policy = Policy::parse("stay legacy::Bits\n").unwrap();
+    let second = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(second.stayer_units, [d(1)]);
+    assert!(!second.physical.unwrap().namespace_moves(&rule().from, &moved));
+}
