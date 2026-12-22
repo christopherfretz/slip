@@ -15,6 +15,7 @@ mod oracle;
 mod proc;
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -373,7 +374,7 @@ fn s2_1_6_examples_under_another_compiler() {
 fn every_value(name: &str, values: &[&str], default: bool) -> String {
     let mut out = format!("consteval int all(slip::{name} x) {{\n  switch (x) {{\n");
     for v in values {
-        out += &format!("    case slip::{name}::{v}: return 1;\n");
+        writeln!(out, "    case slip::{name}::{v}: return 1;").unwrap();
     }
     if default {
         out += "    default: return 2;\n";
@@ -393,11 +394,14 @@ fn s6_9_the_enumerations_are_the_hosts_and_open() {
     let mut equal = String::new();
     for (name, values) in [("syntax", &syntaxes), ("part", &parts)] {
         for (i, v) in values.iter().enumerate() {
-            equal += &format!("static_assert(static_cast<unsigned>(slip::{name}::{v}) == {i});\n");
+            writeln!(equal, "static_assert(static_cast<unsigned>(slip::{name}::{v}) == {i});")
+                .unwrap();
         }
-        equal += &format!(
-            "static_assert(static_cast<unsigned>(slip::{name}::__later) == 0xffffffff);\n"
-        );
+        writeln!(
+            equal,
+            "static_assert(static_cast<unsigned>(slip::{name}::__later) == 0xffffffff);"
+        )
+        .unwrap();
     }
     common::load(
         "enumerations.cpp",

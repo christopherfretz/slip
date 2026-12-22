@@ -155,7 +155,7 @@ fn s6_9_the_trees_of_the_programs() {
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.ends_with(".cpp"))
+        .filter(|n| Path::new(n).extension().is_some_and(|x| x == "cpp"))
         .collect();
     names.sort();
     assert!(!names.is_empty());

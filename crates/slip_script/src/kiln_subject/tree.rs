@@ -25,7 +25,12 @@
 //! the first and last token Kiln records, a declaration's its row. Where a
 //! record is known not to be the node's own tokens the node has no extent
 //! (the flag [`NO_EXTENT`], [`KilnSubject::expr_range_tier`]); each such
-//! case is a named gap of §6.9 rule 9.
+//! case is a named gap of §6.9.
+
+#![allow(
+    clippy::many_single_char_names,
+    reason = "d, e, s, n, i are a declaration, an expression, a statement, a number, an index"
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
@@ -57,7 +62,7 @@ use crate::syntax::{Part, Syntax};
 /// No node.
 const NONE: u32 = u32::MAX;
 
-/// Kiln's record of the node's tokens is not the node's own (§6.9 rule 9).
+/// Kiln's record of the node's tokens is not the node's own (a named gap of §6.9).
 const NO_EXTENT: u8 = 1 << 0;
 /// A declaration that shares its declaration's tokens with a sibling
 /// (`int a, *b;`): its extent is its own part (§6.9 rule 6).
@@ -222,7 +227,7 @@ struct Walk<'a, 'u> {
     census: TreeCensus,
 }
 
-impl<'u> Walk<'_, 'u> {
+impl Walk<'_, '_> {
     fn push(&mut self, what: What, parent: u32, part: Part) {
         self.stack.push(Item { what, parent, part });
     }
@@ -971,7 +976,7 @@ impl<'u> Walk<'_, 'u> {
             | ExprKind::CXXReinterpretCastExpr
             | ExprKind::CXXDynamicCastExpr
             | ExprKind::BuiltinBitCastExpr => {
-                self.expr(s.converted(exprs.operand(e)), me, Part::Operand)
+                self.expr(s.converted(exprs.operand(e)), me, Part::Operand);
             }
             ExprKind::CompoundLiteralExpr => {
                 let Some(x) = exprs.first_child(e, lists).and_then(|x| s.written_expr(x)) else {
@@ -1150,7 +1155,7 @@ impl<'u> Walk<'_, 'u> {
 }
 
 /// What a node is, by Kiln's kinds.
-impl<'u> KilnSubject<'u> {
+impl KilnSubject<'_> {
     /// Whether `d` is a class or an enumeration.
     fn is_tag(&self, d: DeclId) -> bool {
         self.ast.decls.record(d).is_some() || self.kind(d) == DeclKind::Enum
