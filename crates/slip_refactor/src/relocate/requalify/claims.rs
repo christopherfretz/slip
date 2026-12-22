@@ -1038,6 +1038,30 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 argument_offers.insert(row.id, candidate);
                             }
+                            // The image lookup of a macro body gave no answer.
+                            if builder.site_ladders
+                                && let Err(why) = planned
+                                && body.is_some()
+                                && file_cache.class(file) == FileClass::Owned
+                                && site_reads.get(&site).is_some_and(|f| f.guard.is_none())
+                                && let Some(write) =
+                                    spell::body_rooted(&ask, keys, (view_side, view), why)
+                            {
+                                planned = Ok(spell::Spelled::Replace(write));
+                            }
+                            // A dependent call in an argument, not stringized.
+                            if builder.site_ladders
+                                && builder.judge_sites.is_some()
+                                && tier == Tier::MacroArgument
+                                && file_cache.class(file) == FileClass::Owned
+                                && site_reads
+                                    .get(&site)
+                                    .is_some_and(|f| f.guard.is_none() && !f.stringized())
+                                && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+                                && let Some(replacement) = spell::argument_reroot(&ask, keys)
+                            {
+                                planned = Ok(spell::Spelled::Replace(replacement));
+                            }
                             if collect {
                                 let judge_target = if rung == spell::Rung::Reroot {
                                     judge_views.get(&row.id).copied()
@@ -1264,6 +1288,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     view,
                                     &mut notes,
                                 )?;
+                                let planned = match planned {
+                                    Err(why)
+                                        if builder.site_ladders
+                                            && body.is_some()
+                                            && file_cache.class(file) == FileClass::Owned
+                                            && site_reads
+                                                .get(&site)
+                                                .is_some_and(|f| f.guard.is_none())
+                                            && let Some(write) = spell::body_rooted(
+                                                &ask,
+                                                keys,
+                                                (target_side, view),
+                                                why,
+                                            ) =>
+                                    {
+                                        Ok(spell::Spelled::Replace(write))
+                                    }
+                                    other => other,
+                                };
                                 match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
