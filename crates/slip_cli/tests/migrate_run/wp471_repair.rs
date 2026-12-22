@@ -18,7 +18,12 @@ fn repair_after(
     kinds: &[&str],
 ) -> (Value, String) {
     let root = test_root(tag);
-    let summary = run_with_options(&root, "10", source, policy, &[], &["--site-ladders"]);
+    let flags = if kinds == ["co_location"] {
+        &["--site-ladders", "--no-old-spelling-aliases"][..]
+    } else {
+        &["--site-ladders"]
+    };
+    let summary = run_with_options(&root, "10", source, policy, &[], flags);
     let result = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
     assert!(rows(&summary, "frozen_observers").is_empty());

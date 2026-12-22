@@ -41,6 +41,16 @@ impl Run {
         other: Option<&str>,
         reverse: bool,
     ) -> Self {
+        Self::configured(tag, [extra, macros, call], other, reverse, &["--site-ladders"])
+    }
+
+    fn configured(
+        tag: &str,
+        [extra, macros, call]: [&str; 3],
+        other: Option<&str>,
+        reverse: bool,
+        options: &[&str],
+    ) -> Self {
         let root = test_root(tag);
         let dir = root.join("rounds");
         let mut files = vec![("dep/lookup.h", LOOKUP)];
@@ -57,7 +67,7 @@ impl Run {
             main,
             "",
             &files,
-            &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+            &[options, &["--rounds-dir", dir.to_str().unwrap()]].concat(),
             |db| {
                 if reverse {
                     write_cdb(
@@ -503,7 +513,9 @@ fn wp513_qualified_argument_keeps_its_mapped_reroot() {
 #[test]
 fn wp513_refused_reroot_cannot_offer_the_same_invalid_tokens() {
     let call = CALL.replace("KnownBits", "legacy/*gap*/::KnownBits");
-    let run = Run::map("wp513-reroot-gap", "", EXPECT, &call, None);
+    // The unchanged call must refute at base and pin its subject.
+    let options = &["--site-ladders", "--no-old-spelling-aliases"];
+    let run = Run::configured("wp513-reroot-gap", ["", EXPECT, &call], None, false, options);
     let [site] = run.stringized()[..] else { panic!() };
     assert!(
         rows(site, "classes").iter().any(|v| v.as_str() == Some("comment_in_name")),
