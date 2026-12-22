@@ -693,12 +693,6 @@ impl Projection {
                 }
             }
             let rollback = q.control.is_none();
-            let independent = q
-                .uncharged
-                .intersection(&current.rejected)
-                .filter(|id| !q.original_rows.adds(id, &blame.rejection_rows))
-                .copied()
-                .collect();
             q.control = Some(Control {
                 rows: std::mem::take(&mut blame.rejection_rows),
                 frame: Frame::capture(self),
@@ -706,7 +700,7 @@ impl Projection {
                 pins: pins.clone(),
             });
             if rollback {
-                blame.isolation = Some(q.row(self, "control", &independent));
+                blame.isolation = Some(q.control_row(self, blame));
             }
         }
         advance

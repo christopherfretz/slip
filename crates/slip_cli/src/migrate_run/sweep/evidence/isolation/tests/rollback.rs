@@ -414,3 +414,64 @@ fn wp523_incomplete_stripped_rollback_never_discharges_a_reader() {
     assert!(run.elements().iter().all(|e| e.isolation.as_ref().unwrap().state == "incomplete"));
     assert_eq!(run.round - 1, 3);
 }
+
+fn checkpoint(run: &Run, mut blame: blame::Round) -> Value {
+    let judged = run.p.trace.ledger.previous.as_ref().unwrap();
+    let row =
+        blame.json(run.round, &judged.overlay, &checked(run.reverse), &publication_tests::report());
+    assert_eq!(row.get("uncharged_newly_rejected"), Some(&json_u64(1)));
+    let isolation = row.get("isolation").unwrap();
+    assert_eq!(isolation.get("stage").unwrap().as_str(), Some("control"));
+    assert_eq!(isolation.get("control_round"), Some(&json_u64(run.round)));
+    isolation.clone()
+}
+
+#[test]
+fn wp523_stripped_control_names_the_new_uncharged_reader() {
+    for reverse in [false, true] {
+        let (mut run, slots) = pairs(1, false);
+        run.reverse = reverse;
+        let at = fresh_site(&mut run);
+        assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+        let step = run.writes()[&at].clone();
+        assert!(run.judge(&[THIRD]).1);
+        assert_ne!(run.writes()[&at], step);
+        let (stripped, more) = run.judge(&[OTHER]);
+        assert!(more);
+        let row = checkpoint(&run, stripped);
+        assert_eq!(row.get("not_caused"), Some(&keys(&BTreeSet::from([OTHER]))));
+        assert!(row.get("unexplained").is_none());
+        assert!(run.writes().contains_key(&slots[0]));
+        assert!(run.judge(&[THIRD, OTHER]).1);
+        assert_eq!(run.elements()[0].state, "refuted");
+        assert_eq!(run.elements()[0].harmed, BTreeSet::from([THIRD]));
+        assert!(!run.writes().contains_key(&slots[0]));
+        assert_eq!(run.writes()[&at], step);
+        assert!(!run.judge(&[OTHER]).1);
+        assert_eq!(run.elements()[1].state, "accepted");
+        assert_eq!(run.round - 1, 5);
+        assert_eq!(run.p.trace.ledger.previous.as_ref().unwrap().rejected, BTreeSet::from([OTHER]));
+    }
+}
+
+#[test]
+fn wp523_returning_reader_needs_the_original_rows_on_the_stripped_control() {
+    for (rows, same) in [(&["original"][..], true), (&["different"][..], false)] {
+        let (mut run, _) = pairs(1, false);
+        let at = fresh_site(&mut run);
+        assert!(run.judge_rows(&[THIRD], Some(at), &["original"]).1);
+        // The retained step harms OTHER. THIRD returns only on strip.
+        assert!(run.judge(&[OTHER]).1);
+        let (stripped, more) = run.judge_rows(&[THIRD], None, rows);
+        assert!(more);
+        let row = checkpoint(&run, stripped);
+        let reader = keys(&BTreeSet::from([THIRD]));
+        if same {
+            assert_eq!(row.get("not_caused"), Some(&reader));
+            assert!(row.get("unexplained").is_none());
+        } else {
+            assert_eq!(row.get("not_caused"), Some(&keys(&BTreeSet::new())));
+            assert_eq!(row.get("unexplained"), Some(&reader));
+        }
+    }
+}

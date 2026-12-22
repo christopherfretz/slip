@@ -4,6 +4,30 @@
 use super::*;
 
 impl Isolation {
+    // A stripped control can itself reject a different reader. Name it
+    // on that judgment, without using the new rejection as evidence
+    // about any missing rows from the original bundle.
+    pub(super) fn control_row(&self, p: &Projection, blame: &blame::Round) -> Value {
+        let control = self.control.as_ref().unwrap();
+        let mut independent: BTreeSet<_> = self
+            .uncharged
+            .intersection(&control.judged.rejected)
+            .filter(|id| !self.original_rows.adds(id, &control.rows))
+            .copied()
+            .collect();
+        if self.stripped {
+            independent.extend(blame.uncharged.difference(&self.uncharged).copied());
+        }
+        let mut row = self.row(p, "control", &independent);
+        if self.stripped && !blame.uncharged.is_subset(&independent) {
+            let unmatched = blame.uncharged.difference(&independent).copied().collect();
+            if let Value::Object(fields) = &mut row {
+                fields.push(("unexplained".into(), keys(&unmatched)));
+            }
+        }
+        row
+    }
+
     pub(super) fn strip(
         &mut self,
         p: &mut Projection,
