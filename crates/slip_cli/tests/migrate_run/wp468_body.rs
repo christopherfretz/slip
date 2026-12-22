@@ -155,9 +155,6 @@ namespace legacy { struct Independent {}; }
         p.contains("namespace acme { struct Independent") && !p.contains("#define"),
         "{report:?}"
     );
-    // WP-502 must carry the diagnostic back to the edited macro body.
-    // This layer attributes the declaration to the unit, then pins both
-    // invocations and replans without offering the definition again.
     assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
     let [def] = rows(report, "macro_definitions") else { panic!("{report:?}") };
     assert_eq!(get_str(def, "name"), Some("DECL"));
@@ -166,24 +163,86 @@ namespace legacy { struct Independent {}; }
     assert_eq!(get_str(def, "reason"), Some("physical_stay"));
     assert_eq!(rows(def, "subjects").len(), 2);
     assert_eq!(rows(def, "invocations").len(), 2);
-    assert!(rows(report, "sites").iter().all(|r| r.get("path") != def.get("path")));
+    let at = rows(report, "sites")
+        .iter()
+        .find(|r| {
+            get_u64(r, "lo") == Some(26)
+                && get_str(r, "path").is_some_and(|f| f.ends_with("decl.h"))
+        })
+        .unwrap();
+    assert_eq!(get_u64(at, "rung"), Some(0));
+    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
     let [trial, last] = rows(report, "blame") else { panic!("{report:?}") };
     let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
     assert_eq!(get_str(hit, "reason"), Some("diagnostic"));
-    assert_eq!(get_str(hit, "blame"), Some("unit"));
-    assert_eq!(get_u64(trial, "units_refuted"), Some(1));
-    assert_eq!(get_u64(trial, "sites_refuted"), Some(0));
-    assert!(rows(def, "subjects").contains(hit.get("target").unwrap()));
+    assert_eq!(get_str(hit, "blame"), Some("edited"));
+    assert_eq!(get_u64(trial, "units_refuted"), Some(0));
+    assert_eq!(get_u64(trial, "sites_refuted"), Some(1));
+    for key in ["path", "lo", "hi"] {
+        assert_eq!(hit.get("target").unwrap().get(key), at.get(key));
+    }
+    assert_eq!(get_str(&rows(at, "refutations")[0], "reason"), Some("diagnostic"));
     let [step] = rows(report, "replans") else { panic!("{report:?}") };
     assert_eq!(rows(step, "pins"), rows(def, "subjects"));
     assert_eq!(rows(report, "pins").len(), 2);
     for pin in rows(report, "pins") {
-        assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
-        assert_eq!(pin.get("target"), hit.get("target"));
+        assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+        assert_eq!(get_u64(pin, "rung"), Some(1));
         assert_eq!(pin.get("verify_round"), trial.get("verify_round"));
+        for key in ["path", "lo", "hi"] {
+            assert_eq!(pin.get(key), at.get(key));
+        }
     }
     assert!(rows(last, "refutations").is_empty());
     assert_eq!(get_u64(report, "judge_rounds"), Some(2));
+}
+
+// Same argument name and collision across commands. An ordinary
+// declaration outside DECL has no connection to the definition write.
+#[test]
+fn wp502_declaration_delivery_or_bare_unit_in_both_observer_orders() {
+    let main = "#include \"decl.h\"\nDECL(Fine)\nnamespace legacy { struct Independent {}; }\n";
+    let header = "#define DECL(T) namespace legacy { struct T {}; }\n";
+    for delivered in [true, false] {
+        let declaration =
+            if delivered { "DECL(Conflict)" } else { "namespace legacy { struct Conflict {}; }" };
+        let other = format!(
+            "#include \"decl.h\"\nnamespace acme {{ struct Conflict {{}}; }}\n{declaration}\n"
+        );
+        let mut first_patch = None;
+        for reverse in [false, true] {
+            let root = test_root("wp502-delivery");
+            let s = wp438_judge::run_configured(
+                &root,
+                "5",
+                main,
+                "",
+                &[("decl.h", header), ("b.cpp", &other)],
+                &["--site-ladders"],
+                |db| {
+                    if reverse {
+                        write_cdb(
+                            db.parent().unwrap(),
+                            oracle::oracle().as_command_word(),
+                            &["b.cpp", "m.cpp"],
+                        );
+                    }
+                },
+            );
+            let r = report(&s);
+            let [trial, last] = rows(r, "blame") else { panic!("{r:?}") };
+            let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
+            let expected = if delivered { "edited" } else { "unit" };
+            assert_eq!(get_str(hit, "blame"), Some(expected));
+            assert_eq!(get_u64(trial, "units_refuted"), Some(u64::from(!delivered)));
+            assert_eq!(get_u64(trial, "sites_refuted"), Some(u64::from(delivered)));
+            assert!(rows(last, "refutations").is_empty());
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert_eq!(patch.contains("+#define DECL(T) namespace acme"), !delivered, "{patch}");
+            assert!(patch.contains("+namespace acme { struct Independent"), "{patch}");
+            assert_eq!(&patch, first_patch.get_or_insert_with(|| patch.clone()));
+        }
+    }
 }
 
 #[test]
@@ -293,18 +352,21 @@ DECL(int)
 ";
     let s = run_with_options(&root, "5", source, "", &[], &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    // WP-502 must restore a checked Keep on the fresh map. Today the
-    // definition stays and the pass ends without a publishable image.
-    assert_eq!(get_str(&s, "stop_reason"), Some("pass_abandoned"));
-    assert_eq!(s.get("overlay"), Some(&Value::Null));
-    assert!(rows(&s, "rounds")[0].get("publication").is_none());
+    assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"));
+    let gate = rows(&s, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
     assert!(patch.is_empty(), "{patch}");
     let result = report(&s);
     let [def] = rows(result, "macro_definitions") else { panic!("{result:?}") };
     assert_eq!(get_str(def, "reason"), Some("physical_stay"));
-    assert!(rows(result, "sites").is_empty());
-    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
-    let [trial] = rows(result, "blame") else { panic!("{result:?}") };
+    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
+    assert_eq!(get_u64(at, "rung"), Some(0));
+    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    let [trial, last] = rows(result, "blame") else { panic!("{result:?}") };
+    assert!(rows(last, "refutations").is_empty());
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(get_u64(trial, "sites_refuted"), Some(1));
     let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
     assert_eq!(get_str(hit, "blame"), Some("edited"));
@@ -320,6 +382,26 @@ DECL(int)
     assert_eq!(step.get("verify_round"), trial.get("verify_round"));
     assert_eq!(rows(step, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+}
+
+#[test]
+fn wp502_definition_pin_gets_a_terminal_comparison_at_the_ceiling() {
+    let root = test_root("wp502-definition-limit");
+    let source = "namespace acme { struct Conflict {}; }\n#define DECL(T) namespace legacy { struct Conflict { T field; }; }\nDECL(int)\n";
+    let s = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let r = report(&s);
+    let [first, last] = rows(r, "blame") else { panic!("{r:?}") };
+    assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"), "{r:?}");
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(last, "sites_refuted"), Some(0));
+    assert_eq!(r.get("terminal_verify_round"), last.get("verify_round"));
+    assert_eq!(s.get("overlay"), last.get("overlay"));
+    assert_ne!(s.get("overlay"), first.get("overlay"));
+    let [pin] = rows(r, "pins") else { panic!("{r:?}") };
+    assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+    assert_eq!(get_u64(pin, "rung"), Some(1));
+    assert_eq!(get_u64(r, "judge_rounds"), Some(1));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]
@@ -514,12 +596,16 @@ SPEC(int)
     let result = report(&s);
     let def = &rows(result, "macro_definitions")[0];
     // The proposal lives on map zero. Replanning with the whole
-    // definition pinned records a physical stay and offers no such site.
+    // definition pinned records a physical stay and only the base rung.
     assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"));
     assert_eq!(get_str(def, "reason"), Some("physical_stay"));
     assert_eq!(rows(def, "subjects").len(), 2);
     assert!(patch.is_empty(), "{patch}");
-    assert!(rows(result, "sites").iter().all(|r| get_u64(r, "lo") != get_u64(def, "lo")));
+    let held =
+        rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
+    assert_eq!(get_u64(held, "rung"), Some(0));
+    assert_eq!(get_u64(held, "candidates"), Some(0));
+    assert_eq!(get_u64(&rows(held, "refutations")[0], "rung"), Some(1));
     let [trial, last] = rows(result, "blame") else { panic!() };
     let [collision] = rows(trial, "refutations") else { panic!() };
     assert_eq!(get_str(collision, "blame"), Some("edited"));
@@ -565,4 +651,21 @@ fn wp468_dependency_primary_keeps_all_expansions() {
     assert_eq!(rows(def, "subjects").len(), 3);
     assert!(patch.is_empty(), "{patch}");
     assert!(rows(result, "pins").is_empty());
+}
+
+#[test]
+fn wp502_unused_definition_is_no_comparison_claim() {
+    // The token exists in the survey, but no declaration ever used it.
+    // An identity image without a claimed file cannot be judged.
+    let root = test_root("wp502-unused");
+    let source = "#define DECL(T) namespace legacy { struct T {}; }\nint outside;\n";
+    let s = run_with_options(&root, "5", source, "", &[], &["--site-ladders"]);
+    let r = report(&s);
+    let [def] = rows(r, "macro_definitions") else { panic!("{r:?}") };
+    assert_eq!(get_str(def, "reason"), Some("unused"));
+    assert_eq!(get_str(&s, "stop_reason"), Some("pass_abandoned"));
+    assert_eq!(s.get("overlay"), Some(&Value::Null));
+    assert_eq!(get_u64(r, "judge_rounds"), Some(0));
+    assert!(rows(r, "blame").is_empty());
+    assert!(rows(r, "pins").is_empty());
 }
