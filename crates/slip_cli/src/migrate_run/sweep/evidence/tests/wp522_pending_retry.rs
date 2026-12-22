@@ -51,7 +51,7 @@ fn pending_before_judged(isolated: bool) -> (Projection, Rung, Rung) {
     let ids = ledger::Identities::new(&p.ladders, &table, &live);
     let a = ids.choice(&p.ladders, &place, &rungs[0]);
     let b = ids.choice(&p.ladders, &place, &rungs[1]);
-    base.chosen.insert(b.site.clone(), b.write.clone());
+    base.chosen.insert(b.site.clone(), b.write);
     p.trace.ledger.refuted.insert(
         a.clone(),
         ledger::Refutation { verify_round: 1, quality: ledger::Quality::Follow },
