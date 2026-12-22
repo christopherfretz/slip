@@ -1206,14 +1206,9 @@ pub(crate) mod tests {
         });
     }
 
-    // Kiln's known exception to materialisation on use. Clang takes the
-    // template and returns 1. Revisit the contract when Kiln does too.
     #[test]
-    fn wp508_enable_if_disables_the_candidate_and_leaves_its_default_pending() {
-        let source = r#"template<class T> constexpr int f(T, int x = 1)
-              __attribute__((enable_if(x == 1, ""))) { return 1; }
-            constexpr int f(...) { return 2; }
-            static_assert(f(0) == 2);"#;
+    fn wp508_enable_if_materialises_the_default_and_selects_the_template() {
+        let source = include_str!("../../../tests/common/wp508_enable_if.cpp");
         with_walk(source, |w| {
             let ast = w.ast;
             let f = named(w, "f", DeclKind::Function)
@@ -1223,9 +1218,9 @@ pub(crate) mod tests {
             let params = ast.decls.function(f).unwrap().params;
             let x = ast.lists.iter::<DeclId>(params).nth(1).unwrap();
             let param = ast.decls.param(x).unwrap();
-            assert!(param.default_arg.is_none());
+            assert!(param.default_arg.is_some());
             assert_ne!(param.flags & slip_kiln::kiln::ast::decl::ParamData::DEFAULT_ARG_PENDING, 0);
-            assert_eq!(super::pending_defaults(w, f), [1]);
+            assert!(super::pending_defaults(w, f).is_empty());
         });
     }
 

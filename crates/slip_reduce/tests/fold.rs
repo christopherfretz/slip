@@ -99,6 +99,7 @@ fn shard_value(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -108,6 +109,7 @@ fn shard_value(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -2908,6 +2910,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -2917,6 +2920,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
         s.to_bytes()
@@ -4006,6 +4010,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -4015,6 +4020,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     let bytes = shard.to_bytes();
     let _ = &mut shard;
@@ -9443,4 +9449,159 @@ fn wp407_two_keyless_functions_each_listed() {
         lost,
         vec![(UnitRef::Pinned, k_b, 5), (UnitRef::Pinned, k_b, 81), (UnitRef::Pinned, k_c, 81)]
     );
+}
+
+#[test]
+fn wp466_only_physical_links_close_the_hand_listed_seed_set() {
+    let file = b"/src/physical.cpp";
+    let keys: Vec<_> = (1..=10).map(d).collect();
+    let entities = keys
+        .iter()
+        .enumerate()
+        .map(|(i, &key)| owned(key, KeyKind::Class, &format!("legacy::T{}", i + 1), false))
+        .collect();
+    let friend = PrimaryLink { dependent: d(2), primary: d(1) };
+    let links = vec![
+        friend,
+        PrimaryLink { dependent: d(3), primary: d(2) },
+        PrimaryLink { dependent: d(5), primary: d(4) },
+    ];
+    let ordinary = LookupHoldsFact {
+        rows: vec![HoldRow {
+            class: HoldClass::HDep,
+            site: 72,
+            holder: Some(UnitRef::Keyed(d(6))),
+            routes: vec![ord_ns_route(UnitRef::Keyed(d(2)))],
+        }],
+    };
+    let adl = |class, site, found, bringer| HoldRow {
+        class,
+        site,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(d(found)), vec![UnitRef::Keyed(d(bringer))])],
+    };
+    let mut rows = vec![
+        OwnershipFact { entities, local: vec![] }.into_row(),
+        members_row(&keys),
+        PrimariesFact { links }.into_row(),
+        PrimariesFact { links: vec![friend] }.into_physical_friends_row(),
+        ordinary.into_ordinary_lookup_row(),
+        holds_row(vec![
+            adl(HoldClass::HOp, 42, 4, 1),
+            adl(HoldClass::HReach, 43, 7, 1),
+            adl(HoldClass::HReach, 44, 1, 8),
+            adl(HoldClass::HNamed, 45, 9, 4),
+        ]),
+    ];
+    rows.sort_by_key(|row| row.kind);
+    let mut store = BTreeMap::new();
+    let b = put_blob(&mut store, &FactBlob::new(file.to_vec(), rows));
+    let shards = VecShards { items: vec![(d(20), Some(make_shard(d(20), true, vec![b])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.policy = Policy::parse("stay legacy::T1\n").unwrap();
+    opts.pins = vec![d(10)];
+    opts.physical_only = true;
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stayer_units, vec![d(1), d(2), d(3)]);
+    assert_eq!(out.mover_units, keys[3..]);
+    assert_eq!(out.adl_reach_lost.len(), 2);
+    let physical = out.physical.unwrap();
+    let stays = |k: &Digest| out.stay_set.contains(k);
+    assert_eq!(physical.co_location(file, 42, 43, &stays), Some(vec![d(4)]));
+    assert_eq!(physical.close([d(4)]), BTreeSet::from([d(4), d(5)]));
+    assert_eq!(physical.co_location(file, 72, 73, &stays), Some(vec![d(6)]));
+    assert_eq!(physical.co_location(file, 43, 45, &stays), None);
+    assert_eq!(physical.co_location(file, 45, 46, &stays), None);
+    assert_eq!(physical.co_location(b"/other.cpp", 42, 43, &stays), None);
+    opts.physical_only = false;
+    let default = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert!(
+        default.stayer_units.contains(&d(4))
+            && default.stayer_units.contains(&d(6))
+            && default.stayer_units.contains(&d(10))
+    );
+}
+
+#[test]
+fn wp466_macro_root_holds_its_nested_text_but_not_other_openings() {
+    let mut store = BTreeMap::new();
+    let mut blobs = Vec::new();
+    for (index, spelled) in [(1, false), (2, true)] {
+        let root = named(x_opening(&["legacy"], false, &[]));
+        let inner = NamespaceOpening {
+            open_offset: 19,
+            body_lo: 32,
+            body_hi: 48,
+            close_offset: 49,
+            name: Some((29, 30)),
+            ..x_opening(&["legacy", "N"], false, &[(34, 46, d(index))])
+        };
+        let mut role = role_of(&root);
+        role.1.spelled = spelled;
+        let reading = build_reading(
+            &[],
+            vec![TInst { opaque: false, skipped: vec![], roles: vec![role, role_of(&inner)] }],
+        );
+        let rows = vec![
+            OwnershipFact {
+                entities: vec![owned(
+                    d(index),
+                    KeyKind::Class,
+                    &format!("legacy::N::C{index}"),
+                    false,
+                )],
+                local: vec![],
+            }
+            .into_row(),
+            MembersFact { openings: vec![root, inner], outside: vec![] }.into_row(),
+            reading.into_row(),
+        ];
+        blobs.push(put_blob(
+            &mut store,
+            &FactBlob::new(format!("/src/{index}.cpp").into_bytes(), rows),
+        ));
+    }
+    let shards = VecShards { items: vec![(d(20), Some(make_shard(d(20), true, blobs)))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.physical_only = true;
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stayer_units, vec![d(1)]);
+    assert_eq!(out.mover_units, vec![d(2)]);
+    assert_eq!(out.stay_why[0].arm, "unwritable_opening");
+}
+
+/// An observation of the same member under another unit must erase the
+/// unique owner, even if both units move. Repeated agreement is harmless.
+#[test]
+fn wp477_only_a_unique_member_owner_can_receive_the_refutation() {
+    let (a, b, member) = (d(1), d(2), d(3));
+    for second in [a, b] {
+        let mut blobs = BTreeMap::new();
+        let mut items = Vec::new();
+        for (observer, owner) in [(d(4), a), (d(5), second)] {
+            let ownership = OwnershipFact {
+                entities: vec![
+                    owned(a, KeyKind::Class, "legacy::A", false),
+                    owned(b, KeyKind::Class, "legacy::B", false),
+                    OwnershipEntry {
+                        is_unit: false,
+                        unit: Some(owner),
+                        ..owned(member, KeyKind::Function, "legacy::member", false)
+                    },
+                ],
+                local: vec![],
+            };
+            let blob = FactBlob::new(
+                b"/src/shared.h".to_vec(),
+                vec![ownership.into_row(), members_row(&[a, b])],
+            );
+            let id = put_blob(&mut blobs, &blob);
+            items.push((observer, Some(make_shard(observer, true, vec![id]))));
+        }
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        let result = fold(&VecShards { items }, &blobs, &NoFiles, &mut opts).unwrap();
+        assert_eq!(result.mover_units, [a, b]);
+        let expected = if second == a { BTreeMap::from([(member, a)]) } else { BTreeMap::new() };
+        assert_eq!(result.member_owners, expected);
+    }
 }

@@ -114,3 +114,31 @@ fn wp486_noexcept_between_redeclarations_with_adl_change() {
         &REDECL.replace("return M::f(A{});", "return noexcept(M::f(A{}));"),
     );
 }
+
+#[test]
+fn wp508_clang_selects_the_template_with_the_materialised_default() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/common/wp508_enable_if.cpp");
+    let result = super::oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn wp508_enable_if_default_changes_selection_under_adl() {
+    let source = r#"struct PM { operator int() const { return 0; } };
+        namespace M {
+            char fresh(long) { return 0; }
+            template<class T> int f(T, int x = sizeof(fresh(T{})))
+                __attribute__((enable_if(x == 1, ""))) { return 1; }
+            inline int f(...) { return 2; }
+        }
+        int use() { return M::f(PM{}); }"#;
+    let v = rename("enable-if-adl", source, source);
+    assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "{:?}", v.verdict);
+    assert!(v.by_outcome.is_none());
+}

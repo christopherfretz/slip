@@ -1107,6 +1107,7 @@ fn s9_3_rule_use_without_rules_even_empty() {
     let run = Run::new(vec![], None);
     let mut s = run.verified(0xa0);
     s.rule_use = Some(RuleUse {
+        created: Vec::new(),
         rules: run.declared.rules().id(),
         uses: vec![],
         kept: vec![],
@@ -1175,6 +1176,7 @@ fn s9_3_refused_shard_says_why() {
     let none = Run::new(vec![], None);
     let mut s = verified(&none);
     s.rule_use = Some(RuleUse {
+        created: Vec::new(),
         rules: d(0x33),
         uses: vec![],
         kept: vec![],
@@ -1289,6 +1291,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -1298,6 +1301,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -2111,4 +2115,143 @@ fn rule_u_adds_no_used_exemption() {
     assert_eq!(ex.len(), 1);
     assert_eq!(ex[0].get("list").unwrap().as_str(), Some("changed"));
     assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
+}
+
+#[test]
+fn wp512_import_needs_both_consumed_additions_and_an_accepted_reader() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+    use slip_verify::run::acceptance::Tier;
+
+    let keys = [common::named_key(How::Direct, 0, 0), common::named_key(How::Direct, 0, 1)];
+    let mut run = Run::new(vec![], None);
+    run.plan_observers = 1;
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys.to_vec(),
+        vec![],
+    )
+    .unwrap();
+    let pair = CreatedImport { rule: 0, declaration: keys[0], shadow: keys[1], resolved: true };
+    let shard = |mut s: slip_model::Shard, consumed: usize| {
+        let u = s.rule_use.as_mut().unwrap();
+        u.uses.push(used(0, 1, 2));
+        u.created.push(pair);
+        s.verdict.as_mut().unwrap().used = keys[..consumed].to_vec();
+        common::with_named(&s)
+    };
+    for (image, tier, remaining) in [
+        (shard(run.verified(1), 1), Tier::NotAccepted, true),
+        (shard(run.mismatch(1), 2), Tier::NotAccepted, true),
+        (shard(run.by_outcome(1), 2), Tier::ByOutcome, false),
+        (shard(run.verified(1), 2), Tier::Strict, false),
+    ] {
+        let mut report = run.report();
+        add(&mut report, &image);
+        report.set_ownership(slip_verify::ownership::OwnershipFoldResult {
+            folded_observers: 1,
+            ..Default::default()
+        });
+        assert_eq!(report.acceptance().run, tier, "{}", report.to_text());
+        assert_eq!(!report.stale().is_empty(), remaining);
+    }
+
+    // A missing, repeated or undeclared key cannot discharge a direct count.
+    let mut bad = shard(run.verified(1), 2);
+    bad.rule_use.as_mut().unwrap().created[0].shadow = d(0x09);
+    let mut repeated = shard(run.verified(1), 2);
+    repeated
+        .rule_use
+        .as_mut()
+        .unwrap()
+        .created
+        .insert(0, CreatedImport { resolved: false, ..pair });
+    let mut absent = shard(run.verified(1), 2);
+    absent.rule_use.as_mut().unwrap().uses[0].direct = 1;
+    for image in [bad, repeated, absent] {
+        let mut report = run.report();
+        add(&mut report, &image);
+        assert_eq!(count(&report, State::Failed), 1, "{}", report.to_text());
+    }
+}
+
+fn rejected_import(kind: KeyKind, with_use: bool, reason: &str) {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+
+    let keys = [common::named_key(How::Direct, 0, 0), common::named_key(How::Direct, 0, 1)];
+    let mut run = Run::new(vec![], None);
+    run.plan_observers = 1;
+    run.declared =
+        Declared::new(vec![rule(kind, "f", "g")], vec![], keys.to_vec(), vec![]).unwrap();
+    let mut image = run.verified(1);
+    let usage = image.rule_use.as_mut().unwrap();
+    if with_use {
+        usage.uses.push(used(0, 1, 2));
+    }
+    usage.created.push(CreatedImport {
+        rule: 0,
+        declaration: keys[0],
+        shadow: keys[1],
+        resolved: true,
+    });
+    image.verdict.as_mut().unwrap().used = keys.to_vec();
+    let mut report = run.report();
+    add(&mut report, &image);
+    assert_eq!(count(&report, State::Failed), 1, "{}", report.to_text());
+    assert!(report.error_lines().contains(reason), "{}", report.error_lines());
+    assert_ne!(report.verdict(), RunVerdict::Verified);
+}
+
+#[test]
+fn wp512_created_import_under_a_function_rule_fails_the_observer() {
+    rejected_import(KeyKind::Function, true, "created import without a namespace rule");
+}
+
+#[test]
+fn wp512_created_import_without_rule_use_fails_the_observer() {
+    rejected_import(KeyKind::Namespace, false, "created import with no rule use");
+}
+
+#[test]
+fn wp512_late_use_removes_only_its_provisional_read_only_note() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+    use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
+
+    let keys = [common::named_key(How::Direct, 0, 0), common::named_key(How::Direct, 0, 1)];
+    let mut run = Run::new(vec![], None);
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys.to_vec(),
+        vec![],
+    )
+    .unwrap();
+    let mut report = run.report();
+    for (obs, direct, resolved, path) in [(1, 2, false, "/s/used.h"), (2, 3, true, "/s/stale.h")] {
+        let mut image = run.ok(obs, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, direct)]);
+        image.verdict.as_mut().unwrap().used = keys.to_vec();
+        image.rule_use.as_mut().unwrap().created.push(CreatedImport {
+            rule: 0,
+            declaration: keys[0],
+            shadow: keys[1],
+            resolved,
+        });
+        image.read_only_cuts = Some(ReadOnlyCuts {
+            cuts: vec![ReadOnlyCut {
+                file: b"/dep/vendor.h".to_vec(),
+                entered: vec![path.as_bytes().to_vec()],
+                entered_more: 0,
+                tainted: vec![],
+                tainted_more: 0,
+            }],
+            cuts_more: 0,
+        });
+        add(&mut report, &image);
+        assert!(report.to_text().contains(path));
+    }
+    assert!(!report.to_text().contains("/s/used.h"));
+    assert_eq!(report.stale(), [stale(0, 2, 1)]);
 }

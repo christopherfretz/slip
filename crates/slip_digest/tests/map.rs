@@ -10,6 +10,8 @@
 //! so that the digest's part is tested on its own.
 
 mod common;
+#[path = "map/wp504_ctor_errors.rs"]
+mod wp504_ctor_errors;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -340,6 +342,7 @@ fn s8_5_cause_counters() {
         kept: Vec::new(),
         named: Vec::new(),
         named_more: [0; 3],
+        imports: Vec::new(),
         name_strings: Vec::new(),
         namespace_parts: Vec::new(),
         namespace_openings: Vec::new(),

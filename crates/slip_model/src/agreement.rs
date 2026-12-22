@@ -47,6 +47,17 @@ pub struct KeptUse {
     pub unfit: u64,
 }
 
+/// A namespace import that counted in a rule's direct names. Kiln
+/// selected its shadow in this reader and the target moved under this
+/// rule iff `resolved`. Entries are independent of the named sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CreatedImport {
+    pub rule: u64,
+    pub declaration: Digest,
+    pub shadow: Digest,
+    pub resolved: bool,
+}
+
 /// Section 48, `rule_use` (`spec/verify.md` §9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RuleUse {
@@ -68,6 +79,8 @@ pub struct RuleUse {
     /// than `named` lists; not 0 only when `named` lists
     /// [`RuleUse::NAMED_MAX`] of that how.
     pub named_more: [u64; 3],
+    /// Direct imports whose two keys were declared created, in key order.
+    pub created: Vec<CreatedImport>,
 }
 
 impl RuleUse {

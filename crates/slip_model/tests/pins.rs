@@ -152,6 +152,7 @@ fn sample_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: Some(pins),
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -161,6 +162,7 @@ fn sample_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -254,6 +256,7 @@ fn sample_editset() -> EditSet {
             },
         ],
         residue: Vec::new(),
+        flat: None,
     }
 }
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Regenerate bench/ci-shards.toml from a green CI run's gate artifacts.
 
-    python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> [--output bench/ci-shards.toml]
+    python3 -I .github/scripts/rebalance-shards.py <artifacts-dir> [--run-id <id> --date <YYYY-MM-DD>] [--output bench/ci-shards.toml]
 
-Reads the downloaded `gate-test` and `gate-kiln-*` artifacts (and optional
-`runner-timing/runner-timing.json`) of a green GitHub Actions run:
+Reads the downloaded `gate-test` and `gate-kiln-*` artifacts (and
+`runner-timing/runner-timing.json`, or `--run-id <id> --date <YYYY-MM-DD>`
+when absent) of a green GitHub Actions run:
   - `accounting/{test,kiln}.*-of-*.json` for the complete binary set;
   - `slip-ci-times.json` for per-binary / per-part wall seconds;
   - `record.json` for per-shard CPU seconds, exit status and host vCPU count;
@@ -18,8 +19,9 @@ dominant multi-test binary so all weights are on one CPU-equivalent scale.
 Binaries in a sharded step at or above `SPLIT_THRESHOLD_SECONDS` are placed in
 `[split]` with their over-60-second tests named in `[tests]`.
 
-Exits non-zero if required artifacts are missing, any slice failed, or any
-accounted binary lacks a timing entry.
+Exits non-zero if required artifacts are missing, run identity or date is
+missing (neither `runner-timing/runner-timing.json` nor `--run-id` + `--date`),
+any slice failed, or any accounted binary lacks a timing entry.
 """
 import argparse
 import collections
@@ -202,8 +204,16 @@ def compute_table(data, *, run_id=None, date=None, runner=DEFAULT_RUNNER):
     accounting_bins = data["accounting_bins"]
     kiln_jobs = data["kiln_jobs"]
 
-    run_id = run_id or data["meta"]["run_id"] or "unknown"
-    date = date or data["meta"]["date"] or "unknown"
+    run_id = run_id or data["meta"]["run_id"]
+    if not run_id:
+        raise ValueError(
+            "missing run identity: provide runner-timing/runner-timing.json or --run-id <id>"
+        )
+    date = date or data["meta"]["date"]
+    if not date:
+        raise ValueError(
+            "missing run date: provide runner-timing/runner-timing.json or --date <YYYY-MM-DD>"
+        )
 
     host = records[kiln_jobs[0]].get("host") or {}
     nproc = int(host.get("nproc") or 4)

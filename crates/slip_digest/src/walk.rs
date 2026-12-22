@@ -57,7 +57,7 @@ pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<NodeHasher>>;
 /// The state of the unit being written (`spec/digest.md` §4.3).
 #[derive(Debug, Default)]
 pub(crate) struct UnitState {
-    /// Ordinals of the parameters, variables, bindings and labels met.
+    /// Ordinals of the parameters, variables, bindings, labels and aliases met.
     pub locals: FastMap<DeclId, u64>,
     pub next_local: u64,
     /// Bumped whenever a stream writes a reference to a local entity of
@@ -2151,6 +2151,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
+    let imports = crate::rule_use::imports(counting.as_ref(), &w);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2189,6 +2190,7 @@ fn run_decided<R>(
         kept,
         named,
         named_more,
+        imports,
         name_strings,
         namespace_parts,
         namespace_openings,
