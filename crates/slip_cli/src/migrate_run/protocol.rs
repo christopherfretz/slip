@@ -1,4 +1,13 @@
-//! Whole-image search. Only a passing, judged image replaces the control.
+//! Whole-image search, the forward stage (`spec/landed/migrate/WP-583.md`).
+//!
+//! The control is the last image in which no reader got worse. A reader got
+//! worse when the control accepted it and the trial rejects it. A reader that
+//! stays rejected with other rows is only `changed`, since a step may fix one
+//! error and uncover the next. What is published does not rest on that rule:
+//! the search publishes its control only if it stops as [`Stop::Published`],
+//! and then a whole judgment of exactly that image accepted every reader and
+//! the driver's gate. This stage never pins and never withdraws a file.
+//!
 //! Content ids belong to the caller. They must be stable across projections,
 //! proposal order and judgments (in particular, never use an element number).
 
@@ -52,8 +61,9 @@ pub struct ImageId {
     pub declared: Digest,
 }
 
-/// Inputs are exactly the files opened in this image, in the same byte path
-/// representation as `Driver::files`. Missing verdicts count as rejection.
+/// One command's verdict. Inputs are exactly the files opened in this image,
+/// in the same byte path representation as `Driver::files`. Missing verdicts
+/// count as rejection.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Reader {
     pub accepted: bool,
@@ -84,8 +94,9 @@ impl<I, E> Control<I, E> {
 }
 
 /// A repeat is confined to one reader. Reconciliation requires matching
-/// whole-image evidence for the same declaration. A reader-only result
-/// cannot by itself replace the cached judgment.
+/// whole-image evidence for the same declaration. The search may go on from a
+/// reconciled image, but never publishes it: its whole judgment rejected a
+/// reader.
 #[derive(Debug)]
 pub enum Retry<E> {
     Rejected,
@@ -107,11 +118,16 @@ pub trait Driver {
 
     fn identity(&self, image: &Self::Image) -> ImageId;
     fn files<'a>(&self, image: &'a Self::Image) -> &'a Files;
+    /// Judge the image whole: answer for every reader, not only for those the
+    /// last change can reach. A listed reader without an answer is rejected,
+    /// and so is a trial that an unlisted reader rejects.
     fn judge(&mut self, image: &Self::Image) -> Result<Judgment<Self::Evidence>, Self::Error>;
     /// Import discovery may repeat a comparison with a corrected declared
     /// set. Only the returned declared digest is taken. Cache entries use
     /// that digest exclusively. Subsequent projections must use the known
-    /// declaration in `identity` to avoid repeating discovery.
+    /// declaration in `identity` to avoid repeating discovery. If discovery
+    /// ends on an identity judged before, the two answers must agree or the
+    /// search ends unpublished.
     fn judged_id(&self, original: ImageId, _judgment: &Judgment<Self::Evidence>) -> ImageId {
         original
     }
@@ -193,6 +209,7 @@ pub struct Trial {
     pub reused: bool,
     pub regressed: Readers,
     pub improved: Readers,
+    /// Rejected before and after, with other rows. No regression.
     pub changed: Readers,
     pub suspects: BTreeMap<Digest, BTreeSet<UnitId>>,
     pub exact: BTreeMap<Digest, UnitId>,
@@ -209,10 +226,12 @@ pub struct Generation {
     pub untargeted: u64,
 }
 
-/// Published means the final judgment accepted every reader and passed the
-/// ordinary publication gate on that same image. On error or stopped
-/// search never publish. The cache drops on return, leaving the control's
-/// judgment uniquely owned.
+/// Published means a whole judgment of the control accepted every reader and
+/// passed the ordinary publication gate. On an error or any other stop never
+/// publish, though `control` is present. `forward_stop` says why the search
+/// ended: `nothing_to_propose`, `budget`, `idle` (too many generations that
+/// spent no judgment), `judgments_disagreed` or a stop's own name. The cache
+/// drops on return, leaving the control's judgment uniquely owned.
 #[derive(Debug)]
 pub struct Outcome<I, E> {
     pub control: Option<Control<I, E>>,
