@@ -516,3 +516,59 @@ fn wp513_refused_reroot_cannot_offer_the_same_invalid_tokens() {
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
     assert!(fs::read(run.root.join("final.patch")).unwrap().is_empty());
 }
+
+#[test]
+fn wp513_staying_stringized_argument_with_refused_spelling_gets_no_offer() {
+    // KnownBits stays in legacy::a (policy stay) while test() moves to acme::a.
+    // Because `inline namespace b { namespace a {} }` makes `::legacy::a`
+    // ambiguous to nominal namespace-path lookup, spell_reference refuses
+    // Proposal::Spell { side: Side::S, view: legacy::a }. Only moving subjects
+    // (`Side::M`) may receive a T1 stringized-argument offer: `Side::S` must
+    // get candidates 0 and no rung-1 refutation (killing the claims.rs:1032
+    // mutant `argument_offer(tier, side)` -> `argument_offer(tier, Side::M)`).
+    let root = test_root("wp513-staying-side-s");
+    let dir = root.join("rounds");
+    let src = format!(
+        "void fail(const char *);\n\
+         {EXPECT}\
+         namespace legacy {{\n\
+           namespace a {{ struct KnownBits {{ static int shl(int a,int b){{return a+b;}} }}; }}\n\
+           inline namespace b {{ namespace a {{}} }}\n\
+         }}\n\
+         namespace legacy::a {{ inline void test(){{ EXPECT_EQ(KnownBits::shl(1,2), 2); }} }}\n"
+    );
+    let summary = run_configured(
+        &root,
+        "6",
+        &src,
+        "stay legacy::a::KnownBits\n",
+        &[],
+        &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+        |_| {},
+    );
+    let pass = &rows(report(&summary), "blame")[0];
+    let round = get_u64(pass, "verify_round").unwrap();
+    let first =
+        json::parse(&fs::read(dir.join(format!("site-ladders-{round}.json"))).unwrap()).unwrap();
+    let sites: Vec<_> = rows(first.get("site_ladders").unwrap(), "sites")
+        .iter()
+        .filter(|s| rows(s, "classes").iter().any(|c| c.as_str() == Some("stringized")))
+        .collect();
+    let [site] = sites[..] else { panic!("expected one stringized site: {first:?}") };
+    assert_eq!(get_u64(site, "candidates"), Some(0), "{site:?}");
+    assert_eq!(get_u64(site, "rung"), Some(0), "{site:?}");
+    assert!(
+        !rows(site, "refutations").iter().any(|r| get_u64(r, "rung") == Some(1)),
+        "staying Side::S argument must never be tried or refuted at rung 1: {site:?}"
+    );
+    let ladder = report(&summary);
+    for s in rows(ladder, "sites") {
+        if s.get("lo") == site.get("lo") && s.get("path") == site.get("path") {
+            assert_eq!(get_u64(s, "candidates"), Some(0), "{s:?}");
+            assert!(
+                !rows(s, "refutations").iter().any(|r| get_u64(r, "rung") == Some(1)),
+                "staying Side::S argument must never be refuted at rung 1: {s:?}"
+            );
+        }
+    }
+}
