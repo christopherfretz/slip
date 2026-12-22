@@ -507,7 +507,7 @@ impl KilnSubject<'_> {
     /// The outermost macro invocation that produced `at`, written in a
     /// file (§7.4 rule 3, "the nearest place"); `None` for a file
     /// location.
-    fn invocation(&self, at: Loc) -> Option<Range> {
+    pub(super) fn invocation(&self, at: Loc) -> Option<Range> {
         if !at.is_macro() {
             return None;
         }
@@ -638,7 +638,12 @@ impl KilnSubject<'_> {
 
     /// §6.6 rule 1 of a declaration.
     pub(super) fn declaration_name_range(&self, d: DeclId) -> Option<Range> {
-        self.names().decls.get(&d.index()).and_then(|p| p.name).map(|g| g.0)
+        self.declaration_name(d).map(|g| g.0)
+    }
+
+    /// The name range of declaration `d` and its tier.
+    pub(super) fn declaration_name(&self, d: DeclId) -> Option<(Range, Tier)> {
+        self.names().decls.get(&d.index()).and_then(|p| p.name)
     }
 
     /// §6.6 rules 2 and 4 of a reference.

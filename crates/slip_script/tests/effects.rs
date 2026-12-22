@@ -20,6 +20,7 @@ use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severi
 use slip_script::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use slip_script::syntax::{Part, Syntax};
 use slip_script::wire::{self, Errc};
 
 // ---------------------------------------------------------------------------
@@ -360,12 +361,13 @@ impl<'w, 's> Run<'w, 's> {
                 args[i.expect("an argument of the call")]
             }
             Value::Declaration(d) => {
-                let e = f.entity_of(d);
+                let e = f.entity_of(d).expect("it declares an entity");
                 let eh = self.handle(Value::Entity(e));
                 let ds = self.ints(wire::OP_DECLARATIONS_OF, &[eh], &[]);
                 let i = f.declarations(e).expect("declarations").iter().position(|&x| x == d);
                 ds[i.expect("a declaration of its entity")]
             }
+            Value::Statement(_) | Value::Clause(_) => unreachable!("no test here has one"),
         }
     }
 
@@ -1502,7 +1504,7 @@ impl Subject for Liar<'_> {
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc> {
         self.fake.declarations(e)
     }
-    fn entity_of(&self, d: Declaration) -> Entity {
+    fn entity_of(&self, d: Declaration) -> Option<Entity> {
         self.fake.entity_of(d)
     }
     fn origin(&self, e: Entity) -> Entity {
@@ -1537,6 +1539,24 @@ impl Subject for Liar<'_> {
     }
     fn arguments(&self, x: Expression) -> Option<Vec<Expression>> {
         self.fake.arguments(x)
+    }
+    fn syntax(&self, v: Value) -> Syntax {
+        self.fake.syntax(v)
+    }
+    fn part(&self, v: Value) -> Part {
+        self.fake.part(v)
+    }
+    fn parent_node(&self, v: Value) -> Option<Value> {
+        self.fake.parent_node(v)
+    }
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value> {
+        self.fake.children(v, part)
+    }
+    fn child(&self, v: Value, part: Part) -> Option<Value> {
+        self.fake.child(v, part)
+    }
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.fake.nodes(syntax, within)
     }
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
         self.fake.unresolved_named(identifier)

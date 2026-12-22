@@ -772,7 +772,11 @@ impl Host<'_> {
             holds &= subject.found_directly(x);
         }
         for &d in &decls {
-            let declared = subject.entity_of(d);
+            let Some(declared) = subject.entity_of(d) else {
+                return Err(Stop::Internal(
+                    "Subject::declarations_named_at gave a declaration of no entity".to_owned(),
+                ));
+            };
             self.subject_value("entity_of", Value::Entity(declared))?;
             holds &= subject.parent(declared) == parent;
         }
@@ -905,7 +909,7 @@ impl Host<'_> {
     fn expect_changed(&self, h: u64, reason: &[u8]) -> Step<Effect> {
         let v = self.value_arg(h)?;
         self.text_arg(reason, "a reason")?;
-        if let Value::Entity(_) | Value::Declaration(_) = v {
+        if !matches!(v, Value::Reference(_) | Value::Expression(_)) {
             return Err(self.refusal_at(
                 v,
                 Errc::Unsupported,

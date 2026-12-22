@@ -1,0 +1,362 @@
+namespace_definition namespace n { struct O { int a; O(int); O(int, int); O(const O&); }; template<class T> struct V { V(T); V(T, T); }; using I = int; struct P { O o; int b; }; }
+  members: class_definition struct O { int a; O(int); O(int, int); O(const O&); };
+    members: member_declaration int a;
+    members: function_declaration O(int);
+      parameters: parameter_declaration int
+    members: function_declaration O(int, int);
+      parameters: parameter_declaration int
+      parameters: parameter_declaration int
+    members: function_declaration O(const O&);
+      parameters: parameter_declaration const O&
+  members: template_declaration template<class T> struct V { V(T); V(T, T); };
+    template_parameters: parameter_declaration class T
+    inner: class_definition struct V { V(T); V(T, T); };
+      members: function_declaration V(T);
+        parameters: parameter_declaration T
+      members: function_declaration V(T, T);
+        parameters: parameter_declaration T
+        parameters: parameter_declaration T
+  members: alias_declaration using I = int;
+  members: class_definition struct P { O o; int b; };
+    members: member_declaration O o;
+    members: member_declaration int b;
+class_definition struct A { int x; union { int u; float f; }; struct { int s, t; }; };
+  members: member_declaration int x;
+  members: class_definition union { int u; float f; };
+    members: member_declaration int u;
+    members: member_declaration float f;
+  members: class_definition struct { int s, t; };
+    members: member_declaration s
+    members: member_declaration t
+class_definition struct H { n::O a{1}; n::O b = {1, 2}, c = 3; static inline n::O d{4}; n::O e[2] = {{1}, 2}; int k{5}; H() : a(7), b{8, 9}, c{1} {} H(int) try : a(1) { } catch (...) { } };
+  members: member_declaration n::O a{1};
+    initializer: construction {1}
+      arguments: literal 1
+  members: member_declaration b = {1, 2}
+    initializer: construction {1, 2}
+      arguments: literal 1
+      arguments: literal 2
+  members: member_declaration c = 3
+    initializer: literal 3
+  members: member_declaration static inline n::O d{4};
+    initializer: construction -
+      arguments: literal 4
+  members: member_declaration n::O e[2] = {{1}, 2};
+    initializer: braced_list {{1}, 2}
+      arguments: construction {1}
+        arguments: literal 1
+      arguments: literal 2
+  members: member_declaration int k{5};
+    initializer: braced_list {5}
+      arguments: literal 5
+  members: function_declaration H() : a(7), b{8, 9}, c{1} {}
+    member_initializers: member_initializer a(7)
+      initializer: construction -
+        arguments: literal 7
+    member_initializers: member_initializer b{8, 9}
+      initializer: construction -
+        arguments: literal 8
+        arguments: literal 9
+    member_initializers: member_initializer c{1}
+      initializer: construction -
+        arguments: literal 1
+    body: compound {}
+  members: function_declaration H(int) try : a(1) { } catch (...) { }
+    parameters: parameter_declaration int
+    body: try_block try : a(1) { } catch (...) { }
+      member_initializers: member_initializer a(1)
+        initializer: construction -
+          arguments: literal 1
+      body: compound { }
+      handlers: handler catch (...) { }
+        body: compound { }
+function_declaration n::O mk(int i) { if (i) return {1, 2}; if (i > 2) return {3}; return n::O{4}; }
+  parameters: parameter_declaration int i
+  body: compound { if (i) return {1, 2}; if (i > 2) return {3}; return n::O{4}; }
+    statements: if_statement if (i) return {1, 2};
+      condition: name i
+      then_branch: return_statement return {1, 2};
+        operand: construction {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: if_statement if (i > 2) return {3};
+      condition: binary i > 2
+        left: name i
+        right: literal 2
+      then_branch: return_statement return {3};
+        operand: construction {3}
+          arguments: literal 3
+    statements: return_statement return n::O{4};
+      operand: construction n::O{4}
+        arguments: literal 4
+function_declaration void f(A a, n::O* p, const n::O& r) {\n  new n::O{1}; new const n::O{1, 2}; new n::V<int>(1, 2); new (n::O)(3); new n::O[2]{{1}, {2, 3}}; new n::I{4}; new n::I(5); new n::P{{1, 2}, 3}; new auto(6);\n  n::O{1}; n::O{1, 2}; n::O(1, 2); n::I{7}; n::I(8); n::V<int>{1}; n::V<int>(1, 2); n::P{1, 2}; n::P{{1}, 2}; n::V{1, 2}; n::V(3);\n  throw n::O{1, 2};\n  a.u; a.s; r.a; p->a;\n  if (n::O x{1}; x.a) ; while (n::I y{1}) ; for (n::O z{1, 2}; ;) ;\n  n::O one(1), two{1, 2}, three = {3}, four = 4, five = n::O(5); n::V<int> six(6); const n::O seven{7}; static n::O eight(8, 9);\n  auto nine = n::O{9}; auto ten{10}; n::O el[] = {1, {2, 3}, n::O(4)}; A b = {1, {2}, {3, 4}}; A c = {.x = 1, .u = 2, .s = 3}; n::P q = {.o = {1, 2}, .b = 3};\n  static_cast<n::O>(1); (n::O)2; (n::O){3}; n::O((1)); n::O({1, 2}); int(); (void)n::O(r);\n}
+  parameters: parameter_declaration A a
+  parameters: parameter_declaration n::O* p
+  parameters: parameter_declaration const n::O& r
+  body: compound {\n  new n::O{1}; new const n::O{1, 2}; new n::V<int>(1, 2); new (n::O)(3); new n::O[2]{{1}, {2, 3}}; new n::I{4}; new n::I(5); new n::P{{1, 2}, 3}; new auto(6);\n  n::O{1}; n::O{1, 2}; n::O(1, 2); n::I{7}; n::I(8); n::V<int>{1}; n::V<int>(1, 2); n::P{1, 2}; n::P{{1}, 2}; n::V{1, 2}; n::V(3);\n  throw n::O{1, 2};\n  a.u; a.s; r.a; p->a;\n  if (n::O x{1}; x.a) ; while (n::I y{1}) ; for (n::O z{1, 2}; ;) ;\n  n::O one(1), two{1, 2}, three = {3}, four = 4, five = n::O(5); n::V<int> six(6); const n::O seven{7}; static n::O eight(8, 9);\n  auto nine = n::O{9}; auto ten{10}; n::O el[] = {1, {2, 3}, n::O(4)}; A b = {1, {2}, {3, 4}}; A c = {.x = 1, .u = 2, .s = 3}; n::P q = {.o = {1, 2}, .b = 3};\n  static_cast<n::O>(1); (n::O)2; (n::O){3}; n::O((1)); n::O({1, 2}); int(); (void)n::O(r);\n}
+    statements: expression_statement new n::O{1};
+      operand: new_expression new n::O{1}
+        initializer: construction -
+          arguments: literal 1
+    statements: expression_statement new const n::O{1, 2};
+      operand: new_expression new const n::O{1, 2}
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement new n::V<int>(1, 2);
+      operand: new_expression new n::V<int>(1, 2)
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement new (n::O)(3);
+      operand: new_expression new (n::O)(3)
+        initializer: construction -
+          arguments: literal 3
+    statements: expression_statement new n::O[2]{{1}, {2, 3}};
+      operand: new_expression new n::O[2]{{1}, {2, 3}}
+        operand: literal 2
+        initializer: braced_list {{1}, {2, 3}}
+          arguments: construction {1}
+            arguments: literal 1
+          arguments: construction {2, 3}
+            arguments: literal 2
+            arguments: literal 3
+    statements: expression_statement new n::I{4};
+      operand: new_expression new n::I{4}
+        initializer: braced_list {4}
+          arguments: literal 4
+    statements: expression_statement new n::I(5);
+      operand: new_expression new n::I(5)
+        initializer: literal 5
+    statements: expression_statement new n::P{{1, 2}, 3};
+      operand: new_expression new n::P{{1, 2}, 3}
+        initializer: braced_list {{1, 2}, 3}
+          arguments: construction {1, 2}
+            arguments: literal 1
+            arguments: literal 2
+          arguments: literal 3
+    statements: expression_statement new auto(6);
+      operand: new_expression new auto(6)
+        initializer: literal 6
+    statements: expression_statement n::O{1};
+      operand: construction n::O{1}
+        arguments: literal 1
+    statements: expression_statement n::O{1, 2};
+      operand: construction n::O{1, 2}
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::O(1, 2);
+      operand: construction n::O(1, 2)
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::I{7};
+      operand: construction n::I{7}
+        arguments: literal 7
+    statements: expression_statement n::I(8);
+      operand: cast n::I(8)
+        operand: literal 8
+    statements: expression_statement n::V<int>{1};
+      operand: construction n::V<int>{1}
+        arguments: literal 1
+    statements: expression_statement n::V<int>(1, 2);
+      operand: construction n::V<int>(1, 2)
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::P{1, 2};
+      operand: construction n::P{1, 2}
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::P{{1}, 2};
+      operand: construction n::P{{1}, 2}
+        arguments: construction {1}
+          arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::V{1, 2};
+      operand: construction n::V{1, 2}
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement n::V(3);
+      operand: construction n::V(3)
+        arguments: literal 3
+    statements: expression_statement throw n::O{1, 2};
+      operand: throw_expression throw n::O{1, 2}
+        operand: construction n::O{1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement a.u;
+      operand: member_access a.u
+        object: name a
+    statements: expression_statement a.s;
+      operand: member_access a.s
+        object: name a
+    statements: expression_statement r.a;
+      operand: member_access r.a
+        object: name r
+    statements: expression_statement p->a;
+      operand: member_access p->a
+        object: name p
+    statements: if_statement if (n::O x{1}; x.a) ;
+      init: declaration_statement n::O x{1};
+        declarators: variable_declaration n::O x{1};
+          initializer: construction -
+            arguments: literal 1
+      condition: member_access x.a
+        object: name x
+      then_branch: null_statement ;
+    statements: while_statement while (n::I y{1}) ;
+      condition: variable_declaration n::I y{1}
+        initializer: braced_list {1}
+          arguments: literal 1
+      body: null_statement ;
+    statements: for_statement for (n::O z{1, 2}; ;) ;
+      init: declaration_statement n::O z{1, 2};
+        declarators: variable_declaration n::O z{1, 2};
+          initializer: construction -
+            arguments: literal 1
+            arguments: literal 2
+      body: null_statement ;
+    statements: declaration_statement n::O one(1), two{1, 2}, three = {3}, four = 4, five = n::O(5);
+      declarators: variable_declaration one(1)
+        initializer: construction -
+          arguments: literal 1
+      declarators: variable_declaration two{1, 2}
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+      declarators: variable_declaration three = {3}
+        initializer: construction {3}
+          arguments: literal 3
+      declarators: variable_declaration four = 4
+        initializer: literal 4
+      declarators: variable_declaration five = n::O(5)
+        initializer: construction n::O(5)
+          arguments: literal 5
+    statements: declaration_statement n::V<int> six(6);
+      declarators: variable_declaration n::V<int> six(6);
+        initializer: construction -
+          arguments: literal 6
+    statements: declaration_statement const n::O seven{7};
+      declarators: variable_declaration const n::O seven{7};
+        initializer: construction -
+          arguments: literal 7
+    statements: declaration_statement static n::O eight(8, 9);
+      declarators: variable_declaration static n::O eight(8, 9);
+        initializer: construction -
+          arguments: literal 8
+          arguments: literal 9
+    statements: declaration_statement auto nine = n::O{9};
+      declarators: variable_declaration auto nine = n::O{9};
+        initializer: construction n::O{9}
+          arguments: literal 9
+    statements: declaration_statement auto ten{10};
+      declarators: variable_declaration auto ten{10};
+        initializer: braced_list {10}
+          arguments: literal 10
+    statements: declaration_statement n::O el[] = {1, {2, 3}, n::O(4)};
+      declarators: variable_declaration n::O el[] = {1, {2, 3}, n::O(4)};
+        initializer: braced_list {1, {2, 3}, n::O(4)}
+          arguments: literal 1
+          arguments: construction {2, 3}
+            arguments: literal 2
+            arguments: literal 3
+          arguments: construction n::O(4)
+            arguments: literal 4
+    statements: declaration_statement A b = {1, {2}, {3, 4}};
+      declarators: variable_declaration A b = {1, {2}, {3, 4}};
+        initializer: braced_list {1, {2}, {3, 4}}
+          arguments: literal 1
+          arguments: braced_list {2}
+            arguments: literal 2
+          arguments: braced_list {3, 4}
+            arguments: literal 3
+            arguments: literal 4
+    statements: declaration_statement A c = {.x = 1, .u = 2, .s = 3};
+      declarators: variable_declaration A c = {.x = 1, .u = 2, .s = 3};
+        initializer: braced_list {.x = 1, .u = 2, .s = 3}
+          arguments: literal 1
+          arguments: literal 2
+          arguments: literal 3
+    statements: declaration_statement n::P q = {.o = {1, 2}, .b = 3};
+      declarators: variable_declaration n::P q = {.o = {1, 2}, .b = 3};
+        initializer: braced_list {.o = {1, 2}, .b = 3}
+          arguments: construction {1, 2}
+            arguments: literal 1
+            arguments: literal 2
+          arguments: literal 3
+    statements: expression_statement static_cast<n::O>(1);
+      operand: cast static_cast<n::O>(1)
+        operand: literal 1
+    statements: expression_statement (n::O)2;
+      operand: cast (n::O)2
+        operand: literal 2
+    statements: expression_statement (n::O){3};
+      operand: construction (n::O){3}
+        arguments: literal 3
+    statements: expression_statement n::O((1));
+      operand: construction n::O((1))
+        arguments: parenthesized (1)
+          operand: literal 1
+    statements: expression_statement n::O({1, 2});
+      operand: construction n::O({1, 2})
+        arguments: construction {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement int();
+      operand: construction int()
+    statements: expression_statement (void)n::O(r);
+      operand: cast (void)n::O(r)
+        operand: construction n::O(r)
+          arguments: name r
+function_declaration void* operator new(decltype(sizeof 0), void*);
+  parameters: parameter_declaration decltype(sizeof 0)
+  parameters: parameter_declaration void*
+class_definition struct U0 { operator n::O() const; };
+  members: function_declaration operator n::O() const;
+function_declaration void casts(U0 u, n::O o) { static_cast<n::O>(u); (n::O)o; static_cast<n::O>(o); (void)n::O(u); (A){1}; (int){2}; (int[]){3, 4}; new n::O(o); new (&o) n::O(1, 2); n::O (w)(5); static_cast<n::O&&>(o); (n::V<int>)3; }
+  parameters: parameter_declaration U0 u
+  parameters: parameter_declaration n::O o
+  body: compound { static_cast<n::O>(u); (n::O)o; static_cast<n::O>(o); (void)n::O(u); (A){1}; (int){2}; (int[]){3, 4}; new n::O(o); new (&o) n::O(1, 2); n::O (w)(5); static_cast<n::O&&>(o); (n::V<int>)3; }
+    statements: expression_statement static_cast<n::O>(u);
+      operand: cast static_cast<n::O>(u)
+        operand: name u
+    statements: expression_statement (n::O)o;
+      operand: cast (n::O)o
+        operand: name o
+    statements: expression_statement static_cast<n::O>(o);
+      operand: cast static_cast<n::O>(o)
+        operand: name o
+    statements: expression_statement (void)n::O(u);
+      operand: cast (void)n::O(u)
+        operand: cast n::O(u)
+          operand: name u
+    statements: expression_statement (A){1};
+      operand: construction (A){1}
+        arguments: literal 1
+    statements: expression_statement (int){2};
+      operand: construction (int){2}
+        arguments: literal 2
+    statements: expression_statement (int[]){3, 4};
+      operand: construction (int[]){3, 4}
+        arguments: literal 3
+        arguments: literal 4
+    statements: expression_statement new n::O(o);
+      operand: new_expression new n::O(o)
+        initializer: construction -
+          arguments: name o
+    statements: expression_statement new (&o) n::O(1, 2);
+      operand: new_expression new (&o) n::O(1, 2)
+        arguments: unary &o
+          operand: name o
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: declaration_statement n::O (w)(5);
+      declarators: variable_declaration n::O (w)(5);
+        initializer: construction -
+          arguments: literal 5
+    statements: expression_statement static_cast<n::O&&>(o);
+      operand: cast static_cast<n::O&&>(o)
+        operand: name o
+    statements: expression_statement (n::V<int>)3;
+      operand: cast (n::V<int>)3
+        operand: literal 3

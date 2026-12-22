@@ -395,12 +395,12 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 20 | `parent_of` | entity | | V: entity or 0 |
 | 21 | `parameters_of` | function | | B: integers, entities |
 | 22 | `declarations_of` | entity | | B: integers, declarations |
-| 23 | `entity_of` | declaration | | V: entity |
+| 23 | `entity_of` | declaration | | V: entity or 0 |
 | 24 | `lookup_in` | scope | identifier | B: integers, entities |
 | 32 | `references_to` | entity | | B: integers, references |
 | 33 | `referent_of` | reference | | V: entity |
 | 34 | `name_range_of` | declaration or reference | | B: a range (two integers) or nothing |
-| 35 | `extent_of` | reference or expression | | B: a range or nothing |
+| 35 | `extent_of` | any value but an entity | | B: a range or nothing |
 | 36 | `source_text_of` | `r` | | B: bytes |
 | 37 | `is_editable` | `r` | | V: 0 or 1 |
 | 48 | `calls_to` | function | | B: integers, expressions |
@@ -417,10 +417,21 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 82 | `report` | where-kind, a, b, severity | message | V: 0 |
 | 83 | `expect_changed` | value | reason | V: 0 |
 | 84 | `expect_renamed` | entity | new identifier | V: 0 |
+| 96 | `syntax_of` | node | | V: the number of a `syntax` |
+| 97 | `part_of` | node | | V: the number of a `part` |
+| 98 | `parent_node_of` | node | | V: node or 0 |
+| 99 | `children_of` | node | | B: integers, nodes |
+| 100 | `children_in` | node, part number | | B: integers, nodes |
+| 101 | `child_of` | node, part number | | V: node or 0 |
+| 102 | `nodes_of` | syntax number, node or 0 | | B: integers, nodes |
 
 For `report`, where-kind 0 is "no place" (a and b are 0), 1 is a value in
 `a` (b is 0), 2 is a range in `a`, `b`. Any other where-kind, or a nonzero
 integer the where-kind does not take, is `invalid_argument`.
+
+For operations 96 to 102 a "node" argument is any value but an entity
+(§6.9 rule 7), and a part or syntax number that this version does not have
+is no error (§6.9, "Both enumerations are open").
 
 The null handle is the empty code wherever a code is taken, and no group
 wherever a group is taken. An operation whose result is the empty code
@@ -459,6 +470,8 @@ fits the value of convention V. 0 is the null handle of every sort.
 | 4 | expression |
 | 5 | code |
 | 6 | group |
+| 7 | statement |
+| 8 | clause |
 
 A file handle is a nonzero 32-bit number; a range is a file handle and two
 32-bit byte offsets.
@@ -470,8 +483,9 @@ because the header made it. That is all `code_copy`, `report`,
 `source_text_of` and `is_editable` require of a range: only its bytes
 matter to them. `replace` requires more (§7.3 rule 2).
 
-Kind bits (the value of `kind`): bits 0 to 3 are the sort (entity,
-declaration, reference, expression); bits 8 to 13 are namespace, type,
+Kind bits (the value of `kind`): bits 0 to 3, 6 and 7 are the sort
+(entity, declaration, reference, expression, statement, clause; 4 and 5
+stay 0); bits 8 to 13 are namespace, type,
 function, variable, template, parameter; bit 16 is definition; bit 17 is
 call. Other bits are 0.
 
@@ -574,7 +588,7 @@ class info {
 };
 ```
 
-An `info` denotes a piece of the subject unit. It has one of four
+An `info` denotes a piece of the subject unit. It has one of six
 **sorts**:
 
 | Sort | Denotes | Identity |
@@ -582,7 +596,9 @@ An `info` denotes a piece of the subject unit. It has one of four
 | entity | a namespace, type, function, variable, template, parameter, or another thing C++ gives a name or declares | the entity: all its declarations in the unit are one entity |
 | declaration | one declaration of an entity, as written | that declaration |
 | reference | one place where a name is written and denotes an entity; not a declaration's own name | that place |
-| expression | one expression as written. Version 0 produces only call expressions and their arguments | that expression |
+| expression | one expression as written | that expression |
+| statement | one statement as written (§6.9) | that statement |
+| clause | one base specifier, member initializer, lambda capture, template argument or attribute as written (§6.9) | that clause |
 
 1. The sort is a property of the value, asked with §6.2. It is not in the
    C++ type, so that later versions can add sorts and kinds without
@@ -841,6 +857,7 @@ strings, because the subject's names do not exist in the transform unit.
 ```cpp
 consteval bool is_entity(info);      consteval bool is_declaration(info);
 consteval bool is_reference(info);   consteval bool is_expression(info);
+consteval bool is_statement(info);   consteval bool is_clause(info);
 consteval bool is_namespace(info);   consteval bool is_type(info);
 consteval bool is_function(info);    consteval bool is_variable(info);
 consteval bool is_template(info);    consteval bool is_parameter(info);
@@ -849,7 +866,7 @@ consteval bool is_definition(info);  consteval bool is_call(info);
 
 1. Each returns false for a null `info`, and throws `invalid_handle` only
    for a forged one.
-2. Exactly one of the four sort predicates is true of a live `info`.
+2. Exactly one of the six sort predicates is true of a live `info`.
 3. The kind predicates are true only of entities:
 
    | Predicate | True of |
@@ -878,7 +895,7 @@ consteval std::string display_string_of(info);
    entity is declared with; of a reference, the identifier written there.
    It is empty when the name is not an identifier (an operator, a
    constructor, a destructor, a conversion function, an unnamed entity).
-   It throws `wrong_kind` for an expression.
+   It throws `wrong_kind` for an expression, a statement or a clause.
 2. `display_string_of` accepts every live `info` and returns a description
    for a person. Its text is not specified. A transform must not parse it,
    compare it or put it into code.
@@ -906,8 +923,10 @@ consteval info entity_of(info declaration);
    definition; for a namespace, each of its bodies. Empty for an entity
    with no written declaration. Throws `wrong_kind` for another sort and
    `unsupported` for a parameter.
-4. `entity_of`: the entity a declaration declares. Throws `wrong_kind` for
-   another sort.
+4. `entity_of`: the entity a declaration declares. Null for a declaration
+   that declares none, which only the written tree returns (§6.9): a
+   `static_assert`, a template's parameter, an access specifier. Throws
+   `wrong_kind` for another sort.
 
 ### 6.5 References
 
@@ -969,7 +988,7 @@ consteval info referent_of(info reference);
 
 ```cpp
 consteval range name_range_of(info declaration_or_reference);
-consteval range extent_of(info reference_or_expression);
+consteval range extent_of(info reference_or_node);
 consteval std::string source_text_of(range);
 consteval bool is_editable(range);
 ```
@@ -998,7 +1017,8 @@ consteval bool is_editable(range);
 4. `extent_of` returns null when the tokens are not in tier 0 or 1, and
    also when the host cannot establish the first or last token exactly. It
    never returns a range that might be too short or too long. It throws
-   `wrong_kind` for an entity and `unsupported` for a declaration.
+   `wrong_kind` for an entity. For a declaration, a statement and a clause
+   see §6.9 rule 6.
 5. `source_text_of(r)`: the bytes of `r`. Throws `invalid_handle` for a
    null range.
 6. `is_editable(r)`: true exactly when `r` is not null and its file is
@@ -1074,7 +1094,230 @@ Not normative; `kiln-landed-2026-11.md` has the detail and the places.
 | `callee_reference_of` | joining the callee's location to an entry's `range` | a statement in Kiln's specification that the two are equal |
 | `extent_of` of an expression | `Ast::begin_loc`, `Ast::end_loc` | an end that is exact or absent for every expression kind |
 | `source_text_of`, `is_editable` | the source manager; Slip's own ownership | nothing |
+| `syntax_of`, `part_of`, `parent_node_of`, `children_of`, `child_of`, `nodes_of` | the declaration, statement and expression arenas; the declaration-extent, statement-extent and clause-extent tables | the named gaps of §6.9 |
 | tier 1 ranges | the source manager's expansion records (argument or body) | which other uses an argument has (not needed by version 0) |
+
+### 6.9 The written tree
+
+```cpp
+enum class syntax : unsigned;   // what a node is
+enum class part : unsigned;     // which part of its parent a node is
+
+consteval syntax syntax_of(info);
+consteval part part_of(info);
+consteval info parent_node_of(info);
+consteval std::vector<info> children_of(info);
+consteval std::vector<info> children_of(info, part);
+consteval info child_of(info, part);
+consteval std::vector<info> nodes_of(syntax, info within = {});
+consteval range extent_of(info reference_or_node);
+consteval bool is_editable(info reference_or_node);
+```
+
+1. **A node** is an expression, a statement, a declaration or a clause
+   written in one place of the subject unit. A clause is a base specifier,
+   a member initializer, a lambda capture, a template argument or an
+   attribute. The nodes of a unit form a forest: a declaration of the
+   unit's own scope has no parent, every other node has exactly one. What
+   the compiler adds is not a node: an implicit conversion, an implicit
+   `this`, a default argument that is used, a defaulted function's body,
+   the range variables of a `for`. What an instantiation makes is not a
+   node: a template has the nodes of its pattern, once, however often it
+   is instantiated. A node is one `info` however it is reached: the call
+   `calls_to` returns, the argument `arguments_as_written` returns and the
+   child `children_of` returns are equal when they are one expression.
+2. **`syntax_of(n)`**: what `n` is, from the first table below.
+   `syntax::none` for an `info` that is not a node: a reference, and an
+   expression or a declaration the tree does not hold.
+3. **`parent_node_of(n)`** and **`part_of(n)`**: the node `n` is a part
+   of, and which part. Null and `part::none` when it has no parent. Of a
+   reference, `parent_node_of` is the `name` or `member_access` node that
+   writes it, null for a reference written elsewhere (a type name, a
+   qualifier, a base); its `part_of` is `part::none`.
+4. **`children_of(n)`**: the nodes whose parent is `n`, in source order:
+   the order of their tokens after preprocessing.
+   `children_of(n, p)`: those of them that are part `p`. `child_of(n, p)`:
+   the one node that is part `p`; null when there is none, and null when
+   `p` is a part a node may have several of (`arguments` and the values
+   after it), even when there is one. A part that is not written gives
+   null or an empty list, never an error. The operands of an operator are
+   `left` and `right`, whether it is overloaded or not.
+5. **`nodes_of(s)`**: every node of the unit whose `syntax_of` is `s`, a
+   node before its children, siblings in source order.
+   `nodes_of(s, within)`: those in the subtree of the node `within`,
+   `within` itself included; the whole unit for a null `within`. Every
+   node of the unit is in the answer for exactly one value of `syntax`.
+   For `syntax::none` the answer is empty.
+6. **`extent_of(n)`**: from the first byte of the node's first token to
+   the last byte of its last token, under §5.4 and §6.6 rule 4: null when
+   the tokens are not one run of bytes of one file, and when the front end
+   has no exact record of them. Never an approximation.
+   - A statement includes its `;`, a declaration too when it has one. An
+     attribute-specifier before a statement is not in the statement's
+     extent (gap 6); one before a declaration is in the declaration's.
+   - A declaration that is the only one its tokens declare has all of
+     them. Of several (`int a = 1, *b;`, `struct S {} s;`) each has the
+     part that is its own: `a = 1`, `*b`, `struct S {}`, `s`.
+     **Provisional** (§8.4).
+   - The extents of `n`'s children that have one, attributes excepted, lie
+     inside the extent of `n` when it has one, in order and without
+     overlap. Except where one invocation or one file gives several of
+     them: nodes written in the arguments of one macro invocation may have
+     the same bytes, when the replacement list uses an argument twice, and
+     need not be in the arguments' order; a file entered several times
+     gives its bytes each time.
+   - A node written wholly inside one argument of a macro invocation has
+     the argument's bytes. One with tokens of a replacement list has no
+     extent, unless it is the whole of an invocation written in a file
+     and holds an argument's tokens too (tier 0: `NEG(a)` with `#define
+     NEG(x) -x`; not `TWO` with `#define TWO 2`, §5.4 rule 6). A node that holds a preprocessing directive has none: a
+     body with an `#if` or an `#include` in it.
+7. **`is_editable(n)`** is `is_editable(extent_of(n))` (§6.6 rule 6): one
+   range of one file Slip may edit. It says nothing about whether an edit
+   is accepted. **Errors**: every function here except `nodes_of` throws
+   `invalid_handle` for a null `info` and `wrong_kind` for an entity, as
+   does `nodes_of` for a `within` that is an entity.
+8. **Templates. Provisional** (§8.4). A declaration with a template head
+   is one of two shapes. A `template_declaration` has the head's
+   parameters as `template_parameters`, its requires-clause as
+   `condition`, and what it templates as `inner`: a
+   `function_declaration`, a `class_definition`, and so on, with all its
+   own parts. The other shape is the plain declaration.
+
+   | Written | Node | Extent | Extent of `inner` |
+   |---|---|---|---|
+   | a class template, also a member | `template_declaration` | the whole, from `template` | exact: from the class-key to the `;` |
+   | a function, variable or alias template, also a member | `template_declaration` | the whole | null (gap 5) |
+   | a friend class or function template | `template_declaration` | the whole | null (gap 5) |
+   | a member template defined out of its class template, `template <class T> template <class U> void X<T>::m(U) {}` | `template_declaration`; `template_parameters` are the innermost head's | the whole, from the first `template` | as above, by what it is |
+   | a member that is no template defined out of its class template, `template <class T> void X<T>::p() {}` | the plain declaration, without `template_parameters` (gap 7) | the whole, from `template` | no `inner` |
+   | a partial specialisation | the plain declaration, with `template_parameters` and `template_arguments` | the whole, from `template` | no `inner` |
+   | an explicit specialisation | the plain declaration, with `template_arguments` | the whole, from `template` | no `inner` |
+   | an explicit instantiation | `other_declaration`, with `template_arguments` and nothing else | the whole | no `inner` |
+   | a concept | `template_declaration` whose `initializer` is its constraint | the whole | no `inner` |
+
+   An `inner` node of rows 2 and 3 answers no extent and is not editable
+   also where the front end's record happens to be exact, because the API
+   cannot tell those from the others. Its parts are not affected: the
+   parameters, the body and the member initializers of a function
+   template's `inner` have their exact extents.
+9. **What is not a node in this version**, and gives no error: a type and
+   its parts, a declarator, a nested-name-specifier, a macro definition or
+   invocation, a comment, a directive; the name of a structured binding
+   (the declaration is one `other_declaration`); a designator (`.x = 1`
+   has the node `1`); the braces of `T{...}` (the arguments are the
+   construction's own). A class or an enumeration that an
+   elaborated-type-specifier declares in passing (`struct S *p;`) is part
+   of that type, and not a node. A class an alias-declaration defines
+   (`using A = struct { int m; };`) is its `inner`.
+
+**The values of `syntax`** and the parts each has. A node may have any of
+its parts missing. Every declaration and statement, a lambda and a base
+specifier may also have `attributes`.
+
+| Value | Node | Parts |
+|---|---|---|
+| 1 `name` | `x`, `N::x`, `f<int>`, a member named without its object | `template_arguments` |
+| 2 `member_access` | `o.m`, `p->m` | `object`, `template_arguments` |
+| 3 `call` | `f(a)`, `o(a)`; `T(a)` of a dependent callee | `callee`, `arguments`; `object` when the function has an explicit object parameter and the object is written |
+| 4 `construction` | `T(a, b)`, `T{a}`, `(T){a}`; the initializer of `T v(a)`, `T v{a}`, `new T(a)`, `: m(a)` when a constructor is called | `arguments` |
+| 5 `literal` | `1`, `'c'`, `"s"`, `true`, `nullptr`, `1_km` | |
+| 6 `unary` | `-a`, `*p`, `i++`, overloaded or not | `operand` |
+| 7 `binary` | `a + b`, `a == b`, `a, b`, `o->*m`, overloaded or not | `left`, `right` |
+| 8 `assignment` | `a = b`, `a += b`, overloaded or not | `left`, `right` |
+| 9 `conditional` | `a ? b : c`, `a ?: c` | `condition`, `then_branch`, `else_branch` |
+| 10 `cast` | `(T)a`, `static_cast<T>(a)`, `int(a)` | `operand` |
+| 11 `subscript` | `a[i]`, overloaded or not; the object is the one written first | `object`, `arguments` |
+| 12 `lambda` | `[c](int a) { … }` | `captures`, `template_parameters`, `parameters`, `body`; `condition` the head's requires-clause, `operand` the trailing one |
+| 13 `parenthesized` | `(a)` | `operand` |
+| 14 `braced_list` | `{1, 2}` that is not a construction's | `arguments` |
+| 15 `new_expression` | `new (p) T[n]{…}` | `arguments` (the placement), `operand` (the bound), `initializer` |
+| 16 `delete_expression` | `delete p` | `operand` |
+| 17 `this_expression` | `this` | |
+| 18 `throw_expression` | `throw a` | `operand` |
+| 19 `size_query` | `sizeof a`, `sizeof(T)`, `alignof(T)`, `sizeof...(P)` | `operand` when it is an expression |
+| 20 `other_expression` | any other expression, now or later | `arguments` or `operand`; a requires-expression: `parameters`, `arguments`; a statement-expression: `body` |
+| 21 `compound` | `{ … }` | `statements` |
+| 22 `if_statement` | | `init`, `condition` (an expression or a `variable_declaration`), `then_branch`, `else_branch` |
+| 23 `switch_statement` | | `init`, `condition`, `body` |
+| 24 `case_label` | `case 1: s`, `case 1 ... 3: s`, `default: s` | `left`, `right`, `body` |
+| 25 `while_statement` | | `condition`, `body` |
+| 26 `do_statement` | | `body`, `condition` |
+| 27 `for_statement` | | `init`, `condition`, `increment`, `body` |
+| 28 `range_for_statement` | | `init`, `variable`, `operand` (the range), `body` |
+| 29 `return_statement` | | `operand` |
+| 30 `break_statement`, 31 `continue_statement` | | |
+| 32 `goto_statement` | | `operand` of `goto *p` |
+| 33 `label` | `l: s` | `body` |
+| 34 `expression_statement` | `a;` | `operand` |
+| 35 `declaration_statement` | `int a, b;` in a block | `declarators` |
+| 36 `try_block` | a function's too | `member_initializers` (of a constructor's), `body`, `handlers` |
+| 37 `handler` | `catch (E e) { … }` | `variable`, `body` |
+| 38 `null_statement` | `;` | |
+| 39 `other_statement` | any other statement, now or later | by its form |
+| 40 `namespace_definition` | | `members` |
+| 41 `function_declaration` | also a definition, a member, a deduction guide | `operand` (of `explicit(…)`), `template_arguments`, `parameters`, `condition` (the trailing requires-clause), `statements` (its contracts), `member_initializers`, `body` |
+| 42 `variable_declaration` | not of a class | `template_arguments`, `initializer` |
+| 43 `member_declaration` | a data member, static or not | `operand` (a bit-field's width), `initializer` |
+| 44 `class_definition` | also a union | `template_parameters`, `template_arguments`, `bases`, `members` |
+| 45 `enum_definition` | | `enumerators` |
+| 46 `alias_declaration` | `using A = T;`, `typedef T A;` | `inner` (rule 9) |
+| 47 `using_declaration`, 48 `using_directive`, 49 `namespace_alias` | | |
+| 50 `template_declaration` | | rule 8 |
+| 51 `parameter_declaration` | of a function or a template | `initializer`; of a template template parameter, `template_parameters` |
+| 52 `enumerator` | | `initializer` |
+| 53 `other_declaration` | any other declaration, now or later: a class or an enumeration declared and not defined, a `static_assert`, an access specifier, a friend that declares nothing, a linkage specification | `members`, `condition`, `operand`, `template_parameters`, by its form |
+| 54 `member_initializer` | `m(1)`, `B{2}` | `arguments` in a template, `initializer` elsewhere |
+| 55 `base_specifier` | `public B` | |
+| 56 `capture` | `&x`, `this`, `y = 1` | `initializer` |
+| 57 `template_argument` | the `int` of `f<int>` | `operand` when it is an expression |
+| 58 `attribute` | the `nodiscard` of `[[nodiscard]]` | `operand`, for `alignas`, `assume`, `enable_if`, `diagnose_if` |
+
+**The values of `part`**: 0 `none`; one of a node at most: 1 `condition`,
+2 `then_branch`, 3 `else_branch`, 4 `body`, 5 `init`, 6 `increment`,
+7 `callee`, 8 `object`, 9 `left`, 10 `right`, 11 `operand`,
+12 `initializer`, 13 `inner`, 14 `variable`; any number: 15 `arguments`,
+16 `parameters`, 17 `statements`, 18 `members`, 19 `bases`,
+20 `member_initializers`, 21 `enumerators`, 22 `captures`,
+23 `template_arguments`, 24 `template_parameters`, 25 `declarators`,
+26 `attributes`, 27 `handlers`.
+
+**Both enumerations are open.** A later version adds values, gives a node
+that was an `other_…` a value of its own, and adds nodes and parts. The
+number of a value never changes. A transform handles a value it does not
+know: a `switch` over either has a `default`, and a walk goes through
+`children_of(n)`. Any `unsigned` value converts to either enumeration; for
+one this version does not have, `nodes_of` and `children_of` answer an
+empty list and `child_of` null. Each enumeration has one more enumerator,
+reserved and the value of no node, so that a compiler with a warning for
+an enumeration's unhandled values gives it for every `switch` without a
+`default`. Kiln has no such warning today.
+
+**Named gaps.** What the tree does not say yet, because the front end has
+no record of it. Each has its program in
+`crates/slip_script/tests/api/tree/gap-*`; the last column names the
+transformations that need it.
+
+| Gap | Program | Today | Needed by |
+|---|---|---|---|
+| 1 | `int h(const O &); h({o});` | the argument is the node `o`, without an extent (§6.7: it is not all of the argument); the braces are in no node | signature change, extract and inline |
+| 2 | `O a{1};`, `O a(1);`, `: m(1)`, `new (O)(1)` | the `construction` has its arguments and no extent: the record starts at the declared name or the type | loop modernisation, extract and inline |
+| 3 | `TB<1 + 2> v;`, `Nt<1 + 2>::f` | an argument list written in a type or a qualifier is no part of any node, nor are the expressions in it | signature change, code generation |
+| 4 | `int a[g(1) + 1];`, `decltype(g(2)) d;`, `noexcept(g(3))` | the expression is not a node | signature change, extract and inline |
+| 5 | `template <class T> static T f(T);` | no extent for the `inner` of a function, variable, alias or friend template: where the declaration starts after the head is not recorded | signature change, extract and inline, code generation |
+| 6 | `[[likely]] i++;` | the attribute is a child of a statement whose extent does not hold it | none of the reference transformations |
+| 7 | `template <class T> template <class U> void X<T>::m(U) {}` | the outer head's parameters are no nodes; a member that is no template has no `template_parameters` at all | signature change |
+
+Also: the decl-specifiers a group of declarations shares belong to no node
+(rule 6), and a node that holds a directive has no extent (rule 6). An
+expression only the tree returns (one that is no call and no written
+argument) may be refused by `expect_changed` with `unsupported` (§7.5
+rule 2: the host cannot establish its unit); a statement and a clause
+always are.
+
+**Cost.** One host call per question, whatever the size of the unit, and
+a second one for a list of more than 16 (§3.3); the tree is built at the first question of a run that needs
+it, once (§7.6, `api.trees_built`).
 
 ## 7. Effects
 
@@ -1384,8 +1627,8 @@ consteval void report(range where, severity, std::string_view message);
    its job in this subject unit: Slip must not apply the edits of a Slip
    run that has an `error` report unless told to (`--allow-errors`,
    §2.8 rule 4).
-3. The place of an `info` is: for a reference or an expression, its
-   extent; for a declaration, its name; for an entity, the name of its
+3. The place of an `info` is: for a reference, an expression, a
+   statement or a clause, its extent; for a declaration, its name; for an entity, the name of its
    first written declaration. If that is not a range of tier 0 or 1
    (a call that is all of a replacement list, `CALL` with `#define CALL
    f(2)`), the report is attached to the nearest place the host can
@@ -1571,7 +1814,8 @@ Changed := key: KeyId;  place: (file, lo, hi);  reason: text                    
    `api.unresolved_spelling_matches` (§6.5 rule 6),
    `api.one_shot_key_servers` when it is not 0 (key questions of §7.5 a
    subject answered outside the run's own key server, each at the cost
-   of the unit's keys computed again), and one
+   of the unit's keys computed again), `api.trees_built` when it is not 0
+   (1: the run asked for the written tree, §6.9), and one
    `api.op.<name>` per operation that succeeded at least once, counting
    its calls that succeeded. `api.host_calls` counts every call, failed
    ones too: it is the evaluator's number, as `api.steps` and
@@ -1646,6 +1890,7 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
+| `__slip_lib_meta_tree` | `202611L` | §6.9 |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
@@ -1680,6 +1925,8 @@ feature-test macro of its own or is listed here.
 | `parameters_of` applied to an entity | which declaration's parameters an entity has is unsettled in the reflection papers too |
 | `extent_of`, `name_range_of`, `source_text_of` | the names may follow whatever the standard adopts for source ranges |
 | `declarations_of` | no counterpart in standard reflection yet |
+| `extent_of` of a declaration that shares its specifiers with others (§6.9 rule 6) | it changes when types and declarators become nodes |
+| `template_declaration`, `inner`, and which declarations have `template_parameters` (§6.9 rule 8) | the front end does not record every template head yet (§6.9, gaps 5 and 7) |
 
 Everything else in this specification is intended to be carried into the
 stable `v0` unchanged.
@@ -1710,7 +1957,7 @@ Cost model, from Kiln's measurements (`kiln-landed-2026-11.md` §4.4):
 | compiling the transform unit, once per worker process | 50 ms to 1.2 s, by how much of the standard library it includes |
 | `swap_arguments.cpp` (§10.1), per call site | 15 host calls and a few hundred steps: about 2 µs |
 | the same, per subject unit with no site | one run and two `lookup`s: under 1 µs when the name is absent |
-| the host's indexes | built on first use in a run: one pass over the reference table for `references_to`, one walk of the written bodies for `calls_to` |
+| the host's indexes | built on first use in a run: one pass over the reference table for `references_to`, one walk of the written bodies for `calls_to`, one walk of the written declarations for the tree of §6.9 |
 
 4. **What is memoised.** Nothing, by Slip, in version 0. The host builds
    each index at most once per run. Kiln never caches a call that reached
@@ -1841,6 +2088,8 @@ To be created by the work packages named; none exists yet.
 | `crates/slip_kiln/tests/ranges.rs` | §1 unit order; §5.4 tiers 0 and 1 and each case that is neither | WP-084 |
 | `crates/slip_script/tests/subject_references.rs` | §6.5, §6.6: one test per role; one per row of §6.5 rule 4 showing absence and the counter; a leading `::`; editability | WP-085 |
 | `crates/slip_script/tests/subject_calls.rs` | §6.7 rule by rule | WP-086 |
+| `crates/slip_script/tests/subject_tree.rs` and `tests/tree/` | §6.9 against Kiln: what is true of every tree, and the tree of each program | WP-595 |
+| `crates/slip_script/tests/api/tree/` | §6.9 from C++, through the header: the rules, one test per row of rule 8's table, one per named gap | WP-595 |
 | `crates/slip_digest/tests/api_keys.rs` | §7.5 rules 1 to 3: the unit that holds a place, its derived units, the rule of a rename, each refusal | WP-087 |
 | `crates/slip_script/tests/effects.rs` | §7.1 to §7.7 against the fake subject: each piece kind, the sibling rule's conditions one at a time, each throw, identity by content, groups, reports, declared changes, limits | WP-088 |
 | `crates/slip_script/tests/entry.rs` | §2.1 to §2.3: each error of §12 | WP-089 |

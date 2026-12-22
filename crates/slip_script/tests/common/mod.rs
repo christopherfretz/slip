@@ -23,6 +23,7 @@ use slip_script::fake::{
 use slip_script::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use slip_script::syntax::{Part, Syntax};
 use slip_script::wire::Errc;
 
 /// The stack of the thread a transform is compiled on: what the driver
@@ -264,7 +265,7 @@ impl Subject for Liar<'_> {
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc> {
         self.0.declarations(e)
     }
-    fn entity_of(&self, d: Declaration) -> Entity {
+    fn entity_of(&self, d: Declaration) -> Option<Entity> {
         self.0.entity_of(d)
     }
     fn origin(&self, e: Entity) -> Entity {
@@ -299,6 +300,24 @@ impl Subject for Liar<'_> {
     }
     fn arguments(&self, x: Expression) -> Option<Vec<Expression>> {
         self.0.arguments(x)
+    }
+    fn syntax(&self, v: Value) -> Syntax {
+        self.0.syntax(v)
+    }
+    fn part(&self, v: Value) -> Part {
+        self.0.part(v)
+    }
+    fn parent_node(&self, v: Value) -> Option<Value> {
+        self.0.parent_node(v)
+    }
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value> {
+        self.0.children(v, part)
+    }
+    fn child(&self, v: Value, part: Part) -> Option<Value> {
+        self.0.child(v, part)
+    }
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.0.nodes(syntax, within)
     }
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
         self.0.unresolved_named(identifier)

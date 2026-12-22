@@ -1,0 +1,234 @@
+namespace_definition namespace n { int a; namespace { int an; } }
+  members: variable_declaration int a;
+  members: namespace_definition namespace { int an; }
+    members: variable_declaration int an;
+namespace_definition namespace n::m { int b; }
+  members: namespace_definition namespace n::m { int b; }
+    members: variable_declaration int b;
+namespace_alias namespace al = n::m;
+using_directive using namespace n;
+using_declaration using n::a;
+namespace_definition inline namespace il { }
+other_declaration extern "C" int ec(int);
+  members: function_declaration extern "C" int ec(int);
+    parameters: parameter_declaration int
+other_declaration extern "C" { int ec2(); }
+  members: function_declaration int ec2();
+variable_declaration v
+variable_declaration *pv = &v
+  initializer: unary &v
+    operand: name v
+variable_declaration arr[3]
+variable_declaration (*fp)(int) = 0
+  initializer: literal 0
+other_declaration struct S;
+other_declaration enum class E : int;
+enum_definition enum Ea { x1, x2 = 2, x3 };
+  enumerators: enumerator x1
+  enumerators: enumerator x2 = 2
+    initializer: literal 2
+  enumerators: enumerator x3
+class_definition struct [[nodiscard]] B1 { };
+  attributes: attribute nodiscard
+class_definition struct B2 { };
+template_declaration template<class T> struct TB { };
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct TB { };
+class_definition struct D : public B1, private virtual B2, TB<int> { D(); D(int a) : B1(), m(a), n{1} { } explicit D(long) noexcept; ~D() = default; D(const D&) = delete;\n public: int m; int n = 3; int bf : 4; static int s; int f(int p, int q = 2) const; friend void ff(D&); friend struct S; virtual void pv() = 0; operator int(); struct Nest { int k; }; enum { u1 }; typedef int Td; using Al = int; using B1::B1; int o1, *o2; };
+  bases: base_specifier public B1
+  bases: base_specifier private virtual B2
+  bases: base_specifier TB<int>
+  members: function_declaration D();
+  members: function_declaration D(int a) : B1(), m(a), n{1} { }
+    parameters: parameter_declaration int a
+    member_initializers: member_initializer B1()
+      initializer: construction -
+    member_initializers: member_initializer m(a)
+      initializer: name a
+    member_initializers: member_initializer n{1}
+      initializer: braced_list {1}
+        arguments: literal 1
+    body: compound { }
+  members: function_declaration explicit D(long) noexcept;
+    parameters: parameter_declaration long
+  members: function_declaration ~D() = default;
+  members: function_declaration D(const D&) = delete;
+    parameters: parameter_declaration const D&
+  members: other_declaration public:
+  members: member_declaration int m;
+  members: member_declaration int n = 3;
+    initializer: literal 3
+  members: member_declaration int bf : 4;
+    operand: literal 4
+  members: member_declaration static int s;
+  members: function_declaration int f(int p, int q = 2) const;
+    parameters: parameter_declaration int p
+    parameters: parameter_declaration int q = 2
+      initializer: literal 2
+  members: function_declaration friend void ff(D&);
+    parameters: parameter_declaration D&
+  members: other_declaration friend struct S;
+  members: function_declaration virtual void pv() = 0;
+  members: function_declaration operator int();
+  members: class_definition struct Nest { int k; };
+    members: member_declaration int k;
+  members: enum_definition enum { u1 };
+    enumerators: enumerator u1
+  members: alias_declaration typedef int Td;
+  members: alias_declaration using Al = int;
+  members: using_declaration using B1::B1;
+  members: member_declaration o1
+  members: member_declaration *o2
+variable_declaration int D::s = 1;
+  initializer: literal 1
+function_declaration int D::f(int p, int q) const { return p; }
+  parameters: parameter_declaration int p
+  parameters: parameter_declaration int q
+  body: compound { return p; }
+    statements: return_statement return p;
+      operand: name p
+template_declaration template<class T, int N = 3, template<class> class TT = TB> struct Tm { T t[N]; void g(); template<class U> void h(U u) { t; } };
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration int N = 3
+    initializer: literal 3
+  template_parameters: parameter_declaration template<class> class TT = TB
+    template_parameters: parameter_declaration class
+  inner: class_definition struct Tm { T t[N]; void g(); template<class U> void h(U u) { t; } };
+    members: member_declaration T t[N];
+    members: function_declaration void g();
+    members: template_declaration template<class U> void h(U u) { t; }
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U u
+        body: compound { t; }
+          statements: expression_statement t;
+            operand: name t
+function_declaration template<class T, int N, template<class> class TT> void Tm<T, N, TT>::g() { this->t; }
+  body: compound { this->t; }
+    statements: expression_statement this->t;
+      operand: member_access this->t
+        object: this_expression this
+class_definition template<class T> struct Tm<T*, 4> { };
+  template_parameters: parameter_declaration class T
+  template_arguments: template_argument T*
+  template_arguments: template_argument 4
+    operand: literal 4
+class_definition template<> struct Tm<int, 1> { int e; };
+  template_arguments: template_argument int
+  template_arguments: template_argument 1
+    operand: literal 1
+  members: member_declaration int e;
+template_declaration template<class T> T ft(T a) { return a + 1; }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T a
+    body: compound { return a + 1; }
+      statements: return_statement return a + 1;
+        operand: binary a + 1
+          left: name a
+          right: literal 1
+function_declaration template<> int ft<int>(int a) { return a; }
+  template_arguments: template_argument int
+  parameters: parameter_declaration int a
+  body: compound { return a; }
+    statements: return_statement return a;
+      operand: name a
+other_declaration template long ft<long>(long);
+  template_arguments: template_argument long
+other_declaration template struct Tm<int, 5>;
+  template_arguments: template_argument int
+  template_arguments: template_argument 5
+    operand: literal 5
+template_declaration template<class T> int vt = 1;
+  template_parameters: parameter_declaration class T
+  inner: variable_declaration -
+    initializer: literal 1
+template_declaration template<class T> using At = TB<T>;
+  template_parameters: parameter_declaration class T
+  inner: alias_declaration -
+variable_declaration int use = vt<int> + ft(3) + ft<short>(2);
+  initializer: binary vt<int> + ft(3) + ft<short>(2)
+    left: binary vt<int> + ft(3)
+      left: name vt<int>
+        template_arguments: template_argument int
+      right: call ft(3)
+        callee: name ft
+        arguments: literal 3
+    right: call ft<short>(2)
+      callee: name ft<short>
+        template_arguments: template_argument short
+      arguments: literal 2
+template_declaration template<class T> concept C = sizeof(T) > 1;
+  template_parameters: parameter_declaration class T
+  initializer: binary sizeof(T) > 1
+    left: size_query sizeof(T)
+    right: literal 1
+template_declaration template<C T> void cc(T) requires (sizeof(T) > 2);
+  template_parameters: parameter_declaration C T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+    condition: parenthesized (sizeof(T) > 2)
+      operand: binary sizeof(T) > 2
+        left: size_query sizeof(T)
+        right: literal 2
+template_declaration void ab(C auto x);
+  inner: function_declaration -
+    parameters: parameter_declaration C auto x
+class_definition struct Ty { }
+variable_declaration tyv
+class_definition struct { int q; }
+  members: member_declaration int q;
+variable_declaration anon
+class_definition struct { int z; }
+  members: member_declaration int z;
+alias_declaration TdS
+variable_declaration alignas(8) int al8;
+  attributes: attribute alignas(8)
+    operand: literal 8
+variable_declaration [[deprecated("x"), maybe_unused]] int two __attribute__((aligned(16)));
+  attributes: attribute deprecated("x")
+  attributes: attribute maybe_unused
+  attributes: attribute aligned(16)
+    operand: literal 16
+variable_declaration int ((par));
+function_declaration auto tr(int a) -> int;
+  parameters: parameter_declaration int a
+function_declaration int noex() noexcept(sizeof(int) == 4);
+other_declaration static_assert(sizeof(int) == 4);
+  condition: binary sizeof(int) == 4
+    left: size_query sizeof(int)
+    right: literal 4
+template_declaration template<class... Ts> void pk(Ts... ts) { (ts + ...); pk(ts...); sizeof...(ts); }
+  template_parameters: parameter_declaration class... Ts
+  inner: function_declaration -
+    parameters: parameter_declaration Ts... ts
+    body: compound { (ts + ...); pk(ts...); sizeof...(ts); }
+      statements: expression_statement (ts + ...);
+        operand: other_expression (ts + ...)
+          arguments: name ts
+      statements: expression_statement pk(ts...);
+        operand: call pk(ts...)
+          callee: name pk
+          arguments: other_expression ts...
+            operand: name ts
+      statements: expression_statement sizeof...(ts);
+        operand: size_query sizeof...(ts)
+class_definition struct PB { template<class... A> PB(A... a) : x(a...), y{1} {} int x; int y; };
+  members: template_declaration template<class... A> PB(A... a) : x(a...), y{1} {}
+    template_parameters: parameter_declaration class... A
+    inner: function_declaration -
+      parameters: parameter_declaration A... a
+      member_initializers: member_initializer x(a...)
+        arguments: other_expression a...
+          operand: name a
+      member_initializers: member_initializer y{1}
+        initializer: braced_list {1}
+          arguments: literal 1
+      body: compound {}
+  members: member_declaration int x;
+  members: member_declaration int y;
+function_declaration int fd(int (*cb)(int inner), int arrp[4]);
+  parameters: parameter_declaration int (*cb)(int inner)
+  parameters: parameter_declaration int arrp[4]
+variable_declaration TB<TB<int>> nested;
+variable_declaration TB<decltype(v)> dd;

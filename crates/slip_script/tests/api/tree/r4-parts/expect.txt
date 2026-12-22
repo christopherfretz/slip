@@ -1,0 +1,9 @@
+transform <id>
+report - note "a + 3: left a, right 3"
+report - note "child_of(call, arguments): null"
+report - note "children_of(call, arguments)[0]: 1"
+report - note "children_of(call, body): empty"
+report - note "else of the first if: f(2);"
+report - note "else of the second if: null"
+report - note "parts of a do statement: body condition"
+report - note "s + S{}: left s, right S{}"

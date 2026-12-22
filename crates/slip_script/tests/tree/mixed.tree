@@ -1,0 +1,311 @@
+template_declaration template<class T> [[nodiscard]] inline const T* pf(T a);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    attributes: attribute nodiscard
+    parameters: parameter_declaration T a
+template_declaration template<class T> static int sv = 2;
+  template_parameters: parameter_declaration class T
+  inner: variable_declaration -
+    initializer: literal 2
+template_declaration template<class T> using At = T*;
+  template_parameters: parameter_declaration class T
+  inner: alias_declaration -
+class_definition struct Q { template<class U> explicit Q(U); template<class U> friend void fr(U); template<class U> operator U(); };
+  members: template_declaration template<class U> explicit Q(U);
+    template_parameters: parameter_declaration class U
+    inner: function_declaration -
+      parameters: parameter_declaration U
+  members: template_declaration template<class U> friend void fr(U);
+    template_parameters: parameter_declaration class U
+    inner: function_declaration -
+      parameters: parameter_declaration U
+  members: template_declaration template<class U> operator U();
+    template_parameters: parameter_declaration class U
+    inner: function_declaration -
+template_declaration template<class T> requires (sizeof(T) > 1) auto rq(T) -> int;
+  template_parameters: parameter_declaration class T
+  condition: parenthesized (sizeof(T) > 1)
+    operand: binary sizeof(T) > 1
+      left: size_query sizeof(T)
+      right: literal 1
+  inner: function_declaration -
+    parameters: parameter_declaration T
+template_declaration template<class T> struct [[deprecated]] CT;
+  template_parameters: parameter_declaration class T
+  inner: other_declaration struct [[deprecated]] CT;
+    attributes: attribute deprecated
+template_declaration template<class T> auto dv(T) { return 1; }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+    body: compound { return 1; }
+      statements: return_statement return 1;
+        operand: literal 1
+class_definition struct O { int a; O(int); O(const O&); };
+  members: member_declaration int a;
+  members: function_declaration O(int);
+    parameters: parameter_declaration int
+  members: function_declaration O(const O&);
+    parameters: parameter_declaration const O&
+function_declaration int h(const O&);
+  parameters: parameter_declaration const O&
+function_declaration int h2(const O&, int);
+  parameters: parameter_declaration const O&
+  parameters: parameter_declaration int
+function_declaration void vt(...);
+class_definition struct Ag { int x; int y; };
+  members: member_declaration int x;
+  members: member_declaration int y;
+function_declaration int ha(Ag);
+  parameters: parameter_declaration Ag
+function_declaration int hr(const Ag&);
+  parameters: parameter_declaration const Ag&
+function_declaration int hi(const int&);
+  parameters: parameter_declaration const int&
+function_declaration void t(O x, int i, Ag g) { h({x}); h2({x}, 1); h({O{x}}); hr({g}); ha({g}); hi({i}); O a{x}; O b = {x}; O c({x}); }
+  parameters: parameter_declaration O x
+  parameters: parameter_declaration int i
+  parameters: parameter_declaration Ag g
+  body: compound { h({x}); h2({x}, 1); h({O{x}}); hr({g}); ha({g}); hi({i}); O a{x}; O b = {x}; O c({x}); }
+    statements: expression_statement h({x});
+      operand: call h({x})
+        callee: name h
+        arguments: name -
+    statements: expression_statement h2({x}, 1);
+      operand: call h2({x}, 1)
+        callee: name h2
+        arguments: name -
+        arguments: literal 1
+    statements: expression_statement h({O{x}});
+      operand: call h({O{x}})
+        callee: name h
+        arguments: construction -
+          arguments: name x
+    statements: expression_statement hr({g});
+      operand: call hr({g})
+        callee: name hr
+        arguments: name -
+    statements: expression_statement ha({g});
+      operand: call ha({g})
+        callee: name ha
+        arguments: construction {g}
+          arguments: name g
+    statements: expression_statement hi({i});
+      operand: call hi({i})
+        callee: name hi
+        arguments: name -
+    statements: declaration_statement O a{x};
+      declarators: variable_declaration O a{x};
+        initializer: construction -
+          arguments: name x
+    statements: declaration_statement O b = {x};
+      declarators: variable_declaration O b = {x};
+        initializer: construction {x}
+          arguments: name x
+    statements: declaration_statement O c({x});
+      declarators: variable_declaration O c({x});
+        initializer: construction -
+          arguments: name x
+function_declaration void s(int i) { [[unknown::q]] i++; [[]] i++; [[likely, unknown::z]] i--; [[unknown::w]] int k; [[unknown::l]] lab: i++; goto lab; }
+  parameters: parameter_declaration int i
+  body: compound { [[unknown::q]] i++; [[]] i++; [[likely, unknown::z]] i--; [[unknown::w]] int k; [[unknown::l]] lab: i++; goto lab; }
+    statements: expression_statement i++;
+      attributes: attribute unknown::q
+      operand: unary i++
+        operand: name i
+    statements: expression_statement i++;
+      operand: unary i++
+        operand: name i
+    statements: other_statement [[likely, unknown::z]] i--;
+      attributes: attribute likely
+      attributes: attribute unknown::z
+      inner: expression_statement i--;
+        operand: unary i--
+          operand: name i
+    statements: declaration_statement [[unknown::w]] int k;
+      declarators: variable_declaration [[unknown::w]] int k;
+        attributes: attribute unknown::w
+    statements: label lab: i++;
+      attributes: attribute unknown::l
+      body: expression_statement i++;
+        operand: unary i++
+          operand: name i
+    statements: goto_statement goto lab;
+template_declaration template<class T> struct X { template<class U> void m(U); static int z; struct N; };
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct X { template<class U> void m(U); static int z; struct N; };
+    members: template_declaration template<class U> void m(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: member_declaration static int z;
+    members: other_declaration struct N;
+template_declaration template<class T> template<class U> void X<T>::m(U u) { u; }
+  template_parameters: parameter_declaration class U
+  inner: function_declaration -
+    parameters: parameter_declaration U u
+    body: compound { u; }
+      statements: expression_statement u;
+        operand: name u
+variable_declaration template<class T> int X<T>::z = 1;
+  initializer: literal 1
+class_definition template<class T> struct X<T>::N { int k; };
+  members: member_declaration int k;
+variable_declaration int u1 = sizeof(X<int>*);
+  initializer: size_query sizeof(X<int>*)
+variable_declaration X<int>* up = (X<int>*)nullptr;
+  initializer: cast (X<int>*)nullptr
+    operand: literal nullptr
+variable_declaration auto fl = [](X<int> p) -> X<long>* { return nullptr; };
+  initializer: lambda [](X<int> p) -> X<long>* { return nullptr; }
+    parameters: parameter_declaration X<int> p
+    body: compound { return nullptr; }
+      statements: return_statement return nullptr;
+        operand: literal nullptr
+variable_declaration int arr[sizeof(int) + 1];
+function_declaration void ex(int n) { new int[n][3]; int v[n + 1]; static_cast<X<int>*>(up); }
+  parameters: parameter_declaration int n
+  body: compound { new int[n][3]; int v[n + 1]; static_cast<X<int>*>(up); }
+    statements: expression_statement new int[n][3];
+      operand: new_expression new int[n][3]
+        operand: name n
+    statements: declaration_statement int v[n + 1];
+      declarators: variable_declaration int v[n + 1];
+    statements: expression_statement static_cast<X<int>*>(up);
+      operand: cast static_cast<X<int>*>(up)
+        operand: name up
+class_definition struct BF { int k = 1, *l = &k; BF() : k(2), l{} {} BF(int) : BF() {} };
+  members: member_declaration k = 1
+    initializer: literal 1
+  members: member_declaration *l = &k
+    initializer: unary &k
+      operand: name k
+  members: function_declaration BF() : k(2), l{} {}
+    member_initializers: member_initializer k(2)
+      initializer: literal 2
+    member_initializers: member_initializer l{}
+      initializer: braced_list {}
+    body: compound {}
+  members: function_declaration BF(int) : BF() {}
+    parameters: parameter_declaration int
+    member_initializers: member_initializer BF()
+      initializer: construction -
+    body: compound {}
+class_definition struct V : virtual BF { using BF::BF; V() : BF(3) {} };
+  bases: base_specifier virtual BF
+  members: using_declaration using BF::BF;
+  members: function_declaration V() : BF(3) {}
+    member_initializers: member_initializer BF(3)
+      initializer: construction -
+        arguments: literal 3
+    body: compound {}
+template_declaration template<class... T> struct Mix : T... { Mix(T... t) : T(t)... {} };
+  template_parameters: parameter_declaration class... T
+  inner: class_definition struct Mix : T... { Mix(T... t) : T(t)... {} };
+    bases: base_specifier T...
+    members: function_declaration Mix(T... t) : T(t)... {}
+      parameters: parameter_declaration T... t
+      member_initializers: member_initializer T(t)...
+        arguments: name t
+      body: compound {}
+enum_definition enum class Z : unsigned long { a };
+  enumerators: enumerator a
+class_definition struct Bi { int b : 3 = 1; mutable int c; };
+  members: member_declaration int b : 3 = 1;
+    operand: literal 3
+    initializer: literal 1
+  members: member_declaration mutable int c;
+namespace_definition namespace std { template<class E> struct initializer_list { const E* b; decltype(sizeof 0) n; const E* begin() const; const E* end() const; }; }
+  members: template_declaration template<class E> struct initializer_list { const E* b; decltype(sizeof 0) n; const E* begin() const; const E* end() const; };
+    template_parameters: parameter_declaration class E
+    inner: class_definition struct initializer_list { const E* b; decltype(sizeof 0) n; const E* begin() const; const E* end() const; };
+      members: member_declaration const E* b;
+      members: member_declaration decltype(sizeof 0) n;
+      members: function_declaration const E* begin() const;
+      members: function_declaration const E* end() const;
+function_declaration void il(std::initializer_list<int>);
+  parameters: parameter_declaration std::initializer_list<int>
+function_declaration void m2() { il({1, 2}); for (int q : {1, 2}) ; Ag g{.x = 1, .y = {2}}; int m[2][2] = {1, 2, {3}}; auto [p1, p2] = g; if (auto [e, f] = g; e) ; }
+  body: compound { il({1, 2}); for (int q : {1, 2}) ; Ag g{.x = 1, .y = {2}}; int m[2][2] = {1, 2, {3}}; auto [p1, p2] = g; if (auto [e, f] = g; e) ; }
+    statements: expression_statement il({1, 2});
+      operand: call il({1, 2})
+        callee: name il
+        arguments: braced_list {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: range_for_statement for (int q : {1, 2}) ;
+      variable: variable_declaration int q
+      operand: braced_list {1, 2}
+        arguments: literal 1
+        arguments: literal 2
+      body: null_statement ;
+    statements: declaration_statement Ag g{.x = 1, .y = {2}};
+      declarators: variable_declaration Ag g{.x = 1, .y = {2}};
+        initializer: braced_list {.x = 1, .y = {2}}
+          arguments: literal 1
+          arguments: braced_list {2}
+            arguments: literal 2
+    statements: declaration_statement int m[2][2] = {1, 2, {3}};
+      declarators: variable_declaration int m[2][2] = {1, 2, {3}};
+        initializer: braced_list {1, 2, {3}}
+          arguments: literal 1
+          arguments: literal 2
+          arguments: braced_list {3}
+            arguments: literal 3
+    statements: declaration_statement auto [p1, p2] = g;
+      declarators: variable_declaration auto [p1, p2] = g;
+        initializer: name g
+    statements: if_statement if (auto [e, f] = g; e) ;
+      init: declaration_statement auto [e, f] = g;
+        declarators: variable_declaration auto [e, f] = g;
+          initializer: name g
+      condition: name e
+      then_branch: null_statement ;
+variable_declaration gg
+  attributes: attribute unused
+variable_declaration *gh
+function_declaration void (*sig(int a, void (*b)(int)))(int);
+  parameters: parameter_declaration int a
+  parameters: parameter_declaration void (*b)(int)
+other_declaration extern "C++" { namespace w { int o; } }
+  members: namespace_definition namespace w { int o; }
+    members: variable_declaration int o;
+alias_declaration I
+alias_declaration *PI
+other_declaration asm("nop");
+class_definition struct { union { int u; float v; }; }
+  members: class_definition union { int u; float v; };
+    members: member_declaration int u;
+    members: member_declaration float v;
+variable_declaration an
+function_declaration void w3(int i) { if (i) L1: ; switch (i) case 1: i++; for (;;) {} do ; while (0); {} int (*pf2)(int) = nullptr, k(1), j{2}; const auto& rr = i; }
+  parameters: parameter_declaration int i
+  body: compound { if (i) L1: ; switch (i) case 1: i++; for (;;) {} do ; while (0); {} int (*pf2)(int) = nullptr, k(1), j{2}; const auto& rr = i; }
+    statements: if_statement if (i) L1: ;
+      condition: name i
+      then_branch: label L1: ;
+        body: null_statement ;
+    statements: switch_statement switch (i) case 1: i++;
+      condition: name i
+      body: case_label case 1: i++;
+        left: literal 1
+        body: expression_statement i++;
+          operand: unary i++
+            operand: name i
+    statements: for_statement for (;;) {}
+      body: compound {}
+    statements: do_statement do ; while (0);
+      body: null_statement ;
+      condition: literal 0
+    statements: compound {}
+    statements: declaration_statement int (*pf2)(int) = nullptr, k(1), j{2};
+      declarators: variable_declaration (*pf2)(int) = nullptr
+        initializer: literal nullptr
+      declarators: variable_declaration k(1)
+        initializer: literal 1
+      declarators: variable_declaration j{2}
+        initializer: braced_list {2}
+          arguments: literal 2
+    statements: declaration_statement const auto& rr = i;
+      declarators: variable_declaration const auto& rr = i;
+        initializer: name i

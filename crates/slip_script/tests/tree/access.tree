@@ -1,0 +1,182 @@
+class_definition struct S { int m; int& r(); void w() { m = 1; ++(m); (void)this->m; } };
+  members: member_declaration int m;
+  members: function_declaration int& r();
+  members: function_declaration void w() { m = 1; ++(m); (void)this->m; }
+    body: compound { m = 1; ++(m); (void)this->m; }
+      statements: expression_statement m = 1;
+        operand: assignment m = 1
+          left: name m
+          right: literal 1
+      statements: expression_statement ++(m);
+        operand: unary ++(m)
+          operand: parenthesized (m)
+            operand: name m
+      statements: expression_statement (void)this->m;
+        operand: cast (void)this->m
+          operand: member_access this->m
+            object: this_expression this
+function_declaration void byref(int&);
+  parameters: parameter_declaration int&
+function_declaration void byval(int);
+  parameters: parameter_declaration int
+function_declaration void bycref(const int&);
+  parameters: parameter_declaration const int&
+function_declaration void f(bool c, int a, int b, S s, int* p) {\n  (c ? a : (0, b)) = 1; ++(a); byref((a, b)); byval((a, b)); (void)&(c ? a : b); bycref(c ? a : 2); a += (b); (s).m = (a); int& q = (c ? a : b); int v = (a, b);\n  auto l = [&a, b] { a = b; }; sizeof(a); static_cast<void>(a); (a, b); s.r() = 2; *p = a; p[a] = b; return (void)(c ? throw 1 : a); }
+  parameters: parameter_declaration bool c
+  parameters: parameter_declaration int a
+  parameters: parameter_declaration int b
+  parameters: parameter_declaration S s
+  parameters: parameter_declaration int* p
+  body: compound {\n  (c ? a : (0, b)) = 1; ++(a); byref((a, b)); byval((a, b)); (void)&(c ? a : b); bycref(c ? a : 2); a += (b); (s).m = (a); int& q = (c ? a : b); int v = (a, b);\n  auto l = [&a, b] { a = b; }; sizeof(a); static_cast<void>(a); (a, b); s.r() = 2; *p = a; p[a] = b; return (void)(c ? throw 1 : a); }
+    statements: expression_statement (c ? a : (0, b)) = 1;
+      operand: assignment (c ? a : (0, b)) = 1
+        left: parenthesized (c ? a : (0, b))
+          operand: conditional c ? a : (0, b)
+            condition: name c
+            then_branch: name a
+            else_branch: parenthesized (0, b)
+              operand: binary 0, b
+                left: literal 0
+                right: name b
+        right: literal 1
+    statements: expression_statement ++(a);
+      operand: unary ++(a)
+        operand: parenthesized (a)
+          operand: name a
+    statements: expression_statement byref((a, b));
+      operand: call byref((a, b))
+        callee: name byref
+        arguments: parenthesized (a, b)
+          operand: binary a, b
+            left: name a
+            right: name b
+    statements: expression_statement byval((a, b));
+      operand: call byval((a, b))
+        callee: name byval
+        arguments: parenthesized (a, b)
+          operand: binary a, b
+            left: name a
+            right: name b
+    statements: expression_statement (void)&(c ? a : b);
+      operand: cast (void)&(c ? a : b)
+        operand: unary &(c ? a : b)
+          operand: parenthesized (c ? a : b)
+            operand: conditional c ? a : b
+              condition: name c
+              then_branch: name a
+              else_branch: name b
+    statements: expression_statement bycref(c ? a : 2);
+      operand: call bycref(c ? a : 2)
+        callee: name bycref
+        arguments: conditional c ? a : 2
+          condition: name c
+          then_branch: name a
+          else_branch: literal 2
+    statements: expression_statement a += (b);
+      operand: assignment a += (b)
+        left: name a
+        right: parenthesized (b)
+          operand: name b
+    statements: expression_statement (s).m = (a);
+      operand: assignment (s).m = (a)
+        left: member_access (s).m
+          object: parenthesized (s)
+            operand: name s
+        right: parenthesized (a)
+          operand: name a
+    statements: declaration_statement int& q = (c ? a : b);
+      declarators: variable_declaration int& q = (c ? a : b);
+        initializer: parenthesized (c ? a : b)
+          operand: conditional c ? a : b
+            condition: name c
+            then_branch: name a
+            else_branch: name b
+    statements: declaration_statement int v = (a, b);
+      declarators: variable_declaration int v = (a, b);
+        initializer: parenthesized (a, b)
+          operand: binary a, b
+            left: name a
+            right: name b
+    statements: declaration_statement auto l = [&a, b] { a = b; };
+      declarators: variable_declaration auto l = [&a, b] { a = b; };
+        initializer: lambda [&a, b] { a = b; }
+          captures: capture &a
+          captures: capture b
+          body: compound { a = b; }
+            statements: expression_statement a = b;
+              operand: assignment a = b
+                left: name a
+                right: name b
+    statements: expression_statement sizeof(a);
+      operand: size_query sizeof(a)
+        operand: parenthesized (a)
+          operand: name a
+    statements: expression_statement static_cast<void>(a);
+      operand: cast static_cast<void>(a)
+        operand: name a
+    statements: expression_statement (a, b);
+      operand: parenthesized (a, b)
+        operand: binary a, b
+          left: name a
+          right: name b
+    statements: expression_statement s.r() = 2;
+      operand: assignment s.r() = 2
+        left: call s.r()
+          callee: member_access s.r
+            object: name s
+        right: literal 2
+    statements: expression_statement *p = a;
+      operand: assignment *p = a
+        left: unary *p
+          operand: name p
+        right: name a
+    statements: expression_statement p[a] = b;
+      operand: assignment p[a] = b
+        left: subscript p[a]
+          object: name p
+          arguments: name a
+        right: name b
+    statements: return_statement return (void)(c ? throw 1 : a);
+      operand: cast (void)(c ? throw 1 : a)
+        operand: parenthesized (c ? throw 1 : a)
+          operand: conditional c ? throw 1 : a
+            condition: name c
+            then_branch: throw_expression throw 1
+              operand: literal 1
+            else_branch: name a
+template_declaration template<class T> void t(T x, int y) { (y ? x : (x, x)) = y; byref((y)); x.k = y; ++x; }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T x
+    parameters: parameter_declaration int y
+    body: compound { (y ? x : (x, x)) = y; byref((y)); x.k = y; ++x; }
+      statements: expression_statement (y ? x : (x, x)) = y;
+        operand: assignment (y ? x : (x, x)) = y
+          left: parenthesized (y ? x : (x, x))
+            operand: conditional y ? x : (x, x)
+              condition: name y
+              then_branch: name x
+              else_branch: parenthesized (x, x)
+                operand: binary x, x
+                  left: name x
+                  right: name x
+          right: name y
+      statements: expression_statement byref((y));
+        operand: call byref((y))
+          callee: name byref
+          arguments: parenthesized (y)
+            operand: name y
+      statements: expression_statement x.k = y;
+        operand: assignment x.k = y
+          left: member_access x.k
+            object: name x
+          right: name y
+      statements: expression_statement ++x;
+        operand: unary ++x
+          operand: name x
+variable_declaration int arr[(3, 4) + 1 > 0 ? 2 : 3];
+variable_declaration decltype((arr[0], 1)) dd;
+template_declaration template<int N> struct I {};
+  template_parameters: parameter_declaration int N
+  inner: class_definition struct I {};
+variable_declaration I<(true ? 1 : 2)> ii;

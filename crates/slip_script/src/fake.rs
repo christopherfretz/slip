@@ -16,6 +16,7 @@ use crate::host::Out;
 use crate::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use crate::syntax::{Part, Syntax};
 use crate::wire::{self, Errc};
 
 /// A file of the fake subject.
@@ -167,6 +168,20 @@ impl FakeExpression {
     }
 }
 
+/// A node of the written tree (§6.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeNode {
+    /// Not an entity and not a reference.
+    pub value: Value,
+    pub syntax: Syntax,
+    pub part: Part,
+    /// The index in `FakeSubject::nodes` of the parent, below the node's own.
+    pub parent: Option<usize>,
+    /// `extent_of` of a declaration, a statement or a clause (an
+    /// expression's is its own).
+    pub extent: Option<Range>,
+}
+
 /// A subject unit described literally. `Entity(0)` is the global
 /// namespace; files are numbered from 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +191,9 @@ pub struct FakeSubject {
     pub declarations: Vec<FakeDeclaration>,
     pub references: Vec<FakeReference>,
     pub expressions: Vec<FakeExpression>,
+    /// The written tree, a parent before its children, children in source
+    /// order. A statement or a clause is live when a node has it.
+    pub nodes: Vec<FakeNode>,
     /// Ranges inside a macro argument (§5.4 tier 1): a range given out that
     /// lies in one of these has tier 1.
     pub tier1: Vec<Range>,
@@ -219,6 +237,7 @@ impl FakeSubject {
             declarations: Vec::new(),
             references: Vec::new(),
             expressions: Vec::new(),
+            nodes: Vec::new(),
             tier1: Vec::new(),
             both: Vec::new(),
             nearest: Vec::new(),
@@ -314,6 +333,18 @@ impl FakeSubject {
         false
     }
 
+    fn node(&self, v: Value) -> Option<(usize, &FakeNode)> {
+        self.nodes.iter().enumerate().find(|(_, n)| n.value == v)
+    }
+
+    /// Whether node `i` is `top` or below it.
+    fn below(&self, mut i: usize, top: usize) -> bool {
+        while let Some(p) = self.nodes[i].parent.filter(|_| i != top) {
+            i = p;
+        }
+        i == top
+    }
+
     /// The ranges the fake gives out (§5.4).
     fn given_out(&self) -> impl Iterator<Item = Range> + '_ {
         self.declarations
@@ -321,6 +352,7 @@ impl FakeSubject {
             .filter_map(|d| d.name)
             .chain(self.references.iter().flat_map(|r| [r.name, r.extent]).flatten())
             .chain(self.expressions.iter().filter_map(|x| x.extent))
+            .chain(self.nodes.iter().filter_map(|n| n.extent))
     }
 }
 
@@ -336,6 +368,7 @@ impl Subject for FakeSubject {
             Value::Declaration(_) => n < self.declarations.len(),
             Value::Reference(_) => n < self.references.len(),
             Value::Expression(_) => n < self.expressions.len(),
+            Value::Statement(_) | Value::Clause(_) => self.node(v).is_some(),
         }
     }
 
@@ -354,7 +387,7 @@ impl Subject for FakeSubject {
                         0
                     }
                 }
-                Value::Reference(_) => 0,
+                Value::Reference(_) | Value::Statement(_) | Value::Clause(_) => 0,
                 Value::Expression(x) => {
                     if self.expressions[x.0 as usize].call.is_some() {
                         wire::KIND_CALL
@@ -405,9 +438,11 @@ impl Subject for FakeSubject {
     fn identifier(&self, v: Value) -> Option<Vec<u8>> {
         match v {
             Value::Entity(e) => Some(self.ent(e).identifier.clone()),
-            Value::Declaration(d) => Some(self.ent(self.entity_of(d)).identifier.clone()),
+            Value::Declaration(d) => {
+                Some(self.ent(self.declarations[d.0 as usize].entity).identifier.clone())
+            }
             Value::Reference(r) => Some(self.references[r.0 as usize].identifier.clone()),
-            Value::Expression(_) => None,
+            Value::Expression(_) | Value::Statement(_) | Value::Clause(_) => None,
         }
     }
 
@@ -422,9 +457,13 @@ impl Subject for FakeSubject {
         };
         match v {
             Value::Entity(e) => name(e),
-            Value::Declaration(d) => format!("a declaration of {}", name(self.entity_of(d))),
+            Value::Declaration(d) => {
+                format!("a declaration of {}", name(self.declarations[d.0 as usize].entity))
+            }
             Value::Reference(r) => format!("a reference to {}", name(self.referent(r))),
             Value::Expression(x) => format!("expression {}", x.0),
+            Value::Statement(x) => format!("statement {}", x.0),
+            Value::Clause(x) => format!("clause {}", x.0),
         }
     }
 
@@ -435,8 +474,10 @@ impl Subject for FakeSubject {
     fn parameters(&self, v: Value) -> Option<Vec<Entity>> {
         match v {
             Value::Entity(e) => self.ent(e).parameters.clone(),
-            Value::Declaration(d) => self.ent(self.entity_of(d)).parameters.clone(),
-            Value::Reference(_) | Value::Expression(_) => None,
+            Value::Declaration(d) => {
+                self.ent(self.declarations[d.0 as usize].entity).parameters.clone()
+            }
+            _ => None,
         }
     }
 
@@ -450,8 +491,8 @@ impl Subject for FakeSubject {
             .collect())
     }
 
-    fn entity_of(&self, d: Declaration) -> Entity {
-        self.declarations[d.0 as usize].entity
+    fn entity_of(&self, d: Declaration) -> Option<Entity> {
+        Some(self.declarations[d.0 as usize].entity)
     }
 
     fn origin(&self, e: Entity) -> Entity {
@@ -475,7 +516,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Declaration(d) => Ok(self.declarations[d.0 as usize].name),
             Value::Reference(r) => Ok(self.references[r.0 as usize].name),
-            Value::Entity(_) | Value::Expression(_) => Err(Errc::WrongKind),
+            _ => Err(Errc::WrongKind),
         }
     }
 
@@ -484,7 +525,9 @@ impl Subject for FakeSubject {
             Value::Reference(r) => Ok(self.references[r.0 as usize].extent),
             Value::Expression(x) => Ok(self.expressions[x.0 as usize].extent),
             Value::Entity(_) => Err(Errc::WrongKind),
-            Value::Declaration(_) => Err(Errc::Unsupported),
+            Value::Declaration(_) | Value::Statement(_) | Value::Clause(_) => {
+                Ok(self.node(v).and_then(|(_, n)| n.extent))
+            }
         }
     }
 
@@ -516,6 +559,47 @@ impl Subject for FakeSubject {
 
     fn arguments(&self, x: Expression) -> Option<Vec<Expression>> {
         self.expressions[x.0 as usize].call.as_ref().map(|c| c.arguments.clone())
+    }
+
+    fn syntax(&self, v: Value) -> Syntax {
+        self.node(v).map_or(Syntax::None, |(_, n)| n.syntax)
+    }
+
+    fn part(&self, v: Value) -> Part {
+        self.node(v).map_or(Part::None, |(_, n)| n.part)
+    }
+
+    fn parent_node(&self, v: Value) -> Option<Value> {
+        self.node(v).and_then(|(_, n)| n.parent).map(|p| self.nodes[p].value)
+    }
+
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value> {
+        let Some((at, _)) = self.node(v) else { return Vec::new() };
+        self.nodes
+            .iter()
+            .filter(|n| n.parent == Some(at) && part.is_none_or(|p| n.part == p))
+            .map(|n| n.value)
+            .collect()
+    }
+
+    fn child(&self, v: Value, part: Part) -> Option<Value> {
+        self.children(v, Some(part)).first().copied()
+    }
+
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        let top = match within {
+            None => None,
+            Some(v) => match self.node(v) {
+                Some((at, _)) => Some(at),
+                None => return Vec::new(),
+            },
+        };
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, n)| n.syntax == syntax && top.is_none_or(|t| self.below(*i, t)))
+            .map(|(_, n)| n.value)
+            .collect()
     }
 
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
@@ -618,7 +702,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Reference(r) => self.references[r.0 as usize].unit_keys.clone(),
             Value::Expression(x) => self.expressions[x.0 as usize].unit_keys.clone(),
-            Value::Entity(_) | Value::Declaration(_) => Err(Errc::Unsupported),
+            _ => Err(Errc::Unsupported),
         }
     }
 
@@ -646,6 +730,7 @@ impl Subject for FakeSubject {
             Value::Declaration(d) => self.declarations[d.0 as usize].name,
             Value::Reference(r) => self.references[r.0 as usize].extent,
             Value::Expression(x) => self.expressions[x.0 as usize].extent,
+            Value::Statement(_) | Value::Clause(_) => self.node(v).and_then(|(_, n)| n.extent),
         };
         match own {
             Some(r) => PlaceOf::Own(r),

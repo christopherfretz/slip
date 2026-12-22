@@ -1,0 +1,69 @@
+namespace_definition namespace std { template<class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; }; template<class P = void> struct coroutine_handle { static coroutine_handle from_address(void*) noexcept; operator coroutine_handle<>() const noexcept; }; template<> struct coroutine_handle<void> { static coroutine_handle from_address(void*) noexcept; }; }
+  members: template_declaration template<class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+    template_parameters: parameter_declaration class R
+    template_parameters: parameter_declaration class...
+    inner: class_definition struct coroutine_traits { using promise_type = typename R::promise_type; };
+      members: alias_declaration using promise_type = typename R::promise_type;
+  members: template_declaration template<class P = void> struct coroutine_handle { static coroutine_handle from_address(void*) noexcept; operator coroutine_handle<>() const noexcept; };
+    template_parameters: parameter_declaration class P = void
+    inner: class_definition struct coroutine_handle { static coroutine_handle from_address(void*) noexcept; operator coroutine_handle<>() const noexcept; };
+      members: function_declaration static coroutine_handle from_address(void*) noexcept;
+        parameters: parameter_declaration void*
+      members: function_declaration operator coroutine_handle<>() const noexcept;
+  members: class_definition template<> struct coroutine_handle<void> { static coroutine_handle from_address(void*) noexcept; };
+    template_arguments: template_argument void
+    members: function_declaration static coroutine_handle from_address(void*) noexcept;
+      parameters: parameter_declaration void*
+class_definition struct Aw { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+  members: function_declaration bool await_ready() noexcept;
+  members: function_declaration void await_suspend(std::coroutine_handle<>) noexcept;
+    parameters: parameter_declaration std::coroutine_handle<>
+  members: function_declaration int await_resume() noexcept;
+class_definition struct Task { struct promise_type { Task get_return_object(); Aw initial_suspend(); Aw final_suspend() noexcept; void return_value(int); void unhandled_exception(); Aw yield_value(int); }; };
+  members: class_definition struct promise_type { Task get_return_object(); Aw initial_suspend(); Aw final_suspend() noexcept; void return_value(int); void unhandled_exception(); Aw yield_value(int); };
+    members: function_declaration Task get_return_object();
+    members: function_declaration Aw initial_suspend();
+    members: function_declaration Aw final_suspend() noexcept;
+    members: function_declaration void return_value(int);
+      parameters: parameter_declaration int
+    members: function_declaration void unhandled_exception();
+    members: function_declaration Aw yield_value(int);
+      parameters: parameter_declaration int
+function_declaration int g(int);
+  parameters: parameter_declaration int
+function_declaration Task co(int i, Aw a) { int x = co_await a; co_await Aw{}; co_yield g(x); if (i) co_return g(1); for (int k = 0; k < 2; ++k) co_yield k; co_return 2; }
+  parameters: parameter_declaration int i
+  parameters: parameter_declaration Aw a
+  body: compound { int x = co_await a; co_await Aw{}; co_yield g(x); if (i) co_return g(1); for (int k = 0; k < 2; ++k) co_yield k; co_return 2; }
+    statements: declaration_statement int x = co_await a;
+      declarators: variable_declaration int x = co_await a;
+        initializer: other_expression co_await a
+          operand: name a
+    statements: expression_statement co_await Aw{};
+      operand: other_expression co_await Aw{}
+        operand: construction Aw{}
+    statements: expression_statement co_yield g(x);
+      operand: other_expression co_yield g(x)
+        operand: call g(x)
+          callee: name g
+          arguments: name x
+    statements: if_statement if (i) co_return g(1);
+      condition: name i
+      then_branch: other_statement co_return g(1);
+        operand: call g(1)
+          callee: name g
+          arguments: literal 1
+    statements: for_statement for (int k = 0; k < 2; ++k) co_yield k;
+      init: declaration_statement int k = 0;
+        declarators: variable_declaration int k = 0;
+          initializer: literal 0
+      condition: binary k < 2
+        left: name k
+        right: literal 2
+      increment: unary ++k
+        operand: name k
+      body: expression_statement co_yield k;
+        operand: other_expression co_yield k
+          operand: name k
+    statements: other_statement co_return 2;
+      operand: literal 2

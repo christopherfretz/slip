@@ -1,0 +1,102 @@
+other_declaration struct X;
+variable_declaration struct Y *p;
+variable_declaration *q
+variable_declaration *q2
+other_declaration enum E : int;
+class_definition struct S {\n  struct W *w;\n  struct V;\n  friend struct U;\n  friend class T1 *g();\n  friend void known();\n  friend int;\n};
+  members: member_declaration struct W *w;
+  members: other_declaration struct V;
+  members: other_declaration friend struct U;
+  members: function_declaration friend class T1 *g();
+  members: function_declaration friend void known();
+  members: other_declaration friend int;
+function_declaration void known();
+function_declaration void f(struct Q *a);
+  parameters: parameter_declaration struct Q *a
+function_declaration struct R r();
+alias_declaration using I = struct J *;
+alias_declaration using I2 = struct J2 { int a; };
+  inner: class_definition struct J2 { int a; }
+    members: member_declaration int a;
+alias_declaration using I3 = struct { int b; };
+  inner: class_definition struct { int b; }
+    members: member_declaration int b;
+alias_declaration typedef struct O *OP;
+class_definition struct { int c; }
+  members: member_declaration int c;
+variable_declaration anon
+class_definition struct N1 { int d; }
+  members: member_declaration int d;
+variable_declaration n1
+variable_declaration *n2
+function_declaration void h() {\n  struct L *l;\n  if (struct K *k = nullptr) {}\n  struct L2 { int a; } l2;\n  using I4 = struct J4 { int b; };\n  struct L5;\n  enum { A5, B5 } e5;\n}
+  body: compound {\n  struct L *l;\n  if (struct K *k = nullptr) {}\n  struct L2 { int a; } l2;\n  using I4 = struct J4 { int b; };\n  struct L5;\n  enum { A5, B5 } e5;\n}
+    statements: declaration_statement struct L *l;
+      declarators: variable_declaration struct L *l;
+    statements: if_statement if (struct K *k = nullptr) {}
+      condition: variable_declaration struct K *k = nullptr
+        initializer: literal nullptr
+      then_branch: compound {}
+    statements: declaration_statement struct L2 { int a; } l2;
+      declarators: class_definition struct L2 { int a; }
+        members: member_declaration int a;
+      declarators: variable_declaration l2
+    statements: declaration_statement using I4 = struct J4 { int b; };
+      declarators: alias_declaration using I4 = struct J4 { int b; };
+        inner: class_definition struct J4 { int b; }
+          members: member_declaration int b;
+    statements: declaration_statement struct L5;
+      declarators: other_declaration struct L5;
+    statements: declaration_statement enum { A5, B5 } e5;
+      declarators: enum_definition enum { A5, B5 }
+        enumerators: enumerator A5
+        enumerators: enumerator B5
+      declarators: variable_declaration e5
+template_declaration template <class T, bool B> struct M;
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration bool B
+  inner: other_declaration struct M;
+class_definition struct N {\n  template <class U, bool C> friend struct M;\n  template <class U, bool C> friend struct ::M;\n  template <class U> friend void fd(U) {}\n};
+  members: template_declaration template <class U, bool C> friend struct M;
+    template_parameters: parameter_declaration class U
+    template_parameters: parameter_declaration bool C
+    inner: other_declaration -
+  members: other_declaration template <class U, bool C> friend struct ::M;
+    template_parameters: parameter_declaration class U
+    template_parameters: parameter_declaration bool C
+  members: template_declaration template <class U> friend void fd(U) {}
+    template_parameters: parameter_declaration class U
+    inner: function_declaration -
+      parameters: parameter_declaration U
+      body: compound {}
+template_declaration template <class T> struct OO {\n  template <class U> friend void OO<U>::gg();\n  void gg();\n};
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct OO {\n  template <class U> friend void OO<U>::gg();\n  void gg();\n};
+    members: other_declaration template <class U> friend void OO<U>::gg();
+      template_parameters: parameter_declaration class U
+    members: function_declaration void gg();
+variable_declaration int v = 0;
+  initializer: literal 0
+variable_declaration int v1 = __atomic_load_n(&v, 5);
+  initializer: other_expression __atomic_load_n(&v, 5)
+    arguments: unary &v
+      operand: name v
+    arguments: literal 5
+variable_declaration int v2 = __atomic_exchange_n(&v, 1 + 2, 4);
+  initializer: other_expression __atomic_exchange_n(&v, 1 + 2, 4)
+    arguments: unary &v
+      operand: name v
+    arguments: binary 1 + 2
+      left: literal 1
+      right: literal 2
+    arguments: literal 4
+variable_declaration bool v3 = __atomic_compare_exchange_n(&v, &v2, 7, true, 4, 0);
+  initializer: other_expression __atomic_compare_exchange_n(&v, &v2, 7, true, 4, 0)
+    arguments: unary &v
+      operand: name v
+    arguments: unary &v2
+      operand: name v2
+    arguments: literal 7
+    arguments: literal true
+    arguments: literal 4
+    arguments: literal 0
