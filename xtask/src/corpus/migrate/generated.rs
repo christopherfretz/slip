@@ -20,6 +20,8 @@ pub(super) struct Experiment {
     pub manifest: OsString,
     headers: BTreeMap<String, Digest>,
     outside: Option<Value>,
+    // Probe only: generated headers of a dependency that stays are read, not owned.
+    readonly: Vec<PathBuf>,
 }
 
 fn header(p: &Path) -> bool {
@@ -102,7 +104,7 @@ pub(super) fn load(
         })
         .transpose()?;
     owned.extend(headers.keys().map(|name| layout.dir.join(name)));
-    Ok(Some(Experiment { manifest, headers, outside }))
+    Ok(Some(Experiment { manifest, headers, outside, readonly: readonly.to_vec() }))
 }
 
 impl Experiment {
@@ -134,6 +136,9 @@ impl Experiment {
                 let path = Path::new(OsStr::from_bytes(&input.path));
                 let Ok(rel) = path.strip_prefix(&layout.dir) else { continue };
                 if header(rel) {
+                    if self.readonly.iter().any(|p| path.starts_with(p)) {
+                        continue;
+                    }
                     let name = rel.to_str().ok_or("generated path is not UTF8")?;
                     if self.headers.get(name) != Some(&input.content) {
                         return Err(format!("unexpected or stale generated input {name}"));
