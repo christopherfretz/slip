@@ -51,8 +51,11 @@ fn run(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Image 
     for (name, text) in files {
         fs::write(src.join(name), format!("#include \"dep/dep.h\"\n{text}")).unwrap();
     }
-    let tus: Vec<&str> =
-        files.iter().map(|(name, _)| *name).filter(|name| name.ends_with(".cpp")).collect();
+    let tus: Vec<&str> = files
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| name.strip_suffix(".cpp").is_some())
+        .collect();
     let before = link_and_run(&root, &src, &tus, None);
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &tus);
     let at = |name: &str| root.join(name);
@@ -211,9 +214,9 @@ fn wp574_every_way_to_publish_lists_the_reader() {
             wp438_judge::run_with_options(&root, rounds, source, STAY_F, &additional, options);
         assert!(get_str(&summary, "overlay").is_some(), "{tag}: {summary:?}");
         assert_eq!(list(&summary), [("b.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
-        let last = rounds_of(&summary).last().unwrap();
-        let judged = get_u64(last, "m4.rq.cert.post").unwrap_or(0) > 0;
-        assert_eq!(judged, tag != "gate", "{tag}: {last:?}");
+        let round = rounds_of(&summary).last().unwrap();
+        let judged = get_u64(round, "m4.rq.cert.post").unwrap_or(0) > 0;
+        assert_eq!(judged, tag != "gate", "{tag}: {round:?}");
     }
 
     let root = test_root("wp574-route-nothing");
@@ -328,14 +331,12 @@ fn wp574_a_directive_on_two_sides_is_tied() {
 /// it does not fall to the global `E` of another size.
 #[test]
 fn wp574_the_user_of_a_tied_directive_is_requalified() {
-    let a = format!(
-        "struct E {{ char c[2]; }};\n\
-         namespace legacy {{ int f() {{ return 0; }} using namespace n1; }}\n// apart\n// apart\n\
-         namespace legacy {{ using namespace n1; }}\n// apart\n// apart\n\
-         namespace legacy {{ int user() {{ return sizeof(E); }} }}\n\
-         int main() {{ return legacy::user(); }}\n"
-    );
-    both("directive-user", &[("a.cpp", &a)], STAY_F, |image| {
+    let a = "struct E { char c[2]; };\n\
+         namespace legacy { int f() { return 0; } using namespace n1; }\n// apart\n// apart\n\
+         namespace legacy { using namespace n1; }\n// apart\n// apart\n\
+         namespace legacy { int user() { return sizeof(E); } }\n\
+         int main() { return legacy::user(); }\n";
+    both("directive-user", &[("a.cpp", a)], STAY_F, |image| {
         assert_eq!(image.runs, 1);
         let user = "+namespace acme { int user() { return sizeof(::legacy::n1::E); } }";
         assert_eq!(added(image), [user, "+int main() { return acme::user(); }"]);
@@ -381,6 +382,24 @@ fn wp574_a_withdrawn_copy_ties_nothing() {
     assert_eq!(added(&image)[0], "+namespace acme { using namespace ::legacy::detail; }");
     assert_eq!(ties(&image), (0, 0));
     assert_eq!(no_verdict(&image), [("a.cpp".to_owned(), vec!["stale".to_owned()])]);
+}
+
+/// Another file holds a block no cut can split, so its round refuses. The ordinary run
+/// ties once that is settled. The ladders judge the round they fold, and tie at once.
+#[test]
+fn wp574_a_directive_is_tied_beside_a_refused_block() {
+    let unit = "using namespace detail;";
+    let a = format!(
+        "namespace legacy {{ int f() {{ return DEPK(); }} {unit} }}\nint main() {{ return 0; }}\n"
+    );
+    let c = "#define TWO int s() { return 0; } int m() { return 0; }\nnamespace legacy { TWO }\n";
+    let policy = format!("{STAY_F}stay legacy::s\n");
+    let files = [("a.cpp", a.as_str()), ("b.cpp", &moving(unit)), ("c.cpp", c)];
+    both("directive-refusal", &files, &policy, |image| {
+        assert_eq!(added(image), ["+namespace acme { int elsewhere() { return 0; } }"]);
+        assert_eq!(ties(image), (1, 1));
+        accepted(image);
+    });
 }
 
 /// The held copy lies between two movers: it is cut out alone, and both move.

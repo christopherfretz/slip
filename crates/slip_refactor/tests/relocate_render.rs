@@ -12212,13 +12212,13 @@ fn render_wp232r_var_directive_two_files_macro_copy() {
     let b = "#pragma once\n#include \"u.h\"\nnamespace legacy { UX struct M { E y; }; }\n";
     let m = "#include \"a.h\"\n#include \"b.h\"\n\
              int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){{2}}.y.e; }\n";
-    let r = run(
+    let out = run(
         "wp232r_var_udir_two_files_macro",
         &[("u.h", u), ("a.h", a), ("b.h", b), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    assert_macro_tie_keeps_the_mover(&r);
+    assert_macro_tie_keeps_the_mover(&out);
 }
 
 /// Class DU variant: one `static_assert` in a staying and a moving root, where the moving
@@ -12322,7 +12322,7 @@ fn render_wp232r_tu_local_directive_two_tus_no_collision() {
 
 /// Design 232r Q7 (TU-local identity, class DU): the same directive twice in the
 /// unnamed namespace of ONE file, one copy in a staying block and one in a moving
-/// block. One unit id (`local_unit_key(key, x.h)`), so the copies are tied.
+/// block. One unit id (`local_unit_key(key, x.h)`), so the copies are tied, and kept as that file's own.
 #[test]
 fn render_wp232r_tu_local_directive_one_file_collision() {
     let x = "#pragma once\n\
@@ -12339,6 +12339,12 @@ fn render_wp232r_tu_local_directive_one_file_collision() {
     );
     let at = |n| nth_offset(x, "using namespace ::ext;", n);
     assert_tie(&r, ("x.h", at(0)), &[("x.h", at(1))]);
+    // The plan keeps the directive by key and file, not by the file's own unit id.
+    let (stays, id) = (&r.out.stay_set, r.out.directive_ties[0].id);
+    let own = |l: &slip_model::migrate::LocalResident| {
+        slip_model::migrate::local_unit_key(&l.key, &l.file) == id
+    };
+    assert!(stays.local_kept.iter().any(own) && !stays.kept.contains(&id), "{stays:?}");
 }
 
 // --- Re-check c of fix round 2 (design 232r §5.5, the fallback): a pin made in a root

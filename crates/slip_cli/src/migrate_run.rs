@@ -2282,8 +2282,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if a.site_ladders
         && let Some(fold) = &final_fold
     {
-        let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         use std::fmt::Write as _;
+        let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         let _ = write!(share, ", {m} movers, {s} stayers");
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
             let _ = write!(share, ", {p:.1}% moved");

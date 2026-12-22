@@ -423,7 +423,7 @@ mod tests {
             held: BTreeMap::new(),
             winner: Some(Winner {
                 carried: None,
-                no_verdict: Default::default(),
+                no_verdict: BTreeMap::new(),
                 set_id: slip_model::hash::content_digest(&set.to_bytes()),
                 set,
                 final_image: None,
