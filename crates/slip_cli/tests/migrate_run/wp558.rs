@@ -344,3 +344,82 @@ fn wp558_alias_and_using_declaration_have_their_own_paths() {
     assert!(patch.contains("+using acme::Bits;"), "{patch}");
     assert!(!patch.contains("using namespace"));
 }
+
+// The first directive reaches detail::Deep before the dependency reopens
+// detail. Any later lookup here still precedes the second directive.
+fn reopening(label: &str, prefix: &str, old: &str, lookup: &str) -> (Value, String) {
+    let root = test_root(label);
+    let bits = "namespace legacy { struct Bits { unsigned width; };\nnamespace detail { struct Deep { int d; }; } }\n";
+    let body =
+        "template<class F> void each(unsigned n, F f) { detail::Deep d{1}; f(Bits{n + d.d}); }";
+    let header = format!(
+        "#include \"bits.h\"\n{prefix}namespace {{\nusing namespace legacy;\n{body}\n}}\n\
+         #include \"dep/old.h\"\n{lookup}\nnamespace {{ using namespace legacy; }}\n"
+    );
+    let files = [("bits.h", bits), ("shared.h", header.as_str()), ("dep/old.h", old)];
+    let summary = run_with_options(&root, "20", INCLUDE, "", &files, &["--judged-control"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    (summary, patch)
+}
+
+#[test]
+fn wp558_unused_keyless_reopenings_allow_the_new_directive() {
+    let prefix = "namespace other { int q(int); }\n";
+    for (label, inner) in [
+        ("wp558-empty", ""),
+        ("wp558-unused-using", "using other::q;"),
+        ("wp558-unused-alias", "namespace O = other;"),
+    ] {
+        let old = format!("namespace legacy {{ int spare(); namespace detail {{ {inner} }} }}\n");
+        let (summary, patch) = reopening(label, prefix, &old, "");
+        let control = report(&summary).get("judged_control").unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{label}");
+        assert_eq!(get_u64(control, "judgments"), Some(3), "{label}");
+        assert!(control.get("directive_skips").is_none(), "{label}");
+        assert_eq!(
+            patch.lines().filter(|line| line.starts_with("+using namespace")).collect::<Vec<_>>(),
+            ["+using namespace ::acme;"],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn wp558_a_keyed_reopening_keeps_the_old_directive_without_an_extra_lookup() {
+    let old = "namespace legacy { namespace detail { int spare(); } }\n";
+    let (summary, patch) = reopening("wp558-keyed-detail", "", old, "");
+    old_view_in_use(&summary, &patch);
+}
+
+#[test]
+fn wp558_lookups_in_a_reopened_namespace_keep_the_old_directive() {
+    let prefix = "namespace other { int q(int); }\nnamespace alt { struct W {}; }\n";
+    for (label, inner, lookup) in [
+        ("wp558-used-using", "using other::q;", "inline int use() { return detail::q(1); }"),
+        (
+            "wp558-used-alias",
+            "namespace O = other;",
+            "inline int use() { return detail::O::q(1); }",
+        ),
+        (
+            "wp558-used-directive",
+            "using namespace other;",
+            "inline int use() { return detail::q(1); }",
+        ),
+        (
+            "wp558-used-typedef",
+            "typedef alt::W W;",
+            "inline int use() { detail::W w; (void)w; return 0; }",
+        ),
+        (
+            "wp558-used-template",
+            "using other::q;",
+            "template<class T> int use(T t) { return detail::q(t); }",
+        ),
+    ] {
+        let old = format!("namespace legacy {{ namespace detail {{ {inner} }} }}\n");
+        let (summary, patch) = reopening(label, prefix, &old, lookup);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{label}");
+        assert!(patch.is_empty(), "{label}: {patch}");
+    }
+}
