@@ -10,9 +10,10 @@ type Current<D> = Control<<D as Driver>::Image, <D as Driver>::Evidence>;
 type ResultOf<D> =
     Result<Outcome<<D as Driver>::Image, <D as Driver>::Evidence>, <D as Driver>::Error>;
 
-// A B.4 request is about the image with its unit, never the control. Other
-// halves may advance the control before the next generation. Retain the
-// actual bytes needed to recheck E2 before exposing these rows.
+// A refuted unit that also helped a reader. The request for an extra repair
+// is about the image with this unit, never the control. Other halves may
+// advance the control before the next generation. Retain the actual bytes, to
+// check that the readers would still see them before exposing their rows.
 struct Useful {
     unit: Unit,
     control: ImageId,
@@ -404,9 +405,9 @@ impl<D: Driver> Search<'_, D> {
     ) -> Result<(), D::Error> {
         let base = self.driver.files(&control.image);
         let full = self.driver.files(image);
-        // E2 proof for each isolated unit: which readers of the failed trial
-        // see *exactly* its input bytes on that projection? Do not retain the
-        // projected images, or judge them here.
+        // The proof for each unit alone: which readers of the failed trial
+        // see *exactly* their input bytes on its own projection? Do not
+        // retain the projected images, or judge them here.
         let mut matching = BTreeMap::<UnitId, Readers>::new();
         for unit in batch {
             let projected = if batch.len() == 1 {
@@ -446,7 +447,7 @@ impl<D: Driver> Search<'_, D> {
                 charged.entry(only.clone()).or_default().insert(reader);
             } else if suspects.len() < 2 {
                 // The changed bytes only appear when projected together.
-                // No E2 proof for a singleton, so isolate the whole group.
+                // That proves nothing of one unit, so isolate the whole group.
                 suspects.clone_from(&trial.units);
             }
         }

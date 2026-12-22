@@ -34,7 +34,7 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// True for untried content or the one G5 retry after an input changed.
+    /// True for untried content or the one retry after an input changed.
     pub fn available(&self, delta: &Delta) -> bool {
         !matches!(delta, Delta::Insert { kind: "hard_pin", .. })
             && !self.settled.contains(delta)
@@ -44,8 +44,9 @@ impl Ledger {
 
     pub(super) fn collect(&mut self, proposals: Vec<Unit>, compounds: Vec<Unit>) -> Vec<Unit> {
         let mut units = Vec::new();
-        // B.4 is deliberately narrower than a G5 retry. Only the previously
-        // certified compound gets this exception, never its isolated delta.
+        // An extra repair is deliberately narrower than the retry after a
+        // changed input. Only the unit joined with its repair gets this
+        // exception, never the refuted unit alone.
         for unit in compounds {
             for delta in &unit.deltas {
                 add_requests(self.requesters.entry(delta.clone()).or_default(), &unit.requesters);
@@ -145,8 +146,9 @@ impl Ledger {
             }
             self.live.extend(unit.deltas.iter().cloned());
             control.accepted.insert(unit.deltas.clone());
-            // G4 concerns rows actually present on entry. A clear is positive
-            // evidence for keeping the insert, as is an accepted requester.
+            // Only rows present on entry count as requests. One that is gone
+            // is positive evidence for keeping the insert, as is a requester
+            // that is now accepted.
             let requested = unit
                 .requesters
                 .iter()

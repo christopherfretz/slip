@@ -158,7 +158,10 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         units: &[Unit],
     ) -> Result<Option<Self::Image>, Self::Error>;
-    /// Return only the additional repairs for a useful but refuted unit.
+    /// Return only the additional repairs for a useful but refuted unit. The
+    /// two are then tried as one unit, also on an unchanged control. This is
+    /// the one way back for a refuted unit before a file of its readers
+    /// changed.
     /// These rows have been proved on the isolated unit, never on the control.
     fn compound(
         &mut self,
@@ -236,10 +239,12 @@ pub struct Generation {
 /// passed the ordinary publication gate. On an error or any other stop never
 /// publish, though `control` is present. `forward_stop` says why the search
 /// ended: `nothing_to_propose`, `budget`, `rounds_without_judgment`
-/// ([`ROUNDS_WITHOUT_JUDGMENT`]), `judgments_disagreed` or a stop's own name. The cache
-/// drops on return, leaving the control's judgment uniquely owned.
+/// ([`ROUNDS_WITHOUT_JUDGMENT`]), `judgments_disagreed` or a stop's own name.
+/// The cache drops on return, leaving the control's judgment uniquely owned.
 #[derive(Debug)]
 pub struct Outcome<I, E> {
+    /// The last control, published or not. None if the budget was zero,
+    /// since then not even the first image was judged.
     pub control: Option<Control<I, E>>,
     pub ledger: Ledger,
     pub generations: Vec<Generation>,

@@ -270,7 +270,7 @@ fn wp583_two_harmful_only_together_reuse_the_failed_whole_after_accepting_a() {
 }
 
 #[test]
-fn wp583_b8_generation_bound_over_harm_subsets() {
+fn wp583_judgments_of_a_generation_are_bounded_for_every_harmful_subset() {
     for n in 1_u8..=8 {
         for mask in 0_u32..(1 << n) {
             let mut lab = Lab::new(
@@ -383,7 +383,7 @@ fn wp583_atomic_pair_changes_rejected_rows_but_never_regresses_a_reader() {
 }
 
 #[test]
-fn wp583_g4_ineffective_insert_gets_a_judged_withdrawal() {
+fn wp583_ineffective_insert_gets_a_judged_withdrawal() {
     let mut proposal = unit(0);
     proposal.requesters.insert(digest(0), Readers::from([digest(7)]));
     for needed in [false, true] {
@@ -414,7 +414,7 @@ fn wp583_g4_ineffective_insert_gets_a_judged_withdrawal() {
 }
 
 #[test]
-fn wp583_g5_content_allows_one_retry_only_for_a_changed_input() {
+fn wp583_refuted_content_gets_one_retry_only_for_a_changed_input() {
     for related in [false, true] {
         let mut repeated = unit(0);
         repeated.requesters.insert(digest(0), Readers::from([digest(333)]));
@@ -446,7 +446,7 @@ fn wp583_g5_content_allows_one_retry_only_for_a_changed_input() {
 }
 
 #[test]
-fn wp583_b4_extra_repair_only_with_a_useful_refutation_and_only_once() {
+fn wp583_extra_repair_only_with_a_useful_refutation_and_only_once() {
     for (useful, fixed) in [(true, true), (true, false), (false, true)] {
         let mut lab = Lab::new(
             move |bits| {
@@ -504,7 +504,7 @@ fn wp583_declined_projection_and_identical_image_are_never_judged_or_retried() {
 }
 
 #[test]
-fn wp583_b4_does_not_credit_another_units_improvement_or_stale_rows() {
+fn wp583_extra_repair_does_not_credit_another_units_improvement_or_stale_rows() {
     for shared in [true, false] {
         // Shared file: the first solo trial helps reader 0 and harms reader 1.
         // By the next generation the accepted second half changed its inputs.
