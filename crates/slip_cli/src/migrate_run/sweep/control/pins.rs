@@ -360,35 +360,7 @@ impl Projection {
     }
 }
 
-impl Engine<'_, '_> {
-    // Apply every accepted unit atomically by content on the new map.
-    // A disappeared placement may not leave the first half of a repair.
-    fn reapply(&mut self, c: &Control) -> BTreeSet<protocol::UnitId> {
-        let mut lost = BTreeSet::new();
-        for id in &c.accepted {
-            let before = Frame::cached(self.p, &self.initial);
-            for delta in id {
-                if let Some(change) = self.changes.get(delta) {
-                    self.p.restore_nomination(&c.image.frame, self.context.table, change);
-                }
-            }
-            let present = id.iter().all(|d| match self.changes.get(d) {
-                Some(
-                    Change::Step(at, ..)
-                    | Change::Soft { at, .. }
-                    | Change::Anchor(at, ..)
-                    | Change::Pair(at, ..),
-                ) => self.p.ladders.sites.contains_key(at),
-                None => matches!(d, Delta::Withdraw { .. }),
-            });
-            if !present || !self.apply_units(c, &[Unit::new(id.clone())]) {
-                before.restore(self.p);
-                lost.insert(id.clone());
-            }
-        }
-        lost
-    }
-}
+mod replay;
 
 impl Engine<'_, '_> {
     // A rejected trial cannot modify the stored control. Once the queue
@@ -413,12 +385,14 @@ impl Engine<'_, '_> {
             .retain(|k| !self.pins.kept.contains(k) && !batch.iter().any(|f| f.keys.contains(k)));
         let c = search.control.as_mut().expect("retreat follows a control");
         let before = c.rejected();
-        let lost = self.reapply(c);
+        let replay = self.reapply(c, &target);
         let mut regressed = Readers::new();
         let mut round = None;
         let mut decision = "unavailable";
         let mut growth = Keys::new();
-        if complete && let Some(image) = self.prepare(None)? {
+        if !replay.can_judge() {
+            decision = "trial_declined";
+        } else if complete && let Some(image) = self.prepare(None)? {
             let advertised = image.id;
             let mut answer = self.evaluate(&image, None)?;
             search.judgments += 1;
@@ -454,13 +428,14 @@ impl Engine<'_, '_> {
                 c.id = id;
                 c.judgment = Rc::new(answer);
                 c.image = image;
-                c.accepted.retain(|id| !lost.contains(id));
+                c.accepted.retain(|id| !replay.retired.contains(id));
                 self.pins.kept.clone_from(&target);
                 decision = "kept";
             }
         }
         for f in &batch {
-            let mut event = f.event(decision, self.pins.cap, round, &lost, &regressed);
+            let mut event = f.event(decision, self.pins.cap, round, &replay.lost, &regressed);
+            replay.report(&mut event);
             if !additions.is_empty()
                 && let Value::Object(fields) = &mut event
             {
