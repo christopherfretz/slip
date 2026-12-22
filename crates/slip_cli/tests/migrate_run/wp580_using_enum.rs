@@ -40,6 +40,26 @@ impl Ran {
         rounds.iter().filter_map(|r| get_u64(r, "pins_added")).sum()
     }
 
+    /// The cause of the frozen observer and the round that froze it, or `None`
+    /// when the run froze nothing. `verify_rejected`: verify refused the round's
+    /// edits. A refusal's reason: the refused site had no pin.
+    fn frozen(&self) -> Option<(&str, u64)> {
+        let frozen = get_field(&self.summary, "frozen_observers").and_then(Value::as_array);
+        frozen
+            .and_then(|f| f.first())
+            .map(|f| (get_str(f, "cause").unwrap(), get_u64(f, "first_failed_round").unwrap()))
+    }
+
+    /// Per round, the refused sites whose only movers are no units.
+    fn no_unit_holder(&self) -> Vec<Option<u64>> {
+        let rounds = get_field(&self.summary, "rounds").and_then(Value::as_array).unwrap();
+        rounds
+            .iter()
+            .map(|r| get_field(r, "requalify_refusals"))
+            .map(|r| r.and_then(|r| get_u64(r, "m4.rq.pin_none.no_unit_holder")))
+            .collect()
+    }
+
     /// The names verify finds still in the old root, though no kept list has them.
     fn stale(&self) -> Vec<&str> {
         let agreement = get_field(&self.report, "agreement").unwrap();
@@ -272,33 +292,160 @@ fn wp580_a_name_is_declined_with_its_using_enum() {
     }
 }
 
-/// Known limit, the same for both declarations that can introduce the name: a
-/// using-declaration of a scoped enumeration's enumerator found through a
-/// shadow is read as a name of a local scope and not respelled. The enumeration
-/// is pinned, never the shadow of a `using enum`, so the run ends; it edits
-/// nothing.
+/// The shadow of a using-declaration is a unit and a pin, as before: only the
+/// shadow of a `using enum` is none. The macro body names `legacy::a` and
+/// `legacy::k`, whose units stay, and the enumeration moves: with the
+/// declaration unpinned, it is the enumeration that stays and nothing moves.
+#[test]
+fn wp580_the_shadow_of_a_using_declaration_is_a_pin() {
+    let ns = "#define NS legacy\n";
+    let k = "namespace legacy { int k() { return 0; } }";
+    let (e, f) = ("enum class E { a = 4 };", "namespace d { inline int a() { return 4; } }");
+    let run = |tag: &str, source: &str, result: &str, pins: u64, added: &[&str]| {
+        let run = ran(tag, &[], source, result, "");
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.pins_added(), pins, "{tag}: {:?}", run.summary);
+        assert_eq!(run.added(), added, "{tag}: {}", run.patch);
+        wp343_verified(tag, &run.report, &run.patch);
+    };
+    run(
+        "shadow-enumerator",
+        &format!(
+            "{ns}namespace legacy {{ {e} }}\n{APART}namespace legacy {{ using E::a; }}\n{APART}{k}"
+        ),
+        "NS::a) + NS::k(",
+        2,
+        &["namespace acme { enum class E { a = 4 }; }", "namespace legacy { using ::acme::E::a; }"],
+    );
+    run(
+        "shadow-function",
+        &format!(
+            "{ns}namespace legacy {{ {f} }}\n{APART}namespace legacy {{ using d::a; }}\n{APART}{k}"
+        ),
+        "NS::a() + legacy::k()",
+        1,
+        &[
+            "namespace acme { namespace d { inline int a() { return 4; } } }",
+            "namespace legacy { using ::acme::d::a; }",
+            "namespace acme { int k() { return 0; } }",
+            "int main() { return static_cast<int>(NS::a() + acme::k()); }",
+        ],
+    );
+    // The twin of `wp580_limit_a_shadow_that_is_the_only_mover_is_no_pin`.
+    run(
+        "shadow-only-mover",
+        "namespace ext { enum class E { a = 4 }; }\n\
+         namespace legacy { using ext::E::a; int k() { return 0; } }\n\
+         namespace other { using legacy::a; }",
+        "other::a) + legacy::k(",
+        2,
+        &[
+            "namespace acme { } namespace legacy { using ext::E::a; } \
+             namespace acme { int k() { return 0; } }",
+            "int main() { return static_cast<int>(other::a) + acme::k(); }",
+        ],
+    );
+}
+
+/// The two declarations that can introduce `legacy::a`, in the root with the
+/// scoped enumeration.
+const INTRODUCED: [(&str, &str); 2] = [("enum", "using enum E;"), ("declaration", "using E::a;")];
+
+/// Known limit, older than the `using enum` rule: a using-declaration of a scoped
+/// enumeration's enumerator found through a shadow is read as a name of a local
+/// scope and not respelled. Refused (`route_unseen`), it pins the enumeration, and
+/// with `using E::a;` the declaration too, so nothing here moves. After another
+/// declaration of the name (`both`) the ladders propose the edit, and verify
+/// rejects it.
 #[test]
 fn wp580_limit_a_using_declaration_of_the_introduced_enumerator() {
-    for (tag, declaration) in [("enum", "using enum E;"), ("declaration", "using E::a;")] {
+    let used = "using legacy::a;";
+    let both = "using enum legacy::E; using legacy::a;";
+    let rejected = Some(("verify_rejected", 1));
+    for (tag, declaration, other, pins, judged) in [
+        ("enum", INTRODUCED[0].1, used, 1, (1, None)),
+        ("declaration", INTRODUCED[1].1, used, 3, (2, None)),
+        ("both", INTRODUCED[0].1, both, 1, (0, rejected)),
+    ] {
         let source = format!(
             "namespace legacy {{ enum class E {{ a = 4 }}; {declaration} }}\n\
-             namespace other {{ using legacy::a; }}"
+             namespace other {{ {other} }}"
         );
         for (mode, options) in MODES {
             let run = ran(&format!("limit-{tag}-{mode}"), options, &source, "other::a", "");
             assert_eq!(run.patch, "", "{tag}-{mode}");
             // The ladders judge the site instead of refusing it in the first round.
-            let (stop, refused) =
-                if mode == "ladders" { ("base_verified", None) } else { ("refusal_free", Some(1)) };
+            let (stop, refused, (pins, frozen)) = if mode == "ladders" {
+                ("base_verified", None, judged)
+            } else {
+                ("refusal_free", Some(1), (pins, None))
+            };
             assert_eq!(run.stop(), stop, "{tag}-{mode}: {:?}", run.summary);
             assert_eq!(run.refused("route_unseen"), refused, "{tag}-{mode}: {:?}", run.summary);
+            assert_eq!(run.pins_added(), pins, "{tag}-{mode}: {:?}", run.summary);
+            assert_eq!(run.frozen(), frozen, "{tag}-{mode}: {:?}", run.summary);
         }
     }
 }
 
+/// The same limit where no site is refused: before a `using enum` of the same
+/// name, and in a block. Nothing is pinned, the first round's edits are wrong, and
+/// verify alone rejects them, so nothing is published.
+#[test]
+fn wp580_limit_only_verify_stops_a_using_declaration_that_is_not_refused() {
+    let first = "namespace other { using legacy::a; using enum legacy::E; }";
+    let block = "int f() { using legacy::a; return static_cast<int>(a); }";
+    for (tag, declaration, used, result, stop) in [
+        ("first", INTRODUCED[0].1, first, "other::a", "verify_rejected"),
+        ("block-enum", INTRODUCED[0].1, block, "f()", "verify_rejected"),
+        ("block-declaration", INTRODUCED[1].1, block, "f()", "base_verified"),
+    ] {
+        let source =
+            format!("namespace legacy {{ enum class E {{ a = 4 }}; {declaration} }}\n{used}");
+        for (mode, options) in MODES {
+            let run = ran(&format!("unrefused-{tag}-{mode}"), options, &source, result, "");
+            let stop = if mode == "ladders" { "base_verified" } else { stop };
+            assert_eq!(run.patch, "", "{tag}-{mode}");
+            assert_eq!(run.stop(), stop, "{tag}-{mode}: {:?}", run.summary);
+            assert_eq!(run.refused("route_unseen"), None, "{tag}-{mode}: {:?}", run.summary);
+            assert_eq!(run.pins_added(), 0, "{tag}-{mode}: {:?}", run.summary);
+            let frozen = Some(("verify_rejected", 1));
+            assert_eq!(run.frozen(), frozen, "{tag}-{mode}: {:?}", run.summary);
+        }
+    }
+}
+
+/// The same limit beside a function in its own part of the root: the function
+/// moves. With `using E::a;` every pinned unit is kept and the image verifies; a
+/// `using enum` that stays is in no kept list, so verify reports it.
+#[test]
+fn wp580_limit_a_function_moves_beside_the_unmoved_using_declaration() {
+    for ((tag, declaration), pins, stale) in
+        [(INTRODUCED[0], 1, &["legacy::E", "legacy::a"][..]), (INTRODUCED[1], 3, &[])]
+    {
+        let source = format!(
+            "namespace legacy {{ enum class E {{ a = 4 }}; {declaration} }}\n\
+             namespace other {{ using legacy::a; }}\n{APART}\
+             namespace legacy {{ int k() {{ return 0; }} }}"
+        );
+        let run = ran(&format!("beside-{tag}"), &[], &source, "other::a) + legacy::k(", "");
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.pins_added(), pins, "{tag}: {:?}", run.summary);
+        let moved = [
+            "namespace acme { int k() { return 0; } }",
+            "int main() { return static_cast<int>(other::a) + acme::k(); }",
+        ];
+        assert_eq!(run.added(), moved, "{tag}: {}", run.patch);
+        let verdict = if stale.is_empty() { "verified" } else { "not_verified" };
+        assert_eq!(get_str(&run.report, "verdict"), Some(verdict), "{tag}: {:?}", run.report);
+        assert_eq!(run.stale(), stale, "{tag}: {:?}", run.report);
+    }
+}
+
 /// The same limit with the enumeration outside the root: the shadow is all the
-/// refused name could pin, so the site has no pin (`no_unit_holder`) and the run
-/// ends with no edit, where a pin of the shadow stopped it (`unit_unknown`).
+/// refused name could pin, so the site has no pin (`no_unit_holder`), which
+/// freezes the observer before any edit, and `legacy::k` does not move either. A
+/// pin of the shadow stopped the run (`unit_unknown`).
 #[test]
 fn wp580_limit_a_shadow_that_is_the_only_mover_is_no_pin() {
     let source = "namespace ext { enum class E { a = 4 }; }\n\
@@ -306,8 +453,36 @@ fn wp580_limit_a_shadow_that_is_the_only_mover_is_no_pin() {
                   namespace other { using legacy::a; }";
     let run = ran("only-mover", &[], source, "other::a) + legacy::k(", "");
     assert_eq!(run.patch, "");
+    assert_eq!(run.stop(), "verify_rejected", "{:?}", run.summary);
     assert_eq!(run.refused("route_unseen"), Some(1), "{:?}", run.summary);
     assert_eq!(run.pins_added(), 0, "{:?}", run.summary);
+    assert_eq!(run.no_unit_holder(), [Some(1), None], "{:?}", run.summary);
+    assert_eq!(run.frozen(), Some(("route_unseen", 1)), "{:?}", run.summary);
+}
+
+/// Known limit: a name found through a `using enum` that cannot be edited cannot
+/// keep the declaration, which has no unit. The pin of its other movers does not
+/// help when the enumeration is elsewhere: the site is left with no pin, which
+/// freezes the observer, and `legacy::k` does not move either.
+#[test]
+fn wp580_limit_a_name_that_cannot_be_edited_does_not_keep_its_using_enum() {
+    let k = "namespace legacy { int k() { return 0; } }";
+    for (tag, enumeration, declaration, pins, causes, round) in [
+        ("outside", "ext", "using enum ext::E;", 0, &[Some(1), Some(1)][..], 1),
+        ("apart", "legacy", "using enum E;", 1, &[None, Some(1), Some(1)], 2),
+    ] {
+        let source = format!(
+            "namespace {enumeration} {{ enum class E {{ a = 4 }}; }}\n{APART}\
+             namespace legacy {{ {declaration} }}\n{APART}{k}"
+        );
+        let run =
+            ran(&format!("uneditable-{tag}"), &[], &source, "legacy::/*c*/a) + legacy::k(", "");
+        assert_eq!(run.patch, "", "{tag}");
+        assert_eq!(run.stop(), "verify_rejected", "{tag}: {:?}", run.summary);
+        assert_eq!(run.pins_added(), pins, "{tag}: {:?}", run.summary);
+        assert_eq!(run.no_unit_holder(), causes, "{tag}: {:?}", run.summary);
+        assert_eq!(run.frozen(), Some(("comment_in_name", round)), "{tag}: {:?}", run.summary);
+    }
 }
 
 /// Known limit (`using_enum_unkept`, `spec/migrate.md` §5.2): the text of a

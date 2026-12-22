@@ -401,7 +401,8 @@ pub(super) struct Movers {
     /// The keys and display names, sorted, deduped.
     pub(super) keys: Vec<(Digest, String)>,
     /// Whether a moving declaration was left out because it is no unit
-    /// ([`no_unit`]): a namespace or the translation unit (WP-378).
+    /// ([`no_unit`]): a namespace or the translation unit (WP-378), or a
+    /// `using enum`'s shadow (WP-580).
     pub(super) set_aside: bool,
     /// Whether a unit was left out because the basis keeps it already (it
     /// stays): a pin set with no mover and this set can name no pin that
