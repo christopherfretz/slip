@@ -155,8 +155,11 @@ struct Use {
     /// Kiln's using-directive path of the row (`spec/ast.md` §18.16.4; WP-245).
     udir: DirectivePath,
     /// True iff the Kiln row carries a lookup-route set (`spec/ast.md` §18.16).
-    /// Such rows are held by `holds.rs` (fact kind 7) instead of WJ2's holder tie.
+    /// Such rows are held by `holds.rs` (fact kind 7) instead of WJ2's holder tie
+    /// only when `holds::row_held_by_routes` is true.
     has_routes: bool,
+    /// True iff the Kiln row carries an ADL candidate set (`spec/ast.md` §18.16).
+    has_adl: bool,
 }
 
 /// Every resolved written reference, as relocate reads it: each main-table entry with
@@ -178,6 +181,7 @@ fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
             how,
             udir: DirectivePath::from_kiln(ast.udir_path_status(id)),
             has_routes: refs.route_set_id(id).is_some(),
+            has_adl: refs.adl_set(id).is_some(),
         })
     });
     let rows = refs.specs().filter_map(move |(_, row)| {
@@ -191,6 +195,7 @@ fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
             how,
             udir: DirectivePath::from_kiln(ast.spec_udir_path_status(row)),
             has_routes: row.routes.is_some(),
+            has_adl: refs.spec_adl_set(row).is_some(),
         })
     });
     entries.chain(rows)
@@ -276,6 +281,7 @@ pub(super) fn use_ties(
                     how,
                     udir: DirectivePath::Absent,
                     has_routes: false,
+                    has_adl: false,
                 },
             ));
         }
@@ -325,11 +331,21 @@ fn use_tie(
         let redecls = redecls.get_or_insert_with(|| AliasRedecls::build(ast));
         alias_ties(ast, sm, keys, ns_cache, file_cache, params, redecls, out, r, e.qualifier)?;
     }
-    // Design 227r §2.7: uses whose Kiln row carries an unqualified/ADL
-    // lookup-route set are held by `holds.rs` (fact kind 7, `found: pinned`),
-    // not tied here. Qualified namespace routes (Kiln WP-4142) are outside
-    // `holds.rs` and keep WJ2's `relative_qualifier` holder tie below.
-    if u.has_routes && u.how != RefLookup::Qualified && e.qualifier == RefQualifier::NONE {
+    // Design 227r §2.7 & WP-557: uses whose Kiln row carries a lookup-route set
+    // are skipped here only when `holds.rs` holds them through those routes.
+    // Rows outside kind 7 (qualified namespace routes, unqualified Nns/directive
+    // rows, and unqualified non-function rows without ADL) keep WJ2's tie.
+    if u.has_routes
+        && super::holds::row_held_by_routes(
+            ast,
+            e.qualifier != RefQualifier::NONE,
+            u.how,
+            Some(e.role),
+            u.has_adl,
+            false,
+            Some(u.entity),
+        )
+    {
         return Ok(());
     }
     let holder_tie = match u.how {
@@ -1580,5 +1596,148 @@ mod tests {
                 && alias_err.contains("no written-reference row"),
             "missing alias_refs row: {alias_err}"
         );
+    }
+
+    #[test]
+    fn wp557_unqualified_nns_and_type_with_routes_keep_wj2_tie() {
+        use slip_model::migrate::{FACT_KIND_LOOKUP_HOLDS, MigrateRule};
+        use slip_model::transform::Ownership;
+        use std::collections::BTreeSet;
+
+        let src = r"
+namespace legacy {
+template <class T> requires ([] { return true; }()) struct C { using Inner = int; };
+struct NnsUser { C<int>::Inner v; };
+struct TypeUser { C<int> c; };
+}
+";
+        let exe = std::env::current_exe().unwrap();
+        let tree =
+            Tree::new(exe.parent().unwrap(), "wp557-nns-type", &[("main.cpp", src.as_bytes())])
+                .unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let refs = &ast.written_refs;
+                let mut saw_nns_routes = false;
+                let mut saw_template_routes = false;
+                for (id, e) in refs.iter() {
+                    if e.qualifier == RefQualifier::NONE && refs.route_set_id(id).is_some() {
+                        if e.role == RefRole::Nns {
+                            saw_nns_routes = true;
+                        }
+                        if e.role == RefRole::Template {
+                            saw_template_routes = true;
+                        }
+                    }
+                }
+                assert!(saw_nns_routes, "WP-5497 must record routes on unqualified Nns row");
+                assert!(
+                    saw_template_routes,
+                    "WP-5497 must record routes on unqualified Template row"
+                );
+
+                let sp = |f: slip_kiln::kiln::source::FileId| {
+                    unit.real_path(f).unwrap_or_default().to_vec()
+                };
+                let inp =
+                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
+                let mut keys = Keys::new(&inp);
+                let mut ns_cache = NsCache::new(&rule);
+                let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
+                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
+                let mut file_cache = FileCache::new(&ownership, &sp);
+                let mut hold_ties = FriendTies::default();
+                let facts = super::super::holds::collect(
+                    unit,
+                    &rule,
+                    &mut keys,
+                    &mut ns_cache,
+                    &mut file_cache,
+                    &mut hold_ties,
+                )
+                .unwrap();
+                let hold_rows: usize =
+                    facts.into_rows().filter(|(_, row)| row.kind == FACT_KIND_LOOKUP_HOLDS).count();
+                assert_eq!(
+                    hold_rows, 0,
+                    "holds.rs must skip unqualified non-function Nns/Type rows"
+                );
+                let mut wj2_ties = FriendTies::default();
+                use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut wj2_ties).unwrap();
+                let tied: usize = wj2_ties.by_keyless_unit.values().map(BTreeSet::len).sum();
+                assert_eq!(
+                    tied, 2,
+                    "both NnsUser and TypeUser must be WJ2-tied to keyless C: {:?}",
+                    wj2_ties.by_keyless_unit
+                );
+            })
+            .unwrap();
+        res.unwrap();
+    }
+
+    #[test]
+    fn wp557_unqualified_non_member_function_with_routes_is_held_and_skips_wj2() {
+        use slip_model::migrate::{FACT_KIND_LOOKUP_HOLDS, MigrateRule};
+        use slip_model::transform::Ownership;
+
+        let src = r"
+namespace legacy {
+template <class T> requires ([] { return true; }()) int rf(T x) { return x; }
+int caller() { return rf(1); }
+}
+";
+        let exe = std::env::current_exe().unwrap();
+        let tree =
+            Tree::new(exe.parent().unwrap(), "wp557-fn", &[("main.cpp", src.as_bytes())]).unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sp = |f: slip_kiln::kiln::source::FileId| {
+                    unit.real_path(f).unwrap_or_default().to_vec()
+                };
+                let inp =
+                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
+                let mut keys = Keys::new(&inp);
+                let mut ns_cache = NsCache::new(&rule);
+                let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
+                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
+                let mut file_cache = FileCache::new(&ownership, &sp);
+                let mut hold_ties = FriendTies::default();
+                let facts = super::super::holds::collect(
+                    unit,
+                    &rule,
+                    &mut keys,
+                    &mut ns_cache,
+                    &mut file_cache,
+                    &mut hold_ties,
+                )
+                .unwrap();
+                let hold_rows: usize =
+                    facts.into_rows().filter(|(_, row)| row.kind == FACT_KIND_LOOKUP_HOLDS).count();
+                assert!(
+                    hold_rows > 0,
+                    "holds.rs must hold unqualified non-member function call rf(1)"
+                );
+                let mut wj2_ties = FriendTies::default();
+                use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut wj2_ties).unwrap();
+                assert!(
+                    wj2_ties.by_keyless_unit.is_empty(),
+                    "WJ2 must skip unqualified non-member function rows held by holds.rs: {:?}",
+                    wj2_ties.by_keyless_unit
+                );
+            })
+            .unwrap();
+        res.unwrap();
     }
 }

@@ -1907,37 +1907,44 @@ mod tests {
         ";
         std::fs::write(root.join("main.cpp"), src).unwrap();
         let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
-        let options = ParseOptions {
-            pp_record: true,
-            written: true,
-            discard_marks: true,
-            ..Default::default()
-        };
-        let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
-            let refs = &unit.ast().written_refs;
-            assert!(refs.subst_discard_marked_len() > 0);
-            assert!(
-                refs.spec_misses()
-                    .iter()
-                    .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
-            );
-            (unit.verify_snapshot().unwrap(), refs.spec_misses().to_vec(), unit.private_main_file())
-        })
-        .unwrap();
-        let (bytes, misses, main) = value.unwrap();
-        let inputs = shard.inputs.unwrap();
-        let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
-            assert_eq!(unit.ast().written_refs.spec_misses(), misses);
-            assert_eq!(unit.private_main_file(), main);
-            assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
-            assert!(unit.pp_record().is_some());
-            // No comparison reads the independent discarded-only marks (§18.14.14).
-        });
+        for discard_marks in [true, false] {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                discard_marks,
+                ..Default::default()
+            };
+            let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
+                let refs = &unit.ast().written_refs;
+                assert_eq!(refs.subst_discard_marked_len() > 0, discard_marks);
+                assert!(
+                    refs.spec_misses()
+                        .iter()
+                        .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
+                );
+                (
+                    unit.verify_snapshot().unwrap(),
+                    refs.spec_misses().to_vec(),
+                    unit.private_main_file(),
+                )
+            })
+            .unwrap();
+            let (bytes, misses, main) = value.unwrap();
+            let inputs = shard.inputs.unwrap();
+            let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
+                assert_eq!(unit.ast().written_refs.spec_misses(), misses);
+                assert_eq!(unit.private_main_file(), main);
+                assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
+                assert!(unit.pp_record().is_some());
+                // No comparison reads the independent discarded-only marks (§18.14.14).
+            });
 
-        assert!(loaded.is_some());
-        assert!(
-            super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ()).is_none()
-        );
+            assert!(loaded.is_some());
+            assert!(
+                super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ())
+                    .is_none()
+            );
+        }
     }
 
     #[test]
