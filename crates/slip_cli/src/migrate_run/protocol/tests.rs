@@ -939,8 +939,10 @@ fn wp583_bytes_made_only_by_two_units_together_convict_neither_alone() {
 /// neither is charged before the batch is split.
 #[test]
 fn wp583_two_units_with_the_same_failing_bytes_are_split_before_either_is_charged() {
-    let mut lab =
-        Lab::new(|bits| one(reader(bits & 3 == 0, 0, bits)), vec![vec![unit(0), unit(1), unit(2)]]);
+    let mut lab = Lab::new(
+        |bits| one(reader(bits & 1 == 0 && bits & 2 == 0, 0, bits)),
+        vec![vec![unit(0), unit(1), unit(2)]],
+    );
     lab.files[2] = 3;
     lab.odd = BTreeMap::from([
         (1, Odd::Bytes(vec![(0, 5), (1, 5)])),
