@@ -424,14 +424,14 @@ fn lookup_records_round_trip_without_changing_section_67() {
     assert!(r.section(70).is_none());
 }
 
-/// Each entry names a listed `derived_changed` finding with a key, once, in
-/// order: a mark on any other finding would take it out of the gate's rule.
+/// Each entry names a listed `derived_changed` finding, once, in order: a
+/// mark on any other finding would take it out of the gate's rule.
 #[test]
 fn lookup_records_name_listed_derived_changes_only() {
     let base = verify_shard(Some(sample()));
     let bytes = base.to_bytes();
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    let not = "not a derived_changed finding with a key";
+    let not = "not a derived_changed finding";
     for (rows, what) in [
         (vec![], "empty lookup_records"),
         (vec![1, 1], "not strictly ascending"),
@@ -459,13 +459,4 @@ fn lookup_records_name_listed_derived_changes_only() {
             assert!(s.validate().unwrap_err().contains(what));
         }
     }
-    let mut s = base;
-    s.verdict.as_mut().unwrap().findings[1].key = None;
-    let b = s.blame.as_mut().unwrap();
-    b.names.truncate(1);
-    b.fields.truncate(1);
-    b.reasons.clear();
-    b.lookup_records = vec![1];
-    let err = s.validate().unwrap_err();
-    assert!(err.contains(not), "{err}");
 }

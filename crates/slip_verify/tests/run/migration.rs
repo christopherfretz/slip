@@ -226,8 +226,12 @@ fn with_lookup_records(mut shard: Shard, marks: &[u64], total: u64) -> Shard {
         value: total,
     });
     shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
-    shard.blame =
-        Some(slip_model::verdict::Blame { lookup_records: marks.to_vec(), ..Default::default() });
+    shard.blame = Some(slip_model::verdict::Blame {
+        classes: vec![slip_model::verdict::BlameClass { class: "a class".to_owned(), keys: 1 }],
+        lookup_records: marks.to_vec(),
+        ..Default::default()
+    });
+    shard.validate().expect("a valid shard");
     shard
 }
 
@@ -269,12 +273,14 @@ fn wp264_report_names_a_brought_unit_only_by_a_definite_finding() {
             FindingKind::DerivedOnlyPost => named.pre = None,
             _ => {}
         }
-        let findings = vec![
+        let mut findings = vec![
             named,
             finding(FindingKind::DerivedChanged, 5, "/s/shared.h", "S<int>::<operands>"),
             finding(FindingKind::Indeterminate, 4, "/s/shared.h", "unknown"),
         ];
-        let keys = keys_of(findings, &[1]);
+        findings.sort_by_key(|f| (f.kind.rank(), f.key));
+        let record = findings.iter().position(|f| f.key == Some(key(5))).unwrap();
+        let keys = keys_of(findings, &[record as u64]);
         assert_eq!(keys, [key(3)].into(), "{kind:?} names its unit, nothing else does");
     }
 }
@@ -953,7 +959,12 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
         FindingKind::DerivedOnlyPre,
         FindingKind::DerivedOnlyPost,
     ] {
-        let other = finding(kind, 5, "/s/main.cpp", "f");
+        let mut other = finding(kind, 5, "/s/main.cpp", "f");
+        match kind {
+            FindingKind::DerivedOnlyPre => other.post = None,
+            FindingKind::DerivedOnlyPost => other.pre = None,
+            _ => {}
+        }
         assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false), "{kind:?}");
     }
 }

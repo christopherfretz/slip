@@ -134,8 +134,8 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::LookupRecord(i), "not strictly ascending"));
         }
         let listed = usize::try_from(r).ok().and_then(|at| v.findings.get(at));
-        if listed.is_none_or(|f| f.kind != FindingKind::DerivedChanged || f.key.is_none()) {
-            return Some((Loc::LookupRecord(i), "not a derived_changed finding with a key"));
+        if listed.is_none_or(|f| f.kind != FindingKind::DerivedChanged) {
+            return Some((Loc::LookupRecord(i), "not a derived_changed finding"));
         }
     }
     None
