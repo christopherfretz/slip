@@ -101,6 +101,7 @@ impl Refuted {
         bindings: &BTreeMap<u64, BTreeMap<Digest, Digest>>,
         base_readers: &BTreeSet<Digest>,
         ladders: &Ladders,
+        helped: &mut BTreeSet<Digest>,
     ) {
         use slip_verify::run::migration::{CandidateReading, SlotUse};
         let at_zero = ladders.sites[at].number() == 0;
@@ -113,6 +114,7 @@ impl Refuted {
                 continue;
             };
             self.readers.insert(id);
+            helped.insert(id);
             self.keys.insert(key);
             if at_zero
                 && base_readers.contains(&id)
@@ -494,7 +496,7 @@ mod tests {
                 ladders.undo(&at);
             }
             assert_eq!(ladders.sites[&at].number(), usize::from(!zero));
-            refuted.observe(&at, &trial, &bindings, &unchanged, &ladders);
+            refuted.observe(&at, &trial, &bindings, &unchanged, &ladders, &mut BTreeSet::new());
             assert_eq!(refuted.keys, BTreeSet::from([target]));
             assert_eq!(refuted.readers, BTreeSet::from([reader]));
             assert_eq!(refuted.base.contains_key(&at), retired);

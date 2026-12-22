@@ -131,7 +131,35 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
+    digest_with_creations(input, options, kept, relax, placement, &[], &mut BTreeSet::new())
+}
+
+/// Join the declaration keys of this judgment to the unruled units of
+/// the next survey, through the very same post-image entities. A key
+/// without an entity cannot establish an identity across passes.
+pub fn digest_with_creations(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::Relax<'_>>,
+    placement: &mut std::collections::BTreeMap<Digest, bool>,
+    created: &[Digest],
+    links: &mut BTreeSet<(Digest, Digest)>,
+) -> Output {
     walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+        links.clear();
+        if !created.is_empty() {
+            let mut raw = crate::query::Keys::new(input);
+            for u in written {
+                if created.binary_search(&u.key).is_ok()
+                    && !is_part(u)
+                    && let Some(entity) = u.entity
+                    && let Ok(unit) = raw.unit_id(entity)
+                {
+                    links.insert((u.key, unit));
+                }
+            }
+        }
         placement.clear();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
@@ -1052,6 +1080,61 @@ mod tests {
             },
         )
         .expect("the snippet parses");
+    }
+
+    #[test]
+    fn wp530_a_written_default_argument_cannot_claim_its_function_as_a_creation() {
+        let files = [(
+            "main.cpp",
+            "template<class T> int f(T n = 42) { return n; } int g() { return f<int>(); }",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let rules = RuleTable::empty();
+            let opts = super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+            // The Part and the declaration have distinct keys but point
+            // to the same written entity. Only the latter can own a link.
+            let (part, owner) = crate::walk::run_with(&input, &opts, |_, written, _| {
+                let arg = written
+                    .iter()
+                    .find(|u| u.default_argument().is_some() && u.kind == KeyKind::DefaultArgument)
+                    .unwrap();
+                let entity = arg.entity.unwrap();
+                let function = written
+                    .iter()
+                    .find(|u| u.entity == Some(entity) && !super::is_part(u))
+                    .unwrap();
+                (arg.key, function.key)
+            });
+            assert_ne!(part, owner);
+            let mut created = [part, owner];
+            created.sort_unstable();
+            let mut links = std::collections::BTreeSet::new();
+            super::digest_with_creations(
+                &input,
+                &opts,
+                &[],
+                None,
+                &mut std::collections::BTreeMap::new(),
+                &created,
+                &mut links,
+            );
+            assert_eq!(links, [(owner, owner)].into());
+        })
+        .unwrap();
     }
 
     // WP-144: the independent counterfactual oracle in `key_agreement`

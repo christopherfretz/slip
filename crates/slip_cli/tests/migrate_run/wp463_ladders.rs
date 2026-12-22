@@ -19,7 +19,8 @@ pub(super) fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
 fn wp489_zero_is_judged_then_pinned_before_replanning() {
     let root = test_root("wp463-zero");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
@@ -355,7 +356,8 @@ fn wp465_both_diagnostics_refute_their_own_site_in_the_first_round() {
     let root = test_root("wp465-two");
     let source = r"namespace legacy { int foo() { return 0; } }
 namespace legacy { int bar() { return 1; } }
-#define BOTH(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define BOTH(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int a() { return BOTH(legacy::foo()); }
 int b() { return BOTH(legacy::bar()); }
 namespace legacy { int independent() { return 3; } }
@@ -642,7 +644,8 @@ fn wp463_withdrawal_rechecks_again_when_a_shared_header_still_rejects() {
 fn wp463_one_choice_requires_a_terminal_comparison_before_publication() {
     let root = test_root("wp463-terminal");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { int other() { return 1; } }
 ";
@@ -869,10 +872,11 @@ fn wp466_repair(
     }
     let direct = if kind == "hard_pin" {
         // #329 closes the pin over declaration identity. Only the key named
-        // by the stringized use has a diagnostic at the repair site.
+        // by the pasted use has a diagnostic at the repair site.
         let [direct, tied] = rows(r, "pins") else { panic!("{r:?}") };
         assert_ne!(direct.get("key"), tied.get("key"));
         assert_eq!(get_u64(direct, "lo"), Some(lo));
+        assert_eq!(rows(direct, "classes"), ["pasted", "stringized"].map(|s| Value::Str(s.into())));
         assert_eq!(get_str(tied, "reason"), Some("same_side"));
         assert_eq!(tied.get("unit"), Some(&Value::Bool(true)));
         assert!(tied.get("repair").is_none());
@@ -926,8 +930,9 @@ int main(){return legacy::extra()-1;}
 fn wp466_hard_pin_closes_over_the_separate_specialisation() {
     let src = "namespace legacy { template<class T> struct Box {}; }
 namespace legacy { template<> struct Box<int> {}; }
-#define XX(x) (#x, x)
-int main(){return XX(sizeof(legacy::Box<long>))-1;}
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main(){return XX(legacy::Box<long>)-1;}
 namespace legacy { void extra(){} }
 ";
     let patch = wp466_repair("wp466-primary", src, &[], "legacy::Box", "hard_pin", 2);
@@ -1068,7 +1073,7 @@ namespace legacy {int unrelated(){return 3;}}
 
 #[test]
 fn wp476_first_repair_uses_strict_cover_records_with_qualified_placement() {
-    // The conditional member envelope needs placement discovery. The stringized
+    // The conditional member envelope needs placement discovery. The pasted
     // call then pins f, so the next comparison must cover a real stayer.
     let source = r"#ifdef A6_SCOPE
 #define WRAP namespace hidden {
@@ -1085,7 +1090,8 @@ int b() { return 2; }
 int c() { return 3; }
 }
 namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 ";
     let root = test_root("wp476-qualified-repair");
@@ -1201,8 +1207,34 @@ fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
-// Keep the second use stringized. Otherwise the fresh map qualifies
-// it and leaves no unit diagnostic for the next comparison.
+// WP-509 tries a stringized write on the first image. A discarded
+// paste preserves the old hard-pin trigger without changing the call.
+pub(super) fn paste_trigger(source: &str) -> String {
+    source.replace(
+        "#define XX(x) (#x, x)",
+        "#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)",
+    )
+}
+
+fn check_unpasted(summary: &Value, counts: &[(u64, u64)], pins: usize, movers: u64) {
+    let ladder = report(summary);
+    let judgments = rows(ladder, "blame");
+    let observed: Vec<_> = judgments
+        .iter()
+        .map(|j| (get_u64(j, "sites_refuted").unwrap(), get_u64(j, "units_refuted").unwrap()))
+        .collect();
+    assert_eq!(observed, counts);
+    assert_eq!(rows(ladder, "pins").len(), pins);
+    let stop = if movers == 0 { "base_verified" } else { "refusal_free" };
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop));
+    assert_eq!(get_u64(summary.get("stayer_census").unwrap(), "movers"), Some(movers));
+    let gate = rows(summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(gate.get("verify_round"), judgments.last().unwrap().get("verify_round"));
+    assert!(rows(gate, "rejected").is_empty());
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+}
+
 const UNIT_AFTER_SITE_PIN: &str = r#"const char* f(int) { return "a"; }
 namespace legacy { int f(int) { return 2; } }
 namespace legacy { int h(int) { return 0; } }
@@ -1214,9 +1246,14 @@ int a() { return XX(legacy::f(1)); }
 
 #[test]
 fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
+    // Paste both uses. Otherwise the fresh map qualifies the second call.
+    let pasted = paste_trigger(UNIT_AFTER_SITE_PIN).replace(
+        "#define CALL(x) (#x, x)",
+        "#define DISCARD_PASTE(...)\n#define CALL(x) (#x, DISCARD_PASTE(prefix_ ## x) x)",
+    );
     let root = test_root("wp468-unit-pin");
     // Give the same unit diagnostic as the terminal case below a choosing round.
-    let summary = run_with_options(&root, "2", UNIT_AFTER_SITE_PIN, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "2", &pasted, "", &[], &["--site-ladders"]);
     let result = report(&summary);
     let [first, second, ..] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(get_u64(first, "sites_refuted"), Some(1));
@@ -1242,13 +1279,13 @@ fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
     assert!(
         stay.contains(&format!("S6\tpin\tlegacy::h(int)\t{}\t", get_str(unit_pin, "key").unwrap()))
     );
-    wp489_stepback::pre_pinned_maps(&root, "2", UNIT_AFTER_SITE_PIN, &[], "", &summary, (3, 0));
+    wp489_stepback::pre_pinned_maps(&root, "2", &pasted, &[], "", &summary, (3, 0));
     // WP-561 known loss. The diagnostic at h was real while g moved.
     // With g withdrawn the monotone pin on h is no longer needed.
     wp489_stepback::alternate_hold(
         &root,
         "2",
-        UNIT_AFTER_SITE_PIN,
+        &pasted,
         g.as_str().unwrap(),
         site_pin.get("key").unwrap(),
         unit_pin.get("key").unwrap(),
@@ -1256,8 +1293,29 @@ fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
 }
 
 #[test]
+fn wp468_unpasted_second_call_is_a_site_step() {
+    let root = test_root("wp468-unpasted-unit");
+    let s = run_with_options(&root, "2", UNIT_AFTER_SITE_PIN, "", &[], &["--site-ladders"]);
+    check_unpasted(&s, &[(1, 0), (1, 0), (1, 0), (0, 0)], 1, 0);
+    let ladder = report(&s);
+    let second = &rows(ladder, "blame")[1];
+    assert_eq!(rows(ladder, "pins")[0].get("verify_round"), second.get("verify_round"));
+    assert_eq!(get_u64(ladder, "step_back_rounds"), Some(2));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
 fn wp468_withdrawing_a_wrap_alone_is_not_a_step_back_round() {
-    let root = test_root("wp468-withdraw-wrap");
+    wrap_pin(true);
+}
+
+#[test]
+fn wp468_unpasted_wrap_is_retried_before_the_pin() {
+    wrap_pin(false);
+}
+
+fn wrap_pin(pasted: bool) {
+    let root = test_root(if pasted { "wp468-withdraw-wrap" } else { "wp468-unpasted-wrap" });
     // A conflict with acme::S requests a wrap. A separate reader already
     // needs S pinned for its stringized use. Replanning discards the
     // tentative wrap in the same step that settles the stringized pin.
@@ -1276,6 +1334,10 @@ int main(){return legacy::third();}
 #define XX(x) (#x, x)
 int use() { return XX(sizeof(legacy::S)); }
 "#;
+    let twin = paste_trigger(use_site)
+        .replace("## x) x)", "## x) sizeof(x))")
+        .replace("XX(sizeof(legacy::S))", "XX(legacy::S)");
+    let use_site = if pasted { &twin } else { use_site };
     let summary = run_with_options(
         &root,
         "3",
@@ -1285,6 +1347,17 @@ int use() { return XX(sizeof(legacy::S)); }
         &["--site-ladders"],
     );
     let result = report(&summary);
+    if !pasted {
+        check_unpasted(&summary, &[(3, 0), (2, 0), (0, 0)], 1, 2);
+        assert_eq!(get_u64(result, "step_back_rounds"), Some(2));
+        let kinds: Vec<_> =
+            rows(result, "repairs").iter().map(|r| get_str(r, "kind").unwrap()).collect();
+        assert_eq!(kinds, ["wrap", "no_subject", "hard_pin", "hard_pin"]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+inline int other(){return ::legacy::S{}.get();}"), "{patch}");
+        assert!(patch.contains("+namespace acme { int third()"), "{patch}");
+        return;
+    }
     let [first, last] = rows(result, "blame") else { panic!("{result:?}") };
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
     let [wrap, covered, hard] = rows(result, "repairs") else { panic!("{result:?}") };
@@ -1298,7 +1371,7 @@ int use() { return XX(sizeof(legacy::S)); }
     assert!(get_str(wrap, "path").unwrap().ends_with("class.h"));
     assert!(get_str(hard, "path").unwrap().ends_with("use.cpp"));
     assert_eq!(hard.get("lo"), pin.get("lo"));
-    assert_eq!(rows(pin, "classes"), [Value::Str("stringized".into())]);
+    assert_eq!(rows(pin, "classes"), ["pasted", "stringized"].map(|s| Value::Str(s.into())));
     assert_eq!(rows(wrap, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
     assert_eq!(rows(hard, "keys"), rows(wrap, "keys"));
     assert_ne!(first.get("overlay"), last.get("overlay"));
@@ -1321,10 +1394,21 @@ int use() { return XX(sizeof(legacy::S)); }
 #[test]
 fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
     let root = test_root("wp465-terminal-unit");
-    // The stringized argument pins legacy::f in the only choosing pass.
+    // The pasted argument pins legacy::f in the only choosing pass.
+    // Paste the second use too. Otherwise the new plan now
+    // qualifies it and there is no terminal diagnostic to exercise.
     // Now g in acme finds ::f, whose result cannot be passed to h(int).
     // The candidate declaration blames a different unit at the terminal check.
-    let source = UNIT_AFTER_SITE_PIN;
+    let source = r#"const char* f(int) { return "a"; }
+namespace legacy { int f(int) { return 2; } }
+namespace legacy { int h(int) { return 0; } }
+#define DISCARD_PASTE(...)
+#define CALL(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
+namespace legacy { int g() { return h(CALL(f(1))); } }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
+int a() { return XX(legacy::f(1)); }
+"#;
     let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
     let result = report(&summary);
     assert_eq!(get_u64(result, "judge_rounds"), Some(1));
@@ -1351,7 +1435,16 @@ fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
 /// `place_tag_repairs` or record a site refutation row at the tag site.
 #[test]
 fn wp465_terminal_tag_diagnostic_records_no_tag_site_refutation() {
-    let root = test_root("wp465-terminal-tag");
+    terminal_tag(true);
+}
+
+#[test]
+fn wp465_unpasted_tag_collision_precedes_the_site_finding() {
+    terminal_tag(false);
+}
+
+fn terminal_tag(pasted: bool) {
+    let root = test_root(if pasted { "wp465-terminal-tag" } else { "wp465-unpasted-tag" });
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
     // `-Wfatal-errors` stops pass 0 at `XX(legacy::f(1))` (pinning `f`).
@@ -1364,6 +1457,8 @@ int a() { return XX(legacy::f(1)); }\n\
 namespace acme { int B; }\n\
 namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; int other() { return 0; } }\n\
 int main() { legacy::B<int> b{1}; return legacy::other() + b.w - 1; }\n";
+    let twin = paste_trigger(source);
+    let source = if pasted { &twin } else { source };
     fs::write(src.join("m.cpp"), source).unwrap();
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
     let command = fs::read_to_string(&db).unwrap();
@@ -1398,6 +1493,13 @@ int main() { legacy::B<int> b{1}; return legacy::other() + b.w - 1; }\n";
     let result = report(&summary);
     assert_eq!(get_u64(result, "judge_rounds"), Some(1));
     let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    if !pasted {
+        check_unpasted(&summary, &[(0, 1), (1, 0), (0, 0)], 2, 0);
+        assert_eq!(get_str(&rows(first, "refutations")[0], "blame"), Some("unit"));
+        assert_eq!(get_str(&rows(terminal, "refutations")[0], "reason"), Some("finding"));
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+        return;
+    }
     assert_eq!(get_u64(first, "sites_refuted"), Some(1));
     assert_eq!(terminal.get("verify_round"), result.get("terminal_verify_round"));
     assert_eq!(get_u64(terminal, "sites_refuted"), Some(0));
@@ -1424,8 +1526,9 @@ int main() { legacy::B<int> b{1}; return legacy::other() + b.w - 1; }\n";
 const PRIMARY: &str = r"namespace legacy { template<class T> struct A {}; }
 namespace legacy { template<class T> struct A<T*> {}; }
 namespace legacy { template<> struct A<int*> {}; }
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>); }
 namespace legacy { int spare() { return 42; } }
 namespace legacy {
 template<class T> int pick(T t) { return int(t); }
@@ -1532,8 +1635,9 @@ fn wp489_replanning_releases_the_neighbour_and_its_template() {
 fn wp465_shared_name_holds_members_from_both_readers() {
     let root = test_root("wp465-cross-reader");
     let main = r#"#include "t.h"
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>); }
 "#;
     let header = r"namespace legacy { template<class T> struct A {}; }
 namespace legacy { template<class T> struct A<T*> {}; }
@@ -1929,13 +2033,20 @@ fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
             "#define PV(e) ((e) + e##v)\nnamespace legacy {{ inline int k = 1; inline int kv = 2; }}\nint main() {{ return PV(legacy::k) - 3; }}\n{spare}"
         );
         let declared = root.join("published.decl");
+        let rounds = root.join("rounds");
         let summary = run_with_options(
             &root,
             "3",
             &source,
             "",
             &[],
-            &["--site-ladders", "--declared", declared.to_str().unwrap()],
+            &[
+                "--site-ladders",
+                "--declared",
+                declared.to_str().unwrap(),
+                "--rounds-dir",
+                rounds.to_str().unwrap(),
+            ],
         );
         let ladder = report(&summary);
         assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
@@ -1969,6 +2080,15 @@ fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
         assert_eq!(pin.get("key"), Some(&Value::Str(k.to_string())));
         let kv = key("S8\tverify_rejected\tlegacy::kv\t");
         let extra = (!spare.is_empty()).then(|| key("S8\tverify_rejected\tlegacy::spare\t"));
+        // k resets the shared opening now. Only the next map separates
+        // kv and ultimately withdraws it, so the terminal tally is empty.
+        let first_round = get_u64(initial, "verify_round").unwrap();
+        let path = rounds.join(format!("site-ladders-{first_round}.json"));
+        let first = json::parse(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            rows(first.get("site_ladders").unwrap(), "shared_writes"),
+            [Value::Str(kv.to_string())]
+        );
         let mut keys = vec![kv];
         keys.extend(extra);
         keys.sort_unstable();

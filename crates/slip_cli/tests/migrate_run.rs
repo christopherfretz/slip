@@ -2579,6 +2579,8 @@ mod wp501_census;
 mod wp501_friends;
 #[path = "migrate_run/wp506_recheck.rs"]
 mod wp506_recheck;
+#[path = "migrate_run/wp509.rs"]
+mod wp509;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -3264,6 +3266,8 @@ mod wp469_using_overload_set;
 
 #[path = "migrate_run/wp476_passes.rs"]
 mod wp476_passes;
+#[path = "migrate_run/wp530_forwarders.rs"]
+mod wp530_forwarders;
 
 #[path = "migrate_run/wp499_readers.rs"]
 mod wp499_readers;
