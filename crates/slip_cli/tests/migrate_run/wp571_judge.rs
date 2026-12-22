@@ -1,5 +1,5 @@
-//! WP-571. What the gates do with an image once some image of the run split
-//! a mover, and which stale rows can stop a run (`spec/landed/migrate/WP-477.md`).
+//! WP-571. Which images a run with site ladders publishes, and which stale
+//! rows can stop one (`spec/landed/migrate/WP-477.md`). All programs are C++20.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate};
@@ -32,12 +32,9 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
         ("two", &other, &extra[..], LADDERS),
     ] {
         let run = migrate(&format!("wp571-pinned-{name}"), main, extra, "", options, None);
-        assert_eq!(run.stop(), "split_unverified", "{name}: {:?}", run.summary);
-        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-        assert!(run.side("movers").is_empty(), "{name}: {:?}", run.summary);
+        run.withheld(name);
         let [(entity, Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
         assert!(entity.starts_with("legacy::hv("), "{name}: {entity}");
-        assert!(run.declared.is_none(), "{name}");
     }
     // The ordinary plan keeps `N` with its overload, and no image splits it.
     let run = migrate("wp571-pinned-ordinary", &main, &[], "", &[], None);
@@ -46,9 +43,74 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
     assert!(rows(&run.summary, "refutations").is_empty(), "{:?}", run.summary);
 }
 
+/// `hv(N)` stays in every program, `N` and `look` can move, and `look` would
+/// then call the generic overload: 9 instead of 3. What holds `hv` differs,
+/// and in most of them no image splits an entity. Verify never accepts the
+/// reader which instantiates `look`, and that alone holds the image back.
+#[test]
+fn wp571_an_overload_that_stays_must_not_change_a_call() {
+    let types = "namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
+                 template<class T> int look(T t) { return hv(t); } }\n";
+    let header = format!("#pragma once\n{types}");
+    let include = "#include \"n.h\"\n";
+    let main = "int main() { return legacy::look(legacy::N{3}); }\n";
+    let go = "int go();\nint main() { return go(); }\n";
+    let caller = "int go() { return legacy::look(legacy::N{3}); }\n";
+    let define = "#define DEF(M) namespace M { int hv(N a) { return a.n; } }\nDEF(legacy)\n";
+    // Planning keeps `hv` before any edit, since its body is stringized.
+    let planned = format!(
+        "{OPEN}{WRAP}{types}#define BOTH OPEN {{ int hv(N); }} \
+         WRAP(namespace legacy {{ int hv(N a) {{ return a.n; }} }})\nBOTH\n"
+    );
+    // `m.cpp` moves its declaration and keeps its definition. `b.cpp`
+    // declares the name that stays. Only C++ linkage makes that a split.
+    let split = |linkage: &str| {
+        let main = format!(
+            "{OPEN}{include}#define BOTH(M) OPEN {{ {linkage} int hv(N); }} \
+             namespace M {{ {linkage} int hv(N a) {{ return a.n; }} }}\nBOTH(legacy)\n{go}"
+        );
+        let caller = format!(
+            "{OPEN}{include}#define ID(M) OPEN {{ {linkage} int id(); }} \
+             namespace M {{ {linkage} int hv(N); {linkage} int id() {{ return 1; }} }}\n\
+             ID(legacy)\n{caller}"
+        );
+        (main, vec![("b.cpp", caller), ("n.h", header.clone())])
+    };
+    let (c_main, c_extra) = split("extern \"C\"");
+    let (cxx_main, cxx_extra) = split("");
+    let declared = format!("{header}namespace legacy {{ int hv(N); }}\n");
+    let third = [("b.cpp", caller), ("c.cpp", define)];
+    let third = third.map(|(path, text)| (path, format!("{include}{text}")));
+    let third: Vec<_> = third.into_iter().chain([("n.h", declared)]).collect();
+    let programs = [
+        ("planned", format!("{planned}{main}"), vec![], 0),
+        ("planned-beside-a-split", format!("{planned}{BOTH}{main}"), vec![], 1),
+        ("c-linkage", c_main, c_extra, 0),
+        ("cxx-linkage", cxx_main, cxx_extra, 2),
+        ("argument", format!("{types}{define}{main}"), vec![], 0),
+        (
+            "argument-declared",
+            format!("{types}namespace legacy {{ int hv(N); }}\n{define}{main}"),
+            vec![],
+            0,
+        ),
+        ("argument-third-file", format!("{include}{go}"), third, 0),
+    ];
+    for (name, main, extra, splits) in programs {
+        let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
+        for (mode, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
+            let tag = format!("wp571-stays-{name}-{mode}");
+            let run = migrate(&tag, &main, &extra, "", options, None);
+            run.withheld(&tag);
+            assert_eq!(run.code, 3, "{tag}");
+            assert_eq!(run.splits("direct").len(), splits, "{tag}: {:?}", run.summary);
+        }
+    }
+}
+
 /// Verify accepts the reader of `b.cpp` by outcome: only one part of its
-/// directive pair can name both namespaces (WP-492). That is enough after
-/// a split too.
+/// directive pair can name both namespaces (WP-492). That is enough
+/// to publish.
 #[test]
 fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let main = format!("{OPEN}{BOTH}int go();\nint main() {{ legacy::f(); return go() - 3; }}\n");
@@ -69,7 +131,9 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
 }
 
 /// The two halves of a function with C language linkage are one entity
-/// ([dcl.link]/6), so the image that parts them is the same program.
+/// ([dcl.link]/6), so parting them is no split. Here every call names the
+/// function and the image is the same program. A call by argument-dependent
+/// lookup can change: `wp571_an_overload_that_stays_must_not_change_a_call`.
 #[test]
 fn wp571_a_c_linkage_function_may_split() {
     let both = "#define BOTH(N) OPEN { extern \"C\" int f(); } \

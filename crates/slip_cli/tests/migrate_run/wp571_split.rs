@@ -19,6 +19,8 @@ pub(super) struct Run {
     root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) patch: String,
+    /// What both programs return.
+    pub(super) code: i32,
     /// Not written by an ordinary run which publishes nothing.
     pub(super) declared: Option<Declared>,
 }
@@ -68,7 +70,7 @@ pub(super) fn migrate(
     });
     assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, declared }
+    Run { root, summary, patch, code: codes[0], declared }
 }
 
 impl Run {
@@ -97,6 +99,24 @@ impl Run {
         let kept: BTreeSet<_> = declared.kept().iter().copied().collect();
         assert_eq!(kept, self.side("stayers"), "{:?}", self.summary);
         assert!(kept.is_disjoint(&movers));
+    }
+
+    /// Verify does not accept a reader of the last image, so nothing is
+    /// published, and the last round says so as the summary does.
+    pub(super) fn withheld(&self, tag: &str) {
+        assert_eq!(self.stop(), "reader_not_accepted", "{tag}: {:?}", self.summary);
+        assert!(self.patch.is_empty(), "{tag}: {}", self.patch);
+        assert!(self.declared.is_none(), "{tag}");
+        assert!(self.side("movers").is_empty(), "{tag}: {:?}", self.summary);
+        let stayers = self.side("stayers").len() as u64;
+        let last = rows(&self.summary, "rounds").last().unwrap();
+        assert_eq!(get_str(last, "stop_reason"), Some("reader_not_accepted"), "{tag}: {last:?}");
+        for field in ["edit_set_id", "edit_set_state"] {
+            assert_eq!(get_field(last, field), Some(&Value::Null), "{tag}: {last:?}");
+        }
+        for (field, count) in [("edits", 0), ("movers", 0), ("stayers", stayers)] {
+            assert_eq!(get_u64(last, field), Some(count), "{tag} {field}: {last:?}");
+        }
     }
 
     /// The gate named `entity`, and with its pin nothing is left to write.
