@@ -7401,6 +7401,46 @@ fn wp550_harness_keeps_the_generation_trace_on_both_paths() {
     check_ladder_harness(true);
 }
 
+fn wp551_trace(kept: bool) -> Value {
+    let unit = |name: &str, state: &str| {
+        object(&[
+            ("id", Value::Str(name.into())),
+            ("forward_state", Value::Str("accepted".into())),
+            ("state", Value::Str(state.into())),
+        ])
+    };
+    let mut forward = vec![Value::Str("pair".into())];
+    let mut units = vec![unit("pair", "withdrawn")];
+    let mut accepted = Vec::new();
+    if kept {
+        units.push(unit("step", "accepted"));
+        forward.push(Value::Str("step".into()));
+        accepted.push(Value::Str("step".into()));
+    }
+    let movement = |movers, stayers, pct| {
+        object(&[
+            ("movers", Value::Int(movers)),
+            ("stayers", Value::Int(stayers)),
+            ("moved_pct", Value::Float(pct)),
+        ])
+    };
+    object(&[
+        ("forward_stop", Value::Str("nothing_to_propose".into())),
+        ("forward_accepted", Value::Array(forward)),
+        ("units", Value::Array(units)),
+        ("accepted_count", Value::Int(i128::from(kept))),
+        (
+            "retreat",
+            object(&[
+                ("control", movement(41, 1, 97.6)),
+                ("published", movement(37, 5, 88.1)),
+                ("published_image", Value::Bool(true)),
+            ]),
+        ),
+        ("accepted_units", Value::Array(accepted)),
+    ])
+}
+
 fn check_ladder_harness(control: bool) {
     for target in [true, false] {
         let fx = target_fixture();
@@ -7423,7 +7463,9 @@ fn check_ladder_harness(control: bool) {
         rounds.remove(0);
         *edit_field(&mut rounds[0], "round") = Value::Int(1);
         *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
-        let trace = object(&[("forward_stop", Value::Str("nothing_to_propose".into()))]);
+        let trace = wp551_trace(target);
+        let final_count = u64::from(target);
+        let expected = format!("accepted_count={final_count}");
         if control {
             *edit_field(edit_field(&mut rounds[0], "site_ladders"), "judged_control") =
                 trace.clone();
@@ -7470,6 +7512,8 @@ fn check_ladder_harness(control: bool) {
         let transcript = String::from_utf8(out).unwrap();
         let line = transcript.lines().find(|l| l.starts_with(prefix)).unwrap();
         assert!(line.contains("site_ladders=true judge_rounds=2"), "{line}");
+        assert_eq!(line.contains("accepted_count="), control, "{line}");
+        assert_eq!(line.contains(&expected), control, "{line}");
         assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
@@ -7492,6 +7536,8 @@ fn check_ladder_harness(control: bool) {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert_eq!(table.contains("accepted_count="), control, "{table}");
+        assert_eq!(table.contains(&expected), control, "{table}");
         assert!(table.contains(&aliases), "{table}");
         assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
@@ -7500,6 +7546,7 @@ fn check_ladder_harness(control: bool) {
             assert_eq!(doc.get("site_ladders"), Some(&Value::Bool(true)));
             assert_eq!(get_u64(&doc, "judge_rounds"), Some(2));
             assert_eq!(get_u64(&doc, "judge_rounds_limit"), Some(7));
+            assert_eq!(get_u64(&doc, "accepted_count"), control.then_some(final_count));
             assert_eq!(
                 doc.get("judged_control").cloned(),
                 control.then(|| Value::Array(vec![trace.clone()]))

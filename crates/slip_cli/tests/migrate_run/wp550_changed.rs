@@ -118,7 +118,13 @@ fn wp550_changed_call_in_instantiation() {
     // reached an already rejected reader, so it passes the forward test.
     let [unit] = rows(c, "units") else { panic!("{c:?}") };
     assert_eq!(get_str(&rows(unit, "deltas")[0], "repair"), Some("directive_pair"));
-    assert_eq!(get_str(unit, "state"), Some("accepted"));
+    assert_eq!(get_str(unit, "forward_state"), Some("accepted"));
+    assert_eq!(get_str(unit, "state"), Some("unpublished"));
+    assert!(unit.get("withdrawn_by").is_none());
+    assert!(unit.get("withdrawal_verify_round").is_none());
+    assert!(rows(c, "accepted_units").is_empty());
+    assert_eq!(get_u64(c, "accepted_count"), Some(0));
+    assert_eq!(get_u64(c, "published_writes"), Some(0));
     let [generation] = rows(c, "generations") else { panic!("{c:?}") };
     assert_eq!(get_u64(generation, "untargeted"), Some(1));
     let [trial] = rows(generation, "trials") else { panic!("{c:?}") };

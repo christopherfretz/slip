@@ -1273,15 +1273,22 @@ fn execute_run(
     // Preserve historical records from binaries that predate WP-511.
     let mut aliases = vec![];
     if opts.judged_control {
-        let traces = summary_val
-            .get("rounds")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let rounds = summary_val.get("rounds").and_then(Value::as_array).unwrap_or_default();
+        let traces = rounds
+            .iter()
             .filter_map(|round| round.get("site_ladders")?.get("judged_control").cloned())
             .collect();
-        aliases.push(("judged_control", Value::Array(traces)));
         judge_label.push_str(" judged_control=true");
+        // Earlier sweeps and forward acceptances describe candidate images.
+        // Only the last sweep's published units belong on the curve.
+        if let Some(count) = rounds
+            .last()
+            .and_then(|r| get_u64(r.get("site_ladders")?.get("judged_control")?, "accepted_count"))
+        {
+            aliases.push(("accepted_count", u64_val(count)));
+            let _ = write!(judge_label, " accepted_count={count}");
+        }
+        aliases.push(("judged_control", Value::Array(traces)));
     }
     if opts.site_ladders
         && (opts.no_old_spelling_aliases

@@ -10,6 +10,7 @@ use std::io::Write;
 
 #[derive(Default)]
 pub(super) struct Report {
+    pub(super) resets: super::disposition::Resets,
     control: Option<Value>,
     tier3: Option<Value>,
     kept: Option<Value>,
@@ -103,6 +104,7 @@ impl Report {
     }
 
     pub(super) fn reset(&mut self, units: &[super::Unit]) {
+        self.resets.reset();
         self.tier3 = None;
         self.tried = units
             .iter()
@@ -114,6 +116,7 @@ impl Report {
     }
 
     pub(super) fn keep(&mut self) {
+        self.resets.keep();
         self.kept = self.tier3.take();
         self.sites = std::mem::take(&mut self.tried);
     }
@@ -143,6 +146,7 @@ impl Report {
         movers: &BTreeSet<Digest>,
     ) {
         let w = &mut p.withdrawal;
+        self.resets.after_file(&p.ladders);
         let selected = w.cost_files.take().unwrap_or_default();
         let files: Vec<_> = selected.keys().map(Vec::as_slice).collect();
         let writes =
@@ -159,6 +163,7 @@ impl Report {
             let mut reader = if inputs.is_empty() {
                 cost(&[], &BTreeSet::new(), 0)
             } else if inputs.len() == files.len() {
+                self.resets.observe(observer, &p.ladders);
                 cost(&files, &w.entities, writes)
             } else {
                 // Only a proper subset needs another closure. Use the same
@@ -172,6 +177,7 @@ impl Report {
                 let subset = inputs.iter().map(|&f| (f, BTreeSet::from([observer]))).collect();
                 let (keys, removed, _) = copy.close_writes(&subset, table, movers, BTreeSet::new());
                 let (halves, _) = copy.trials.settle_openings(&mut copy.ladders);
+                self.resets.observe(observer, &copy.ladders);
                 // Undo only the reporting copy's resets before the next reader.
                 let base = &c.judgment.evidence.frame;
                 for (at, ladder) in &mut copy.ladders.sites {
@@ -200,6 +206,9 @@ impl Report {
     pub(super) fn finish(self, report: &mut Value, pass: &ResultOfPass, owned: &BTreeSet<Digest>) {
         let Value::Object(fields) = report else { return };
         let published = pass.winner.is_some();
+        let writes =
+            pass.winner.as_ref().map_or(0, |w| w.set.edits.len() + w.set.insertions.edits.len());
+        fields.push(("published_writes".into(), json_u64(writes as u64)));
         let moved = if published { pass.census.applied.len() } else { 0 };
         let mut tier3 = if published { self.kept } else { self.tier3.or(self.kept) }
             .unwrap_or_else(|| {
@@ -235,6 +244,12 @@ fn count(value: &Value, key: &str) -> u64 {
 
 pub(in crate::migrate_run) fn text(out: &mut dyn Write, report: &Value) {
     let Some(retreat) = report.get("retreat") else { return };
+    let _ = writeln!(
+        out,
+        "judged_control accepted_count={} published_writes={}",
+        count(report, "accepted_count"),
+        count(report, "published_writes")
+    );
     for name in ["control", "published"] {
         let Some(image) = retreat.get(name) else { continue };
         let pct = match image.get("moved_pct") {
@@ -287,6 +302,14 @@ pub(in crate::migrate_run) fn text(out: &mut dyn Write, report: &Value) {
         }
     }
     for unit in rows(report, "units") {
+        for reader in rows(unit, "withdrawn_by").iter().filter_map(Value::as_str) {
+            let _ = writeln!(
+                out,
+                "withdrawn unit={} observer={reader} verify_round={}",
+                field(unit, "id"),
+                count(unit, "withdrawal_verify_round")
+            );
+        }
         for decision in rows(unit, "history") {
             if field(decision, "state") == "declined" {
                 let _ = writeln!(

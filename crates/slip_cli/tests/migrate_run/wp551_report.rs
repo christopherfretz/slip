@@ -183,3 +183,223 @@ fn wp551_named_import_keeps_the_mover_when_forward_search_is_over() {
 fn wp551_import_that_breaks_a_different_reader_gives_way_to_file_withdrawal() {
     import_retreat(true);
 }
+
+const AMBIGUOUS: &str = "namespace acme { int value; }\n\
+                  namespace legacy { int spare; }\n\
+                  namespace legacy { struct A {}; }\n\
+                  using namespace legacy;\n\
+                  int value; int x=value;\n\
+                  #define USE(acme) A\n\
+                  USE(x) y;\n";
+
+// The pair fixes A for an already rejected reader. It also exposes a
+// competing name at an ordinary owned use with no spelling candidate.
+// Check the actual images: a forward acceptance can outlive its write.
+#[test]
+fn wp551_accepted_pair_is_withdrawn_with_its_only_ambiguous_reader() {
+    let root = test_root("wp551-accepted-pair");
+    let source = AMBIGUOUS;
+    let (summary, text) = run_with_report(
+        &root,
+        "40",
+        source,
+        "stay legacy::spare\n",
+        &[],
+        &["--judged-control"],
+        |_| {},
+    );
+    let [unit] = rows(&summary, "units") else { panic!() };
+    let reader = unit.get("observer").unwrap();
+    let main = unit.get("main_path").unwrap();
+    let ladder = report(&summary);
+    let control = ladder.get("judged_control").unwrap();
+    let [pair] = rows(control, "units") else { panic!("{control:?}") };
+    let [delta] = rows(pair, "deltas") else { panic!() };
+    assert_eq!(get_str(delta, "repair"), Some("directive_pair"));
+    assert!(rows(pair, "history").iter().any(|r| get_str(r, "state") == Some("accepted")));
+    assert_eq!(get_str(pair, "forward_state"), Some("accepted"));
+    assert_eq!(get_str(pair, "state"), Some("withdrawn"));
+    assert_eq!(rows(pair, "withdrawn_by"), std::slice::from_ref(reader));
+    assert_eq!(rows(control, "forward_accepted"), std::slice::from_ref(pair.get("id").unwrap()));
+    assert_eq!(get_u64(control, "accepted_count"), Some(0));
+    assert_eq!(get_u64(control, "published_writes"), Some(0));
+    assert!(rows(control, "accepted_units").is_empty());
+    let [generation] = rows(control, "generations") else { panic!() };
+    assert_eq!(rows(generation, "accepted"), std::slice::from_ref(pair.get("id").unwrap()));
+    let [trial] = rows(generation, "trials") else { panic!() };
+    assert_eq!(rows(trial, "changed"), std::slice::from_ref(reader));
+    assert!(rows(trial, "regressed").is_empty());
+    for charges in ["suspects", "exact"] {
+        assert!(trial.get(charges).unwrap().as_object().unwrap().is_empty());
+    }
+    let [first, paired, last] = rows(ladder, "blame") else { panic!() };
+    let [error] = rows(first, "refutations") else { panic!() };
+    assert_eq!(get_str(error.get("evidence").unwrap(), "message"), Some("unknown type name 'A'"));
+    let [error] = rows(paired, "refutations") else { panic!() };
+    assert_eq!(error.get("reader"), Some(reader));
+    assert_eq!(get_str(error, "blame"), Some("unedited"));
+    assert_eq!(
+        get_str(error.get("evidence").unwrap(), "message"),
+        Some("reference to 'value' is ambiguous")
+    );
+    let target = error.get("target").unwrap();
+    assert_eq!(target.get("path"), Some(main));
+    let lo = source.rfind("value").unwrap() as u64;
+    assert_eq!(get_u64(target, "lo"), Some(lo));
+    assert_eq!(get_u64(target, "hi"), Some(lo + 5));
+    let site = rows(ladder, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
+    assert_eq!(get_u64(site, "candidates"), Some(0));
+    assert_eq!(get_u64(site, "rung"), Some(0));
+
+    check_pair_images(&root, source, first, paired, last);
+    assert_eq!(pair.get("withdrawal_verify_round"), last.get("verify_round"));
+    assert!(text.contains("judged_control accepted_count=0"));
+    assert!(text.contains(&format!(
+        "withdrawn unit={} observer={} verify_round={}",
+        get_str(pair, "id").unwrap(),
+        reader.as_str().unwrap(),
+        get_u64(last, "verify_round").unwrap()
+    )));
+    let withdrawal = control.get("withdrawal_trial").unwrap();
+    assert_eq!(withdrawal.get("control"), trial.get("image"));
+    assert_eq!(withdrawal.get("control").unwrap().get("overlay"), paired.get("overlay"));
+    assert_eq!(rows(withdrawal, "rejected_before"), std::slice::from_ref(reader));
+    assert!(rows(withdrawal, "rejected_after").is_empty());
+    let retreat = control.get("retreat").unwrap();
+    let tier = retreat.get("tier3").unwrap();
+    assert_eq!(tier.get("kept"), Some(&Value::Bool(true)));
+    let [row] = rows(tier, "readers") else { panic!() };
+    assert_eq!(row.get("observer"), Some(reader));
+    assert_eq!(rows(row, "files"), std::slice::from_ref(main));
+    assert_eq!(get_u64(row, "writes"), Some(2));
+    assert_eq!(get_str(control, "stop"), Some("published"));
+    assert!(rows(control, "failure_readers").is_empty());
+    assert!(rows(last, "refutations").is_empty());
+    check_withdrawn_summary(&summary, reader, paired, last);
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+fn check_withdrawn_summary(summary: &Value, reader: &Value, paired: &Value, last: &Value) {
+    let round = &rows(summary, "rounds")[0];
+    let ladder = report(summary);
+    assert_eq!(get_u64(round, "edits"), Some(0));
+    assert_eq!(get_u64(round, "movers"), Some(0));
+    assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
+    assert!(rows(summary, "changed_files").is_empty());
+    assert_eq!(get_u64(summary, "paired_routes"), Some(0));
+    assert!(rows(ladder, "elements").is_empty());
+    let slot =
+        rows(ladder, "sites").iter().find(|s| get_str(s, "slot") == Some("After/2")).unwrap();
+    assert_eq!(get_u64(slot, "rung"), Some(0));
+    let withdrawn = ladder.get("withdrawal").unwrap();
+    let [event] = rows(withdrawn, "events") else { panic!() };
+    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader));
+    assert_eq!(event.get("verify_round"), paired.get("verify_round"));
+    assert_eq!(
+        rows(withdrawn, "recheck_rounds"),
+        std::slice::from_ref(last.get("verify_round").unwrap())
+    );
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert_eq!(summary.get("overlay"), last.get("overlay"));
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
+}
+
+fn check_pair_images(root: &Path, source: &str, first: &Value, paired: &Value, last: &Value) {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let image = |pass: &Value| {
+        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+        let bytes = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+        let overlay = Overlay::from_bytes(&bytes).unwrap();
+        let Some(file) = overlay.files.iter().find(|f| f.path.ends_with(b"/m.cpp")) else {
+            return source.to_owned();
+        };
+        String::from_utf8(store.read_blob(&file.post.content).unwrap().unwrap()).unwrap()
+    };
+    let initial = image(first);
+    assert!(initial.contains("namespace acme { struct A {}; }"));
+    let directive = "using namespace legacy;";
+    assert!(initial.contains(directive));
+    let ambiguous = image(paired);
+    assert_eq!(
+        ambiguous,
+        initial.replace(directive, "using namespace legacy; using namespace ::acme;")
+    );
+    assert_eq!(image(last), source);
+    let path = root.join("paired.cpp");
+    fs::write(&path, ambiguous).unwrap();
+    let result = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(stderr.contains("reference to 'value' is ambiguous"), "{stderr}");
+    wp343_compile_image("wp551-pair", &root.join("src"), &root.join("vfs.json"), &["m.cpp"], "");
+}
+
+// The two insertions have the same offset, side, rank and text. Their
+// paths and requesting readers differ. Only m.cpp returns to base.
+#[test]
+fn wp551_accepted_pair_in_another_file_stays_in_the_published_count() {
+    let root = test_root("wp551-adjacent-pair");
+    let other = "namespace acme { int novel; }\n\
+                 namespace legacy { int fixed; }\n\
+                 namespace legacy { struct B {}; }\n\
+                 using namespace legacy;\n\
+                 int other; int v=other;\n\
+                 #define SECOND(acme) B\n\
+                 SECOND(x) z;\n";
+    let (summary, text) = run_with_report(
+        &root,
+        "40",
+        AMBIGUOUS,
+        "stay legacy::spare\nstay legacy::fixed\n",
+        &[("b.cpp", other)],
+        &["--judged-control"],
+        |_| {},
+    );
+    let c = report(&summary).get("judged_control").unwrap();
+    assert_eq!(get_str(c, "stop"), Some("published"));
+    assert_eq!(rows(c, "forward_accepted").len(), 2);
+    assert_eq!(rows(c, "units").len(), 2);
+    assert_eq!(get_u64(c, "accepted_count"), Some(1));
+    assert_eq!(get_u64(c, "published_writes"), Some(2));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1);
+    assert!(text.contains("judged_control accepted_count=1"));
+    for main in rows(&summary, "units") {
+        let reader = main.get("observer").unwrap();
+        let u = rows(c, "units")
+            .iter()
+            .find(|u| u.get("requesters").unwrap().get(reader.as_str().unwrap()).is_some())
+            .unwrap();
+        let [insert] = rows(u, "deltas") else { panic!() };
+        assert_eq!(get_str(insert, "repair"), Some("directive_pair"));
+        assert_eq!(get_str(u, "forward_state"), Some("accepted"));
+        if get_str(main, "main_path").unwrap().ends_with("/m.cpp") {
+            assert_eq!(get_str(u, "state"), Some("withdrawn"));
+            assert_eq!(rows(u, "withdrawn_by"), std::slice::from_ref(reader));
+        } else {
+            assert_eq!(get_str(u, "state"), Some("accepted"));
+            assert_eq!(rows(c, "accepted_units"), std::slice::from_ref(u.get("id").unwrap()));
+            assert!(u.get("withdrawn_by").is_none());
+            assert!(u.get("withdrawal_verify_round").is_none());
+        }
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("+++ m.cpp"));
+    assert!(patch.contains("+++ b.cpp"));
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"));
+    wp343_compile_image(
+        "wp551-adjacent",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}

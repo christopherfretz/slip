@@ -14,7 +14,7 @@ pub(super) enum Change {
     Soft { at: Site, kind: &'static str, cuts: Rc<AliasCuts>, predicted: bool },
 }
 
-fn step(l: &Ladders, at: &Site, r: &Rung) -> Delta {
+pub(super) fn step(l: &Ladders, at: &Site, r: &Rung) -> Delta {
     let mut e = Encoder::new();
     ledger::SiteId::new(l, at, r).encode(&mut e);
     Delta::Step {
@@ -23,7 +23,7 @@ fn step(l: &Ladders, at: &Site, r: &Rung) -> Delta {
     }
 }
 
-fn insert(l: &Ladders, slots: &BTreeSet<Site>, kind: &'static str) -> Option<Delta> {
+pub(super) fn insert(l: &Ladders, slots: &BTreeSet<Site>, kind: &'static str) -> Option<Delta> {
     let mut anchors = Encoder::new();
     let mut text = Encoder::new();
     for slot in slots {

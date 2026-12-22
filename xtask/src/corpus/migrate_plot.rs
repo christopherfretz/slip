@@ -44,6 +44,7 @@ pub struct HistoryPoint {
     pub site_ladders: Option<bool>,
     pub old_spelling_aliases: Option<bool>,
     pub alias_count: Option<u64>,
+    pub accepted_count: Option<u64>,
     pub judge_rounds: Option<u64>,
 }
 
@@ -55,6 +56,9 @@ impl HistoryPoint {
         });
         if let (Some(enabled), Some(count)) = (self.old_spelling_aliases, self.alias_count) {
             let _ = write!(label, " old_spelling_aliases={enabled} alias_count={count}");
+        }
+        if let Some(count) = self.accepted_count {
+            let _ = write!(label, " accepted_count={count}");
         }
         if let (Some((m, s)), Some((wm, ws))) = (self.owned, self.written) {
             let _ = write!(
@@ -197,6 +201,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             site_ladders: val.get("site_ladders").and_then(Value::as_bool),
             old_spelling_aliases: val.get("old_spelling_aliases").and_then(Value::as_bool),
             alias_count: get_u64(&val, "alias_count"),
+            accepted_count: get_u64(&val, "accepted_count"),
             judge_rounds: get_u64(&val, "judge_rounds"),
         });
     }

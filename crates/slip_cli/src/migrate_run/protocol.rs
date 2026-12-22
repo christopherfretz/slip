@@ -13,7 +13,7 @@ mod ledger;
 pub use ledger::{Decision, Ledger};
 #[path = "protocol/report.rs"]
 mod report;
-pub use report::report;
+pub use report::{Publication, report};
 
 pub type Digest = [u8; 32];
 pub type UnitId = BTreeSet<Delta>;

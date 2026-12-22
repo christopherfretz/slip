@@ -542,7 +542,7 @@ fn wp550_withdrawal_rejection_cannot_publish_or_replace_control() {
     assert_eq!(out.judgments, 2);
     assert_eq!(out.stop, Stop::Rejected);
     assert_eq!(out.failure_readers, Readers::from([digest(1)]));
-    let trace = report(&out);
+    let trace = report(&out, &Publication::default());
     let trial = trace.get("withdrawal_trial").unwrap();
     assert_eq!(trial.get("control"), trace.get("control"));
     assert_ne!(trial.get("image"), trace.get("control"));
@@ -639,7 +639,7 @@ fn array<'a>(v: &'a slip_model::json::Value, key: &str) -> &'a [slip_model::json
 fn wp550_trace_links_split_and_exact_refutation_to_their_controls() {
     use slip_model::json::{Value, parse, write_compact};
     let mut lab = Lab::new(|bits| one(reader(bits != 3, 0, bits)), vec![vec![unit(1), unit(0)]]);
-    let trace = report(&lab.go());
+    let trace = report(&lab.go(), &Publication::default());
     let encoded = write_compact(&trace).unwrap();
     assert_eq!(trace, parse(encoded.as_bytes()).unwrap());
     assert_eq!(trace.get("stop").unwrap().as_str(), Some("published"));
@@ -684,7 +684,7 @@ fn wp550_trace_unit_id_tracks_only_canonical_delta_content() {
     let id = |mut u: Unit| {
         u.requesters.insert(digest(0), Readers::from([digest(11)]));
         let mut lab = Lab::new(|_| one(reader(true, 0, 0)), vec![vec![u]]);
-        let trace = report(&lab.go());
+        let trace = report(&lab.go(), &Publication::default());
         array(&trace, "units")[0].get("id").unwrap().clone()
     };
     let mut reordered = Unit::new([step.clone(), insert(0)]);
@@ -729,7 +729,7 @@ fn wp550_trace_generations_keep_their_own_accepted_set_and_row_count() {
         },
         vec![vec![request]],
     );
-    let trace = report(&lab.go());
+    let trace = report(&lab.go(), &Publication::default());
     let gs = array(&trace, "generations");
     assert_eq!(gs.len(), 2);
     assert_eq!(array(&gs[0], "accepted"), array(&gs[0], "proposed"));
@@ -740,6 +740,13 @@ fn wp550_trace_generations_keep_their_own_accepted_set_and_row_count() {
     assert_eq!(gs[1].get("rejected"), trace.get("failure_readers"));
     let entries = array(&trace, "units");
     assert_eq!(entries[0].get("state").unwrap().as_str(), Some("withdrawn"));
+    assert_eq!(entries[1].get("forward_state").unwrap().as_str(), Some("accepted"));
+    for row in entries {
+        assert_eq!(row.get("state").unwrap().as_str(), Some("withdrawn"));
+        assert!(row.get("withdrawn_by").is_none());
+        assert!(row.get("withdrawal_verify_round").is_none());
+    }
+    assert!(array(&trace, "accepted_units").is_empty());
     assert_eq!(
         array(&entries[1], "deltas")[0].get("target"),
         Some(&array(&entries[0], "deltas")[0])
@@ -1014,7 +1021,7 @@ fn wp551_whole_file_tier_names_every_reader_and_keeps_no_harmful_subset() {
     let answer = lab.go();
     assert_eq!(answer.stop, Stop::Rejected);
     assert_eq!(answer.control.as_ref().unwrap().image.bits, 0);
-    let trace = report(&answer);
+    let trace = report(&answer, &Publication::default());
     let rows = array(&trace, "retreat_trials");
     assert_eq!(rows.len(), 3);
     for (row, (count, decision)) in
@@ -1048,4 +1055,32 @@ fn wp551_site_split_cannot_spend_the_last_file_judgment() {
     assert_eq!(out.retreat_trials[1].decision, "no_improvement");
     assert_eq!(out.retreat_trials[2].stage, "file");
     assert_eq!(out.control.unwrap().image.bits, 4);
+}
+
+#[test]
+fn wp551_replaced_member_withdraws_the_compound_without_claiming_a_reader_reset() {
+    use slip_model::json::Value;
+    let pair = Unit::new([insert(0), insert(1)]);
+    let mut lab = Lab::new(|_| one(reader(true, 0, 0)), vec![vec![pair]]);
+    let outcome = lab.go();
+    let live = report(&outcome, &Publication::default());
+    assert_eq!(live.get("accepted_count"), Some(&Value::Int(1)));
+    let mut image = Publication { verify_round: 17, ..Publication::default() };
+    image.absent.insert(insert(1), Readers::new());
+    let changed = report(&outcome, &image);
+    let [row] = array(&changed, "units") else { panic!() };
+    assert_eq!(row.get("forward_state").unwrap().as_str(), Some("accepted"));
+    assert_eq!(row.get("state").unwrap().as_str(), Some("withdrawn"));
+    assert!(row.get("withdrawn_by").is_none());
+    assert!(row.get("withdrawal_verify_round").is_none());
+    assert!(array(&changed, "accepted_units").is_empty());
+    assert_eq!(live.get("forward_accepted"), changed.get("forward_accepted"));
+    image.absent.insert(insert(0), Readers::from([digest(4)]));
+    let reset = report(&outcome, &image);
+    let [row] = array(&reset, "units") else { panic!() };
+    assert_eq!(row.get("withdrawal_verify_round"), Some(&Value::Int(17)));
+    assert_eq!(
+        array(row, "withdrawn_by"),
+        &[Value::Str(slip_model::Digest(digest(4)).to_string())]
+    );
 }

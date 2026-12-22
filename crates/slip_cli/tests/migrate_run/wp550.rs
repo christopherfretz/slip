@@ -99,6 +99,11 @@ fn wp550_directive_pair_is_refuted_only_when_the_second_reader_regresses() {
             .unwrap();
         let trial = &rows(&rows(control, "generations")[0], "trials")[0];
         assert_eq!(get_str(pair, "state"), Some(if harm { "refuted" } else { "accepted" }));
+        assert_eq!(pair.get("state"), pair.get("forward_state"));
+        assert!(pair.get("withdrawn_by").is_none());
+        assert!(pair.get("withdrawal_verify_round").is_none());
+        assert_eq!(get_u64(control, "accepted_count"), Some(u64::from(!harm)));
+        assert_eq!(rows(control, "accepted_units").contains(pair.get("id").unwrap()), !harm);
         if harm {
             let b = rows(&summary, "units")
                 .iter()

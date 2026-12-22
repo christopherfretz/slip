@@ -1,8 +1,8 @@
 //! Content-addressed trace. The ledger describes each unit once, even when
 //! several generations or both sides of a split refer to it.
 use super::{
-    BTreeMap, BTreeSet, Decision, Delta, Digest, Generation, ImageId, Ledger, Outcome, Readers,
-    State, Trial, UnitId,
+    BTreeMap, BTreeSet, Decision, Delta, Digest, Generation, ImageId, Outcome, Readers, State,
+    Trial, UnitId,
 };
 use crate::migrate_run::{json_obj, json_u64};
 use slip_model::hash::tagged_digest;
@@ -117,12 +117,23 @@ fn by_reader<T>(values: &BTreeMap<Digest, T>, f: impl Fn(&T) -> Value) -> Value 
     )
 }
 
-fn units(ledger: &Ledger) -> Value {
+/// Only the final projection can say which accepted writes survived.
+/// An absent delta with no reader attribution was superseded, not
+/// necessarily removed by file withdrawal.
+#[derive(Debug, Default)]
+pub struct Publication {
+    pub absent: BTreeMap<Delta, Readers>,
+    pub verify_round: u64,
+}
+
+fn units<I, E>(result: &Outcome<I, E>, published: &Publication) -> (Value, Value, Value) {
+    let ledger = &result.ledger;
+    let mut accepted = Vec::new();
     let mut grouped = BTreeMap::<&UnitId, Vec<&Decision>>::new();
     for (id, d) in &ledger.history {
         grouped.entry(id).or_default().push(d);
     }
-    Value::Array(
+    let rows = Value::Array(
         grouped
             .into_iter()
             .map(|(id, history)| {
@@ -132,16 +143,45 @@ fn units(ledger: &Ledger) -> Value {
                         super::ledger::add_requests(&mut requests, rows);
                     }
                 }
-                json_obj(vec![
+                let last = history.last().expect("grouped by decision");
+                let forward = status(last);
+                let mut removed = Readers::new();
+                let state = if !matches!(last, Decision::Accepted) {
+                    forward.clone()
+                } else if id.iter().all(|d| matches!(d, Delta::Withdraw { .. })) {
+                    text("withdrawn")
+                } else if result.stop != super::Stop::Published {
+                    text("unpublished")
+                } else if result.control.as_ref().is_none_or(|c| !c.accepted.contains(id)) {
+                    text("withdrawn")
+                } else if id.iter().any(|d| published.absent.contains_key(d)) {
+                    for d in id {
+                        if let Some(by) = published.absent.get(d) {
+                            removed.extend(by);
+                        }
+                    }
+                    text("withdrawn")
+                } else {
+                    accepted.push(unit_id(id));
+                    text("accepted")
+                };
+                let mut fields = vec![
                     ("id", unit_id(id)),
                     ("deltas", Value::Array(id.iter().map(delta).collect())),
                     ("requesters", by_reader(&requests, readers)),
-                    ("state", history.last().map_or(Value::Null, |d| status(d))),
+                    ("forward_state", forward),
+                    ("state", state),
                     ("history", Value::Array(history.into_iter().map(decision).collect())),
-                ])
+                ];
+                if !removed.is_empty() {
+                    fields.push(("withdrawn_by", readers(&removed)));
+                    fields.push(("withdrawal_verify_round", json_u64(published.verify_round)));
+                }
+                json_obj(fields)
             })
             .collect(),
-    )
+    );
+    (rows, json_u64(accepted.len() as u64), Value::Array(accepted))
 }
 
 fn trial(t: &Trial) -> Value {
@@ -183,7 +223,8 @@ fn generation(g: &Generation) -> Value {
 /// A whole-file reset is judged separately and may supersede those writes.
 /// Reader keys are command digests. Unit ids are stable across runs and keyed
 /// only by the canonical set of deltas.
-pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
+pub fn report<I, E>(result: &Outcome<I, E>, published: &Publication) -> Value {
+    let (units, accepted_count, accepted_units) = units(result, published);
     let control = result.control.as_ref();
     json_obj(vec![
         ("states", Value::Array(result.states.iter().copied().map(state).collect())),
@@ -245,7 +286,9 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
         ),
         ("control", control.map_or(Value::Null, |c| image(c.id))),
         ("forward_accepted", control.map_or_else(|| Value::Array(vec![]), |c| ids(&c.accepted))),
-        ("units", units(&result.ledger)),
+        ("accepted_count", accepted_count),
+        ("accepted_units", accepted_units),
+        ("units", units),
         ("generations", Value::Array(result.generations.iter().map(generation).collect())),
     ])
 }

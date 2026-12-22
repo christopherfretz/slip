@@ -1559,6 +1559,9 @@ fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String
             "judge_rounds",
             point.get("judge_rounds").and_then(Value::as_u64).map(|n| n.to_string()),
         );
+        if let Some(count) = point.get("accepted_count").and_then(Value::as_u64) {
+            put("accepted_count", Some(count.to_string()));
+        }
         if let Some(enabled) = point.get("old_spelling_aliases").and_then(Value::as_bool) {
             put("old_spelling_aliases", Some(enabled.to_string()));
             put(

@@ -5,6 +5,7 @@ use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 mod compare;
+mod disposition;
 mod prepare;
 mod proposals;
 pub(in crate::migrate_run) mod retreat_report;
@@ -216,6 +217,7 @@ impl protocol::Driver for Engine<'_, '_> {
         for &id in readers {
             verdict.rejected.entry(Digest(id)).or_default();
         }
+        self.retreat_report.resets.before_file(c, &self.changes, &self.p.ladders);
         self.p.withdrawal.cost_files = Some(BTreeMap::new());
         if !self.p.withdraw(
             self.basis.tracks,
@@ -295,7 +297,13 @@ pub(super) fn run(
         basis.args.judge_rounds,
         6,
     )?;
-    let mut report = protocol::report(&result);
+    let published = result
+        .control
+        .as_ref()
+        .filter(|_| result.stop == protocol::Stop::Published)
+        .map(|c| engine.retreat_report.resets.publication(c, &engine.changes))
+        .unwrap_or_default();
+    let mut report = protocol::report(&result, &published);
     let Engine { counts, judges, mut retreat_report, .. } = engine;
     if let Some(c) = &result.control {
         retreat_report.begin(c, &owned);
