@@ -612,12 +612,11 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda() {
 /// passed for that reason only. `body` and `lines` give the lambda; the function
 /// is derived. `run_wide` is false where the cause is `using_enum_unkept`.
 fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide: bool) {
-    let function =
-        |text: &str| text.replace("auto make = []", "auto make()").replace("a; };", "a; }");
-    let lambda = |text: &str| text.to_owned();
-    let forms: [(&str, &dyn Fn(&str) -> String); 2] =
-        [("lambda", &lambda), ("function", &function)];
-    for (kind, form) in forms {
+    for kind in ["lambda", "function"] {
+        let form = |text: &str| match kind {
+            "lambda" => text.to_owned(),
+            _ => text.replace("auto make = []", "auto make()").replace("a; };", "a; }"),
+        };
         let tag = format!("{tag}-ladders-{kind}");
         let expected: Vec<String> = lines.iter().map(|l| form(l)).collect();
         let run = ran_with_policy(&tag, &form(body), 4, policy, &JUDGED);
