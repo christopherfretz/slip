@@ -328,7 +328,10 @@ const OTHER: &str = "namespace other { inline int h(double) { return 2; } }";
 
 /// A name whose found declarations belong to two namespaces has no one owner
 /// either (`QualifierUnstable`, asserted for these rows in `spell.rs`), and the
-/// whole set moves with `legacy`: it is respelled.
+/// whole set moves with `legacy`: it is respelled. These four images are right.
+/// The answer does not promise that: see
+/// [`wp567_known_limit_c_linkage_redeclared_in_the_target_is_published`] and
+/// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 #[test]
 fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
     let set = "{ inline int h(int) { return 1; } using other::h; }";
@@ -365,9 +368,11 @@ fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
 /// it stays, by the policy or in a read-only header, no spelling finds it, and
 /// P0 refuses the name (`found_split`) before Kiln is asked for its owner.
 /// Without that check the using-declaration is written and its image fails, so
-/// the rest of the file would not move either.
+/// the rest of the file would not move either. A name given as an argument is
+/// not refused there:
+/// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 #[test]
-fn wp567_name_of_a_set_moved_in_part_is_never_respelled() {
+fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
     let root = test_root("wp567-split-policy");
     fs::create_dir_all(&root).unwrap();
     let policy = root.join("policy");
@@ -451,4 +456,175 @@ fn wp567_member_destructor_name_is_no_ladder_candidate() {
         let expected: &[&str] = if name == "qualified" { &[wrapped] } else { &[] };
         assert_eq!(lines, expected, "{tag}");
     }
+}
+
+/// The two modes the known limits below are recorded in.
+const MODES: [(&str, &[&str]); 2] =
+    [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "10"])];
+
+/// How a run of one program ended.
+struct End {
+    /// The program's result before the migration and on its image.
+    results: (i32, i32),
+    /// The changed lines after the edit.
+    lines: Vec<String>,
+    /// The report of a separate `slip verify` of the published image; `Null`
+    /// when no unit is edited.
+    report: Value,
+    summary: Value,
+}
+
+impl End {
+    fn publication(&self) -> &Value {
+        get_field(rounds_of(&self.summary).last().unwrap(), "publication").unwrap()
+    }
+}
+
+/// Runs the migration of `source` with the read-only header `dep`, whatever the
+/// program returns after it. Clang accepts both images.
+fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
+    let results = std::cell::Cell::new((0, 0));
+    let (patch, report, summary) = wp343_run_image(
+        &format!("wp567-{tag}"),
+        &[("a.cpp", source), ("dep/dep.h", dep)],
+        &["a.cpp"],
+        false,
+        None,
+        options,
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            results.set((
+                clang_runs_fixture(&main, &program, None),
+                clang_runs_fixture(&main, &program, Some(vfs)),
+            ));
+        },
+    );
+    let lines = patch
+        .lines()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .map(|l| l[1..].to_owned())
+        .collect();
+    End { results: results.get(), lines, report, summary }
+}
+
+/// A KNOWN LIMIT, not a wanted result: the published image is wrong. `cf` is one
+/// C-linkage function, which the read-only `acme` redeclares with a default
+/// argument. All that `legacy::cf` finds moves, Kiln answers `QualifierUnstable`
+/// and the name is written `acme::cf`; `acme::cf(t)` is valid where
+/// `legacy::cf(t)` was not, so the program returns 3 for 4. Both modes publish
+/// the image and count it as unverified. Only a separate `slip verify` rejects
+/// it. When Slip or Kiln learns to refuse this name, this expectation changes.
+#[test]
+fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
+    let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
+    let source = format!(
+        "#include \"dep/dep.h\"\n\
+         namespace legacy {{ extern \"C\" int cf(int x, int y) {{ return x + y; }} }}\n// apart\n\
+         namespace app {{ template <class T> int f(T t) \
+         {{ if constexpr (requires {{ legacy::cf(t); }}) return 3; else return 4; }} }}\n\
+         int main() {{ return app::f(1); }}\n// apart\n// apart\n{MOVER}\n"
+    );
+    for (mode, options) in MODES {
+        let end = end_state(&format!("limit-c-linkage-{mode}"), dep, &source, options);
+        assert_eq!(end.results, (4, 3), "{mode}: before and after");
+        assert_eq!(
+            end.lines,
+            [
+                "namespace acme { extern \"C\" int cf(int x, int y) { return x + y; } }",
+                "namespace app { template <class T> int f(T t) \
+                 { if constexpr (requires { acme::cf(t); }) return 3; else return 4; } }",
+                MOVED,
+            ],
+            "{mode}"
+        );
+        assert_eq!(get_str(&end.summary, "stop_reason"), Some("refusal_free"), "{mode}");
+        let publication = end.publication();
+        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
+        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
+
+        assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
+        let Some(Value::Array(classes)) = get_field(&end.report, "classes") else {
+            panic!("{mode}: {:?}", end.report)
+        };
+        let classes: Vec<_> = classes.iter().map(|c| get_str(c, "class").unwrap()).collect();
+        assert_eq!(classes, ["derived_changed RequiresExpr"], "{mode}");
+    }
+}
+
+/// A KNOWN LIMIT, not a wanted result: a wrong spelling is written, and the
+/// whole file pays for it. `legacy::h` is given as an argument, and the
+/// read-only `h(long)` of its set stays. Kiln records the one function chosen,
+/// which moves, so P0 sees no split; it answers `QualifierUnstable` for the
+/// owner, and the name is written `acme::h`. With `h(int)` alone in the set the
+/// template `call` deduces `T` ([temp.deduct.call]/6) and would be called. Both
+/// modes reject that image and withdraw the file, so `unrelated` does not move
+/// either. Were the name held, `unrelated` would.
+#[test]
+fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
+    let dep = "#pragma once\nnamespace legacy { inline long h(long) { return 7; } }\n";
+    let source = format!(
+        "#include \"dep/dep.h\"\n{OTHER}\n\
+         namespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}\n// apart\n\
+         template <class T> int call(T (*)(T), long) {{ return 7; }}\n\
+         int call(int (*)(int), int) {{ return 8; }}\n\
+         int main() {{ return call(legacy::h, 1L); }}\n// apart\n// apart\n{MOVER}\n"
+    );
+    for (mode, options) in MODES {
+        let end = end_state(&format!("limit-argument-{mode}"), dep, &source, options);
+        assert_eq!(end.results, (8, 8), "{mode}: before and after");
+        assert_eq!(end.lines, [] as [&str; 0], "{mode}");
+        assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"), "{mode}");
+        let Some(Value::Array(units)) = get_field(&end.summary, "units") else {
+            panic!("{mode}: {:?}", end.summary)
+        };
+        let [unit] = &units[..] else { panic!("{mode}: {units:?}") };
+        assert_eq!(
+            get_field(unit, "refusal_reasons"),
+            Some(&Value::Array(vec![Value::Str("verify_rejected".into())])),
+            "{mode}: {unit:?}"
+        );
+        // Nothing is published, so there is no image for a separate verify.
+        assert_eq!(end.report, Value::Null, "{mode}");
+    }
+}
+
+/// A KNOWN LIMIT, not a wanted result: a move lost against the behaviour before
+/// this rule. The `B` of `B::m()` is written after no `.` or `->`; it is looked
+/// up from the definition, so `::legacy::B::m()` is right. Kiln answers
+/// `DependentMemberQualifier` all the same, because `D` has a dependent base,
+/// and the name is held. `D` stays, in its own opening with site ladders. When
+/// Kiln tells the two apart `D` moves and this expectation changes.
+/// (`this->B::m()` is held on purpose:
+/// [`wp567_member_qualifier_is_held_in_every_kind_of_template`].)
+#[test]
+fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
+    let body = "namespace legacy { template <class T> struct D : T \
+                { int g() { return B::m(); } }; }\n\
+                int main() { legacy::D<legacy::B> d; return d.g(); }";
+    held("limit-base", body, 3, 1);
+    let (lines, _) = migrated("limit-base-ladders", body, 3, MODES[1].1);
+    assert_eq!(
+        lines,
+        ["namespace acme { } namespace legacy {  template <class T> struct D : T \
+          { int g() { return B::m(); } }; } namespace acme {  }"]
+    );
+
+    // With nothing else to move the ordinary mode publishes nothing.
+    let source = format!("#include \"dep/dep.h\"\n{body}\n");
+    let end = end_state("limit-base-alone", DEP, &source, &[]);
+    assert_eq!(end.results, (3, 3));
+    assert_eq!(end.lines, [] as [&str; 0]);
+    assert_eq!(get_field(&end.summary, "overlay"), Some(&Value::Null), "{:?}", end.summary);
+
+    // The move that is lost is a valid program with the same result.
+    let root = test_root("wp567-limit-base-moved");
+    fs::create_dir_all(root.join("dep")).unwrap();
+    fs::write(root.join("dep/dep.h"), DEP).unwrap();
+    let moved = source
+        .replace("namespace legacy {", "namespace acme {")
+        .replace("legacy::D", "acme::D")
+        .replace("return B::m()", "return ::legacy::B::m()");
+    let main = root.join("a.cpp");
+    fs::write(&main, moved).unwrap();
+    assert_eq!(clang_runs_fixture(&main, &root.join("program"), None), 3);
 }
