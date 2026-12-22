@@ -2581,6 +2581,10 @@ mod wp501_friends;
 mod wp506_recheck;
 #[path = "migrate_run/wp509.rs"]
 mod wp509;
+#[path = "migrate_run/wp511_alias.rs"]
+mod wp511_alias;
+#[path = "migrate_run/wp511_overloads.rs"]
+mod wp511_overloads;
 #[path = "migrate_run/wp513.rs"]
 mod wp513;
 

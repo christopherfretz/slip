@@ -247,20 +247,60 @@ fn wp574_the_last_comparison_of_two_passes_lists_the_reader() {
                    int main() { return legacy::other(); }\n";
     let stays = "namespace legacy { int stays() { return 0; } static_assert(true); }\n";
     let moves = moving("static_assert(true);");
-    for (tag, source, replayed) in [("gain", gains.as_str(), 0), ("replay", replays, 1)] {
+    // A replay discards the second pass (WP-511).
+    for (tag, source, replayed, second) in
+        [("gain", gains.as_str(), 0, "banked"), ("replay", replays, 1, "stepped_back")]
+    {
         let mut files = vec![("stays.cpp", stays), ("moves.cpp", moves.as_str())];
         if replayed == 0 {
             files.extend([("other.cpp", other.as_str()), ("shared.h", shared)]);
         }
         let root = test_root(&format!("wp574-two-passes-{tag}"));
         let policy = "stay legacy::stays\n";
-        let options = ["--site-ladders", "--passes", "2"];
+        // The second pass has something to gain only where the first keeps its pin.
+        let options = ["--site-ladders", "--no-old-spelling-aliases", "--passes", "2"];
         let summary = wp438_judge::run_with_options(&root, "5", source, policy, &files, &options);
         let rows = |name| get_field(&summary, name).unwrap().as_array().unwrap();
         let states: Vec<_> = rows("passes").iter().map(|pass| get_str(pass, "state")).collect();
-        assert_eq!(states, [Some("banked"); 2], "{tag}");
+        assert_eq!(states, [Some("banked"), Some(second)], "{tag}");
         assert_eq!(rows("replays").len(), replayed, "{tag}");
         assert_eq!(listed(&summary), [("moves.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
+    }
+}
+
+/// A published image that keeps an old spelling through a named import (WP-511). The
+/// import is counted, and its two readers are told apart: the one that also holds the
+/// moved assert has no verdict, the other is accepted. Without the import the name
+/// stays, and the list is the same.
+#[test]
+fn wp574_a_published_alias_changes_no_reader_without_a_verdict() {
+    let name = "namespace legacy { inline int Name(int) { return 1; } }\n";
+    let generated = "int value = legacy::Name(42);";
+    let stays = "namespace legacy { int stays() { return 0; } static_assert(true); }\n";
+    // A new root in this body would name the macro's parameter.
+    let moves = format!(
+        "#include \"def.h\"\n#define USE(acme) legacy::Name(42)\nint item = USE(arg);\n{}",
+        moving("static_assert(true);")
+    );
+    let main = "extern int value, item;\nint main() { return value + item; }\n";
+    let files = [("stays.cpp", stays), ("moves.cpp", moves.as_str()), ("main.cpp", main)];
+    for (tag, off, aliases) in [("alias", false, 1), ("no-alias", true, 0)] {
+        let root = test_root(&format!("wp574-{tag}"));
+        let policy = "stay legacy::stays\n";
+        let summary = wp511_alias::run(&root, name, generated, policy, &files, off);
+        assert_eq!(get_u64(&summary, "alias_count"), Some(aliases), "{tag}");
+        let ladder = wp463_ladders::report(&summary);
+        assert_eq!(wp463_ladders::rows(ladder, "aliases").len() as u64, aliases, "{tag}");
+        assert_eq!(listed(&summary), [("moves.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
+        let ledger = get_field(ladder, "ledger").unwrap();
+        for which in ["previous", "best"] {
+            let baseline = get_field(ledger, which).unwrap();
+            let counts = ["accepted", "no_verdict", "rejected"].map(|n| get_u64(baseline, n));
+            assert_eq!(counts, [Some(3), Some(1), Some(0)], "{tag} {which}");
+        }
+        let tus = ["m.cpp", "stays.cpp", "moves.cpp", "main.cpp"];
+        let vfs = root.join("vfs.json");
+        assert_eq!(link_and_run(&root, &root.join("src"), &tus, Some(&vfs)), 2, "{tag}");
     }
 }
 

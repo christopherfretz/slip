@@ -418,6 +418,7 @@ mod tests {
             ladders: Ladders::default(),
             census: Census { applied: BTreeSet::from([b]), ..Census::default() },
             created: BTreeSet::new(),
+            aliases: BTreeSet::new(),
             created_units: BTreeSet::new(),
             refutations: vec![],
             held: BTreeMap::new(),

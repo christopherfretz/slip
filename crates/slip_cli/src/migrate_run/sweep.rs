@@ -66,6 +66,14 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
+        if enabled {
+            self.survey.old_components = std::mem::take(&mut table.old_components);
+        } else {
+            table.old_names.clear();
+        }
+    }
+
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
@@ -339,6 +347,7 @@ pub(super) struct ResultOfPass {
     pub(super) census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
+    pub aliases: BTreeSet<[Digest; 2]>,
     pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -743,6 +752,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    at == &target && number == 0 && failures[at] != "repair",
                     subjects,
                     movers,
                     &self.pins,
@@ -761,7 +771,7 @@ impl Projection {
                         &self.ladders,
                     )
                 });
-                if choice.kind == "forwarder" {
+                if super::repairs::is_import(choice.kind) {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -1533,6 +1543,7 @@ impl Projection {
                     );
                 }
             }
+            self.survey.alias_slots = self.trials.alias_slots();
             blame.attribute(
                 &self.survey,
                 &overlay,
@@ -1756,6 +1767,10 @@ impl Projection {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
         census.report(&mut report);
+        let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
+        if let Value::Object(fields) = &mut report {
+            fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
+        }
         #[cfg(test)]
         if std::env::var_os("WP495_DROP_APPLIED").is_some() {
             census.applied.pop_first().expect("the census probe needs an applied mover");
@@ -1764,6 +1779,7 @@ impl Projection {
             census,
             judges,
             withdrawal_bound,
+            aliases: aliases.into_keys().collect(),
             created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
@@ -2531,6 +2547,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod aliases;
     mod holds;
     mod rollback;
 

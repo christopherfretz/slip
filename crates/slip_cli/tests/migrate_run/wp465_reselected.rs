@@ -117,7 +117,7 @@ fn check_paste_loss(tag: &str, extra: &str) {
         &source,
         "stay legacy::x\n",
         &[],
-        &["--site-ladders", "--declared", declared.to_str().unwrap()],
+        &["--site-ladders", "--no-old-spelling-aliases", "--declared", declared.to_str().unwrap()],
     );
     let ladder = report(&result);
     assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
@@ -169,7 +169,7 @@ fn check_declarations(tag: &str, extra: &str) {
         &source,
         "stay legacy::x\nstay legacy::kv\n",
         &[],
-        &["--site-ladders", "--declared", decl_file.to_str().unwrap()],
+        &["--site-ladders", "--no-old-spelling-aliases", "--declared", decl_file.to_str().unwrap()],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
