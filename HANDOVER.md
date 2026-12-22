@@ -31,7 +31,7 @@ The original full run passed 581 of 600 migration tests. A pin of f at shared.h 
 
 Paths below start at `crates/slip_cli`. Each numbered hunk follows file order.
 
-- F1 only, `worker.rs`, `map_shard_migrate_plan`. Keep main's early discovery return. Take #374's pasted-argument capture on the regular `physical && judge_sites` path. Preserve the written-declaration extraction and append recorded paste bytes to judge offers only. The early return discharges the old discovery guard.
+- F1 only, `src/worker.rs`, `map_shard_migrate_plan`. Keep main's early discovery return. Take #374's pasted-argument capture on the regular `physical && judge_sites` path. Preserve the written-declaration extraction and append recorded paste bytes to judge offers only. The early return discharges the old discovery guard.
 - F2, `src/args.rs`. Keep F1's optional residue budget and #373's `ladder_options` parser for ledger, pass count and judge limit.
 - `src/migrate_run/repairs.rs`. Keep #373's `active_writes` for replay and F1's `test_forwarder` and `sources` to retain created-key provenance.
 - `src/migrate_run/sweep.rs` hunk 1. Combine the #373 decision log, cursor, terminal round, saved baseline and replacement with the lower actual-judgment counter. Carry that counter once across replans and finish.
@@ -49,8 +49,10 @@ Paths below start at `crates/slip_cli`. Each numbered hunk follows file order.
 
 - `sweep.rs:1013,1020`, `unheld_movers` excludes local pins and holds. `live_after_undo` additionally excludes withdrawn entities. `sweep/transition.rs` uses the former for skip_known. `sweep/cursor.rs:277` retries with the latter after undo. Remove the held-key exclusion and run `wp510_step_does_not_retire_a_held_choice_using_a_moving_vote` and `wp510_undone_trial_retries_only_in_the_restored_hold_context`. A vote in the moving context must not retire an unjudged spelling in the held context.
 - `sweep/baseline.rs:47,280` saves and restores the held map including original site, pin and cause. It replaces the obsolete shared-write set. A rejected candidate's hold must not survive restoring the baseline.
-- `blame.rs:515`, `sweep/ledger.rs:306,344`, `sweep/evidence.rs:198,304,330` are the new identity changes. `sweep/evidence/tests.rs` adds the two audit controls. Both synthetic absent choices still compare equal. Production uses the observed choice. Check a missing choice on only one side, storing the wrong evidence round and deleting the observed choice.
+- `blame.rs:515`, `sweep/ledger.rs:306,344`, `sweep/evidence.rs:198,304,330` are the new identity changes. `sweep/evidence/tests.rs` adds the two audit controls. At `sweep/evidence/tests.rs:94`, `wp510_a_repeated_binding_after_a_context_change_remains_rejected` expects the pin to stay accepted while the reader is still rejected and that pin is exhausted. At line 140, `wp510_a_direct_vote_must_match_the_evidence_round_choice` exercises changed write, unit and one-sided absence. Both synthetic absent choices still compare equal. Production uses the observed choice. Check a missing choice on only one side, storing the wrong evidence round and deleting the observed choice.
 - Persistent complaint recipe for the required comparison. Each of two C++20 mains includes the read-only f(T**) header, defines `namespace legacy { template<class T> int f(T*){return 0;} }` and `namespace legacy { inline int* h(){return nullptr;} }`, then includes shared.h from inside namespace sub after declaring namespace acme there. Only the second reader declares `int h();` inside sub::acme. shared.h defines `#define FUN ::legacy::f` then `static int use(){return FUN(legacy::h());}`. Run with `--from legacy --to acme --site-ladders --judge-rounds 5`, empty policy, one job. Before the Choice edit the same complaint persisted at 12 across two base choices with different contexts. Reversion then another hard pin left one mover at J4. The actual #373 and post-edit comparisons are outstanding.
+
+The bound relies on two different identities. `sweep/evidence.rs:304–375` compares Choice to decide whether the original vote remains, then marks **(origin, kind)** decided irrespective of context. `restore_decisions:424` advances past decided co-location, hard-pin and macro-body attempts. A new participant context does not clear that set. `next_batch:378` consumes split halves and deferrals, marks deferred retries and skips already covered families. Changing the decision key to include context would invalidate the argument. The property test and the real persistent-complaint comparison remain outstanding.
 
 ### Last complete F2 failure inventory
 
@@ -146,16 +148,18 @@ F1 passed the 591-test migration suite, 284 focused tests, library and driver ch
 
 #### Name audit and final merge messages
 
-The last name audit for both joins found no lost lower-layer test names. The following six from the reviewed side of each join were already superseded below. Recheck names and list the replacements explicitly.
+The audit on the pushed snapshots found **zero lost names from the second parent** on either layer. F1 tree `047b6f701` has 2,988 distinct WP function names against 2,407 on #374 and 2,968 on main. F2 tree `b6da48a9f` has 3,021 against 2,414 on #373 and 2,988 on F1. These counts include helpers. Both first parents have the same six absent names. Their successors are already in both joins.
 
-- `wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled`
-- `wp500_a_withdrawal_can_reject_two_previously_clean_readers`
-- `wp500_ambiguous_directive_pair_is_rolled_back`
-- `wp500_parseable_pair_that_changes_the_callee_is_rolled_back`
-- `wp509_expansion_votes_require_live_writes_in_the_exact_buffer`
-- `wp509_two_stringized_writes_get_votes_without_a_unique_root`
+| Absent first-parent name | Replacement to list in each message |
+| --- | --- |
+| `wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled` | `wp288_an_undeclared_change_beside_a_declared_one_is_not_labelled` is called by `wp291_wp288_widened_places_cannot_hide_either_overload_change` in `tests/transform_map.rs:1430`. Rule S changed the expected label. |
+| `wp500_a_withdrawal_can_reject_two_previously_clean_readers` | `wp500_known_limit_withdrawal_rejects_two_previously_clean_readers` in `tests/migrate_run/wp463_withdraw.rs:188`. |
+| `wp500_ambiguous_directive_pair_is_rolled_back` | `wp500_qualified_call_avoids_an_ambiguous_import` plus `wp500_read_only_import_ambiguous_pair_is_rolled_back` at lines 500 and 571. The editable call can qualify. The read-only input still forces rollback. |
+| `wp500_parseable_pair_that_changes_the_callee_is_rolled_back` | `wp500_qualified_call_preserves_the_long_overload` plus `wp500_read_only_import_changed_callee_pair_is_rolled_back` at lines 505 and 576. |
+| `wp509_expansion_votes_require_live_writes_in_the_exact_buffer` | `wp509_expansion_roots_require_live_writes_in_the_exact_buffer` in `src/migrate_run/blame.rs:1159`. |
+| `wp509_two_stringized_writes_get_votes_without_a_unique_root` | `wp509_first_diagnostic_is_root_at_both_stringized_writes` in `tests/migrate_run/wp509.rs:411`. The first diagnostic is the root for both writes. |
 
-Compare each tree with both parents using `git grep -h 'fn wp' REV -- 'crates/*/tests' 'crates/*/src' | sort` and compare the resulting sets. Include test-only functions in source modules. Build one new merge per layer on the reviewed first parent. Use the actual landed main as F1 second parent and finalized F1 as F2 second parent. List each conflict, each changed expectation with old and new outcomes, and all new logic and killing tests under “supplied by neither parent”. The snapshot messages are intentionally incomplete. Only fast-forward the two approved branches after proof and send both parent pairs for stack submission.
+Compare each tree with both parents using `git grep -h 'fn wp' REV -- 'crates/*/tests/*' 'crates/*/src/*' | sort` and compare the resulting sets. Include test-only functions in source modules. Build one new merge per layer on the reviewed first parent. Use the actual landed main as F1 second parent and finalized F1 as F2 second parent. List each conflict, each changed expectation with old and new outcomes, and all new logic and killing tests under “supplied by neither parent”. The snapshot messages are intentionally incomplete. Only fast-forward the two approved branches after proof and send both parent pairs for stack submission.
 
 ## WP-550 · #410 · judged control and duplicate nominations
 
@@ -301,7 +305,7 @@ Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_ru
 
 ## WP-560 · #415 · opening before the directive
 
-`handover/wp560` **dc1a99c65c1c7b31f2825b9789b15d33fcc69f61** · `work/560-review` · round 3 submitted. The tested merge is tests-only `576a4947f` plus #413 at **10fd15e1a**, one round behind aa2f95c32. Recheck that ancestry at landing. The third trial requires a common lexical owner and a recorded opening token after both earlier forms failed. Preserve the `--no-namespace-anchors` control.
+`handover/wp560` **dc1a99c65c1c7b31f2825b9789b15d33fcc69f61** · `work/560-review` · round 3 approved, dependent on #413. The tested merge is tests-only `576a4947f` plus #413 at **10fd15e1a**, one round behind aa2f95c32. Recheck that ancestry at landing. The third trial requires a common lexical owner and a recorded opening token after both earlier forms failed. Preserve the `--no-namespace-anchors` control.
 
 `crates/slip_cli/tests/migrate_run/wp560.rs:369–388,452` covers the qualified late reopening with the switch on and off, plus reader disagreement in both source orders. Keep `wp560_readers_must_agree_on_the_file_anchor_in_either_order`, the wrong companion write and the exact skip until the opening is live. F2/F11–13 mutants all died, F2 in both CLI and engine. 758 tests passed, none ignored. F14–16 unchanged.
 
@@ -379,4 +383,3 @@ Each row is a direct `git merge-tree --write-tree --name-only HEAD 1e23e3be7` re
 **Five opening files.** M/passes/creations.rs, T/wp438_judge.rs, `crates/slip_reduce/src/fold.rs`, `crates/slip_refactor/src/relocate/wrap.rs`, `spec/landed/migrate/WP-476.md`. These joins touch translated insertions, physical declaration data, wrap boundaries and pass expectations.
 
 **Four evidence files.** `tests/wp463_retirement.rs`, `crates/slip_kiln/src/parse.rs`, `crates/slip_model/src/formats/shard.rs`, `crates/slip_refactor/src/relocate/requalify/rows.rs`. Inspect snapshot parsing, section order and friend declarator filtering together. A clean textual merge of another file does not establish agreement between its producer and consumer.
-
