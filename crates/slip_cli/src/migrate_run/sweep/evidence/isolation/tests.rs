@@ -30,6 +30,7 @@ struct Run {
     pins: BTreeSet<Digest>,
     reverse: bool,
     tracks: Vec<UnitTrack>,
+    live: BTreeSet<Digest>,
     round: u64,
 }
 
@@ -38,7 +39,15 @@ impl Run {
         let mut before = super::super::tests::image(1, &[]);
         before.accepted.extend([THIRD, OTHER]);
         p.trace.ledger.previous = Some(before);
-        Self { p, table, pins: BTreeSet::new(), reverse: false, tracks: vec![], round: 1 }
+        Self {
+            p,
+            table,
+            pins: BTreeSet::new(),
+            reverse: false,
+            tracks: vec![],
+            live: BTreeSet::new(),
+            round: 1,
+        }
     }
 
     fn judge(&mut self, rejected: &[Digest]) -> (blame::Round, bool) {
@@ -100,24 +109,23 @@ impl Run {
         if self.pins.contains(&KEY) && rejected.contains(&OTHER) {
             blame.finding_keys.insert(OTHER, BTreeSet::from([KEY]));
         }
-        let live = BTreeSet::new();
         p.observe_judgment(
             1,
             &self.table,
             &self.pins.iter().copied().collect::<Vec<_>>(),
-            &live,
+            &self.live,
             &report,
             &verdict,
             &BTreeSet::new(),
             &mut blame,
             Digest([self.round as u8; 32]),
         );
-        let more = p.isolate(&mut blame, &self.pins, cx, &live, &self.tracks, true);
+        let more = p.isolate(&mut blame, &self.pins, cx, &self.live, &self.tracks, true);
         if let Some(next) = p.trace.replacement.take() {
             self.pins = next;
             p.project_isolation(&self.pins.iter().copied().collect::<Vec<_>>());
         }
-        p.skip_unavailable(&self.pins, &self.table, &live);
+        p.skip_unavailable(&self.pins, &self.table, &self.live);
         if !more {
             assert_eq!(
                 publishable(&report, &verdict, 1, 2),

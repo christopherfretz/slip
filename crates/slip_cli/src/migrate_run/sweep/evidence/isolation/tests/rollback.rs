@@ -6,20 +6,25 @@ fn fresh_site(run: &mut Run) -> Site {
 }
 
 fn spelling(run: &mut Run, offset: u64) -> Site {
-    use slip_reduce::ladder::{Piece, Proposal};
     let at = site(b"/fresh", offset, offset + 1);
-    let mut props = Proposals::default();
-    props.add(Proposal {
+    offer(run, &at, b"abc");
+    at
+}
+
+fn proposal(at: &Site, bytes: &[u8]) -> slip_reduce::ladder::Proposal {
+    use slip_reduce::ladder::{Piece, Proposal};
+    Proposal {
         site: at.clone(),
-        rungs: [b'a', b'b', b'c']
-            .into_iter()
-            .map(|c| (0, Rung::replace(vec![Piece::Literal(vec![c])])))
-            .collect(),
+        rungs: bytes.iter().map(|&c| (0, Rung::replace(vec![Piece::Literal(vec![c])]))).collect(),
         subjects: vec![KEY],
         unit: vec![],
-    });
+    }
+}
+
+fn offer(run: &mut Run, at: &Site, bytes: &[u8]) {
+    let mut props = Proposals::default();
+    props.add(proposal(at, bytes));
     run.p.ladders.sites.extend(props.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
-    at
 }
 
 // A new reader and the same reader with an unchanged rejection both
@@ -130,12 +135,10 @@ fn wp523_rollback_pair_is_retried_after_the_older_group() {
     assert_eq!(run.round - 1, 6);
 }
 
-#[test]
-fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
+fn reader_missing_pair() -> (Run, Site, Site) {
     let (mut run, _) = pairs(2, false);
     let at = fresh_site(&mut run);
     let later = spelling(&mut run, 12);
-    let original = run.writes()[&later].clone();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     run.p.splits.entry(at.clone()).or_default().insert(blame::directives::Split {
         end: 8,
@@ -157,6 +160,13 @@ fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
     });
     assert!(run.judge_at(&[THIRD], Some(at)).1);
     let slot = run.elements()[2].change.clone().unwrap();
+    (run, later, slot)
+}
+
+#[test]
+fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
+    let (mut run, later, slot) = reader_missing_pair();
+    let original = run.writes()[&later].clone();
     assert!(run.judge(&[THIRD]).1);
     assert!(run.judge_at(&[THIRD], Some(later.clone())).1);
     assert!(run.judge_at(&[THIRD], Some(later.clone())).1);
@@ -174,7 +184,233 @@ fn wp523_deferred_failure_still_rejects_after_the_pair_returns() {
     assert_eq!(run.elements()[2].state, "accepted");
     assert!(settled.failures.contains_key(&later));
     assert!(run.p.trace.ledger.previous.as_ref().unwrap().rejected.contains(&THIRD));
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let cx = Context { table: &run.table, rule: &rule };
     run.p.step(&settled.failures, run.round, false, &BTreeSet::new(), Some(cx));
     assert_ne!(run.writes()[&later], original);
+}
+
+#[test]
+fn wp523_failure_seen_before_stripping_steps_on_the_fresh_turn() {
+    let (mut run, later, slot) = reader_missing_pair();
+    let original = run.writes()[&later].clone();
+    let (rollback, more) = run.judge_at(&[THIRD], Some(later.clone()));
+    assert!(more);
+    assert_eq!(rollback.isolation.unwrap().get("stage").unwrap().as_str(), Some("steps_queued"));
+    assert!(!run.writes().contains_key(&slot));
+    for _ in 0..2 {
+        assert!(run.judge_at(&[THIRD], Some(later.clone())).1);
+        assert_eq!(run.writes()[&later], original);
+    }
+    let (before, more) = run.judge_at(&[THIRD], Some(later.clone()));
+    assert!(more);
+    assert!(before.isolation.unwrap().get("deferred_failures").is_none());
+    assert_ne!(run.writes()[&later], original);
+    assert!(!run.writes().contains_key(&slot));
+    assert!(run.p.trace.ledger.audit.pending.is_empty());
+    let (fresh, more) = run.judge(&[]);
+    assert!(more);
+    assert_eq!(fresh.isolation.unwrap().get("stage").unwrap().as_str(), Some("fresh_turn"));
+    assert!(run.writes().contains_key(&slot));
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.round - 1, 7);
+    assert_eq!(run.elements()[2].state, "accepted");
+}
+
+// The site, prior and written rung are present in every rebuilt map.
+// Changing any one part of the step's identity invalidates its replay.
+fn changed_step(change: &str) {
+    let (mut run, _) = pairs(1, false);
+    let (_, table, at, moving) = physical_tests::wrap_and_forwarder();
+    run.table = table;
+    offer(&mut run, &at, b"abc");
+    let prior = run.writes()[&at].clone();
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    let step = run.writes()[&at].clone();
+    assert_ne!(prior, step);
+    assert!(run.judge(&[THIRD]).1);
+    assert_eq!(run.elements()[1].kind, "spelling_step");
+    assert_eq!(run.writes()[&at], prior);
+    match change {
+        "prior" => run.p.ladders.undo(&at),
+        "rungs" => offer(&mut run, &at, b"abcd"),
+        "subjects" => {
+            // An existing lookup holder joins the direct subjects. The
+            // union of participants used by the ledger stays identical.
+            let old = transition::participants(&run.p.ladders, &run.table, &at);
+            let holder = *moving.intersection(&old).next().unwrap();
+            assert!(run.p.ladders.sites.get_mut(&at).unwrap().subjects.insert(holder));
+            assert_eq!(transition::participants(&run.p.ladders, &run.table, &at), old);
+        }
+        _ => unreachable!(),
+    }
+    let before = run.p.ladders.sites[&at].clone();
+    assert_ne!(before.chosen(), &step);
+    assert!(before.rungs().iter().any(|(_, r)| *r == step));
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert!(run.judge(&[]).1);
+    let e = &run.elements()[1];
+    assert_eq!(e.state, "unavailable");
+    assert_eq!(e.isolation.as_ref().unwrap().state, "projection_changed");
+    assert!(run.p.trace.ledger.audit.pending.is_empty());
+    assert_eq!(run.p.ladders.sites[&at], before);
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.p.ladders.sites[&at], before);
+    assert_eq!(run.elements()[0].state, "accepted");
+}
+
+#[test]
+fn wp523_stripped_step_must_still_be_at_its_prior_rung() {
+    changed_step("prior");
+}
+
+#[test]
+fn wp523_stripped_step_rejects_a_changed_offer_list() {
+    changed_step("rungs");
+}
+
+#[test]
+fn wp523_stripped_step_rejects_changed_subjects_even_with_the_same_participants() {
+    changed_step("subjects");
+}
+
+fn non_independent_step(case: &str) {
+    let (mut run, _) = pairs(1, false);
+    let at = site(b"/fresh", 5, 9);
+    offer(&mut run, &at, b"abc");
+    let prior = run.writes()[&at].clone();
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    assert_ne!(run.writes()[&at], prior);
+    if case == "undone" {
+        assert!(run.p.ladders.retry(&at, &prior));
+    } else {
+        // Feed strip the result of real geometry reduction. The earlier
+        // write still occurs among the offered rungs, but cannot be
+        // restored independently in either rebuilt map.
+        let mut props = Proposals::default();
+        let unit = case == "unit";
+        let other = if unit { site(b"/fresh", 2, 3) } else { site(b"/fresh", 3, 7) };
+        let mut at_offer = proposal(&at, b"abc");
+        if unit {
+            at_offer.rungs[0].0 = 1;
+            at_offer.unit.push(other.clone());
+        }
+        props.add(at_offer);
+        props.add(proposal(&other, b"x"));
+        let rebuilt = props.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        assert_eq!(rebuilt.sites[&at].unit.is_some(), unit);
+        assert_eq!(rebuilt.dropped.contains_key(&at), !unit);
+        assert_ne!(rebuilt.sites[&at].chosen(), &prior);
+        assert!(rebuilt.sites[&at].rungs().iter().any(|(_, r)| *r == prior));
+        run.p.ladders.sites.extend(rebuilt.sites);
+        run.p.ladders.units.extend(rebuilt.units);
+        run.p.ladders.dropped.extend(rebuilt.dropped);
+    }
+    let fixed = run.p.ladders.sites[&at].clone();
+    let (control, more) = run.judge(&[THIRD]);
+    assert!(more);
+    assert_eq!(control.isolation.unwrap().get("stage").unwrap().as_str(), Some("control"));
+    assert_eq!(run.elements().len(), 1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert!(!run.judge(&[THIRD]).1);
+    assert_eq!(run.round - 1, 3);
+    assert_eq!(run.elements()[0].state, "accepted");
+    assert_eq!(run.p.ladders.sites[&at], fixed);
+}
+
+#[test]
+fn wp523_strip_skips_an_already_undone_step() {
+    non_independent_step("undone");
+}
+
+#[test]
+fn wp523_strip_skips_a_dropped_site() {
+    non_independent_step("dropped");
+}
+
+#[test]
+fn wp523_strip_skips_an_atomic_member() {
+    non_independent_step("unit");
+}
+
+#[test]
+fn wp523_one_strip_per_rollback_even_if_the_map_steps_again() {
+    let (mut run, _) = pairs(1, false);
+    let at = fresh_site(&mut run);
+    let later = spelling(&mut run, 12);
+    let initial = run.writes()[&later].clone();
+    assert!(run.judge_at(&[THIRD], Some(at)).1);
+    let (rollback, more) = run.judge(&[THIRD]);
+    assert!(more);
+    assert_eq!(rollback.isolation.unwrap().get("stage").unwrap().as_str(), Some("steps_queued"));
+    // A rebuilt map can call step while replaying its retained writes.
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    run.p.step(
+        &BTreeMap::from([(later.clone(), "binding")]),
+        run.round,
+        false,
+        &run.live,
+        Some(cx),
+    );
+    let next = run.writes()[&later].clone();
+    assert_ne!(next, initial);
+    let (control, more) = run.judge(&[THIRD]);
+    assert!(more);
+    assert_eq!(control.isolation.unwrap().get("stage").unwrap().as_str(), Some("control"));
+    assert_eq!(run.elements().len(), 2);
+    assert_eq!(run.writes()[&later], next);
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert!(run.judge(&[THIRD]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    assert!(!run.judge(&[THIRD]).1);
+    assert_eq!(run.round - 1, 5);
+    assert_eq!(run.writes()[&later], next);
+}
+
+#[test]
+fn wp523_stripping_a_forwarder_parks_its_trial_until_replay() {
+    let (mut run, _) = pairs(1, false);
+    let (plan, mut table, at, live) = physical_tests::wrap_and_forwarder();
+    table.anchors.clear();
+    run.p.ladders.sites.extend(plan.ladders.sites);
+    run.table = table;
+    run.live = live;
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    assert_eq!(run.elements()[1].kind, "forwarder");
+    let slot = run.elements()[1].change.clone().unwrap();
+    let write = run.writes()[&slot].clone();
+    assert_eq!(run.p.trials.active_writes().next(), Some((&at, "forwarder")));
+    assert!(run.judge(&[THIRD]).1);
+    assert!(!run.writes().contains_key(&slot));
+    assert!(run.p.trials.live_slots().next().is_none());
+    assert!(run.p.trials.active_writes().next().is_none());
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [0]);
+    assert!(run.p.trials.live_slots().next().is_none());
+    assert!(run.judge(&[]).1);
+    assert_eq!(run.p.trace.ledger.audit.pending, [1]);
+    assert_eq!(run.p.trials.active_writes().next(), Some((&at, "forwarder")));
+    assert_eq!(run.writes()[&slot], write);
+    assert!(!run.judge(&[]).1);
+    assert_eq!(run.elements()[1].state, "accepted");
+    assert_eq!(run.round - 1, 5);
+}
+
+#[test]
+fn wp523_incomplete_stripped_rollback_never_discharges_a_reader() {
+    let (mut run, _) = pairs(1, false);
+    let at = fresh_site(&mut run);
+    assert!(run.judge_at(&[THIRD], Some(at)).1);
+    assert!(run.judge(&[THIRD]).1);
+    let (partial, more) = run.judge_rows_missing(&[THIRD], None, &[], &[OTHER]);
+    assert!(!more);
+    let row = partial.isolation.unwrap();
+    assert_eq!(row.get("stage").unwrap().as_str(), Some("incomplete"));
+    assert_eq!(row.get("not_caused"), Some(&keys(&BTreeSet::new())));
+    assert_eq!(row.get("control_round"), Some(&Value::Null));
+    assert!(run.p.trace.isolation.is_none());
+    assert!(run.elements().iter().all(|e| e.isolation.as_ref().unwrap().state == "incomplete"));
+    assert_eq!(run.round - 1, 3);
 }
