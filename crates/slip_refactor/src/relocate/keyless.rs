@@ -1764,6 +1764,18 @@ int caller() { return rf(1); }
         });
         assert!(holds > 0, "A{{}} + 1: kind 7 holds it");
         assert_eq!(tied, 0, "A{{}} + 1: not WJ2's");
+
+        // The operand's namespace is another one, so ordinary lookup alone finds it.
+        let src = format!(
+            "namespace other {{ struct A {{}}; }}\nnamespace legacy {{\n\
+             {keyless} int operator-(other::A, T) {{ return 0; }}\n\
+             int caller() {{ return other::A{{}} - 1; }}\n}}\n"
+        );
+        let (holds, tied) = holds_and_wj2_ties("wp557-operator-ordinary", &src, |ast| {
+            assert!(routed_how(ast, RefRole::Operator, &[RefLookup::Unqualified]));
+        });
+        assert!(holds > 0, "other::A{{}} - 1: kind 7 holds it");
+        assert_eq!(tied, 0, "other::A{{}} - 1: not WJ2's");
     }
 
     /// The Kiln records by which three arguments of `use_tie`'s
@@ -1773,7 +1785,7 @@ int caller() { return rf(1); }
     /// operator that is not a non-member function is `Member`.
     #[test]
     fn wp557_routed_row_arguments_rest_on_kiln_records() {
-        let src = r#"
+        let mixed = r#"
 namespace legacy {
 namespace in {
 struct A { int v = 0; };
@@ -1795,34 +1807,67 @@ int call(in::A a, M m) {
 }
 }
 "#;
-        with_ast("wp557-records", src, |ast| {
-            let refs = &ast.written_refs;
-            let non_member = |d| super::super::holds::is_non_member_function(ast, d);
-            let (mut qualified, mut adl, mut free_oper, mut member_oper) = (0, 0, 0, 0);
-            for u in written_uses(ast) {
-                let e = refs.get(u.entry);
-                let at = format!("{:?} {:?} {:?}", e.role, u.how, ast.decls.get(u.entity).kind());
-                if e.qualifier != RefQualifier::NONE {
-                    qualified += 1;
-                    assert!(matches!(u.how, RefLookup::Qualified | RefLookup::Member), "{at}");
-                }
-                if u.has_adl && u.how == RefLookup::Unqualified {
-                    adl += 1;
-                    assert!(non_member(u.entity), "{at}");
-                }
-                if matches!(e.role, RefRole::Operator | RefRole::UdSuffix) {
-                    if non_member(u.entity) {
-                        free_oper += 1;
-                    } else {
-                        member_oper += 1;
-                        assert_eq!(u.how, RefLookup::Member, "{at}");
+        let operators = r"
+namespace other { struct A { int v = 0; }; enum class E { x }; }
+namespace legacy {
+int operator-(other::A, int);
+other::E operator|(other::E, other::E);
+template <class T> bool operator<(T, other::A);
+struct M {
+  int v = 0;
+  M &operator=(int);
+  M &operator++();
+  M *operator->();
+  int operator[](int) const;
+  operator int() const;
+  bool operator==(const M &) const;
+  template <class T> M &operator<<(T);
+  friend int operator*(M, M) { return 0; }
+};
+template <class T> int dep(T t) { return (other::A{} - 1) + (t - 1) + (t < other::A{}); }
+int call(M m, other::A a) {
+  m = 1;
+  ++m;
+  m << 1 << a;
+  (void)(other::E::x | other::E::x);
+  return m->v + m[0] + int(m) + (m == m) + (m != m) + m * m + (a - 1) + (m < a) + dep(a);
+}
+}
+";
+        for (tag, src) in [("wp557-records", mixed), ("wp557-records-operators", operators)] {
+            with_ast(tag, src, |ast| {
+                let refs = &ast.written_refs;
+                let non_member = |d| super::super::holds::is_non_member_function(ast, d);
+                let (mut qualified, mut adl, mut free_oper, mut member_oper) = (0, 0, 0, 0);
+                let mut ordinary_oper = 0;
+                for u in written_uses(ast) {
+                    let e = refs.get(u.entry);
+                    let at =
+                        format!("{:?} {:?} {:?}", e.role, u.how, ast.decls.get(u.entity).kind());
+                    if e.qualifier != RefQualifier::NONE {
+                        qualified += 1;
+                        assert!(matches!(u.how, RefLookup::Qualified | RefLookup::Member), "{at}");
+                    }
+                    if u.has_adl && u.how == RefLookup::Unqualified {
+                        adl += 1;
+                        assert!(non_member(u.entity), "{at}");
+                    }
+                    if matches!(e.role, RefRole::Operator | RefRole::UdSuffix) {
+                        if non_member(u.entity) {
+                            free_oper += 1;
+                            ordinary_oper += usize::from(u.how == RefLookup::Unqualified);
+                        } else {
+                            member_oper += 1;
+                            assert_eq!(u.how, RefLookup::Member, "{at}");
+                        }
                     }
                 }
-            }
-            assert!(
-                qualified > 0 && adl > 0 && free_oper > 0 && member_oper > 0,
-                "every family is written: {qualified} {adl} {free_oper} {member_oper}"
-            );
-        });
+                assert!(
+                    qualified > 0 && adl > 0 && free_oper > 0 && member_oper > 0,
+                    "{tag}: every family is written: {qualified} {adl} {free_oper} {member_oper}"
+                );
+                assert!(tag != "wp557-records-operators" || (ordinary_oper > 1 && member_oper > 5));
+            });
+        }
     }
 }
