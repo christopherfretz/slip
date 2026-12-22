@@ -136,9 +136,9 @@ fn elsewhere(mut shot: Shot) -> Shot {
     shot
 }
 /// The check of reader 0 accepts it.
-fn put_right() -> Option<Retry<(Digest, bool)>> {
+fn put_right() -> Retry<(Digest, bool)> {
     let reader = elsewhere(shot(id(0, 0), &[true])).readers.remove(&digest(0)).unwrap();
-    Some(Retry::Reconciled { reader, evidence: (digest(0), true) })
+    Retry::Reconciled { reader, evidence: (digest(0), true) }
 }
 
 /// The third image is judged under the identity of the first trial, which
@@ -269,7 +269,7 @@ fn wp583_a_reconciled_answer_is_the_one_the_cache_returns() {
             elsewhere(shot(id(2, 0), &[true])),
             elsewhere(shot(id(1, 0), &[false])),
         ],
-        put_right(),
+        Some(put_right()),
     );
     assert_eq!((out.judgments, out.reuses, out.reader_retries), (3, 1, 1));
     let last = &out.generations[2].trials[0];
@@ -287,7 +287,7 @@ fn reconciled_then_judged_again(again: bool, more: bool) -> Played {
         shots.push(shot(id(2, 0), &[true]));
     }
     let shots = shots.into_iter().map(elsewhere).collect();
-    play_with(elsewhere(shot(id(0, 0), &[true])), shots, put_right())
+    play_with(elsewhere(shot(id(0, 0), &[true])), shots, Some(put_right()))
 }
 
 /// Rejected, then accepted, are two whole judgments that differ. The fresh

@@ -1329,10 +1329,10 @@ fn wp583_a_failed_check_declines_its_batch_and_the_pending_half() {
     let last = &out.generations[0].trials[1];
     assert_eq!(last.regressed, Readers::from([digest(1)]));
     assert_eq!(last.suspects, BTreeMap::from([(digest(1), BTreeSet::new())]));
-    use State::*;
-    assert_eq!(out.states, [First, Generation, Trial, Charge, Bisect, Trial, Charge, Publish]);
 
     let trace = report(&out);
+    let states = strings(&trace, "states").join(" ");
+    assert_eq!(states, "first generation trial charge bisect trial charge publish");
     assert_eq!(trace.get("reader_retries"), Some(&slip_model::json::Value::Int(1)));
     assert_eq!(trace.get("reuses"), Some(&slip_model::json::Value::Int(0)));
     assert_eq!(trace.get("stop").unwrap().as_str(), Some("published"));
