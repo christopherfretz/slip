@@ -51,8 +51,9 @@ use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
-    AttemptBlame, Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind,
-    FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
+    AttemptBlame, Blame, BlameClass, ByOutcome, Causes, ClearedNomination, Finding, FindingCause,
+    FindingKind, FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict,
+    VerdictKind,
 };
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
@@ -100,18 +101,8 @@ struct Pre {
     id: Digest,
 }
 
-/// What the closure of step 4's parse gives back: the pre-image's
-/// digests, the comparison, the pre side of localisation when the
-/// comparison has a finding to name, and the pre-image's facts (the last
-/// two the `verify.strings.qualified_name` count and the `consequence`
-/// keys, §7.4).
-type PreParse = (
-    Digests,
-    Result<Comparison, CompareError>,
-    Option<locate::Side>,
-    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64),
-    crate::verify_sites::PreSites,
-);
+/// Step 4 gives its comparison and the images only after its guards.
+type PreParse = (PreImage, Result<Comparison, CompareError>, Option<locate::Side>);
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
 /// side of step 6.
@@ -121,6 +112,7 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
 /// what it says of each indeterminate key.
 struct PreImage {
+    directives: Directives,
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
     /// `slip_digest::Output::nomination_keys` of the pre-image (WP-250).
@@ -251,8 +243,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     };
     // Publish only after the parse and its callback have both succeeded.
     if !params.declared.rules().is_empty() {
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, post.ownership_pending.as_ref())?;
+        shard.pending_sites = crate::migrate_run::pending::publish(
+            store,
+            post.ownership_pending.as_ref().or(post.applied_pending.as_ref()),
+        )?;
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
     post.counters.append(&mut shard.counters);
@@ -471,8 +465,21 @@ fn compare_live(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`; Rule S's accepted findings waived
     // by outcome under `declared_site`.
+    let matched = cleared_nominations(
+        &comparison.findings,
+        &pre_image.directives,
+        &post.directives,
+        &post.nomination_witnesses,
+    );
+    if matched.moved_parent != 0 {
+        post.counters.push(Counter {
+            name: "verify.findings.nomination_excluded.moved_parent".into(),
+            value: matched.moved_parent,
+        });
+    }
+    let pairs = &matched.clear;
     post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
-        tier(f, &g, &pre_image, &pre.shard.counters, &post)
+        tier(f, &g, &pre_image, &pre.shard.counters, &post, pairs)
     });
     // Keep concrete mismatches for diagnosis. An invalid place also
     // bars a verified tier or a waiver through another, valid site.
@@ -488,7 +495,7 @@ fn compare_live(
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
     if matches!(post.outcome, Some(Err(_))) {
-        post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post);
+        post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post, pairs);
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // WP-285: string sites refused because a mark is a qualified name.
@@ -498,10 +505,10 @@ fn compare_live(
     }
     // The `consequence` label (§7.4): read by no verdict and no tier.
     let (n, only) = consequence_counts(&rest, &decided.consequences, |rest| {
-        tier(rest, &g, &pre_image, &pre.shard.counters, &post)
+        tier(rest, &g, &pre_image, &pre.shard.counters, &post, pairs)
     });
     post.counters.extend(consequence_counters(n, only));
-    // WP-250: differences on a nomination are counted, never waived.
+    // WP-250: count differences independently of the tier.
     let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
     if nominated > 0 {
@@ -1593,42 +1600,35 @@ fn pre_image(
                         }
                         Err(_) => crate::verify_sites::PreSites::default(),
                     };
-                    let keys = (
-                        key_facts(&out),
-                        out.nomination_keys,
-                        out.directive_nominees,
+                    let image = PreImage {
+                        keys: key_facts(&out),
+                        digests: out.digests,
+                        nominations: out.nomination_keys,
+                        nominees: out.directive_nominees,
                         string_qualified,
-                    );
-                    (out.digests, comparison, side, keys, sites)
+                        sites,
+                        directives: out.directives,
+                    };
+                    (image, comparison, side)
                 })
             })
         },
     )?;
-    let (pre_parsed, comparison, pre_side, pre_keys, sites) = match parsed {
+    let (pre_parsed, comparison, pre_side) = match parsed {
         Ok(value) => value,
         Err(reason) => return Ok(Err(reason)),
     };
     // R2.
     let stored = pre.shard.digests.as_ref().map(without_units);
-    if stored.as_ref() != Some(&without_units(&pre_parsed)) {
+    if stored.as_ref() != Some(&without_units(&pre_parsed.digests)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((
-        comparison,
-        pre_side,
-        PreImage {
-            digests: pre_parsed,
-            keys: pre_keys.0,
-            nominations: pre_keys.1,
-            nominees: pre_keys.2,
-            string_qualified: pre_keys.3,
-            sites,
-        },
-    )))
+    Ok(Ok((comparison, pre_side, pre_parsed)))
 }
 
 /// What the post shard is made of, gathered along the steps.
 struct Post {
+    directives: Directives,
     /// The walk's counters of step 1.
     counters: Vec<Counter>,
     /// Step 1's `digests`, with the unit lists of detail `differing`.
@@ -1689,6 +1689,8 @@ struct Post {
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
     ownership_pending: Option<slip_digest::OwnershipPending>,
+    /// Input sites remain available in section 52 even for applied causes.
+    applied_pending: Option<slip_digest::OwnershipPending>,
     /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
     /// conditional groups hidden by a command-line `-D` or `-U` under a
     /// non-empty rule table, and their summed count for
@@ -1731,7 +1733,68 @@ struct Post {
     blame: Option<Blame>,
 }
 
-/// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
+type Directives = BTreeMap<Digest, Option<Vec<slip_digest::DirectiveOccurrence>>>;
+
+#[derive(Default)]
+struct MatchedNominations {
+    clear: Vec<ClearedNomination>,
+    moved_parent: u64,
+}
+
+/// WP-492: match a removed key against the added key's whole reading.
+/// Positions are for reporting only. A repeat must have the same file
+/// multiset on both sides and Kiln must clear every occurrence.
+fn cleared_nominations(
+    findings: &[Finding],
+    pre: &Directives,
+    post: &Directives,
+    answers: &[(Digest, NominationWitnesses)],
+) -> MatchedNominations {
+    let mut result = MatchedNominations::default();
+    let removed: HashSet<_> =
+        findings.iter().filter(|f| f.kind == FindingKind::Removed).filter_map(|f| f.key).collect();
+    if removed.is_empty() {
+        return result;
+    }
+    let mut pairs = BTreeMap::new();
+    for added in findings.iter().filter(|f| f.kind == FindingKind::Added).filter_map(|f| f.key) {
+        let Some(Some(after)) = post.get(&added) else { continue };
+        let Some(first) = after.first() else { continue };
+        let whole = first.whole;
+        if whole == added || !removed.contains(&whole) || !after.iter().all(|d| d.whole == whole) {
+            continue;
+        }
+        // A second candidate for the same removal invalidates both.
+        let std::collections::btree_map::Entry::Vacant(entry) = pairs.entry(whole) else {
+            pairs.insert(whole, None);
+            continue;
+        };
+        let slot = entry.insert(None);
+        let Some(Some(before)) = pre.get(&whole) else { continue };
+        if before.len() != after.len() || !before.iter().all(|d| d.whole == whole) {
+            continue;
+        }
+        let mut files: Vec<_> = before.iter().map(|d| &d.site.file).collect();
+        files.sort_unstable();
+        let mut sites: Vec<_> = after.iter().map(|d| d.site.clone()).collect();
+        sites.sort_unstable();
+        if !files.into_iter().eq(sites.iter().map(|s| &s.file)) {
+            continue;
+        }
+        if after.iter().any(|d| d.moved_parent) {
+            result.moved_parent += 2;
+            continue;
+        }
+        let Ok(i) = answers.binary_search_by_key(&added, |a| a.0) else { continue };
+        if matches!(answers[i].1, NominationWitnesses::Clear) {
+            *slot = Some(ClearedNomination { removed: whole, added, sites });
+        }
+    }
+    result.clear = pairs.into_values().flatten().collect();
+    result
+}
+
+/// The counters of WP-255 (`spec/verify.md` §7.2).
 /// The dropped nominations `dropped` (`outcome::dropped_directives`: each
 /// post-image directive key with the findings it stands for), counted by
 /// Kiln's answer for the key: `nominations_clear` for one whose post-image
@@ -1895,6 +1958,7 @@ impl Post {
             relaxed_stats: RelaxedStats::default(),
             indeterminate_attempts: Vec::new(),
             ownership_pending,
+            applied_pending: output.applied_pending.filter(|_| counted),
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
@@ -1903,6 +1967,7 @@ impl Post {
             outcome_keys,
             nominations,
             nomination_witnesses,
+            directives: output.directives,
             nominees,
             outcome: None,
             one_sided_derived: None,
@@ -1931,6 +1996,7 @@ impl Post {
     /// `digests` without unit lists; `v`.
     fn finish(self, shard: &mut Shard, v: Verdict) -> Shard {
         let Post {
+            directives: _,
             mut counters,
             mut digests,
             rule_use,
@@ -1956,6 +2022,7 @@ impl Post {
             relaxed_stats,
             indeterminate_attempts: _,
             ownership_pending,
+            applied_pending: _,
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
@@ -1987,12 +2054,7 @@ impl Post {
         let by_outcome = tier_counters(outcome, &v, &mut counters);
         let not_waived = if refused && by_outcome.is_none() { not_waived } else { Vec::new() };
         let causes = causes_section(&v, &finding_causes, not_waived);
-        counters.extend(
-            KINDS
-                .iter()
-                .zip(by_kind)
-                .map(|(&(_, n), value)| Counter { name: format!("verify.findings.{n}"), value }),
-        );
+        extend_finding_counters(&mut counters, by_kind);
         let spellings = spellings.map(|(section, spelling_counters)| {
             counters.extend(spelling_counters);
             section
@@ -2032,6 +2094,15 @@ impl Post {
         out.one_sided_derived = one_sided_derived;
         out
     }
+}
+
+fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {
+    counters.extend(
+        KINDS
+            .iter()
+            .zip(by_kind)
+            .map(|(&(_, n), value)| Counter { name: format!("verify.findings.{n}"), value }),
+    );
 }
 
 /// Of `findings`, how many are `derived_changed` with a key in
@@ -2274,6 +2345,7 @@ fn tier(
     pre: &PreImage,
     pre_counters: &[Counter],
     post: &Post,
+    pairs: &[ClearedNomination],
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     tier_of(
         findings,
@@ -2282,6 +2354,7 @@ fn tier(
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
         &post.indeterminate_attempts,
+        pairs,
     )
 }
 
@@ -2293,6 +2366,7 @@ fn not_waived(
     pre: &PreImage,
     pre_counters: &[Counter],
     post: &Post,
+    pairs: &[ClearedNomination],
 ) -> Vec<NotWaived> {
     not_waived_of(
         findings,
@@ -2301,6 +2375,7 @@ fn not_waived(
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
         &post.indeterminate_attempts,
+        pairs,
     )
 }
 
@@ -2312,11 +2387,12 @@ fn not_waived_of(
     post: TierSide<'_>,
     relaxed: usize,
     attempts: &[Digest],
+    nominations: &[ClearedNomination],
 ) -> Vec<NotWaived> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::not_waived(findings, &pre, &post, relaxed, attempts)
+    outcome::not_waived_with_nominations(findings, &pre, &post, relaxed, attempts, nominations)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -2347,6 +2423,7 @@ fn tier_of(
     post: TierSide<'_>,
     relaxed: usize,
     attempts: &[Digest],
+    nominations: &[ClearedNomination],
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     if findings.is_empty() {
         return None;
@@ -2354,7 +2431,14 @@ fn tier_of(
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    Some(outcome::by_outcome(findings, &pre, &post, relaxed, attempts))
+    Some(outcome::by_outcome_with_nominations(
+        findings,
+        &pre,
+        &post,
+        relaxed,
+        attempts,
+        nominations,
+    ))
 }
 
 /// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
@@ -3736,6 +3820,31 @@ mod tests {
             }
         }
 
+        #[test]
+        fn wp492_only_one_candidate_with_an_exact_post_answer_matches() {
+            use super::super::{Directives, cleared_nominations};
+            use slip_digest::{DirectiveOccurrence, NominationWitnesses as Witness};
+            use slip_model::verdict::DirectiveSite;
+            let site = DirectiveSite { file: b"/s/a.h".to_vec(), line: 1, column: 1 };
+            let same = Some(vec![DirectiveOccurrence { whole: d(1), moved_parent: false, site }]);
+            let pre = Directives::from([(d(1), same.clone())]);
+            let post = Directives::from([(d(2), same.clone()), (d(3), same)]);
+            let findings = [
+                Finding { kind: FindingKind::Removed, ..finding(1) },
+                Finding { kind: FindingKind::Added, ..finding(2) },
+                Finding { kind: FindingKind::Added, ..finding(3) },
+            ];
+            let pair =
+                |answers: &[_]| cleared_nominations(&findings[..2], &pre, &post, answers).clear;
+            assert_eq!(pair(&[(d(2), Witness::Clear)]).len(), 1);
+            assert!(pair(&[]).is_empty());
+            assert!(pair(&[(d(1), Witness::Clear)]).is_empty());
+            assert!(pair(&[(d(2), Witness::Unknown(vec![]))]).is_empty());
+            assert!(pair(&[(d(1), Witness::Clear), (d(2), Witness::Witnessed(1))]).is_empty());
+            let both = [(d(2), Witness::Clear), (d(3), Witness::Clear)];
+            assert!(cleared_nominations(&findings, &pre, &post, &both).clear.is_empty());
+        }
+
         /// The walk's record of keys `1..=n`, each a substitution unit
         /// with `causes`.
         fn walk(n: u8, causes: &[Cause]) -> (Vec<(Digest, Vec<Cause>)>, Vec<OutcomeKey>) {
@@ -3813,6 +3922,7 @@ mod tests {
                 TierSide { digests: &post_d, keys: &post_facts, counters: &c },
                 0,
                 &[],
+                &[],
             )
         }
 
@@ -3847,7 +3957,7 @@ mod tests {
             let facts = key_facts_of(&all, &keys);
             let (dg, c) = (digests(same()), preconditions());
             let side = || TierSide { digests: &dg, keys: &facts, counters: &c };
-            assert!(tier_of(&[], &g(), side(), side(), 0, &[]).is_none());
+            assert!(tier_of(&[], &g(), side(), side(), 0, &[], &[]).is_none());
         }
 
         /// Every cause of a key reaches R3, not only its first (design
@@ -3960,6 +4070,7 @@ mod tests {
                     TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
                     TierSide { digests: &post_d, keys: &post_facts, counters: &c },
                     0,
+                    &[],
                     &[],
                 )
             };

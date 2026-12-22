@@ -283,14 +283,14 @@ fn check(mode: &str) {
     let declared = Declared::from_bytes(&bytes).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let [first, second] = rows(&summary, "passes") else { panic!("expected two passes") };
-    let bank = |row| {
-        assert_eq!(field(row, "state"), "banked");
+    let bank = |row, expected| {
+        assert_eq!(field(row, "state"), expected);
         let raw = store.read_object(Object::Image, &id(row, "image")).unwrap().unwrap();
         let image = ImageObject::from_bytes(&raw).unwrap();
         let decl = store.read_declared(&image.declared).unwrap().unwrap();
         (image, Declared::from_bytes(&decl).unwrap())
     };
-    let (one, initial) = bank(first);
+    let (one, initial) = bank(first, "banked");
     assert_eq!(initial.created().len(), 2);
     assert_eq!(field(&summary, "stop_reason"), "refusal_free");
     let rounds = rows(&summary, "rounds");
@@ -336,7 +336,7 @@ fn check(mode: &str) {
         assert!(cause.contains("no unit of the pre-images has a unit id"), "{cause}");
         assert!(rows(&summary, "created_units").iter().any(|r| cause.contains(field(r, "unit"))));
     } else {
-        let (two, next) = bank(second);
+        let (two, next) = bank(second, "stepped_back");
         assert_eq!(two.base, Some(id(first, "image")));
         assert_eq!(next.created(), initial.created());
     }

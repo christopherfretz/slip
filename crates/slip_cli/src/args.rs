@@ -524,6 +524,7 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -656,6 +657,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--no-old-spelling-aliases",
     "--assert-flatten-i4",
     "--site-ladders",
     "--judged-control",
@@ -1593,6 +1595,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judge-rounds",
         "--site-ladders",
         "--judged-control",
+        "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
         "--declared",
@@ -1633,6 +1636,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let residue_budget = values.number("--residue-budget", 0)?;
     let judged_control = values.flag("--judged-control");
     let site_ladders = judged_control || values.flag("--site-ladders");
+    let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
+    if no_old_spelling_aliases && !site_ladders {
+        return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
+    }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1671,6 +1678,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control,
+        no_old_spelling_aliases,
         patch,
         vfs,
         declared,

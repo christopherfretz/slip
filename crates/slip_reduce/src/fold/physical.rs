@@ -38,6 +38,13 @@ pub struct Physical {
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
+    /// Qualified references by exact pre-image claim extent. The name
+    /// can differ from its moving unit, e.g. an unscoped enumerator.
+    pub old_components: BTreeMap<Range, BTreeSet<(u64, u64)>>,
+    pub enumerators: BTreeMap<Digest, Designator>,
+    pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
+    /// Root closing tokens usable even for declarations in nested namespaces.
+    pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
 }
@@ -205,6 +212,9 @@ impl Physical {
                     && b.body_hi < b.close_offset
                     && !macros.contains(&open))
                 .then_some((b.body_hi, b.close_offset));
+                if let Some(pair) = anchor {
+                    self.root_closes.entry(file.clone()).or_default().insert(open, pair);
+                }
                 for m in &b.members {
                     if b.barriers
                         .iter()
@@ -398,6 +408,37 @@ impl Physical {
                 self.friend_writers.entry(friend).or_default().insert(class);
             }
         }
+        // An empty inventory is omitted, so its count is never zero.
+        if d.remaining() != 0 {
+            let at = d.offset();
+            let rows = d.count()?;
+            if rows == 0 {
+                let what = "empty old-spelling inventory";
+                return Err(slip_model::wire::Error::new(
+                    slip_model::wire::ErrorKind::Malformed,
+                    at,
+                    what,
+                ));
+            }
+            for _ in 0..rows {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                let (entity, unit) = (d.digest()?, d.digest()?);
+                for _ in 0..d.count()? {
+                    let range = Range { path: path.clone(), lo: extent.0, hi: extent.1 };
+                    self.old_components.entry(range).or_default().insert((d.uv()?, d.uv()?));
+                }
+                if d.bool()? {
+                    self.enumerators.insert(entity, Designator::decode(&mut d)?);
+                }
+                self.old_names
+                    .entry(path)
+                    .or_default()
+                    .entry(extent)
+                    .or_default()
+                    .insert((entity, unit));
+            }
+        }
         d.finish()
     }
 
@@ -504,6 +545,33 @@ fn wp500_written_rejects_partial_directive_and_friend_tails() {
     Physical::default().add_written(&bytes).unwrap();
     bytes.pop();
     assert!(Physical::default().add_written(&bytes).is_err());
+}
+
+#[test]
+fn wp511_written_old_spellings_follow_the_friend_inventory() {
+    let [friend, class, entity, unit] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    for friends in [0, 1] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(0).count(friends);
+        if friends == 1 {
+            survey.digest(&friend).digest(&class);
+        }
+        let n = survey.as_bytes().len();
+        let mut empty = survey.as_bytes().to_vec();
+        survey.count(1).bytes(b"file").uv(6).uv(12).digest(&entity).digest(&unit);
+        survey.count(1).uv(14).uv(18).bool(false);
+        let mut table = Physical::default();
+        table.add_written(survey.as_bytes()).unwrap();
+        assert_eq!(table.friend_writers.len(), friends);
+        assert_eq!(table.old_names[&b"file"[..]][&(6, 12)], BTreeSet::from([(entity, unit)]));
+        let range = Range { path: b"file".to_vec(), lo: 6, hi: 12 };
+        assert_eq!(table.old_components[&range], BTreeSet::from([(14, 18)]));
+        // The map omits an empty inventory. An explicit one is malformed.
+        empty.push(0);
+        let error = Physical::default().add_written(&empty).unwrap_err();
+        assert_eq!(error.kind, slip_model::wire::ErrorKind::Malformed);
+        assert_eq!(error.offset, n);
+    }
 }
 
 #[test]

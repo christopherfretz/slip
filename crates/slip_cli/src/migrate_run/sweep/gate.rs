@@ -1,6 +1,9 @@
 //! What one comparison of a whole image says. The ladder loop and the
 //! judged control both read it here, and publish by `Judged::publishes` alone.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
+    SiteAnswer, blame, publication, publishable, withdraw,
+};
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
 use slip_verify::run::migration::CandidateSite;
@@ -45,9 +48,9 @@ impl Projection {
         context: Context<'_>,
         movers: &BTreeSet<Digest>,
         image: &Compared<'_>,
-    ) -> Result<Judged> {
+        verdict: publication::Verdict,
+    ) -> Judged {
         let &Compared { round, overlay, report, checked, evidence, slots, sites } = image;
-        let mut verdict = basis.verdict_of(report, checked, overlay, round, BTreeSet::new());
         let mut blame = blame::Round::default();
         self.checked_slots.clear();
         if !verdict.missing.is_empty() {
@@ -57,20 +60,13 @@ impl Projection {
             self.last_round = round;
             blame.no_verdict.clone_from(&verdict.missing);
             let stop = Some("incomplete_verification");
-            return Ok(Judged { verdict, blame, stop, ..Judged::default() });
+            return Judged { verdict, blame, stop, ..Judged::default() };
         }
-        crate::migrate_run::pending::classify_with(
-            basis.store,
-            |id| self.survey.pending_sites.get(&id).copied().flatten(),
-            report,
-            overlay,
-            &mut verdict,
-        )?;
         let mut base_readers = report.migration_base_readers();
         withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, overlay);
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
             let stop = Some("pass_abandoned");
-            return Ok(Judged { verdict, blame, stop, ..Judged::default() });
+            return Judged { verdict, blame, stop, ..Judged::default() };
         }
         self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
         self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed);
@@ -87,6 +83,7 @@ impl Projection {
                 bindings.insert(at.clone(), readers);
             }
         }
+        self.survey.alias_slots = self.trials.alias_slots();
         blame.attribute(
             &self.survey,
             overlay,
@@ -121,6 +118,6 @@ impl Projection {
         let publishes = blame.can_accept()
             && publishable(checked, &verdict, slots.len(), basis.plan.observers.len());
         self.last_round = round;
-        Ok(Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, publishes })
+        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, publishes }
     }
 }

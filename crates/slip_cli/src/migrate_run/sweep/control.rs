@@ -52,8 +52,8 @@ impl Frame {
             definitions: _,
             stringized: _,
             contested: _,
-            // The same, but for `directive_sites`, which each comparison
-            // clears and fills before it reads them.
+            // The same, but for `directive_sites` and `alias_slots`, which each
+            // comparison fills afresh before it reads them.
             survey: _,
             // Records of the whole run, for the report.
             trace: _,

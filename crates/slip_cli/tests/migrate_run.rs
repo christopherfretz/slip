@@ -2581,6 +2581,10 @@ mod wp501_friends;
 mod wp506_recheck;
 #[path = "migrate_run/wp509.rs"]
 mod wp509;
+#[path = "migrate_run/wp511_alias.rs"]
+mod wp511_alias;
+#[path = "migrate_run/wp511_overloads.rs"]
+mod wp511_overloads;
 #[path = "migrate_run/wp513.rs"]
 mod wp513;
 #[path = "migrate_run/wp571_split.rs"]
@@ -2669,6 +2673,18 @@ fn wp343_run_rebuilt(
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
+    wp343_run_at(&root, tag, files, tus, every_edited, rebuilt)
+}
+
+/// Keep the migrate store available to tests that inspect the map decisions.
+fn wp343_run_at(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -3070,6 +3086,9 @@ mod wp351_relative_directive;
 #[path = "migrate_run/wp361_dir_residue.rs"]
 mod wp361_dir_residue;
 
+#[path = "migrate_run/wp492_directives.rs"]
+mod wp492_directives;
+
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
 
@@ -3295,6 +3314,9 @@ mod wp474_rollback;
 
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
+
+#[path = "migrate_run/wp553_changed.rs"]
+mod wp553_changed;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

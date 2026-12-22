@@ -2144,6 +2144,7 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
+    let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
@@ -2167,9 +2168,11 @@ fn run_decided<R>(
         return run_decided(input, options, kept, relax, pp, record_reach, true, keep_ledger, f);
     }
     let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
-    // The causes the decision dropped (no rule matched a key of the unit):
-    // outside the digests, for the run (WP-180 fix round 4, MF-D1).
-    let ownership_pending = w.dropped_pending();
+    // There is one decision for the whole walk, including a forced
+    // rerun after a late match. Only a dropped cause yields section 44.
+    let evidence = w.pending_evidence();
+    let (ownership_pending, applied_pending) =
+        if w.owned_state.pending_applied { (None, evidence) } else { (evidence, None) };
     // WP-180 limit (iii) option (c): command-line-hidden read-only skipped
     // groups under a non-empty rule table (outside the digests; count + notes,
     // no refusal).
@@ -2189,6 +2192,7 @@ fn run_decided<R>(
         nomination_keys,
         nomination_witnesses,
         directive_nominees,
+        directives,
         names,
         rule_use,
         kept,
@@ -2213,6 +2217,7 @@ fn run_decided<R>(
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending,
+        applied_pending,
         cmdline_skipped_groups,
         predefine_skipped_includes,
         cmdline_once_guard_skips,
@@ -2578,9 +2583,14 @@ fn nomination_witnesses(
                 continue;
             };
             let answer = index.query(d);
-            reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
-            if let UsingDirectiveWitnesses::Exact(list) = answer {
-                witnesses = witnesses.saturating_add(list.len() as u64);
+            match &answer {
+                UsingDirectiveWitnesses::Exact(list) => {
+                    witnesses = witnesses.saturating_add(list.len() as u64);
+                }
+                UsingDirectiveWitnesses::Unknown(_) => {
+                    directive = false;
+                    reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
+                }
             }
         }
         let answer = if !directive || !reasons.is_empty() {

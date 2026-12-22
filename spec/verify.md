@@ -1014,7 +1014,7 @@ came from, and nothing about the rest:
   some of the namespaces that share a key names less than the
   pre-image's did, and differs: a nomination the pre-image had and the
   post-image dropped is a finding whether or not a parsed lookup needs
-  it (the edit that keeps it always exists). The display name of such a
+  it. A kept directive may qualify for the outcome tier under §4 step 5 R1. The display name of such a
   using-directive says so, `<using_directive legacy (the part the rule
   leaves)>` or `(the part the rule moves)`, and `Output::namespace_parts`
   lists, per view key whose reading is not whole, the namespaces it
@@ -2196,41 +2196,68 @@ The observer is **verified** when there is no finding.
    (§7), and the tier is recorded in the shard's `by_outcome` section
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
-   - **R1. Findings.** Rule S removes the `changed` and `derived_changed` findings
-     it accepted (§4.5) before R1 to R5 run on the rest. It waives
-     them under `declared_site`. Each remaining finding must have a key
-     and be `derived_indeterminate` or the `indeterminate` of a matched
-     pending default (WP-486 below). For a shard with section 49 the
-     run checks that the `indeterminate` count equals the matched
-     pending-default count and the sum of `changed` and `derived_changed`
-     equals
-     `verify.sites.accepted` (zero if absent). The sum of
-     `derived_indeterminate`, matched defaults and accepted sites
-     must equal the verdict total. Neither sum may overflow. A whole-entity
-     declaration cannot waive a `changed` finding by site, even when
-     all counts agree. This excludes the
-     emitted rule's `derived_only_pre` and `derived_only_post`.
-     A difference on a using-directive or a
-     namespace alias is never waived (WP-250): what the nomination brings
-     into lookup reaches readers this comparison does not see
-     (`revisit7/s2-using-directive`). Such findings are counted in
-     `verify.findings.nominations`. WP-255: of them, the findings of a
-     *dropped nomination* are counted by Kiln's witnesses of its post-image
-     directives (`slip_digest` `Output::nomination_witnesses`): in
-     `verify.findings.nominations_clear` when the answer is exact with no
-     witness reaching a moved declaration, in
-     `verify.findings.nominations_witnessed` when it has witnesses, and in
-     `verify.findings.nomination_gap.<reason>` when Kiln cannot answer
-     exactly. A dropped nomination is one using-directive whose post-image
-     reading names only a part of its namespace (§2.1,
-     `Output::namespace_parts`): its key changes with its reading, so it is
-     a `removed` pre-image directive and an `added` post-image one, paired
-     one to one by scope and nominee (`Output::directive_nominees`, Kiln's
-     declarations, never a lookup), 2 findings; or a `changed` finding on a
-     using-directive key in both images, 1. A directive whose nominee
-     changed (`revisit7/s2-using-directive`), one with no counterpart and a
-     namespace alias are none. Still never waived: the counts are for the
-     publication gate (`migrate.md`).
+   - **R1. Findings.** Every finding must have a key. Rule S takes the
+     `changed` and `derived_changed` findings it accepted (§4.5) out
+     before R1 to R5 run on the rest, and waives them under the cause
+     `declared_site`. A whole-entity declaration cannot waive a `changed`
+     finding by site, even when all counts agree. Apart from the dropped
+     nominations below, each remaining finding must be
+     `derived_indeterminate` and pass R2 to R4, or be the `indeterminate`
+     of a matched pending default (WP-486 below). In particular, emitted
+     `derived_only_pre` and `derived_only_post` findings still refuse the tier.
+
+     For a shard with section 49 the run's fold accounts for the uncapped
+     findings kind by kind, so that no source covers a finding of another:
+
+     - `removed` and `added` each equal the number of cleared pairs.
+     - `indeterminate` equals the matched pending defaults.
+     - `changed` plus `derived_changed` equals `verify.sites.accepted`
+       (zero if absent).
+     - `derived_only_pre` and `derived_only_post` are zero.
+     - `derived_indeterminate` is the rest. With the matched defaults, the
+       accepted sites and twice the number of pairs it must equal the
+       verdict's total. The shard stores no separate count for it.
+
+     No sum may overflow. Beside a pair, a listed finding is `removed` or
+     `added` exactly when its key is that side of a pair.
+
+     A namespace-scope using-directive can lose part of its nomination
+     when the image requalifies uses individually. Its reading changes
+     from `Ref::unit(k)` to `Ref::part(k, view)` (§2.1), so its content key
+     changes. The nomination describes a route into lookup. The lookups
+     themselves are compared in their own units. R1 accepts the
+     `removed` and `added` findings for that same directive by outcome
+     (WP-492) under all three conditions below.
+
+     1. Kiln gives an exact witness list for **every** occurrence of the
+        matched post-image key in this observer (`slip_digest`
+        `Output::nomination_witnesses`, Kiln `spec/ast.md` §18.16.7).
+        A missing, incomplete or unknown answer fails, even with no
+        recorded gap reason. No sample or pre-image answer suffices.
+     2. No witness reaches a moved declaration (the owned entities whose
+        keys the rule made, as for WP-255). Thus each exact list is empty.
+     3. Every other finding passes its own rule, including each other
+        dropped pair, and R5 holds for the observer. Another reader of the
+        same header must establish the tier independently.
+
+     To match, use the digest walk's written directives. For each partial
+     occurrence the resolved namespace's own key must equal its unmapped
+     view key. Reuse the whole-reading stream and content-key construction
+     of §2.1, substituting only `Ref::unit(k)` for that reading, with
+     the directive's own parent. The resulting key must equal the
+     removed key. The unmapped parent must also equal the mapped parent.
+     Require one added key per removal and equal occurrence counts in
+     every subject file. Positions are report data only. A different
+     nominee, moved enclosing namespace, second candidate, missing
+     occurrence or unresolved identity fails. A `changed` finding,
+     namespace alias or unpaired directive has no exception. Block-scope
+     directives are part of their function's digest.
+
+     WP-250 and WP-255 still count nomination findings independently
+     (§7.2). For the publication gate, `changed` using-directives and
+     `removed`/`added` pairs matched by scope and nominee
+     (`Output::directive_nominees`) can count as clear. That census alone
+     never establishes the outcome tier.
    - **R2. Kind.** In each image whose walk has the key indeterminate, every
      unit of the key is of key kind 34 (`substitution`), or (stage 2,
      WP-350) every unit of the key is of key kind 35 (an operand unit) and
@@ -2276,7 +2303,7 @@ The observer is **verified** when there is no finding.
      (`substitution/off`, `/prefix-keys`, `/module-keys`,
      `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
    - Every indeterminate key of either walk is a finding, and every
-     finding's key is indeterminate in some walk (§4 steps 1 and 3);
+     finding outside the matched pairs has an indeterminate key in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
 
    **Matched pending defaults (WP-486).** The exception to R1 to R3
@@ -2373,6 +2400,10 @@ The observer is **verified** when there is no finding.
    under the matched function in the template census. The strict
    verdict remains a mismatch.
 
+   Each accepted pair contributes two keys under
+   `nomination/clear`, kind `using_directive`, and no template. The
+   section carries both keys and every post-image site.
+
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
    class word, with Kiln's key kind word or `sentinel` for a substitution
@@ -2412,7 +2443,7 @@ The observer is **verified** when there is no finding.
      the counter (`digest.instantiated.unheld`,
      `digest.operands.names.unclaimed`) or the sentinel cause, `kind` the
      image (`pre`, `post`);
-   - each finding, then, under the first of R1, the inputs check, R2, R3
+   - each finding outside the cleared pairs, then, under the first of R1, the inputs check, R2, R3
      and R4 that it fails, in that order: `r1` for a finding of another
      kind (`cause` its key's cause as above, else its finding kind; `kind`
      its finding kind) or without a key (`cause` `no_key`); `inputs` for a
@@ -4731,7 +4762,9 @@ NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
 ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
                   "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
-                  "templates": [ { "name": <str>, "keys": <n> }, … ], "templates_more": <n> }
+                  "templates": [ { "name": <str>, "keys": <n> }, … ], "templates_more": <n>,
+                  "nominations": [ { "removed": <id>, "added": <id>, "file": <path>,
+                                     "line": <n>, "column": <n>, "witnesses": 0 }, … ] /* only when nonempty */ }
 
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
@@ -4781,10 +4814,14 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   the member lists them in plan order with the section. They stay in
   `mismatch` and `not_verified` and count in `indeterminate_only` only
   when all their findings are indeterminate as defined above. They
-  never count in `verified`. The run checks the matched defaults,
-  accepted sites and total as specified in R1 (§4 step 5).
-  The counter `verify.outcome.waived` must
-  equal the section's `keys` and is absent without the section.
+  never count in `verified`. Each accepted written directive is listed at
+  its physical post-image line and column under its subject path, with
+  zero witnesses. This list is independent of `limit` and `locate`.
+  The run checks the pairs, matched defaults, accepted sites and total
+  kind by kind as specified in R1 (§4 step 5). The pairs must also agree
+  with the listed keys and sides, and with the nomination and clear
+  totals with no witnesses or gaps. The counter `verify.outcome.waived`
+  must equal the section's `keys` and is absent without the section.
   Any disagreement makes the observer `failed` (§7).
 - `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
   "What was not waived"): an `indeterminate` or `derived_indeterminate`
@@ -4911,6 +4948,7 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
+nomination <main file> <file>:<line>:<column> witnesses 0    every accepted directive, uncapped
 one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
   first <main file>
   at <file>:<line>:<column>                      first-mark site (or `at <file>` when line is 0 or site absent)
@@ -4959,8 +4997,9 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
-| `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted, never waived (§4 step 5 R1); only when not 0 |
+| `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
+| `verify.findings.nomination_excluded.moved_parent` | findings in otherwise matching pairs whose enclosing namespace itself moved (WP-492), only when nonzero |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
@@ -5239,8 +5278,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 - **What a reference to a namespace names in addition** (WP-141, WP-143). A
   rule that moves owned members into a namespace a dependency opens
   makes every reference to that namespace name both. The run shows that
-  every key a pre-image reference named is still named whole, and that
-  no lookup in an analysed observer changed. It does not show that a
+  every key a pre-image reference named is still named whole in a
+  strictly verified observer. The outcome tier also allows the listed
+  partial readings of §4 step 5 R1. Its claim covers the lookups in
+  that observer. It does not show that a
   lookup in code it did not analyse (or in a dependent template not
   instantiated here) is unchanged by what a reference names in addition
   (the surplus, T1 and T2); no edit could keep that. The report gives

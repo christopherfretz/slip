@@ -70,6 +70,14 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
+        if enabled {
+            self.survey.old_components = std::mem::take(&mut table.old_components);
+        } else {
+            table.old_names.clear();
+        }
+    }
+
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
@@ -343,6 +351,7 @@ pub(super) struct ResultOfPass {
     pub(super) census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
+    pub aliases: BTreeSet<[Digest; 2]>,
     pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -747,6 +756,7 @@ impl Projection {
                     cx,
                     &mut self.ladders,
                     &target,
+                    at == &target && number == 0 && failures[at] != "repair",
                     subjects,
                     movers,
                     &self.pins,
@@ -765,7 +775,7 @@ impl Projection {
                         &self.ladders,
                     )
                 });
-                if choice.kind == "forwarder" {
+                if super::repairs::is_import(choice.kind) {
                     continue;
                 }
                 (choice.keys, choice.kind, element)
@@ -1367,11 +1377,13 @@ impl Projection {
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             judges += 1;
-            let (report, checked, cpu) = basis.compare(
+            // A later pass edits the banked input. Its pending groups
+            // already include any shifts made by the preceding passes.
+            let (report, checked, verdict, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
                 (&declared, declared_id),
-                &sites,
+                (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),
                 err,
             )?;
@@ -1386,7 +1398,7 @@ impl Projection {
                 slots: &slots,
                 sites: &sites,
             };
-            let read = self.judge(basis, context, &movers, &compared)?;
+            let read = self.judge(basis, context, &movers, &compared, verdict);
             let clean = read.publishes();
             let gate::Judged { verdict, mut blame, refuted, base_readers, undo, stop: cut, .. } =
                 read;
@@ -1604,6 +1616,10 @@ impl Projection {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
         census.report(&mut report);
+        let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
+        if let Value::Object(fields) = &mut report {
+            fields.push(("aliases".into(), Value::Array(aliases.values().cloned().collect())));
+        }
         #[cfg(test)]
         if std::env::var_os("WP495_DROP_APPLIED").is_some() {
             census.applied.pop_first().expect("the census probe needs an applied mover");
@@ -1612,6 +1628,7 @@ impl Projection {
             census,
             judges,
             withdrawal_bound,
+            aliases: aliases.into_keys().collect(),
             created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
@@ -1658,6 +1675,13 @@ impl Projection {
             let post = &overlay.files[i].post;
             if post.content == point.file.content && post.size == point.file.size {
                 points.entry(i).or_default().insert(u64::from(point.lo));
+            }
+        }
+        // The blame index already matched the pending post range to
+        // the edited site. Also charge an enclosing trial at that point.
+        for issue in &verdict.issues {
+            if let super::issues::Source::Pending { file, lo, .. } = issue.source {
+                points.entry(file).or_default().insert(lo);
             }
         }
         self.trials.attribute_openings(overlay, &points, failures);
@@ -2393,6 +2417,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod aliases;
     mod holds;
     mod rollback;
 

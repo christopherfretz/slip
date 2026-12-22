@@ -171,11 +171,11 @@ impl Engine<'_, '_> {
         let mut evidence = Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() };
         // The search counts its retries by itself.
         self.judges += u64::from(only.is_none());
-        let (report, checked, cpu) = basis.compare(
+        let (report, checked, verdict, cpu) = basis.compare(
             round,
             (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
             (&image.declared, Digest(image.id.declared)),
-            &image.sites,
+            (&image.sites, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
             self.err,
         )?;
@@ -189,7 +189,7 @@ impl Engine<'_, '_> {
             slots: &slots,
             sites: &image.sites,
         };
-        let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared)?;
+        let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
         let unproved = unproved(&report, &checked);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
