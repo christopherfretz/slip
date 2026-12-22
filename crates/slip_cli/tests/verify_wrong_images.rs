@@ -1177,6 +1177,9 @@ wrong_images! {
     unobserved_owner_tmpl_friend_removed => "unobserved/owner-tmpl-friend-removed";
     unobserved_stayer_chained_existing_held => "unobserved/stayer-chained-existing-held";
     unobserved_stayer_chained_existing_moved => "unobserved/stayer-chained-existing-moved";
+    wp500_guard_ambiguous => "wp500/ambiguous";
+    wp500_guard_overload => "wp500/overload";
+    wp500_guard_conflict => "wp500/conflict";
     revisit7_s0_control => "revisit7/s0-control";
     revisit7_s1_static_assert => "revisit7/s1-static-assert";
     revisit7_s2_using_directive => "revisit7/s2-using-directive";
