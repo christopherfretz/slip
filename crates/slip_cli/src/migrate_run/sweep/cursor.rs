@@ -203,7 +203,8 @@ impl Projection {
         if let Some(dir) = dir {
             self.trace.export(dir, map)?;
         }
-        if self.trace.terminal.is_some() {
+        let terminal = self.trace.terminal.is_some();
+        if terminal && self.trace.saved.is_some() {
             self.restore_best();
             return Ok(());
         }
@@ -220,6 +221,16 @@ impl Projection {
 
         let sites = self.ladders.sites.keys().cloned().collect::<Vec<_>>();
         self.skip_known(table, live, sites.iter());
+        if terminal {
+            // Terminal pins need a fresh map, so no saved projection can be
+            // restored. A write that failed in the saved image still resets
+            // to base. Its next offer has no verdict and no choice is left.
+            for at in self.trace.terminal_resets.keys() {
+                if self.trace.cursor.skipped.contains(at) {
+                    self.ladders.undo(at);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -432,6 +443,49 @@ mod tests {
         stayed.read_ledger(&table, &BTreeSet::new(), None, None, 3).unwrap();
         assert_eq!(stayed.ladders.sites[&at].chosen(), &top);
         assert_eq!(stayed.skipped_sites(), Value::Array(vec![]));
+    }
+
+    // Pins added at the ceiling make a fresh map with no saved projection.
+    // It must publish the write that held, and never an unjudged one.
+    #[test]
+    fn wp510_terminal_map_reads_earlier_votes_and_resets_the_failed_write() {
+        let key = Digest([19; 32]);
+        let table = Physical::default();
+        let live = BTreeSet::from([key]);
+        let [held, failed, other] = [0, 2, 4].map(|n| site(b"/a", n, n + 1));
+        let write = |i| Rung::replace(vec![Piece::Literal(vec![b'x' + i])]);
+        let map = || {
+            let mut sweep = Sweep::default();
+            for at in [&held, &failed, &other] {
+                sweep.proposals.add(Proposal {
+                    site: at.clone(),
+                    rungs: (0..3).map(|i| (u32::from(i), write(i))).collect(),
+                    subjects: vec![key],
+                    unit: vec![],
+                });
+            }
+            sweep.finish(&Offers::default(), &ContestTally::default())
+        };
+        let mut saved = map();
+        let none = BTreeSet::new();
+        for (at, count, live) in [(&held, 1, &live), (&failed, 2, &live), (&other, 1, &none)] {
+            for i in 0..count {
+                let c = Identities::new(&saved.ladders, &table, live).choice(
+                    &saved.ladders,
+                    at,
+                    &write(i),
+                );
+                let vote = Refutation { verify_round: 1, quality: Quality::Root };
+                saved.trace.ledger.refuted.insert(c, vote);
+            }
+        }
+        saved.trace.terminal = Some(1);
+        saved.trace.terminal_resets.insert(failed.clone(), write(1));
+        let mut fresh = map();
+        fresh.resume(saved.trace);
+        fresh.read_ledger(&table, &live, None, None, 2).unwrap();
+        let numbers = [&held, &failed, &other].map(|at| fresh.ladders.sites[at].number());
+        assert_eq!(numbers, [2, 0, 1]);
     }
 
     #[test]

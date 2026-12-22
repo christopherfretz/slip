@@ -304,6 +304,60 @@ fn wp476_shared_replan_cannot_spend_a_fifth_choice_at_four() {
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
+// The read-only overload keeps legacy::f visible to the unedited macro, so
+// the first pin of f leaves the same complaint at the same place. It must
+// leave again and let the next repair of that place run. Without the
+// overload the complaint changes and the pin stays.
+#[test]
+fn wp510_repeated_complaint_reverts_the_pin_and_runs_the_next_repair() {
+    let root = test_root("wp510-repeated");
+    fs::create_dir_all(root.join("src/dep")).unwrap();
+    let only = "namespace legacy { template<class T> int f(T**); }\n";
+    fs::write(root.join("src/dep/f.h"), only).unwrap();
+    let command = |shadow: &str| {
+        format!(
+            "#include \"dep/f.h\"\n{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    let files = [("b.cpp", &*command(" int h(); ")), ("shared.h", SHARED)];
+    let result = run_with_options(&root, "4", &command(""), "", &files, &["--site-ladders"]);
+    let ladder = wp463_ladders::report(&result);
+    let blame = rows(ladder, "blame");
+    assert_eq!(blame.len(), 4);
+    let messages = |i: usize| -> std::collections::BTreeSet<_> {
+        rows(&blame[i], "refutations")
+            .iter()
+            .filter(|r| r.get("target").and_then(|t| get_u64(t, "lo")) == Some(12))
+            .map(|r| get_str(r.get("evidence").unwrap(), "message").unwrap())
+            .collect()
+    };
+    assert_eq!(
+        messages(0),
+        std::collections::BTreeSet::from(["no matching function for call to 'f'"])
+    );
+    assert_eq!(messages(1), messages(0));
+    let [useless, next] = rows(ladder, "elements") else { panic!() };
+    for (element, round, kind, state) in
+        [(useless, 0, "co_location", "reverted"), (next, 2, "hard_pin", "accepted")]
+    {
+        assert_eq!(element.get("verify_round"), blame[round].get("verify_round"));
+        assert_eq!(get_str(element, "kind"), Some(kind));
+        assert_eq!(get_str(element, "state"), Some(state));
+        assert_eq!(get_u64(element, "harmed"), Some(0));
+    }
+    assert_eq!(get_u64(ladder, "pins_reverted"), Some(1));
+    assert!(rows(ladder, "unrepaired").is_empty());
+    let [_, undo, _] = rows(ladder, "replans") else { panic!() };
+    assert_eq!(undo.get("verify_round"), blame[1].get("verify_round"));
+    assert!(rows(undo, "pins").is_empty());
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(rows(result.get("sides").unwrap(), "movers").len(), 1);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("+namespace acme { inline int* h(){return nullptr;} }").count(), 2);
+    assert!(patch.contains("+static int use(){return FUN(::acme::h());}"), "{patch}");
+    assert!(!patch.contains("+#define FUN"), "{patch}");
+}
+
 #[test]
 fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
     let root = test_root("wp476-gain");

@@ -1,6 +1,6 @@
 //! WP-471. Route the same WP-477 findings to the ladder's physical sites
 //! and units. No second reading of the ownership lists or spelling votes.
-use super::{Address, Index, Matches, Round, Target, Value, json_u64, location};
+use super::{Address, Index, Matches, Round, Target, Value, What, json_u64, location};
 use crate::migrate_run::issues::{Issue, Source};
 
 impl Index<'_> {
@@ -52,6 +52,7 @@ impl Round {
                 }
             }
             self.refutations.push(record);
+            self.complain(&target, issue.cause, What::Issue(issue.entity));
             self.add(None, issue.cause, target, issue.evidence.clone());
         }
     }

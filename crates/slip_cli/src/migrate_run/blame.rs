@@ -14,7 +14,7 @@ use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
-use slip_model::verdict::{Finding, Site as Mark};
+use slip_model::verdict::{Finding, FindingKind, Site as Mark};
 use slip_model::{Digest, Shard};
 use slip_reduce::ladder::{Ladders, Site};
 
@@ -509,8 +509,26 @@ fn run_wide(
     ])
 }
 
+/// What the judge recorded about a place, compared for equality only.
+/// The reader is not part of it. The same complaint can move to a
+/// reader that an earlier error had kept from reaching this place.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Complaint {
+    reason: &'static str,
+    what: What,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum What {
+    Binding,
+    Message(String),
+    Finding(FindingKind, Option<Digest>),
+    Issue(Option<Digest>),
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Signals {
+    pub complaints: BTreeSet<Complaint>,
     // Recorded only for a refuted site, before replanning replaces its map.
     pub readers: BTreeSet<Digest>,
     pub helped: BTreeSet<Digest>,
@@ -524,6 +542,13 @@ impl Signals {
         if first {
             self.helped.insert(reader);
         }
+    }
+
+    /// Whether these direct votes still include any complaint of `before`.
+    /// Without a recorded complaint nothing shows that it was cleared.
+    pub fn repeats(&self, before: &Self) -> bool {
+        self.quality() != super::sweep::ledger::Quality::Follow
+            && (before.complaints.is_empty() || !self.complaints.is_disjoint(&before.complaints))
     }
 
     pub fn quality(&self) -> super::sweep::ledger::Quality {
@@ -559,24 +584,30 @@ pub(super) struct Round {
 
 impl Round {
     pub fn binding(&mut self, at: Site, written: bool) {
-        self.add(
-            None,
-            "binding",
-            if written { Target::Edited(at) } else { Target::Unedited(at) },
-            Value::Null,
-        );
+        let target = if written { Target::Edited(at) } else { Target::Unedited(at) };
+        self.complain(&target, "binding", What::Binding);
+        self.add(None, "binding", target, Value::Null);
     }
 
-    fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
-        let name = target.name();
-        let signals = match &target {
+    fn signals(&mut self, target: &Target) -> Option<&mut Signals> {
+        match target {
             Target::Edited(at) | Target::Unedited(at) => {
                 Some(self.sites.entry(at.clone()).or_default())
             }
             Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
             Target::Unattributed => None,
-        };
-        if let Some(signals) = signals {
+        }
+    }
+
+    pub fn complain(&mut self, target: &Target, reason: &'static str, what: What) {
+        if let Some(signals) = self.signals(target) {
+            signals.complaints.insert(Complaint { reason, what });
+        }
+    }
+
+    fn add(&mut self, reader: Option<Digest>, reason: &'static str, target: Target, detail: Value) {
+        let name = target.name();
+        if let Some(signals) = self.signals(&target) {
             signals.readers.extend(reader);
             // A placed ownership issue is a direct judgment on the
             // declaration, never a secondary parser diagnostic.
@@ -643,6 +674,7 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                self.complain(&target, "finding", What::Finding(f.kind, f.key));
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
@@ -697,8 +729,12 @@ impl Round {
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
                     for at in hits {
-                        self.sites.entry(at.clone()).or_default().diagnostic(id, first);
-                        self.add(Some(id), "diagnostic", Target::Edited(at), detail.clone());
+                        let target = Target::Edited(at);
+                        if let Some(signals) = self.signals(&target) {
+                            signals.diagnostic(id, first);
+                        }
+                        self.complain(&target, "diagnostic", What::Message(d.message.clone()));
+                        self.add(Some(id), "diagnostic", target, detail.clone());
                     }
                     continue;
                 }
@@ -707,16 +743,10 @@ impl Round {
             if first {
                 self.first.insert(id, target.clone());
             }
-            let signals = match &target {
-                Target::Edited(at) | Target::Unedited(at) => {
-                    Some(self.sites.entry(at.clone()).or_default())
-                }
-                Target::Unit(k) => Some(self.declarations.entry(*k).or_default()),
-                Target::Unattributed => None,
-            };
-            if let Some(signals) = signals {
+            if let Some(signals) = self.signals(&target) {
                 signals.diagnostic(id, first);
             }
+            self.complain(&target, "diagnostic", What::Message(d.message.clone()));
             self.add(Some(id), "diagnostic", target, detail);
         }
     }
@@ -785,7 +815,7 @@ mod tests {
     use slip_model::hash::content_digest;
     use slip_model::overlay::{OverlayFile, OverlaySpan};
     use slip_model::verdict::SourcePoint;
-    use slip_model::verdict::{FindingKind, Where};
+    use slip_model::verdict::Where;
     use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
 
     const PATH: &[u8] = b"/src/pattern.h";

@@ -87,6 +87,84 @@ fn wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin() {
     assert_eq!(trials.exhausted, BTreeSet::from([at(1)]));
 }
 
+// The recorded complaints decide, not the place alone. Any one of the
+// complaints behind the pin that is still there keeps it from standing.
+#[test]
+fn wp510_a_pin_stays_only_when_every_complaint_behind_it_is_gone() {
+    use blame::What::{self, Binding, Finding, Issue, Message};
+    use slip_model::verdict::FindingKind::{Changed, Removed};
+    let message = |text: &str| ("diagnostic", Message(text.into()));
+    let finding = |kind, key| ("finding", Finding(kind, Some(key)));
+    let [x, y] = ["x", "y"].map(message);
+    let bound = ("binding", Binding);
+    type Rows<'a> = &'a [(&'static str, What)];
+    let cases: [(Rows<'_>, Rows<'_>, bool); 11] = [
+        (&[x.clone()], &[x.clone()], true),
+        (&[x.clone()], &[y.clone()], false),
+        (&[x.clone(), y.clone()], &[y.clone()], true),
+        (&[x.clone()], &[x.clone(), y.clone()], true),
+        // Nothing recorded, so nothing shows that the pin helped.
+        (&[], &[x.clone()], true),
+        (&[bound.clone()], &[bound.clone()], true),
+        (&[bound], &[x.clone()], false),
+        (&[finding(Changed, A)], &[finding(Changed, A)], true),
+        (&[finding(Changed, A)], &[finding(Changed, B)], false),
+        (&[finding(Changed, A)], &[finding(Removed, A)], false),
+        (&[("made", Issue(Some(A)))], &[("spelling", Issue(Some(A)))], false),
+    ];
+    let (table, ladders) = fixture();
+    for (i, (before, after, revert)) in cases.into_iter().enumerate() {
+        for target in [blame::Target::Unedited(at(1)), blame::Target::Unit(A)] {
+            let vote = |rows: Rows<'_>| {
+                let mut blame = blame::Round::default();
+                for (reason, what) in rows {
+                    blame.complain(&target, reason, what.clone());
+                    match &target {
+                        blame::Target::Unit(k) => {
+                            blame.units.insert(*k, reason);
+                            blame.declarations.get_mut(k).unwrap().vote = true;
+                        }
+                        _ => {
+                            blame.failures.insert(at(1), reason);
+                            blame.sites.get_mut(&at(1)).unwrap().vote = true;
+                        }
+                    }
+                }
+                blame
+            };
+            let mut audit = Audit::default();
+            let old = image(1, &[]);
+            let new = image(3, &[A, PEER]);
+            audit.measure(None, &old, &mut vote(before), &ladders, &table);
+            // Round two failed for another reason. The replay refers to one.
+            let other = [message("z")];
+            audit.measure(None, &image(2, &[]), &mut vote(&other), &ladders, &table);
+            audit.replay = Some(1);
+            let source = match &target {
+                blame::Target::Unit(k) => Source::Unit(*k),
+                _ => Source::Site(at(1)),
+            };
+            let direct = BTreeSet::from([A]);
+            let keys = table.close([A]);
+            let id = audit.propose(
+                2,
+                &source,
+                "hard_pin",
+                &direct,
+                &keys,
+                &Value::Null,
+                &table,
+                &ladders,
+            );
+            let mut blame = vote(after);
+            audit.measure(Some(&old), &new, &mut blame, &ladders, &table);
+            let next = audit.decide(&mut Decisions::default(), &new.pins, &blame, &ladders);
+            assert_eq!(next, revert.then(BTreeSet::new), "{i} {target:?}");
+            assert_eq!(audit.elements[id].state, if revert { "reverted" } else { "accepted" });
+        }
+    }
+}
+
 #[test]
 fn wp510_only_a_vote_or_root_disproves_the_pin_at_its_origin() {
     let (table, ladders) = fixture();

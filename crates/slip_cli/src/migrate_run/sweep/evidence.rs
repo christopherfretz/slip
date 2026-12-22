@@ -320,20 +320,17 @@ impl Audit {
         let halve = batch.len() > 1 && 2 * lost > blame.newly_rejected.len();
         for &id in &batch {
             let e = &mut self.elements[id];
+            // The new image can fail at the same place for another reason.
+            // Only a complaint which led to this pin and is still recorded
+            // there shows that the pin did not clear it.
             let direct = match &e.origin {
                 Origin::Site(site) => blame.failures.keys().any(|at| {
                     SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
-                        && blame
-                            .sites
-                            .get(at)
-                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                        && blame.sites.get(at).is_some_and(|s| s.repeats(&e.signals))
                 }),
                 Origin::Unit(key) => {
                     blame.units.contains_key(key)
-                        && blame
-                            .declarations
-                            .get(key)
-                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                        && blame.declarations.get(key).is_some_and(|s| s.repeats(&e.signals))
                 }
             };
             let prior = decisions.retry.contains(&id);
