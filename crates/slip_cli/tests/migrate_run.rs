@@ -3247,6 +3247,8 @@ mod wp539_using_definition;
 
 #[path = "migrate_run/wp547_stringized_unknown.rs"]
 mod wp547_stringized_unknown;
+#[path = "migrate_run/zz_member_qualifier_route.rs"]
+mod zz_member_qualifier_route;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
