@@ -225,3 +225,16 @@ fn wp549_instantiation_does_not_resolve_the_pattern_lookup() {
     let pre = calls("template<class T> void a(T x) { CALL(x); } void use() { a(1); a(1L); }");
     failure(run(&pre, &moved(&pre), INT), "unresolved");
 }
+
+// Both calls select the same declaration. Its key has a CLinkage parent,
+// so matching the name and parent across calls cannot establish a namespace family.
+#[test]
+fn wp549_a_c_linkage_selection_is_outside_the_family() {
+    let pre = r#"namespace «n» { extern "C" int f(int); }
+void check(const char*, int);
+#define CHECK(v) check(#v, v)
+#define CALL(v) CHECK(«n::f»(v))
+void use() { CALL(1); CALL(1L); }
+"#;
+    failure(run(pre, &moved(pre), INT), "different overload family");
+}
