@@ -408,15 +408,19 @@ fn part_in_header() -> String {
 /// A dependent call and a using-declaration name the whole set. When a part of
 /// it stays, by the policy or in a read-only header, no spelling finds it, and
 /// P0 refuses the name (`found_split`) before Kiln is asked for its owner.
-/// Without that check the using-declaration is written and its image fails, so
-/// the rest of the file would not move either. A name given as an argument is
-/// not refused there:
+/// Without that check, in the ordinary mode, the using-declaration is written
+/// and its image fails, so the rest of the file would not move either. A name
+/// given as an argument is not refused there:
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 ///
+/// The ordinary-mode cases guard the check, for both forms. The ladder cases
+/// record the end state only: patch, stop reason and verdict of the
+/// using-declaration are the same without the check, and the dependent call's
+/// case passes without it too.
+///
 /// The ladder case of the dependent call runs without the old-spelling aliases
-/// (WP-511). An alias serves that call as written, whatever this rule does with
-/// its name, so with aliases the case no longer shows the rule. What aliases
-/// make of these programs is in
+/// (WP-511): with them an alias serves the call as written and its end state is
+/// another one, recorded in
 /// [`wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases`].
 #[test]
 fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
