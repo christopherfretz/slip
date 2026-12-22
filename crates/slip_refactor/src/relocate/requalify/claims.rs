@@ -1637,7 +1637,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         for row in rows.iter().filter(|row| spell::declares_unqualified(ast, row.id)) {
             let r = ast.written_refs.get(row.id);
             if let Some((file, lo, hi)) = classifier.editable(row.id, r, &mut file_cache) {
-                builder.push_note(file, u64::from(lo), u64::from(hi), DECLARING_HEAD_NOTE.to_vec());
+                let place = (file, u64::from(lo), u64::from(hi));
+                builder.push_place_note(place, DECLARING_HEAD_NOTE.to_vec(), files)?;
             }
         }
     }
