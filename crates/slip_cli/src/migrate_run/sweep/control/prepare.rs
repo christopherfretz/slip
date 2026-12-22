@@ -1,6 +1,5 @@
 //! Build the actual image before the search looks into its judgments.
 use super::*;
-use image::Refused;
 
 pub(super) struct Prepared {
     pub id: protocol::ImageId,
@@ -15,17 +14,6 @@ pub(super) struct Prepared {
     pub frame: Frame,
     pub holds: BTreeMap<Digest, Hold>,
     pub unchanged: bool,
-}
-
-/// The edits of a selection, before any image is built.
-struct Selected {
-    set_id: Digest,
-    set: EditSet,
-    unchanged: bool,
-    holds: BTreeMap<Digest, Hold>,
-    applied: BTreeSet<Digest>,
-    /// Absent when the offers of the plan stand.
-    offers: Option<Offers>,
 }
 
 impl Engine<'_, '_> {
@@ -52,10 +40,11 @@ impl Engine<'_, '_> {
         Ok(failure.is_none().then_some(offers))
     }
 
-    fn select(
+    /// The image of the projection's rungs, or why no image can hold them.
+    pub(super) fn prepare(
         &mut self,
         initial: Option<Digest>,
-    ) -> Result<std::result::Result<Selected, Refused>> {
+    ) -> Result<std::result::Result<Prepared, Refused>> {
         let basis = self.basis;
         let (set_id, set, unchanged) = match self.p.edits(basis, initial)? {
             Ok(edits) => edits,
@@ -63,7 +52,7 @@ impl Engine<'_, '_> {
         };
         let unmoved = Projection::unchanged_declarations(self.context.table, &set);
         let holds = self.p.base_only(&self.movers, &unmoved, self.context.table);
-        let applied = if unchanged {
+        let applied: BTreeSet<_> = if unchanged {
             self.movers.clone()
         } else {
             let kept = self.p.pins.union(&self.p.withdrawal.entities);
@@ -78,28 +67,12 @@ impl Engine<'_, '_> {
             };
             Some(offers)
         };
-        Ok(Ok(Selected { set_id, set, unchanged, holds, applied, offers: rechecked }))
-    }
-
-    /// Why the projection's rungs have no image, if they have none.
-    pub(super) fn refused(&mut self) -> Result<Option<String>> {
-        Ok(self.select(None)?.err().map(|refused| refused.why))
-    }
-
-    /// The image of the projection's rungs.
-    pub(super) fn prepare(
-        &mut self,
-        initial: Option<Digest>,
-    ) -> Result<std::result::Result<Prepared, Refused>> {
-        let basis = self.basis;
-        let selected = match self.select(initial)? {
-            Ok(selected) => selected,
+        let offers = rechecked.as_ref().unwrap_or(self.offers);
+        let edits = (set_id, &set, unchanged);
+        let built = match self.p.build(basis, offers, edits, &applied, self.declare)? {
+            Ok(built) => built,
             Err(why) => return Ok(Err(why)),
         };
-        let Selected { set_id, set, unchanged, holds, applied, offers } = selected;
-        let offers = offers.as_ref().unwrap_or(self.offers);
-        let built =
-            self.p.build(basis, offers, (set_id, &set, unchanged), &applied, self.declare)?;
         let Built { overlay_id, overlay, lines, sites, choices, declared, declared_id } = built;
         let files: protocol::Files = overlay
             .files

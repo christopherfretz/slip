@@ -1362,6 +1362,7 @@ impl Projection {
                 previous_stays.clone_from(applied);
             }
             let built = self.build(basis, offers, (id, &set, unchanged), applied, &declare)?;
+            let built = built.map_err(|refused| Failure::Input(refused.why))?;
             let Built { overlay_id, overlay, lines, sites, choices, declared, declared_id } = built;
             let image = Image::overlay(overlay_id, Arc::clone(&overlay));
             let round = if recheck {

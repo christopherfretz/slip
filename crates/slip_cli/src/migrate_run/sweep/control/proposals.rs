@@ -64,7 +64,7 @@ impl Engine<'_, '_> {
             for (_, at, rung) in steps {
                 self.p.ladders.retry(at, rung);
             }
-            self.refused()
+            Ok(self.prepare(None)?.err().map(|refused| refused.why))
         })?;
         self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
         Ok(taken

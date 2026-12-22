@@ -13,6 +13,7 @@ mod prepare;
 mod proposals;
 mod rows;
 use compare::Measured;
+use image::Refused;
 use prepare::Prepared;
 
 type Control = protocol::Control<Prepared, Measured>;
@@ -229,14 +230,22 @@ pub(super) fn run(
             let readers = basis.selected.iter().map(|o| o.id.0).collect();
             Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
         }
-        Err(why) => Err(why.stop),
+        Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
-    let mut trace = Value::Null;
+    let mut trace;
     let stop = match searched {
-        Err(why) => why,
+        Err(Refused { stop, why }) => {
+            let fields = vec![
+                ("stop", Value::Str(stop.into())),
+                ("judgments", json_u64(0)),
+                ("why", Value::Str(why)),
+            ];
+            trace = json_obj(fields);
+            stop
+        }
         Ok(mut result) => {
             trace = protocol::report(&result);
             if let Value::Object(fields) = &mut trace {
@@ -301,6 +310,9 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     };
     let judgments = control.get("judgments").and_then(Value::as_u64).unwrap_or_default();
     let _ = writeln!(out, "judged control: {}, {judgments} judgment(s)", field(control, "stop"));
+    if control.get("why").is_some() {
+        let _ = writeln!(out, "no image: {}", field(control, "why"));
+    }
     let Some(why) = control.get("unpublished") else { return };
     for reader in rows(why, "readers") {
         let listed = rows(&reader, "rows");

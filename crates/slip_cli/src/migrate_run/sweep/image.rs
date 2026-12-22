@@ -85,7 +85,7 @@ impl Projection {
         (id, set, unchanged): (Digest, &EditSet, bool),
         applied: &BTreeSet<Digest>,
         declare: &control::Declare<'_>,
-    ) -> Result<Built> {
+    ) -> Result<std::result::Result<Built, Refused>> {
         let actions = offers.sweep_actions(&self.ladders);
         let mut choices = offers.sweep_choices(&actions);
         choices.retain(|site, choice| {
@@ -105,15 +105,22 @@ impl Projection {
         let (mut overlay, lines) = if unchanged {
             (original(set, id, &all_kept, &blobs)?, LineCounts::default())
         } else {
-            slip_apply::build_counted(
+            let built = slip_apply::build_counted(
                 set,
                 id,
                 basis.pass.map_or(&DiskFiles as &dyn slip_apply::Files, |p| p),
                 &all_kept,
                 &heads,
                 &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-            )
-            .map_err(|e| Failure::Input(format!("site ladder apply: {e:?}")))?
+            );
+            match built.map_err(|e| (format!("site ladder apply: {e:?}"), e)) {
+                Ok(built) => built,
+                // These edits have no image, as when the reducer refuses them.
+                Err((why, slip_apply::ApplyError::Invalid(_))) => {
+                    return Ok(Err(Refused { stop: "pass_abandoned", why }));
+                }
+                Err((why, _)) => return Err(Failure::Input(why)),
+            }
         };
         if let Some(bank) = basis.pass.and_then(|p| p.bank) {
             crate::migrate_run::passes::include_base(&mut overlay, &bank.overlay);
@@ -141,6 +148,6 @@ impl Projection {
         let declared_id = basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
         let choices = choices.into_keys().collect();
         let overlay = Arc::new(overlay);
-        Ok(Built { overlay_id, overlay, lines, sites, choices, declared, declared_id })
+        Ok(Ok(Built { overlay_id, overlay, lines, sites, choices, declared, declared_id }))
     }
 }

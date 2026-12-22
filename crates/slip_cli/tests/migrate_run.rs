@@ -2591,6 +2591,8 @@ mod wp513;
 mod wp571_split;
 #[path = "migrate_run/wp584_control.rs"]
 mod wp584_control;
+#[path = "migrate_run/wp584_programs.rs"]
+mod wp584_programs;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
