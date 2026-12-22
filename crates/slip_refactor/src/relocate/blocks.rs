@@ -150,6 +150,14 @@ pub struct DirectiveRoute {
     pub start: u64,
 }
 
+/// A physical token witnessed by this particular reading of an old name.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct LocalCut {
+    pub path: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct OldName {
     pub path: Vec<u8>,
@@ -158,6 +166,10 @@ pub struct OldName {
     pub target: Result<(Digest, Digest), &'static str>,
     pub components: Vec<(u64, u64)>,
     pub enumerator: Option<slip_model::designator::Designator>,
+    /// Insert before this token in the private main file, if available.
+    pub local_cut: Option<LocalCut>,
+    /// Root close tokens of this target which preceded this use in this reader.
+    pub visible_closes: Vec<LocalCut>,
 }
 
 /// Site key in pre-indexed `FileId` space (remapped to sorted `edits.files`

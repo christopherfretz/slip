@@ -1427,6 +1427,11 @@ fn map_shard_migrate_plan(
                     if let Some(name) = row.enumerator {
                         name.encode(&mut names);
                     }
+                    // These are per-reader witnesses in the transient written stream.
+                    names.bool(row.local_cut.is_some()).count(row.visible_closes.len());
+                    for token in row.local_cut.into_iter().chain(row.visible_closes) {
+                        names.bytes(&token.path).uv(token.lo).uv(token.hi);
+                    }
                 }
                 names.count(plan.directive_routes.len());
                 for route in plan.directive_routes {

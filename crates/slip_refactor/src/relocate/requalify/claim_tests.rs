@@ -36,6 +36,9 @@ fn plan(src: &str, body: &str, ladders: bool) -> MigratePlan {
         &[
             ("m.cpp", src.as_bytes()),
             ("gen.inc", body.as_bytes()),
+            ("decl.h", b"namespace legacy { struct A {}; }\n"),
+            ("again.h", b"namespace legacy { struct A; }\n"),
+            ("nested.h", b"#include \"gen.inc\"\n"),
             (
                 "dep/lookup.h",
                 b"namespace legacy { inline int fixed(){return 1;} }\nusing namespace legacy;\n",
@@ -315,13 +318,16 @@ fn wp514_missing_file_key_cannot_name_a_local_target() {
         let at = At { file: p.main_file, lo, hi: lo + 6, tier: tiers::T0, macro_site: None };
         let stance = Stance::Refuse { reason: Reason::Rebuilt.into(), pins: Pins::default() };
         let mut builder = MigrateClaimBuilder::new();
+        let own = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let world = World::build(p.unit(), &rule, &own, &builder).unwrap();
+        let mut reader = AliasReader::new(p.unit(), &rule, &own, &path);
         record_old_name(
-            p.unit(),
+            &mut reader,
+            &world,
             &mut keys,
             &mut NsCache::new(&rule),
             (&Claim::one(id, at, stance, true), id),
             &[],
-            &path,
             &mut builder,
         );
         let [name] = builder.old_names.iter().collect::<Vec<_>>()[..] else {
@@ -374,6 +380,9 @@ fn check_declarators(text: &str, causes: &[&str]) {
         let input = unit_plan_input(p.unit(), &path);
         let mut keys = Keys::new(&input);
         let mut builder = MigrateClaimBuilder::new();
+        let own = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let world = World::build(p.unit(), &rule, &own, &builder).unwrap();
+        let mut reader = AliasReader::new(p.unit(), &rule, &own, &path);
         for (id, row) in p.ast.written_refs.iter() {
             let QualLink::Entry(qualifier) = row.qualifier.link() else { continue };
             if row.role == RefRole::Nns {
@@ -390,12 +399,12 @@ fn check_declarators(text: &str, causes: &[&str]) {
             };
             let stance = Stance::Refuse { reason: Reason::Rebuilt.into(), pins: Pins::default() };
             record_old_name(
-                p.unit(),
+                &mut reader,
+                &world,
                 &mut keys,
                 &mut NsCache::new(&rule),
                 (&Claim::one(id, at, stance, true), id),
                 &[],
-                &path,
                 &mut builder,
             );
         }
@@ -406,4 +415,100 @@ fn check_declarators(text: &str, causes: &[&str]) {
         );
     })
     .unwrap();
+}
+
+#[test]
+fn wp556_generated_class_uses_witness_the_direct_include_and_only_earlier_closes() {
+    let src = "#include \"decl.h\"\n#include \"gen.inc\"\n#include \"again.h\"\n";
+    let body = "struct Row { legacy::A a; }; Row r{legacy::A{}};";
+    let result = plan(src, body, true);
+    let hash = src.find("#include \"gen.inc\"").unwrap() as u64;
+    for (lo, _) in body.match_indices("legacy") {
+        let row = result.old_names.iter().find(|r| r.lo == lo as u64).unwrap();
+        assert!(row.path.ends_with(b"/gen.inc"));
+        let cut = row.local_cut.as_ref().unwrap();
+        assert!(cut.path.ends_with(b"/m.cpp"));
+        assert_eq!((cut.lo, cut.hi), (hash, hash + 1));
+        let [close] = row.visible_closes.as_slice() else { panic!("{row:?}") };
+        assert!(close.path.ends_with(b"/decl.h"));
+        assert_eq!((close.lo, close.hi), (32, 33));
+    }
+}
+
+#[test]
+fn wp556_nested_include_and_target_introduced_inside_include_have_no_local_cut() {
+    for (src, body) in [
+        ("#include \"decl.h\"\n#include \"nested.h\"\n", "legacy::A a;"),
+        ("#include \"gen.inc\"\n", "#include \"decl.h\"\nlegacy::A a;"),
+    ] {
+        let result = plan(src, body, true);
+        let [row] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+            panic!("{:?}", result.old_names);
+        };
+        assert!(row.target.is_ok());
+        assert_eq!(row.local_cut, None, "{src}");
+        let [close] = row.visible_closes.as_slice() else { panic!("{row:?}") };
+        assert!(close.path.ends_with(b"/decl.h"));
+    }
+}
+
+#[test]
+fn wp556_argument_uses_a_cut_before_the_enclosing_member_but_plain_use_does_not() {
+    let src = "#include \"decl.h\"\n#define SHOW(x) ((void)(x), (void)#x)\n\
+               void test() { SHOW(legacy::A{}); }\nlegacy::A a;\n";
+    let result = plan(src, "", true);
+    let [argument, plain] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+        panic!("{:?}", result.old_names);
+    };
+    let lo = src.find("void test").unwrap() as u64;
+    let cut = argument.local_cut.as_ref().unwrap();
+    assert!(cut.path.ends_with(b"/m.cpp"));
+    assert_eq!((cut.lo, cut.hi), (lo, lo + 4));
+    assert_eq!(plain.local_cut, None);
+    assert_eq!(plain.visible_closes, argument.visible_closes);
+    assert_eq!(plain.visible_closes.len(), 1);
+}
+
+#[test]
+fn wp556_nested_enum_uses_the_close_of_its_outer_opening() {
+    let src = "namespace legacy { namespace sub { enum E { choice }; } }\n#include \"gen.inc\"\n";
+    let result = plan(src, "int n = legacy::sub::choice;", true);
+    let [row] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+        panic!("{:?}", result.old_names);
+    };
+    let (entity, owner) = row.target.unwrap();
+    assert_ne!(entity, owner);
+    let [close] = row.visible_closes.as_slice() else { panic!("{row:?}") };
+    let lo = src.rfind('}').unwrap() as u64;
+    assert!(close.path.ends_with(b"/m.cpp"));
+    assert_eq!((close.lo, close.hi), (lo, lo + 1));
+    assert_eq!(row.local_cut, None);
+}
+
+#[test]
+fn wp556_local_cut_requires_unique_projected_lookup_even_for_a_selected_call() {
+    for (other, unique) in [("", true), ("int f(double){return 2;}", false)] {
+        let src = format!("namespace legacy {{ int f(int){{return 1;}} {other} }}\n#include \"gen.inc\"\n");
+        let result = plan(&src, "int n = legacy::f(1);", true);
+        let [row] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+            panic!("{:?}", result.old_names);
+        };
+        assert!(row.target.is_ok());
+        assert_eq!(row.visible_closes.len(), 1);
+        assert_eq!(row.local_cut.is_some(), unique, "{row:?}");
+    }
+}
+
+#[test]
+fn wp556_no_cut_when_the_header_closes_only_after_the_use_inside_it() {
+    let src = "namespace legacy { struct A {};\n#include \"gen.inc\"\n}\n";
+    let result = plan(src, "legacy::A a;\n", true);
+    let [row] = result.old_names.iter().collect::<Vec<_>>()[..] else {
+        panic!("{:?}", result.old_names);
+    };
+    assert!(row.target.is_ok());
+    // The include is inside legacy, not a translation-unit insertion point.
+    // Its enclosing opening cannot host the import until after this use.
+    assert_eq!(row.local_cut, None);
+    assert!(row.visible_closes.is_empty());
 }

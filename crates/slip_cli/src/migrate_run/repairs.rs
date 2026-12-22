@@ -1037,18 +1037,19 @@ fn forwarder(
         let Parent::Unit(source) = namespace_parent(from) else { return None };
         let Parent::Unit(parent) = namespace_parent(into) else { return None };
         let target = holder.filter(|_| source_old).unwrap_or(unit);
-        let anchor = if holder.is_none() {
-            alias_anchor(cx.table, ladders, unit, r)
-        } else {
-            cx.table.declarations.iter().find_map(|(file, rows)| {
-                rows.iter().find_map(|row| {
-                    let pair = row.root_close?;
-                    (row.keys.contains(&found) && (*file != r.path || pair.1 <= r.lo))
-                        .then_some((file, pair))
+        let anchor =
+            if holder.is_none() {
+                alias_anchor(cx.table, ladders, unit, r)
+            } else {
+                cx.table.declarations.iter().find_map(|(file, rows)| {
+                    rows.iter().find_map(|row| {
+                        let pair = row.root_close?;
+                        (row.keys.contains(&found) && (*file != r.path || pair.1 <= r.lo))
+                            .then_some((file, pair, Side::After))
+                    })
                 })
-            })
-        };
-        let (file, (lo, hi)) = anchor?;
+            };
+        let (file, (lo, hi), side_of_cut) = anchor?;
         let mut text = format!(
             " namespace {} {{ using ::{}::",
             side(into, destination_old),
@@ -1058,7 +1059,11 @@ fn forwarder(
         text.extend_from_slice(&designator.spelling);
         text.extend_from_slice(b"; } ");
         let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
-        let (file, (lo, hi)) = if let Some((_, cuts)) = alias
+        if side_of_cut == Side::Before {
+            // The included directive must still start a preprocessing line.
+            text.push(b'\n');
+        }
+        let (file, (lo, hi), side_of_cut) = if let Some((_, cuts)) = alias
             && let Some(candidate) = cuts.0.get(&created[0])
             && candidate.key != unit
         {
@@ -1067,9 +1072,10 @@ fn forwarder(
             }
             alias_anchor(cx.table, ladders, candidate.key, r)?
         } else {
-            (file, (lo, hi))
+            (file, (lo, hi), side_of_cut)
         };
-        let slot = import_slot(file, hi, &text, ladders)?;
+        let offset = if side_of_cut == Side::Before { lo } else { hi };
+        let slot = import_slot(file, offset, side_of_cut, &text, ladders)?;
         let mut member = Import {
             key: target,
             subjects: BTreeSet::from([target]),
@@ -1102,8 +1108,14 @@ fn forwarder(
     proposal
 }
 
-fn import_slot(file: &[u8], hi: u64, text: &[u8], ladders: &Ladders) -> Option<Insertion> {
-    let mut slot = Insertion { path: file.to_vec(), at: hi, side: Side::After, rank: 2 };
+fn import_slot(
+    file: &[u8],
+    at: u64,
+    side: Side,
+    text: &[u8],
+    ladders: &Ladders,
+) -> Option<Insertion> {
+    let mut slot = Insertion { path: file.to_vec(), at, side, rank: 2 };
     while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
         // Several refutations can ask for the same named
         // import. Share it and keep every initiating site.
@@ -1118,16 +1130,18 @@ fn import_slot(file: &[u8], hi: u64, text: &[u8], ladders: &Ladders) -> Option<I
     Some(slot)
 }
 
-/// A nested member travels with its outer opening. Use the outer brace
-/// token and require its moving write to be live in this projection.
+type Cut<'a> = (&'a Vec<u8>, (u64, u64), Side);
+
+/// Use the declared unit's live moving opening. The requesting reader
+/// must see the target at the proposed cut, not merely by end of file.
 fn alias_anchor<'a>(
     table: &'a Physical,
     ladders: &Ladders,
     unit: Digest,
     r: &Range,
-) -> Option<(&'a Vec<u8>, (u64, u64))> {
-    // Pick the same declaration for every requester, including when
-    // the unit is redeclared in more than one file.
+) -> Option<Cut<'a>> {
+    let visible =
+        if table.require_visible_alias { Some(table.alias_visibility.get(r)?) } else { None };
     let anchor = table.roots.iter().find_map(|(file, roots)| {
         let closes = table.root_closes.get(file)?;
         roots.iter().find_map(|root| {
@@ -1135,6 +1149,12 @@ fn alias_anchor<'a>(
                 return None;
             }
             let pair = *closes.get(&root.open)?;
+            if let Some(cuts) = visible
+                && cuts.local.is_none()
+                && !cuts.closes.iter().any(|t| t.path == *file && (t.lo, t.hi) == pair)
+            {
+                return None;
+            }
             root.sites
                 .iter()
                 .any(|&(lo, hi)| {
@@ -1146,5 +1166,67 @@ fn alias_anchor<'a>(
                 .then_some((file, pair))
         })
     });
-    anchor.filter(|(file, (_, hi))| **file != r.path || *hi <= r.lo)
+    let (file, pair) = anchor?;
+    if let Some(local) = visible.and_then(|v| v.local.as_ref()) {
+        return Some((&local.path, (local.lo, local.hi), Side::Before));
+    }
+    (*file != r.path || pair.1 <= r.lo).then_some((file, pair, Side::After))
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use slip_reduce::fold::{AliasVisibility, DeclarationRoot};
+    use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Rung};
+
+    #[test]
+    fn wp556_hidden_or_late_close_cannot_supply_an_alias_even_on_a_live_root() {
+        let unit = Digest([1; 32]);
+        let at = Range { path: b"table.inc".to_vec(), lo: 22, hi: 30 };
+        let root = |f| super::super::sweep::site(f, 10, 16);
+        let mut offers = Proposals::default();
+        let mut table = Physical::default();
+        table.require_visible_alias = true;
+        for file in [b"a.h", b"z.h"] {
+            offers.add(Proposal {
+                site: root(file),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![unit],
+                unit: vec![],
+            });
+            table.roots.insert(
+                file.to_vec(),
+                vec![DeclarationRoot {
+                    open: 17,
+                    end: 79,
+                    sites: [(10, 16)].into(),
+                    units: [unit].into(),
+                }],
+            );
+            table.root_closes.insert(file.to_vec(), [(17, (78, 79))].into());
+        }
+        let mut ladders = offers.reduce(|_, _| Base { rank: 1, start: false });
+        assert!(alias_anchor(&table, &ladders, unit, &at).is_none());
+        // The first declaration sorts first but its close follows the use.
+        // Merely observing that path, or another brace in it, is insufficient.
+        let mut seen = AliasVisibility::default();
+        seen.closes.insert(Range { path: b"a.h".to_vec(), lo: 38, hi: 39 });
+        table.alias_visibility.insert(at.clone(), seen.clone());
+        assert!(alias_anchor(&table, &ladders, unit, &at).is_none());
+        seen.closes.insert(Range { path: b"z.h".to_vec(), lo: 78, hi: 79 });
+        table.alias_visibility.insert(at.clone(), seen.clone());
+        assert_eq!(
+            alias_anchor(&table, &ladders, unit, &at),
+            Some((&b"z.h".to_vec(), (78, 79), Side::After))
+        );
+        seen.local = Some(Range { path: b"main.cpp".to_vec(), lo: 90, hi: 91 });
+        table.alias_visibility.insert(at.clone(), seen);
+        assert_eq!(
+            alias_anchor(&table, &ladders, unit, &at),
+            Some((&b"main.cpp".to_vec(), (90, 91), Side::Before))
+        );
+        ladders.undo(&root(b"a.h"));
+        ladders.undo(&root(b"z.h"));
+        assert!(alias_anchor(&table, &ladders, unit, &at).is_none());
+    }
 }

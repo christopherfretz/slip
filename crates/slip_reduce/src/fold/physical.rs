@@ -28,6 +28,24 @@ pub struct Nominee {
     pub file_anchor: Option<(u64, u64)>,
 }
 
+/// Intersect evidence while each observation still belongs to one exact
+/// use. A later reader cannot make a hidden declaration visible to an
+/// earlier reader, even if both instantiate the same physical source.
+#[derive(Clone, Debug, Default)]
+pub struct AliasVisibility {
+    pub local: Option<Range>,
+    pub closes: BTreeSet<Range>,
+}
+
+impl AliasVisibility {
+    fn intersect(&mut self, other: &Self) {
+        if self.local != other.local {
+            self.local = None;
+        }
+        self.closes.retain(|close| other.closes.contains(close));
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
     pub bodies: super::Bodies,
@@ -61,6 +79,8 @@ pub struct Physical {
     /// Readers with a selected old-namespace route at this exact extent.
     /// Keep this separate from the cross-reader agreement on the target.
     pub old_readers: ByExtent<BTreeSet<Digest>>,
+    pub alias_visibility: BTreeMap<Range, AliasVisibility>,
+    pub require_visible_alias: bool,
     pub alias_skips: ByExtent<BTreeSet<String>>,
     pub aliases_disabled: bool,
     pub anchors_disabled: bool,
@@ -471,6 +491,20 @@ impl Physical {
                 if d.bool()? {
                     self.enumerators.insert(entity, Designator::decode(&mut d)?);
                 }
+                let local = d.bool()?;
+                let count = d.count()?;
+                let mut token = || -> Result<Range, slip_model::wire::Error> {
+                    Ok(Range { path: d.bytes()?.to_vec(), lo: d.uv()?, hi: d.uv()? })
+                };
+                let cuts = AliasVisibility {
+                    local: local.then(&mut token).transpose()?,
+                    closes: (0..count).map(|_| token()).collect::<Result<_, _>>()?,
+                };
+                let at = Range { path: path.clone(), lo: extent.0, hi: extent.1 };
+                self.alias_visibility
+                    .entry(at)
+                    .and_modify(|old| old.intersect(&cuts))
+                    .or_insert(cuts);
                 self.old_readers
                     .entry(path.clone())
                     .or_default()
@@ -571,5 +605,33 @@ impl Physical {
             }
         }
         counts
+    }
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::{AliasVisibility, Range};
+
+    #[test]
+    fn wp556_only_a_close_seen_before_both_uses_survives_in_either_order() {
+        let cut = |path: &[u8], lo| Range { path: path.to_vec(), lo, hi: lo + 1 };
+        let common = cut(b"shared.h", 20);
+        let left = AliasVisibility {
+            local: Some(cut(b"a.cpp", 4)),
+            closes: [common.clone(), cut(b"later.h", 20)].into(),
+        };
+        let right = AliasVisibility {
+            local: Some(cut(b"b.cpp", 4)),
+            closes: [common.clone(), cut(b"shared.h", 10)].into(),
+        };
+        for (first, second) in [(&left, &right), (&right, &left)] {
+            let mut seen = first.clone();
+            seen.intersect(second);
+            assert_eq!(seen.local, None);
+            assert_eq!(seen.closes, [common.clone()].into());
+            seen.intersect(&AliasVisibility::default());
+            seen.intersect(first);
+            assert!(seen.local.is_none() && seen.closes.is_empty());
+        }
     }
 }

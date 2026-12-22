@@ -84,6 +84,7 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateR
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
+use super::alias_cuts::AliasReader;
 use super::bodies;
 use super::judge::{JudgeSite, Offer};
 use super::landings::{self, Combined, Fault, Want};
@@ -481,6 +482,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
     let macro_names: OnceCell<HashSet<Vec<u8>>> = OnceCell::new();
+    let mut reader = AliasReader::new(unit, rule, ownership, subject_path);
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
 
@@ -1578,12 +1580,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if builder.site_ladders {
                     for landing in landings.iter().skip(1) {
                         record_old_name(
-                            unit,
+                            &mut reader,
+                            &world,
                             keys,
                             &mut ns_cache,
                             (&c, landing.anchor),
                             &rows,
-                            subject_path,
                             builder,
                         );
                     }
@@ -1828,12 +1830,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // pins at the same extent. In particular, class X has no SiteProposal.
         if builder.site_ladders {
             record_old_name(
-                unit,
+                &mut reader,
+                &world,
                 keys,
                 &mut ns_cache,
                 (&c, c.anchor),
                 &rows,
-                subject_path,
                 builder,
             );
         }
@@ -2633,14 +2635,16 @@ fn record_directives(
 }
 
 fn record_old_name(
-    input: &Unit<'_>,
+    reader: &mut AliasReader<'_, '_>,
+    world: &World<'_>,
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
     (claim, anchor): (&Claim, WrittenRefId),
     rows: &[Row],
-    path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
 ) {
+    let input = reader.unit;
+    let path = reader.path;
     // A proposed write can be refuted down to its old spelling. Retain
     // its original lookup now. Only a failed judgment at base can use it.
     if !matches!(claim.stance, Stance::Refuse { .. } | Stance::Replace { .. }) {
@@ -2657,6 +2661,8 @@ fn record_old_name(
         builder,
     );
     let mut enumerator = None;
+    let mut local_cut = None;
+    let mut visible_closes = Vec::new();
     // The writable anchor can be a qualifier of a declarator. Its
     // terminal, not the editable token's role, determines legality.
     let terminal =
@@ -2679,6 +2685,8 @@ fn record_old_name(
         } else if entity != unit {
             return Err("not_nameable");
         }
+        visible_closes = reader.visible_closes(world, owner, wr.get(anchor).range.lo);
+        local_cut = reader.local_cut(world, &chain, d, claim.at.file, claim.at.tier);
         Ok((entity, unit))
     });
     // A rebuilt claim may cover only its first token. Join a diagnostic
@@ -2700,6 +2708,8 @@ fn record_old_name(
         target,
         components,
         enumerator,
+        local_cut,
+        visible_closes,
     });
 }
 

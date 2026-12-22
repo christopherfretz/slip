@@ -1037,6 +1037,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let table = fold_out.physical.as_mut().expect("ladder fold");
             pass.old_spellings(table, !a.no_old_spelling_aliases, &ownership);
             table.anchors_disabled = a.no_namespace_anchors;
+            table.require_visible_alias = a.judged_control;
             let table = fold_out.physical.as_ref().expect("ladder fold");
             // The owned census omits dependency primaries. Consult the
             // complete physical stay set for a shared definition.
