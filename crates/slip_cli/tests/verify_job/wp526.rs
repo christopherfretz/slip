@@ -214,6 +214,7 @@ fn wp526_foreign_piece_stays_strict_in_pattern_and_instantiation() {
     for (name, rep, spelling) in [
         ("manual", REP, "\"BEFORE\""),
         ("concatenated", REP, "\"BEFORE\" #x"),
+        ("concatenated-after", REP, "#x \"BEFORE\""),
         ("pasted", "int rep(const char8_t *,int x){return x;}", "PASTE(u8, \"BEFORE\")"),
     ] {
         let prelude = format!("{rep}\n#define PASTE(a,b) a##b\n#define ONE(x) rep({spelling}, x)");
@@ -234,6 +235,44 @@ fn wp526_unrelated_edit_cannot_pay_for_the_other_argument() {
             "wp526-outside",
             &function(&prelude, "return TWO(pick<T>(legacy::v), BEFORE);", uses),
         );
+    }
+}
+
+/// An edit without a claim inside the same argument as the claimed one. The
+/// argument is only stringized, so nothing but the literal shows the edit.
+#[test]
+fn wp526_unrelated_edit_in_the_same_argument_refuses() {
+    let prelude = format!("{REP}\n#define TWO(x,y) rep(#x,y)");
+    for uses in ["", INSTANTIATE] {
+        for argument in ["legacy::v + BEFORE", "BEFORE + legacy::v"] {
+            refused(
+                "wp526-same-argument",
+                &function(&prelude, &format!("return TWO({argument}, pick<T>(1));"), uses),
+            );
+        }
+    }
+    let good = function(&prelude, "return TWO(legacy::v + 1, pick<T>(1));", INSTANTIATE);
+    verified("wp526-same-argument-good", &good);
+}
+
+/// A constant expression can read the characters, and the function that
+/// takes them decays the literal like any other.
+#[test]
+fn wp526_constant_expressions_refuse() {
+    let read = "constexpr int rep(const char *text, int n) { return text[0] + n; }";
+    let prelude = format!("{read}\n{ONE}");
+    for (name, body) in [
+        ("static-assert", "static_assert(@ > 0); return 0;"),
+        ("if-constexpr", "if constexpr (@ > 0) return 1; return 0;"),
+        ("bound", "char a[@]; return sizeof(a);"),
+        ("constexpr-variable", "constexpr int n = @; return n;"),
+        ("case", "switch (int(T())) { case @: return 1; } return 0;"),
+        ("sizeof", "return sizeof(@);"),
+    ] {
+        let expr = "ONE(T(0) + int(sizeof(legacy::v)))";
+        for uses in ["", INSTANTIATE] {
+            refused(&format!("wp526-{name}"), &function(&prelude, &body.replace('@', expr), uses));
+        }
     }
 }
 
