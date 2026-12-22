@@ -8553,3 +8553,347 @@ fn wp429_instantiated_noexcept_counts_as_use() {
     assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(out.t2_entities.iter().any(|entity| entity.name.contains("Hook::external_only")));
 }
+
+#[test]
+fn wp466_a_file_cut_keeps_a_macro_opening_writable() {
+    for (header, expected) in [("m.h", true), ("dep/m.h", false)] {
+        let source = format!("#include \"{header}\"\nOPEN\nint mover = 1;\n}}\n");
+        let fixture = Fixture::build(
+            "wp466-macro-cut",
+            &[(header, "#define OPEN namespace legacy {\n"), ("a.cpp", &source)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fixture.opts();
+        opts.physical_only = true;
+        let folded = fixture.fold_with(&mut opts).unwrap();
+        let mover = fixture.key_named("legacy::mover");
+        assert_eq!(folded.mover_units.contains(&mover), expected, "{header}");
+        assert_eq!(folded.stayer_units.contains(&mover), !expected, "{header}");
+    }
+}
+
+#[test]
+fn wp468_kiln_reports_each_replacement_list_fate() {
+    let header = r"#define DECL(T) namespace legacy { struct T {}; }
+#define UNUSED(T) namespace legacy { struct T {}; }
+#define PARAM(legacy) struct legacy {};
+#define PASTE legacy##_suffix
+#define STRING_I(x) #x
+#define STRING(x) STRING_I(x)
+#define MIX(T) namespace legacy { struct T {}; }
+#define DROP_I(x)
+#define DROP(x) DROP_I(x)
+#define LOSE(T) namespace legacy { struct T {}; }
+#define INDIRECT(T) namespace legacy { struct T {}; }
+#define ROOT legacy
+";
+    let a = "#include \"defs.h\"\nDECL(A)\nPARAM(B)\nint PASTE;\nMIX(C)\nLOSE(D)\nINDIRECT(E)\n";
+    let b = "#include \"defs.h\"\nnamespace shadow { DECL(F) }\nconst char *s=STRING(MIX(G));\nDROP(LOSE(H))\n#define legacy elsewhere\nINDIRECT(I)\n";
+    let fixture = Fixture::build(
+        "wp468-fates",
+        &[("defs.h", header), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = &folded.physical.as_ref().unwrap().bodies;
+    assert!(table.openings.is_empty(), "{table:?}");
+    for (name, why) in [
+        ("DECL", "other_namespace shadow::legacy"),
+        ("PARAM", "parameter"),
+        ("ROOT", "unused"),
+        ("UNUSED", "unused"),
+        ("PASTE", "pasted"),
+        ("MIX", "stringized"),
+        ("LOSE", "dropped"),
+        ("INDIRECT", "invoked"),
+    ] {
+        let body = table.sites.values().find(|b| b.name == name).unwrap();
+        assert_eq!(body.reason.as_deref(), Some(why), "{body:?}");
+        if name == "PARAM" {
+            let at = body.disagreement.as_ref().unwrap();
+            assert!(at.invocation.ends_with(b"a.cpp") && at.line == 3 && at.column == 1, "{at:?}");
+        }
+        if ["DECL", "MIX", "LOSE", "INDIRECT"].contains(&name) {
+            let at = body.disagreement.as_ref().unwrap();
+            assert!(at.invocation.ends_with(b"b.cpp") && at.line > 0 && at.column > 0, "{at:?}");
+        }
+    }
+}
+
+#[test]
+fn wp468_rescan_keeps_invocation_and_specialisation_identity() {
+    let header = r"namespace legacy { namespace yaml { template<class T> struct Traits {}; } }
+#define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
+#define OUT(T) IMPL(T)
+";
+    let fixture = Fixture::build(
+        "wp468-rescan",
+        &[
+            ("defs.h", header),
+            ("a.cpp", "#include \"defs.h\"\nOUT(int)\n"),
+            ("b.cpp", "#include \"defs.h\"\nOUT(long)\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &["-DOTHER"])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = folded.physical.as_ref().unwrap();
+    let body = table.bodies.sites.values().next().unwrap();
+    assert_eq!(body.name, "IMPL");
+    let root = "namespace ".len() as u64;
+    assert_eq!(table.root_names.len(), 1);
+    let opening = table.root_names.first().unwrap();
+    assert!(opening.path.ends_with(b"defs.h"));
+    assert_eq!((opening.lo, opening.hi), (root, root + 6));
+    let start = header.rfind("namespace legacy").unwrap() as u64;
+    let end = header.find("\n#define OUT").unwrap() as u64;
+    assert!(!body.observations.is_empty());
+    for row in &body.observations {
+        assert_eq!(row.replacement, (start, end));
+    }
+    assert_eq!(body.reason, None);
+    assert_eq!(body.owned_invocations.len(), 2);
+    assert_eq!(body.owned_entities.len(), 2);
+    assert_eq!(body.subjects.len(), 3);
+    let primary = *body.subjects.difference(&body.owned_entities).next().unwrap();
+    assert_eq!(table.names[&primary].1.spelling, b"Traits");
+    assert!(table.close([primary]).is_superset(&body.owned_entities));
+    assert!(body.subjects.iter().all(|k| folded.mover_units.contains(k)));
+    assert!(
+        body.observations
+            .iter()
+            .all(|r| r.line == 2 && r.column == 1 && table.bodies.writes(&r.invocation, r.offset))
+    );
+    assert!(table.close([*body.subjects.first().unwrap()]).is_superset(&body.subjects));
+}
+
+#[test]
+fn wp468_command_line_definition_has_no_file_site() {
+    let fixture = Fixture::build(
+        "wp468-command",
+        &[("a.cpp", "DECL(A)\n")],
+        &[("a.cpp", &["-DDECL(T)=namespace legacy { struct T {}; }"])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = folded.physical.unwrap();
+    assert!(table.bodies.openings.is_empty());
+    assert!(
+        table
+            .bodies
+            .sites
+            .values()
+            .any(|b| b.name == "DECL" && b.reason.as_deref() == Some("command_line")),
+        "{:?}",
+        table.bodies
+    );
+}
+
+#[test]
+fn wp468_declarative_names_use_kiln_qualifier_links() {
+    let f = Fixture::build(
+        "wp468-declarators",
+        &[(
+            "a.cpp",
+            r"namespace legacy { template<class T> struct Trait; int f(); }
+#define DEF(T) template<> struct legacy::Trait<T> {};
+#define FUN() int legacy::f(){return 42;}
+DEF(int)
+FUN()
+",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = f.opts();
+    opts.physical_only = true;
+    let folded = f.fold_with(&mut opts).unwrap();
+    let bodies = &folded.physical.unwrap().bodies;
+    assert_eq!(bodies.sites.len(), 2, "{bodies:?}");
+    for b in bodies.sites.values() {
+        assert!(b.reason.is_none() && !b.subjects.is_empty(), "{b:?}");
+    }
+    assert!(bodies.openings.is_empty());
+}
+
+#[test]
+fn wp468_joined_opening_emits_no_per_invocation_claim() {
+    let fx = Fixture::build(
+        "wp468-no-map-claim",
+        &[("m.cpp", "#define DECL(T) namespace legacy { struct T {}; }\nDECL(Item)\n")],
+        &[("m.cpp", &[])],
+    );
+    let mut opts = fx.opts();
+    opts.physical_only = true;
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.physical.as_ref().unwrap().bodies.openings.len(), 1);
+    let plan = fx.plan_observer("m.cpp", &[], &out.basis, &out.parts_bytes).unwrap();
+    assert!(plan.edits.claims.is_empty(), "{:?}", plan.edits);
+}
+
+// The explicit using-declaration and both implicit shadows are separately
+// compared in each file. The class members follow their class's identity.
+#[test]
+fn wp532_residents_follow_digest_scope_and_all_declaring_files() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let using = "namespace acme { using ::source::pick; }\n";
+    let fx = Fixture::build(
+        "wp532-scope",
+        &[
+            ("a.h", using),
+            ("b.h", using),
+            (
+                "m.cpp",
+                "namespace source { int pick(int); long pick(long); }\n\
+                       #include \"a.h\"\n#include \"b.h\"\n\
+                       namespace acme { struct Base { Base(int); int pick(); };\n\
+                       struct Derived : Base { using Base::Base; using Base::pick; }; }\n\
+                       namespace legacy { int g(); }\n",
+            ),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let mut headers = Vec::new();
+    for (blob, _) in fx.extracted[0].blobs.values() {
+        let Some(row) = blob.row(FACT_KIND_EXISTING) else { continue };
+        let fact = ExistingFact::from_bytes(row).unwrap();
+        if blob.file == fx.path("m.cpp") {
+            assert_eq!(fact.program_wide.len(), 2, "{fact:?}");
+            assert!(fact.local.is_empty(), "{fact:?}");
+        } else {
+            headers.push(blob.file.clone());
+            assert!(fact.program_wide.is_empty());
+            let count = |kind| fact.local.iter().filter(|r| r.kind == kind).count();
+            assert_eq!(count(KeyKind::UsingDeclaration), 1);
+            assert_eq!(count(KeyKind::UsingShadow), 2);
+            assert_eq!(fact.local.len(), 3);
+        }
+    }
+    headers.sort();
+    assert_eq!(headers, [fx.path("a.h"), fx.path("b.h")]);
+    let residents = fx.fold_default().residents;
+    assert_eq!(residents.existing.len(), 2);
+    assert_eq!(residents.existing_local.len(), 6);
+    for pair in residents.existing_local.chunks_exact(2) {
+        assert_eq!(pair[0].key, pair[1].key);
+        assert_eq!(pair[0].file, headers[0]);
+        assert_eq!(pair[1].file, headers[1]);
+    }
+}
+
+// The declaration of hidden for C<int> is made entirely by instantiation.
+// Its ownership follows C, so there is no independent resident for hidden.
+#[test]
+fn wp532_instantiated_friend_follows_its_class_template() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-friend",
+        &[(
+            "m.cpp",
+            "namespace acme { template<class T> struct C { friend int hidden(C){return 1;} }; }\n\
+             int read(){return hidden(acme::C<int>{});}\n\
+             namespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let facts: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .collect();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].program_wide.len(), 1, "{facts:?}");
+    assert_eq!(facts[0].program_wide[0].kind, KeyKind::ClassTemplate);
+    assert!(facts[0].local.is_empty(), "{facts:?}");
+}
+
+// Some implicit entries are only read on demand. Preserve even the
+// unreferenced guide and the unresolved import's independent shadow.
+#[test]
+fn wp532_direct_implicit_candidates_keep_their_digest_kinds() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-implicit",
+        &[(
+            "m.cpp",
+            "namespace acme { static union { int i; long l; };\n\
+             template<class T> struct Box { Box(T); };\n\
+             using ::nothing_here [[clang::using_if_exists]]; }\n\
+             acme::Box b(1);\nnamespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let fact = fx.extracted[0]
+        .blobs
+        .values()
+        .find_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .unwrap();
+    let wide = |kind| fact.program_wide.iter().filter(|r| r.kind == kind).count();
+    assert_eq!(wide(KeyKind::Field), 2);
+    assert_eq!(wide(KeyKind::FunctionTemplate), 2);
+    assert_eq!(wide(KeyKind::UnresolvedIfExists), 1);
+    for kind in [KeyKind::Variable, KeyKind::UsingDeclaration, KeyKind::UsingShadow] {
+        assert_eq!(fact.local.iter().filter(|r| r.kind == kind).count(), 1, "{fact:?}");
+    }
+}
+
+fn wp532_single_file_residents(fx: &Fixture) -> Vec<slip_model::migrate::ExistingEntry> {
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let mut facts = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap());
+    let fact = facts.next().expect("the file has destination residents");
+    assert!(facts.next().is_none());
+    fact.program_wide.into_iter().chain(fact.local).collect()
+}
+
+// The kind-5 fact lists the residents of each opening individually.
+#[test]
+fn wp532_nested_destination_namespace_has_no_resident_entry() {
+    use slip_model::keys::KeyKind;
+    let src = "namespace acme { namespace inner { int x(); } inline namespace v1 { int y(); } }\n\
+               namespace acme { namespace { int z(){return 0;} } }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-nested", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().filter(|e| e.kind == KeyKind::Function).count(), 3, "{entries:?}");
+    for entry in &entries {
+        assert_ne!(entry.kind, KeyKind::Namespace, "{entries:?}");
+    }
+}
+
+// The public extractor can inspect an error unit before the fold refuses
+// its observer. A namespace variable has a key even when its type is void.
+#[test]
+fn wp532_invalid_namespace_variable_has_no_resident_entry() {
+    let src = "namespace acme { int kept; void broken(1); }\nnamespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-invalid", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    assert!(matches!(fx.fold_with(&mut fx.opts()), Err(FoldError::ObserverErrors { .. })));
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["acme::kept"]);
+}
+
+// A silent substitution failure has a template parent and no individual
+// destination entry. Both function templates and the variable still count.
+#[test]
+fn wp532_failed_substitution_adds_no_resident() {
+    let src = "namespace acme { template<class T> auto h(T t) -> decltype(t.foo()) { return t.foo(); }\n\
+               template<class T> int h(...) { return 1; } int r = h<int>(0);\n\
+               template<class T> struct S; template<class T> struct S<T*> {}; template<class T> struct S<const T> {}; }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-sfinae", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    let mut names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["acme::S", "acme::h", "acme::h", "acme::r"]);
+}

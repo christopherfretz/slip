@@ -13,7 +13,10 @@
 //! compared with the baseline of `corpus target run` (its cache, or built
 //! here). Every build line names the check's state, and the run is counted
 //! ([`candidate`]): `wrong` when the result is accepted and the build or the
-//! tests fail, a false refusal when it is not and they pass.
+//! tests fail, a false refusal when it is not and they pass. A transform
+//! that declares a change of behaviour names the tests that change with it
+//! (`--expected-diff <binary>:<Suite.Name>`): their differences are
+//! `declared` and fail nothing; any other difference fails the tests.
 //!
 //! The transform's times are not counters (`docs/wp/WP-093.md` rule 2): the
 //! workers write them, one line per job, under `SLIP_TRANSFORM_TIMES`, and
@@ -48,7 +51,8 @@ use crate::slip_run;
 pub const USAGE: &str = "\
 usage: cargo xtask corpus script <target> --transform <file.cpp> [--transform-arg <option>]...
                [--build] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
-               [--test-timeout <seconds>] [--fresh-baseline] [--work <dir>]";
+               [--test-timeout <seconds>] [--fresh-baseline] [--work <dir>]
+               [--expected-diff <binary>:<Suite.Name>]...";
 
 /// The environment variable the workers write their times under
 /// (`slip_cli`'s `worker::transform::TIMES_ENV`).
@@ -74,6 +78,10 @@ pub struct Options {
     pub test_timeout: Option<Duration>,
     pub fresh_baseline: bool,
     pub work: Option<PathBuf>,
+    /// `--expected-diff <binary>:<Suite.Name>`: a test whose outcome the
+    /// transform's declared change of behaviour changes. Its difference
+    /// from the baseline is `declared`, never a failure of the tests.
+    pub expected_diff: BTreeSet<String>,
 }
 
 /// Parses the arguments after `corpus script`.
@@ -105,6 +113,15 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--work" if o.work.is_none() => o.work = Some(PathBuf::from(value()?)),
             "--test-timeout" if o.test_timeout.is_none() => {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
+            }
+            "--expected-diff" => {
+                let v = value()?;
+                if !v.split_once(':').is_some_and(|(b, t)| !b.is_empty() && !t.is_empty()) {
+                    return Err(format!("--expected-diff: `{v}` is not `<binary>:<Suite.Name>`"));
+                }
+                if !o.expected_diff.insert(v.clone()) {
+                    return Err(format!("--expected-diff `{v}` given twice"));
+                }
             }
             "--transform" | "--build" | "--keep" | "--fresh-baseline" | "-j" | "--worker-jobs"
             | "--slip" | "--work" | "--test-timeout" => {
@@ -197,7 +214,8 @@ fn slip_stage(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let output = cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let output = slip_run::output_child(&mut cmd)
+        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let wall_ns = elapsed_ns(started);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let log = work.join(format!("{name}.log"));
@@ -782,6 +800,26 @@ pub struct Built {
     pub build: Ran,
     pub tests: Ran,
     pub rows: Value,
+    /// The `--expected-diff` tests that differed (`<binary>:<Suite.Name>`).
+    pub declared: BTreeSet<String>,
+}
+
+/// One binary's differences from the baseline, split by `expected`
+/// (`--expected-diff`): `(declared, unlisted)`. A difference is declared
+/// when `<binary>:<test>` is in `expected`; only an unlisted one fails the
+/// tests (and so is `wrong` on an accepted result).
+pub fn split_differences(
+    binary: &str,
+    differ: Vec<support_tests::Difference>,
+    expected: &BTreeSet<String>,
+) -> (Vec<support_tests::Difference>, Vec<support_tests::Difference>) {
+    differ.into_iter().partition(|d| expected.contains(&format!("{binary}:{}", d.test)))
+}
+
+/// The `--expected-diff` tests that did not differ: printed, and written
+/// as `expected_unused`; they fail nothing.
+pub fn expected_unused(expected: &BTreeSet<String>, declared: &BTreeSet<String>) -> Vec<String> {
+    expected.difference(declared).cloned().collect()
 }
 
 /// With `--build`: the patch applied to a copy of the corpus, the test
@@ -793,6 +831,7 @@ fn build_and_compare(
     baseline: &Baseline,
     patch: &Path,
     state: &str,
+    expected: &BTreeSet<String>,
     out: &mut dyn Write,
 ) -> Result<Built, String> {
     say(out, &format!("transformed: copying and applying {}", patch.display()));
@@ -803,6 +842,7 @@ fn build_and_compare(
     let layout = after.layout();
     let (mut built_ok, mut tests_ok) = (true, true);
     let mut rows = Vec::new();
+    let mut declared_ids = BTreeSet::new();
     for b in &baseline.bins {
         let cl = &b.closure;
         say(out, &format!("transformed: building {}", cl.name));
@@ -820,34 +860,40 @@ fn build_and_compare(
             let tests = r.tests.clone().unwrap_or_default();
             let failed = tests.values().filter(|o| **o == TestOutcome::Failed).count();
             let c = compare(&b.first, &b.second, &tests);
+            let (declared, differ) = split_differences(&cl.name, c.differ, expected);
             line = format!(
                 "{line}; run exit {:?}: {} tests, {} failed; vs baseline: identical {}, differ \
-                 {}, flaky {}",
+                 {}, declared {}, flaky {}",
                 r.exit,
                 tests.len(),
                 failed,
                 c.identical.len(),
-                c.differ.len(),
+                differ.len(),
+                declared.len(),
                 c.flakes.len()
             );
-            tests_ok &= c.differ.is_empty() && r.tests.is_some();
-            for d in c.differ.iter().take(40) {
-                say(
-                    out,
-                    &format!(
-                        "  differs {}:{}: baseline {:?}, transformed {:?}",
-                        cl.name, d.test, d.baseline, d.migrated
-                    ),
-                );
+            tests_ok &= differ.is_empty() && r.tests.is_some();
+            for (word, list) in [("differs", &differ), ("declared", &declared)] {
+                for d in list.iter().take(40) {
+                    say(
+                        out,
+                        &format!(
+                            "  {word} {}:{}: baseline {:?}, transformed {:?}",
+                            cl.name, d.test, d.baseline, d.migrated
+                        ),
+                    );
+                }
             }
+            declared_ids.extend(declared.iter().map(|d| format!("{}:{}", cl.name, d.test)));
+            let names = |l: &[support_tests::Difference]| {
+                Value::Array(l.iter().map(|d| Value::Str(d.test.clone())).collect())
+            };
             row.extend([
                 ("tests", u64_val(tests.len() as u64)),
                 ("failed", u64_val(failed as u64)),
                 ("identical", u64_val(c.identical.len() as u64)),
-                (
-                    "differ",
-                    Value::Array(c.differ.iter().map(|d| Value::Str(d.test.clone())).collect()),
-                ),
+                ("differ", names(&differ)),
+                ("declared", names(&declared)),
                 ("flaky", u64_val(c.flakes.len() as u64)),
             ]);
         } else {
@@ -880,7 +926,7 @@ fn build_and_compare(
         ]));
     }
     let tests = if !built_ok || baseline.bins.is_empty() { Ran::NotRun } else { Ran::of(tests_ok) };
-    Ok(Built { build: Ran::of(built_ok), tests, rows: Value::Array(rows) })
+    Ok(Built { build: Ran::of(built_ok), tests, rows: Value::Array(rows), declared: declared_ids })
 }
 
 /// Runs `corpus script`; returns whether the result is accepted and, with
@@ -908,6 +954,16 @@ pub fn run(
     }
     if !o.transform.is_file() {
         return Err(Failure::Usage(format!("{}: not a file", o.transform.display())));
+    }
+    for d in &o.expected_diff {
+        let binary = d.split_once(':').map(|(b, _)| b);
+        if !binary.is_some_and(|b| t.tests.iter().any(|x| x == b)) {
+            return Err(Failure::Usage(format!(
+                "--expected-diff `{d}`: `{}` is not a test binary of `{}`",
+                binary.unwrap_or(d),
+                t.name
+            )));
+        }
     }
     let search_path = env.path.clone().unwrap_or_default();
     let work = match &o.work {
@@ -967,14 +1023,23 @@ pub fn run(
             sel.baseline.as_ref(),
             staged.patch.as_deref(),
             out,
-            |b, patch, state, out| build_and_compare(&crun, &after, b, patch, state, out),
+            |b, patch, state, out| {
+                build_and_compare(&crun, &after, b, patch, state, &o.expected_diff, out)
+            },
         )
         .map_err(Failure::Error)?;
         let (b, t) = built.as_ref().map_or((Ran::NotRun, Ran::NotRun), |b| (b.build, b.tests));
         say(out, &candidate::line(staged.accepted, &staged.state, b, t));
         fields.push(("candidate", candidate::json(staged.accepted, b, t)));
         ran = Some((b, t));
+        let strings = |l: Vec<String>| Value::Array(l.into_iter().map(Value::Str).collect());
+        fields.push(("expected_diff", strings(o.expected_diff.iter().cloned().collect())));
         if let Some(built) = built {
+            let unused = expected_unused(&o.expected_diff, &built.declared);
+            for u in &unused {
+                say(out, &format!("expected difference that did not differ: {u}"));
+            }
+            fields.push(("expected_unused", strings(unused)));
             fields.push(("build", built.rows));
         }
     }
@@ -1018,6 +1083,67 @@ mod tests {
         assert!(a(&["s", "--transform", "a", "-j", "0"]).unwrap_err().contains("positive"));
         let e = a(&["s", "--transform", "a", "--build", "--build-unverified"]).unwrap_err();
         assert!(e.contains("unknown option --build-unverified"), "{e}");
+        let o =
+            a(&["s", "--transform", "a", "--expected-diff", "T:S.A", "--expected-diff", "T:S.B"])
+                .unwrap();
+        assert_eq!(o.expected_diff.iter().collect::<Vec<_>>(), ["T:S.A", "T:S.B"]);
+        for bad in ["S.A", ":S.A", "T:"] {
+            let e = a(&["s", "--transform", "a", "--expected-diff", bad]).unwrap_err();
+            assert!(e.contains("is not `<binary>:<Suite.Name>`"), "{e}");
+        }
+        let e =
+            a(&["s", "--transform", "a", "--expected-diff", "T:S.A", "--expected-diff", "T:S.A"])
+                .unwrap_err();
+        assert!(e.contains("given twice"), "{e}");
+    }
+
+    fn difference(test: &str) -> support_tests::Difference {
+        support_tests::Difference {
+            test: test.to_owned(),
+            baseline: Some(TestOutcome::Passed),
+            migrated: Some(TestOutcome::Failed),
+        }
+    }
+
+    /// WP-291 (`spec/landed/edits/WP-092.md` §5): an argument swap the
+    /// transform declares changes four tests by design. Accepted (Rule S),
+    /// with those four named by `--expected-diff`, the candidate is right;
+    /// one more difference, or a declared name of another binary, is
+    /// `wrong`. Unlisted, the four are `wrong` too: the list is the only
+    /// way a difference is declared.
+    #[test]
+    fn a_declared_difference_is_not_wrong_and_any_other_is() {
+        let by_design = [
+            "Error.CheckJoinErrors",
+            "Error.ErrorMessage",
+            "Error.FileErrorTest",
+            "Error.SubtypeStringErrorTest",
+        ];
+        let expected: BTreeSet<String> =
+            by_design.iter().map(|t| format!("SupportTests:{t}")).collect();
+        let judge = |binary: &str, tests: &[&str], expected: &BTreeSet<String>| {
+            let (declared, unlisted) =
+                split_differences(binary, tests.iter().map(|t| difference(t)).collect(), expected);
+            let judged = Judged::of(true, Ran::Passed, Ran::of(unlisted.is_empty()));
+            (declared.len(), unlisted.len(), judged)
+        };
+        assert_eq!(judge("SupportTests", &by_design, &expected), (4, 0, Some(Judged::Right)));
+        let mut more = by_design.to_vec();
+        more.push("Error.Other");
+        assert_eq!(judge("SupportTests", &more, &expected), (4, 1, Some(Judged::Wrong)));
+        assert_eq!(judge("IRTests", &by_design, &expected), (0, 4, Some(Judged::Wrong)));
+        assert_eq!(
+            judge("SupportTests", &by_design, &BTreeSet::new()),
+            (0, 4, Some(Judged::Wrong))
+        );
+        // Not accepted, only declared differences: a false refusal.
+        assert_eq!(Judged::of(false, Ran::Passed, Ran::of(true)), Some(Judged::FalseRefusal));
+        // A listed test that did not differ fails nothing; it is named.
+        let declared: BTreeSet<String> = expected.iter().take(3).cloned().collect();
+        assert_eq!(
+            expected_unused(&expected, &declared),
+            ["SupportTests:Error.SubtypeStringErrorTest"]
+        );
     }
 
     /// `--build` with the check's `state`, a clean baseline and a patch:
@@ -1036,7 +1162,12 @@ mod tests {
             |_, _, state, out| {
                 called = true;
                 say(out, &build_line(state, "SupportTests", true, 2_000_000_000));
-                Ok(Built { build: Ran::Passed, tests: Ran::Passed, rows: Value::Array(Vec::new()) })
+                Ok(Built {
+                    build: Ran::Passed,
+                    tests: Ran::Passed,
+                    rows: Value::Array(Vec::new()),
+                    declared: BTreeSet::new(),
+                })
             },
         )
         .unwrap();

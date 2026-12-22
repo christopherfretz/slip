@@ -497,6 +497,10 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     if !provisional_site(ask) {
         return None;
     }
+    exact_binding(ask, keys)
+}
+
+fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     let dependent = terminal.flags & REF_DEPENDENT != 0;
@@ -513,6 +517,61 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         }
         _ => None,
     })
+}
+
+/// WP-471. A refused lookup or placement is evidence about the order
+/// of proposals. It says nothing about the post-parse binding. Keep the
+/// same token, key, role and splice requirements as the ordinary offers.
+pub(super) fn refused_spellings(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    target: Option<(Side, DeclId)>,
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let refs = &ask.unit.ast().written_refs;
+    if ask.tier != Tier::File
+        || ask.head
+        || [ask.anchor, ask.terminal]
+            .iter()
+            .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)
+    {
+        return None;
+    }
+    let expected = exact_binding(ask, keys)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let definition = expected.requirement == Requirement::DefinitionCandidates;
+    let anchor = anchor_piece(ask, keys, definition).ok()?;
+    let mut spellings = Vec::new();
+    let mut add = |rung, lead, path| {
+        let reason = if definition {
+            PostReason::DefinitionCandidates
+        } else {
+            PostReason::LookupRefused(why)
+        };
+        let candidate = JudgeSpelling {
+            spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
+            check: SpellingCheck::Post { expected, reason },
+        };
+        spellings.push((rung, checked(ask, candidate)));
+    };
+    if let Ok((lead, path)) = reroot(ask, global) {
+        add(JudgeRung::Reroot, lead, path);
+    }
+    if let Some((side, view)) = target
+        && let Ok(image) = image_path(ask, side, view)
+    {
+        for form in [Form::FullUnrooted, Form::FullRooted] {
+            if let Ok((lead, path)) = image_spelling(ask, form, false, &image.components) {
+                add(form.rung(), lead, path);
+            }
+        }
+    } else if let Ok((lead, path)) = reroot(ask, true) {
+        add(JudgeRung::Rooted, lead, path);
+    }
+    super::judge::Offer::from_edit(spellings, expected)
 }
 
 /// Rung 1 for a dependent terminal whose written qualifier names the
@@ -1198,9 +1257,8 @@ pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
 pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
     operator_using(ast, row)
         || body
-            && row.role == RefRole::UsingDecl
             && matches!(row.qualifier.link(), QualLink::Entry(_))
-            && row.enclosing.is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Using)
+            && super::super::holder::using_decl_of_row(ast, row).is_some()
             && row
                 .found
                 .or(row.entity)
@@ -1337,12 +1395,9 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
 /// members of its set). A using-declaration of one class, variable or
 /// enumerator, a `using enum` and a using-directive are not one.
 fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
-    let Some(using) = row.enclosing.filter(|_| row.role == RefRole::UsingDecl) else {
+    let Some(using) = super::super::holder::using_decl_of_row(ast, row) else {
         return false;
     };
-    if ast.decls.get(using).kind() != DeclKind::Using {
-        return false;
-    }
     let mut targets = ast.using_named(using);
     targets.len() > 1
         || targets.any(|named| {
@@ -2166,6 +2221,24 @@ namespace use_site { ENABLE() }
                 let first = reroot[0].1.as_ref().unwrap();
                 assert_eq!(replacement(&first.spelling).bytes().unwrap(), b"::acme::v");
                 assert_eq!(first.check, SpellingCheck::Plan);
+            },
+        );
+    }
+
+    #[test]
+    fn wp471_refused_spellings_exclude_heads_even_with_an_exact_binding() {
+        with_name(
+            "namespace n { int v; } struct acme {}; int f() { return n::v; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                let target = Some((Side::M, view));
+                assert!(refused_spellings(ask, keys, target, why).is_some());
+                ask.head = true;
+                assert!(refused_spellings(ask, keys, target, why).is_none());
             },
         );
     }

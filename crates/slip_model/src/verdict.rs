@@ -56,9 +56,20 @@ impl FindingKind {
     }
 }
 
+/// Kiln's expansion offset and the buffer in which it is meaningful.
+/// The subject path is the enclosing site's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourcePoint {
+    pub offset: u64,
+    pub buffer: crate::overlay::Content,
+}
+
 /// A place in one image.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Site {
+    /// Temporary ladder evidence carried separately from the stable SHRD
+    /// display fields. Absent on ordinary verdicts and bare shard reads.
+    pub source: Option<SourcePoint>,
     /// Subject path; empty if unknown.
     pub file: Vec<u8>,
     /// 1-based; 0 with `column` 0 if the node has no location.
@@ -70,8 +81,9 @@ pub struct Site {
     pub what: String,
 }
 
-/// Where two streams first differ (`spec/verify.md` §6.1). For people; no
-/// verdict depends on it.
+/// Where two streams first differ (`spec/verify.md` §6.1). The display
+/// coordinates never drive a verdict. The migration judge uses only a
+/// separately bound source point to attribute an existing refutation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Where {
     pub pre: Site,
@@ -191,6 +203,9 @@ impl Causes {
 /// Informational: no verdict and no state reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Blame {
+    /// Section 69, separate on the wire so older readers still read
+    /// section 67. Strictly ascending by finding, a subset of reasons.
+    pub attempts: Vec<AttemptBlame>,
     /// The fields and reasons `fields` and `reasons` name, strictly
     /// ascending, each 1 to 4096 bytes and named by some entry.
     pub names: Vec<String>,
@@ -205,6 +220,15 @@ pub struct Blame {
     /// determinate findings, listed or not, have it. Strictly ascending by
     /// `class`; not empty.
     pub classes: Vec<BlameClass>,
+}
+
+/// The first failed holder or outer check of a listed attempt (WP-493).
+/// Exactly one key is present. Place and feed errors have no such row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptBlame {
+    pub finding: u64,
+    pub holder: Option<Digest>,
+    pub outer: Option<Digest>,
 }
 
 /// One listed finding and a name ([`Blame::fields`], [`Blame::reasons`]).

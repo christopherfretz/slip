@@ -1,6 +1,6 @@
 //! Reconcile the final cursor positions with what apply actually wrote.
 //! Both measurements use Kiln's pre-image declaration locations. Neither
-//! uses write subjects: a reference to a held unit may itself be edited.
+//! infers movement from write subjects: a reference to a held unit may itself be edited.
 use super::{Digest, Ladders, Overlay, Site};
 use slip_reduce::fold::Physical;
 use slip_refactor::relocate::requalify::{Side, SiteProposal};
@@ -14,6 +14,26 @@ pub(super) struct Declarators {
 }
 
 impl Declarators {
+    /// A block refusal is recorded on the opening token, while a name
+    /// or leading cut can have its own refusal at the proposed write.
+    pub(super) fn contains(&self, table: &Physical, key: Digest, at: &Site) -> bool {
+        let (path, lo, hi) = match at {
+            Site::Range(r) => (&r.path, r.lo, r.hi),
+            Site::Insert(i) => (&i.path, i.at, i.at),
+        };
+        table.roots.get(path).is_some_and(|roots| {
+            roots.iter().any(|root| {
+                root.units.contains(&key)
+                    && ((matches!(at, Site::Range(_)) && root.open == lo)
+                        || root.sites.contains(&(lo, hi)))
+            })
+        }) || self
+            .direct
+            .get(path)
+            .and_then(|keys| keys.get(&key))
+            .is_some_and(|spans| spans.contains(&(lo, hi)))
+    }
+
     pub fn observe(&mut self, s: &SiteProposal) {
         let Some(key) = s.declaration else { return };
         // The name in `void A::f()` reached via `using legacy::A`
@@ -43,6 +63,17 @@ pub(super) struct Census {
 }
 
 impl Census {
+    pub(super) fn account_wraps(
+        &mut self,
+        trials: &super::Trials,
+        set: &slip_model::editset::EditSet,
+        image: &Overlay,
+    ) {
+        for key in trials.wrapped_in(set, image) {
+            self.applied.remove(&key);
+        }
+    }
+
     pub fn measure(
         table: &Physical,
         declarations: &Declarators,
@@ -189,7 +220,11 @@ mod tests {
         let set = EditSet::from_json(&json).unwrap();
         let result = ResultOfPass {
             census: Census { held: BTreeMap::new(), applied: BTreeSet::from([b]) },
+            created: BTreeSet::new(),
+            refutations: vec![],
+            held: BTreeMap::new(),
             winner: Some(Winner {
+                carried: None,
                 set_id: slip_model::hash::content_digest(&set.to_bytes()),
                 set,
                 final_image: None,
@@ -253,6 +288,16 @@ mod tests {
             }],
         );
         table.outside.insert(file.clone(), units);
+        let mut names = Declarators::default();
+        names.direct.insert(file.clone(), BTreeMap::from([(KEY, Spans::from([(40, 49)]))]));
+        let at = |lo, hi| site(FILE, lo, hi);
+        assert!(names.contains(&table, KEY, &at(10, 16)));
+        assert!(names.contains(&table, KEY, &at(40, 49)));
+        assert!(!names.contains(&table, KEY, &at(40, 48)));
+        assert!(!names.contains(&table, KEY, &at(75, 84)));
+        for lo in [0, 10, 40] {
+            assert!(!names.contains(&table, Digest([8; 32]), &at(lo, lo + 6)));
+        }
         let mut proposals = Proposals::default();
         let mut spans = Vec::new();
         // The root, an out-of-line definition, and a reference all name

@@ -4,21 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse, ReadingFact};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Facts {
     definitions: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), Site>>,
     reading_groups: BTreeMap<Vec<u8>, Vec<(u32, usize)>>,
     declarations: Decisions,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Site {
     seen: BTreeSet<u32>,
     roots: BTreeSet<(Vec<u8>, u64)>,
     cause: Option<&'static str>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Decisions {
     refusals: BTreeMap<Vec<u8>, BTreeMap<u64, &'static str>>,
 }
@@ -63,6 +63,21 @@ impl Facts {
 
     pub(super) fn reading(&mut self, file: &[u8], blob: u32, group: usize) {
         self.reading_groups.entry(file.to_vec()).or_default().push((blob, group));
+    }
+
+    pub(super) fn complete(
+        &self,
+        site: &crate::ladder::Range,
+        seen: &BTreeSet<u32>,
+        readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
+    ) -> bool {
+        self.reading_groups.get(&site.path).is_some_and(|groups| {
+            groups.iter().all(|&(blob, group)| {
+                readings[&site.path][group].0.instances.iter().all(|reading| {
+                    !reading.opaque && (seen.contains(&blob) || !reading.lexes(site.lo, site.hi))
+                })
+            })
+        })
     }
 
     pub(super) fn decide(

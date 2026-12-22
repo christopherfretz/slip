@@ -16,7 +16,7 @@ const FRIEND_ACCESS: &str = "wp291/friend-inline-parent-private-access";
 
 pub(super) const FIXTURES: &[&str] = &[VARIABLE, FRIEND, FRIEND_ACCESS];
 
-fn link_run(command: &mut Command, source: &Path, exe: &Path, expected: i32) {
+pub(super) fn link_run(command: &mut Command, source: &Path, exe: &Path, expected: i32) {
     let output = command.args(["-std=c++20", "-o"]).arg(exe).arg(source).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     let status = proc::built(exe).status().unwrap();
