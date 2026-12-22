@@ -1155,3 +1155,84 @@ fn n_a_set_site_elems_use_walk_encoded_refs_and_reject_mismatched_meta() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+
+/// The same literal reaches two uses within one specialization. A decay
+/// in OkCtor cannot account for the array bound observed by BadAggr.
+#[test]
+fn wp526_one_pack_expansion_must_not_witness_its_sibling() {
+    use slip_digest::{MarkableEdit, RelaxSide};
+    use slip_kiln::kiln::ast::{ExprId, NsCounterfactual, expr::ExprKind};
+    use slip_kiln::kiln::requal::{RequalSession, StringizedKind, stringized_literal_holders};
+
+    let src = r#"
+struct OkCtor { OkCtor(const char*); };
+struct BadAggr { const char (&r)[2]; };
+#define S(x) #x
+template <class... Ts> void pack_mf() { ((void)Ts(S(v)), ...); }
+void use() { pack_mf<OkCtor, BadAggr>(); }
+"#;
+    let dir = case_scratch::Scratch::in_test_root_or_temp("wp526-pack").unwrap();
+    let path = dir.join("main.cpp");
+    let compile = |s: &str| {
+        std::fs::write(&path, s).unwrap();
+        oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let before = compile(src);
+    assert!(before.status.success(), "{}", String::from_utf8_lossy(&before.stderr));
+    let after = compile(&src.replace("S(v)", "S(renamed)"));
+    let diagnostic = String::from_utf8_lossy(&after.stderr);
+    assert!(
+        !after.status.success() && diagnostic.contains("BadAggr") && diagnostic.contains("char[8]"),
+        "{diagnostic}"
+    );
+
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let pp = p.unit().pp_record().unwrap();
+        let session = RequalSession::new(p.ast, p.sm, pp, &NsCounterfactual::NONE);
+        let literals: Vec<_> = (1..=p.ast.exprs.len())
+            .map(|i| ExprId::new(u32::try_from(i).unwrap()))
+            .filter(|&id| p.ast.exprs.get(id).kind() == ExprKind::StringLiteral)
+            .collect();
+        let [lit] = literals.as_slice() else { panic!("{literals:?}") };
+        let proof = stringized_literal_holders(&session, *lit);
+        assert!(proof.exact && proof.holders.len() == 2, "{proof:?}");
+        assert_eq!(proof.verdict, StringizedKind::Unknown, "{proof:?}");
+        let lo = u64::try_from(src.find("S(v)").unwrap()).unwrap() + 2;
+        let edits = [MarkableEdit {
+            claim_id: 0,
+            file: b"main.cpp".to_vec(),
+            pre_lo: lo,
+            pre_hi: lo + 1,
+            post_lo: lo,
+            post_hi: lo + 7,
+            key: Digest([1; 32]),
+        }];
+        let rules = RuleTable::empty();
+        let opts = default_opts(&rules, Detail::All);
+        let path = |file| p.path(file).unwrap().as_bytes().to_vec();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let tables = RelaxTables::from_unit(p.unit());
+        let out =
+            digest_relaxed(&input, &opts, &[], Relax::for_strings(tables, RelaxSide::Pre, &edits));
+        let sites: Vec<_> = out
+            .relaxed
+            .iter()
+            .flat_map(|u| u.sites.iter().map(|s| (&u.name, s.kind, &s.marks)))
+            .collect();
+        assert_eq!(counter_val(&out, "digest.relax.sites.strings"), 0, "{proof:?} {sites:?}");
+        assert!(counter_val(&out, "digest.relax.sites.not_admitted") > 0);
+    })
+    .unwrap();
+}
