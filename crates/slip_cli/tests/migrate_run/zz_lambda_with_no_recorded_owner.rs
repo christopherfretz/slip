@@ -91,6 +91,18 @@ fn zz_a_lambda_in_a_specialization_argument_keeps_the_specialization() {
     );
 }
 
+/// Two steps up: the innermost lambda is a default argument of a lambda that is
+/// itself a default argument of the variable's lambda. Passes; it fails with
+/// `unit_unknown` once `holder::unit_holding` stops after the first owner.
+#[test]
+fn zz_a_lambda_two_owners_deep_keeps_the_variable() {
+    shape(
+        "two-owners",
+        "namespace legacy { inline auto f = [](int v = [](int w = $) { return w; }()) \
+         { return v; }; }",
+    );
+}
+
 /// Here no unit holds the name, with a lambda or without. The site should be
 /// listed and the run go on: the other file has nothing to do with it.
 #[test]
