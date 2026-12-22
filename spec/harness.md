@@ -2653,7 +2653,7 @@ in `verified_by_outcome`.
     `apply`, `coord`, `clang`, `verify`), judge fields when the judge ran
     (`build=ok|fail|not_built`, `link=ok|fail|not_built`,
     `tests=<pass>/<pass+fail>` with `skipped=<n>` for test targets or `tests=-`
-    for test-less targets, and `met=true|false`), `wall`, `rss_sum` and `rss_max`
+    for test-less targets, and `met=true|false` of §6.6.3), `wall`, `rss_sum` and `rss_max`
     (GiB), and `plan_only=true` for a plan-only run; `-` for what the run
     did not record. A run with tests also prints §6.6.3's comparison fields
     (using `tests_status=` when `tests=` carries `<pass>/<pass+fail>`).
@@ -2807,8 +2807,9 @@ migration and compares them test by test (WP-399, generalising WP-364's
   build, or a run wrote no report of at least one test or timed out),
   `not_migrated`, `wrong`, `readonly_edited`, `differ` (a difference,
   failed build or missing report), `declared`, `same`. The run passes when
-  the migration passes, the status is `same` or `declared`, and every unit
-  the migration froze is named by `frozen`. A baseline that is not clean
+  the migration passes, the status is `same` or `declared`, every unit
+  the migration froze is named by `frozen`, and no unit is `verify_rejected`
+  or `indeterminate` (WP-562). A baseline that is not clean
   ends the run in an error.
 - **The baseline cache.** A clean baseline (closures, both runs' outcomes,
   build records; no trees) is kept under `<root>/<corpus>/<key>/`, the root
@@ -2838,7 +2839,8 @@ migration and compares them test by test (WP-399, generalising WP-364's
   migrated outcome), flakes and unaccepted units. The migration's own
   result (§6.6.1) is written as before and gains a `judge` object (`build` and
   `link` each `ok`, `fail` or `not_built`; `met`, true iff `moved_owned > 90%`,
-  `build == ok`, `link == ok`, and for test targets no test differs from the
+  `build == ok`, `link == ok`, no unit is `verify_rejected` or
+  `indeterminate` (WP-562), and for test targets no test differs from the
   baseline; `targets`, `build_errors`, `undefined_symbols`, `wall_s`, `cpu_s`,
   and for test targets `tests_passed`, `tests_total` = `pass + fail`,
   `tests_skipped` = `skipped + notrun`, `new_failures` and `lost`) plus top-level

@@ -1262,7 +1262,7 @@ pub fn run(
     {
         say(out, &format!("kept {} (under {})", dir.display(), parent.display()));
     }
-    Ok(migrated.passed)
+    Ok(migrated.passed && target_tests::no_verify_failure(&migrated.point))
 }
 
 /// The witnesses of `t`, `moved` then `stayed`, each in registry order.

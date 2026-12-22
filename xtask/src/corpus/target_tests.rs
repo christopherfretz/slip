@@ -1074,14 +1074,27 @@ pub struct JudgeVerdict {
 
 /// Whether a target run meets the completeness + build/link/test bar:
 /// `moved_owned > 90%` AND `build == ok` AND `link == ok` AND no test differs
-/// from baseline.
+/// from baseline AND [`no_verify_failure`].
 pub fn is_met(
     moved_owned_pct: Option<f64>,
     build: BuildStatus,
     link: BuildStatus,
     tests_clean: bool,
+    no_verify_failure: bool,
 ) -> bool {
-    moved_owned_pct.is_some_and(|p| p > 90.0) && build.is_ok() && link.is_ok() && tests_clean
+    moved_owned_pct.is_some_and(|p| p > 90.0)
+        && build.is_ok()
+        && link.is_ok()
+        && tests_clean
+        && no_verify_failure
+}
+
+/// Whether the run's point has no `verify_rejected` and no `indeterminate`
+/// unit (WP-562). A point without the totals does not show it.
+pub fn no_verify_failure(point: &Value) -> bool {
+    ["verify_rejected", "indeterminate"].iter().all(|outcome| {
+        point.get("totals").and_then(|t| t.get(outcome)).and_then(Value::as_u64) == Some(0)
+    })
 }
 
 /// Test outcome summary passed into [`JudgeVerdict::from_builds`].
@@ -1100,6 +1113,7 @@ impl JudgeVerdict {
         builds: &[(String, &Built)],
         tests: JudgeTestCounts,
         moved_owned_pct: Option<f64>,
+        no_verify_failure: bool,
         wall_ns: u64,
     ) -> Self {
         let mut build = if builds.is_empty() { BuildStatus::NotBuilt } else { BuildStatus::Ok };
@@ -1133,7 +1147,7 @@ impl JudgeVerdict {
                 ]));
             }
         }
-        let met = is_met(moved_owned_pct, build, link, tests.clean);
+        let met = is_met(moved_owned_pct, build, link, tests.clean, no_verify_failure);
         Self {
             build,
             link,
@@ -1347,6 +1361,7 @@ pub fn run_slice(
     }
 
     let judge_wall = support_tests::elapsed_ns(judge_start);
+    let verify_ok = no_verify_failure(&migrated.point);
     let refs: Vec<(String, &Built)> = built_targets.iter().map(|(n, b)| (n.clone(), b)).collect();
     let mut verdict = if let Some(e) = &judge_err {
         JudgeVerdict {
@@ -1367,6 +1382,7 @@ pub fn run_slice(
             &refs,
             JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
             moved_pct,
+            verify_ok,
             judge_wall,
         )
     };
@@ -1400,13 +1416,14 @@ pub fn run_slice(
     if let Some(e) = judge_err {
         return Err(Failure::Error(e));
     }
-    Ok(migrated.passed && !verdict.build.is_fail() && !verdict.link.is_fail())
+    Ok(migrated.passed && verify_ok && !verdict.build.is_fail() && !verdict.link.is_fail())
 }
 
 /// Runs a target's tests before and after (`target run` of a target with
 /// `tests`). `Ok(true)`: the migration passed, every binary built and ran,
 /// every non-flaky test kept its baseline outcome or differs as the
-/// registry declares, and every frozen unit is declared.
+/// registry declares, every frozen unit is declared, and verify rejected no
+/// unit and left none without a verdict.
 #[allow(clippy::too_many_lines)]
 pub fn run(
     repo: &Path,
@@ -1731,7 +1748,7 @@ pub fn run(
             result_path(repo, &t.name).display()
         )));
     }
-    Ok(migrated.passed && passed)
+    Ok(migrated.passed && passed && no_verify_failure(&migrated.point))
 }
 
 /// The migrated side, the comparison and the result file.
@@ -2170,6 +2187,7 @@ fn after_migration(
             clean: tests_clean,
         },
         moved_owned_pct_of(&a.migrated.point).or_else(|| moved_owned_pct_of(&mdoc)),
+        no_verify_failure(&a.migrated.point),
         support_tests::elapsed_ns(judge_start),
     );
     Ok((summary, judge, passed))
@@ -2573,13 +2591,30 @@ mod tests {
 
     #[test]
     fn judge_is_met_requires_moved_over_90_and_build_link_tests_clean() {
-        assert!(is_met(Some(90.1), BuildStatus::Ok, BuildStatus::Ok, true));
-        assert!(!is_met(Some(90.0), BuildStatus::Ok, BuildStatus::Ok, true));
-        assert!(!is_met(Some(95.0), BuildStatus::Fail, BuildStatus::Ok, true));
-        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Fail, true));
-        assert!(!is_met(Some(95.0), BuildStatus::NotBuilt, BuildStatus::NotBuilt, true));
-        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Ok, false));
-        assert!(!is_met(None, BuildStatus::Ok, BuildStatus::Ok, true));
+        assert!(is_met(Some(90.1), BuildStatus::Ok, BuildStatus::Ok, true, true));
+        assert!(!is_met(Some(90.0), BuildStatus::Ok, BuildStatus::Ok, true, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Fail, BuildStatus::Ok, true, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Fail, true, true));
+        assert!(!is_met(Some(95.0), BuildStatus::NotBuilt, BuildStatus::NotBuilt, true, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Ok, false, true));
+        assert!(!is_met(None, BuildStatus::Ok, BuildStatus::Ok, true, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Ok, true, false));
+    }
+
+    /// Only `verify_rejected` and `indeterminate` count. A C file that verify
+    /// cannot check does not keep a target from `met`.
+    #[test]
+    fn a_verify_failure_is_a_rejected_or_an_indeterminate_unit() {
+        let ok = |totals: &str| {
+            let point = format!("{{\"totals\":{totals}}}");
+            no_verify_failure(&json::parse(point.as_bytes()).unwrap())
+        };
+        let rest = "\"unchanged\":11,\"unchanged_ownership\":9,\"unchanged_not_checked\":2";
+        assert!(ok(&format!("{{{rest},\"verify_rejected\":0,\"indeterminate\":0}}")));
+        assert!(!ok(&format!("{{{rest},\"verify_rejected\":1,\"indeterminate\":0}}")));
+        assert!(!ok(&format!("{{{rest},\"verify_rejected\":0,\"indeterminate\":1}}")));
+        assert!(!ok(&format!("{{{rest}}}")));
+        assert!(!no_verify_failure(&Value::Null));
     }
 
     #[test]
@@ -2588,6 +2623,7 @@ mod tests {
             &[],
             JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
             Some(95.0),
+            true,
             0,
         );
         assert_eq!(v.build, BuildStatus::NotBuilt);
@@ -2639,6 +2675,7 @@ mod tests {
             &[("app".to_owned(), &link_only)],
             JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
             Some(95.0),
+            true,
             0,
         );
         assert_eq!(v.build, BuildStatus::Ok, "{v:?}");
@@ -2651,6 +2688,7 @@ mod tests {
             &[("app".to_owned(), &both)],
             JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
             Some(95.0),
+            true,
             0,
         );
         assert_eq!(v.build, BuildStatus::Fail, "{v:?}");
@@ -2799,6 +2837,7 @@ target_link_libraries(myapp PRIVATE mylib)
                 &[(targets[0].name.clone(), &built)],
                 JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
                 Some(95.0),
+                true,
                 support_tests::elapsed_ns(start),
             )
         };

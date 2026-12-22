@@ -8,6 +8,7 @@ const HEADER: &str = "#pragma once\nnamespace legacy { inline int f(int x) { ret
 /// A run of the real `slip` over three units: `a.cpp` and `b.cpp` include
 /// `h.h`, which the migration edits, and `c.cpp` reads no edited file.
 struct Staged {
+    passed: bool,
     transcript: String,
     result: Value,
 }
@@ -16,6 +17,15 @@ impl Staged {
     fn outcome(&self, main: &str) -> (&str, Option<&str>) {
         let row = row_named(&self.result, "main", main);
         (get_str(row, "outcome").unwrap(), get_str(row, "cause"))
+    }
+
+    /// The build and the link are fine, so `met` and the exit are verify's.
+    #[track_caller]
+    fn met(&self, met: bool) {
+        assert_eq!(get_field(&self.result, "met"), Some(&Value::Bool(met)), "{}", self.transcript);
+        let line = self.transcript.lines().rev().find(|l| l.starts_with("target=full ")).unwrap();
+        assert!(line.contains(&format!("build=ok link=ok tests=- met={met} ")), "{line}");
+        assert_eq!(self.passed, met, "{line}");
     }
 
     #[track_caller]
@@ -135,13 +145,13 @@ fn target_run(tag: &str, file: &str, late: &str, iteration: bool) -> Staged {
     let mut out = Vec::new();
     let run = targets::run(&fx.root, &opts, &env, &mut out);
     let transcript = String::from_utf8(out).unwrap();
-    run.unwrap_or_else(|e| panic!("{e:?}\n{transcript}"));
+    let passed = run.unwrap_or_else(|e| panic!("{e:?}\n{transcript}"));
     let mut result = targets::result_path(&fx.root, "full");
     if iteration {
         result = xtask::corpus::iteration::iteration_result_path(&result);
     }
     let result = read_json(&result);
-    Staged { transcript, result }
+    Staged { passed, transcript, result }
 }
 
 /// `b.cpp` is not edited and `h.h` under it is: after the move, its call binds
@@ -159,6 +169,14 @@ fn a_rejected_unit_with_an_edited_header_is_verify_rejected() {
     run.total("verify_rejected", 1);
     run.total("unchanged", 1);
     run.total("wrong", 0);
+    run.met(false);
+}
+
+#[test]
+fn a_run_that_verify_accepts_is_met() {
+    let run = staged("unedited-accepted", "c.cpp", "int c() { return 3; }\n");
+    assert_eq!(run.outcome("c.cpp"), ("unchanged", None));
+    run.met(true);
 }
 
 /// `c.cpp` reads no edited file and has the name `legacy::f` moves to.
@@ -175,6 +193,7 @@ fn a_rejected_unit_that_reads_no_edited_file_is_verify_rejected() {
     run.total("verify_rejected", 1);
     run.total("unchanged", 0);
     run.total("wrong", 0);
+    run.met(false);
 }
 
 /// Verify cannot parse `c.cpp`. The closed world needs every unit, so its
@@ -190,6 +209,7 @@ fn an_unparsed_unit_that_reads_no_edited_file_is_indeterminate_by_name() {
     run.total("indeterminate", 3);
     run.total("unchanged", 0);
     run.total("unchanged_not_checked", 0);
+    run.met(false);
 }
 
 /// The same with an edited unit that does not parse: `c.cpp` is the innocent
@@ -446,4 +466,48 @@ fn the_line_counts_the_unchanged_units_that_verify_did_not_accept() {
     let (line, points) = point("\"unchanged\":3");
     assert!(line.contains(" unchanged=3 indet=0 "), "{line}");
     assert_eq!(points.unwrap()[0].totals.unchanged, 3);
+}
+
+/// An edited unit that verify rejects or has no verdict on. The build, the
+/// link and the tests are fine in each form of the run.
+#[test]
+fn a_target_run_with_an_edited_unit_that_verify_does_not_accept_fails() {
+    for (unit, outcome) in
+        [("verify_rejected_tu.cpp", "verify_rejected"), ("indeterminate_tu.cpp", "indeterminate")]
+    {
+        let fx = setup_target_fixture(MigrateFixture::new(false));
+        set_fixture_moved_above_90(&fx);
+        let path = fx.stage.join("verify-report.json");
+        let report = read_json(&path);
+        let edit = "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n\
+                     -b passed\n+b passed\n";
+        let env = tests_fixture(&fx, edit, "");
+        for (target, no_tests) in
+            [("mini-all.child", false), ("mini-tests", false), ("mini-all", true)]
+        {
+            let opts = RunOptions { no_tests, ..target_options(&fx, target) };
+            for accepted in [false, true] {
+                write_json(&path, &report);
+                let other = ["verify_rejected_tu.cpp", "indeterminate_tu.cpp"];
+                verify_accepts(&fx, other.into_iter().filter(|u| accepted || *u != unit));
+                let (passed, transcript) = tests_run(&fx, &env, &opts);
+                assert_eq!(passed, Ok(accepted), "{target}: {transcript}");
+                let result = read_json(&targets::result_path(&fx.repo, target));
+                let totals = get_field(&result, "totals").unwrap();
+                assert_eq!(get_u64(totals, outcome), Some(u64::from(!accepted)), "{transcript}");
+                if no_tests {
+                    assert_eq!(get_field(&result, "met"), None);
+                    continue;
+                }
+                assert_eq!(get_field(&result, "met"), Some(&Value::Bool(accepted)));
+                let history =
+                    fs::read_to_string(fx.repo.join(format!("curves/{target}.jsonl"))).unwrap();
+                let last = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+                assert_eq!(get_field(&last, "met"), Some(&Value::Bool(accepted)));
+                let judge = get_field(&last, "judge").unwrap();
+                assert_eq!(get_str(judge, "build"), Some("ok"), "{transcript}");
+                assert_eq!(get_field(judge, "met"), Some(&Value::Bool(accepted)));
+            }
+        }
+    }
 }

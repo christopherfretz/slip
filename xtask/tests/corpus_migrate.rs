@@ -5514,8 +5514,12 @@ const MINI_TARGETS: &str = "[mini-all]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto
      policy = \"bench/policies/keep.policy\"\n\
      [mini-all.child]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n";
 
+/// Verify accepts every unit that clang accepts. A unit it does not accept
+/// fails every target run (WP-562), whatever else a test looks at.
 fn target_fixture() -> MigrateFixture {
-    setup_target_fixture(MigrateFixture::new(false))
+    let fx = setup_target_fixture(MigrateFixture::new(false));
+    verify_accepts(&fx, ["verify_rejected_tu.cpp", "indeterminate_tu.cpp"]);
+    fx
 }
 
 fn setup_target_fixture(fx: MigrateFixture) -> MigrateFixture {
@@ -5550,7 +5554,7 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let transcript = String::from_utf8_lossy(&out).into_owned();
     let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
     assert!(line.starts_with("target=mini-all.child "), "{transcript}");
-    for part in [" units=6 ", " verified=1 ", " wrong=0 ", " movers=40->37 ", " moved=92.5% "] {
+    for part in [" units=6 ", " verified=3 ", " wrong=0 ", " movers=40->37 ", " moved=92.5% "] {
         assert!(line.contains(part), "{part}: {line}");
     }
 
@@ -5568,7 +5572,7 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     assert_eq!(fields[0], ("target".to_owned(), Value::Str("mini-all.child".to_owned())));
     let totals = get_field(&doc, "totals").unwrap();
     assert_eq!(get_u64(totals, "total"), Some(6));
-    assert_eq!(get_u64(totals, "verified"), Some(1));
+    assert_eq!(get_u64(totals, "verified"), Some(3));
     assert!(get_field(totals, "unjudged").is_none());
     assert!(get_field(totals, "unverified").is_none());
     assert!(get_field(&doc, "residue").is_none());
@@ -5969,8 +5973,8 @@ fn target_run_refuses_a_parked_target() {
 /// H-2: the stand-ins of a tests run, in `<stage>/tests-bin`, first on the
 /// returned environment's `PATH`.
 /// - `cmake` answers the file API with T1 (`ok_tu`, `unchanged_tu`: units
-///   verify accepts) and T2 (on A and B: refused, rejected and
-///   indeterminate units, and the excluded `gen.cpp`);
+///   verify accepts) and T2 (on A and B: a refused unit, one clang rejects,
+///   the two of [`verify_accepts`], and the excluded `gen.cpp`);
 /// - `make <T>` records its arguments and `MAKEFLAGS`, fails when the
 ///   sources have `break_<T>`, and otherwise installs the test binary;
 /// - the test binary writes a gtest report of the lines of the sources'
@@ -6078,6 +6082,7 @@ fn wp420_llvm_test_target_reports_the_excluded_closure_member() {
     let edits = FixtureEdits::All { planted_wrong: false };
     let fx =
         setup_target_fixture(MigrateFixture::for_corpus("llvm", edits, "corpora", false, None));
+    verify_accepts(&fx, ["verify_rejected_tu.cpp", "indeterminate_tu.cpp"]);
     let env = tests_fixture(&fx, TESTS_PATCH, "");
     let registry = fx.repo.join("bench/targets.toml");
     let rows = fs::read_to_string(&registry).unwrap();
@@ -6551,6 +6556,31 @@ fn set_fixture_moved_above_90(fx: &MigrateFixture) {
         .replace("\"moved_pct\": 88.1", "\"moved_pct\": 95.0");
     assert_ne!(updated, text, "expected movers=37 in fixture summary");
     fs::write(summary_path, updated).unwrap();
+}
+
+/// Makes verify accept `files`, which the fixture's report lists as not
+/// verified.
+fn verify_accepts<'a>(fx: &MigrateFixture, files: impl IntoIterator<Item = &'a str>) {
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    for file in files {
+        let observer = get_field(row_named(&summary, "main_path", file), "observer").unwrap();
+        let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+        let before = rows.len();
+        rows.retain(|row| get_field(row, "observer") != Some(observer));
+        assert_eq!(rows.len() + 1, before, "{file}");
+        let Value::Array(accepting) = edit_field(&mut report, "accepting_observers") else {
+            unreachable!()
+        };
+        accepting.push(observer.clone());
+        let Value::Int(verified) = edit_field(edit_field(&mut report, "observers"), "verified")
+        else {
+            unreachable!()
+        };
+        *verified += 1;
+    }
+    write_json(&path, &report);
 }
 
 /// Runs `targets::run` through `target_tests::run_slice` (no `--no-tests`) on
