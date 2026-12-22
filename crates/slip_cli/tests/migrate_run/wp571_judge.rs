@@ -62,6 +62,8 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
         "{OPEN}{WRAP}{types}#define BOTH OPEN {{ int hv(N); }} \
          WRAP(namespace legacy {{ int hv(N a) {{ return a.n; }} }})\nBOTH\n"
     );
+    // Alone, the first image splits this `f`.
+    let also = BOTH.replace("BOTH", "ALSO");
     // `m.cpp` moves its declaration and keeps its definition. `b.cpp`
     // declares the name that stays. Only C++ linkage makes that a split.
     let split = |linkage: &str| {
@@ -87,7 +89,7 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
                  #define USE(acme) legacy::Name\nint item = USE(x)();\n";
     let programs = [
         ("planned", format!("{planned}{main}"), vec![], 0),
-        ("planned-beside-a-split", format!("{planned}{BOTH}{main}"), vec![], 1),
+        ("planned-beside-both", format!("{planned}{also}{main}"), vec![], 0),
         ("c-linkage", c_main, c_extra, 0),
         ("cxx-linkage", cxx_main, cxx_extra, 2),
         ("argument", format!("{types}{define}{main}"), vec![], 0),
@@ -125,7 +127,7 @@ fn wp571_a_split_that_every_reader_accepts() {
         let run = migrate(&tag, &main, &[("b.cpp", USER)], "", options, None);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         assert!(run.patch.contains("+#define OPEN namespace acme"), "{tag}: {}", run.patch);
-        assert!(!run.patch.contains("void f()"), "{tag}: {}", run.patch);
+        assert!(!run.patch.contains("BOTH(acme)"), "{tag}: {}", run.patch);
         assert!(run.side("movers").is_empty(), "{tag}: {:?}", run.summary);
         let [("acme::f()", Some(_))] = run.splits("kept_via")[..] else {
             panic!("{tag}: {:?}", run.summary)
