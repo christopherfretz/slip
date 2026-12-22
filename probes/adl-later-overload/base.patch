@@ -1,0 +1,10 @@
+--- m.cpp
++++ m.cpp
+@@ -1,5 +1,5 @@
+ namespace legacy { struct A {}; }
+-namespace legacy { template <class T> int f(T) { return 4; } }
++namespace acme { template <class T> int f(T) { return 4; } }  namespace legacy { using ::acme::f; } 
+ namespace legacy { template <class T> int call(T x) { return f(x); } }
+-namespace legacy { inline int f(A) { return 9; } }
++namespace acme { inline int f(::legacy::A) { return 9; } }
+ int main() { return legacy::call(legacy::A{}); }
