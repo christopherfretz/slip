@@ -2565,6 +2565,9 @@ mod wp496_ladder;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
 
+#[path = "migrate_run/wp495_census.rs"]
+mod wp495_census;
+
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 #[path = "migrate_run/wp477_ownership.rs"]

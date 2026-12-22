@@ -273,6 +273,7 @@ pub(crate) fn survey(
     let dir = store
         .scratch_dir()
         .map_err(|e| commands::store_failure(store.root(), &e))?
+        // test-scratch: one case owner: the CLI test supplies a private store.
         .join(format!("excluded-{}", std::process::id()));
     super::create(&dir, &super::Pass::Preprocess)?;
     let summary = run_survey_pool(store, key, &readers, ROUND, Some(&dir), args, err)?;

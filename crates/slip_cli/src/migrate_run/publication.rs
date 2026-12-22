@@ -502,7 +502,7 @@ pub(super) mod tests {
 
     use super::*;
 
-    pub(in crate::migrate_run) fn golden_set() -> EditSet {
+    pub(in super::super) fn golden_set() -> EditSet {
         let json = slip_model::json::parse(include_bytes!(
             "../../../slip_model/tests/golden/editset.json"
         ))
@@ -513,7 +513,7 @@ pub(super) mod tests {
     }
 
     /// An image of `set`'s first edit: one file, one span over the edit.
-    pub(in crate::migrate_run) fn image(set: &EditSet) -> Overlay {
+    pub(in super::super) fn image(set: &EditSet) -> Overlay {
         let edit = &set.edits[0];
         let content = Content { size: edit.hi + 8, content: Digest([3; 32]) };
         Overlay {

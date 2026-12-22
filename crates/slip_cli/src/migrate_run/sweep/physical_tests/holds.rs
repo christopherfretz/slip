@@ -45,8 +45,16 @@ fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
         rejected: None,
     };
     let held = std::mem::take(&mut p.held);
-    let result =
-        p.finish(Some(winner), "base_verified", Counts::default(), None, (None, vec![]), held);
+    let result = p.finish(
+        Some(winner),
+        "base_verified",
+        Counts::default(),
+        None,
+        (None, vec![]),
+        &table,
+        &movers,
+        held,
+    );
     assert_eq!(result.pins, movers);
     assert_eq!(result.pins.len() + result.held.len() + result.withdrawn.len(), 2);
     assert_eq!(result.report.get("shared_writes"), Some(&Value::Array(vec![])));
@@ -91,7 +99,7 @@ fn wp465_held_slot_does_not_withdraw_an_independent_write() {
     table.tie(OTHER, HELD);
     p.pins.insert(MOVING);
     p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-    p.base_only(&movers, &BTreeMap::new());
+    p.base_only(&movers, &BTreeMap::new(), &Physical::default());
     assert_eq!(p.held[&OTHER].pin, Some(MOVING));
     let verdict = publication::Verdict { verify_round: 2, ..Default::default() };
     assert!(!p.withdraw(&[], &verdict, &table, &movers, 1, refuted(OTHER)));
@@ -107,11 +115,14 @@ fn wp465_withdrawn_key_cannot_reappear_in_the_winning_holds() {
     p.pins.insert(MOVING);
     p.survey.openings.insert(opening());
     p.hold_ties(&Physical::default(), &movers, 1);
-    assert_eq!(p.base_only(&movers, &BTreeMap::new())[&OTHER].pin, Some(MOVING));
+    assert_eq!(
+        p.base_only(&movers, &BTreeMap::new(), &Physical::default())[&OTHER].pin,
+        Some(MOVING)
+    );
     // Exercise the final filter with a withdrawal recorded after the
     // reset. It must exclude both the saved cause and the base site.
     p.withdrawal.entities.insert(OTHER);
-    assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
+    assert!(p.base_only(&movers, &BTreeMap::new(), &Physical::default()).is_empty());
 }
 
 #[test]
@@ -200,6 +211,7 @@ fn wp465_unwritten_root_without_a_ladder_keeps_only_live_unaccounted_keys() {
     let at = (write.lo, write.hi);
     let root = DeclarationRoot {
         open: 0,
+        end: 60,
         sites: BTreeSet::from([at]),
         units: BTreeSet::from([MOVING, OTHER, HELD, absent]),
     };
@@ -208,7 +220,7 @@ fn wp465_unwritten_root_without_a_ladder_keeps_only_live_unaccounted_keys() {
     assert!(Projection::unchanged_declarations(&table, &set).is_empty());
     table.roots.insert(FILE.to_vec(), vec![root]);
     let unchanged = Projection::unchanged_declarations(&table, &set);
-    let kept = p.base_only(&movers, &unchanged);
+    let kept = p.base_only(&movers, &unchanged, &table);
     assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [OTHER]);
     assert_eq!(kept[&OTHER].site, site(FILE, at.0, at.1));
     assert_eq!(kept[&OTHER].pin, None);
@@ -246,6 +258,7 @@ fn body_opening() -> (Physical, EditSet) {
         FILE.to_vec(),
         vec![DeclarationRoot {
             open: 40,
+            end: 60,
             sites: BTreeSet::from([(40, 46)]),
             units: BTreeSet::from([MOVING]),
         }],
@@ -306,9 +319,39 @@ fn wp468_body_opening_preserves_sibling_keys_and_other_openings() {
     assert_eq!(Projection::unchanged_declarations(&table, &set), held);
     table.roots.get_mut(FILE).unwrap().push(DeclarationRoot {
         open: 80,
+        end: 100,
         sites: BTreeSet::from([(80, 86)]),
         units: BTreeSet::from([MOVING]),
     });
     held.insert(MOVING, site(FILE, 80, 86));
     assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+}
+
+#[test]
+fn wp489_selected_reference_releases_a_refused_opening_only_when_written() {
+    let (table, mut set) = body_opening();
+    let movers = BTreeSet::from([MOVING]);
+    let reference = site(b"/a.cpp", 10, 16);
+    let opening = site(FILE, 40, 46);
+    let mut pass = Sweep::default();
+    pass.proposals.observe(reference, &[MOVING], Reason::None);
+    pass.proposals.observe(opening.clone(), &[MOVING], Reason::StayNotHonoured);
+    pass.proposals.add(Proposal {
+        site: site(b"/other.cpp", 80, 86),
+        rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+        subjects: vec![MOVING],
+        unit: vec![],
+    });
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    let unchanged = Projection::unchanged_declarations(&table, &set);
+    assert!(p.base_only(&movers, &unchanged, &table).is_empty());
+
+    // Without the definition write the same selected use cannot release
+    // the declaration. Its refusal outranks the earlier plain reference.
+    set.edits.clear();
+    let unchanged = Projection::unchanged_declarations(&table, &set);
+    let held = p.base_only(&movers, &unchanged, &table);
+    assert_eq!(held[&MOVING].site, opening);
+    assert_eq!(held[&MOVING].reason, "stay_not_honoured");
+    assert_eq!(held[&MOVING].pin, None);
 }
