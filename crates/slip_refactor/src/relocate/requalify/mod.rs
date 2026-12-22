@@ -139,12 +139,10 @@ pub struct SiteProposal {
 }
 
 impl SiteProposal {
-    /// The keys a decision about this name concerns. The name of a qualified
-    /// declarator belongs to the entity it declares a member of (or redeclares),
-    /// also when lookup sees a using-declaration of it. A use has what lookup sees.
+    /// The keys a decision about this name concerns: the entities it names, also
+    /// where lookup sees a using-declaration of one. Only an entity can be held.
     pub fn concerns(&self) -> impl Iterator<Item = Digest> + '_ {
-        let of = if self.declaration.is_some() { &self.entities } else { &self.found };
-        of.iter().filter_map(|&(key, _)| key)
+        self.entities.iter().filter_map(|&(key, _)| key)
     }
 }
 

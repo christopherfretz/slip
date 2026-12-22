@@ -113,11 +113,11 @@ impl Sweep {
         let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
         let mut by_primary = BTreeMap::<Digest, Vec<Site>>::new();
         for (range, body) in &table.bodies.sites {
-            if body
+            let declared = body
                 .observations
                 .iter()
-                .any(|row| matches!(&row.delivery, Delivery::Opening(_) | Delivery::Declarator(_)))
-            {
+                .any(|row| matches!(&row.delivery, Delivery::Opening(_) | Delivery::Declarator(_)));
+            if declared {
                 self.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
             }
             let mut reason = body.reason.as_deref();
@@ -126,12 +126,20 @@ impl Sweep {
             }
             let at = Site::Range(range.clone());
             let mut invocations = vec![];
-            if reason.is_none() {
+            // An eligible definition made stationary by a pin still
+            // supplies a comparison point. In particular, the fresh map
+            // can have no other claim from which to recover the input
+            // file for the identity overlay. The same holds for a run
+            // started with that pin. Never offer another body write.
+            if reason.is_none() || (declared && body.reason.is_none()) {
                 let owner = self
                     .readers
                     .get(&range.path)
                     .ok_or_else(|| Failure::Input("missing body definition reader".into()))?;
                 self.bodies.insert(range.clone(), *owner);
+                self.proposals.observe(at.clone(), &[], Reason::None);
+            }
+            if reason.is_none() {
                 for key in body.subjects.difference(&body.owned_entities) {
                     by_primary.entry(*key).or_default().push(at.clone());
                 }
@@ -147,8 +155,13 @@ impl Sweep {
                     continue;
                 }
                 if reason.is_none()
-                    && matches!(row.delivery, Delivery::Opening(_) | Delivery::Declarator(_))
+                    && let Delivery::Opening(keys) | Delivery::Declarator(keys) = &row.delivery
                 {
+                    self.survey
+                        .deliveries
+                        .entry(at.clone())
+                        .or_default()
+                        .extend(keys.iter().map(|&key| (row.invocation.clone(), row.offset, key)));
                     let (lo, hi) = row.replacement;
                     self.replacements
                         .insert((at.clone(), Range { path: range.path.clone(), lo, hi }));
@@ -287,6 +300,7 @@ pub(super) struct Replan {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    judges: u64,
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     replans: Vec<Value>,
@@ -300,6 +314,10 @@ pub(super) struct Trace {
 }
 
 pub(super) struct ResultOfPass {
+    pub trials: Trials,
+    pub judges: u64,
+    pub withdrawal_bound: u64,
+    pub ladders: Ladders,
     census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
@@ -317,7 +335,7 @@ pub(super) struct ResultOfPass {
 
 /// A confirmed slot answers only the corresponding binding. A kept
 /// spelling or missing parse can still block the whole image (WP-250).
-fn publishable(
+pub(super) fn publishable(
     checked: &MigrationReport,
     verdict: &publication::Verdict,
     slots: usize,
@@ -1102,6 +1120,7 @@ impl Projection {
         let mut gate: Option<publication::Verdict> = None;
         let mut refutations = std::mem::take(&mut self.trace.refutations);
         let mut stop = "verify_rejected";
+        let mut judges = self.trace.judges;
         let complete = basis.selected.len() == basis.plan.observers.len()
             && basis
                 .tracks
@@ -1128,6 +1147,7 @@ impl Projection {
                 }
                 self.replan(basis.round, basis_id, round);
                 self.trace.counts = counts;
+                self.trace.judges = judges;
                 self.trace.blame = self.blame;
                 self.trace.steps = self.steps;
                 self.trace.explain = self.explain;
@@ -1163,13 +1183,17 @@ impl Projection {
                 && set.refusals.len() == 1
                 && set.refusals[0].cause == Cause::NoEdit
                 && set.insertions.refusals.is_empty()
-                && !set.files.is_empty();
+                && (!set.files.is_empty() || basis.pass.is_some_and(|p| p.bank.is_some()));
             if !unchanged
                 && (set.state != SetState::Accepted
                     || !set.refusals.is_empty()
                     || !set.insertions.refusals.is_empty())
             {
                 stop = "pass_abandoned";
+                break;
+            }
+            if unchanged && basis.pass.is_some_and(|p| p.bank.is_some()) {
+                stop = "no_advance";
                 break;
             }
             let unmoved = Self::unchanged_declarations(context.table, &set);
@@ -1233,13 +1257,16 @@ impl Projection {
                 slip_apply::build_counted(
                     &set,
                     id,
-                    &DiskFiles,
+                    basis.pass.map_or(&DiskFiles as &dyn slip_apply::Files, |p| p),
                     &all_kept,
                     &heads,
                     &mut |_, bytes| blobs.put(bytes).map(|_| ()),
                 )
                 .map_err(|e| Failure::Input(format!("site ladder apply: {e:?}")))?
             };
+            if let Some(bank) = basis.pass.and_then(|p| p.bank) {
+                super::passes::include_base(&mut overlay, &bank.overlay);
+            }
             let mut sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
             // Keep a retired reader in scope when a shared slot still has
             // other trials. The judge must check its input identity afresh.
@@ -1280,6 +1307,7 @@ impl Projection {
                 driver.take_ladder_round(basis.store)?
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
+            judges += 1;
             let (report, checked, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
@@ -1307,7 +1335,13 @@ impl Projection {
                 stop = "incomplete_verification";
                 break;
             }
-            super::pending::classify(basis.store, basis.tracks, &report, &overlay, &mut verdict)?;
+            super::pending::classify_with(
+                basis.store,
+                |id| self.survey.pending_sites.get(&id).copied().flatten(),
+                &report,
+                &overlay,
+                &mut verdict,
+            )?;
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
@@ -1341,6 +1375,17 @@ impl Projection {
                 &evidence,
             );
             self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
+            // A rejected spelling steps first. On exhaustion, keep the
+            // split entity together in the fresh plan. Missing readings
+            // and unkeyed stale counts never constitute a diagnosis.
+            for key in self.declarations.split_diagnostics(
+                context.table,
+                &overlay,
+                &self.ladders,
+                &blame.failures,
+            ) {
+                blame.units.entry(key).or_insert("diagnostic");
+            }
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
@@ -1436,6 +1481,20 @@ impl Projection {
             "base_verified" => std::mem::take(&mut self.held),
             _ => BTreeMap::new(),
         };
+        // WP-463 permits a terminal confirmation, then each withdrawal
+        // removes a write, holds a mover or retires a site/reader pair.
+        // Repairs can add sites during choosing. Withdrawal changes rungs
+        // and readings only, so the final inventory includes those sites.
+        let sites = self.ladders.sites.len() as u64;
+        let withdrawal_bound = 1u64
+            .saturating_add(sites)
+            .saturating_add(movers.len() as u64)
+            .saturating_add(offers.offered_readings());
+        debug_assert!(
+            self.withdrawal.rechecks.len() as u64 + u64::from(terminal.is_some())
+                <= withdrawal_bound
+        );
+        debug_assert!(judges <= budget.saturating_add(withdrawal_bound));
         Ok(Outcome::Done(Box::new(self.finish(
             winner,
             stop,
@@ -1445,6 +1504,8 @@ impl Projection {
             context.table,
             &movers,
             held,
+            judges,
+            withdrawal_bound,
         ))))
     }
 
@@ -1459,6 +1520,8 @@ impl Projection {
         table: &Physical,
         movers: &BTreeSet<Digest>,
         held: BTreeMap<Digest, Hold>,
+        judges: u64,
+        withdrawal_bound: u64,
     ) -> ResultOfPass {
         if winner.is_none() {
             // No speculative write is the pass result after abandonment.
@@ -1487,11 +1550,15 @@ impl Projection {
         }
         ResultOfPass {
             census,
+            judges,
+            withdrawal_bound,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
+            trials: self.trials,
             winner,
             stop: stop.into(),
             counts,
             report,
+            ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
             held,
@@ -1667,7 +1734,7 @@ fn record(
 
 // EDTS represents no writes with the NoEdit sentinel. Judge an actual
 // identity overlay in that case, checking every re-read against the base.
-fn original(
+pub(super) fn original(
     set: &EditSet,
     id: Digest,
     kept: &[(slip_model::edits::Place, Digest)],
@@ -2135,7 +2202,7 @@ mod tests {
     /// `using legacy::A; void A::f() {}`: lookup of the second A sees the
     /// using-declaration. The class is what a refutation there can hold.
     #[test]
-    fn wp557_refuted_declarator_holds_its_class_not_the_using_declaration() {
+    fn wp557_refuted_name_holds_its_class_not_the_using_declaration() {
         use slip_refactor::relocate::requalify::Side;
         let [class, shadow] = [1, 2].map(|n| Digest([n; 32]));
         let at = site(b"/x.h", 1, 2);
@@ -2143,13 +2210,13 @@ mod tests {
         row.retained_spelling = None;
         row.found = vec![(Some(shadow), Side::Out)];
         row.entities = vec![(Some(class), Side::M)];
-        // A use of the same name keeps what lookup sees.
-        for (declaration, subject) in [(Some(class), class), (None, shadow)] {
+        // A declarator and a use alike.
+        for declaration in [Some(class), None] {
             row.declaration = declaration;
             let mut pass = Sweep::default();
             pass.observe_name(&row);
             let projection = pass.finish(&Offers::default(), &ContestTally::default());
-            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([subject]));
+            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([class]));
         }
     }
 

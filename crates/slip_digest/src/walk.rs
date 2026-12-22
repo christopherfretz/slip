@@ -8,6 +8,7 @@ use std::sync::Arc;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::RawId;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::SourceManager;
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
@@ -1698,7 +1699,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_decided(input, options, &[], None, false, false, false, |_, _, o| o)
+    run_decided(input, options, &[], None, None, false, false, false, |_, _, o| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -1707,7 +1708,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, false, false, true, f)
+    run_decided(input, options, &[], None, None, false, false, true, f)
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122), its
@@ -1717,7 +1718,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, true, false, true, f)
+    run_decided(input, options, &[], None, None, true, false, true, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -1983,19 +1984,21 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, None, false, false, false, f)
+    run_decided(input, options, kept, None, None, false, false, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
-/// work package WP-187).
+/// work package WP-187) and with the preprocessing record
+/// ([`crate::digest_post`]).
 pub(crate) fn run_relaxed<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
+    pp: Option<&PpRecord>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, relax, false, false, false, f)
+    run_decided(input, options, kept, relax, pp, false, false, false, f)
 }
 
 /// The walk, deciding the pending skipped-group causes of `<order>`
@@ -2020,6 +2023,7 @@ fn run_decided<R>(
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
+    pp: Option<&PpRecord>,
     record_reach: bool,
     force: bool,
     keep_ledger: bool,
@@ -2151,7 +2155,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
-    let imports = crate::rule_use::imports(counting.as_ref(), &w);
+    let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2160,7 +2164,7 @@ fn run_decided<R>(
         #[cfg(test)]
         late_tests::rerun();
         drop(w);
-        return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
+        return run_decided(input, options, kept, relax, pp, record_reach, true, keep_ledger, f);
     }
     let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
     // The causes the decision dropped (no rule matched a key of the unit):

@@ -8934,6 +8934,37 @@ fn wp466_written_share_uses_only_written_counts() {
     assert!(String::from_utf8(out).unwrap().contains("moved=88.1%(37/42) moved_written=- "));
 }
 
+#[test]
+fn wp476_harness_checks_and_forwards_the_pass_limit() {
+    for flags in ["--passes 2", "--site-ladders --passes 0", "--passes 2 --passes 2 --site-ladders"]
+    {
+        let flags: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
+        let args = |base: &[&str]| [strs(base), flags.clone()].concat();
+        assert!(targets::parse_run_args(&args(&["mini"])).is_err());
+        assert!(parse_args(&args(&["mini", "--from", "a", "--to", "b"])).is_err());
+    }
+    let bare = strs(&["--site-ladders", "--passes", "-j", "1"]);
+    assert_eq!(
+        targets::parse_run_args(&[strs(&["mini"]), bare.clone()].concat()).unwrap().passes,
+        Some(2)
+    );
+    assert_eq!(
+        parse_args(&[strs(&["mini", "--from", "a", "--to", "b"]), bare].concat()).unwrap().1.passes,
+        Some(2)
+    );
+    let fx = target_fixture();
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+    *edit_field(&mut summary, "judge_rounds") = Value::Int(5);
+    write_json(&path, &summary);
+    let mut args = fixture_args(&fx, "1");
+    args.extend(strs(&["--passes", "2", "--site-ladders"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+    let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(calls.lines().any(|l| l.starts_with("migrate run ") && l.contains(" --passes 2")));
+}
+
 /// WP-480 r4 (F8): the F5 refusal is scoped strictly to `Status::Diagnosed`
 /// verify shards (the only status with migration diagnostic sidecars). A
 /// `Status::Rejected` verify shard with `errors > 0` (driver error) has no

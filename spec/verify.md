@@ -5798,7 +5798,14 @@ through that shadow (including the selection for an instantiation) and
 the target's namespace chain was mapped by the same rule. An injected
 enumerator takes that chain from its enclosing enum. Presence among the
 candidates, a lookup that bypasses the import and a target that stayed
-in another namespace supply no such evidence.
+in another namespace supply no such evidence. Nor does the first name of
+a member access on a type-dependent object (`Name` in `this->Name::m()`):
+it is looked up in the object's class when the template is instantiated
+(`[basic.lookup.qual.general]`). Kiln's requalification answer
+(`DependentMemberQualifier`) says which names these are; without a
+preprocessing record to ask it with, no unqualified qualifier or type name
+is evidence. An import that only the fallback of such a lookup uses is
+reported stale.
 
 The run groups sightings by rule and both keys. For a sighting to count,
 comparison must have consumed both created exemptions. The pair is used

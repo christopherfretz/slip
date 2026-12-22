@@ -813,5 +813,21 @@ pub fn digest_relaxed(
     kept: &[Digest],
     relax: Relax<'_>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o| o)
+    walk::run_relaxed(input, options, kept, Some(relax), None, |_, _, o| o)
+}
+
+/// The post-image walk of a verify job: [`digest_relaxed`] when `relax` is
+/// given, else [`digest_kept`], with the unit's preprocessing record. Only
+/// [`Output::imports`] reads the record: with it, Kiln says which names are
+/// looked up in the class of a dependent object, so that their routes are no
+/// evidence that an import is used (`spec/verify.md` §9.2). Without it no
+/// unqualified qualifier or type name is such evidence.
+pub fn digest_post(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<Relax<'_>>,
+    pp: Option<&kiln::pp::PpRecord>,
+) -> Output {
+    walk::run_relaxed(input, options, kept, relax, pp, |_, _, o| o)
 }

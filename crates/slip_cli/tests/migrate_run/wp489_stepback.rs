@@ -607,3 +607,77 @@ fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
         &patch,
     );
 }
+
+#[test]
+fn wp489_two_headers_replan_the_shared_opening_and_qualified_uses_together() {
+    // Only m.cpp refutes A. Resetting the whole opening while retaining
+    // acme::next and acme::Box in uses.h would break both readers.
+    let root = test_root("wp489-two-headers");
+    let decls = r"namespace legacy {
+template<class T> struct A {};
+inline int next() { return 3; }
+template<class T> struct Box { T value; };
+}
+";
+    let uses = r#"#include "decls.h"
+inline int use() { return legacy::next() + legacy::Box<int>{4}.value; }
+"#;
+    let main = r#"#include "uses.h"
+#define XX(x) (#x, x)
+int main() { return XX(sizeof(legacy::A<char>)) + use(); }
+"#;
+    let other = "#include \"uses.h\"\nint other() { return legacy::next() + use(); }\n";
+    let image = pair(
+        &root,
+        "10",
+        main,
+        &[("decls.h", decls), ("uses.h", uses), ("b.cpp", other)],
+        "",
+        "stay legacy::A\n",
+    );
+    let result = report(&image.summary);
+    let [initial, repaired] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(initial, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(repaired, "sites_refuted"), Some(0));
+    assert_eq!(rows(result, "replans").len(), 1);
+    assert_eq!(rows(result, "pins").len(), 1);
+    assert_eq!(image.tiers.len(), 2);
+    assert!(image.patch.contains("acme::next() + acme::Box<int>"), "{}", image.patch);
+    assert!(image.patch.contains("+int other() { return acme::next()"), "{}", image.patch);
+}
+
+#[test]
+fn wp502_split_declaration_matches_the_pre_pinned_entity() {
+    let root = test_root("wp502-pre-pinned");
+    pair(
+        &root,
+        "5",
+        "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n",
+        &[],
+        "stay legacy::x\n",
+        "stay legacy::y\n",
+    );
+}
+
+#[test]
+fn wp502_definition_repair_matches_the_pre_pinned_delivery() {
+    let root = test_root("wp502-pin-definition");
+    let source = "namespace acme { struct Conflict {}; }\n#define DECL(T) namespace legacy { struct Conflict { T field; }; }\nDECL(int)\nnamespace legacy { int spare; }\n";
+    pair(&root, "5", source, &[], "", "stay legacy::Conflict\n");
+}
+
+#[test]
+fn wp502_cross_file_repair_matches_both_pre_pinned_deliveries() {
+    let root = test_root("wp502-pin-deliveries");
+    let source = "#include \"decl.h\"\nDECL(Fine)\nnamespace legacy { struct Independent {}; }\n";
+    let header = "#define DECL(T) namespace legacy { struct T {}; }\n";
+    let second = "#include \"decl.h\"\nnamespace acme { struct Conflict {}; }\nDECL(Conflict)\n";
+    pair(
+        &root,
+        "5",
+        source,
+        &[("decl.h", header), ("b.cpp", second)],
+        "",
+        "stay legacy::Fine\nstay legacy::Conflict\n",
+    );
+}

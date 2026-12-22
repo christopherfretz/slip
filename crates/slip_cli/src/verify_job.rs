@@ -31,7 +31,7 @@ use slip_digest::spelling::{
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
-    Relax, RelaxScope, RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed,
+    Relax, RelaxScope, RelaxSide, RelaxTables, digest, digest_post, digest_relaxed,
     markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
@@ -93,6 +93,8 @@ pub struct Params {
 
 /// The pre shard of step 0, as read from the store.
 struct Pre {
+    // The exact earlier image, for span guards and the detailed pre walk.
+    buffers: BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
     shard: Shard,
     /// Its content id.
     id: Digest,
@@ -175,7 +177,7 @@ pub fn verify_caching<S: BuildHasher>(
         &params.declared,
         params.image.overlay_of().map(|(_, o)| o),
     );
-    verify_caching_diagnostics(store, job, params, &sites, published, None)
+    verify_caching_diagnostics(store, job, params, &sites, published, None, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -186,6 +188,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     declared_sites: &crate::verify_sites::Sites,
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -230,7 +233,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         work: &mut work,
     };
     let before = observer_frontend_runs();
-    let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
+    let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics, observation)?;
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
@@ -877,15 +880,9 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    let output = match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::production(t).with_main(unit.private_main_file()),
-                        ),
-                        None => digest_kept(input, &options, kept),
-                    };
+                    let relax =
+                        tables.map(|t| Relax::production(t).with_main(unit.private_main_file()));
+                    let output = digest_post(input, &options, kept, relax, unit.pp_record());
                     walk.judge(unit, input, output, None)
                 })?
             })
@@ -914,12 +911,19 @@ fn step_1(
     round: u64,
     detail: Detail<'_>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Step1, String> {
     match walk.params.image.overlay_of() {
         None => post_walk(walk, round, detail),
-        Some((id, overlay)) => {
-            overlay_walk(store, walk, Loaded::new(overlay, id), round, detail, diagnostics)
-        }
+        Some((id, overlay)) => overlay_walk(
+            store,
+            walk,
+            Loaded::new(overlay, id),
+            round,
+            detail,
+            diagnostics,
+            observation,
+        ),
     }
 }
 
@@ -972,6 +976,7 @@ fn overlay_walk(
     round: u64,
     detail: Detail<'_>,
     mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
+    mut observation: Option<crate::worker::Observation<'_>>,
 ) -> Result<Step1, String> {
     let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     // §5.1: start with the pre shard's inputs, or all overlay files
@@ -1001,7 +1006,12 @@ fn overlay_walk(
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
         let obligated = l.overlay().obligation_count() != 0;
-        let options = overlay_walk_parse_options(&params.declared, l, &edits);
+        let mut options = overlay_walk_parse_options(&params.declared, l, &edits);
+        if observation.is_some() {
+            options.written = true;
+            options.odr_uses = true;
+            options.pp_record = true;
+        }
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -1014,6 +1024,9 @@ fn overlay_walk(
                 let missing = l.missing(unit.inputs(), &read);
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (missing, None);
+                }
+                if let (Some(observe), Some(files)) = (&mut observation, files) {
+                    observe.observe(unit, files);
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 // A diagnosed parse discards even a stack error below. Check
@@ -1035,16 +1048,11 @@ fn overlay_walk(
                         tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
-                    let output = match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits)
-                                .with_main(unit.private_main_file()),
-                        ),
-                        None => digest_kept(input, &options, kept),
-                    };
+                    let relax = tables.map(|t| {
+                        Relax::for_strings(t, RelaxSide::Post, &edits)
+                            .with_main(unit.private_main_file())
+                    });
+                    let output = digest_post(input, &options, kept, relax, unit.pp_record());
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;
                         let (heads, head_indices) = l.heads(unit.inputs())?;
@@ -1089,6 +1097,12 @@ fn overlay_walk(
                 (missing, Some(walked.flatten()))
             },
         )?;
+        if let (Some(observe), Some(files)) = (&mut observation, files)
+            && observe.walked.is_some()
+            && shard.outcome.status == Status::Ok
+        {
+            observe.publish(store, files, shard.clone())?;
+        }
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
         }
@@ -1387,7 +1401,13 @@ fn pre_image(
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
+    let entries: Vec<_> = pre
+        .buffers
+        .iter()
+        .map(|(path, bytes)| (path.as_slice(), std::sync::Arc::clone(bytes)))
+        .collect();
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
+    parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     let parsed =
         pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
@@ -2620,7 +2640,17 @@ fn read_pre(store: &Store, job: &Job, round: u64) -> Result<Option<Pre>, String>
             job.observer.id
         ));
     }
-    Ok(Some(Pre { shard, id }))
+    let mut buffers = BTreeMap::new();
+    if let Some(base) = shard.base_image {
+        let (_, oid, overlay) = crate::worker::read_base_image_overlay(store, base, &mut None)?;
+        let mut loaded = Loaded::new(&overlay, oid);
+        loaded.index()?;
+        loaded.load_all(store)?;
+        for (path, bytes) in loaded.entries() {
+            buffers.insert(path.to_vec(), std::sync::Arc::clone(bytes));
+        }
+    }
+    Ok(Some(Pre { buffers, shard, id }))
 }
 
 /// Guard G2: the first path, in path order, whose entry is not the same
@@ -2809,11 +2839,17 @@ fn overlay_guards(
         for &(path, ref post_bytes) in loaded.entries() {
             let Some(i) = overlay.find(path) else { continue };
             let file = &overlay.files[i];
-            let Ok(pre_bytes) = std::fs::read(OsStr::from_bytes(path)) else {
+            let disk;
+            let pre_bytes: &[u8] = if let Some(bytes) = pre.buffers.get(path) {
+                bytes
+            } else if let Ok(bytes) = std::fs::read(OsStr::from_bytes(path)) {
+                disk = bytes;
+                &disk
+            } else {
                 return Some(format!("pre-image: {} changed since the map phase", show_path(path)));
             };
             if pre_bytes.len() as u64 != file.pre.size
-                || content_digest(&pre_bytes) != file.pre.content
+                || content_digest(pre_bytes) != file.pre.content
             {
                 if pre_inputs.iter().any(|p| p.path == path) {
                     return Some(format!(
@@ -2823,7 +2859,7 @@ fn overlay_guards(
                 }
                 return Some(SPANS_MISMATCH_REASON.to_owned());
             }
-            if !check_overlay_spans(&pre_bytes, post_bytes, &file.spans) {
+            if !check_overlay_spans(pre_bytes, post_bytes, &file.spans) {
                 return Some(SPANS_MISMATCH_REASON.to_owned());
             }
         }
@@ -3337,6 +3373,7 @@ mod tests {
                 &crate::verify_sites::Sites::default(),
                 &mut HashSet::new(),
                 Some(&mut capture),
+                None,
             )
             .unwrap();
             assert_eq!(shard.outcome.status, Status::Diagnosed);
@@ -3413,7 +3450,7 @@ mod tests {
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
         };
-        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
+        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None, None).unwrap();
         assert_eq!(shard.binding.unwrap().overlay, Some(id));
         assert_eq!(shard.outcome.status, Status::Diagnosed);
         assert_eq!(shard.outcome.errors, 1);
