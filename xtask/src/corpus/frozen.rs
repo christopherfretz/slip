@@ -46,11 +46,15 @@ fn seal(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, mode).map_err(|e| format!("cannot seal {}: {e}", path.display()))
 }
 
+/// A writable copy of `src`, which must have the content `pre`: `patch` says
+/// more than which file it changes when the file is read-only.
 fn copy_checked(src: &Path, dst: &Path, pre: Digest) -> Result<(), String> {
-    unlinked(src)?;
+    let bytes = read_regular(src)?;
+    if content_digest(&bytes) != pre {
+        return Err(format!("{} is not the file the migration read", src.display()));
+    }
     make_dir(dst.parent().unwrap_or(dst))?;
-    fs::copy(src, dst).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
-    check(dst, pre)
+    fs::write(dst, bytes).map_err(|e| format!("cannot write {}: {e}", dst.display()))
 }
 
 /// Whether `patch` changes exactly `names`, in that order, as unified hunks.
@@ -272,7 +276,7 @@ impl Frozen {
         if compiler != run.tools.cc && compiler != run.tools.cxx {
             return Err("a compiler that is not the corpus's".to_owned());
         }
-        if let Some(a) = args.iter().find(|a| a.starts_with('@') || a.contains("-config")) {
+        if let Some(a) = args.iter().find(|a| is_indirect(a)) {
             return Err(format!("`{a}` hides arguments"));
         }
         let mut overlays = args.iter().enumerate().filter(|(_, a)| a.contains("vfsoverlay"));
@@ -284,6 +288,12 @@ impl Frozen {
         }
         Ok(())
     }
+}
+
+/// Whether a compiler argument names a file of further arguments. A path of the
+/// corpus may have `-config` in it.
+fn is_indirect(arg: &str) -> bool {
+    ["@", "-config", "--config"].iter().any(|start| arg.starts_with(start))
 }
 
 /// Every object file under `dir`.
@@ -390,3 +400,6 @@ impl<'a> MigratedSide<'a> {
         self.frozen.as_ref().map_or(Ok(()), |f| f.verify(self.run, &self.side.layout()))
     }
 }
+
+#[cfg(test)]
+mod tests;

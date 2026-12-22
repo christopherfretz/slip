@@ -171,3 +171,261 @@ fn a_target_without_the_key_runs_and_reports_as_before_the_key() {
         );
     }
 }
+
+/// A `CMake` corpus whose configure step writes two headers: one the target
+/// owns, one it does not (`readonly`). The migrated sources compile only with
+/// the owned one migrated too.
+struct RealCorpus {
+    fx: Fixture,
+    layout: Layout,
+    slip: PathBuf,
+}
+
+const TABLE: &str = "build/include/gen/table.inc";
+const REAL_TARGETS: &str = "[own]\ncorpus = \"gen\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+     owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\nrebuilt = [\"build\"]\n\
+     generated = [\"build/include/gen/table.inc\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+     [own.child]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     [own.dir]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     generated = [\"build/include/gen\"]\n\
+     [own.tests]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     tests = [\"T1\", \"T2\"]\n\
+     [own.forgets]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     readonly = [\"src/dep\"]\n";
+
+impl RealCorpus {
+    fn new() -> Self {
+        let (clangxx, _) = find_clangxx();
+        let clang = clangxx.file_name().unwrap().to_str().unwrap().replace("++", "");
+        let fx = Fixture::new("wp586-real");
+        let layout = Layout::new(&fx.root.join("corpora"), "gen");
+        let put = |path: PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let src = |name: &str, text: &str| put(layout.src.join(name), text);
+        src(
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.16)\nproject(gen CXX)\n\
+             configure_file(tools/table.in include/gen/table.inc COPYONLY)\n\
+             configure_file(tools/config.in include/ro/config.h COPYONLY)\n\
+             include_directories(${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR})\n\
+             add_library(Lib STATIC lib/a.cpp)\n\
+             foreach(t T1 T2)\nadd_executable(${t} lib/${t}.cpp)\n\
+             target_link_libraries(${t} Lib)\nendforeach()\n",
+        );
+        src(
+            "tools/table.in",
+            "#ifndef TABLE_INC\n#define TABLE_INC\nnamespace legacy {\n\
+             class Entry {\npublic:\n  int value() const { return 3; }\n};\n\
+             inline int first() { return Entry().value(); }\n}\n#endif\n",
+        );
+        src("tools/config.in", "#ifndef CONFIG_H\n#define CONFIG_H\n#define CONFIG 1\n#endif\n");
+        src(
+            "lib/a.h",
+            "#ifndef A_H\n#define A_H\n#include \"gen/table.inc\"\n#include \"ro/config.h\"\n\
+             namespace legacy {\nint total(const Entry &e);\n}\n#endif\n",
+        );
+        src(
+            "lib/a.cpp",
+            "#include \"lib/a.h\"\nnamespace legacy {\n\
+             int total(const Entry &e) { return e.value() + first() + CONFIG; }\n}\n",
+        );
+        // A test binary's report, in gtest's form.
+        src(
+            "dep/report.h",
+            "#ifndef REPORT_H\n#define REPORT_H\nextern \"C\" int printf(const char *, ...);\n\
+             extern \"C\" void *freopen(const char *, const char *, void *);\n\
+             extern \"C\" void *stdout;\n\
+             inline int report(int argc, char **argv, bool ok) {\n\
+             \x20 for (int i = 1; i < argc; ++i) {\n\
+             \x20   const char *want = \"--gtest_output=json:\", *arg = argv[i];\n\
+             \x20   while (*want && *want == *arg) ++want, ++arg;\n\
+             \x20   if (!*want) freopen(arg, \"w\", stdout);\n  }\n\
+             \x20 printf(\"{\\\"testsuites\\\": [{\\\"name\\\": \\\"S\\\", \\\"testsuite\\\": [\"\n\
+             \x20        \"{\\\"name\\\": \\\"t\\\", \\\"status\\\": \\\"RUN\\\", \"\n\
+             \x20        \"\\\"result\\\": \\\"COMPLETED\\\"%s}]}]}\",\n\
+             \x20        ok ? \"\" : \", \\\"failures\\\": [{\\\"failure\\\": \\\"x\\\"}]\");\n\
+             \x20 return ok ? 0 : 1;\n}\n#endif\n",
+        );
+        for t in ["T1", "T2"] {
+            src(
+                &format!("lib/{t}.cpp"),
+                "#include \"dep/report.h\"\n#include \"lib/a.h\"\n\
+                 int main(int argc, char **argv) {\n\
+                 \x20 return report(argc, argv, legacy::total(legacy::Entry()) == 7);\n}\n",
+            );
+        }
+        put(fx.root.join("kiln/scripts/oss/projects.toml"), &KILN_ROWS.replace("mini", "gen"));
+        put(
+            fx.root.join("bench/corpora.toml"),
+            &format!(
+                "[gen]\nkiln = \"gen_project\"\ncxx_std = 17\nbuild_type = \"Debug\"\n\
+                 c_compiler = \"{clang}\"\ncxx_compiler = \"{}\"\nconfigure = []\n\
+                 generate = [\"Lib\"]\n",
+                clangxx.file_name().unwrap().to_str().unwrap()
+            ),
+        );
+        put(fx.root.join("bench/targets.toml"), REAL_TARGETS);
+        let status = std::process::Command::new("cmake")
+            .args(["-G", "Unix Makefiles", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-S"])
+            .arg(&layout.src)
+            .arg("-B")
+            .arg(&layout.build)
+            .arg(format!("-DCMAKE_CXX_COMPILER={}", clangxx.display()))
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+
+        // The real `slip`; the sed scripts `tamper--patch` and `tamper--summary`,
+        // if there, then edit its files.
+        let slip = fx.root.join("slip");
+        common::write_executable(
+            &slip,
+            format!(
+                "#!/bin/sh\n{} \"$@\"\nrc=$?\nprev=\n[ \"$1\" = migrate ] && for a; do\n\
+                 case \"$prev\" in --patch|--summary)\n\
+                 [ -e {root}/tamper$prev ] && sed -i -f {root}/tamper$prev \"$a\" ;;\n\
+                 esac\nprev=$a\ndone\nexit $rc\n",
+                ci_support::host_slip_exe().display(),
+                root = fx.root.display()
+            ),
+        )
+        .unwrap();
+        Self { fx, layout, slip }
+    }
+
+    fn run(&self, target: &str) -> (Result<bool, Failure>, String) {
+        let env = Env {
+            corpus_dir: Some(self.fx.root.join("corpora").into()),
+            target_dir: None,
+            path: std::env::var_os("PATH"),
+            probe_cache: None,
+        };
+        let opts = RunOptions {
+            target: target.to_owned(),
+            slip: Some(self.slip.clone()),
+            history_dir: Some(PathBuf::from("curves")),
+            keep: true,
+            ..RunOptions::default()
+        };
+        let mut out = Vec::new();
+        let r = targets::run(&self.fx.root, &opts, &env, &mut out);
+        (r, String::from_utf8_lossy(&out).into_owned())
+    }
+
+    fn passes(&self, target: &str) -> String {
+        let (r, transcript) = self.run(target);
+        assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+        for part in [
+            "generated: 1 owned file(s) read by the units\n  build/include/gen/table.inc (rewritten)\n",
+            "migrated: 1 generated file(s) frozen, 1 rewritten\n",
+        ] {
+            assert!(transcript.contains(part), "no {part}\n{transcript}");
+        }
+        // The migrated build wrote its own file again and did not compile it.
+        let migrated = self.fx.root.join("target/corpus-targets").join(target).join("migrated");
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+        let generator = read(self.layout.src.join("tools/table.in"));
+        assert_eq!(read(migrated.join(TABLE)), generator);
+        assert_eq!(read(self.layout.dir.join(TABLE)), generator);
+        assert!(read(migrated.join("tmp/frozen").join(TABLE)).contains("namespace acme"));
+        transcript
+    }
+}
+
+/// WP-586 §2-§4 with the real `slip`, `cmake` and clang: a target without tests
+/// that inherits its list, and one with two test binaries and no
+/// `closure_targets`, each with a read-only generated header beside the owned
+/// one. The regenerated header would not compile with the migrated sources.
+#[test]
+fn a_target_with_a_generated_header_migrates_and_builds_it() {
+    let corpus = RealCorpus::new();
+    for target in ["own.child", "own.tests"] {
+        let transcript = corpus.passes(target);
+        let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
+        // The class and the function of the table; `total` of the sources.
+        for part in [
+            " moved_generated=100.0%(2/2) ",
+            " moved_hand_written=100.0%(1/1) ",
+            " declared_in_both=0 ",
+            " generated_rewritten=1/1 ",
+        ] {
+            assert!(line.contains(part), "no{part}in {line}");
+        }
+        let doc = read_json(&targets::result_path(&corpus.fx.root, target));
+        let inventory =
+            json::write_pretty(get_field(&doc, "generated_inventory").unwrap()).unwrap();
+        assert!(inventory.contains(TABLE) && !inventory.contains("config.h"), "{inventory}");
+        let census = get_field(&doc, "generated_census").unwrap();
+        let movers = |part| get_u64(get_field(census, part).unwrap(), "movers").unwrap();
+        assert_eq!(movers("generated") + movers("hand_written"), movers("total"));
+        assert!(movers("generated") >= 2 && movers("hand_written") >= 1, "{census:?}");
+        let history =
+            fs::read_to_string(corpus.fx.root.join(format!("curves/{target}.jsonl"))).unwrap();
+        assert!(history.contains("\"generated_census\""), "{history}");
+    }
+}
+
+/// WP-586 §2: a directory owns what the units read under it, and the run prints
+/// the files.
+#[test]
+fn a_target_can_own_a_generated_directory() {
+    RealCorpus::new().passes("own.dir");
+}
+
+/// WP-586 §2: the run fails when the units read a generated file that neither
+/// `generated` nor `readonly` covers.
+#[test]
+fn a_run_that_reads_an_unlisted_generated_file_fails() {
+    let (r, transcript) = RealCorpus::new().run("own.forgets");
+    let Err(Failure::Error(error)) = r else { panic!("{r:?}\n{transcript}") };
+    assert!(error.contains("build/include/ro/config.h (read by "), "{error}");
+    assert!(error.contains("it is neither in `generated` nor read-only"), "{error}");
+}
+
+/// WP-586 §3: a target with tests and one without refuse a patch that is not
+/// the recorded change or does not apply at its own lines.
+#[test]
+fn a_run_whose_patch_does_not_apply_exactly_fails() {
+    let corpus = RealCorpus::new();
+    let first = "/^--- build/,/^--- src/";
+    for (target, tamper, error) in [
+        (
+            "own.child",
+            format!("{first}{{/^--- src/!d}}"),
+            "is not the change the migration recorded",
+        ),
+        ("own.tests", format!("{first}s/^ class Entry/ class  Entry/"), "applying the migration's"),
+    ] {
+        fs::write(corpus.fx.root.join("tamper--patch"), tamper).unwrap();
+        let (r, transcript) = corpus.run(target);
+        assert!(!matches!(r, Ok(true)), "{transcript}");
+        let doc = |name: String| {
+            fs::read_to_string(corpus.fx.root.join("bench/results/targets").join(name))
+                .unwrap_or_default()
+        };
+        let said = format!("{r:?}{transcript}{}", doc(format!("{target}.tests.json")));
+        assert!(said.contains(error), "{target}: no {error}\n{said}");
+    }
+}
+
+/// WP-586 §4: after a failed fold no unit has a side, so the census is null; the
+/// files the units read are still audited and listed.
+#[test]
+fn a_failed_fold_has_an_inventory_and_no_census() {
+    let corpus = RealCorpus::new();
+    fs::write(
+        corpus.fx.root.join("tamper--summary"),
+        "s/\"stop_reason\": *\"refusal_free\"/\"stop_reason\": \"fold_error\"/\n",
+    )
+    .unwrap();
+    let (r, transcript) = corpus.run("own.child");
+    assert!(!matches!(r, Ok(true)), "{transcript}");
+    let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
+    for part in [" moved_generated=- ", " declared_in_both=- ", " generated_rewritten=1/1 "] {
+        assert!(line.contains(part), "no{part}in {line}");
+    }
+    let doc = read_json(&targets::result_path(&corpus.fx.root, "own.child"));
+    assert_eq!(get_field(&doc, "generated_census"), Some(&Value::Null));
+}

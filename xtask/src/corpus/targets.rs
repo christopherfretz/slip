@@ -2952,4 +2952,198 @@ state = \"planned\"
         let l_off = line(&off_point, None);
         assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
     }
+
+    fn support_generated() -> Vec<String> {
+        let config = [
+            "AsmParsers.def",
+            "AsmPrinters.def",
+            "Disassemblers.def",
+            "TargetMCAs.def",
+            "Targets.def",
+            "abi-breaking.h",
+            "config.h",
+            "llvm-config.h",
+        ];
+        let targets = [
+            "AArch64",
+            "AMDGPU",
+            "ARM",
+            "BPF",
+            "DirectX",
+            "Hexagon",
+            "LoongArch",
+            "Mips",
+            "NVPTX",
+            "PowerPC",
+            "R600",
+            "RISCV",
+            "S390",
+            "SPIRV",
+            "VE",
+            "WebAssembly",
+            "X86",
+            "XCore",
+        ];
+        let ir = ["Attributes", "IntrinsicEnums", "IntrinsicImpl"].map(|f| format!("IR/{f}.inc"));
+        let config = config.iter().map(|f| format!("Config/{f}"));
+        let targets = targets.iter().map(|t| format!("IR/Intrinsics{t}.h"));
+        let parser = ["AArch64", "RISCV"].map(|t| format!("TargetParser/{t}TargetParserDef.inc"));
+        config
+            .chain(ir)
+            .chain(targets)
+            .chain(parser)
+            .map(|f| format!("build/include/llvm/{f}"))
+            .collect()
+    }
+
+    /// WP-586 §1: what each target of the real registry owns under `build/`,
+    /// after inheritance, and that its corpus can be built with it.
+    #[test]
+    fn the_registry_s_targets_own_these_generated_files() {
+        let repo = crate::repo_root();
+        let targets = load(&repo).unwrap();
+        let corpora = rows::load(&repo).unwrap();
+        let support = support_generated();
+        assert_eq!(support.len(), 31);
+        let none = [
+            "lib-support-slice",
+            "lib-ir-slice",
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "object.rename-yaml",
+        ];
+        let all = [
+            "support",
+            "support.dependents-stay",
+            "support.stay-sys",
+            "support.stay-vocab",
+            "support.only-sys",
+            "support.rename-sys",
+        ];
+        for t in &targets {
+            let name = t.name.as_str();
+            let expected: &[String] = if none.contains(&name) {
+                &[]
+            } else if all.contains(&name) {
+                &support
+            } else {
+                assert_eq!(name, "tp.dependency-stays", "a target without an expected list");
+                &support[29..]
+            };
+            assert_eq!(t.generated, expected, "{name}");
+            if !expected.is_empty() {
+                generated::check_configure(rows::find(&corpora, &t.corpus).unwrap()).unwrap();
+            }
+        }
+        assert_eq!(targets.len(), none.len() + all.len() + 1);
+    }
+
+    /// WP-586 §1: `generated` is inherited, replaced as a whole, and emptied by
+    /// `[]`; the run's options have the effective list.
+    #[test]
+    fn generated_is_inherited_and_can_be_replaced_or_emptied() {
+        let child = |name: &str, base: &str, more: &str| {
+            format!("[{name}]\nbase = \"{base}\"\ntier = \"nightly\"\nstate = \"planned\"\n{more}")
+        };
+        let text = registry(
+            &[
+                child("root.own", "root", "generated = [\"build/a.inc\", \"build/gen\"]\n"),
+                child("root.same", "root.own", ""),
+                child("root.other", "root.own", "generated = [\"build/b.inc\"]\n"),
+                child("root.none", "root.own", "generated = []\n"),
+                child("root.none.child", "root.none", ""),
+            ]
+            .concat(),
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        for (name, expected) in [
+            ("root", &[][..]),
+            ("root.own", &["build/a.inc", "build/gen"]),
+            ("root.same", &["build/a.inc", "build/gen"]),
+            ("root.other", &["build/b.inc"]),
+            ("root.none", &[]),
+            ("root.none.child", &[]),
+        ] {
+            let t = target(&targets, name);
+            let options = migrate_options(Path::new("/repo"), t, &RunOptions::default());
+            assert_eq!(options.generated, expected, "{name}");
+        }
+    }
+
+    /// WP-586 §1: each rule of the key, when the registry is loaded. An
+    /// inherited list is checked against the child's own lists.
+    #[test]
+    fn the_lint_refuses_a_bad_generated_list() {
+        let refused = |keys: &str, message: &str| {
+            let text = registry(&format!(
+                "[root.t]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n{keys}"
+            ));
+            let found = problems(&text);
+            assert!(found.iter().any(|p| p.contains(message)), "{keys}: {found:?}");
+        };
+        for bad in [
+            "build/../src/a.h",
+            "/build/a.inc",
+            "build/./a.inc",
+            ".",
+            "build",
+            "build/",
+            "build/gen/",
+            "build//a.inc",
+            "src/a.h",
+            "builds/a.inc",
+            "",
+        ] {
+            refused(&format!("generated = [\"{bad}\"]\n"), "is not a plain path under `build/`");
+        }
+        refused("generated = \"build/a\"\n", "`generated` must be an array of strings");
+        for twice in
+            ["\"build/g\", \"build/g\"", "\"build/g/a\", \"build/g\"", "\"build/g\", \"build/g/a\""]
+        {
+            refused(&format!("generated = [{twice}]\n"), "one covers the other");
+        }
+        for (key, list) in [
+            ("readonly", "build/include"),
+            ("readonly", "build/include/"),
+            ("readonly", "build/include/g.inc"),
+            ("unobserved", "build/include/g.inc"),
+            ("rebuilt", "build/include/g.inc"),
+        ] {
+            refused(
+                &format!("generated = [\"build/include/g.inc\"]\n{key} = [\"{list}\"]\n"),
+                &format!("`generated` lists `build/include/g.inc`, and `{key}` lists `{list}`"),
+            );
+        }
+        refused(
+            "generated = [\"build/gen\"]\nreadonly = [\"build/gen/a.inc\"]\n",
+            "`generated` lists `build/gen`, and `readonly` lists `build/gen/a.inc`",
+        );
+        refused(
+            "generated = [\"build/g\"]\nowned = [\"build/lib\"]\n",
+            "a target owns files under `build/` by `generated`",
+        );
+        refused(
+            "generated = [\"build/g\"]\nreadonly = [\"src/../build\"]\n",
+            "`readonly`: `src/../build` is not a plain path",
+        );
+
+        let base = "[root.b]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                    generated = [\"build/include/g.inc\"]\nrebuilt = [\"build\"]\n\
+                    readonly = [\"build/include/g.inc.d\", \"build/lib\"]\n";
+        assert_eq!(problems(&registry(base)), Vec::<String>::new());
+        let child = "[root.b.c]\nbase = \"root.b\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                     readonly = [\"build\"]\n";
+        let found = problems(&registry(&format!("{base}{child}")));
+        assert!(
+            found.iter().any(|p| p.contains("`root.b.c`") && p.contains("and `readonly` lists")),
+            "{found:?}"
+        );
+    }
 }

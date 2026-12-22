@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use slip_exec::store::{Object, Store};
 use slip_model::hash::content_digest;
@@ -100,6 +100,22 @@ pub(crate) fn unlinked(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `path` with the `.` and `..` in its text taken out, as clang looks a path up
+/// in an overlay: no link is followed.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
 /// The bytes of the regular file `path`, no part of which is a link.
 pub(crate) fn read_regular(path: &Path) -> Result<Vec<u8>, String> {
     unlinked(path)?;
@@ -139,12 +155,13 @@ fn relative(root: &Path, path: &Path) -> Result<String, String> {
 /// Refuses a corpus row whose configure arguments the frozen build would
 /// silently replace (the flags its overlay goes in) or that puts another
 /// program before the compiler, which the compilation database does not show.
-fn check_configure(c: &Corpus) -> Result<(), String> {
+pub(crate) fn check_configure(c: &Corpus) -> Result<(), String> {
     for (i, arg) in c.configure.iter().enumerate() {
         let alone = i > 0 && c.configure[i - 1] == "-D";
         let Some(setting) = arg.strip_prefix("-D").or(alone.then_some(arg)) else { continue };
         let name = setting.split(['=', ':']).next().unwrap_or_default();
-        let flags = matches!(name, "CMAKE_C_FLAGS" | "CMAKE_CXX_FLAGS" | "CMAKE_ASM_FLAGS");
+        let flags = name.strip_suffix("_INIT").unwrap_or(name);
+        let flags = matches!(flags, "CMAKE_C_FLAGS" | "CMAKE_CXX_FLAGS" | "CMAKE_ASM_FLAGS");
         if flags || name.ends_with("_COMPILER_LAUNCHER") {
             return Err(format!(
                 "corpus `{}` configures with `{arg}`: a target with `generated` cannot be built \
@@ -200,8 +217,10 @@ impl Owned {
             return Err(problems.join("; "));
         }
         check_configure(c)?;
-        let root = fs::canonicalize(&layout.dir)
-            .map_err(|e| format!("cannot resolve {}: {e}", layout.dir.display()))?;
+        // One name for each file: what the units read, what the facts and the
+        // overlay name and what the build compiles are compared as paths.
+        unlinked(&layout.dir).map_err(|e| format!("`generated`: the corpus directory: {e}"))?;
+        let root = layout.dir.clone();
         let mut entries = Vec::new();
         let mut before = BTreeMap::new();
         for g in generated {
@@ -242,9 +261,14 @@ impl Owned {
         Ok(None)
     }
 
+    fn covers(&self, name: &str) -> bool {
+        self.entries.iter().any(|(e, _)| Path::new(name).starts_with(e))
+    }
+
     /// Checks the entries against what every one of `observers` read before the
     /// first edit and against what the migration wrote (WP-586 §2). Whatever
-    /// cannot be read is an error, never a file less.
+    /// cannot be read is an error, never a file less. A problem of a file names
+    /// one unit that reads it.
     pub(crate) fn audit<'a>(
         &self,
         store: &Store,
@@ -256,7 +280,7 @@ impl Owned {
         let mut blobs = BTreeSet::new();
         // Each input path once: most units read the same headers.
         let mut names: BTreeMap<Vec<u8>, Option<String>> = BTreeMap::new();
-        let mut problems = BTreeSet::new();
+        let mut problems: BTreeMap<(String, &str), String> = BTreeMap::new();
         for o in observers {
             let main = Path::new(OsStr::from_bytes(&o.main.path));
             let unit = main.strip_prefix(&self.root).unwrap_or(main).display();
@@ -269,13 +293,16 @@ impl Owned {
             if shard.observer != o.id || shard.phase != Phase::Map || shard.round != 0 {
                 return Err(format!("the round-0 map of {unit} is another unit's or round's"));
             }
-            let (Status::Ok | Status::Diagnosed, Some(inputs)) =
-                (shard.outcome.status, shard.inputs)
+            let (Status::Ok | Status::Diagnosed, Some(inputs), Some(found), Some(facts)) =
+                (shard.outcome.status, shard.inputs, shard.found, shard.facts)
             else {
                 return Err(format!("the round-0 map of {unit} does not say what it reads"));
             };
-            blobs.extend(shard.facts.map(|f| f.blobs).unwrap_or_default());
-            for input in inputs {
+            if !facts.pp_complete {
+                return Err(format!("the round-0 map of {unit} stopped before the unit's end"));
+            }
+            blobs.extend(facts.blobs);
+            for input in &inputs {
                 if !names.contains_key(&input.path) {
                     let name = self.name_of(Path::new(OsStr::from_bytes(&input.path)))?;
                     names.insert(input.path.clone(), name);
@@ -284,27 +311,41 @@ impl Owned {
                 if self.readonly.iter().any(|r| Path::new(&name).starts_with(r)) {
                     continue;
                 }
-                if !self.entries.iter().any(|(e, _)| Path::new(&name).starts_with(e)) {
-                    problems.insert(format!(
-                        "{unit} reads {name}, which is neither in `generated` nor read-only"
-                    ));
+                let problem = if !self.covers(&name) {
+                    "it is neither in `generated` nor read-only"
+                } else {
+                    match self.before.get(&name) {
+                        None => "it appeared during the run",
+                        Some(digest) if *digest != input.content => {
+                            "the unit read other bytes than the run started with"
+                        }
+                        Some(digest) => {
+                            read.insert(name, *digest);
+                            continue;
+                        }
+                    }
+                };
+                problems.entry((name, problem)).or_insert_with(|| unit.to_string());
+            }
+            for place in &found.places {
+                let input = usize::try_from(place.input).ok().and_then(|i| inputs.get(i));
+                let input = input.ok_or_else(|| format!("the round-0 map of {unit} is invalid"))?;
+                let Some(name) = names[&input.path].clone().filter(|n| self.covers(n)) else {
                     continue;
-                }
-                match self.before.get(&name) {
-                    None => {
-                        problems.insert(format!("{name} (read by {unit}) appeared during the run"));
-                    }
-                    Some(digest) if *digest != input.content => {
-                        problems.insert(format!(
-                            "{unit} read other bytes of {name} than the run started with"
-                        ));
-                    }
-                    Some(digest) => {
-                        read.insert(name, *digest);
-                    }
+                };
+                // The overlay of the migrated build has the file's own path only.
+                let spelled = without_dots(Path::new(OsStr::from_bytes(&place.path)));
+                if spelled != self.root.join(&name) {
+                    let problem = "the unit reaches it through a link, by which the migrated build \
+                                   would read the regenerated file";
+                    problems.entry((name, problem)).or_insert_with(|| unit.to_string());
                 }
             }
         }
+        let mut problems: BTreeSet<String> = problems
+            .into_iter()
+            .map(|((name, problem), unit)| format!("{name} (read by {unit}): {problem}"))
+            .collect();
         for (entry, dir) in &self.entries {
             if !read.keys().any(|name| Path::new(name).starts_with(entry)) {
                 problems.insert(if *dir {
@@ -315,8 +356,16 @@ impl Owned {
             }
         }
         for (name, digest) in &read {
-            if content_digest(&read_regular(&self.root.join(name))?) != *digest {
+            let bytes = read_regular(&self.root.join(name))?;
+            if content_digest(&bytes) != *digest {
                 problems.insert(format!("{name} changed during the run"));
+            }
+            let root = self.root.as_os_str().as_bytes();
+            if bytes.windows(root.len()).any(|w| w == root) {
+                problems.insert(format!(
+                    "{name} names the corpus directory: its migrated copy would lead the build \
+                     back to the corpus's own files"
+                ));
             }
         }
         let overlay = overlay.map(|id| read_overlay(store, id)).transpose()?;
@@ -328,7 +377,7 @@ impl Owned {
             match read.get(&name) {
                 None => {
                     problems.insert(format!(
-                        "the migration writes {name}, which the target does not own"
+                        "the migration writes {name}, which is no owned generated file a unit reads"
                     ));
                 }
                 Some(digest) if *digest != file.pre.content => {
@@ -369,7 +418,7 @@ pub struct GeneratedRun {
     /// The files of `inputs` the migration changed, sorted.
     pub rewritten: Vec<String>,
     /// The fact blobs of the selection's round-0 maps.
-    blobs: BTreeSet<Digest>,
+    pub(crate) blobs: BTreeSet<Digest>,
 }
 
 /// Which files declare a unit.
@@ -433,7 +482,11 @@ impl GeneratedRun {
             }
             if let Some(row) = blob.row(FACT_KIND_ROOT_ENTITIES) {
                 let fact = RootEntitiesFact::from_bytes(row).map_err(|e| bad(&e))?;
-                fact.entities.iter().for_each(|e| declare(e.unit, false));
+                // A member written elsewhere does not declare its class.
+                fact.entities
+                    .iter()
+                    .filter(|e| e.key == e.unit)
+                    .for_each(|e| declare(e.unit, false));
             }
             if let Some(row) = blob.row(FACT_KIND_DEFINED) {
                 let fact = DefinedFact::from_bytes(row).map_err(|e| bad(&e))?;
@@ -479,3 +532,6 @@ impl GeneratedRun {
         ]))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;
