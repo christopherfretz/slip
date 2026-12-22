@@ -2549,6 +2549,7 @@ mod physical_tests {
     mod aliases;
     mod holds;
     mod rollback;
+    mod roots;
 
     mod wraps;
     use super::*;
