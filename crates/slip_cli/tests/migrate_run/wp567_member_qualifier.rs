@@ -204,9 +204,10 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
         ("keyword", over_own(TEMPLATE_KEYWORD, "legacy::Y"), 1),
         ("class", template("p->B::k()", "legacy::S"), 4),
     ];
-    for (options, mode) in
-        [(&["--judge-rounds", "4"][..], "judged"), (&["--site-ladders"][..], "ladders")]
-    {
+    // The use in `main` steps through every rung before its declaration is
+    // held: more passes than the ladders' default, after which nothing moves.
+    let ladders = ["--site-ladders", "--judge-rounds", "10"];
+    for (options, mode) in [(&["--judge-rounds", "4"][..], "judged"), (&ladders[..], "ladders")] {
         for (name, body, result) in &cases {
             let tag = format!("{mode}-{name}");
             let (lines, _) = migrated(&tag, body, *result, options);
