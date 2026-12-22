@@ -68,14 +68,16 @@ usage: cargo xtask corpus list
                [--format text|json] [-j <n>] [--slip <path>]
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
                [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
-               [--max-rounds <n>] [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [-j <n>] [--slip <path>]
+               [--max-rounds <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [-j <n>]
+               [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--keep]
        cargo xtask corpus migrate-plot <name>
        cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
                [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
                [--test-timeout <seconds>] [--keep]
        cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--plan-only]
+       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>]
+               [--plan-only]
                [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>]
        cargo xtask corpus target plot [--history-dir <dir>]";
