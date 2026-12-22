@@ -84,7 +84,7 @@ pub struct Edit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Exempt {
     pub key: KeyId,
-    /// `lo < hi`, within its file.
+    /// Within its file. Only a flat projection may be a point, always inactive.
     pub place: Place,
     pub reason: Vec<u8>,
     /// An accepted edit shares a byte with `place` (§6.2).
@@ -379,6 +379,162 @@ pub struct UnresolvedReason {
     /// The observers of the least 8 indices that gave this reason, in plan order.
     pub first: Vec<Digest>,
 }
+
+/// Insertion metadata preserved when an [`InsertEdit`] is settled into a flat
+/// edit (`spec/edits.md` §8, M4; WP-464).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InsertionOrigin {
+    /// Insertion byte offset in the pass's base image `T(pass - 1)`.
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
+    /// Bound token range in `T(pass - 1)` from Kiln's parse of that base image.
+    pub token: TokenRange,
+    /// Whether `compose::settle` wrote this insertion inline (on its bound
+    /// token's line) or on its own line(s).
+    pub inline: bool,
+}
+
+/// One originating pass site `(pass, site, rung)` that contributed to a flat
+/// edit (`spec/edits.md` §8, M4; WP-464).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProvenanceSite {
+    /// 1-based pass number (`pass >= 1`).
+    pub pass: u64,
+    /// Index into `EditSet::files`.
+    pub file: u64,
+    /// Start byte offset in `T(pass - 1)`.
+    pub lo: u64,
+    /// End byte offset in `T(pass - 1)` (`lo <= hi`; equal for an insertion).
+    pub hi: u64,
+    /// Ladder rung selected for this site (0 for single-rung / legacy passes).
+    pub rung: u64,
+    /// Present iff this originating site was an [`InsertEdit`].
+    pub insertion: Option<InsertionOrigin>,
+}
+
+/// Provenance of one flat edit (`spec/edits.md` §8, M4; WP-464), parallel to
+/// `EditSet::edits`. Merging edits unions every field without loss or
+/// duplication.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EditProvenance {
+    /// Originating `(pass, site, rung)` entries: non-empty, strictly ascending.
+    pub origins: Vec<ProvenanceSite>,
+    /// Union of subjects of all merged edits: strictly ascending.
+    pub subjects: Vec<KeyId>,
+    /// Bitwise OR union of `tiers` of all merged edits (`!= 0`, valid bits).
+    pub tiers: u64,
+    /// Union of `macro_site`s of all merged edits: strictly ascending.
+    pub macro_sites: Vec<MacroSite>,
+    /// Union of `notes` of all merged edits: strictly ascending (uncapped).
+    pub notes: Vec<Vec<u8>>,
+}
+
+impl EditProvenance {
+    /// Provenance of one replace edit from `pass` at `rung`.
+    pub fn from_edit(pass: u64, rung: u64, edit: &Edit) -> Self {
+        let mut macro_sites = Vec::new();
+        if let Some(m) = &edit.macro_site {
+            macro_sites.push(m.clone());
+        }
+        Self {
+            origins: vec![ProvenanceSite {
+                pass,
+                file: edit.file,
+                lo: edit.lo,
+                hi: edit.hi,
+                rung,
+                insertion: None,
+            }],
+            subjects: edit.subjects.clone(),
+            tiers: edit.tiers,
+            macro_sites,
+            notes: edit.notes.clone(),
+        }
+    }
+
+    /// Provenance of one insertion edit from `pass` at `rung`, with whether
+    /// `compose::settle` wrote it inline.
+    pub fn from_insert_edit(pass: u64, rung: u64, edit: &InsertEdit, inline: bool) -> Self {
+        let mut macro_sites = Vec::new();
+        if let Some(m) = &edit.macro_site {
+            macro_sites.push(m.clone());
+        }
+        Self {
+            origins: vec![ProvenanceSite {
+                pass,
+                file: edit.file,
+                lo: edit.at,
+                hi: edit.at,
+                rung,
+                insertion: Some(InsertionOrigin {
+                    at: edit.at,
+                    side: edit.side,
+                    rank: edit.rank,
+                    token: edit.token,
+                    inline,
+                }),
+            }],
+            subjects: edit.subjects.clone(),
+            tiers: edit.tiers,
+            macro_sites,
+            notes: edit.notes.clone(),
+        }
+    }
+
+    /// Unions `other` into `self` without losing or duplicating any origin,
+    /// subject, tier bit, macro site, or note.
+    pub fn merge(&mut self, other: &EditProvenance) {
+        merge_sorted(&mut self.origins, &other.origins);
+        merge_sorted(&mut self.subjects, &other.subjects);
+        self.tiers |= other.tiers;
+        merge_sorted(&mut self.macro_sites, &other.macro_sites);
+        merge_sorted(&mut self.notes, &other.notes);
+    }
+
+    /// Returns a copy of `self` with every origin's `file` remapped through
+    /// `remap`.
+    #[must_use]
+    pub fn remap_files(&self, remap: &[u64]) -> Self {
+        let mut origins: Vec<ProvenanceSite> = self
+            .origins
+            .iter()
+            .map(|o| ProvenanceSite { file: remap[o.file as usize], ..*o })
+            .collect();
+        origins.sort();
+        origins.dedup();
+        Self {
+            origins,
+            subjects: self.subjects.clone(),
+            tiers: self.tiers,
+            macro_sites: self.macro_sites.clone(),
+            notes: self.notes.clone(),
+        }
+    }
+}
+
+fn merge_sorted<T: Ord + Clone>(dst: &mut Vec<T>, src: &[T]) {
+    if src.is_empty() {
+        return;
+    }
+    dst.extend_from_slice(src);
+    dst.sort();
+    dst.dedup();
+}
+
+/// Flat edit set marker and per-edit provenance (section 5 `flat` of `EDTS`,
+/// omitted on non-flat sets so one-pass `EDTS` bytes are unchanged;
+/// `spec/edits.md` §8, M4; WP-464).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FlatSet {
+    /// Provenance of each edit in `EditSet::edits`, in parallel
+    /// (`provenance.len() == edits.len()`).
+    pub provenance: Vec<EditProvenance>,
+    /// Fully cancelled sites, in composition order. Each records the
+    /// original contributors and the later pass that removed their bytes.
+    /// History only, with no live landing, obligation or insertion count.
+    pub cancelled: Vec<EditProvenance>,
+}
 /// The edit set (§6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditSet {
@@ -433,9 +589,60 @@ pub struct EditSet {
     pub pins: Vec<PinEntry>,
     /// Accepted migration residue, strictly ascending by `(path, lo, hi)`.
     pub residue: Vec<ResidueSite>,
+    /// Flat edit set marker and per-edit provenance (section 5 of `EDTS`,
+    /// omitted on non-flat sets so one-pass `EDTS` bytes are unchanged;
+    /// `spec/edits.md` §8, M4; WP-464).
+    pub flat: Option<FlatSet>,
 }
 
 impl EditSet {
+    /// F(0) has no edits or file references. Its input is the working tree.
+    pub fn original_image(plan: Digest, transform: Digest) -> EditSet {
+        EditSet {
+            scheme: SCHEME,
+            plan,
+            transform,
+            round: 0,
+            basis: basis_id(&[]),
+            state: SetState::Accepted,
+            files: Vec::new(),
+            subjects: Vec::new(),
+            rules: Vec::new(),
+            edits: Vec::new(),
+            groups: Vec::new(),
+            changed: Vec::new(),
+            kept: Vec::new(),
+            unresolved: Vec::new(),
+            unresolved_reasons: Vec::new(),
+            refusals: Vec::new(),
+            reports: Vec::new(),
+            failures: Vec::new(),
+            unparsed: Vec::new(),
+            counters: Vec::new(),
+            instances: Vec::new(),
+            insertions: SetInsertions::default(),
+            pins: Vec::new(),
+            residue: Vec::new(),
+            flat: Some(FlatSet::default()),
+        }
+    }
+
+    /// Raw instances name exactly one edit. After composition its
+    /// original range may be contained in a wider flat edit (§8.7).
+    pub fn edited_instance(&self, place: &Place) -> bool {
+        if !self.is_flat() {
+            return self
+                .edits
+                .binary_search_by_key(&(place.file, place.lo, place.hi), |e| (e.file, e.lo, e.hi))
+                .is_ok();
+        }
+        let n = self.edits.partition_point(|e| (e.file, e.lo) <= (place.file, place.lo));
+        n > 0
+            && self.edits[n - 1].file == place.file
+            && place.lo <= place.hi
+            && place.hi <= self.edits[n - 1].hi
+    }
+
     /// Returns the pin set for refused site `site`, if recorded in section 3 (`pins`).
     /// `Some(&[])` means `pin none` (`09` §11.3).
     pub fn pins_of(&self, site: PinSite) -> Option<&[KeyId]> {
@@ -474,6 +681,34 @@ impl EditSet {
     /// Whether the set has at least one accepted replacement or insertion edit.
     pub fn has_edits(&self) -> bool {
         !self.edits.is_empty() || !self.insertions.edits.is_empty()
+    }
+
+    /// Whether this edit set is marked flat (produced by `flatten`, M4).
+    pub fn is_flat(&self) -> bool {
+        self.flat.is_some()
+    }
+
+    /// Number of insertion edits in this set: unsettled `insertions.edits`
+    /// plus distinct settled insertion origins across all destinations.
+    pub fn insertion_count(&self) -> usize {
+        let settled = self.flat.as_ref().map_or(0, |f| {
+            f.provenance
+                .iter()
+                .flat_map(|p| p.origins.iter())
+                // Inline placement is a property of the destination.
+                .filter_map(|o| {
+                    o.insertion.map(|i| (o.pass, o.file, o.rung, i.at, i.side, i.rank, i.token))
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        });
+        self.insertions.edits.len() + settled
+    }
+
+    /// Whether the set carries any insertion edit (unsettled or settled in a
+    /// flat edit's provenance).
+    pub fn has_insertions(&self) -> bool {
+        self.insertion_count() > 0
     }
 
     /// Whether the set has any refusal (range, subject, set-level, or insertion).

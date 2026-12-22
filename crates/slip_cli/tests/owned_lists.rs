@@ -125,6 +125,7 @@ fn make_map_job(store: &Path, plan: Digest, observer: Observer, files: Option<Di
         transform: None,
         post: None,
         files,
+        base_image: None,
     }
 }
 

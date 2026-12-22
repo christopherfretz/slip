@@ -161,6 +161,7 @@ fn make_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
@@ -874,6 +875,7 @@ fn declared_refuses_dependent_piece_with_insertions() {
             },
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         set.validate().unwrap();
         set

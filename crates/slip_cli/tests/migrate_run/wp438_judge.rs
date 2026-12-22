@@ -32,6 +32,18 @@ pub(super) fn run_with_options(
     additional: &[(&str, &str)],
     options: &[&str],
 ) -> Value {
+    run_with_standard(root, limit, source, policy, additional, options, "c++20")
+}
+
+pub(super) fn run_with_standard(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    standard: &str,
+) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -49,7 +61,7 @@ pub(super) fn run_with_options(
             units.push(path);
         }
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     if !limit.is_empty() {
         args.extend(os(&["--judge-rounds", limit]));
