@@ -2166,9 +2166,12 @@ mod wp545 {
         r.add_at(1, &s.observer, b"/s/x.cpp", Some(s), common::MAP_OK);
     }
 
+    /// A file, by index, and its spans read before and after the edits.
+    type Read<'a> = (u64, &'a [u64], &'a [u64]);
+
     /// Forge section 16: the spans of each overlay file, by index, that the
     /// reader's front end compiled in the pre-image and in the post-image.
-    fn compiled(mut s: Shard, files: &[(u64, &[u64], &[u64])]) -> Shard {
+    fn compiled(mut s: Shard, files: &[Read<'_>]) -> Shard {
         let files = files
             .iter()
             .map(|&(file, pre, post)| FileCover { file, pre: pre.to_vec(), post: post.to_vec() })
@@ -2179,7 +2182,7 @@ mod wp545 {
     }
 
     /// Both changed files, which carry no spans: one whole-file span each.
-    const WHOLE: [(u64, &[u64], &[u64]); 2] = [(0, &[0], &[0]), (1, &[0], &[0])];
+    const WHOLE: [Read<'_>; 2] = [(0, &[0], &[0]), (1, &[0], &[0])];
 
     fn reader(run: &Run, observer: u8) -> Shard {
         run.ok(observer, run.verdict(VerdictKind::Verified), &[0, 1], &[])
@@ -2423,7 +2426,7 @@ mod wp545 {
     #[test]
     fn wp545_coverage_index_outside_the_overlay_covers_nothing() {
         let run = example();
-        let bad: [&[(u64, &[u64], &[u64])]; 5] = [
+        let bad: [&[Read<'_>]; 5] = [
             &[WHOLE[0], WHOLE[1], (2, &[0], &[])], // unchanged
             &[WHOLE[0], WHOLE[1], (3, &[0], &[0])],
             &[WHOLE[0], WHOLE[1], (u64::MAX, &[0], &[0])],

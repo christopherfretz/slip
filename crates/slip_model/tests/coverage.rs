@@ -128,7 +128,7 @@ fn wp545_section_16_invariants() {
         (vec![cover(1, &[0], &[1, 1])], "coverage spans are not strictly ascending"),
     ] {
         let e = shard(Some(files.clone())).validate().unwrap_err();
-        assert!(e.to_string().contains(reason), "{e}");
+        assert!(e.contains(reason), "{e}");
         let bytes = resealed(&raw(&files));
         let e = Shard::from_bytes(&bytes).unwrap_err();
         assert_eq!((e.kind, e.what), (ErrorKind::Malformed, reason), "{files:?}");
@@ -140,7 +140,7 @@ fn wp545_section_16_invariants() {
         x.outcome.errors = u64::from(status != Status::Ok);
         x.outcome.message = if status == Status::Ok { "" } else { "error" }.into();
         let e = x.validate().unwrap_err();
-        assert!(e.to_string().contains("not verify and ok"), "{e}");
+        assert!(e.contains("not verify and ok"), "{e}");
     }
 }
 

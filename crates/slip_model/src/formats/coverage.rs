@@ -101,8 +101,8 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Coverage, Offsets)> {
     let files = dec_list(d, Some(&mut o.files), |d| {
         Ok(FileCover {
             file: d.uv()?,
-            pre: dec_list(d, None, |d| d.uv())?,
-            post: dec_list(d, None, |d| d.uv())?,
+            pre: dec_list(d, None, Decoder::uv)?,
+            post: dec_list(d, None, Decoder::uv)?,
         })
     })?;
     Ok((Coverage { files }, o))
