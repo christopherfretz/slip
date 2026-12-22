@@ -3431,3 +3431,6 @@ mod wp560;
 
 #[path = "migrate_run/wp556_placement.rs"]
 mod wp556_placement;
+
+#[path = "migrate_run/wp526.rs"]
+mod wp526;

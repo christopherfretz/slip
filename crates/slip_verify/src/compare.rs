@@ -301,6 +301,10 @@ pub struct RelaxedStats {
     pub patterns: u64,
     /// `verify.relaxed.strings`: accepted pairs with at least one changed string site.
     pub strings: u64,
+    /// Changed string sites accepted on Kiln's deferred pattern proof.
+    pub deferred_strings: u64,
+    /// Of those, how many had no concrete holder in this command.
+    pub unwitnessed_strings: u64,
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
@@ -1129,7 +1133,7 @@ fn site_passes(
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
-        SiteKind::String => {
+        SiteKind::String | SiteKind::DeferredString | SiteKind::UnwitnessedString => {
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
                 return None;
             }
@@ -1180,6 +1184,8 @@ fn try_step_2r(
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut deferred = 0;
+    let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     let owned = cx
         .closed_world
@@ -1196,6 +1202,8 @@ fn try_step_2r(
             }
         } else if matches!(differs, SitePass::Changed(_)) {
             strings += 1;
+            deferred += u64::from(pre_s.kind != SiteKind::String);
+            unwitnessed += u64::from(pre_s.kind == SiteKind::UnwitnessedString);
         }
     }
     let file = first_file(pk, |o| o.differs)
@@ -1213,7 +1221,10 @@ fn try_step_2r(
         stats.patterns += 1;
     }
     if strings > 0 {
+        // A later, refused site must not leave an acceptance note behind.
         stats.strings += 1;
+        stats.deferred_strings += deferred;
+        stats.unwitnessed_strings += unwitnessed;
     }
     Ok(Some(Accepted {
         class,

@@ -6126,3 +6126,6 @@ mod case_scratch;
 mod wp493;
 #[path = "verify_job/wp515.rs"]
 mod wp515;
+
+#[path = "verify_job/wp526.rs"]
+mod wp526;

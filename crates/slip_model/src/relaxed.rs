@@ -34,6 +34,11 @@ pub enum SiteKind {
     Set = 1,
     /// String site (byte `2` in `stream'`; marked content follows).
     String = 2,
+    /// Same string payload and stream byte as `String`. The template pattern
+    /// has a deferred observer and Kiln saw a concrete decay in this unit.
+    DeferredString = 3,
+    /// Same as `DeferredString`, with only deferred holders in this unit.
+    UnwitnessedString = 4,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,
