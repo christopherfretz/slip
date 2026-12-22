@@ -216,6 +216,29 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
     }
 }
 
+/// `p->template X<…>::k()` is valid where the definition sees no `X`: the
+/// object's class has it. Kiln rejects that definition today ("expected ';'
+/// after return statement"), so the ladders hold `f`, and nothing is wrong. Once
+/// Kiln accepts the form, `f` moves as written and this expectation changes.
+#[test]
+fn wp567_template_name_unseen_at_the_definition_is_held_until_kiln_accepts_it() {
+    let own = "struct Own : legacy::X<legacy::Y> { using Arg = legacy::Y; };";
+    let body = format!("{own}\n{}", template(TEMPLATE_KEYWORD, "Own"));
+    let ladders = ["--site-ladders", "--judge-rounds", "10"];
+    let (lines, _) = migrated("ladders-unseen-name", &body, 1, &ladders);
+    assert_eq!(lines, [] as [&str; 0]);
+
+    // The image with `f` moved is a valid program with the same result.
+    let root = test_root("wp567-unseen-name-moved");
+    fs::create_dir_all(root.join("dep")).unwrap();
+    fs::write(root.join("dep/dep.h"), DEP).unwrap();
+    let moved =
+        body.replace("namespace legacy {", "namespace acme {").replace("legacy::f", "acme::f");
+    let main = root.join("a.cpp");
+    fs::write(&main, format!("#include \"dep/dep.h\"\n{moved}\n")).unwrap();
+    assert_eq!(clang_runs_fixture(&main, &root.join("program"), None), 1);
+}
+
 /// `body` moves, and no site is refused for its object's class.
 fn respelled(tag: &str, body: &str, result: i32, expected: &[&str]) {
     let (lines, sites) = migrated(tag, body, result, &[]);
