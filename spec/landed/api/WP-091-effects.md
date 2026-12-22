@@ -116,6 +116,7 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §7.4 rule 1 | `effects/s7.4-r1-places` |  |
 | §7.4 rule 2 | `effects/s7.4-r2-severities` |  |
 | §7.4 rule 3 | `effects/s7.4-r3-the-place-of-a-value` |  |
+| §7.4 rule 3, §7.5 rule 2 | `tree/effects-at-nodes` |  |
 | §7.4 rule 4 | `effects/s7.4-r4-severity-is-open` |  |
 | §7.5 rule 1 | `effects/s7.5-r1-expect-changed` |  |
 | §7.5 rule 2 | `effects/s7.5-r2-expect-changed-refusals` |  |
@@ -126,6 +127,7 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §7.6 rule 1 | `effects/s7.6-r1-tiers-are-a-set` |  |
 | §7.6 rule 2 | `effects/s7.6-r2-groups-are-joined` |  |
 | §7.6 rule 6 | `effects/s7.6-r6-counters` |  |
+| §7.6 rule 6 | `tree/r5-no-tree-without-a-question` |  |
 | §7.7 | `effects/s7.7-bytes-of-one-argument` |  |
 | §7.7 | `effects/s7.7-failures-whose-text-is-kept` |  |
 | §7.7 | `effects/s7.7-pieces-in-one-code-value` |  |
@@ -155,7 +157,7 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §10.2 | `examples/rename_member/new-name-taken` |  |
 | §10.2 | `examples/rename_member/not-a-member` |  |
 
-80 directories, 1 xfail.
+82 directories, 1 xfail.
 <!-- /api-table -->
 
 `effects/s5.4-r4-an-edit-of-a-tier-1-range` is in the §5.4 table of
