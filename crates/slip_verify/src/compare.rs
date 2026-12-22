@@ -470,7 +470,7 @@ pub enum CompareError {
     /// The unit list is not strictly ascending by `(key, digest)` (unsorted,
     /// or two units with one key and digest, whatever their flags).
     UnitsNotAscending { class: GroupClass, file: Vec<u8>, post: bool },
-    /// A unit has a flag bit other than bit 0 set (`digest.md` §11).
+    /// A unit has a flag bit that `digest.md` §11 does not define set.
     BadFlags { class: GroupClass, file: Vec<u8>, post: bool },
     /// `count` is not the length of the unit list.
     CountMismatch { class: GroupClass, file: Vec<u8>, post: bool },
