@@ -80,7 +80,18 @@ impl Engine<'_, '_> {
             return None;
         }
         let uses = p.survey.directive_uses.get(&origin)?;
-        if uses.unkeyed || !uses.keys.is_subset(&self.movers) {
+        // The accepted frame can hold a unit that the map offered to move.
+        let moves = |key: &Digest| {
+            self.movers.contains(key)
+                && !p.pins.contains(key)
+                && !p.withdrawal.entities.contains(key)
+                && !p.shared_writes.contains(key)
+        };
+        if uses.unknown
+            || uses.unkeyed
+            || !uses.keys.iter().all(moves)
+            || uses.namespaces.iter().any(|ns| !self.context.table.namespace_moves(ns, &moves))
+        {
             return Some(Form::Blocked("old_directive_view_in_use"));
         }
 

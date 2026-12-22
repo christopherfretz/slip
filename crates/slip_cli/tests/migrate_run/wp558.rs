@@ -265,6 +265,39 @@ fn wp558_template_definition_lookup_keeps_the_first_directive() {
 }
 
 #[test]
+fn wp558_uninstantiated_definitions_keep_the_first_directive() {
+    for (label, lookup) in [
+        ("wp558-dependent", "template<class T> long tpick(T t) { return spare(t); }"),
+        (
+            "wp558-dependent-member",
+            "template<class T> struct Pick { long get(T t) { return spare(t); } };",
+        ),
+    ] {
+        overload_between_directives(label, lookup, "0");
+    }
+}
+
+#[test]
+fn wp558_operator_lookup_keeps_the_first_directive() {
+    // Without the old view, the global overload can win silently.
+    let old = "struct G;\nnamespace legacy { int operator+(const G&, int); }\n";
+    let template = "template<class T> long tadd(T t) { return t + 1; }";
+    for (label, lookup, call) in [
+        ("wp558-op", "inline long add(G g) { return g + 1; }", "add(g)"),
+        ("wp558-op-inst", template, "tadd(g)"),
+        ("wp558-op-def", template, "0"),
+    ] {
+        let header = format!(
+            "{HEADER}struct G {{}};\nlong operator+(G, long);\n#include \"dep/old.h\"\n\
+             {lookup}\nnamespace {{ using namespace legacy; }}\n"
+        );
+        let source = format!("{INCLUDE}long q() {{ G g; return {call}; }}\n");
+        let (summary, patch) = run(label, &header, &source, old, None);
+        old_view_in_use(&summary, &patch);
+    }
+}
+
+#[test]
 fn wp558_an_enumerator_keeps_the_old_view() {
     conflict(
         "wp558-enum",
