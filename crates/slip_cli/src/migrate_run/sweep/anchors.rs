@@ -367,4 +367,6 @@ mod tests {
             .collect();
         assert_eq!(skipped, vec![(Some("namespace_anchor"), Some("banked_anchor"))]);
     }
+
+    mod zz_review356_anchor_hard_pin;
 }
