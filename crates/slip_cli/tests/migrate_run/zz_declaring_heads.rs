@@ -194,3 +194,61 @@ fn zz_neighbour_specialization_moves_without_ladders() {
     let declaration = "template<class X> struct V { int a = 1; };";
     neighbour_moves("specialization", declaration, class, "V<int>().a", moved);
 }
+
+/// A separate verify run accepts the published image.
+fn verified(tag: &str, run: &Run) {
+    let src = run.root.join("src");
+    let store = run.root.join("verify-store");
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", src.join("compile_commands.json")),
+        ("--store", store.clone()),
+        ("--owned", src.clone()),
+        ("--readonly", src.join("dep")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+    let overlay = get_str(&run.summary, "overlay").unwrap();
+    // A name kept by the judge puts its file in the image without an edit,
+    // so every file's text is published.
+    {
+        let from = Store::open(&run.root.join("store"), Access::Shared).unwrap();
+        let to = Store::open(&store, Access::Exclusive).unwrap();
+        let id = Digest::from_hex(overlay).unwrap();
+        let image = from.read_object(Object::Overlay, &id).unwrap().unwrap();
+        for file in &Overlay::from_bytes(&image).unwrap().files {
+            to.publish_blob(&from.read_blob(&file.post.content).unwrap().unwrap()).unwrap();
+        }
+        to.publish_object(Object::Overlay, &image).unwrap();
+    }
+    let path = run.root.join("verify-report.json");
+    let mut args = os(&["verify", "--round", "1", "-j", "1", "--plan", plan, "--overlay", overlay]);
+    for (flag, path) in [
+        ("--store", store),
+        ("--declared", run.root.join("declared.decl")),
+        ("--report", path.clone()),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}\n{}", run.patch);
+    wp343_verified(tag, &json::parse(&fs::read(path).unwrap()).unwrap(), &run.patch);
+}
+
+/// Not caused by the rule. A constrained template moves and the concept it
+/// names stays: the image runs like the source, but a separate verify run
+/// reports `derived_changed` for the constraint.
+#[test]
+fn zz_separate_verify_accepts_a_moved_constraint() {
+    let fwd = "namespace legacy {\n#define BOTH template<class T> concept C = sizeof(T) > 0; void keep();\nBOTH\n}\n";
+    let main = format!(
+        "#include \"fwd.h\"\nnamespace legacy {{ template<C T> int f(T) {{ return 3; }} }}\n{REST}\
+         int main() {{ return legacy::other() + legacy::f(1); }}\n"
+    );
+    let run = migrate("zz-constraint", &main, &[("fwd.h", fwd)], POLICY, &[], None);
+    assert!(run.patch.contains("template<::legacy::C T>"), "{}", run.patch);
+    verified("zz-constraint", &run);
+}
