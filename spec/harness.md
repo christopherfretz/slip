@@ -1659,12 +1659,12 @@ directory exists (so generated files in the build tree are marked rebuilt).
 `--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
-1. **coverage**: every database entry excluded by the plan matches the
-   corpus's **expected excluded entries** (§8.1, empty for `llvm`), and
-   every observer of the plan has map outcome `ok`, except the corpus's
-   **expected unparsed observers** (§8.1, §8.7), which must have their
-   listed non-`ok` outcomes (read from the store's map phase run record
-   and its shards);
+1. **coverage**: the plan matches the corpus's **expected excluded
+   entries** (§8.1, empty for `llvm`) and may also exclude entries for
+   `not_a_compile` (`spec/cdb.md` §5). Every plan observer has map outcome
+   `ok`, except the corpus's **expected unparsed observers** (§8.1, §8.7),
+   which must have their listed non-`ok` outcomes (read from the store's
+   map phase run record and its shards).
 2. **state**: the state is `--expect` (default `verified_with_residue` or
    `verified`);
 3. **determinism**: `slip reduce` run again over the same shards gives the
@@ -1804,9 +1804,15 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `plan.excluded` against the corpus's `expected_excluded` list (§8.1,
   paths relative to `src/`), and verifies each plan observer's map shard
   against the run record (`invariants::side`) and `expected_unparsed`
-  (§8.1, paths relative to `src/`). `ok` when the excluded entries match
-  `expected_excluded` with their exact reasons and the non-`ok` plan
-  observers match `expected_unparsed` with their exact outcomes
+  (§8.1, paths relative to `src/`). Each listed path must be excluded for
+  its exact reason. Additional exclusions are allowed only for the plan's
+  `not_a_compile` reason. The check prints `excluded <path>: not_a_compile`
+  for every such entry in plan order, including listed entries and repeated
+  paths. This inventory does not use the failure limit. The check appends
+  `, <n> not_a_compile` to its detail on success and failure, including
+  zero, both on the check line and in the result file's `checks` array.
+  With those exclusions accounted for, the check is `ok` when the non-`ok`
+  plan observers match `expected_unparsed` with their exact outcomes
   (`<ok> of <total> observer|observers ok`, with `(<u> expected unparsed)`
   and/or `(<x> expected excluded)` when those lists are non-empty).
   `FAIL` otherwise, printing up to 10 failing entries (with a trailing
@@ -2393,11 +2399,15 @@ cargo xtask corpus target list
 cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--iteration]
         [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
         [--verify-timeout <seconds>] [--history-dir <dir>]
-        [--test-timeout <seconds>] [--fresh-baseline]
+        [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
         --no-tests, --iteration, --reuse-store, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
+
+The optional `--assert-flatten-i4` checks the migration's flattened
+image against sequential application and the published overlay bytes
+(`edits.md` §8.7.2). The flag leaves the candidate and score unchanged.
 
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.

@@ -26,6 +26,7 @@ use std::fmt::{self, Write as _};
 use crate::container::{FIRST_IGNORABLE, Reader, TRAILER_LEN, Writer};
 use crate::declared::Declared;
 use crate::editset::EditSet;
+use crate::image::ImageObject;
 use crate::json::{self, Value};
 use crate::migrate::BasisRoot;
 use crate::overlay::Overlay;
@@ -49,7 +50,9 @@ mod edits;
 mod editset;
 mod existing_use;
 mod facts;
+mod flat;
 mod found;
+mod image;
 mod insertions;
 mod made_by;
 mod names;
@@ -434,9 +437,10 @@ format_impl!(Overlay, overlay, b"OVLY", 2);
 format_impl!(TransformResult, result, b"RSLT", 6);
 format_impl!(TransformRun, transform_run, b"RUNT", 1);
 format_impl!(BasisRoot, basis, b"BASI", 1);
+format_impl!(ImageObject, image, b"IMAG", 1);
 
 /// The kinds [`dump`], [`undump`] and [`content_id`] know.
-const KINDS: [[u8; 4]; 10] = [
+const KINDS: [[u8; 4]; 11] = [
     Plan::KIND,
     Shard::KIND,
     RunRecord::KIND,
@@ -447,6 +451,7 @@ const KINDS: [[u8; 4]; 10] = [
     TransformResult::KIND,
     TransformRun::KIND,
     BasisRoot::KIND,
+    ImageObject::KIND,
 ];
 
 /// The kind of a file, if its header names one of the nine formats.
@@ -495,6 +500,10 @@ pub fn dump(bytes: &[u8]) -> std::result::Result<String, Error> {
         Some(k) if k == BasisRoot::KIND => {
             let (x, extras, _) = basis::decode(bytes)?;
             basis::render(&x, &extras)
+        }
+        Some(k) if k == ImageObject::KIND => {
+            let (x, extras, _) = image::decode(bytes)?;
+            image::render(&x, &extras)
         }
         // A plan, or a file that is not one of the known kinds: opening it as a
         // plan reports `BadMagic` (or `Truncated`) for the latter.
@@ -553,9 +562,13 @@ pub fn undump(value: &Value) -> std::result::Result<Vec<u8>, JsonFormError> {
             let (x, extras) = basis::read(value)?;
             Ok(basis::encode(&x, &extras_ref(&extras)))
         }
+        "IMAG" => {
+            let (x, extras) = image::read(value)?;
+            Ok(image::encode(&x, &extras_ref(&extras)))
+        }
         _ => Err(root.key("kind").error(
             "expected one of \"PLAN\", \"SHRD\", \"RUNR\", \"DECL\", \"TRFM\", \"EDTS\", \
-             \"OVLY\", \"RSLT\", \"RUNT\", \"BASI\"",
+             \"OVLY\", \"RSLT\", \"RUNT\", \"BASI\", \"IMAG\"",
         )),
     }
 }
@@ -573,6 +586,7 @@ pub fn content_id(bytes: &[u8]) -> std::result::Result<Digest, Error> {
         Some(k) if k == TransformResult::KIND => result::decode(bytes)?.2,
         Some(k) if k == TransformRun::KIND => transform_run::decode(bytes)?.2,
         Some(k) if k == BasisRoot::KIND => basis::decode(bytes)?.2,
+        Some(k) if k == ImageObject::KIND => image::decode(bytes)?.2,
         _ => plan::decode(bytes)?.2,
     })
 }

@@ -144,6 +144,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -193,6 +194,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1546,6 +1548,7 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         let mut s = ok_shard(obs, v, None);
         if has_rules {
             s.rule_use = Some(RuleUse {
+                created: Vec::new(),
                 rules,
                 uses: Vec::new(),
                 kept: Vec::new(),
@@ -1806,8 +1809,14 @@ fn existing_shard(
         findings: vec![],
     };
     let mut s = ok_shard(obs, verdict, None);
-    s.rule_use =
-        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
+    s.rule_use = Some(RuleUse {
+        created: Vec::new(),
+        rules,
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     // WP-150: a shard with a rule-use section carries its ownership section.
     s.ownership = Some(Vec::new());
     if !existing.is_empty() || !local.is_empty() {

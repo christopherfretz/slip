@@ -173,6 +173,7 @@ impl Tree {
             transform,
             post,
             files: None,
+            base_image: None,
         }
     }
 

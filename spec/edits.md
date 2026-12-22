@@ -1679,7 +1679,7 @@ row's rules and messages).
 | the piece rules of §4.7 | that piece | `sections.set.edits[i].pieces[j]` |
 | an edit's `subjects` and `notes` strictly ascending; its `tiers` obey the tier rules of a `replace` claim (§4.7) | the field | `sections.set.edits[i].subjects`, `….notes`, `….tiers` |
 | the group rules of §4.7, over `edits` | that group | `sections.set.groups[i]` |
-| every place within its file's size, and a `changed` place not empty; a refusal without `file` has `lo` and `hi` 0 | that record | its path |
+| every place within its file's size, and a `changed` place nonempty except for an inactive flat projection (§8.7.2); a refusal without `file` has `lo` and `hi` 0 | that record | its path |
 | every file is named by a record: an edit, a copy piece, a `changed`, `kept` or `unresolved` place, a refusal's `file` or `other`, a report's place, a failure's `refusal.subject` | that `FileRef` | `sections.set.files[i]` |
 | a `changed` entry's `in_force` is true iff an edit shares a byte with its place (§6.2) | the field | `sections.set.changed[i].in_force` |
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
@@ -1687,8 +1687,8 @@ row's rules and messages).
 | a refusal's `reason` is not `none` and not `outcome_only` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
 | a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`, `header_units`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
-| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
-| `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
+| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit (except admitted residue or a flat identity under §8.7.2). A refused set has a refusal | the `state` field | `sections.set.state` |
+| `instances` strictly ascending by `instance`; each place the range of an edit (or contained in one for a flat projection under §8.7.2) or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
 | `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; each entry's `reasons` strictly ascending, never `none` or `outcome_only`, empty exactly when the site's refusal has cause `contested` (WP-193 fix round 4: a `contested` site of a namespace migration pins the rejected claim's subjects); every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
@@ -2456,8 +2456,8 @@ record (§10.6; `exec.md` §2 says which names count). Round 0 is never a
 transform's: it is `slip parse`'s, and that of the pre shards of `slip
 verify`. A round number is not reused while anything of a later round
 remains, and `slip verify` does not take a round of a transform's run
-(`exec.md` §8.7). (A round is one application of edits, `verify.md` §3; a
-run that applies edits more than once is M4.)
+(`exec.md` §8.7). A round is one application of edits (`verify.md` §3);
+multi-pass composition of edit sets and images is §8.7 (M4).
 
 ### 8.1 Steps
 
@@ -2897,6 +2897,381 @@ nor a false refusal; and the two right ones (`cargo xtask corpus script
 --build`, `corpus rename --build`, `harness.md` §6.5). A build alone
 judges only a failure. The count judges acceptance; it never changes
 it.
+
+### 8.7 Multi-pass composition (M4)
+
+In this section a named oracle covers every assertion in its paragraph,
+list or table unless a more specific test is named. N and R1–R6 are the
+checks in `m4_wide_i4_with_insertions` and `m4_wide_i4_without_insertions`.
+R5 also runs the record generator in `m4_r5_generated_set_records`.
+
+A multi-pass run (WP-464) produces a sequence of images `T(0), T(1), …, T(k)`
+where `T(0)` is the working tree on disk and each `T(i)` (`i >= 1`) is
+represented against `T(0)` by one **flat edit set** `F(i)` and one **overlay**
+`OVLY(i)`. Overlays never chain: every pass `i` is built directly over `T(0)`,
+and every downstream consumer (`apply`, `patch`, `Declared`, `verify` / G-str)
+reads `F(i)` and `OVLY(i)` unchanged. An empty image has the bytes of
+`T(0)` and needs no overlay (§8.7.2). See I4,
+`m4_map_job_on_base_image_sees_pass1_bytes_without_chaining` and
+`m4_cancelled_insertion_keeps_both_passes_and_rungs`.
+
+#### 8.7.1 Flat edit sets and provenance (`EDTS` section 5)
+
+An accepted `EditSet` is a **flat edit set** iff it carries critical section 5
+(`flat`, `FlatSet`), omitted when absent so one-pass non-flat `EDTS` files keep
+byte-identical encodings (`m4_cond1_non_flat_rejects_zero_width_and_omits_section_5`,
+`m4_cond1_one_pass_edts_ovly_patch_byte_identical`,
+`m4_cond1_one_pass_run_omits_m4_sections_and_matches_flat_build`).
+
+In a flat edit set, `state` MUST be `Accepted`, `insertions.edits` and
+`insertions.groups` MUST be empty, and `flat.provenance` MUST be parallel to
+`edits` (`provenance.len() == edits.len()`). A zero-width `Edit` (`lo == hi`,
+non-empty `pieces`) is allowed ONLY in a flat edit set; a non-flat edit set
+holding `lo == hi` is rejected on validation and on read, and `slip_reduce`
+never emits a flat edit set or a zero-width `Edit`
+(`m4_flat_drops_raw_groups_and_disallows_unsettled_and_refused_sets`,
+`m4_cond1_non_flat_rejects_zero_width_and_omits_section_5`,
+`m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat`). Empty files
+(`size == 0`) are edited by a zero-width flat `Edit` at `0..0`
+(`m4_flat_geometry_and_provenance_invariants_enforced`,
+`m4_cond6_empty_file_and_delete_then_repopulate`).
+
+Each `EditProvenance` entry records the R1 fields checked by
+`m4_live_and_cancelled_rows_enforce_each_provenance_field`,
+`m4_edts_flat_section_5_round_trip_and_uncapped_provenance` and
+`m4_cond4_provenance_unions_origins_insertions_macros_and_uncapped_notes`:
+- `origins`: non-empty, strictly ascending `ProvenanceSite { pass (>= 1), file,
+  lo, hi, rung, insertion: Option<InsertionOrigin> }`, where `InsertionOrigin {
+  at, side, rank, token, inline }` preserves the settled insertion's original
+  site metadata and whether `compose::settle` wrote it inline;
+- `subjects`: sorted unique union of all contributing edits' subjects;
+- `tiers`: bitwise OR of all contributing edits' tiers (non-zero);
+- `macro_sites`: sorted unique union of all contributing edits' `macro_site`s;
+- `notes`: sorted unique union of all contributing edits' `notes`, uncapped
+  (while `Edit.notes` remains bounded by `FIRST_MAX`).
+
+Merging edits unions every provenance field without loss or duplication
+(`m4_edts_flat_section_5_round_trip_and_uncapped_provenance`,
+`m4_cond4_provenance_unions_origins_insertions_macros_and_uncapped_notes`).
+Every reader that inspects `insertions.edits` on a one-pass set reads the same
+facts from a flat set's provenance (guard G1, guarded-pair fallback attribution,
+wrap-directive accounting, and edit-count reporting). For insertion
+counts the identity is the pass, file, rung, offset, side, rank and bound
+token. Count that identity once across live destinations, even when the
+same insertion is written at its original position and in multiple copies.
+Inline placement is local to the destination
+(`m4_insertion_count_carried_insertion`,
+`m4_cond4_flat_insertions_readers_guard_and_counts`,
+`m4_cond4_flat_set_pair_attribution_reads_provenance`).
+
+#### 8.7.2 Settling, zero-width ordering, and `flatten(F, ES)`
+
+Settling of `InsertEdit`s runs **exactly once**, through `slip_apply::compose`'s
+existing settling pipeline, when an `InsertEdit` enters a flat set
+(`settle_to_flat` / `flatten`). No second settler exists and `flatten` never
+interprets program text or decides spacing, `#line` directives, or token gaps
+(`m4_cond2_single_settling_no_re_settling`). An `InsertEdit` of `ES` bound to a
+token written by `F` is validated against `T(k - 1)`'s bytes (from Kiln's parse
+of the base image), never by inventing a `T(0)` token
+(`m4_cond5_insert_bound_to_token_written_by_base`).
+
+**One carry rule.** In either representation, a copy `[lo, hi)` in
+the insertion's file carries that insertion exactly when it carries the
+bound token, `lo <= token.lo && token.hi <= hi`, subject to §7.1's nesting
+rule. An inner copy that already emits the insertion handles it once.
+At the low end an insertion before a contained token travels with the
+token. An insertion after the preceding token stays outside. At the
+high end an insertion after a contained token travels with it. An
+insertion before the following token stays outside. A partial token
+never qualifies. The insertion offset alone cannot distinguish these
+cases (`m4_settle_after_insertion_at_copy_lo`,
+`m4_insertion_count_carried_insertion`, `m4_copy_hi_uses_the_bound_token`).
+
+**One entry (R2a, R5).** For a raw accepted pass `ES`,
+`settle_to_flat(ES, pass)` means `flatten(F(0), ES, pass)` with the empty
+flat set of that plan, transform and scheme. A raw base is first lifted by
+the same operation (`settling_a_carried_edit_matches_empty_base_composition`).
+An already-flat next argument is an internal consistency
+error (`Invalid`), since the history cannot serve as a new pass
+(`m4_flat_cannot_be_a_next_pass`). R6 alone also admits a mathematical
+empty step, an accepted argument with no files, edits or other rows.
+This gives composition a unit without admitting an empty one-pass EDTS
+(`m4_an_empty_step_does_not_legalize_a_malformed_pass`).
+
+**One representation decision per destination (R2b, R3).** Settle each
+destination with its token bindings. Write out a root from settled bytes
+only if that root's settled span holds an insertion mark. Other roots
+retain their pieces through slicing, including intact spelling, identifier
+and dependent tags. An unrelated insertion cannot change those landings.
+A materialized destination can lose a prior tag when the settler has only
+the resulting bytes. This can remove a permission, never grant one (L3,
+`m4_materialized_destination_loses_only_permission`).
+
+After settling, a later pass copies the selected bytes of its
+input image, which may include any part of an earlier insertion. Expand
+the carried edits of each pass in layout dependency order. Preserve raw
+`T(0)` slices as copies only where applying the resulting flat set cannot
+carry another edit into them. Materialize any overlapping source from
+the original bytes, including a slice starting at a flat insertion.
+Thus a slice that starts after an insertion cannot pick it up again
+(`m4_es_copy_starting_at_pass1_insertion`).
+
+Ordering at one byte offset is deterministic:
+- Several zero-width edits at the same offset `p` merge into one flat edit at
+  `(p, p)` whose pieces are in the order the later pass observed the bytes
+  (`m4_cond3_mixed_same_offset_insertions_deterministic_order`).
+- A zero-width edit at `p` meeting a replace edit `[a, p)` or `[p, b)` merges
+  into one flat edit over the union `[a, p)` or `[p, b)`, and a flat edit set
+  containing an unmerged zero-width edit meeting a replace endpoint is rejected
+  (`m4_cond3_zero_width_meeting_replace_merges_over_union`,
+  `m4_flat_geometry_and_provenance_invariants_enforced`,
+  `m4_insertion_before_replace_keeps_both_origins`).
+- A zero-width edit whose pieces become empty (e.g. a later pass deletes a
+  pass-1 insertion) is pruned (`m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
+
+**Cancellation (R1, R4).** Consider each absorbed base row independently.
+A row that only inserted (empty pre range) and whose entire post interval
+the pass replaces contributes a cancelled row. Fold that row with the pass
+nodes that replaced its bytes. Remove that member from the live fold even
+if the same cluster consumes neighbouring original bytes
+(`erasing_insertion_with_neighbour_cancels_only_the_insertion`,
+`m4_cancellation_takes_only_the_replacing_nodes`). An overwritten
+nonempty pre range, including a pure deletion, remains live. A cancelled
+row has no footprint, landing or live insertion count, joins no cluster and
+travels unchanged through later passes except for file numbering. An
+insertion whose carried replacements empty its expansion, leaving no
+output span, is also cancelled. A same-pass cancellation must name
+the insertion and one or more distinct nonempty replacement origins.
+The validator requires each such replacement to be accounted for by
+another live or cancelled row or to lie properly inside a recorded
+replacement of the same file and pass that hides it
+(`wp464_forged_same_pass_cancellations_are_rejected`, R5).
+Only the raw pass
+layout still has the copied ranges. R1 checks the exact contributors
+against those ranges (`empty_copy_uses_exactly_the_replacements_that_removed_its_bytes`,
+`m4_empty_copy_whose_source_is_also_cancelled`,
+`cancelled_insert_is_the_only_destination_of_nested_deletions`,
+`m4_copy_equal_to_an_edit_is_not_emptied_by_it`,
+`empty_insert_expansion_does_not_lose_an_origin`). These
+rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
+and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
+
+The binary section starts with the live provenance list in edit order.
+Append the cancellation list in composition order, with new records in
+file and range order (`wp464_new_cancelled_rows_in_range_order`, R5).
+The JSON member is `cancelled`. Omit the second
+list and the member when empty. Files named only by these origins
+remain in the file table. `F(0)` and a fully cancelled flat set may have
+no edits. Applying either to `T(0)` yields `T(0)`. With no edits and no
+residue, publish no overlay. The overlay builder rejects an attempt to
+construct one.
+The one-pass reduce rule in §6.1 remains in force for non-flat sets
+(`m4_cancelled_insertion_keeps_both_passes_and_rungs`).
+
+**Admitted residue (R5).** Preserve each pass's admitted sites and supporting
+range or insertion refusals, even when a later edit rewrites the site.
+Unadmitted refusals remain in the pass
+(`m4_unadmitted_refusal_is_only_in_the_pass`).
+An accepted flat set containing only residue builds the same identity
+overlay as the one-pass set. The corpus I4 check compares it as usual
+(`m4_residue_only_set_through_corpus_i4_path`, `m4_residue_kept_beside_edits`,
+`m4_later_write_keeps_earlier_residue`).
+
+R5 projects each site and both ranges of its supporting refusal to
+`T(0)` in the corresponding file. Original gaps map exactly
+(`m4_residue_remaps_files_and_orders_distinct_sites_across_passes`,
+`m4_contested_refusal_other_range_maps_to_t0`,
+`m4_contested_insert_refusal_other_range_maps_to_t0`).
+A range includes the pre-image of every replacement whose output it
+intersects (`m4_residue_range_ending_in_new_text_takes_the_whole_pre_image`,
+`m4_residue_uses_the_last_intersection_in_its_own_file`).
+A point in new text anchors to the start of that replacement
+(`m4_insertion_residue_inside_new_text_anchors_at_original_start`).
+At an earlier deletion, a range starting there begins after the deletion
+and a range ending there stops before it
+(`m4_residue_excludes_adjacent_deletions`). For repeated sites union the
+expected entities, reasons and observers, keeping one supporting refusal
+per §6 key (`m4_project_repeated_residue_across_a_length_change`,
+`m4_repeated_residue_unions_expected_entities`,
+`m4_one_residue_site_keeps_distinct_refusal_keys`).
+
+Given a base flat edit set `F` (in `T(0)` coordinates) and an accepted pass
+edit set `ES` (in `T(k - 1) = apply(F, T(0))` coordinates), `flatten(F, ES)`
+produces `F(k)` in `T(0)` coordinates covering all four cases of piece-level
+composition:
+1. `ES` range inside original untouched bytes of `F`: mapped to exact `T(0)`
+   range (`m4_case1_edit_in_original_gap`).
+2. `ES` range inside written text or a settled insertion of `F`: replaces the
+   exact slice of `F`'s pieces without re-settling
+   (`m4_case2_edit_inside_written_text_and_settled_insertion`).
+3. `ES` range inside a `Piece::Copy` of `F`: splits ONLY that destination's
+   copy piece; any second destination copying the same source range stays
+   untouched (`m4_case3_edit_inside_copy_used_in_two_destinations`). Changes
+   to the source of a surviving copy cannot leak into it, including
+   through a nested carried edit
+   (`m4_pass2_source_edit_does_not_leak_into_nested_pass1_copy`,
+   `m4_copy_does_not_carry_zero_width_edit_at_hi_endpoint`).
+4. `ES` range straddling written text and original bytes (or multiple edits of
+   `F`): forms one flat edit over the connected component's `T(0)` union,
+   preserving exact pieces and unioning provenance of every absorbed edit
+   (`m4_case4_edit_straddling_written_and_original_bytes`).
+
+**Invariant I4.** For every file named by `F`, `ES`, or `F(k) = flatten(F, ES)`,
+`apply(flatten(F, ES), T(0)) == apply(ES, apply(F, T(0)))` byte for byte
+(`m4_property_invariant_i4_deterministic_with_shrinker`,
+`m4_wide_i4_with_insertions`, `m4_wide_i4_without_insertions`,
+`m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
+**Normal form (N).** Each live flat edit corresponds to exactly one
+root span of its overlay, by file and equal pre range. All edits are
+roots and all copies read raw `T(0)` bytes without carrying an edit or
+insertion. Merge touching edits that both write nothing, as well as the
+zero-width adjacencies above. The flat validator rejects each of those violations
+(`m4_flat_rejects_nested_edits`, `m4_flat_rejects_carrying_copies`,
+`m4_flat_rejects_touching_deletions`). The N oracle compares the root spans built
+by apply with the live edit ranges and checks the flat layout.
+
+**Footprints and segments (R1).** For a row `R` of `F`, its pre range
+belongs to `T(0)` and its post interval to `T(k-1)`. The segments of a
+pass copy are its source range minus the replace ranges it carries.
+A segment `[lo, hi)` takes exactly the rows satisfying
+`R.post_hi > lo && R.post_lo < hi`. Taking even one byte takes the whole
+row (L1). A deletion strictly inside a segment is therefore an origin,
+allowing final-gate repair to step back that deletion. A deletion at
+either edge of the copy or a carried replacement is excluded (L2).
+An overwritten source contributes via the carried node's own copies.
+The R1 oracle labels bytes and deletion seams independently of the piece
+representation (`m4_copy_of_pass1_text_keeps_writer_provenance`,
+`m4_carried_overwrite_does_not_name_the_replaced_writer`,
+`m4_insert_copy_keeps_only_the_writers_of_surviving_runs`,
+`deleted_writer_attribution_is_path_independent`).
+
+**Contributors (R1).** A cluster records the base rows and pass root
+nodes it absorbed. Visit live member rows in original order, then pass
+nodes in ascending origin order. Each visited node contributes its own
+site, rung and records, followed by the rows taken by its copy segments
+and recursively by every carried edit and insertion. A copied insertion's
+`inline` comes from settling at that destination. The R1 oracle checks
+this fold for every output row, including the cancelled folds above.
+Direct controls include `copied_writer_contributes_counts_and_first_observers`
+and `carried_insertion_inherits_the_writers_of_its_own_copy`.
+
+| Per-edit record (R1) | Fold |
+|---|---|
+| Origins and subjects | Sorted unions, with the same subjects on the edit |
+| Tiers | Bitwise union |
+| Macro sites and notes | Sorted unions with no cap on provenance. The edit takes the first macro site and the first `FIRST_MAX` notes |
+| Observers and votes | Independent maxima with votes at least observers |
+| First | First-seen order up to `min(FIRST_MAX, observers)` |
+
+**Set records (R5).** The following table is exhaustive. Project only
+the incoming pass's places through the range and point rule above
+(`to_t0`), including refusal references `other`. An `other_insert` requires
+`with_group`, which cannot be admitted. A place inside wholly inserted
+text can collapse to its original anchor (L4). Only flat sets allow a
+point `changed` claim. It preserves the record with `in_force = false`
+and grants no permission to the judge or Declared
+(`m4_changed_point_inside_a_live_edit_has_no_force`,
+`m4_claim_wholly_inside_inserted_text`). Existing records stay in original
+coordinates. Copies do not duplicate placed records at destinations.
+The R5 oracle maps the pass positions independently by applying the base,
+compares each kind below and validates the complete result. Surviving
+file references follow the file path even if earlier files disappear
+(`wp464_records_follow_their_file_after_a_hole`).
+
+| Class (R5) | Fields and rule |
+|---|---|
+| Tables | Require equal `plan`, `transform`, `scheme`. Union `subjects` by id with equal entries on overlap. Take the nonempty `rules` table or the common table. A conflict is `Invalid` (`m4_reject_disagreement_in_identity_tables`, `wp464_conflicting_subject_is_invalid`) |
+| Changes | Union `changed` by key, projected place and reason. Recompute `in_force` on the surviving flat edits (`wp464_in_force_is_an_open_overlap`, `wp464_point_claim_inside_a_wider_edit_is_not_in_force`, `wp464_equal_claims_union_once`) |
+| Reports and instances | Union projected `reports` by report. Keep projected `instances` within a flat edit or at a retained refusal site (`wp464_equal_claims_union_once`, `wp464_instance_follows_its_refusal`, `m4_instance_survives_a_wider_live_edit`) |
+| Admitted records | Add all `residue`, `refusals`, `insertions.refusals` and `pins` of a pass with residue, and none from a pass without it. Union by each kind's key. Combine the evidence for equal residue sites and keep the earlier refusal on equal keys. The correspondence between residue and refusal sites remains exact (`m4_generator_makes_both_admission_classes_without_filtering_a_trial`, `m4_one_residue_site_keeps_distinct_refusal_keys`) |
+| Last pass | Take its `basis`, `unparsed` and `counters`, and the maximum `round` (`wp464_round_is_the_maximum`, `m4_later_pass_image_claims_and_last_pass_counters`) |
+| Per-pass outcomes | Omit `kept`, `unresolved`, `unresolved_reasons`, `insertions.kept`, `insertions.unresolved` and `failures`. The pass's edit set retains these outcomes and any unadmitted refusals or pins (`m4_only_the_pass_keeps_its_outcomes`, `m4_unadmitted_refusal_is_only_in_the_pass`) |
+| Emptied | `groups`, `insertions.edits` and `insertions.groups` are empty (`m4_flat_drops_raw_groups_and_disallows_unsettled_and_refused_sets`) |
+
+**Wide oracles beside I4.** Both `m4_wide_i4_with_insertions` and
+`m4_wide_i4_without_insertions` use seed `0x5eed`, three files and three
+passes, with `SLIP_I4_TRIALS` controlling the trial count. Discard invalid
+input layouts before composition. A composition error is a failure. Shrink
+and print a failing pass on its original input. Besides sequential bytes
+(I4), check N, R1 and R5 above and the following laws on every valid case.
+
+| Oracle | Observable equality |
+|---|---|
+| R2a | Compare every field after settling pass 1 and after composing it with the empty flat set |
+| R2b | Force writing out every destination and compare ranges, bytes, spelled and dependent landings, live and cancelled records, edit fields and set records. Only the literal or copy representation can differ |
+| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Match rows by path and compare footprints as below. Exclude only records of the addition itself |
+| R4 | Find every previous live or cancelled origin and every new edit or insertion in the resulting live or cancelled rows |
+| R6 | Composing an empty pass preserves the whole base except for the last-pass fields |
+
+**Irrelevance (R3).** Compare `A` without site `x` and `B` with it.
+In `B`, mark every row naming `x`, at home or in a destination
+carrying it. In the two images together, repeatedly mark any row
+whose footprint touches or overlaps that of a marked row in the
+same file, until no row can be added. Use the least such closure.
+The R3 oracle derives these sets from footprints alone and reports
+the untouched rows compared and the marked counts on each side.
+
+Every untouched row must appear unchanged in the other image, in
+every field. The union of the marked footprints in `A` together with
+`x`'s own footprints must equal the union of marked footprints in
+`B`, with no byte gained or lost. N fixes the resulting spans and R1
+fixes their contents. This permits two former deletions that shared
+a span to split when one starts writing bytes. R4 also applies across
+the comparison. Every former origin must appear on a live or cancelled
+row of `B`. Set records remain equal except for the added site's own
+records (`extra_insertion_splits_the_edd_deletion_without_losing_a_member`,
+`affected_component_follows_consecutive_sites_and_stops_at_a_gap`).
+
+`cargo xtask corpus target run <target> --assert-flatten-i4` forwards
+the flag through corpus migration to `slip migrate run`. The first
+pass composes `flatten(F(0), ES)`. Compare the result against sequential
+apply and against the published overlay blobs, byte for byte. A
+difference fails the run and names the file and first differing byte
+(`wp464_target_run_forwards_the_flatten_assertion`,
+`wp464_migrate_run_checks_flatten_i4`,
+`wp464_corpus_assertion_detects_a_different_overlay`).
+
+Downstream `patch`,
+`Declared.tokens`, and `verify` G-str stringized-argument acceptance operate on
+`F(k)` and its overlay unchanged
+(`m4_downstream_final_patch_two_pass_flat_set`,
+`m4_downstream_declared_tokens_two_pass_flat_set`,
+`m4_downstream_stringized_argument_acceptance_on_two_pass_flat_set`).
+
+#### 8.7.3 Image store object (`IMAG`), map on base image, and mixed-image basis
+
+An **image object** (kind `IMAG`, version 1, section 1 `image`, stored under
+`images/<id>.imag`) records one pass's image:
+`plan`, `pass (>= 1)`, `flat` (`EDTS` id), `overlay` (`OVLY` id), `base`
+(`opt<IMAG id>`, `None` iff `pass == 1`, history only), `declared` (`DECL` id),
+and canonical sorted `residue` (`m4_imag_round_trip_binary_json_and_content_id`,
+`m4_imag_validation_rejects_bad_pass_base_and_residue`,
+`m4_map_job_on_base_image_sees_pass1_bytes_without_chaining`).
+
+A map job on a base image carries `base_image: opt<digest>` in worker Protocol 6
+(`exec.md` §5.2; refused on `Phase::Verify`:
+`s5_2_job_extra_reaches_the_worker`,
+`s5_2_run_with_refuses_what_the_task_refuses`). The map worker reads `IMAG`,
+loads ONLY `IMAG.overlay` over `T(0)` (never reading or chaining `IMAG.base`),
+parses through that single overlay so emitted claims carry the overlay's post
+blob ids, and records `base_image` in `SHRD` critical section 51 (`base_image`,
+Map-only, omitted when `None`:
+`m4_shrd_section_51_base_image_round_trip_and_map_only`,
+`m4_map_job_on_base_image_sees_pass1_bytes_without_chaining`).
+A map job fails if an image has a different content id than requested
+or a named overlay file was read from disk on the final parse
+(`m4_map_refuses_image_stored_under_wrong_id`,
+`m4_map_job_rejects_disk_header_on_final_parse`).
+
+Every shard given to a single `slip_reduce` invocation MUST share the same
+`base_image` (`None`, or the same `Some(id)`), including `Diagnosed` shards.
+Mixing shards from different base images is an **internal consistency error**
+(`ReduceError::Input`), never a site outcome or plan-time refusal
+(`m4_reduce_refuses_mixed_image_basis_none_and_some`,
+`m4_reduce_refuses_mixed_image_basis_two_distinct_images`,
+`m4_mixed_image_basis_across_runs_is_refused`,
+`m4_reduce_refuses_mixed_image_basis_even_when_one_shard_diagnosed`,
+`m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat`).
 
 ## 9. Native rename
 

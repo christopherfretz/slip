@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use slip_model::agreement::{
-    Binding, Declares, How, KeptUse, Named, RebuiltUse, RuleUse, Surplus, Use,
+    Binding, CreatedImport, Declares, How, KeptUse, Named, RebuiltUse, RuleUse, Surplus, Use,
 };
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
@@ -346,6 +346,12 @@ fn raw_rule_use(r: &RuleUse) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
     for m in r.named_more {
         e.uv(m);
     }
+    if !r.created.is_empty() {
+        e.count(r.created.len());
+        for row in &r.created {
+            e.uv(row.rule).digest(&row.declaration).digest(&row.shadow).bool(row.resolved);
+        }
+    }
     (e.into_bytes(), at, kept)
 }
 
@@ -519,6 +525,7 @@ fn map_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -646,6 +653,7 @@ fn verify_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -915,6 +923,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -1815,8 +1824,20 @@ fn binding() -> Binding {
     Binding { overlay: Some(d(0x81)), declared: d(0x82), pre: 3 }
 }
 
+#[test]
+fn wp512_created_imports_round_trip_and_reject_ambiguous_rows() {
+    let row = CreatedImport { rule: 7, declaration: d(1), shadow: d(2), resolved: false };
+    let selected = CreatedImport { rule: 300, resolved: true, ..row };
+    let with = |created| Shard { rule_use: Some(RuleUse { created, ..rule_use() }), ..m2_shard() };
+    round_trip(&with(vec![row, selected]));
+    for rows in [vec![row, row], vec![selected, row], vec![CreatedImport { shadow: d(1), ..row }]] {
+        rejected_at(&with(rows), "sections.rule_use", 48, 0);
+    }
+}
+
 fn rule_use() -> RuleUse {
     RuleUse {
+        created: Vec::new(),
         rules: d(0x83),
         uses: vec![
             Use { rule: 0, via: 2, direct: 0, kept_via: 0 },

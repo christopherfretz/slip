@@ -49,7 +49,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--keep]";
+               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -107,6 +107,8 @@ pub struct Options {
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
+    /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
+    pub assert_flatten_i4: bool,
     pub max_rounds: u64,
     pub residue_budget: Option<u64>,
     pub site_ladders: bool,
@@ -524,6 +526,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut iteration = false;
     let mut reuse_store: Option<PathBuf> = None;
     let mut keep = false;
+    let mut assert_flatten_i4 = false;
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -575,9 +578,20 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 reuse_store = Some(PathBuf::from(v));
             }
             "--keep" if !keep => keep = true,
-            "--site-ladders" | "--judge-rounds" | "--from" | "--to" | "--max-rounds"
-            | "--residue-budget" | "-j" | "--slip" | "--verify-timeout" | "--iteration"
-            | "--reuse-store" | "--keep" => {
+            "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
+            "--site-ladders"
+            | "--judge-rounds"
+            | "--from"
+            | "--to"
+            | "--max-rounds"
+            | "--residue-budget"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--iteration"
+            | "--reuse-store"
+            | "--keep"
+            | "--assert-flatten-i4" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -612,6 +626,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             database: Database::Corpus,
             db_entries_left_out: Vec::new(),
             closed_world: false,
+            assert_flatten_i4,
             plan_only: false,
             iteration,
             reuse_store,
@@ -1191,6 +1206,9 @@ fn execute_run(
     ];
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
+    }
+    if opts.assert_flatten_i4 {
+        m_args.push("--assert-flatten-i4".into());
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);

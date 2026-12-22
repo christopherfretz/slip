@@ -70,6 +70,8 @@ mod wp475_determinate;
 mod wp484_prototypes;
 #[path = "verify/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
+#[path = "verify/wp512_created.rs"]
+mod wp512_created;
 
 use std::collections::BTreeMap;
 use std::io::Read;

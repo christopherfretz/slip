@@ -67,11 +67,15 @@ fn edit_counts(set: &EditSet) -> (usize, usize, usize, u64, usize) {
         // exactly when an earlier one reaches as far.
         ranges.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         let mut reach: Option<u64> = None;
-        for (_, hi) in ranges {
-            if reach.is_some_and(|r| r >= hi) {
+        for (lo, hi) in ranges {
+            if (lo < hi && reach.is_some_and(|r| r >= hi))
+                || (lo == hi && reach.is_some_and(|r| r > lo))
+            {
                 nested += 1;
             }
-            reach = Some(reach.map_or(hi, |r| r.max(hi)));
+            if lo < hi {
+                reach = Some(reach.map_or(hi, |r| r.max(hi)));
+            }
         }
     }
     for e in &set.insertions.edits {
@@ -418,9 +422,7 @@ pub fn edit_set_exempt_details(
     if set.instances.is_empty() {
         return;
     }
-    let edited = |p: &slip_model::edits::Place| {
-        set.edits.binary_search_by(|e| (e.file, e.lo, e.hi).cmp(&(p.file, p.lo, p.hi))).is_ok()
-    };
+    let edited = |p: &slip_model::edits::Place| set.edited_instance(p);
     let mut at: Vec<(bool, slip_model::edits::Place)> =
         set.instances.iter().map(|s| (edited(&s.instance.place), s.instance.place)).collect();
     at.dedup();

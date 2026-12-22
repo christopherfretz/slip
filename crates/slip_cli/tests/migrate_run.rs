@@ -47,13 +47,17 @@ fn slip_bin() -> PathBuf {
 }
 
 fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
+    write_cdb_standard(dir, compiler, files, "c++20")
+}
+
+fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &str) -> PathBuf {
     let dir_s = dir.to_string_lossy();
     let cc = compiler.to_string_lossy();
     let mut entries = Vec::new();
     for f in files {
         let abs = format!("{dir_s}/{f}");
         entries.push(format!(
-            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
+            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std={standard}\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
         ));
     }
     let db = dir.join("compile_commands.json");
@@ -843,6 +847,45 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // WP-255: the one edited observer verifies; the alias reader is frozen.
     assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(1));
     assert_eq!(get_field(&rep, "not_verified"), Some(&Value::Array(vec![])), "{rep:?}");
+}
+
+#[test]
+fn wp464_migrate_run_checks_flatten_i4() {
+    let root = test_root("wp464-i4");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let source = "namespace legacy { int f() { return 1; } }\nint g() { return legacy::f(); }\n";
+    fs::write(src.join("a.cpp"), source).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let summary = root.join("summary.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--assert-flatten-i4",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+    ]);
+    for (flag, value) in [
+        ("--patch", root.join("change.patch")),
+        ("--db", cdb),
+        ("--owned", src.clone()),
+        ("--store", root.join("store")),
+        ("--rounds-dir", root.join("rounds")),
+        ("--summary", summary.clone()),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{stdout} {stderr}");
+    let result = json::parse(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(get_field(unit(&result, "a.cpp"), "final_map_failed"), Some(&Value::Bool(false)));
+    assert!(fs::read_to_string(root.join("change.patch")).unwrap().contains("acme"));
+    assert_eq!(fs::read_to_string(src.join("a.cpp")).unwrap(), source);
 }
 
 #[test]
@@ -2511,6 +2554,8 @@ mod wp438_judge;
 mod wp463_ladders;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
+#[path = "migrate_run/wp512_created.rs"]
+mod wp512_created;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -3193,6 +3238,12 @@ mod wp463_withdraw;
 
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
+
+#[path = "migrate_run/wp539_using_definition.rs"]
+mod wp539_using_definition;
+
+#[path = "migrate_run/wp532.rs"]
+mod wp532;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;

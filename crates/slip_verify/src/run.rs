@@ -47,6 +47,7 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
+mod created;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -998,9 +999,11 @@ struct ReadOnlyCutFold {
     all: CutFiles,
     /// The cutter's files folded only over the shards of `mismatch` or
     /// stale observers that listed it: the text note's lists (§9.4, PR #69
-    /// fix round 4). Whether an observer is `mismatch` or stale is final
-    /// when its shard is added, so this fold is order-independent too.
+    /// fix round 4).
     affected: CutFiles,
+    /// Staleness due to a created import can be discharged by a later
+    /// reader. Include these files only if that reader stays affected.
+    pending: Vec<(u64, slip_model::ownership::ReadOnlyCut)>,
 }
 
 /// One cutter's `entered` and `tainted` files, folded over some shards
@@ -1242,6 +1245,7 @@ pub struct Report {
     /// The stale pairs by `(rule, plan position)`.
     stale: BTreeMap<(u64, u64), StaleAt>,
     stale_count: usize,
+    imports: created::Imports,
     /// `stale` flattened, made on demand and dropped by `add`.
     stale_flat: OnceCell<Vec<Stale>>,
     /// The fold's outcomes, made on demand and dropped by `add`.
@@ -1464,6 +1468,7 @@ impl Report {
             overlay: None,
             stale: BTreeMap::new(),
             stale_count: 0,
+            imports: created::Imports::default(),
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
@@ -2152,6 +2157,7 @@ impl Report {
                         ));
                     }
                     named_agrees(u)?;
+                    self.check_imports(u)?;
                 }
                 None => {}
             }
@@ -2333,6 +2339,7 @@ impl Report {
     /// each with its reason as the message. The `rule_use` and `spellings` of an `ok` shard the state table
     /// accepts with a verdict (`verified`, `mismatch`, `unverifiable`) are
     /// read: a stale pair for every `Use` with `direct` or `kept_via` not 0
+    /// after discharging used created imports (§9.2, WP-512)
     /// (WP-111: for a namespace rule too; `kept_via` is never not 0 for
     /// another kind, and would be stale if it were); every rule with a use
     /// is used; every kept key it names is seen by one more observer. The fold reads the
@@ -2528,7 +2535,9 @@ impl Report {
         if let (Some(stale), Some(cuts)) = (read, ours.and_then(|s| s.read_only_cuts.as_ref()))
             && (stale || state == State::Mismatch)
         {
-            self.fold_read_only_cuts_affected(cuts);
+            let pending = state != State::Mismatch
+                && ours.and_then(|s| s.rule_use.as_ref()).is_some_and(|u| !u.created.is_empty());
+            self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
@@ -3015,6 +3024,10 @@ impl Report {
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             is_stale = self.fold_rule_use(index, observer, main, u);
+            if !u.created.is_empty() {
+                self.fold_imports(index, u, s);
+                is_stale = u.uses.iter().any(|x| self.stale.contains_key(&(x.rule, index)));
+            }
         }
         // WP-143 Item 5: informational surplus counts over `verified` and
         // `mismatch` shards, folded per rule.
@@ -5177,9 +5190,18 @@ impl Report {
     /// cutter's `affected` files, the text note's lists (§9.4; PR #69 fix
     /// round 4). Called after [`Report::fold_read_only_cuts`] for the same
     /// shard, so every cutter has its slot.
-    fn fold_read_only_cuts_affected(&mut self, section: &slip_model::ownership::ReadOnlyCuts) {
+    fn fold_read_only_cuts_affected(
+        &mut self,
+        section: &slip_model::ownership::ReadOnlyCuts,
+        pending: Option<u64>,
+    ) {
         for c in &section.cuts {
-            self.read_only_cuts.entry(c.file.clone()).or_default().affected.add(c);
+            let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
+            if let Some(index) = pending {
+                slot.pending.push((index, c.clone()));
+            } else {
+                slot.affected.add(c);
+            }
         }
     }
 
@@ -5243,7 +5265,12 @@ impl Report {
             let mut details = Vec::new();
             // The lists fold only the shards of `mismatch` or stale
             // observers (`affected`), the scope the note names (§9.4).
-            let a = &c.affected;
+            let mut a = std::borrow::Cow::Borrowed(&c.affected);
+            for (index, cut) in &c.pending {
+                if affected(index) {
+                    a.to_mut().add(cut);
+                }
+            }
             if !a.entered.is_empty() || unknown {
                 details.push(format!(
                     "entered: {}",

@@ -275,6 +275,7 @@ impl Run {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
     }
 
@@ -299,6 +300,7 @@ impl Run {
         inputs.sort_by(|a, b| a.path.cmp(&b.path));
         if !self.declared.rules().is_empty() {
             s.rule_use = Some(RuleUse {
+                created: Vec::new(),
                 rules: self.declared.rules().id(),
                 uses: uses.to_vec(),
                 kept: vec![],
@@ -494,6 +496,7 @@ pub fn set(f: SetFacts) -> EditSet {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     let refusal = |cause, file, subject| Refusal {
         cause,

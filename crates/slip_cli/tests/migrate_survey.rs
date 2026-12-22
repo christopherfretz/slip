@@ -1497,7 +1497,7 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
         rebuilt: vec![],
     };
     let files_id = store.publish_blob(&ownership.to_bytes()).unwrap();
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
     let mut opts = Options::new(1, Config::with_budget(0));
     opts.image_identity =
         Some(ImageIdentity { dev: orig_meta.dev(), ino: orig_meta.ino(), digest: orig_digest });
