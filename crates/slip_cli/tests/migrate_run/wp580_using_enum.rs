@@ -496,3 +496,41 @@ fn wp580_limit_a_using_enum_that_stays_in_the_root_is_reported() {
     assert_eq!(get_str(&run.report, "verdict"), Some("not_verified"), "{:?}", run.report);
     assert_eq!(run.stale(), ["legacy::E", "legacy::a"], "{:?}", run.report);
 }
+
+/// The forms the Limits text gets wrong: a function in the same block of the root
+/// as the enumeration and the declaration, and the enumeration in another opening
+/// than a `using enum`. The `using enum` moves in the second round, so the refused
+/// name has no pin, the observer is frozen and nothing is published; with
+/// `using E::a;` the function moves and the image is verified.
+#[test]
+fn zz_wp580_limit_a_using_enum_that_leaves_the_block_of_its_enumeration() {
+    let (e, k) = ("enum class E { a = 4 };", "int k() { return 0; }");
+    let other = "namespace other { using legacy::a; }";
+    for (tag, declaration) in INTRODUCED {
+        let block = format!("namespace legacy {{ {e} {declaration} {k} }}\n");
+        let apart = format!(
+            "namespace legacy {{ {e} }}\n{APART}namespace legacy {{ {declaration} }}\n\
+             {other}\n{APART}namespace legacy {{ {k} }}\n"
+        );
+        for (form, source, name, cause) in [
+            ("block", format!("{block}{other}"), "other::a", "route_unseen"),
+            ("block-comment", block, "legacy::/*c*/a", "comment_in_name"),
+            ("apart", apart, "other::a", "route_unseen"),
+        ] {
+            let tag = format!("leaves-{form}-{tag}");
+            let run = ran(&tag, &[], &source, &format!("{name}) + legacy::k("), "");
+            if declaration == "using enum E;" {
+                assert_eq!(run.patch, "", "{tag}");
+                assert_eq!(run.stop(), "verify_rejected", "{tag}: {:?}", run.summary);
+                assert_eq!(run.pins_added(), 1, "{tag}: {:?}", run.summary);
+                assert_eq!(run.no_unit_holder()[1], Some(1), "{tag}: {:?}", run.summary);
+                assert_eq!(run.frozen(), Some((cause, 2)), "{tag}: {:?}", run.summary);
+            } else {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                let main = format!("int main() {{ return static_cast<int>({name}) + acme::k(); }}");
+                assert_eq!(run.added().last(), Some(&main.as_str()), "{tag}: {}", run.patch);
+                wp343_verified(&tag, &run.report, &run.patch);
+            }
+        }
+    }
+}
