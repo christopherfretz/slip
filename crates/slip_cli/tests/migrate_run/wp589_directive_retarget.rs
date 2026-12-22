@@ -2,6 +2,7 @@
 //! retarget alone (WP-589).
 use super::wp329_retained_spelling::verify;
 use super::*;
+use slip_model::EditSet;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const DECL: &str = "#pragma once\nnamespace llvm { namespace sys { int f(); } }\n";
@@ -43,8 +44,8 @@ fn run(tag: &str, [from, to]: [&str; 2], files: &[(&str, &str)], ladders: bool) 
     for (name, text) in files {
         fs::write(src.join(name), text).unwrap();
     }
-    let mut mains: Vec<_> =
-        files.iter().filter(|f| f.0.ends_with(".cpp")).map(|f| f.0.to_owned()).collect();
+    let is_main = |name: &str| Path::new(name).extension() == Some("cpp".as_ref());
+    let mut mains: Vec<_> = files.iter().filter(|f| is_main(f.0)).map(|f| f.0.to_owned()).collect();
     mains.sort();
     let names: Vec<_> = mains.iter().map(String::as_str).collect();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &names);
@@ -325,6 +326,35 @@ fn stays(tag: &str, files: &[(&str, &str)]) {
         let (code, report) = ran.verified();
         assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{report:?}");
     }
+}
+
+/// A retarget that is not written is listed: the edit set of the round holds a
+/// note at the directive's target, and the reader is planned like any other.
+#[test]
+fn wp589_a_retarget_that_is_not_written_is_noted_in_the_edit_set() {
+    let source = "#include \"a.h\"\nnamespace p { using namespace llvm;\n#include \"u.h\"\nint g() { return f(); } }\n\
+                  namespace q { using namespace o;\n#include \"u.h\"\nint g() { return e(); } }\n\
+                  int main() { return p::g() + q::g(); }\n";
+    let files =
+        [("a.h", DECL2), ("d.cpp", BODY2), ("u.h", "using namespace sys;\n"), ("m.cpp", source)];
+    let ran = run("noted", LL, &files, false);
+    let first = &rounds_of(&ran.summary)[0];
+    assert_eq!(get_str(first, "edit_set_state"), Some("accepted"), "{first:?}");
+    let id = Digest::from_hex(get_str(first, "edit_set_id").unwrap()).unwrap();
+    let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
+    let set =
+        EditSet::from_bytes(&store.read_object(Object::EditSet, &id).unwrap().unwrap()).unwrap();
+    let notes: Vec<_> = set
+        .reports
+        .iter()
+        .filter(|r| r.report.message.starts_with(b"directive_retarget_unavailable: "))
+        .map(|r| {
+            let at = r.report.place.unwrap();
+            let path = &set.files[usize::try_from(at.file).unwrap()].path;
+            (path.ends_with(b"/u.h"), at.lo, at.hi, r.report.message.as_slice())
+        })
+        .collect();
+    assert_eq!(notes, [(true, 16, 19, &b"directive_retarget_unavailable: 0"[..])]);
 }
 
 /// One reader includes the text twice, and there it names two namespaces: the
