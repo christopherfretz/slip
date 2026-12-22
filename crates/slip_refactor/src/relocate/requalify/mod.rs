@@ -17,7 +17,7 @@ pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
 mod spell;
-mod udir;
+pub(super) mod udir;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -46,7 +46,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
-pub use udir::{VISIBILITY_NOTE, VisibilityArm};
+pub use udir::{VISIBILITY_NOTE, VisibilityArm, guarded_nomination};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};

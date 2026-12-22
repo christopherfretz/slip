@@ -130,3 +130,100 @@ fn wp482_discover_places_keyless_deduction_guide() {
     let source = "#include \"h.h\"\nauto use() { return legacy::Box(1); }\n";
     check_census(&header, source, guide, "legacy::Box");
 }
+
+#[test]
+fn wp501_written_snapshot_preserves_fact_bytes_and_only_lists_real_friends() {
+    check_written_snapshot("wp501-written-friends", "");
+}
+
+#[test]
+fn wp500_written_directive_and_friend_roundtrip_together() {
+    check_written_snapshot("wp500-written-both", "using namespace legacy;\n");
+}
+
+fn check_written_snapshot(case: &str, directive: &str) {
+    use slip_reduce::fold::Physical;
+
+    const HEADER: &str = "namespace legacy { struct H { friend class K; }; int f() { extern int bx; return bx; } }\n";
+    let source = format!(
+        "#include \"h.h\"\n{directive}legacy::H h; int caller() {{ return legacy::f(); }}\n"
+    );
+    let scratch = Scratch::in_test_root_or_temp(case).unwrap();
+    let tree =
+        Tree::new(&scratch, "case", &[("h.h", HEADER.as_bytes()), ("a.cpp", source.as_bytes())])
+            .unwrap();
+    let observer = tree.observer("a.cpp", "c++20", &[]);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let own = Ownership {
+        owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+    options.written = true;
+    options.odr_uses = true;
+    options.lookups = true;
+    let (_, result) = tree
+        .parse(&observer, &options, |unit| {
+            assert_eq!(unit.errors(), 0);
+            let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
+            let rules = RuleTable::new(vec![rule.to_key_rule()]).unwrap();
+            let files = ReadOnlyFiles::new(Some(&own), unit.sm(), &path);
+            let input = slip_digest::Input {
+                ast: unit.ast(),
+                sm: unit.sm(),
+                subject_path: &path,
+                inclusions: unit.inclusions(),
+            };
+            let digest = slip_digest::digest(&input, &digest_options(&rules, &files));
+            let plain = extract_with_declarations(unit, &digest, &rule, &own, &path, None).unwrap();
+            let mut written = Vec::new();
+            let recorded =
+                extract_with_declarations(unit, &digest, &rule, &own, &path, Some(&mut written))
+                    .unwrap();
+            // Compare the entire map, including each encoded blob and its content id.
+            assert_eq!(recorded.blobs, plain.blobs);
+            let (header, _) =
+                plain.blobs.values().find(|(blob, _)| blob.file.ends_with(b"/h.h")).unwrap();
+            let ownership =
+                OwnershipFact::from_bytes(header.row(FACT_KIND_OWNERSHIP).unwrap()).unwrap();
+            let key = |name: &str| {
+                ownership
+                    .entities
+                    .iter()
+                    .chain(&ownership.local)
+                    .find(|e| e.name.split('(').next() == Some(name))
+                    .unwrap_or_else(|| panic!("{name} absent from {ownership:?}"))
+                    .key
+            };
+            let members = MembersFact::from_bytes(header.row(FACT_KIND_MEMBERS).unwrap()).unwrap();
+            let [root] = members.openings.as_slice() else { panic!("{members:?}") };
+            // Both declarations genuinely participate in placement, but
+            // only K was written by a class, before block ties were added.
+            for (name, text) in [("legacy::K", "friend class K;"), ("bx", "extern int bx;")] {
+                let at = HEADER.find(text).unwrap() as u64;
+                assert!(
+                    root.members.iter().any(|m| m.key == key(name) && (m.lo..m.hi).contains(&at))
+                );
+            }
+            let mut table = Physical::default();
+            table.add_written(&written).unwrap();
+            if directive.is_empty() {
+                assert!(table.directives.is_empty());
+            } else {
+                let lo = source.find(directive).unwrap() as u64;
+                let hi = lo + directive.trim_end().len() as u64;
+                let names = &table.directives[&observer.main.path][&(lo, hi)];
+                assert_eq!(names.len(), 1);
+                let &(a, b, _, _) = names.first().unwrap();
+                assert_eq!(&source[a as usize..b as usize], "legacy");
+            }
+            assert_eq!(
+                table.friend_writers,
+                BTreeMap::from([(key("legacy::K"), BTreeSet::from([key("legacy::H")]))])
+            );
+        })
+        .unwrap();
+    result.expect("full parse");
+}
