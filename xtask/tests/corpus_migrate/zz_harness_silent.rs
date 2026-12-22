@@ -448,3 +448,40 @@ fn zz_a_pattern_waiver_does_not_cover_a_mismatch() {
     ])]);
     assert_eq!(grade(&report), None);
 }
+
+/// The run's own verdict has to follow from its rows. A report that breaks
+/// this gives no grade, so it is refused and not read as one without grades.
+#[test]
+fn zz_a_run_verdict_against_its_rows_is_refused() {
+    let row = |state: &str| {
+        object(&[
+            ("observer", Value::Str("a".into())),
+            ("state", Value::Str(state.into())),
+            ("message", Value::Str("m".into())),
+            ("findings", Value::Int(1)),
+            ("indeterminate", Value::Int(0)),
+        ])
+    };
+    let failed = |verdict: &str, n, rows| {
+        let mut report = verify_report(&["a"], 1, n, verdict, false, rows);
+        *edit_field(&mut report, "run_wide_failure") = Value::Bool(true);
+        report
+    };
+    let accepted: Vec<_> = [
+        ("verified, run-wide failure", failed("verified", 1, vec![])),
+        ("incomplete, run-wide failure", failed("incomplete", 1, vec![])),
+        (
+            "incomplete, a rejection",
+            verify_report(&["a"], 1, 0, "incomplete", false, vec![row("mismatch")]),
+        ),
+        (
+            "verified, a rejection",
+            verify_report(&["a"], 1, 0, "verified", false, vec![row("mismatch")]),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, report)| parse_fixture_verdicts(report, &[&summary_unit("a")]).is_some())
+    .map(|(name, _)| name)
+    .collect();
+    assert!(accepted.is_empty(), "read: {accepted:?}");
+}
