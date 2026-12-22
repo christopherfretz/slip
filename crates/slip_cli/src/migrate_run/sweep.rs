@@ -1488,6 +1488,7 @@ mod tests {
 mod physical_tests {
     mod holds;
     mod wraps;
+    mod zz_review_r7;
     use super::*;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
     use slip_reduce::fold::{Physical, Written};
