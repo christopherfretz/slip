@@ -1,0 +1,191 @@
+diff --git a/crates/slip_digest/src/operands/ledger.rs b/crates/slip_digest/src/operands/ledger.rs
+index ce7e4d30ea..57aa49fab4 100644
+--- a/crates/slip_digest/src/operands/ledger.rs
++++ b/crates/slip_digest/src/operands/ledger.rs
+@@ -618,7 +618,11 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
+     // Drop `friends` before building spec rows and `holder_ranges` to lower
+     // peak memory (WP-210).
+     drop(friends);
++    let evidence = crate::subst::outcomes::mut_evidence_rows(refs);
+     for (sid, s) in refs.specs() {
++        if evidence.contains(&sid) {
++            continue;
++        }
+         let Some(entity) = spec_takes_part(ast, s) else { continue };
+         // A row that names nothing is decided as a joined entry is: met
+         // by an expression at its location, deferred, or written.
+diff --git a/crates/slip_digest/src/subst/outcomes.rs b/crates/slip_digest/src/subst/outcomes.rs
+index 92f249a824..fc5ad810db 100644
+--- a/crates/slip_digest/src/subst/outcomes.rs
++++ b/crates/slip_digest/src/subst/outcomes.rs
+@@ -133,6 +133,9 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
+     let ast = w.ast;
+     let refs = &ast.written_refs;
+     let Some(index) = w.subst_index.take() else { return Vec::new() };
++    if let Some(dir) = std::env::var_os("SLIP_MUT_DUMP") {
++        mut_dump(w, &index, std::path::Path::new(&dir));
++    }
+     let keys: FastMap<_, _> = written
+         .iter()
+         .filter_map(|u| Some((u.part.as_deref()?.substitution.as_ref()?.key?, u)))
+@@ -143,10 +146,14 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
+         let Some(part) = u.substitution() else { continue };
+         let Some(id) = part.key else { continue };
+         let h = ast.subst_key_outcome_handles(id, w.sm);
+-        let membership = index.key_membership(id);
++        let mut membership = index.key_membership(id);
++        if mut_evidence(refs, &index, id) {
++            membership = KeyOutcomeMembership::EvidenceOnly;
++        }
+         let outcome =
+             (!matches!(membership, KeyOutcomeMembership::EvidenceOnly)).then(|| project(w, &h));
+-        let unplaced = unplaced(membership, refs.subst_place_incomplete(id))
++        let direct = refs.subst_place_incomplete(id).filter(|_| !mut_evidence(refs, &index, id));
++        let unplaced = unplaced(membership, direct)
+             .map(|reason| format!("{reason:?}"));
+         let mut places = Vec::new();
+         for &(owner, role) in index.key_owners(id) {
+@@ -190,6 +197,96 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
+     result
+ }
+ 
++/// MUTANT (WP-575): a word of `SLIP_MUT`.
++fn mutant(word: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|x| x == word))
++}
++
++/// MUTANT (WP-575): Kiln records `k` as reached only by candidates that were
++/// not chosen: evidence only, or (`marks`) marked.
++pub(crate) fn mut_evidence(
++    refs: &slip_kiln::kiln::ast::written_refs::WrittenRefs,
++    index: &slip_kiln::kiln::ast::written_refs::SubstOutcomeIndex,
++    k: slip_kiln::kiln::ast::written_refs::SubstKeyId,
++) -> bool {
++    index.key_membership(k) == KeyOutcomeMembership::EvidenceOnly
++        || (mutant("marks") && !refs.subst_discard_marks(k).is_empty())
++}
++
++/// MUTANT (WP-575): the template-keyed rows every maker of which is such a
++/// key (`opsev`).
++pub(crate) fn mut_evidence_rows(
++    refs: &slip_kiln::kiln::ast::written_refs::WrittenRefs,
++) -> std::collections::HashSet<slip_kiln::kiln::ast::written_refs::SpecRefId> {
++    if !mutant("opsev") {
++        return std::collections::HashSet::new();
++    }
++    let index = refs.subst_outcome_index();
++    refs.specs()
++        .filter(|(id, r)| {
++            let made = refs.subst_spec_made_by(*id);
++            r.unkeyed == 0 && !made.is_empty() && made.iter().all(|&k| mut_evidence(refs, &index, k))
++        })
++        .map(|(id, _)| id)
++        .collect()
++}
++
++/// MUTANT (WP-575): writes what Kiln records.
++fn mut_dump(
++    w: &Walk<'_>,
++    index: &slip_kiln::kiln::ast::written_refs::SubstOutcomeIndex,
++    dir: &std::path::Path,
++) {
++    use std::fmt::Write as _;
++    let ast = w.ast;
++    let refs = &ast.written_refs;
++    let cx = slip_kiln::kiln::ast::written_refs::SubstOutcomeContext::new(ast, w.sm, None);
++    let name = |d| slip_kiln::kiln::ast::written_refs::WrittenRefs::discard_candidate_name(ast, d);
++    let mut out = String::new();
++    let mem = |k| format!("{:?}", index.key_membership(k));
++    for (k, _) in refs.subst_keys() {
++        let i = k.index();
++        let _ = write!(out, "KEY {i} {} [{}]", mem(k), cx.key_identity(k).header);
++        for (o, r) in index.key_owners(k) {
++            let _ = match o {
++                SubstKeyOwner::Key(p) => write!(out, " owner={r:?}:key{}", p.index()),
++                SubstKeyOwner::Place(p) => write!(out, " owner={r:?}:{p:?}"),
++                _ => write!(out, " owner=?"),
++            };
++        }
++        let _ = write!(out, " incomplete={:?} marks=[", refs.subst_place_incomplete(k));
++        for (_, t) in refs.subst_discard_marks(k) {
++            let t = refs.discard_trial(*t);
++            let _ = write!(
++                out,
++                "{} at {:?}; ",
++                name(t.candidate),
++                t.place
++            );
++        }
++        let _ = writeln!(out, "] more={}", refs.subst_discard_more(k));
++    }
++    for (id, r) in refs.specs() {
++        let Some(kind) = refs.spec_template_keyed(id) else { continue };
++        let e = r.entity.map(name);
++        let _ = write!(
++            out,
++            "ROW {} spec={} entity={} kind={kind} unkeyed={} makers=",
++            id.index(),
++            name(r.spec),
++            e.unwrap_or_default(),
++            r.unkeyed
++        );
++        for k in refs.subst_spec_made_by(id) {
++            let _ = write!(out, "key{}:{} ", k.index(), mem(*k));
++        }
++        out.push('\n');
++    }
++    out.push_str(&refs.dump(ast, w.sm, None));
++    let n = std::fs::read_dir(dir).map_or(0, Iterator::count);
++    let _ = std::fs::write(dir.join(format!("{n}-{}.txt", std::process::id())), out);
++}
++
+ #[cfg(test)]
+ #[path = "projection.rs"]
+ mod projection;
+diff --git a/crates/slip_verify/src/compare.rs b/crates/slip_verify/src/compare.rs
+index 85085c1ab4..74b84f680a 100644
+--- a/crates/slip_verify/src/compare.rs
++++ b/crates/slip_verify/src/compare.rs
+@@ -1330,6 +1330,11 @@ pub fn compare_groups_full(
+ }
+ 
+ /// §4 step 3 and step 2r over the derived multiset `V`.
++/// MUTANT (WP-575): `SLIP_MUT` is a comma list of the refusals to lift.
++fn mutant(word: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|x| x == word))
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn compare_derived(
+     derived: &[(Digest, &[Occ<'_>], &[Occ<'_>])],
+@@ -1348,7 +1353,13 @@ fn compare_derived(
+     let mut operands_one_sided = 0u64;
+     for &(key, pk, qk) in derived {
+         if let Some(equal) = substitutions::equal(relaxed, key, pk, qk) {
+-            if !equal {
++            if !equal && mutant("keys1") && (pk.is_empty() || qk.is_empty()) {
++                equal_outcomes.push(EqualOutcome {
++                    key,
++                    strict_change: Some(("Mutant", "keys1".to_owned())),
++                });
++                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
++            } else if !equal {
+                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+             } else if pk.iter().chain(qk).any(|o| o.indeterminate) {
+                 equal_outcomes.push(EqualOutcome { key, strict_change: None });
+@@ -1374,6 +1385,15 @@ fn compare_derived(
+             continue;
+         }
+         let (r, a) = differences(pk, qk);
++        if pk.iter().chain(qk).any(|o| o.operand)
++            && ((mutant("ops2") && !r.is_empty() && !a.is_empty())
++                || (mutant("ops1") && r.is_empty() != a.is_empty()))
++        {
++            equal_outcomes.push(EqualOutcome {
++                key,
++                strict_change: Some(("Mutant", "ops".to_owned())),
++            });
++        }
+         match (r.is_empty(), a.is_empty()) {
+             (true, true) => {}
+             (false, false) => {
