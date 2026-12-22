@@ -116,6 +116,13 @@ pub(super) enum Target {
 }
 
 impl Target {
+    fn site(&self) -> Option<&Site> {
+        match self {
+            Self::Edited(at) | Self::Unedited(at) => Some(at),
+            Self::Unit(_) | Self::Unattributed => None,
+        }
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Self::Edited(_) => "edited",
@@ -481,7 +488,7 @@ fn mark(m: &Mark) -> Value {
     ])
 }
 
-fn finding_detail(f: &Finding) -> Value {
+pub(super) fn finding_detail(f: &Finding) -> Value {
     json_obj(vec![
         ("kind", Value::Str(format!("{:?}", f.kind))),
         ("key", f.key.as_ref().map_or(Value::Null, digest)),
@@ -491,7 +498,7 @@ fn finding_detail(f: &Finding) -> Value {
     ])
 }
 
-fn diagnostic_detail(d: &Diagnostic) -> Value {
+pub(super) fn diagnostic_detail(d: &Diagnostic) -> Value {
     let sites = d
         .sites
         .iter()
@@ -582,6 +589,10 @@ pub(super) struct Round {
     pub units: BTreeMap<Digest, &'static str>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
+    /// The sites of each reader's diagnostics and findings, by their
+    /// index in the evidence.
+    pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
+    pub finding_sites: BTreeMap<(Digest, usize), Site>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -672,6 +683,9 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                if let Some(at) = target.site() {
+                    self.finding_sites.insert((id, i), at.clone());
+                }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
@@ -723,6 +737,7 @@ impl Round {
                     fields.push(("hit_count".into(), json_u64(hits.len() as u64)));
                 }
                 if hits.len() > 1 {
+                    self.diagnostic_sites.insert((id, ordinal), hits.clone());
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
                     for at in hits {
@@ -732,6 +747,9 @@ impl Round {
                     continue;
                 }
                 target = Target::Edited(hits.into_iter().next().unwrap());
+            }
+            if let Some(at) = target.site() {
+                self.diagnostic_sites.insert((id, ordinal), BTreeSet::from([at.clone()]));
             }
             if first {
                 self.first.insert(id, target.clone());
