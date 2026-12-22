@@ -578,3 +578,6 @@ fn wp589_a_block_scope_nominee_nothing_is_found_through_is_not_compared() {
         assert_eq!(ran.verified().0, 0, "{tag}");
     }
 }
+
+#[path = "zz_directive_retarget_probes.rs"]
+mod zz_directive_retarget_probes;
