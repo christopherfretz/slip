@@ -248,3 +248,29 @@ cargo test -p xtask --test corpus_migrate -- wp550_harness wp463_harness
 | 54 · `5a815b9eb` | Added requester-aware placement. HashBuilder cleared and Function fell to 9 at J2. The aliases were then removed, detailed below |
 
 **Controls.** Keep `wp552_type_and_operator_stay_in_one_trial`, `wp552_hidden_friend_never_splits`, the unchanged old driver, closure-over-cap, growth-once, generated definition and opening twins. The old base-only guard was killed by `wp552_pin_replan_recovers_the_accepted_follower_over_a_base_only_site`. Owner, reader, ambiguity, fresh offer, joined, claimed and dropped mutations were killed by `wp552_replay_requires_the_same_directive_owner_and_nominating_reader`. The later checks are `wp552_pin_trial_keeps_the_file_scope_pair_requested_by_rebuilt_uses`, `wp552_pair_replay_uses_the_directive_record_and_requires_a_free_slot` and `wp552_lost_and_retired_elements_are_distinct_at_the_trial_gate`. Mutate back to requiring a spelling ladder for every pair and check that the real trial fails. Keep occupied-slot, vanished-directive and genuinely retired-nominee controls.
+
+The no-anchor mutation was also run on WP-552 tree `a3553277a`. It made `wp552_pin_trial_keeps_the_file_scope_pair_requested_by_rebuilt_uses` fail at `wp552.rs:353` with `trial_declined=lost_element` and null verify round. The restored tree passed the focused run, strict CLI checks, formatting, lint and preflight.
+
+## WP-553 · #412 · narrow round 7
+
+`handover/wp553` **bd52b850399293cf7470b4f5d704b3250b3dd6c8** is one commit on `7e215d4612d79d4562eb35aeab33f8d9a1da6912` (round 6). Use that single change on `work/553-pending`. Defer the main merge to landing. Paths below are relative to `crates/slip_cli/src/migrate_run/`.
+
+| Finding | In the snapshot | Evidence |
+| --- | --- | --- |
+| F19 | `pending/tests/files.rs:22,40,56` | `wp553_equal_spans_in_two_files_are_two_edits` kills comparing only offsets in `old != point`. `wp553_an_opener_at_the_same_offsets_of_another_file_accounts_for_nothing` kills offset-only opener equality. `wp553_a_charge_at_the_same_offsets_of_another_file_accounts_for_nothing` kills dropping the file from `g.source(image) == source`. |
+| F20 | `pending/tests/reports.rs:221` | `wp553_section_52_must_hold_exactly_the_causes_of_section_44` compares strict subsets in both directions (skipped alone vs other and skipped). Replacing `causes.into_iter().eq(&p.pending.causes)` by either one-way containment failed separately. |
+| F21 | `passes.rs:100`, `blame.rs:50`, `pending/tests/reports.rs:362` | Removed the redundant check of the very row just observed. `check_pending` is test-only. Independently malformed adoption digest and applied data remain controls. Remove the obsolete claim of production status-70 fault injection from the PR text. |
+| F22 | Accepted separately | No change in round 7. |
+
+Preserve the pass distinction from round 6. Intermediate comparison reads the adopted input survey. Flat final and replay comparisons read T(0). Reading T(0) mid-pass and reading adopted offsets at the final gate are opposite faults.
+
+**Checks at bd52b8503.** Formatting, 40 focused tests, all five independent mutant failures with source restored, 329 library tests and 99 selected migration tests passed. Strict checking was interrupted. Lint and preflight remained. Run `cargo clippy -p slip_cli --all-targets -- -D warnings`, `cargo xtask lint`, `cargo xtask ci --step preflight`. Reproduce coverage with `cargo test -p slip_cli --lib -- migrate_run::pending` and `cargo test -p slip_cli --test migrate_run -- wp553 wp477 wp476 wp474 wp471 wp466`. Confirm the PR tip still equals the parent before fast-forwarding. Update the PR evidence and verify all nine hosted jobs on the exact tip before submitting round 7 once.
+
+### Landing rehearsal only
+
+`handover/wp553-landing` **c8c50daec7ba989285dcee208e49a79f14d4aa5a** merges **round 6** with `1e23e3be7`. It excludes bd52b8503. Only the whitespace check ran. Recreate these three resolutions on the eventual reviewed head and landing base.
+
+* `blame.rs:33–36` keeps main’s public stringized, directives and directive_sites indexes. Keep the private typed `pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>` to distinguish missing evidence.
+* `passes.rs:493` creates one named `verify_diagnostics::Evidence` for placement. Pass `Some(&mut placement)` alongside the sites and `super::pending::survey(basis.tracks)` for T(0). Use the returned verdict.
+* `sweep.rs:1446–1450` uses `self.survey.pending(id)` in the pass. Preserve `pending = Some(round)` for the checkpoint flush. Omit the second `publication::verdict_of` classification.
+
