@@ -12,7 +12,7 @@ pub use search::run;
 mod ledger;
 pub use ledger::{Decision, Ledger};
 #[path = "protocol/report.rs"]
-mod report;
+pub(super) mod report;
 pub use report::report;
 
 pub type Digest = [u8; 32];

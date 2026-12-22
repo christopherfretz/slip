@@ -84,6 +84,9 @@ pub(super) struct Choice {
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
     pub introduction: Option<Site>,
+    // A failed single-kind request can finish as no_subject. Its record
+    // may be deduplicated, but each requesting site needs this exact skip.
+    pub skipped: Option<Value>,
 }
 
 // A provisional comparison cannot spend a pin. Retain why earlier
@@ -705,8 +708,12 @@ impl Trials {
         if !allow_pin && matches!(kind, "hard_pin" | "macro_body") && !keys.is_empty() {
             return Selection::Deferred(skipped);
         }
-        let choice =
+        let reason = replay_only.and_then(|wanted| {
+            skipped.iter().find(|s| s.get("kind").and_then(Value::as_str) == Some(wanted)).cloned()
+        });
+        let mut choice =
             self.finish_choice(at, round, kind, keys, (cx.table, movers, pins), skipped, import);
+        choice.skipped = reason;
         Selection::Ready(choice)
     }
 
@@ -729,7 +736,14 @@ impl Trials {
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { direct, kind, keys, trial: false, introduction: None };
+                return Choice {
+                    direct,
+                    kind,
+                    keys,
+                    trial: false,
+                    introduction: None,
+                    skipped: None,
+                };
             }
         }
         let choice = Choice {
@@ -737,6 +751,7 @@ impl Trials {
             kind,
             keys,
             introduction: import.as_ref().map(|i| Site::Insert(i.slot.0.clone())),
+            skipped: None,
             trial: matches!(kind, "wrap" | "forwarder" | "old_spelling_alias"),
         };
         self.record_choice(at, round, &choice, skipped, import);

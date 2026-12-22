@@ -5,6 +5,7 @@ use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 mod compare;
+mod offer_report;
 mod prepare;
 mod proposals;
 pub(in crate::migrate_run) mod retreat_report;
@@ -126,6 +127,7 @@ struct Engine<'a, 'b> {
     movers: BTreeSet<Digest>,
     owned: BTreeSet<Digest>,
     retreat_report: retreat_report::Report,
+    offers_report: offer_report::Report,
     counts: Counts,
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -182,6 +184,7 @@ impl protocol::Driver for Engine<'_, '_> {
         self.prepare(None)
     }
     fn site_retreat(&mut self, c: &Control) -> Vec<Unit> {
+        self.offers_report.terminal(c.judgment.evidence.verdict.verify_round);
         self.retreat_report.begin(c, &self.owned);
         self.site_offers(c)
     }
@@ -197,6 +200,7 @@ impl protocol::Driver for Engine<'_, '_> {
         readers: &BTreeSet<protocol::Digest>,
     ) -> Result<Option<Prepared>> {
         self.retreat_report.begin(c, &self.owned);
+        self.offers_report.terminal(c.judgment.evidence.verdict.verify_round);
         let m = &c.judgment.evidence;
         if !m.verdict.missing.is_empty() || !m.verdict.no_pre_image.is_empty() {
             return Ok(None);
@@ -266,6 +270,7 @@ pub(super) fn run(
         movers,
         owned: owned.clone(),
         retreat_report: retreat_report::Report::default(),
+        offers_report: offer_report::Report::default(),
         counts,
         judges: 0,
         discovered: BTreeMap::new(),
@@ -296,6 +301,7 @@ pub(super) fn run(
         6,
     )?;
     let mut report = protocol::report(&result);
+    engine.offers_report.finish(&result, &mut report);
     let Engine { counts, judges, mut retreat_report, .. } = engine;
     if let Some(c) = &result.control {
         retreat_report.begin(c, &owned);

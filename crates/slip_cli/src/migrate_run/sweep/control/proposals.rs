@@ -2,6 +2,7 @@
 //! exactly its named content, even in a smaller half of a trial.
 use super::*;
 use blame::directives::Split;
+use offer_report::{Batch, Skip};
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
 type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
@@ -39,59 +40,76 @@ fn insert(l: &Ladders, slots: &BTreeSet<Site>, kind: &'static str) -> Option<Del
     })
 }
 
+pub(super) fn selected(selection: Selection, kind: &str) -> std::result::Result<Choice, Skip> {
+    match selection {
+        Selection::Ready(choice) => Ok(choice),
+        Selection::Deferred(rows) => {
+            let skip = rows
+                .iter()
+                .find(|r| r.get("kind").and_then(Value::as_str) == Some(kind))
+                .or_else(|| rows.last());
+            Err(Skip::picker(skip, "deferred"))
+        }
+    }
+}
+
 impl Engine<'_, '_> {
     fn install(&mut self, change: &Change, round: u64) -> Option<Delta> {
-        self.install_with_slot(change, round).map(|(delta, _)| delta)
+        self.install_with_slot(change, round).ok().map(|(delta, _)| delta)
     }
-    fn install_with_slot(&mut self, change: &Change, round: u64) -> Option<(Delta, Option<Site>)> {
+    fn install_with_slot(
+        &mut self,
+        change: &Change,
+        round: u64,
+    ) -> std::result::Result<(Delta, Option<Site>), Skip> {
         let p = &mut *self.p;
         let (slots, kind) = match change {
             Change::Anchor(at, readers) => {
                 let mut request = anchors::Request::default();
                 request.readers.clone_from(readers);
                 request.round = round;
-                let (slot, anchor) = p.anchor(at, self.context, &mut request).ok()?;
+                let (slot, anchor) = p.anchor(at, self.context, &mut request)?;
                 p.trials.anchors.insert(slot.clone(), anchor);
                 (BTreeSet::from([slot]), "namespace_anchor")
             }
             Change::Pair(at, pair) => {
-                let slot = pair.try_pair(at, &mut p.ladders, self.context.rule)?;
+                let slot = pair
+                    .try_pair(at, &mut p.ladders, self.context.rule)
+                    .ok_or("no_free_directive_slot")?;
                 p.paired.insert(slot.clone());
                 (BTreeSet::from([slot]), "directive_pair")
             }
             Change::Soft { at, kind, cuts, predicted } => {
                 let subjects = p.repair_subjects(at, &self.movers);
                 let chosen = if *predicted {
-                    p.trials
-                        .predict_alias(
-                            self.context,
-                            &mut p.ladders,
-                            at,
-                            &self.movers,
-                            &p.pins,
-                            round,
-                        )
-                        .ok()?
-                } else {
-                    let Selection::Ready(choice) = p.trials.choose(
+                    p.trials.predict_alias(
                         self.context,
                         &mut p.ladders,
                         at,
-                        cuts,
-                        true,
-                        subjects,
                         &self.movers,
                         &p.pins,
                         round,
-                        false,
-                        Some(kind),
-                    ) else {
-                        return None;
-                    };
-                    choice
+                    )?
+                } else {
+                    selected(
+                        p.trials.choose(
+                            self.context,
+                            &mut p.ladders,
+                            at,
+                            cuts,
+                            true,
+                            subjects,
+                            &self.movers,
+                            &p.pins,
+                            round,
+                            false,
+                            Some(kind),
+                        ),
+                        kind,
+                    )?
                 };
                 if !chosen.trial || chosen.kind != *kind {
-                    return None;
+                    return Err(Skip::picker(chosen.skipped.as_ref(), chosen.kind));
                 }
                 let slots = if let Some(s) = chosen.introduction {
                     BTreeSet::from([s])
@@ -101,10 +119,14 @@ impl Engine<'_, '_> {
                 (slots, *kind)
             }
             Change::Step(at, rung, _) => {
-                return p.ladders.retry(at, rung).then(|| (step(&p.ladders, at, rung), None));
+                return p
+                    .ladders
+                    .retry(at, rung)
+                    .then(|| (step(&p.ladders, at, rung), None))
+                    .ok_or_else(|| "step_unavailable".into());
             }
         };
-        Some((insert(&p.ladders, &slots, kind)?, slots.into_iter().next()))
+        Ok((insert(&p.ladders, &slots, kind).ok_or("no_live_insertion")?, slots.into_iter().next()))
     }
 
     fn remove(&mut self, c: &Control, target: &Delta) -> bool {
@@ -215,28 +237,48 @@ impl Engine<'_, '_> {
         self.changes.retain(|d, _| c.accepted.iter().any(|u| u.contains(d)));
         let mut units = Vec::new();
         let mut repairs = BTreeSet::new();
+        let mut batch = Batch::forward(ledger);
         for at in m.failures.keys() {
-            let Some(l) = self.p.ladders.sites.get(at) else { continue };
-            if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
+            if batch.unavailable("forward", &self.p.ladders, at) {
                 continue;
             }
+            let l = &self.p.ladders.sites[at];
             // A moving subject must keep its write until a repair replaces
             // it in the same unit. Other sites can try the original spelling
             // at its ordinary position in the ladder.
+            let mut blocked = None;
+            let mut reason = "no_next_spelling";
             let next =
                 l.rungs().iter().skip_while(|(_, r)| r != l.chosen()).skip(1).find(|(_, r)| {
-                    (r != &Rung::Base || self.p.repair_subjects(at, &self.movers).is_empty())
-                        && ledger.available(&step(&self.p.ladders, at, r))
+                    if r == &Rung::Base && !self.p.repair_subjects(at, &self.movers).is_empty() {
+                        reason = "base_requires_repair";
+                        return false;
+                    }
+                    let d = step(&self.p.ladders, at, r);
+                    if !ledger.available(&d) {
+                        blocked = Some(d);
+                        return false;
+                    }
+                    true
                 });
             if let Some((_, rung)) = next {
                 let mut unit = Unit::one(self.remember_step(at, rung.clone()));
                 unit.requesters = m.requests.get(at).cloned().unwrap_or_default();
+                batch.offer(at, "spelling_step", &unit);
                 units.push(unit);
-            } else if matches!(at, Site::Range(_)) {
-                repairs.insert(at.clone());
+            } else {
+                if let Some(d) = blocked {
+                    batch.blocked(at, "spelling_step", ledger, &d);
+                } else {
+                    batch.skip(at, "spelling_step", reason);
+                }
+                if matches!(at, Site::Range(_)) {
+                    repairs.insert(at.clone());
+                }
             }
         }
-        self.soft_units(m, ledger, &repairs, &mut units);
+        self.soft_units(m, ledger, &repairs, &mut units, &mut batch);
+        self.offers_report.record(m.verdict.verify_round, batch);
         units
     }
 
@@ -246,6 +288,7 @@ impl Engine<'_, '_> {
         ledger: &protocol::Ledger,
         repairs: &BTreeSet<Site>,
         units: &mut Vec<Unit>,
+        batch: &mut Batch,
     ) {
         let round = m.verdict.verify_round;
         let cuts =
@@ -264,8 +307,11 @@ impl Engine<'_, '_> {
                 .or_else(|| if base { self.routed(at, &requests) } else { None });
             if let Some((directive, split)) = pair {
                 let change = Change::Pair(directive.clone(), split);
-                let key = pairs.get(&directive).cloned().or_else(|| self.install(&change, round));
-                if let Some(d) = key.filter(|d| ledger.available(d)) {
+                let key = pairs
+                    .get(&directive)
+                    .cloned()
+                    .map_or_else(|| self.install_with_slot(&change, round).map(|(d, _)| d), Ok);
+                if let Some(d) = batch.available(at, "directive_pair", ledger, key) {
                     pairs.insert(directive.clone(), d.clone());
                     self.changes.insert(d.clone(), change);
                     let mut unit = Unit::one(d);
@@ -273,9 +319,12 @@ impl Engine<'_, '_> {
                         unit.deltas.insert(self.remember_step(at, Rung::Base));
                     }
                     unit.requesters = requests;
+                    batch.offer(at, "directive_pair", &unit);
                     units.push(unit);
                     continue;
                 }
+            } else {
+                batch.skip(at, "directive_pair", "no_directive_route");
             }
             // A missing view on a shared directive can survive a rejected
             // retarget. Only that directive's measured readers may request
@@ -285,13 +334,15 @@ impl Engine<'_, '_> {
             {
                 let change =
                     Change::Anchor(at.clone(), requests.keys().copied().map(Digest).collect());
-                if let Some(d) = self.install(&change, round).filter(|d| ledger.available(d)) {
+                let result = self.install_with_slot(&change, round).map(|(d, _)| d);
+                if let Some(d) = batch.available(at, "namespace_anchor", ledger, result) {
                     self.changes.insert(d.clone(), change);
                     let mut unit = Unit::one(d);
                     if !base {
                         unit.deltas.insert(self.remember_step(at, Rung::Base));
                     }
                     unit.requesters = requests;
+                    batch.offer(at, "namespace_anchor", &unit);
                     units.push(unit);
                     continue;
                 }
@@ -299,7 +350,8 @@ impl Engine<'_, '_> {
             for kind in ["wrap", "forwarder", "old_spelling_alias"] {
                 let change =
                     Change::Soft { at: at.clone(), kind, cuts: cuts.clone(), predicted: false };
-                let Some(d) = self.install(&change, round).filter(|d| ledger.available(d)) else {
+                let result = self.install_with_slot(&change, round).map(|(d, _)| d);
+                let Some(d) = batch.available(at, kind, ledger, result) else {
                     continue;
                 };
                 self.changes.entry(d.clone()).or_insert(change);
@@ -329,6 +381,7 @@ impl Engine<'_, '_> {
                     }
                 }
                 unit.requesters = requests;
+                batch.offer(at, kind, &unit);
                 units.push(unit);
                 break;
             }
@@ -382,14 +435,19 @@ impl Engine<'_, '_> {
         let m = &c.judgment.evidence;
         m.frame.restore(self.p);
         let rejected = c.rejected();
+        let mut batch = Batch::default();
         let targets: BTreeSet<_> = m
             .requests
             .iter()
             .filter(|&(at, rows)| {
-                matches!(at, Site::Range(_))
-                    && rows.keys().any(|r| rejected.contains(r))
-                    && self.p.ladders.sites.get(at).is_some_and(|l| l.unit.is_none())
-                    && !self.p.ladders.dropped.contains_key(at)
+                if !rows.keys().any(|r| rejected.contains(r)) {
+                    return false;
+                }
+                if !matches!(at, Site::Range(_)) {
+                    batch.skip(at, "retreat_tier_1", "no_recorded_rejected_range");
+                    return false;
+                }
+                !batch.unavailable("retreat_tier_1", &self.p.ladders, at)
             })
             .map(|(at, _)| at.clone())
             .collect();
@@ -411,12 +469,25 @@ impl Engine<'_, '_> {
                 }
             };
             let base = self.p.ladders.sites[&at].number() == 0;
-            let Some((d, Some(slot))) = self.install_with_slot(&change, m.verdict.verify_round)
-            else {
+            let (d, slot) = match self.install_with_slot(&change, m.verdict.verify_round) {
+                Ok((d, Some(slot))) => (d, slot),
+                Ok((_, None)) => {
+                    batch.skip(&at, "retreat_tier_1", "no_live_insertion");
+                    continue;
+                }
+                Err(reason) => {
+                    batch.skip(&at, "retreat_tier_1", reason);
+                    continue;
+                }
+            };
+            let Rung::Write { pieces, .. } = self.p.ladders.sites[&slot].chosen() else {
+                batch.skip(&at, "retreat_tier_1", "no_live_insertion");
                 continue;
             };
-            let Rung::Write { pieces, .. } = self.p.ladders.sites[&slot].chosen() else { continue };
-            let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice() else { continue };
+            let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice() else {
+                batch.skip(&at, "retreat_tier_1", "not_literal");
+                continue;
+            };
             let text = String::from_utf8_lossy(bytes);
             self.retreat_report.offer(&d, &at, &slot, &text, &requests);
             self.changes.entry(d.clone()).or_insert(change);
@@ -425,8 +496,10 @@ impl Engine<'_, '_> {
                 unit.deltas.insert(self.remember_step(&at, Rung::Base));
             }
             unit.requesters = requests;
+            batch.offer(&at, "retreat_tier_1", &unit);
             units.push(unit);
         }
+        self.offers_report.record(m.verdict.verify_round, batch);
         units
     }
 }

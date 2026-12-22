@@ -43,7 +43,7 @@ fn encode(e: &mut Encoder, d: &Delta) {
     }
 }
 
-fn unit_id(deltas: &UnitId) -> Value {
+pub(crate) fn unit_id(deltas: &UnitId) -> Value {
     let mut e = Encoder::new();
     e.count(deltas.len());
     for d in deltas {
@@ -211,6 +211,7 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
                                         .iter()
                                         .map(|u| {
                                             json_obj(vec![
+                                                ("id", unit_id(&u.deltas)),
                                                 (
                                                     "deltas",
                                                     Value::Array(

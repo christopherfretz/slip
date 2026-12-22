@@ -6,7 +6,7 @@ use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
 use slip_verify::run::Report;
 
-type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>>;
+pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>>;
 
 pub(super) struct Measured {
     pub(super) frame: Frame,
@@ -202,6 +202,7 @@ impl Engine<'_, '_> {
                 p.flush(self.basis, round, &self.counts, p.withdrawal.start)?;
             }
         }
+        self.offers_report.observe(round, &readers, &requests, &blame, !whole);
         let frame = Frame::cached(p, &self.initial);
         share_inputs(&mut readers, &mut self.input_sets);
         let evidence = placement(evidence);

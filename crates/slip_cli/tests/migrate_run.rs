@@ -3420,3 +3420,6 @@ mod wp533;
 mod wp550;
 #[path = "migrate_run/wp551_report.rs"]
 mod wp551_report;
+
+#[path = "migrate_run/wp556.rs"]
+mod wp556;
