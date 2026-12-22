@@ -3414,3 +3414,6 @@ mod wp550;
 
 #[path = "migrate_run/wp558.rs"]
 mod wp558;
+
+#[path = "migrate_run/wp560.rs"]
+mod wp560;

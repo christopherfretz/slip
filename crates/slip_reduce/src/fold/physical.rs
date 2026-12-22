@@ -22,6 +22,8 @@ pub struct Nominee {
     pub inline: Vec<bool>,
     pub expansion: Option<(Vec<u8>, u64)>,
     pub members: Option<BTreeSet<Digest>>,
+    /// File-written outermost lexical opening, or the using token at file scope.
+    pub file_anchor: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -430,6 +432,7 @@ impl Physical {
                 let skip = d.str()?.to_owned();
                 let inline = (0..d.count()?).map(|_| d.bool()).collect::<Result<_, _>>()?;
                 let expansion = if d.bool()? { Some((d.bytes()?.to_vec(), d.uv()?)) } else { None };
+                let file_anchor = if d.bool()? { Some((d.uv()?, d.uv()?)) } else { None };
                 let members = if d.bool()? {
                     Some((0..d.count()?).map(|_| d.digest()).collect::<Result<_, _>>()?)
                 } else {
@@ -442,7 +445,7 @@ impl Physical {
                     .or_default()
                     .entry(reader)
                     .or_default()
-                    .insert(Nominee { token_end, skip, inline, expansion, members });
+                    .insert(Nominee { token_end, skip, inline, expansion, members, file_anchor });
             }
         }
         if d.remaining() != 0 {
