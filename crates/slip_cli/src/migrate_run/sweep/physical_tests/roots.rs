@@ -74,11 +74,29 @@ fn wp568_a_written_root_does_not_hide_the_unwritten_one_after_it() {
 #[test]
 fn wp568_a_root_is_written_at_any_site_and_cited_at_its_first() {
     let (set, path, at) = one_edit();
-    let other = (at.1 + 10, at.1 + 16);
     let mut table = Physical::default();
-    table.roots.insert(path.clone(), vec![root(0, &[at, other])]);
-    assert!(Projection::unchanged_declarations(&table, &set).is_empty());
-    assert_eq!(cited(&table, &no_edit()), site(&path, at.0, at.1));
+    // The written name is the first of the two, then the second.
+    for other in [(at.1 + 10, at.1 + 16), (at.0 - 1, at.0)] {
+        table.roots.insert(path.clone(), vec![root(0, &[at, other])]);
+        assert!(Projection::unchanged_declarations(&table, &set).is_empty());
+        let first = at.min(other);
+        assert_eq!(cited(&table, &no_edit()), site(&path, first.0, first.1));
+    }
     table.roots.insert(path.clone(), vec![root(7, &[])]);
     assert_eq!(cited(&table, &set), site(&path, 7, 7));
+}
+
+/// A site is written only by an edit of its own file and its exact range.
+#[test]
+fn wp568_an_edit_of_another_file_or_range_leaves_a_root_unwritten() {
+    let (set, path, at) = one_edit();
+    for (file, range) in [
+        (b"/src/other.cpp".to_vec(), at),
+        (path.clone(), (at.0, at.1 + 1)),
+        (path.clone(), (at.0 - 1, at.1)),
+    ] {
+        let mut table = Physical::default();
+        table.roots.insert(file.clone(), vec![root(0, &[range])]);
+        assert_eq!(cited(&table, &set), site(&file, range.0, range.1));
+    }
 }

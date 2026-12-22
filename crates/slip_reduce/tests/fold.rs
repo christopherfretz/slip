@@ -9606,16 +9606,27 @@ fn wp477_only_a_unique_member_owner_can_receive_the_refutation() {
     }
 }
 
-/// The rows of `/src/n.cpp`, whose one opening `namespace <a>::<b> { int x, y; }`
-/// is a member block of the path `a::b`, read with a role row per component.
+/// The name ranges of `namespace <a>::<b> { int x, y; }` in `/src/n.cpp`.
+fn nested_names(path: [&str; 2]) -> [(u64, u64); 2] {
+    let outer = (10, 10 + path[0].len() as u64);
+    [outer, (outer.1 + 2, outer.1 + 2 + path[1].len() as u64)]
+}
+
+/// One instance that reads that opening, with a role row per component.
+fn nested_name_instance(path: [&str; 2], [outer, inner]: [(u64, u64); 2]) -> TInst {
+    inst_roles(vec![role(&path[..1], 0, (0, 2), Some(outer)), role(&path, 0, (1, 2), Some(inner))])
+}
+
+/// The roots of `/src/n.cpp`, whose one opening `namespace <a>::<b> { int x, y; }`
+/// is a member block of the path `a::b`. `observers` holds the instances of each reader.
 fn nested_name_root(
     from: &str,
     to: &str,
     path: [&str; 2],
+    observers: Vec<Vec<TInst>>,
 ) -> Vec<slip_reduce::fold::DeclarationRoot> {
     let rule = MigrateRule::parse(from, to).unwrap();
-    let outer = (10, 10 + path[0].len() as u64);
-    let inner = (outer.1 + 2, outer.1 + 2 + path[1].len() as u64);
+    let [_, inner] = nested_names(path);
     let body = inner.1 + 2;
     let opening = NamespaceOpening {
         body_lo: body,
@@ -9624,13 +9635,6 @@ fn nested_name_root(
         name: Some(inner),
         ..x_opening(&path, false, &[(body + 1, body + 7, d(1)), (body + 8, body + 10, d(2))])
     };
-    let reading = build_reading(
-        &[],
-        vec![inst_roles(vec![
-            role(&path[..1], 0, (0, 2), Some(outer)),
-            role(&path, 0, (1, 2), Some(inner)),
-        ])],
-    );
     let namespace_path: Vec<_> = path.iter().map(|c| c.as_bytes().to_vec()).collect();
     let entities = [(1, "x"), (2, "y")]
         .map(|(n, name)| OwnershipEntry {
@@ -9638,17 +9642,21 @@ fn nested_name_root(
             ..owned(d(n), KeyKind::Variable, &format!("{}::{}::{name}", path[0], path[1]), false)
         })
         .to_vec();
-    let rows = vec![
-        OwnershipFact { entities, local: vec![] }.into_row(),
-        MembersFact { openings: vec![opening], outside: vec![] }.into_row(),
-        reading.into_row(),
-    ];
     let file = b"/src/n.cpp".to_vec();
     let mut store = BTreeMap::new();
-    let blobs = vec![put_blob(&mut store, &FactBlob::new(file.clone(), rows))];
-    let facts = Facts { rule: rule.clone(), pp_complete: true, blobs };
-    let shard = make_shard_full(d(20), Phase::Map, Some(facts), None);
-    let shards = VecShards { items: vec![(d(20), Some(shard))] };
+    let mut items = Vec::new();
+    for (i, instances) in observers.into_iter().enumerate() {
+        let rows = vec![
+            OwnershipFact { entities: entities.clone(), local: vec![] }.into_row(),
+            MembersFact { openings: vec![opening.clone()], outside: vec![] }.into_row(),
+            build_reading(&[], instances).into_row(),
+        ];
+        let blobs = vec![put_blob(&mut store, &FactBlob::new(file.clone(), rows))];
+        let facts = Facts { rule: rule.clone(), pp_complete: true, blobs };
+        let id = d(20 + u8::try_from(i).unwrap());
+        items.push((id, Some(make_shard_full(id, Phase::Map, Some(facts), None))));
+    }
+    let shards = VecShards { items };
     let mut opts = FoldOptions::new(rule, no_owned(), Wraps::Wired, Derived::Unwired);
     opts.physical_only = true;
     let mut table = fold(&shards, &store, &NoFiles, &mut opts).unwrap().physical.unwrap();
@@ -9669,10 +9677,52 @@ fn wp568_root_sites_hold_only_the_component_the_rule_names() {
         ("legacy", "acme", ["legacy", "legacy"], (10, 16)),
         ("legacy::legacy", "legacy::acme", ["legacy", "legacy"], (18, 24)),
     ] {
-        let roots = nested_name_root(from, to, path);
+        let one = vec![vec![nested_name_instance(path, nested_names(path))]];
+        let roots = nested_name_root(from, to, path, one);
         let [root] = roots.as_slice() else { panic!("{from}: {roots:?}") };
         assert_eq!(root.open, 0, "{from}: {path:?}");
         assert_eq!(root.units, BTreeSet::from([d(1), d(2)]), "{from}: {path:?}");
         assert_eq!(root.sites, BTreeSet::from([site]), "{from}: {path:?}");
     }
+}
+
+/// The sites recorded for `namespace outer::legacy { int x, y; }`, `outer::legacy`
+/// moving to `outer::acme`, from the instances of each observer.
+fn outer_legacy_sites(observers: Vec<Vec<TInst>>) -> BTreeSet<(u64, u64)> {
+    let roots = nested_name_root("outer::legacy", "outer::acme", ["outer", "legacy"], observers);
+    let [root] = roots.as_slice() else { panic!("{roots:?}") };
+    root.sites.clone()
+}
+
+/// `inst` read through a linkage block, which records no opening of its own.
+fn through_linkage_block(mut inst: TInst) -> TInst {
+    for (_, row) in &mut inst.roles {
+        row.complete = Some(RoleGap::LinkageBlock);
+    }
+    inst
+}
+
+/// The name another instance or another observer reads at the opening is a site too.
+#[test]
+fn wp568_root_sites_join_every_instance_and_observer() {
+    let path = ["outer", "legacy"];
+    let a = nested_name_instance(path, nested_names(path));
+    let b = through_linkage_block(nested_name_instance(path, [(10, 15), (16, 22)]));
+    let both = BTreeSet::from([(16, 22), (17, 23)]);
+    assert_eq!(outer_legacy_sites(vec![vec![a.clone(), b.clone()]]), both);
+    assert_eq!(outer_legacy_sites(vec![vec![a], vec![b]]), both);
+}
+
+/// The same bytes read inside `wrap` open `wrap::outer::legacy`. Neither component is
+/// the rule's, although the first one's path, `wrap::outer`, is as long as the rule's.
+#[test]
+fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
+    let path = ["outer", "legacy"];
+    let [outer, inner] = nested_names(path);
+    let wrapped = through_linkage_block(inst_roles(vec![
+        role(&["wrap", "outer"], 0, (0, 2), Some(outer)),
+        role(&["wrap", "outer", "legacy"], 0, (1, 2), Some(inner)),
+    ]));
+    let plain = nested_name_instance(path, [outer, inner]);
+    assert_eq!(outer_legacy_sites(vec![vec![plain, wrapped]]), BTreeSet::from([inner]));
 }
