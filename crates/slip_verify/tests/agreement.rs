@@ -2117,87 +2117,274 @@ fn rule_u_adds_no_used_exemption() {
     assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
 }
 
-#[test]
-fn wp545_only_changed_files_read_exclusively_by_map_failures_are_unverified() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
+mod wp545 {
+    use super::*;
+    use slip_model::Shard;
     use std::collections::BTreeSet;
-    let image = overlay();
-    let mut run = Run::new(vec![], None);
-    run.plan_observers = 2;
-    let bad = b"/s/bad.cpp".to_vec();
-    let allowed = BTreeSet::from([bad.clone()]);
-    let mut broken = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    broken.phase = slip_model::Phase::Map;
-    broken.binding = None;
-    broken.inputs = Some(vec![
-        file("/s/a.h", 10, 0x51),
-        file("/s/b.h", 20, 0x52),
-        file("/s/c.h", 30, 0x53),
-        file("/s/other.h", 5, 0x54),
-    ]);
-    let mut parsed = run.verified(2);
-    parsed.phase = slip_model::Phase::Map;
-    parsed.binding = None;
-    parsed.verdict = None;
-    parsed.inputs = Some(vec![file("/s/a.h", 10, 0x51)]);
-    for order in [[0, 1], [1, 0]] {
-        let mut map = MapCoverage::default();
-        for i in order {
-            if i == 0 {
-                map.observe(
-                    0,
-                    &bad,
-                    &broken,
-                    &allowed,
-                    ImageReads::Overlay { overlay: &image, post: None },
-                );
+
+    const BAD: &[u8] = b"/s/bad.cpp";
+
+    fn example() -> Run {
+        let mut run = Run::new(vec![], Some(Overlay { spellings: vec![], ..overlay() }));
+        run.plan_observers = 2;
+        run
+    }
+
+    fn identities() -> BTreeMap<Vec<u8>, (u64, u64)> {
+        ids(&[("/s/bad.cpp", (1, 10)), ("/s/alias.h", (1, 1))])
+    }
+
+    fn report(run: &Run) -> Report {
+        let mut r = run.report();
+        r.allowances(&[BAD.to_vec()].into(), identities());
+        r
+    }
+
+    fn gap(r: &mut Report) {
+        r.add_gap(0, d(1), BAD, Status::Diagnosed, "bad.cpp:1:1: unknown type", false);
+    }
+
+    fn post(r: &mut Report, s: &Shard) {
+        r.add_at(1, &s.observer, b"/s/x.cpp", Some(s), common::MAP_OK);
+    }
+
+    fn compared(run: &Run) -> Shard {
+        run.ok(2, run.verdict(VerdictKind::Verified), &[0, 1], &[])
+    }
+
+    fn reason(r: &Report) -> String {
+        r.acceptance().to_json().get("observers").unwrap().as_array().unwrap()[0]
+            .get("reason")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn only_changed_files_without_a_compared_post_are_unverified_in_either_order() {
+        let run = example();
+        let good = run.ok(2, run.verdict(VerdictKind::Verified), &[0], &[]);
+        for first in [false, true] {
+            let mut r = report(&run);
+            r.set_pattern_premise(true, true, false);
+            if first {
+                gap(&mut r);
+                assert_eq!(r.coverage().unverified.len(), 2);
+                post(&mut r, &good);
             } else {
-                map.observe(
-                    1,
-                    b"/s/good.cpp",
-                    &parsed,
-                    &allowed,
-                    ImageReads::Overlay { overlay: &image, post: None },
-                );
+                post(&mut r, &good);
+                assert!(r.coverage().is_empty());
+                gap(&mut r);
+            }
+            assert_eq!(r.accepting_observers(), [good.observer]);
+            assert_eq!(r.acceptance().counts(), [1, 0, 1]);
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            assert!(r.run_wide_failure());
+            assert_eq!(reason(&r), "uncovered_edit");
+            assert_eq!(r.coverage().unverified, BTreeSet::from([b"/s/b.h".to_vec()]));
+            assert!(r.acceptance().tier_line().contains("unverified_by_unparsed 1 /s/b.h"));
+            assert_eq!(
+                r.acceptance().to_json().get("unverified_by_unparsed"),
+                Some(&json::Value::Array(vec![json::Value::Str("/s/b.h".into())]))
+            );
+        }
+    }
+
+    #[test]
+    fn ok_post_without_a_current_comparison_never_covers() {
+        let run = example();
+        let mut refused = run.unverifiable(2, "guard refused");
+        refused.inputs = compared(&run).inputs;
+        let mut absent = compared(&run);
+        absent.verdict = None;
+        let mut stale = compared(&run);
+        stale.verdict.as_mut().unwrap().pre = d(0x99);
+        let mut foreign = compared(&run);
+        foreign.round += 1;
+        for (s, state) in [
+            (refused, State::Unverifiable),
+            (absent, State::Failed),
+            (stale, State::Failed),
+            (foreign, State::Failed),
+        ] {
+            let mut r = report(&run);
+            gap(&mut r);
+            assert_eq!(s.outcome.status, Status::Ok);
+            post(&mut r, &s);
+            assert_eq!(count(&r, state), 1, "{s:?}");
+            assert_eq!(r.coverage().unverified.len(), 2);
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            assert!(!r.coverage().rows[&0].allowed);
+        }
+    }
+
+    #[test]
+    fn exact_post_path_size_and_digest_are_each_required_even_for_the_same_inode() {
+        let run = example();
+        for input in
+            [file("/s/alias.h", 12, 0x61), file("/s/a.h", 11, 0x61), file("/s/a.h", 12, 0x51)]
+        {
+            let mut s = compared(&run);
+            s.inputs.as_mut().unwrap()[0] = input;
+            let mut r = report(&run);
+            gap(&mut r);
+            post(&mut r, &s);
+            assert_eq!(count(&r, State::Verified), 1, "reader must really compare: {s:?}");
+            assert_eq!(r.coverage().unverified, BTreeSet::from([b"/s/a.h".to_vec()]));
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+        }
+    }
+
+    #[test]
+    fn missing_main_or_changed_file_identity_blocks_even_if_compared() {
+        let run = example();
+        for path in [BAD, b"/s/a.h", b"/s/b.h", b"/s/c.h"] {
+            let mut r = run.report();
+            let mut known = identities();
+            known.remove(path);
+            r.allowances(&[BAD.to_vec()].into(), known);
+            gap(&mut r);
+            post(&mut r, &compared(&run));
+            assert!(r.coverage().unverified.is_empty());
+            if path == b"/s/c.h" {
+                assert_eq!(r.verdict(), RunVerdict::Verified, "unchanged entry");
+            } else {
+                assert_eq!(r.verdict(), RunVerdict::NotVerified);
+                assert_eq!(reason(&r), "no_identity");
             }
         }
-        assert_eq!(map.finish().unverified, BTreeSet::from([b"/s/b.h".to_vec()]));
-        let mut report = run.report();
-        report.set_pattern_premise(true, true, false);
-        report.map_coverage(map.finish());
-        report.add_at(
-            1,
-            &parsed.observer,
-            b"/s/good.cpp",
-            Some(&run.verified(2)),
-            Some(common::map_of(Status::Ok)),
-        );
-        assert_eq!(report.accepting_observers(), [parsed.observer]);
-        assert_eq!(report.acceptance().counts(), [1, 0, 1]);
-        assert_eq!(report.verdict(), RunVerdict::NotVerified);
-        assert!(report.run_wide_failure(), "an unobserved reader breaks the closed-world premise");
-        assert!(report.acceptance().tier_line().contains("unverified_by_unparsed 1 /s/b.h"));
-        assert_eq!(
-            report.acceptance().to_json().get("unverified_by_unparsed"),
-            Some(&json::Value::Array(vec![json::Value::Str("/s/b.h".into())]))
-        );
     }
-}
 
-#[test]
-fn wp545_no_checked_observer_even_when_all_gaps_allowed() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let mut run = Run::new(vec![], None);
-    run.plan_observers = 1;
-    let mut report = run.report();
-    let mut gaps = MapCoverage::default();
-    let bad = run.unparsed(7, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
-    gaps.observe(0, b"/bad.cpp", &bad, &[b"/bad.cpp".to_vec()].into(), ImageReads::NoImage);
-    report.map_coverage(gaps.finish());
-    assert_eq!(report.verdict(), RunVerdict::Incomplete);
-    assert!(report.accepting_observers().is_empty());
-    assert_eq!(report.acceptance().counts(), [0, 0, 0]);
-    assert!(report.acceptance().tier_line().contains("run reasons no_observer;"));
+    #[test]
+    fn changed_main_cannot_borrow_a_compared_readers_verdict_and_blocks_every_gap() {
+        let mut run = example();
+        run.plan_observers = 3;
+        for main in [b"/s/a.h".as_slice(), b"/s/alias.h"] {
+            let mut r = run.report();
+            r.allowances(&[BAD.to_vec(), main.to_vec()].into(), identities());
+            r.add_gap(0, d(1), main, Status::Rejected, "unsupported", false);
+            post(&mut r, &compared(&run));
+            r.add_gap(2, d(3), BAD, Status::Diagnosed, "unknown", false);
+            assert_eq!(r.coverage().unverified, BTreeSet::from([b"/s/a.h".to_vec()]));
+            assert_eq!(reason(&r), "main_edited");
+            assert_eq!(r.acceptance().counts(), [1, 0, 2]);
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+        }
+    }
+
+    #[test]
+    fn a_failed_post_never_covers_even_with_a_map_read_and_a_later_success_can() {
+        let mut run = example();
+        run.plan_observers = 3;
+        let mut failed = run.unparsed(2, Status::Diagnosed, "post failed");
+        failed.inputs = compared(&run).inputs;
+        let mut r = report(&run);
+        gap(&mut r);
+        post(&mut r, &failed);
+        assert_eq!(count(&r, State::NotParsed), 1);
+        assert_eq!(r.coverage().unverified.len(), 2);
+        let mut ok = run.mismatch(3);
+        ok.inputs = compared(&run).inputs;
+        r.add_at(2, &ok.observer, b"/s/m.cpp", Some(&ok), common::MAP_OK);
+        assert_eq!(count(&r, State::Mismatch), 1);
+        assert!(r.coverage().covers(true));
+        assert!(r.coverage().unverified.is_empty());
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    }
+
+    #[test]
+    fn tree_without_other_failure_is_incomplete_even_with_successful_post_reads() {
+        let mut run = Run::new(vec![], None);
+        run.plan_observers = 2;
+        let mut good = run.verified(2);
+        good.inputs = compared(&example()).inputs;
+        for parsed in [false, true] {
+            let mut r = report(&run);
+            r.add_gap(0, d(1), BAD, Status::Diagnosed, "missing", parsed);
+            post(&mut r, &good);
+            assert_eq!(r.acceptance().counts(), [1, 0, 1]);
+            assert!(r.coverage().unverified.is_empty());
+            assert_eq!(r.verdict(), RunVerdict::Incomplete);
+            assert_eq!(reason(&r), "tree_image");
+            assert_eq!(count(&r, if parsed { State::Unverifiable } else { State::NeverParsed }), 1);
+        }
+    }
+
+    #[test]
+    fn no_image_is_distinct_from_an_interrupted_overlay_and_a_tree() {
+        use slip_verify::run::coverage::Gaps;
+        let run = example();
+        let mut map = Gaps::default();
+        let bad = run.unparsed(1, Status::Diagnosed, "unknown type");
+        let named = [BAD.to_vec()].into();
+        map.observe(0, BAD, &bad, &named);
+        assert!(map.refused(&named, &identities()).covers(true));
+        assert!(!map.refused(&named, &BTreeMap::new()).covers(true));
+        let interrupted = map.uncompared(&named, &identities(), run.overlay.as_ref().unwrap());
+        assert_eq!(interrupted.unverified.len(), 2);
+        assert!(!interrupted.covers(true));
+    }
+
+    #[test]
+    fn unnamed_gap_still_lists_the_whole_uncovered_set_without_an_edit_verdict() {
+        let run = example();
+        let mut r = run.report();
+        r.allowances(&BTreeSet::new(), identities());
+        gap(&mut r);
+        post(&mut r, &run.verified(2));
+        assert_eq!(r.coverage().unverified.len(), 2);
+        assert_eq!(r.verdict(), RunVerdict::Incomplete);
+        assert_eq!(reason(&r), "not_named");
+    }
+
+    #[test]
+    fn no_checked_observer_even_when_all_gaps_allowed() {
+        let mut run = example();
+        run.plan_observers = 1;
+        run.overlay.as_mut().unwrap().files.clear();
+        let mut r = report(&run);
+        gap(&mut r);
+        assert_eq!(r.verdict(), RunVerdict::Incomplete);
+        assert!(r.accepting_observers().is_empty());
+        assert_eq!(r.acceptance().counts(), [0, 0, 0]);
+        assert!(r.acceptance().tier_line().contains("run reasons no_observer;"));
+    }
+
+    #[test]
+    fn gap_neither_proves_a_kept_key_absent_nor_erases_a_stale_pair() {
+        for mut run in [kept_run(2), two_rules()] {
+            let kept = !run.declared.kept().is_empty();
+            run.plan_observers = 2;
+            run.overlay = example().overlay;
+            let mut r = report(&run);
+            gap(&mut r);
+            let uses = if kept { used(0, 1, 0) } else { used(0, 0, 2) };
+            let s = run.ok(0xa1, run.verdict(VerdictKind::Verified), &[0, 1], &[uses]);
+            post(&mut r, &s);
+            assert!(r.coverage().covers(true));
+            if kept {
+                assert_eq!(r.unseen_kept(), [key(0x50)]);
+                assert_eq!(r.verdict(), RunVerdict::Verified);
+            } else {
+                assert_eq!(r.stale(), [stale(0, 0xa1, 2)]);
+                assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            }
+        }
+    }
+
+    #[test]
+    fn allowed_gap_still_breaks_a_requested_closed_world() {
+        let run = example();
+        let mut r = report(&run);
+        r.set_pattern_premise(true, true, false);
+        gap(&mut r);
+        post(&mut r, &compared(&run));
+        assert_eq!(r.acceptance().counts(), [1, 0, 0]);
+        assert!(r.run_wide_failure());
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+        assert!(r.acceptance().tier_line().contains("pattern_premise_incomplete"));
+    }
 }
 
 #[test]
@@ -2221,407 +2408,6 @@ fn wp545_allowance_cannot_cover_a_missing_failed_or_wrong_verify_job() {
     }
     assert!(!report.map_gap(&bad.observer, common::MAP_OK, Some(&bad)));
     assert!(!report.map_gap(&bad.observer, None, Some(&bad)));
-}
-
-#[test]
-fn wp545_gap_neither_proves_a_kept_key_absent_nor_erases_a_stale_pair() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let mut gaps = MapCoverage::default();
-    let bad = kept_run(2).unparsed(7, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
-    gaps.observe(1, b"/bad.cpp", &bad, &[b"/bad.cpp".to_vec()].into(), ImageReads::NoImage);
-    let mut kept = kept_report(2, &[vec![]]);
-    kept.map_coverage(gaps.finish());
-    assert_eq!(kept.unseen_kept(), [key(0x50)]);
-    assert_eq!(kept.verdict(), RunVerdict::Verified);
-    let mut run = two_rules();
-    run.plan_observers = 2;
-    let mut r = run.report();
-    add(&mut r, &run.ok(0xa1, run.verdict(VerdictKind::Verified), &[], &[used(0, 0, 2)]));
-    r.map_coverage(gaps.finish());
-    assert_eq!(r.stale(), [stale(0, 0xa1, 2)]);
-    assert_eq!(r.verdict(), RunVerdict::NotVerified);
-}
-
-#[test]
-fn wp545_changed_main_cannot_borrow_a_parsed_readers_verdict() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let gap = run.unparsed(1, Status::Diagnosed, "a.h:1:1: unknown type");
-    let mut ok = run.verified(2);
-    let image = overlay();
-    let main = b"/s/a.h".to_vec();
-    ok.inputs = Some(vec![file("/s/a.h", 10, 0x51)]);
-    let mut map = MapCoverage::default();
-    let allowed = [main.clone()].into();
-    map.observe(0, &main, &gap, &allowed, ImageReads::Overlay { overlay: &image, post: None });
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Overlay { overlay: &image, post: None },
-    );
-    let result = map.finish();
-    assert!(!result.rows[&0].allowed);
-    assert_eq!(result.unverified, [main].into());
-}
-
-#[test]
-fn wp545_tree_gap_needs_both_input_tables_and_a_unique_subject_path() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let mut gap = run.unparsed(1, Status::Diagnosed, "x.cpp:1:1: unknown type");
-    let main = b"/s/x.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut after = gap.clone();
-    after.inputs = Some(vec![file("/p/x.cpp", 1, 0x99)]);
-    let permits = |pre: &slip_model::Shard, post: &slip_model::Shard| {
-        let mut map = MapCoverage::default();
-        map.observe(
-            0,
-            &main,
-            pre,
-            &allowed,
-            ImageReads::Tree { post: Some(post), to_subject: &|_| main.clone() },
-        );
-        map.finish().covers(true)
-    };
-    assert!(permits(&gap, &after));
-    let mut missing = gap.clone();
-    missing.inputs = None;
-    assert!(!permits(&gap, &missing));
-    assert!(!permits(&missing, &after));
-    after.inputs.as_mut().unwrap().push(file("/q/x.cpp", 1, 0x99));
-    assert!(!permits(&gap, &after));
-    gap.inputs = Some(Vec::new());
-    assert!(!permits(&gap, &gap));
-}
-
-#[test]
-fn wp545_allowed_gap_still_breaks_a_requested_closed_world() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let mut run = Run::new(vec![], None);
-    run.plan_observers = 2;
-    let main = b"/s/bad.cpp".to_vec();
-    let bad = run.unparsed(1, Status::Rejected, "bad.cpp:1:1: rejected");
-    let mut gaps = MapCoverage::default();
-    gaps.observe(0, &main, &bad, &[main.clone()].into(), ImageReads::NoImage);
-    let mut r = run.report();
-    r.set_pattern_premise(true, true, false);
-    r.map_coverage(gaps.finish());
-    let good = run.verified(2);
-    r.add_at(1, &good.observer, b"/s/good.cpp", Some(&good), common::MAP_OK);
-    assert_eq!(r.acceptance().counts(), [1, 0, 0]);
-    assert!(r.run_wide_failure());
-    assert_eq!(r.verdict(), RunVerdict::NotVerified);
-    assert!(r.acceptance().tier_line().contains("pattern_premise_incomplete"));
-}
-
-#[test]
-fn wp545_post_only_inputs_count_for_both_parsed_and_unparsed_readers() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut before = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    before.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
-    let mut after = before.clone();
-    after.inputs.as_mut().unwrap().push(file("/s/b.h", 13, 0x42));
-    let image = overlay();
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98)]);
-    let mut post = ok.clone();
-    post.inputs.as_mut().unwrap().push(file("/s/b.h", 13, 0x42));
-    let reads = |post| ImageReads::Overlay { overlay: &image, post };
-    let mut map = MapCoverage::default();
-    map.observe(0, &main, &before, &allowed, reads(Some(&after)));
-    assert_eq!(map.finish().unverified, [b"/s/b.h".to_vec()].into());
-    map.observe(1, b"/s/good.cpp", &ok, &allowed, reads(Some(&post)));
-    assert!(map.finish().covers(true));
-    let mut map = MapCoverage::default();
-    map.observe(0, &main, &after, &allowed, reads(None));
-    map.observe(1, b"/s/good.cpp", &ok, &allowed, reads(None));
-    assert!(!map.finish().covers(true));
-    map.parsed_post(&post);
-    assert!(map.finish().covers(true));
-}
-
-#[test]
-fn wp545_overlay_requires_read_evidence_even_for_a_named_gap() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let image = overlay();
-    for status in [Status::Diagnosed, Status::Rejected] {
-        let mut gap = run.unparsed(1, status, "x.cpp:1:1: not parsed");
-        let mut missing = gap.clone();
-        missing.inputs = None;
-        let main = b"/s/x.cpp".to_vec();
-        let allowed = [main.clone()].into();
-        let permits = |map: &slip_model::Shard, post: Option<&slip_model::Shard>| {
-            let mut coverage = MapCoverage::default();
-            coverage.observe(
-                0,
-                &main,
-                map,
-                &allowed,
-                ImageReads::Overlay { overlay: &image, post },
-            );
-            coverage.finish().covers(true)
-        };
-        assert!(permits(&gap, Some(&gap)));
-        assert!(permits(&gap, None), "no gap job in a transform");
-        assert!(!permits(&gap, Some(&missing)));
-        assert!(!permits(&missing, Some(&gap)));
-        assert!(!permits(&missing, None));
-        gap.inputs = Some(vec![file("/s/a.h", 10, 0x51)]);
-        assert!(!permits(&gap, None));
-    }
-}
-
-/// WP-545 (F4, kills `Mseen`): `tree_changes` must reject duplicate subject
-/// paths (`if !seen.insert(path) { return false; }`). When a gap's post parse
-/// reads two real files that both map to `/s/h.h` with different content, a
-/// parsed reader of `/s/h.h` must not turn that ambiguous evidence into a
-/// usable allowance.
-#[test]
-fn wp545_ambiguous_subject_is_not_discharged_by_a_parsed_reader() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let main = b"/s/x.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut gap = run.unparsed(1, Status::Diagnosed, "x.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/x.cpp", 1, 0x99), file("/s/h.h", 1, 0x11)]);
-    let mut post = gap.clone();
-    post.inputs =
-        Some(vec![file("/p/x.cpp", 1, 0x99), file("/p/h.h", 1, 0x11), file("/s/h.h", 1, 0x22)]);
-    let to_subject = |p: &[u8]| match p.strip_prefix(b"/p/") {
-        Some(rest) => [&b"/s/"[..], rest].concat(),
-        None => p.to_vec(),
-    };
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98), file("/s/h.h", 1, 0x11)]);
-    let mut map = MapCoverage::default();
-    map.observe(
-        0,
-        &main,
-        &gap,
-        &allowed,
-        ImageReads::Tree { post: Some(&post), to_subject: &to_subject },
-    );
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Tree { post: Some(&ok), to_subject: &to_subject },
-    );
-    let c = map.finish();
-    assert!(!c.covers(true), "{c:?}");
-    assert!(!c.rows[&0].allowed, "{c:?}");
-}
-
-#[test]
-fn wp545_a_failed_post_keeps_its_valid_map_reads_but_adds_no_coverage() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let image = overlay();
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
-    // The gap discovers both edits only in its failed post parse. A valid
-    // map already read a.h, but the other reader reached b.h only on error.
-    let mut after = gap.clone();
-    after.inputs =
-        Some(vec![file("/s/a.h", 12, 0x61), file("/s/b.h", 21, 0x62), file("/s/bad.cpp", 1, 0x99)]);
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/a.h", 10, 0x51), file("/s/good.cpp", 1, 0x98)]);
-    let mut failed = run.unparsed(2, Status::Diagnosed, "good.cpp:2:1: unknown type");
-    failed.inputs = Some(vec![file("/s/b.h", 21, 0x62), file("/s/good.cpp", 1, 0x98)]);
-    for reverse in [false, true] {
-        let mut map = MapCoverage::default();
-        let mut readers = [(0, main.as_slice(), &gap, &after), (1, b"/s/good.cpp", &ok, &failed)];
-        if reverse {
-            readers.reverse();
-        }
-        for (i, path, pre, post) in readers {
-            map.observe(
-                i,
-                path,
-                pre,
-                &allowed,
-                ImageReads::Overlay { overlay: &image, post: Some(post) },
-            );
-        }
-        let result = map.finish();
-        assert!(!result.rows[&0].allowed);
-        assert_eq!(result.unverified, [b"/s/b.h".to_vec()].into());
-    }
-}
-
-#[test]
-fn wp545_a_later_success_can_cover_the_read_a_failed_post_could_not() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
-    let mut gap_post = gap.clone();
-    gap_post.inputs.as_mut().unwrap().push(file("/s/only.h", 2, 0x55));
-    let mut map = MapCoverage::default();
-    let tree = |post| ImageReads::Tree { post: Some(post), to_subject: &<[u8]>::to_vec };
-    map.observe(0, &main, &gap, &allowed, tree(&gap_post));
-    let mut failed = run.unparsed(2, Status::Diagnosed, "bad.h:2:1: error");
-    failed.inputs = Some(vec![file("/s/only.h", 2, 0x55)]);
-    let mut success = run.verified(3);
-    success.inputs = failed.inputs.clone();
-    map.observe(1, b"/s/first.cpp", &run.verified(2), &allowed, tree(&failed));
-    assert_eq!(map.finish().unverified, [b"/s/only.h".to_vec()].into());
-    map.observe(2, b"/s/second.cpp", &run.verified(3), &allowed, tree(&success));
-    assert!(map.finish().covers(true));
-    assert!(map.finish().unverified.is_empty());
-}
-
-/// WP-545 (F5, kills `Mpoststatus`): `parsed_post` requires
-/// `post.outcome.status == Status::Ok`. A reader whose post parse failed
-/// never discharges a gap's changed input.
-#[test]
-fn wp545_failed_post_parse_does_not_discharge_a_gap_edit() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let image = overlay();
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99), file("/s/b.h", 20, 0x52)]);
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98)]);
-    let mut map = MapCoverage::default();
-    map.observe(0, &main, &gap, &allowed, ImageReads::Overlay { overlay: &image, post: None });
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Overlay { overlay: &image, post: None },
-    );
-    let mut post = run.unparsed(2, Status::Diagnosed, "good.cpp:2:1: error");
-    post.inputs = Some(vec![file("/s/good.cpp", 1, 0x98), file("/s/b.h", 21, 0x62)]);
-    map.parsed_post(&post);
-    let c = map.finish();
-    assert!(!c.covers(true), "{c:?}");
-    assert!(!c.rows[&0].allowed, "{c:?}");
-    assert_eq!(c.unverified, [b"/s/b.h".to_vec()].into(), "{c:?}");
-}
-
-/// Standalone verification (`spec/verify.md` §7.4) passes the failed post to `observe`.
-/// Its read must leave the same gap as the transform's `parsed_post`.
-#[test]
-fn wp545_failed_post_via_observe_overlay_keeps_gap_edit_unverified() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let image = overlay();
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99), file("/s/b.h", 20, 0x52)]);
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98)]);
-    let mut post = run.unparsed(2, Status::Diagnosed, "good.cpp:2:1: error");
-    post.inputs = Some(vec![file("/s/good.cpp", 1, 0x98), file("/s/b.h", 21, 0x62)]);
-    let mut map = MapCoverage::default();
-    map.observe(0, &main, &gap, &allowed, ImageReads::Overlay { overlay: &image, post: None });
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Overlay { overlay: &image, post: Some(&post) },
-    );
-    let c = map.finish();
-    assert!(!c.rows[&0].allowed, "{c:?}");
-    assert_eq!(c.unverified, [b"/s/b.h".to_vec()].into(), "{c:?}");
-}
-
-/// A diagnosed tree post must leave the gap in subject coordinates (`spec/verify.md` §7.4).
-#[test]
-fn wp545_failed_post_via_observe_tree_keeps_gap_edit_unverified() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let to_subject = |p: &[u8]| match p.strip_prefix(b"/p/") {
-        Some(rest) => [&b"/s/"[..], rest].concat(),
-        None => p.to_vec(),
-    };
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99), file("/s/b.h", 20, 0x52)]);
-    let mut gap_post = gap.clone();
-    gap_post.inputs = Some(vec![file("/p/bad.cpp", 1, 0x99), file("/p/b.h", 21, 0x62)]);
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98)]);
-    let mut ok_post = run.unparsed(2, Status::Diagnosed, "good.cpp:2:1: error");
-    ok_post.inputs = Some(vec![file("/p/good.cpp", 2, 0x97), file("/p/b.h", 21, 0x62)]);
-    let mut map = MapCoverage::default();
-    map.observe(
-        0,
-        &main,
-        &gap,
-        &allowed,
-        ImageReads::Tree { post: Some(&gap_post), to_subject: &to_subject },
-    );
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Tree { post: Some(&ok_post), to_subject: &to_subject },
-    );
-    let c = map.finish();
-    assert!(!c.rows[&0].allowed, "{c:?}");
-    assert_eq!(c.unverified, [b"/s/b.h".to_vec()].into(), "{c:?}");
-}
-
-/// WP-545 (F6, kills `Mtreepost`): the `ImageReads::Tree` arm must record a
-/// parsed reader's post-image reads so a gap's new header read only in post
-/// is covered, matching the overlay form.
-#[test]
-fn wp545_tree_post_only_read_of_a_parsed_reader_covers_a_gap_input() {
-    use slip_verify::run::coverage::{ImageReads, MapCoverage};
-    let run = Run::new(vec![], None);
-    let main = b"/s/bad.cpp".to_vec();
-    let allowed = [main.clone()].into();
-    let to_subject = |p: &[u8]| match p.strip_prefix(b"/p/") {
-        Some(rest) => [&b"/s/"[..], rest].concat(),
-        None => p.to_vec(),
-    };
-    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
-    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
-    let mut gap_post = gap.clone();
-    gap_post.inputs = Some(vec![file("/p/bad.cpp", 1, 0x99), file("/p/b.h", 13, 0x42)]);
-    let mut ok = run.verified(2);
-    ok.inputs = Some(vec![file("/s/good.cpp", 1, 0x98)]);
-    let mut ok_post = ok.clone();
-    ok_post.inputs = Some(vec![file("/p/good.cpp", 1, 0x98), file("/p/b.h", 13, 0x42)]);
-    let mut map = MapCoverage::default();
-    map.observe(
-        0,
-        &main,
-        &gap,
-        &allowed,
-        ImageReads::Tree { post: Some(&gap_post), to_subject: &to_subject },
-    );
-    map.observe(
-        1,
-        b"/s/good.cpp",
-        &ok,
-        &allowed,
-        ImageReads::Tree { post: Some(&ok_post), to_subject: &to_subject },
-    );
-    let c = map.finish();
-    assert!(c.covers(true), "{c:?}");
-    assert!(c.unverified.is_empty(), "{c:?}");
 }
 
 #[test]

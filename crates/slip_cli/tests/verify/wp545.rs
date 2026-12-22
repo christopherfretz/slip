@@ -1,5 +1,5 @@
-//! A named gap can cover neither an edit of its own main nor an edit
-//! observed exclusively through gaps. Compare both image forms.
+//! Overlay coverage requires a compared post. Tree images cannot enumerate
+//! all changes, even if every recorded input is byte-identical.
 use super::{
     Access, Digest, Fixture, Out, Store, Value, assert_verdict, get, image, json, proc,
     run_bounded, str_at,
@@ -68,8 +68,33 @@ fn verify(f: &Fixture, plan: &str, gaps: usize, overlay: Option<&str>) -> (Out, 
     f.verify_report(plan, &args)
 }
 
-fn blocked(f: &Fixture, plan: &str, gaps: usize, ov: Option<&str>, file: &str) {
-    let (out, report) = verify(f, plan, gaps, ov);
+fn gap_label(report: &Value, state: &str, reason: Option<&str>, gaps: usize) {
+    let rows = get(report, "acceptance.observers").as_array().unwrap();
+    let matching: Vec<_> = rows.iter().filter(|row| str_at(row, "state") == state).collect();
+    assert_eq!(matching.len(), gaps, "{rows:?}");
+    for row in matching {
+        if let Some(why) = reason {
+            assert_eq!(str_at(row, "reason"), why);
+            assert_eq!(str_at(row, "tier"), "not_accepted");
+        }
+    }
+}
+
+fn denied_tree(out: &Out, report: &Value, gaps: usize, verdict: &str) {
+    assert_verdict(out, report, verdict);
+    assert_eq!(str_at(report, "acceptance.run"), "not_accepted");
+    gap_label(report, "unparsed", Some("tree_image"), gaps);
+    assert!(get(report, "acceptance").get("unverified_by_unparsed").is_none());
+    assert!(!out.stdout.contains("not edited"), "{out:?}");
+}
+
+fn tree(f: &Fixture, plan: &str, gaps: usize) {
+    let (out, report) = verify(f, plan, gaps, None);
+    denied_tree(&out, &report, gaps, "incomplete");
+}
+
+fn blocked(f: &Fixture, plan: &str, gaps: usize, ov: &str, file: &str) {
+    let (out, report) = verify(f, plan, gaps, Some(ov));
     assert_verdict(&out, &report, "not_verified");
     let path = Fixture::text(&f.path(&format!("s/{file}")));
     assert_eq!(str_at(&report, "acceptance.run"), "not_accepted");
@@ -80,59 +105,53 @@ fn blocked(f: &Fixture, plan: &str, gaps: usize, ov: Option<&str>, file: &str) {
     assert_eq!(get(&report, "acceptance.counts.not_accepted").as_u64(), Some(gaps as u64));
     assert!(out.stdout.contains(&format!("unverified_by_unparsed 1 {path}")), "{out:?}");
     assert!(!out.stdout.contains("not edited"), "{out:?}");
-    let rows = get(&report, "acceptance.observers").as_array().unwrap();
-    for i in 1..=gaps {
-        let main = Fixture::text(&f.path(&format!("s/u{i}.cpp")));
-        let row = rows.iter().find(|r| str_at(r, "main") == main).unwrap();
-        assert_eq!(str_at(row, "state"), "unparsed");
-        assert_eq!(str_at(row, "tier"), "not_accepted");
-    }
+    let why = if file == "u1.cpp" { "main_edited" } else { "uncovered_edit" };
+    gap_label(&report, "unparsed", Some(why), gaps);
 }
 
 #[test]
 fn wp545_tree_control_unchanged() {
     let f = setup("wp545-control", 1);
     let plan = f.parse();
+    tree(&f, &plan, 1);
+    let main = Fixture::text(&f.path("s/u1.cpp"));
+    let (out, report) = f.verify_report(&plan, &["--allow-unparsed", &main]);
+    denied_tree(&out, &report, 1, "incomplete");
+
     let ov = publish(&f, &overlay(&f, "only.h", ONLY));
-    for form in [None, Some(ov.as_str())] {
-        let (out, report) = verify(&f, &plan, 1, form);
-        assert_verdict(&out, &report, "verified");
-        assert_eq!(str_at(&report, "acceptance.run"), "strict");
-        assert!(out.stdout.contains("unparsed_allowed 1"));
-        assert!(out.stdout.contains("not edited"));
-        assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
-    }
+    let (out, report) = verify(&f, &plan, 1, Some(&ov));
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(str_at(&report, "acceptance.run"), "strict");
+    gap_label(&report, "unparsed_allowed", None, 1);
+    assert!(out.stdout.contains("unparsed_allowed 1"));
+    assert!(out.stdout.contains("not edited"));
+    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
 }
 
-/// Coverage under `spec/verify.md` §7.4 when only the post-image of the
-/// mapped reader includes the changed gap header.
-fn post_only_read(name: &str, reader: &str) -> (Value, String) {
+fn post_only_read(name: &str, reader: &str) -> (Out, Value) {
     let f = setup(name, 1);
     let plan = f.parse();
     f.write("post/only.h", EDIT);
     f.write("post/u0.cpp", reader);
-    let (_, report) = verify(&f, &plan, 1, None);
-    (report, Fixture::text(&f.path("s/only.h")))
+    verify(&f, &plan, 1, None)
 }
 
-/// The reader parses and covers the edit of `only.h`.
 #[test]
-fn wp545_tree_parsed_post_read_discharges() {
+fn wp545_tree_parsed_post_read_cannot_authorize_a_gap() {
     let post = "#include \"a.h\"\n#include \"only.h\"\nint f0() { return h(1); }\n";
-    let (report, _) = post_only_read("wp545-tree-post-ok", post);
-    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
+    let (out, report) = post_only_read("wp545-tree-post-ok", post);
+    // The added declaration in only.h independently makes u0 a mismatch.
+    assert_eq!(super::states(&report)[2], 1);
+    denied_tree(&out, &report, 1, "not_verified");
 }
 
-/// The same include in a diagnosed reader leaves `only.h` unverified.
 #[test]
 fn wp545_tree_failed_post_read_does_not_discharge() {
     let post =
         "#include \"a.h\"\n#include \"only.h\"\nint f0() { return h(1); }\nmissing_type2 oops;\n";
-    let (report, only) = post_only_read("wp545-tree-post-fail", post);
-    assert_eq!(
-        get(&report, "acceptance").get("unverified_by_unparsed"),
-        Some(&Value::Array(vec![Value::Str(only)]))
-    );
+    let (out, report) = post_only_read("wp545-tree-post-fail", post);
+    assert_eq!(super::states(&report)[3], 1);
+    denied_tree(&out, &report, 1, "not_verified");
 }
 
 #[test]
@@ -140,17 +159,12 @@ fn wp545_tree_edit_read_only_by_allowed_unparsed_is_reported() {
     let f = setup("wp545-only", 1);
     let plan = f.parse();
     f.write("post/only.h", EDIT);
-    // A gap without permission already blocks verification. Listing
-    // its edit must preserve that incomplete result.
     let (out, report) = verify(&f, &plan, 0, None);
     assert_verdict(&out, &report, "incomplete");
-    assert_eq!(
-        get(&report, "acceptance.unverified_by_unparsed"),
-        &Value::Array(vec![Value::Str(Fixture::text(&f.path("s/only.h")))])
-    );
-    blocked(&f, &plan, 1, None, "only.h");
+    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
+    tree(&f, &plan, 1);
     let ov = publish(&f, &overlay(&f, "only.h", EDIT));
-    blocked(&f, &plan, 1, Some(&ov), "only.h");
+    blocked(&f, &plan, 1, &ov, "only.h");
 }
 
 #[test]
@@ -159,23 +173,25 @@ fn wp545_tree_edit_of_the_allowed_main_is_not_accepted_as_not_edited() {
     let plan = f.parse();
     let edited = BAD.replace("only() + h(2)", "only() + h(3)");
     f.write("post/u1.cpp", &edited);
-    blocked(&f, &plan, 1, None, "u1.cpp");
+    tree(&f, &plan, 1);
     let ov = publish(&f, &overlay(&f, "u1.cpp", &edited));
-    blocked(&f, &plan, 1, Some(&ov), "u1.cpp");
+    blocked(&f, &plan, 1, &ov, "u1.cpp");
 }
 
 #[test]
 fn wp545_two_gaps_share_one_unverified_path() {
     let f = setup("wp545-two", 2);
+    // The second gap never reads only.h. A single uncovered edit withdraws both.
+    f.both("u2.cpp", "missing_type another;\n");
     let plan = f.parse();
     f.write("post/only.h", EDIT);
-    blocked(&f, &plan, 2, None, "only.h");
+    tree(&f, &plan, 2);
     let ov = publish(&f, &overlay(&f, "only.h", EDIT));
-    blocked(&f, &plan, 2, Some(&ov), "only.h");
+    blocked(&f, &plan, 2, &ov, "only.h");
 }
 
 #[test]
-fn wp545_created_and_deleted_gap_inputs_are_named_in_subject_coordinates() {
+fn wp545_created_and_deleted_gap_inputs_cannot_be_enumerated_in_tree_form() {
     for absent in ["s", "post"] {
         let f = setup(&format!("wp545-absent-{absent}"), 1);
         f.both(
@@ -184,22 +200,35 @@ fn wp545_created_and_deleted_gap_inputs_are_named_in_subject_coordinates() {
         );
         std::fs::remove_file(f.path(&format!("{absent}/only.h"))).unwrap();
         let plan = f.parse();
-        blocked(&f, &plan, 1, None, "only.h");
+        tree(&f, &plan, 1);
     }
 }
 
 #[test]
-fn wp545_identity_detects_edits_since_the_map() {
+fn wp545_identity_with_edits_since_the_map_cannot_authorize_a_gap() {
     let f = setup("wp545-identity", 1);
     let plan = f.parse();
     f.write("s/only.h", EDIT);
     let main = Fixture::text(&f.path("s/u1.cpp"));
     let (out, report) = f.verify_report(&plan, &["--allow-unparsed", &main]);
+    denied_tree(&out, &report, 1, "incomplete");
+}
+
+#[test]
+fn wp545_post_success_cannot_turn_a_failed_map_into_a_compared_reader() {
+    let f = setup("wp545-gap-post-success", 1);
+    let plan = f.parse();
+    let repaired = BAD.replace("missing_type broken;", "int fixed;");
+    let mut ov = overlay(&f, "only.h", EDIT);
+    ov.files.extend(overlay(&f, "u1.cpp", &repaired).files);
+    let id = publish(&f, &ov);
+    let (out, report) = verify(&f, &plan, 1, Some(&id));
     assert_verdict(&out, &report, "not_verified");
-    assert_eq!(
-        get(&report, "acceptance.unverified_by_unparsed"),
-        &Value::Array(vec![Value::Str(Fixture::text(&f.path("s/only.h")))])
-    );
+    assert_eq!(super::states(&report), [1, 0, 0, 0, 1, 0, 0]);
+    let paths =
+        ["only.h", "u1.cpp"].map(|file| Value::Str(Fixture::text(&f.path(&format!("s/{file}")))));
+    assert_eq!(get(&report, "acceptance.unverified_by_unparsed").as_array().unwrap(), paths);
+    gap_label(&report, "unparsed", Some("main_edited"), 1);
 }
 
 /// Give the harness a genuine expression-role obligation on h(1).
@@ -344,12 +373,88 @@ fn wp545_parsed_reader_covers_a_shared_header_but_not_a_gap_main() {
     let shared = format!("{HEADER}// checked by u0\n");
     f.write("post/a.h", &shared);
     let ov = publish(&f, &overlay(&f, "a.h", &shared));
-    for form in [None, Some(ov.as_str())] {
-        let (out, report) = verify(&f, &plan, 1, form);
-        assert_verdict(&out, &report, "verified");
-        assert_eq!(str_at(&report, "acceptance.run"), "strict");
-        assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
-    }
+    tree(&f, &plan, 1);
+    let (out, report) = verify(&f, &plan, 1, Some(&ov));
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(str_at(&report, "acceptance.run"), "strict");
+    gap_label(&report, "unparsed_allowed", None, 1);
+    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
     f.write("post/u1.cpp", &format!("{BAD}// unverified\n"));
-    blocked(&f, &plan, 1, None, "u1.cpp");
+    tree(&f, &plan, 1);
+}
+
+const U0_READS: &str =
+    "#include \"a.h\"\n#include \"only.h\"\nint f0() { return h(1) + only(); }\n";
+
+fn map_reader(name: &str, fails: bool) -> (Fixture, String, String) {
+    let f = setup(name, 1);
+    f.both("u0.cpp", U0_READS);
+    let plan = f.parse();
+    f.write("post/only.h", EDIT);
+    let mut ov = overlay(&f, "only.h", EDIT);
+    if fails {
+        let after = format!("{U0_READS}missing_type2 oops;\n");
+        f.write("post/u0.cpp", &after);
+        ov.files.extend(overlay(&f, "u0.cpp", &after).files);
+    }
+    let id = publish(&f, &ov);
+    (f, plan, id)
+}
+
+#[test]
+fn wp545_map_read_control_post_parses() {
+    let (f, plan, id) = map_reader("wp545-control-post-ok", false);
+    // The added declaration makes u0 a mismatch. It was still compared.
+    let (out, report) = verify(&f, &plan, 1, Some(&id));
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(super::states(&report)[2], 1);
+    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
+    gap_label(&report, "unparsed_allowed", None, 1);
+    let (out, report) = verify(&f, &plan, 1, None);
+    denied_tree(&out, &report, 1, "not_verified");
+}
+
+#[test]
+fn wp545_map_read_of_reader_whose_post_fails_does_not_discharge() {
+    let (f, plan, id) = map_reader("wp545-control-post-fail", true);
+    let (out, report) = verify(&f, &plan, 1, Some(&id));
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(super::states(&report)[3], 1);
+    let paths =
+        ["only.h", "u0.cpp"].map(|file| Value::Str(Fixture::text(&f.path(&format!("s/{file}")))));
+    assert_eq!(get(&report, "acceptance.unverified_by_unparsed").as_array().unwrap(), paths);
+    gap_label(&report, "unparsed", Some("uncovered_edit"), 1);
+    let (out, report) = verify(&f, &plan, 1, None);
+    denied_tree(&out, &report, 1, "not_verified");
+}
+
+#[test]
+fn wp545_gap_reads_edit_by_path_is_blocked() {
+    let f = setup("wp545-link-control", 1);
+    let plan = f.parse();
+    let id = publish(&f, &overlay(&f, "only.h", EDIT));
+    blocked(&f, &plan, 1, &id, "only.h");
+}
+
+fn alias_read(name: &str, hard_link: bool) {
+    let f = setup(name, 1);
+    f.both("u1.cpp", &BAD.replace("only.h", "alias.h"));
+    if hard_link {
+        std::fs::hard_link(f.path("s/only.h"), f.path("s/alias.h")).unwrap();
+    } else {
+        std::os::unix::fs::symlink("only.h", f.path("s/alias.h")).unwrap();
+    }
+    let plan = f.parse();
+    let id = publish(&f, &overlay(&f, "only.h", EDIT));
+    blocked(&f, &plan, 1, &id, "only.h");
+}
+
+#[test]
+fn wp545_gap_reads_edit_through_a_hard_link_is_not_accepted() {
+    alias_read("wp545-link-hard", true);
+}
+
+#[test]
+fn wp545_gap_reads_edit_through_a_symlink_is_blocked() {
+    alias_read("wp545-link-sym", false);
 }

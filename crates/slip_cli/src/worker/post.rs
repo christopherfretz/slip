@@ -75,7 +75,7 @@ pub struct Loaded<'o> {
 }
 
 /// The identity (device, inode) of the file at `path`, links followed.
-fn identity(path: &[u8]) -> Option<(u64, u64)> {
+pub(crate) fn identity(path: &[u8]) -> Option<(u64, u64)> {
     std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok().map(|m| (m.dev(), m.ino()))
 }
 

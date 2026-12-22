@@ -1,204 +1,185 @@
-//! Map failures are selected but never compared. Keep the map's first
-//! diagnostic as recorded, including its source location when available.
+//! A failed parse can stop before any particular include. Coverage therefore
+//! starts at the complete set of overlay edits, never at a gap's reads.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use slip_model::result::UnparsedObserver;
-use slip_model::{Overlay, Shard, Status};
+use slip_model::{Digest, Overlay, Shard, Status};
 
-use super::{MapShard, Report, State, Value, bytes, digest, obj, path, text, uv};
+use super::{FileId, MapShard, Report, State, Value, bytes, digest, obj, path, text, uv};
+
+type Paths = BTreeSet<Vec<u8>>;
+type Ids = BTreeMap<Vec<u8>, FileId>;
 
 #[derive(Clone, Default, Debug, Eq, PartialEq)]
 pub struct Coverage {
     pub rows: BTreeMap<u64, UnparsedObserver>,
-    // Standalone verify can parse the post image even when the map
-    // diagnosed the pre image. Preserve its original §7 state.
+    reasons: BTreeMap<u64, &'static str>,
     parsed_posts: BTreeSet<u64>,
-    pub unused: BTreeSet<Vec<u8>>,
-    pub unverified: BTreeSet<Vec<u8>>,
-    // A gap that was never allowed already makes a run incomplete.
-    // Only an edit blocking a requested allowance changes that verdict.
+    pub unused: Paths,
+    pub unverified: Paths,
     pub(super) blocked_edit: bool,
 }
 
-/// Evidence about changes at a selected observer. A refused transform
-/// has no post-image. An identity image is a tree with no root maps.
+#[derive(Clone, Debug)]
+struct Gap {
+    observer: Digest,
+    main: Vec<u8>,
+    status: Status,
+    diagnostic: String,
+    post_parsed: bool,
+}
+
+/// A transform may stop before it can build a report. Keep the map
+/// diagnostics and the names of successful mains, without their inputs.
+#[derive(Clone, Debug, Default)]
+pub struct Gaps {
+    rows: BTreeMap<u64, Gap>,
+    successful: Paths,
+}
+
+impl Gaps {
+    pub fn observe(&mut self, position: u64, main: &[u8], map: &Shard, named: &Paths) {
+        if map.outcome.status == Status::Ok {
+            if named.contains(main) {
+                self.successful.insert(main.to_vec());
+            }
+        } else {
+            self.rows.insert(
+                position,
+                Gap {
+                    observer: map.observer,
+                    main: main.to_vec(),
+                    status: map.outcome.status,
+                    diagnostic: map.outcome.message.clone(),
+                    post_parsed: false,
+                },
+            );
+        }
+    }
+
+    pub fn add_to(&self, report: &mut Report) {
+        for main in &self.successful {
+            report.allowances.successful_map(main);
+        }
+        for (&position, g) in &self.rows {
+            report.add_gap(position, g.observer, &g.main, g.status, &g.diagnostic, g.post_parsed);
+        }
+    }
+
+    pub fn refused(&self, named: &Paths, ids: &Ids) -> Coverage {
+        decide(self, named, Changed::NoImage(ids), &BTreeSet::new())
+    }
+
+    pub fn uncompared(&self, named: &Paths, ids: &Ids, overlay: &Overlay) -> Coverage {
+        decide(self, named, Changed::Overlay(overlay, ids), &BTreeSet::new())
+    }
+}
+
 #[derive(Clone, Copy)]
-pub enum ImageReads<'a> {
-    NoImage,
-    Overlay { overlay: &'a Overlay, post: Option<&'a Shard> },
-    Tree { post: Option<&'a Shard>, to_subject: &'a dyn Fn(&[u8]) -> Vec<u8> },
+enum Changed<'a> {
+    NoImage(&'a Ids),
+    Overlay(&'a Overlay, &'a Ids),
+    Tree,
 }
 
-impl std::fmt::Debug for ImageReads<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NoImage => "NoImage",
-            Self::Overlay { .. } => "Overlay",
-            Self::Tree { .. } => "Tree",
-        })
+/// A main reached through another name still counts as edited. In the
+/// other direction, identity cannot substitute for a compared post path.
+fn decide(gaps: &Gaps, named: &Paths, changed: Changed<'_>, covered: &BTreeSet<usize>) -> Coverage {
+    let mut result = Coverage {
+        unused: named.intersection(&gaps.successful).cloned().collect(),
+        ..Coverage::default()
+    };
+    if gaps.rows.is_empty() {
+        return result;
     }
-}
-
-/// Keep the readers of each affected path until both images have been
-/// folded. Only a parsed reader can discharge an input, and never a gap's
-/// own changed main, even if another configuration reads that main.
-#[derive(Default, Debug)]
-pub struct MapCoverage {
-    result: Coverage,
-    parsed: BTreeSet<Vec<u8>>,
-    gaps: BTreeMap<Vec<u8>, BTreeSet<u64>>,
-    unproven: BTreeSet<u64>,
-}
-
-// Failed parses still expose a gap's own input changes. Only successful
-// parses can supply coverage for another observer's changed input.
-fn parsed(shard: &Shard) -> bool {
-    shard.outcome.status == Status::Ok
-}
-
-impl MapCoverage {
-    pub fn gap_post(&mut self, position: u64, post: Option<&Shard>) {
-        if post.is_some_and(parsed) {
-            self.result.parsed_posts.insert(position);
+    let ids = match changed {
+        Changed::Tree => None,
+        Changed::NoImage(ids) | Changed::Overlay(_, ids) => Some(ids),
+    };
+    let mains: BTreeSet<_> = gaps.rows.values().map(|g| g.main.as_slice()).collect();
+    let mut edited = Paths::new();
+    let mut edited_ids = BTreeSet::new();
+    let mut missing_id = false;
+    if let Changed::Overlay(overlay, ids) = changed {
+        let main_ids: BTreeSet<_> = mains.iter().filter_map(|m| ids.get(*m)).collect();
+        for (index, file) in overlay.files.iter().enumerate().filter(|(_, f)| f.pre != f.post) {
+            let id = ids.get(&file.path);
+            missing_id |= id.is_none();
+            if mains.contains(file.path.as_slice()) || id.is_some_and(|i| main_ids.contains(i)) {
+                edited.insert(file.path.clone());
+                edited_ids.extend(id.copied());
+            }
+            if edited.contains(&file.path) || !covered.contains(&index) {
+                result.unverified.insert(file.path.clone());
+            }
         }
     }
-
-    pub fn observe(
-        &mut self,
-        position: u64,
-        main: &[u8],
-        map: &Shard,
-        allowed: &BTreeSet<Vec<u8>>,
-        image: ImageReads<'_>,
-    ) {
-        let ok = parsed(map);
-        let named = allowed.contains(main);
-        let mut proven = true;
-        match image {
-            ImageReads::NoImage => {}
-            ImageReads::Overlay { overlay, post } => {
-                // A transform does not schedule a post job for a gap.
-                // Any parse that did run must account for its reads.
-                if map.inputs.is_none() || post.is_some_and(|s| s.inputs.is_none()) {
-                    proven = overlay.files.iter().all(|file| file.pre == file.post);
-                }
-                let post = post.filter(|s| !ok || parsed(s));
-                for path in map
-                    .inputs
-                    .iter()
-                    .flatten()
-                    .chain(post.into_iter().flat_map(|s| s.inputs.iter().flatten()))
-                    .map(|f| f.path.as_slice())
-                    .chain(std::iter::once(main))
-                {
-                    if overlay
-                        .find(path)
-                        .is_some_and(|i| overlay.files[i].pre != overlay.files[i].post)
-                    {
-                        if ok {
-                            self.parsed.insert(path.to_vec());
-                        } else {
-                            self.gaps.entry(path.to_vec()).or_default().insert(position);
-                        }
-                    }
-                }
-            }
-            ImageReads::Tree { post, to_subject } => {
-                if ok {
-                    self.parsed.extend(map.inputs.iter().flatten().map(|f| f.path.clone()));
-                    if let Some(shard) = post.filter(|s| parsed(s)) {
-                        self.parsed
-                            .extend(shard.inputs.iter().flatten().map(|f| to_subject(&f.path)));
-                    }
-                } else {
-                    proven = self.tree_changes(position, main, map, post, to_subject);
-                }
-            }
+    for (&position, gap) in &gaps.rows {
+        let id = ids.and_then(|map| map.get(&gap.main));
+        let requested =
+            named.contains(&gap.main) && matches!(gap.status, Status::Diagnosed | Status::Rejected);
+        let reason = if !requested {
+            Some("not_named")
+        } else if ids.is_none() {
+            Some("tree_image")
+        } else if edited.contains(&gap.main) || id.is_some_and(|i| edited_ids.contains(i)) {
+            Some("main_edited")
+        } else if missing_id || id.is_none() {
+            Some("no_identity")
+        } else if !result.unverified.is_empty() {
+            Some("uncovered_edit")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            result.reasons.insert(position, reason);
+            result.blocked_edit |= requested && ids.is_some();
         }
-        if ok {
-            if named {
-                self.result.unused.insert(main.to_vec());
-            }
-            return;
+        if gap.post_parsed {
+            result.parsed_posts.insert(position);
         }
-        let allowed = named && matches!(map.outcome.status, Status::Diagnosed | Status::Rejected);
-        if !proven {
-            self.unproven.insert(position);
-        }
-        self.result.rows.insert(
+        result.rows.insert(
             position,
             UnparsedObserver {
-                observer: map.observer,
-                main: main.to_vec(),
-                diagnostic: map.outcome.message.clone(),
-                allowed,
+                observer: gap.observer,
+                main: gap.main.clone(),
+                diagnostic: gap.diagnostic.clone(),
+                allowed: reason.is_none(),
             },
         );
     }
+    result
+}
 
-    /// Compare the records from the two parses, without reading live files.
-    /// A one-sided input has no equal counterpart. A missing input table or
-    /// ambiguous subject path cannot prove that the allowance is safe.
-    fn tree_changes(
-        &mut self,
-        position: u64,
-        main: &[u8],
-        map: &Shard,
-        post: Option<&Shard>,
-        to_subject: &dyn Fn(&[u8]) -> Vec<u8>,
-    ) -> bool {
-        let (Some(before), Some(after)) = (&map.inputs, post.and_then(|s| s.inputs.as_ref()))
-        else {
-            return false;
-        };
-        let mut old: BTreeMap<_, _> =
-            before.iter().map(|f| (f.path.as_slice(), (f.size, f.content))).collect();
-        let has_main = old.contains_key(main);
-        let mut seen = BTreeSet::new();
-        for f in after {
-            let path = to_subject(&f.path);
-            if old.remove(path.as_slice()) != Some((f.size, f.content)) {
-                self.gaps.entry(path.clone()).or_default().insert(position);
-            }
-            if !seen.insert(path) {
-                return false;
-            }
-        }
-        for path in old.keys() {
-            self.gaps.entry(path.to_vec()).or_default().insert(position);
-        }
-        has_main && seen.contains(main)
-    }
+#[derive(Clone, Default, Debug)]
+pub(super) struct Allowances {
+    pub(super) enabled: bool,
+    named: Paths,
+    ids: Ids,
+    gaps: Gaps,
+    covered: BTreeSet<usize>,
+}
 
-    /// A parsed observer may first read an overlaid file in the post-image.
-    /// Only paths already at issue need to be checked when the map fold is complete.
-    pub fn parsed_post(&mut self, post: &Shard) {
-        if !self.gaps.is_empty() && parsed(post) {
-            for input in post.inputs.iter().flatten() {
-                if self.gaps.contains_key(&input.path) {
-                    self.parsed.insert(input.path.clone());
-                }
-            }
+impl Allowances {
+    pub(super) fn successful_map(&mut self, main: &[u8]) {
+        if self.named.contains(main) {
+            self.gaps.successful.insert(main.to_vec());
         }
     }
 
-    pub fn finish(&self) -> Coverage {
-        let mut result = self.result.clone();
-        for (path, readers) in &self.gaps {
-            for position in readers {
-                let row = result.rows.get_mut(position).expect("recorded map gap");
-                if row.main == *path || !self.parsed.contains(path) {
-                    result.blocked_edit |= row.allowed;
-                    row.allowed = false;
-                    result.unverified.insert(path.clone());
+    pub(super) fn compared(&mut self, overlay: &Overlay, post: &Shard) {
+        for input in post.inputs.iter().flatten() {
+            if let Some(index) = overlay.find(&input.path) {
+                let file = &overlay.files[index];
+                if file.pre != file.post
+                    && file.post.size == input.size
+                    && file.post.content == input.content
+                {
+                    self.covered.insert(index);
                 }
             }
         }
-        for position in &self.unproven {
-            result.rows.get_mut(position).expect("recorded map gap").allowed = false;
-        }
-        result
     }
 }
 
@@ -226,6 +207,7 @@ impl Coverage {
     pub fn stored_lines(result: &slip_model::result::TransformResult) -> String {
         let coverage = Self {
             parsed_posts: BTreeSet::new(),
+            reasons: BTreeMap::new(),
             blocked_edit: false,
             rows: (0..).zip(result.unparsed_observers.iter().cloned()).collect(),
             unused: result.allowance_unused.iter().cloned().collect(),
@@ -256,6 +238,9 @@ impl Coverage {
                 }
             }
         }
+        for (position, why) in &self.reasons {
+            let _ = write!(line, "; unparsed_reason {} {why}", path(&self.rows[position].main));
+        }
         for (label, paths) in
             [("allowance_unused", &self.unused), ("unverified_by_unparsed", &self.unverified)]
         {
@@ -282,21 +267,19 @@ impl Coverage {
             } else {
                 reasons.push(obj(vec![("reason", Value::Str(label.into()))]));
             }
-            observers.insert(
-                position,
-                obj(vec![
-                    ("position", uv(position)),
-                    ("observer", digest(&r.observer)),
-                    ("main", bytes(&r.main)),
-                    ("state", Value::Str(label.into())),
-                    (
-                        "tier",
-                        if r.allowed { Value::Null } else { Value::Str("not_accepted".into()) },
-                    ),
-                    ("diagnostic", Value::Str(r.diagnostic.clone())),
-                    ("reasons", Value::Array(reasons)),
-                ]),
-            );
+            let mut fields = vec![
+                ("position", uv(position)),
+                ("observer", digest(&r.observer)),
+                ("main", bytes(&r.main)),
+                ("state", Value::Str(label.into())),
+                ("tier", if r.allowed { Value::Null } else { Value::Str("not_accepted".into()) }),
+                ("diagnostic", Value::Str(r.diagnostic.clone())),
+                ("reasons", Value::Array(reasons)),
+            ];
+            if let Some(why) = self.reasons.get(&position) {
+                fields.push(("reason", Value::Str((*why).into())));
+            }
+            observers.insert(position, obj(fields));
         }
     }
 
@@ -313,7 +296,7 @@ impl Report {
     /// failed or stale job takes its ordinary failure path instead.
     pub fn map_gap(
         &self,
-        observer: &slip_model::Digest,
+        observer: &Digest,
         map: Option<MapShard>,
         verify: Option<&Shard>,
     ) -> bool {
@@ -333,27 +316,66 @@ impl Report {
         })
     }
 
-    /// Install separately from the compared positions. These positions are never jobs
-    /// contributing to stale, ownership, spelling or closed-world evidence.
-    pub fn map_coverage(&mut self, coverage: Coverage) {
-        assert!(self.coverage.is_empty());
-        for (&position, r) in &coverage.rows {
-            assert!(position < self.header.plan_observers);
-            assert!(self.positions.insert(position));
-            assert!(self.observers.insert(r.observer));
-            self.selected += 1;
-            self.states[coverage.state(position).index()] += 1;
-            self.all_good &= r.allowed;
+    /// A map can have succeeded even when the verify job subsequently
+    /// fails before it can be added (for example a missing ownership list).
+    pub fn record_map_status(&mut self, main: &[u8], map: Option<MapShard>) {
+        if map.is_some_and(MapShard::is_ok) {
+            self.allowances.successful_map(main);
         }
-        self.coverage = coverage;
     }
 
-    /// Membership in plan order, independent of the permission on each row.
-    pub(crate) fn map_gaps(&self) -> impl Iterator<Item = slip_model::Digest> + '_ {
-        self.coverage.rows.values().map(|r| r.observer)
+    /// Supply identities for allowance checks independently of Rule U.
+    /// An absent identity is unknown, never proof of a distinct file.
+    pub fn allowances(&mut self, named: &Paths, ids: Ids) {
+        assert_eq!(self.selected, 0);
+        self.allowances.enabled = true;
+        self.allowances.named.clone_from(named);
+        self.allowances.ids = ids;
+    }
+
+    /// An unparsed map contributes a state and a diagnostic, never a comparison.
+    pub fn add_gap(
+        &mut self,
+        position: u64,
+        observer: Digest,
+        main: &[u8],
+        status: Status,
+        diagnostic: &str,
+        post_parsed: bool,
+    ) {
+        assert_ne!(status, Status::Ok);
+        assert!(position < self.header.plan_observers);
+        assert!(!self.positions.contains(&position) && !self.observers.contains(&observer));
+        self.positions.insert(position);
+        self.observers.insert(observer);
+        self.selected += 1;
+        self.invalidate_aggregate_caches();
+        let state = if post_parsed { State::Unverifiable } else { State::NeverParsed };
+        self.states[state.index()] += 1;
+        self.allowances.gaps.rows.insert(
+            position,
+            Gap {
+                observer,
+                main: main.to_vec(),
+                status,
+                diagnostic: diagnostic.to_owned(),
+                post_parsed,
+            },
+        );
+    }
+
+    /// Recompute at the point of use so a gap may precede its covering reader.
+    pub fn coverage(&self) -> Coverage {
+        let a = &self.allowances;
+        let changed = self.overlay_given().map_or(Changed::Tree, |o| Changed::Overlay(o, &a.ids));
+        decide(&a.gaps, &a.named, changed, &a.covered)
+    }
+
+    pub(crate) fn map_gaps(&self) -> impl Iterator<Item = Digest> + '_ {
+        self.allowances.gaps.rows.values().map(|r| r.observer)
     }
 
     pub fn unparsed_count(&self) -> u64 {
-        self.coverage.rows.len() as u64
+        self.allowances.gaps.rows.len() as u64
     }
 }

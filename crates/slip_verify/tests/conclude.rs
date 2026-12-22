@@ -1769,19 +1769,16 @@ fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() 
     let s = set(SetFacts { unparsed: 1, ..Default::default() });
     let mut run = outcome_run(&s, vec![]);
     run.plan_observers = 3;
-    let mut r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
-    let mut map = slip_verify::run::coverage::MapCoverage::default();
-    let mut gap = run.unparsed(7, Status::Diagnosed, "bad.cpp:3:4: unknown type");
-    gap.observer = s.unparsed[0];
-    map.observe(
-        2,
-        b"/bad.cpp",
-        &gap,
-        &[b"/bad.cpp".to_vec()].into(),
-        slip_verify::run::coverage::ImageReads::NoImage,
-    );
-    let row = map.finish().rows[&2].clone();
-    r.map_coverage(map.finish());
+    let mut r = run.report();
+    let main = b"/bad.cpp".to_vec();
+    let ids = [(main.clone(), (1, 1)), (b"/s/a.h".to_vec(), (1, 2)), (b"/s/b.h".to_vec(), (1, 3))];
+    r.allowances(&[main.clone()].into(), ids.into());
+    let good = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[0, 1], &[]);
+    for shard in [good, run.by_outcome(0xa1)] {
+        r.add(&shard.observer, b"/m.cc", Some(&shard), common::MAP_OK);
+    }
+    r.add_gap(2, s.unparsed[0], &main, Status::Diagnosed, "bad.cpp:3:4: unknown type", false);
+    let row = r.coverage().rows[&2].clone();
     assert_eq!(r.acceptance().run, Tier::ByOutcome);
     assert_eq!(r.acceptance().counts(), [1, 1, 0]);
     let (c, mut result) = outcome_result(&s, &r, true, &[]);

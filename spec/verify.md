@@ -4452,7 +4452,8 @@ map is still `not_parsed` even for a named main.
 The acceptance row distinguishes `unparsed` from `unparsed_allowed`.
 Both include the plan position, observer id, exact main path and the
 map's first diagnostic, including the recorded file, line and column.
-The former has tier `not_accepted` and reason `unparsed`. The latter has
+The former has tier `not_accepted`, tier reason `unparsed` and a row
+field `reason` explaining the denial (§7.4). The latter has
 null tier and contributes a named limit. These readers contribute no
 agreement, ownership, spelling, kept-key or pattern evidence. An
 allowance does not complete the closed world. The command withholds
@@ -4956,31 +4957,37 @@ order (`RunReason` of `edits.md` §8.5):
 With any map coverage entry the JSON report includes `acceptance` with
 all selected observers in plan order. The tier line and JSON identify
 the allowed mains (`unparsed_allowed`), named mains that parsed
-(`allowance_unused`) and edits that a gap cannot cover
-(`unverified_by_unparsed`). The latter list is in subject path order,
-without duplicates. It includes a changed main of a gap even if
-another observer reads it, and any other changed input of a gap with
-no parsed reader. If an edit blocks a requested allowance, that gap
-loses its allowance, the verdict is `not_verified` and the run cannot
-pass by outcome. Without an allowance the gap already prevents
-acceptance. Listing its edits preserves the existing `incomplete`
-verdict in the absence of another failure.
+(`allowance_unused`) and the edits below (`unverified_by_unparsed`).
 
-Use the recorded reads of the selected observers in both images.
-A successful map covers its recorded inputs. Its post-image reads
-can cover another observer's changed input only if the post parse
-also succeeded. A gap's own reads still identify changed inputs even
-when its post parse failed.
-A transform schedules no post job for a gap, so only its map reads
-and main are available. An overlay names the changed paths directly
-by unequal pre and post content. When there are edits, a missing
-input table for a gap's recorded parse withholds the allowance.
-For a tree, including the identity
-image, map each post path to its subject path and compare the recorded
-sizes and content digests for the gap. An input seen on just one side
-counts as changed, including a creation or deletion. A missing table,
-missing main or ambiguous path withholds permission. No files outside
-the recorded reads and mains are scanned.
+A failed parse may have stopped before any include. The decision uses
+no input table from a gap. For an overlay, consider every entry whose
+pre and post size or digest differ. A reader covers that entry only
+when its final report state is `verified` or `mismatch` and its post
+input table gives the exact path, post size and post content digest.
+A map read, an alias path or a successful parse without a comparison
+cannot cover it. One compared reader suffices. No claim is made about
+the gap's configuration.
+
+Whenever the run has a gap, list every uncovered change and every
+changed file that is a gap's main, even if covered elsewhere. Compare
+mains by exact path and by device and inode from stat at verification
+time, following links. List the overlay paths in subject path order,
+without duplicates. A nonempty list withdraws **every** allowance.
+A refused transform with no image has no changed files.
+
+A gap requires its exact main path on the allowance list and a
+`diagnosed` or `rejected` map. Otherwise the row gives `not_named`.
+For a mapped tree or the identity image the changed set cannot be
+enumerated from parse records. A named gap then gives `tree_image`
+and remains `incomplete` in the absence of another failure. Otherwise
+an edited main gives `main_edited`, an unknown identity for this main
+or any changed file gives `no_identity`, and any remaining nonempty
+list gives `uncovered_edit`. These last three reasons on a requested
+allowance make the verdict `not_verified` and bar acceptance by
+outcome. An unrequested gap already prevents acceptance and listing
+the edits alone preserves `incomplete`. The check concerns overlay
+edits. It cannot detect changes on disk read only by an unparsed
+observer, or infer aliasing across distinct device identities.
 
 A usable allowance removes only that reader's missing pre-image from
 the tier decision. The limit means these files were not edited and not

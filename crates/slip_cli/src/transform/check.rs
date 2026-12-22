@@ -12,8 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use slip_apply::{ApplyError, Blobs as _};
@@ -29,6 +27,7 @@ use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
 use slip_verify::conclude::{Concluded, Facts, Scan, conclude};
+use slip_verify::run::coverage::{Coverage, Gaps};
 use slip_verify::run::{FileId, Header, Report};
 
 use super::lines::edit_set_summary;
@@ -46,7 +45,7 @@ use crate::commands::{self, open_store};
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 use crate::verify_cmd;
-use slip_verify::run::coverage::{Coverage, ImageReads, MapCoverage};
+use crate::worker::post::identity;
 
 /// What [`check`] runs.
 #[derive(Debug)]
@@ -137,7 +136,8 @@ struct Pass {
     ok: Vec<bool>,
     read_overlay: Vec<bool>,
     read_by_some: Vec<Vec<u8>>,
-    coverage: MapCoverage,
+    gaps: Gaps,
+    allowance_ids: BTreeMap<Vec<u8>, FileId>,
     identities: BTreeMap<Vec<u8>, FileId>,
 }
 
@@ -167,15 +167,14 @@ impl Identities {
         if let Some(id) = self.0.get(path) {
             return *id;
         }
-        let id =
-            std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok().map(|m| (m.dev(), m.ino()));
+        let id = identity(path);
         self.0.insert(path.to_vec(), id);
         id
     }
 
     /// Every identity found, by path.
-    fn found(self) -> BTreeMap<Vec<u8>, FileId> {
-        self.0.into_iter().filter_map(|(p, id)| Some((p, id?))).collect()
+    fn found(&self) -> BTreeMap<Vec<u8>, FileId> {
+        self.0.iter().filter_map(|(p, &id)| Some((p.clone(), id?))).collect()
     }
 }
 
@@ -186,7 +185,6 @@ impl Identities {
 /// `store::map_shard_of_round`, which `reduce` gives too (WP-157).
 fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandError> {
     let mut pass = Pass::default();
-    let mut coverage = MapCoverage::default();
     let mut read = BTreeSet::new();
     let mut ids = Identities::default();
     // An overlay file with no identity now could be read under any
@@ -197,6 +195,9 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
         match ids.of(&f.path) {
             Some(id) => {
                 overlaid.insert(id);
+                if f.pre != f.post {
+                    pass.allowance_ids.insert(f.path.clone(), id);
+                }
             }
             None => all_read = true,
         }
@@ -216,22 +217,23 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
                         || ids.of(&f.path).is_none_or(|id| overlaid.contains(&id))
                 })),
         );
-        coverage.observe(
-            i as u64,
-            &o.main.path,
-            &shard,
-            input.allowed,
-            ImageReads::Overlay { overlay, post: None },
-        );
+        pass.gaps.observe(i as u64, &o.main.path, &shard, input.allowed);
         for f in inputs {
             if input.transform.ownership.is_owned(&f.path) {
                 read.insert(f.path.clone());
             }
         }
     }
-    pass.coverage = coverage;
     pass.read_by_some = read.into_iter().collect();
+    // Snapshot job-selection evidence before looking up gap mains. A
+    // gap must not contribute a new identity to Rule U.
     pass.identities = ids.found();
+    for (&i, &ok) in input.selected.iter().zip(&pass.ok) {
+        let main = &input.plan.observers[i].main.path;
+        if !ok && let Some(id) = ids.of(main) {
+            pass.allowance_ids.insert(main.clone(), id);
+        }
+    }
     Ok(pass)
 }
 
@@ -257,7 +259,7 @@ fn add_jobbed(
     i: usize,
     last: &HashMap<Digest, Option<Digest>>,
     sidecars: Option<&verify_cmd::Sidecars<'_>>,
-) -> Result<Option<Shard>, CommandError> {
+) -> Result<(), CommandError> {
     let store = input.store;
     let (o, position) = (&input.plan.observers[i], i as u64);
     let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, last)
@@ -287,7 +289,7 @@ fn add_jobbed(
         report.record_first_error_point(position, shard, &diagnostics);
     }
     report.directory_at(position, &o.command.directory);
-    Ok(shard)
+    Ok(())
 }
 
 /// The verify phase over the overlay and its report (§8.2, §8.3); `None`
@@ -362,7 +364,8 @@ fn verify(
     report.set_pattern_premise(input.plan.closed_world, false, false);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
-    report.identities(pass.identities.clone());
+    report.identities(std::mem::take(&mut pass.identities));
+    report.allowances(input.allowed, std::mem::take(&mut pass.allowance_ids));
     fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
@@ -374,7 +377,7 @@ fn verify(
 
 fn fold_verify_observers(
     input: &CheckInput<'_>,
-    pass: &mut Pass,
+    pass: &Pass,
     jobbed: &[bool],
     run: &slip_model::RunRecord,
     diagnostics: Option<&Path>,
@@ -384,18 +387,15 @@ fn fold_verify_observers(
     let last = verify_cmd::last_shards(run);
     let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
     let mut ownership_fold = OwnershipFolder::new(store);
+    pass.gaps.add_to(report);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
-            // Already counted from the map. No post-image comparison exists.
+            // No post-image comparison exists for a gap.
             continue;
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            if let Some(post) =
-                add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?
-            {
-                pass.coverage.parsed_post(&post);
-            }
+            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?;
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),
@@ -403,7 +403,6 @@ fn fold_verify_observers(
             }
         }
     }
-    report.map_coverage(pass.coverage.finish());
     let peak = ownership_fold
         .finish(report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
@@ -503,12 +502,21 @@ fn stored_result(
     }
 }
 
-/// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
-/// round; publishes the overlay, its blobs, the declared changes when
-/// derived, and the result, and prints from the `overlay` line to the
-/// `state` line of §10.5. A refused set runs none of apply, verify and
-/// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
-/// the result is concluded without a report, `incomplete` (§10.6).
+/// A refused set has no image but still names every map failure.
+fn refused_coverage(input: &CheckInput<'_>) -> Result<Coverage, CommandError> {
+    let mut gaps = Gaps::default();
+    let mut ids = Identities::default();
+    for &i in input.selected {
+        let o = &input.plan.observers[i];
+        let shard = map_shard_of_round(input.store, &input.plan_id, input.round, o)?;
+        gaps.observe(i as u64, &o.main.path, &shard, input.allowed);
+        if shard.outcome.status != Status::Ok {
+            let _ = ids.of(&o.main.path);
+        }
+    }
+    Ok(gaps.refused(input.allowed, &ids.found()))
+}
+
 /// The residue scan of a rename (`spec/edits.md` §8.4), then, WP-294,
 /// residue `not_instantiated` for the declared tokens no observer
 /// instantiates and no verified observer vouches (the run's cover check),
@@ -517,26 +525,18 @@ fn scan(
     input: &CheckInput<'_>,
     pass: &Pass,
     d: &Declared,
-    report: Option<&Report>,
+    report: &Report,
+    coverage: &Coverage,
 ) -> Result<Vec<Residue>, CommandError> {
     let set = input.set;
-    let mains: Vec<_> = pass
-        .coverage
-        .finish()
-        .rows
-        .values()
-        .filter(|r| r.allowed)
-        .map(|r| r.main.clone())
-        .collect();
+    let mains: Vec<_> =
+        coverage.rows.values().filter(|r| r.allowed).map(|r| r.main.clone()).collect();
     let ext = extensions(input.options.residue_ext.as_deref());
     let mut found = with_threads(input.tokens, |threads| {
         residue(input.transform, set, &pass.read_by_some, &mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-    let Some(r) = report else {
-        return Ok(found);
-    };
-    let tokens: Vec<u64> = r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
+    let tokens: Vec<u64> = report.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
     let more = not_instantiated(set, d.tokens(), &tokens)
         .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
     if !more.is_empty() {
@@ -547,6 +547,12 @@ fn scan(
     Ok(found)
 }
 
+/// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
+/// round; publishes the overlay, its blobs, the declared changes when
+/// derived, and the result, and prints from the `overlay` line to the
+/// `state` line of §10.5. A refused set runs none of apply, verify and
+/// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
+/// the result is concluded without a report, `incomplete` (§10.6).
 pub fn check(
     input: &CheckInput<'_>,
     record: &mut Record,
@@ -587,23 +593,22 @@ pub fn check(
         if !interrupted() {
             report = verify(input, (id, &built), (*declared_id, d), &mut pass, record, err)?;
         }
-        if report.is_some() && input.transform.kind == TransformKind::Rename && !interrupted() {
+        coverage = report.as_ref().map_or_else(
+            || pass.gaps.uncompared(input.allowed, &pass.allowance_ids, &built),
+            Report::coverage,
+        );
+        if let Some(report) = &report
+            && input.transform.kind == TransformKind::Rename
+            && !interrupted()
+        {
             let clock = Clock::start(StepName::Scan);
-            found = scan(input, &pass, d, report.as_ref())?;
+            found = scan(input, &pass, d, report, &coverage)?;
             record.steps.push(clock.end(None));
             scanned = true;
         }
-        coverage = pass.coverage.finish();
         overlay = Some((id, built));
     } else {
-        // A refused set has no overlay, but still names every map failure.
-        let mut map = MapCoverage::default();
-        for &i in input.selected {
-            let o = &input.plan.observers[i];
-            let shard = map_shard_of_round(input.store, &input.plan_id, input.round, o)?;
-            map.observe(i as u64, &o.main.path, &shard, input.allowed, ImageReads::NoImage);
-        }
-        coverage = map.finish();
+        coverage = refused_coverage(input)?;
     }
     if !coverage.rows.values().map(|r| r.observer).eq(set.unparsed.iter().copied()) {
         return Err(CommandError::Input(

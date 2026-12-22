@@ -1,8 +1,7 @@
 //! Named gaps in the map, as seen by rename, check and standalone verify.
 
 use super::{
-    EditSet, Out, Phase, Plan, Shard, State, TransformResult, Tree, dependent_tree, rename,
-    rename_dependent,
+    Out, Phase, Plan, Shard, State, TransformResult, Tree, dependent_tree, rename, rename_dependent,
 };
 use slip_model::json::{self, Value};
 
@@ -152,6 +151,7 @@ fn assert_map_rows(t: &Tree, r: &TransformResult, report: &Value, allowed: &[&st
             assert_eq!(field(row, "tier"), &Value::Null);
         } else {
             assert_eq!(text(row, "tier"), "not_accepted");
+            assert_eq!(text(row, "reason"), "not_named");
             assert!(rows(row, "reasons").iter().any(|v| text(v, "reason") == "unparsed"));
         }
     }
@@ -283,6 +283,7 @@ fn wp545_named_map_success_does_not_hide_a_post_parse_failure() {
     let row = &rows(&doc, "acceptance.observers")[0];
     assert_eq!(text(row, "state"), "not_parsed");
     assert_eq!(text(row, "tier"), "not_accepted");
+    assert!(row.get("reason").is_none());
 }
 
 #[test]
@@ -479,139 +480,5 @@ fn wp545_named_failed_map_is_not_a_parse_allowance() {
     assert!(!failed.allowed);
 }
 
-/// The gap reads `zgap.h`. A new include can give the parsed reader a
-/// second view of the header in the checked overlay.
-fn gap_reader(name: &str) -> (Tree, String, EditSet) {
-    use slip_exec::store::Object;
-    use slip_model::FileRef;
-    use slip_model::hash::content_digest;
-
-    let t = Tree::new(name);
-    let gap_text = "/*gap*/\n";
-    t.write("src/zgap.h", gap_text);
-    t.write("src/a.cpp", "/*inc*/\nint f(int x) { return x + 1; }\n");
-    t.write("src/bad.cpp", "#include \"zgap.h\"\nmissing_type broken;\n");
-    t.db(&["src/a.cpp", "src/bad.cpp"]);
-    let plan = t.plan("store");
-    let bad = path(&t, "src/bad.cpp");
-    let out = rename(&t, &plan, &["--allow-unparsed", &bad]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    let edits_id = slip_model::Digest::from_hex(&out.id("edits")).unwrap();
-    let base_bytes = t.store("store").read_object(Object::EditSet, &edits_id).unwrap().unwrap();
-    let mut base_set = EditSet::from_bytes(&base_bytes).unwrap();
-    assert_eq!(base_set.files.len(), 1);
-    base_set.files.push(FileRef {
-        path: path(&t, "src/zgap.h").into_bytes(),
-        size: gap_text.len() as u64,
-        content: content_digest(gap_text.as_bytes()),
-    });
-    (t, plan, base_set)
-}
-
-fn run_check(
-    t: &Tree,
-    plan: &str,
-    mut set: EditSet,
-    include: Option<&[u8]>,
-    report_name: &str,
-) -> Out {
-    use slip_exec::store::{Access, Object, Store};
-    use slip_model::edits::{Piece, tiers};
-    use slip_model::editset::Edit;
-
-    let bad = path(t, "src/bad.cpp");
-    let good_obs = set.edits[0].first[0];
-    let subjects = set.edits[0].subjects.clone();
-    let edit = |file, bytes: &[u8]| Edit {
-        file,
-        lo: 0,
-        hi: 7,
-        pieces: vec![Piece::Literal(bytes.to_vec())],
-        subjects: subjects.clone(),
-        tiers: tiers::T0,
-        macro_site: None,
-        notes: vec![],
-        observers: 1,
-        votes: 1,
-        first: vec![good_obs],
-    };
-
-    if let Some(inc) = include {
-        set.edits.push(edit(0, inc));
-    }
-    set.edits.push(edit(1, b"/*ok!*/"));
-    set.edits.sort_by_key(|e| (e.file, e.lo, e.hi));
-    let store = Store::open(&t.path("store"), Access::Exclusive).unwrap();
-    let id = store.publish_object(Object::EditSet, &set.to_bytes()).unwrap().to_string();
-    drop(store);
-    t.slip(&[
-        "check",
-        "--plan",
-        plan,
-        "--round",
-        "1",
-        "--edits",
-        &id,
-        "--store",
-        "store",
-        "--report",
-        report_name,
-        "--allow-unparsed",
-        &bad,
-    ])
-}
-
-/// WP-545 (F7, kills `Mcheckpost` at `crates/slip_cli/src/transform/check.rs:396`):
-/// During `slip check`, a parsed reader (`a.cpp`) that reads a gap's changed
-/// header (`zgap.h`) only in the post-image discharges `zgap.h` through
-/// `pass.coverage.parsed_post(&post)`. Without that post-image read, the
-/// same edit to `zgap.h` blocks the allowance (`unverified_by_unparsed`).
-#[test]
-fn wp545_check_post_only_read_of_parsed_reader_covers_gap_input() {
-    let (t, plan, base_set) = gap_reader("wp545-check-post");
-    let zgap = path(&t, "src/zgap.h");
-    // Control: editing `zgap.h` without `a.cpp` reading it in post blocks the allowance.
-    let blocked = run_check(&t, &plan, base_set.clone(), None, "blocked.json");
-    assert_eq!(blocked.code(), Some(1), "{blocked:?}");
-    let blocked_doc = report(&t, "blocked.json");
-    assert_eq!(text(&blocked_doc, "acceptance.run"), "not_accepted");
-    assert_eq!(rows(&blocked_doc, "acceptance.unverified_by_unparsed"), [Value::Str(zgap.clone())]);
-    assert_eq!(result(&t, &blocked).state, State::NotVerified);
-
-    // Post-only read: `a.cpp` includes `zgap.h` only in post, discharging the gap edit.
-    let ok = run_check(&t, &plan, base_set, Some(b"#include \"zgap.h\""), "ok.json");
-    assert_eq!(ok.code(), Some(0), "{ok:?}");
-    let ok_doc = report(&t, "ok.json");
-    assert_eq!(text(&ok_doc, "acceptance.run"), "strict");
-    assert!(field(&ok_doc, "acceptance").get("unverified_by_unparsed").is_none());
-    let r = result(&t, &ok);
-    assert_eq!(r.state, State::Verified);
-    assert!(r.allow_unparsed);
-}
-
-/// `spec/verify.md` §7.4 gives both commands the same acceptance rules
-/// for the checked overlay, including each gap's unverified inputs.
-fn check_and_verify_post(name: &str, include: &[u8]) -> (Value, Value, String) {
-    let (t, plan, set) = gap_reader(name);
-    let bad = path(&t, "src/bad.cpp");
-    let checked = run_check(&t, &plan, set, Some(include), "check.json");
-    let check = report(&t, "check.json");
-    verify_check(&t, &plan, &checked, &["--allow-unparsed", &bad]);
-    (check, report(&t, "standalone.json"), path(&t, "src/zgap.h"))
-}
-
-#[test]
-fn wp545_check_and_verify_agree_when_post_parses() {
-    let (check, standalone, _) = check_and_verify_post("wp545-post-parses", b"#include \"zgap.h\"");
-    assert_eq!(field(&check, "acceptance"), field(&standalone, "acceptance"));
-}
-
-#[test]
-fn wp545_check_and_verify_agree_when_post_fails() {
-    let (check, standalone, zgap) =
-        check_and_verify_post("wp545-post-fails", b"#include \"zgap.h\"\nmissing_type2 oops;");
-    let gaps = "acceptance.unverified_by_unparsed";
-    assert_eq!(rows(&check, gaps), [Value::Str(zgap)]);
-    assert_eq!(rows(&check, gaps), rows(&standalone, gaps));
-    assert_eq!(field(&check, "acceptance"), field(&standalone, "acceptance"));
-}
+#[path = "wp545_overlay.rs"]
+mod overlay;

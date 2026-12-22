@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,14 +24,14 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
-use slip_verify::run::coverage::{ImageReads, MapCoverage};
-use slip_verify::run::{Header, MapShard, Report};
+use slip_verify::run::{FileId, Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+use crate::worker::post::identity;
 
 /// Select exact observer IDs for the migration harness, including distinct
 /// configurations of the same source file.
@@ -232,6 +232,18 @@ fn complete_maps(store: &Store, plan: &Digest, round: u64, selected: &[Observer]
     Ok(true)
 }
 
+/// The report gets its allowance evidence before its first observer.
+/// Any selected main could turn out to be a gap. Keep one device/inode
+/// lookup per distinct path, separate from the evidence for Rule U.
+fn allowance_ids(image: &Image, selected: &[Observer]) -> BTreeMap<Vec<u8>, FileId> {
+    let Some((_, overlay)) = image.overlay_of() else {
+        return BTreeMap::new();
+    };
+    let changed = overlay.files.iter().filter(|f| f.pre != f.post).map(|f| &f.path);
+    let paths: BTreeSet<_> = selected.iter().map(|o| &o.main.path).chain(changed).collect();
+    paths.into_iter().filter_map(|p| Some((p.clone(), identity(p)?))).collect()
+}
+
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards.
@@ -303,30 +315,31 @@ pub(crate) fn verify_pass(
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
-    let mut coverage = MapCoverage::default();
+    if !migration {
+        report.allowances(&allowed, allowance_ids(image, selected));
+    }
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         let (map, pre) = if needs_map(migration, &report, verify.as_ref()) {
-            map_status_and_shard(store, &plan_id, pre_round, &o.id, Some(&mut report))?
+            map_status_and_shard(store, &plan_id, pre_round, &o.id, None)?
         } else {
             (None, None)
         };
         let position = positions[&o.id];
-        if !migration && let Some(pre) = pre.as_deref() {
-            let gap = report.map_gap(&o.id, map, verify.as_ref());
-            if gap || pre.outcome.status == Status::Ok {
-                let to_subject = |path: &[u8]| image.to_subject(path);
-                let reads = match image.overlay_of() {
-                    Some((_, overlay)) => ImageReads::Overlay { overlay, post: verify.as_ref() },
-                    None => ImageReads::Tree { post: verify.as_ref(), to_subject: &to_subject },
-                };
-                coverage.observe(position, &o.main.path, pre, &allowed, reads);
-            }
-            if gap {
-                coverage.gap_post(position, verify.as_ref());
+        if let Some(pre) = pre.as_deref() {
+            if !migration && report.map_gap(&o.id, map, verify.as_ref()) {
+                report.add_gap(
+                    position,
+                    o.id,
+                    &o.main.path,
+                    pre.outcome.status,
+                    &pre.outcome.message,
+                    verify.as_ref().is_some_and(|v| v.outcome.status == Status::Ok),
+                );
                 continue;
             }
+            report.record_residue_inputs(&o.id, pre);
         }
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
@@ -339,7 +352,6 @@ pub(crate) fn verify_pass(
         }
         report.directory_at(position, &o.command.directory);
     }
-    report.map_coverage(coverage.finish());
     let peak = ownership_fold
         .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())

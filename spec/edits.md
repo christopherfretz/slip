@@ -2671,7 +2671,7 @@ are strictly ascending. JSON encodes the allowed bit as `state`
 (`unparsed_allowed` or `unparsed`) and repeats the allowed main paths
 as `unparsed_allowed` in row order. Readers check that projection and
 the aggregate allowance against the rows. An edit listed in
-`unverified_by_unparsed` denies that reader's allowance and prevents
+`unverified_by_unparsed` withdraws every gap's allowance and prevents
 acceptance (verify.md §7.4). Even when reading an earlier version 7
 result marked accepted, `permits` requires this list to be empty.
 

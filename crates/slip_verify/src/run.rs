@@ -1226,7 +1226,7 @@ impl ChangedScope {
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
-    coverage: coverage::Coverage,
+    allowances: coverage::Allowances,
     header: Header,
     /// The number of rules of `Declared.rules`.
     rules: usize,
@@ -1478,7 +1478,7 @@ impl Report {
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
-            coverage: coverage::Coverage::default(),
+            allowances: coverage::Allowances::default(),
             selected: 0,
             positions: BTreeSet::new(),
             observers: BTreeSet::new(),
@@ -2447,6 +2447,7 @@ impl Report {
         }
         self.positions.insert(position);
         self.observers.insert(*observer);
+        self.record_map_status(main, map);
         let index = position;
         self.selected += 1;
         self.invalidate_aggregate_caches();
@@ -2707,6 +2708,10 @@ impl Report {
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
         let overlay_read = (map.observer == *observer).then(|| self.overlay_read(map)).flatten();
+        if map.phase == Phase::Map && map.observer == *observer && map.outcome.status == Status::Ok
+        {
+            self.allowances.successful_map(main);
+        }
         if state == State::Unchanged {
             self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
         }
@@ -2756,6 +2761,12 @@ impl Report {
             let message = std::mem::replace(&mut entry.message, "residue".to_owned());
             entry.independent = Some((entry.state, message));
             entry.state = State::Unverifiable;
+        }
+        if self.allowances.enabled
+            && matches!(entry.state, State::Verified | State::Mismatch)
+            && let (Some(overlay), Some(shard)) = (&self.overlay, post)
+        {
+            self.allowances.compared(&overlay.overlay, shard);
         }
         self.states[entry.state.index()] += 1;
         match entry.overlay_read {
@@ -3352,7 +3363,10 @@ impl Report {
             || !self.entities_by_outcome.is_empty()
         {
             RunVerdict::NotVerified
-        } else if self.selected > self.unparsed_count() && self.all_good {
+        } else if self.selected > self.unparsed_count()
+            && self.all_good
+            && self.coverage().denied() == 0
+        {
             RunVerdict::Verified
         } else {
             RunVerdict::Incomplete
@@ -3369,7 +3383,7 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        self.coverage.blocked_edit
+        self.coverage().blocked_edit
             || (self.pattern_premise.requested && !self.closed_world_complete())
             || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
@@ -3379,12 +3393,8 @@ impl Report {
     /// IDs in a verified or unchanged observer state, before the agreement
     /// and run-wide gates. The migration harness reports these explicitly.
     pub fn accepting_observers(&self) -> Vec<Digest> {
-        let rejected: BTreeSet<_> = self
-            .not_verified
-            .values()
-            .map(|item| item.observer)
-            .chain(self.coverage.rows.values().map(|item| item.observer))
-            .collect();
+        let rejected: BTreeSet<_> =
+            self.not_verified.values().map(|item| item.observer).chain(self.map_gaps()).collect();
         self.observers.iter().filter(|id| !rejected.contains(*id)).copied().collect()
     }
 
@@ -3755,7 +3765,7 @@ impl Report {
         if self.has_one_sided_derived() {
             members.push(("one_sided_derived", self.one_sided_derived_json()));
         }
-        if !self.coverage.is_empty() {
+        if !self.coverage().is_empty() {
             members.push(("acceptance", self.acceptance().to_json()));
         }
         members.push(("run", bytes(&h.run)));
@@ -4657,7 +4667,7 @@ impl Report {
             let _ = writeln!(out, "image {} => {}", path(s), path(p));
         }
         let _ = writeln!(out, "selected {} of {}", self.selected, h.plan_observers);
-        if !self.coverage.is_empty() {
+        if !self.coverage().is_empty() {
             let _ = writeln!(out, "{}", self.acceptance().tier_line());
         }
         for s in State::ALL {
@@ -5637,7 +5647,7 @@ impl Report {
     /// the report)`. Each ends in a newline.
     pub fn error_lines(&self) -> String {
         let mut out = String::new();
-        self.coverage.errors(&mut out);
+        self.coverage().errors(&mut out);
         for n in self.not_verified.values().take(TEXT_MAX) {
             let message = if n.state == State::Mismatch {
                 format!("{} finding(s), {} indeterminate", n.findings, n.indeterminate)

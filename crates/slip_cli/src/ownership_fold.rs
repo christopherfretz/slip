@@ -565,6 +565,7 @@ impl<'a> OwnershipFolder<'a> {
             if let Some(shard) = verify {
                 report.record_residue_inputs(observer, shard);
             }
+            report.record_map_status(main, map);
             report.add_failed_at(position, observer, main, reason);
             return Ok(());
         }

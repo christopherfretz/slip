@@ -505,11 +505,12 @@ impl Report {
         if unattributed || residue.keys().any(|pos| !outcome.contains_key(pos)) {
             reasons.push(RunReason::PatternResidue);
         }
-        if self.coverage.denied() > 0 {
+        let coverage = self.coverage();
+        if coverage.denied() > 0 {
             reasons.push(RunReason::Unparsed);
         }
         let run = self.run_tier(&observers, &reasons);
-        Acceptance { run, observers, reasons, limits, coverage: self.coverage.clone() }
+        Acceptance { coverage, run, observers, reasons, limits }
     }
 
     fn run_tier(&self, observers: &[ObserverAcceptance], reasons: &[RunReason]) -> Tier {
