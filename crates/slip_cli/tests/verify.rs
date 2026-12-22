@@ -5669,3 +5669,5 @@ fn wp466_specialisation_in_the_wrong_namespace_is_refuted() {
     assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
     wp261_verifies("wp466-together", pre, &pre.replace("legacy", "acme"), None);
 }
+#[path = "verify/zz_wp557_import.rs"]
+mod zz_wp557_import;
