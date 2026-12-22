@@ -699,13 +699,18 @@ fn respellable(ask: &Ask<'_>) -> Result<(), Why> {
 /// `QualifierUnstable` alone may: the declarations the name finds, or the
 /// redeclarations of the one it names, belong to more than one namespace (an
 /// overload set widened by a using-declaration, a C-linkage function declared
-/// in two namespaces). The name has no one owner, and its namespace's image
-/// still finds what it found when all of that moves. That is not checked here:
-/// P0 refuses a name whose found declarations are on two sides
-/// ([`super::rows::Proposal::Split`], `found_split`), a using-shadow counting as
-/// itself, before any spelling of it is built. Where Kiln records the one
-/// function chosen (an address, an argument), its side alone counts. Verify is
-/// the backstop.
+/// in two namespaces). The name has no one owner. Holding it would lose the
+/// many such names whose new spelling is right, so it is written.
+///
+/// That is a proposal, not a proof: nothing here shows that the new spelling
+/// finds what the written name found. P0 refuses a name whose found
+/// declarations are on two sides ([`super::rows::Proposal::Split`],
+/// `found_split`), but where Kiln records the one function chosen (an address,
+/// an argument) only its side counts, though the rest of the set can matter
+/// too. And the target namespace can redeclare a C-linkage function with other
+/// default arguments. Only verify decides, and the run can publish such an
+/// image as unverified. Both known wrong spellings are tests:
+/// `wp567_known_limit_*` in `migrate_run`.
 ///
 /// Every reason is listed, so a new one in Kiln does not compile until it is
 /// decided here.
@@ -2448,8 +2453,9 @@ namespace use_site { ENABLE() }
     }
 
     /// WP-567: the names Kiln gives no one owner because what they find belongs
-    /// to two namespaces. They are written (the `migrate_run` twins check the
-    /// images), so each must be a row with exactly this answer.
+    /// to two namespaces. They are written, which the answer alone does not
+    /// justify: the `migrate_run` twins check these images, and
+    /// `wp567_known_limit_*` there record two names for which it is wrong.
     #[test]
     fn wp567_a_set_of_two_namespaces_is_unstable_and_respellable() {
         let set = "namespace other { inline int h(double) { return 2; } }

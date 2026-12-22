@@ -302,7 +302,8 @@ fn check(mode: &str) {
 fn assert_gate(mode: &str, result: &Value, patch: &str) {
     let [a, b] = rows(result, "passes") else { panic!("{result:?}") };
     assert_eq!(a.get("movers_gained").unwrap().as_u64(), Some(2));
-    assert_eq!(b.get("state").unwrap().as_str(), Some("banked"));
+    // The replay below discards the second bank (WP-511).
+    assert_eq!(b.get("state").unwrap().as_str(), Some("stepped_back"));
     let [replay] = rows(result, "replays") else { panic!("{result:?}") };
     assert_eq!(replay.get("action").unwrap().as_str(), Some("step_back"));
     assert!(

@@ -161,7 +161,7 @@ impl Audit {
                 .elements
                 .iter_mut()
                 .rev()
-                .find(|e| e.origin == origin && matches!(e.kind, "wrap" | "forwarder"))
+                .find(|e| e.origin == origin && super::super::repairs::is_trial(e.kind))
             {
                 element.state = "refuted";
             }
@@ -171,7 +171,7 @@ impl Audit {
     pub(super) fn remove_unjudged(&mut self) {
         self.pending.retain(|&id| {
             let e = &mut self.elements[id];
-            if matches!(e.kind, "wrap" | "forwarder") {
+            if super::super::repairs::is_trial(e.kind) {
                 e.state = "reverted";
                 false
             } else {
