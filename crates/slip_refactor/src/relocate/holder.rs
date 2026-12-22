@@ -209,14 +209,31 @@ pub(super) fn lexical_writer_of(
     }
 }
 
-/// Namespace-scope unit of the canonical writer of written reference `id`.
+/// The unit whose text writes reference `id` ([`text_unit`] of its canonical
+/// writer).
 pub(super) fn writer_unit_of(
     ast: &Ast,
     keys: &Keys<'_>,
     id: WrittenRefId,
     cache: &mut HolderCache,
 ) -> Option<DeclId> {
-    lexical_writer_of(ast, id, cache).map(|h| namespace_scope_unit(ast, keys, h))
+    lexical_writer_of(ast, id, cache).and_then(|h| text_unit(ast, keys, cache, h))
+}
+
+/// The unit whose text holds declaration `d`, or `None` when no unit does
+/// ([`unit_holding`]; WP-569). The requalifier's pins and bringer holders name
+/// units through this: a closure type can have a key, but no members fact
+/// records it (`spec/migrate.md` §2.2, kind 3).
+pub(super) fn text_unit(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    d: DeclId,
+) -> Option<DeclId> {
+    match unit_holding(ast, keys, cache, d) {
+        Holder::Unit(u) => Some(u),
+        Holder::Text | Holder::Outside => None,
+    }
 }
 
 /// Maps a single raw holder (from `enclosing`, `holders`, or `TokenLess`) to a
@@ -410,6 +427,7 @@ pub(super) fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{FileCache, unit_key};
     use super::*;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
@@ -1037,6 +1055,78 @@ template <int N = [] { return 1; }()> struct TP {};
                 );
             }
             assert_eq!(seen, [true; 3], "expected all three C++20 closure shapes to be exercised");
+        })
+        .unwrap();
+    }
+
+    /// WP-569 (`spec/landed/migrate/WP-569.md`): the unit each lambda's text is
+    /// in. A closure is never the answer. For the lambdas Kiln records as the
+    /// namespace's (a `static_assert`, an enumeration's underlying type, an
+    /// explicit instantiation's argument) there is none, and no closure of
+    /// theirs has a key to pin either.
+    #[test]
+    fn wp569_text_unit_is_never_a_closure() {
+        let source = "\
+namespace legacy {
+inline auto variable = [] { return 1; };
+inline auto nested = [] { return [] { return 1; }; };
+inline auto local = [] { struct Local {}; return Local(); };
+enum Enumerator { e = [] { return 1; }() };
+template <class T> concept Required = requires { [] { return T(); }(); };
+static_assert([] { return true; }());
+enum Underlying : decltype([] { return 1; }()) { u };
+template <int N> struct Q {};
+template struct Q<[] { return 1; }()>;
+}
+";
+        let expected = [
+            ("variable =", Some("legacy::variable")),
+            ("nested =", Some("legacy::nested")),
+            ("local =", Some("legacy::local")),
+            ("enum Enumerator", Some("legacy::Enumerator")),
+            ("concept Required", Some("legacy::Required")),
+            ("static_assert", None),
+            ("enum Underlying", None),
+            ("template struct Q", None),
+        ];
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let (ast, sm) = (parsed.ast, parsed.sm);
+            let subject_path = |_| b"/src/m.cpp".to_vec();
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let mut keys = Keys::new(&input);
+            let owned = slip_model::transform::Ownership {
+                owned: vec![b"/src".to_vec()],
+                readonly: vec![],
+                rebuilt: vec![],
+            };
+            let mut files = FileCache::new(&owned, &subject_path);
+            let mut cache = HolderCache::default();
+            let mut seen = [false; 8];
+            for d in ast.decls.ids() {
+                let is_local = ast.decls.get(d).kind() == DeclKind::CXXRecord
+                    && slip_digest::display_name(ast, d).ends_with("Local");
+                if ast.closure_lambda(d).is_none() && !is_local {
+                    continue;
+                }
+                let line = sm.line_col(ast.decls.get(d).loc()).unwrap().line as usize;
+                let text = source.lines().nth(line - 1).unwrap();
+                let slot = expected.iter().position(|(l, _)| text.contains(l)).unwrap();
+                seen[slot] = true;
+                let unit = text_unit(ast, &keys, &mut cache, d);
+                let name = unit.map(|u| slip_digest::display_name(ast, u));
+                assert_eq!(name.as_deref(), expected[slot].1, "{text}");
+                if let Some(u) = unit {
+                    assert_eq!(text_unit(ast, &keys, &mut cache, u), Some(u), "{text}");
+                } else {
+                    let closure = namespace_scope_unit(ast, &keys, d);
+                    assert_eq!(unit_key(ast, sm, &mut keys, &mut files, closure), None, "{text}");
+                }
+            }
+            assert_eq!(seen, [true; 8]);
         })
         .unwrap();
     }
