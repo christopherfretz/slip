@@ -228,9 +228,9 @@ fn wp571_the_next_image_names_the_unlisted_movers() {
         panic!("{:?}", run.summary)
     };
     let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
-    let [listed, omitted, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
+    let [listed, overflow, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
     assert_eq!(rows(listed, "refutations").len(), 64);
-    assert!(!rows(omitted, "refutations").is_empty());
+    assert!(!rows(overflow, "refutations").is_empty());
     assert!(rows(last, "refutations").is_empty());
     let id = |v, name| Digest::from_hex(get_str(v, name).unwrap()).unwrap();
     let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
