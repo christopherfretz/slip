@@ -753,6 +753,45 @@ fn collect_ordinary_definition(
     Ok(())
 }
 
+/// Whether a written reference row falls inside kind-7 route-based holds
+/// (`holds.rs`) rather than WJ2's keyless holder ties (`keyless.rs`).
+///
+/// Both [`process_row`] and `keyless::use_tie` call this single predicate so a
+/// row that carries a Kiln route set can never be skipped by both (WP-557).
+pub(super) fn row_held_by_routes(
+    ast: &Ast,
+    qualified: bool,
+    how: RefLookup,
+    role: Option<RefRole>,
+    has_adl: bool,
+    token_less: bool,
+    entity: Option<DeclId>,
+) -> bool {
+    // Design 227r kind 7 holds cover unqualified / ADL function, operator,
+    // literal-operator, and token-less selections only. Skip:
+    // - Kiln WP-4142: namespace-qualified rows (`qualified` or `how == Qualified`),
+    //   including entity-less/dependent qualified rows whose `how` is `None`;
+    // - Kiln WP-4163: unqualified namespace and namespace-alias rows
+    //   (`Nns`, `UsingDirective`, `NamespaceAlias`);
+    // - Kiln WP-4536 / WP-5497: unqualified non-function rows without ADL
+    //   (those written names go to P0 and WJ2, not kind 7).
+    if qualified
+        || how == RefLookup::Qualified
+        || matches!(role, Some(RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias))
+    {
+        return false;
+    }
+    if how == RefLookup::Unqualified
+        && !has_adl
+        && !token_less
+        && !matches!(role, Some(RefRole::Operator | RefRole::UdSuffix))
+        && entity.is_some_and(|ent| !is_non_member_function(ast, ent))
+    {
+        return false;
+    }
+    true
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -773,31 +812,15 @@ fn process_row(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
-    // Design 227r kind 7 holds cover unqualified / ADL function, operator,
-    // literal-operator, and token-less selections only. Skip the two new
-    // Kiln route-set families added at `89a60edbe`:
-    // - Kiln WP-4142: namespace-qualified rows (`qualified` or `how == Qualified`),
-    //   including entity-less/dependent qualified rows whose `how` is `None`;
-    // - Kiln WP-4163: unqualified namespace and namespace-alias rows
-    //   (`Nns`, `UsingDirective`, `NamespaceAlias`).
-    if row.qualified
-        || row.how == RefLookup::Qualified
-        || matches!(
-            row.role,
-            Some(RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
-        )
-    {
-        return Ok(());
-    }
-    // WP-4536 also records ordinary routes for types and values. Those
-    // written names go to P0. Kind 7 holds non-member function selections,
-    // with the existing separate rules for operators and implicit uses.
-    if row.how == RefLookup::Unqualified
-        && row.adl.is_none()
-        && row.source != RowSource::TokenLess
-        && !matches!(row.role, Some(RefRole::Operator | RefRole::UdSuffix))
-        && row.entity.is_some_and(|ent| !is_non_member_function(ast, ent))
-    {
+    if !row_held_by_routes(
+        ast,
+        row.qualified,
+        row.how,
+        row.role,
+        row.adl.is_some(),
+        row.source == RowSource::TokenLess,
+        row.entity,
+    ) {
         return Ok(());
     }
     // Design 227r §2.6 rules 1–4.
