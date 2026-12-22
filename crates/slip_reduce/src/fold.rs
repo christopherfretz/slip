@@ -234,6 +234,8 @@ pub enum Wraps {
 pub struct FoldOptions {
     /// Ladder pass. Lookup rows are consulted only after a judge refutation.
     pub physical_only: bool,
+    /// The replan passes only pins already established by the judge.
+    pub judged_pins: bool,
     /// The migration rule (`--from`, `--to`).
     pub rule: MigrateRule,
     /// Parsed policy file (S3, `moves`, etc.).
@@ -275,6 +277,7 @@ impl fmt::Debug for FoldOptions {
         let names: Vec<&str> = self.rules.iter().map(|r| r.name()).collect();
         f.debug_struct("FoldOptions")
             .field("physical_only", &self.physical_only)
+            .field("judged_pins", &self.judged_pins)
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
@@ -299,6 +302,7 @@ impl FoldOptions {
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             physical_only: false,
+            judged_pins: false,
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
@@ -1249,6 +1253,7 @@ fn fold_from_summary(
     let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
+    let mut outside = BTreeMap::<Vec<u8>, BTreeSet<Digest>>::new();
     let mut all_member_units: HashSet<Digest> = HashSet::new();
     // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
     // ONLY per observer to the declared-only members that observer saw.
@@ -1617,6 +1622,9 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
                     all_member_units.extend(fact.outside.iter().copied());
+                    if options.physical_only && !fact.outside.is_empty() {
+                        outside.entry(blob.file.clone()).or_default().extend(fact.outside);
+                    }
                     if !has_reading && !fact.openings.is_empty() {
                         return Err(FoldError::MissingReading {
                             observer: None,
@@ -2220,6 +2228,7 @@ fn fold_from_summary(
     let mut physical = options.physical_only.then(Physical::default);
     if let Some(table) = &mut physical {
         table.bodies = bodies;
+        table.outside = outside;
         // A macro opening with a WP-426 file cut is writable. Check
         // only the availability of this edit kind here. The actual
         // first mover and cut follow the completed physical closure.
@@ -2243,7 +2252,8 @@ fn fold_from_summary(
         }
     }
     // S6: pins from earlier rounds.
-    let mut pins_sorted = if options.physical_only { vec![] } else { options.pins.clone() };
+    let mut pins_sorted =
+        if options.physical_only && !options.judged_pins { vec![] } else { options.pins.clone() };
     pins_sorted.sort();
     pins_sorted.dedup();
     for key in &pins_sorted {
@@ -3296,13 +3306,13 @@ fn fold_from_summary(
                     .collect();
                 let first_cut =
                     macro_cut[r].filter(|_| !block_refused[r] && !subtree_movers[r].is_empty());
-                // A reference to a member can be selected even when the
-                // root stays put. Preserve its declaration evidence before
-                // filtering to just those roots needing a wrap or cut.
+                // The census needs *every* declaration, including a root
+                // where no reader will propose a write. A nested namespace
+                // moves with the outer component selected by the rule.
                 if let Some(table) = &mut physical
                     && !subtree_movers[r].is_empty()
                 {
-                    let open = ordered[r].0;
+                    let (open, acc) = ordered[r];
                     let sites = if let Some(at) = first_cut {
                         BTreeSet::from([(at, at)])
                     } else {
@@ -3322,6 +3332,7 @@ fn fold_from_summary(
                     };
                     table.roots.entry(file.clone()).or_default().push(DeclarationRoot {
                         open,
+                        end: acc.close_offset,
                         sites,
                         units: subtree_movers[r].clone(),
                     });

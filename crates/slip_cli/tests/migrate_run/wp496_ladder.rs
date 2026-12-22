@@ -1,6 +1,7 @@
 //! The pointer has another declaration. Its backing array moves only
 //! through the shared namespace opening, as in the generated Unicode table.
 use super::wp438_judge::run_with_options;
+use super::wp463_ladders::{report, rows, wp489_stepback};
 use super::*;
 use slip_model::editset::EditSet;
 
@@ -21,6 +22,7 @@ fn run(
     policy: &str,
     movers: u64,
     declarations: u64,
+    final_map: u64,
 ) -> (EditSet, String, Value, String) {
     let root = test_root(tag);
     let reader = format!("{READER}{extra}");
@@ -50,7 +52,9 @@ fn run(
     assert_eq!(get_u64(written, "movers"), Some(declarations));
     assert_eq!(get_u64(written, "stayers"), Some(5 - declarations));
     let [round] = s.get("rounds").unwrap().as_array().unwrap() else { panic!("{s:?}") };
-    let saved = json::parse(&fs::read(rounds.join("round-1.json")).unwrap()).unwrap();
+    assert_eq!(get_u64(round, "round"), Some(final_map));
+    let saved =
+        json::parse(&fs::read(rounds.join(format!("round-{final_map}.json"))).unwrap()).unwrap();
     for field in ["movers", "stayers"] {
         assert_eq!(get_u64(round, field), get_u64(census, field), "summary {field}");
         assert_eq!(get_u64(&saved, field), get_u64(census, field), "saved round {field}");
@@ -59,7 +63,19 @@ fn run(
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let set =
         EditSet::from_bytes(&store.read_object(Object::EditSet, &id).unwrap().unwrap()).unwrap();
-    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    drop(store);
+    let stay = fs::read_to_string(root.join(format!("store/stay-explain.{final_map}"))).unwrap();
+    if final_map == 2 {
+        wp489_stepback::pre_pinned_maps(
+            &root,
+            "3",
+            TABLE,
+            &[("b.cpp", &reader)],
+            policy,
+            &s,
+            (2, 2),
+        );
+    }
     (set, patch, s, stay)
 }
 
@@ -69,7 +85,7 @@ fn subject(set: &EditSet, name: &str) -> Digest {
 
 #[test]
 fn wp496_ladder_moves_the_array_by_the_opening_alone() {
-    let (set, patch, s, _) = run("wp496-moved", "", "", 3, 5);
+    let (set, patch, s, _) = run("wp496-moved", "", "", 3, 5, 1);
     assert!(patch.contains("+namespace acme { namespace detail {"), "{patch}");
     let data = subject(&set, "legacy::detail::data");
     let movers = s.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
@@ -83,41 +99,36 @@ fn wp496_ladder_moves_the_array_by_the_opening_alone() {
 }
 
 #[test]
-fn wp496_ladder_restoring_the_opening_keeps_the_array_with_the_pointer() {
-    // A stringized use pins index. Restoring that opening also holds data,
-    // although only the pointer has a refuted use.
-    let (set, patch, s, stay) = run("wp496-restored", USE, "", 1, 1);
-    assert!(!patch.contains("+namespace acme { namespace detail {"), "{patch}");
+fn wp496_ladder_replanning_the_pointer_pin_releases_the_array() {
+    // A stringized use pins index on the first map. The next map wraps
+    // both pointer declarations, leaving the opening free to move data.
+    let (set, patch, s, stay) = run("wp496-restored", USE, "", 2, 2, 2);
+    assert!(patch.contains("+namespace acme { namespace detail {"), "{patch}");
+    assert!(patch.contains("namespace detail { extern const int *index; }"), "{patch}");
+    assert!(patch.contains("const int *index = ::acme::detail::data;"), "{patch}");
     let data = subject(&set, "legacy::detail::data");
-    let index = subject(&set, "legacy::detail::index");
-    let movers = s.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
     let spare = subject(&set, "legacy::spare");
-    assert_eq!(movers, &[Value::Str(spare.to_string())]);
-    assert_eq!(set.edits.len(), 1);
-    assert_eq!(set.edits[0].subjects, [spare]);
-    assert!(set.insertions.edits.is_empty());
+    let sides = s.get("sides").unwrap();
+    let mut movers = [data, spare];
+    movers.sort_unstable();
+    assert_eq!(rows(sides, "movers"), movers.map(|key| Value::Str(key.to_string())));
+    assert!(!set.insertions.edits.is_empty());
+    let ladder = report(&s);
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    let index = get_str(pin, "key").unwrap();
+    assert_eq!(rows(pin, "classes"), [Value::Str("stringized".into())]);
+    assert_eq!(rows(sides, "stayers"), std::slice::from_ref(pin.get("key").unwrap()));
+    assert!(rows(ladder, "shared_writes").is_empty());
     let rules = s.get("stayer_census").unwrap().get("by_rule").unwrap();
-    assert_eq!(get_u64(rules, "-:shared_write"), Some(1));
+    assert!(rules.get("-:shared_write").is_none());
     assert_eq!(get_u64(rules, "S6:pin"), Some(1));
-    let row = |prefix: &str| {
-        stay.lines()
-            .find(|line| line.starts_with(prefix))
-            .unwrap_or_else(|| panic!("{stay}"))
-            .split('\t')
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(row("S6\tpin\t")[3], index.to_string());
-    let held = row("-\tshared_write\t");
-    assert_eq!(held[2], "legacy::detail::data");
-    assert_eq!(held[3], data.to_string());
-    let via = held[4].strip_prefix("via=1:").unwrap();
-    assert_eq!(via, format!("legacy::detail::index={index}"));
-    assert!(held[5].ends_with("m.cpp@10"), "{stay}");
+    assert_eq!(stay.lines().count(), 1);
+    assert!(stay.starts_with(&format!("S6\tpin\tlegacy::detail::index\t{index}\t")), "{stay}");
 }
 
 #[test]
 fn wp496_ladder_wrapping_the_pointer_leaves_the_array_free() {
-    let (set, patch, s, _) = run("wp496-wrapped", USE, "stay legacy::detail::index\n", 2, 2);
+    let (set, patch, s, _) = run("wp496-wrapped", USE, "stay legacy::detail::index\n", 2, 2, 1);
     assert!(patch.contains("+namespace acme { namespace detail {"), "{patch}");
     assert!(patch.contains("const int *index = ::acme::detail::data;"), "{patch}");
     let data = subject(&set, "legacy::detail::data");

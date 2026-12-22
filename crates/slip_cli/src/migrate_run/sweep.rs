@@ -1,4 +1,4 @@
-//! WP-463. One map, any number of applications of those same proposals.
+//! WP-489. Reuse a map for spelling choices only while the same units move.
 //! No ordinary refusal, retry or publication pin feeds back into planning.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,13 +15,14 @@ use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
-use slip_reduce::fold::Physical;
-use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Site};
+use slip_reduce::fold::{FoldOutput, Physical};
+use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+mod census;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -48,6 +49,7 @@ pub(super) struct Sweep {
     replacements: BTreeSet<(Site, Range)>,
     definitions: Vec<Value>,
     survey: blame::Survey,
+    declarations: census::Declarators,
     stringized: BTreeSet<Site>,
 }
 
@@ -83,6 +85,7 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
+            self.declarations.observe(s);
             self.observe_name(s);
         }
         Ok(())
@@ -228,6 +231,7 @@ impl Sweep {
             .cloned()
             .collect();
         Projection {
+            declarations: self.declarations,
             ladders,
             definitions: self.definitions,
             survey: self.survey,
@@ -268,7 +272,35 @@ pub(super) fn project(
     .map_err(crate::transform::failure)
 }
 
+/// A pin changes the planner's input. Only the survey and the audit trail
+/// survive that change, together with the last-choice reset obligation.
+pub(super) enum Outcome {
+    Replan(Box<Replan>),
+    Done(Box<ResultOfPass>),
+}
+
+pub(super) struct Replan {
+    pub survey: blame::Survey,
+    pub pins: BTreeSet<Digest>,
+    pub trace: Trace,
+}
+
+#[derive(Default)]
+pub(super) struct Trace {
+    counts: Counts,
+    refutations: Vec<super::issues::Issue>,
+    replans: Vec<Value>,
+    repairs: Vec<Value>,
+    terminal_resets: BTreeMap<Site, Rung>,
+    blame: Vec<Value>,
+    evidence: Vec<Value>,
+    history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
+    steps: u64,
+    explain: String,
+}
+
 pub(super) struct ResultOfPass {
+    census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
     pub stop: String,
@@ -350,6 +382,9 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    declarations: census::Declarators,
+    trace: Trace,
+    pub ladders: Ladders,
     definitions: Vec<Value>,
     survey: blame::Survey,
     blame: Vec<Value>,
@@ -357,7 +392,6 @@ pub(super) struct Projection {
     impacts: Vec<Impact>,
     exhausted_units: BTreeSet<Digest>,
     withdrawal: withdraw::Withdrawal,
-    pub ladders: Ladders,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
@@ -502,6 +536,7 @@ impl Projection {
             }
             skipped.push(blame::location(at));
             if limit {
+                self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
                 self.ladders.undo(at);
             } else {
                 self.ladders.advance(at);
@@ -595,6 +630,7 @@ impl Projection {
             if l.unit.is_some() || number == 0 {
                 repairs.insert(at);
             } else if limit {
+                self.trace.terminal_resets.insert(at.clone(), l.chosen().clone());
                 self.ladders.undo(at);
                 changed = true;
             } else {
@@ -733,6 +769,45 @@ impl Projection {
         true
     }
 
+    /// At the ceiling the terminal image must still undo an independently
+    /// refuted write. Match the entire proposed write in the new map, never
+    /// a rung number, and never undo a newly formed atomic group this way.
+    pub fn resume(&mut self, trace: Trace) {
+        self.trace = trace;
+        self.blame = std::mem::take(&mut self.trace.blame);
+        self.history = std::mem::take(&mut self.trace.history);
+        self.explain = std::mem::take(&mut self.trace.explain);
+        self.evidence = std::mem::take(&mut self.trace.evidence);
+        self.steps = self.trace.steps;
+        self.trials.records = std::mem::take(&mut self.trace.repairs);
+        for (at, rejected) in &self.trace.terminal_resets {
+            if self
+                .ladders
+                .sites
+                .get(at)
+                .is_some_and(|l| l.unit.is_none() && l.chosen() == rejected)
+            {
+                self.ladders.undo(at);
+            }
+        }
+    }
+
+    fn replan(&mut self, map_round: u64, basis_id: Digest, round: u64) {
+        let mut counts = BTreeMap::new();
+        for at in self.ladders.sites.keys() {
+            for class in self.classes(at) {
+                *counts.entry(class.to_owned()).or_default() += 1;
+            }
+        }
+        self.trace.replans.push(json_obj(vec![
+            ("map_round", json_u64(map_round)),
+            ("basis_id", Value::Str(basis_id.to_string())),
+            ("verify_round", json_u64(round)),
+            ("counts", map_to_json(&counts)),
+            ("pins", Value::Array(self.pins.iter().map(|k| Value::Str(k.to_string())).collect())),
+        ]));
+    }
+
     fn undo_pinned<'a>(
         &mut self,
         round: u64,
@@ -854,6 +929,7 @@ impl Projection {
         &mut self,
         movers: &BTreeSet<Digest>,
         unchanged: &BTreeMap<Digest, Site>,
+        table: &Physical,
     ) -> BTreeMap<Digest, Hold> {
         let selected: BTreeSet<_> = self
             .ladders
@@ -878,7 +954,17 @@ impl Projection {
                 if selected.contains(&key)
                     || self.pins.contains(&key)
                     || self.withdrawal.entities.contains(&key)
-                    || held.contains_key(&key)
+                {
+                    continue;
+                }
+                // A plain kept reference can sort before the refusal
+                // on its declaration. Prefer the reason at that declaration
+                // and keep its location with it. A shared reset already
+                // records the write and the responsible pin.
+                if let Some(first) = held.get(&key)
+                    && (first.reason != "base"
+                        || l.reasons.is_empty()
+                        || !self.declarations.contains(table, key, at))
                 {
                     continue;
                 }
@@ -982,6 +1068,7 @@ impl Projection {
             ),
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
+            ("replans", Value::Array(self.trace.replans.clone())),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
@@ -1000,15 +1087,20 @@ impl Projection {
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
+        basis_id: Digest,
         err: &mut dyn Write,
-    ) -> Result<ResultOfPass> {
+    ) -> Result<Outcome> {
         let movers: BTreeSet<_> = movers.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
-        let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
+        let mut counts = std::mem::take(&mut self.trace.counts);
+        counts.joined = self.ladders.sites.len() as u64;
+        // A terminal check does not spend a pass. Its subsequent withdrawals
+        // must still reduce again, even if this map had no choosing pass.
+        let mut initial = Some(first_id);
         let mut winner = None;
         let mut winning_holds = BTreeMap::new();
         let mut gate: Option<publication::Verdict> = None;
-        let mut refutations = Vec::new();
+        let mut refutations = std::mem::take(&mut self.trace.refutations);
         let mut stop = "verify_rejected";
         let complete = basis.selected.len() == basis.plan.observers.len()
             && basis
@@ -1025,10 +1117,34 @@ impl Projection {
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
+            // Only settled pins survive a map. Never judge a projection
+            // whose shared opening has already been reset by another pin:
+            // the new plan must also recompute its dependent spellings.
+            let settled = self.pins.iter().any(|k| !self.trials.pending.contains_key(k));
+            if !recheck && settled {
+                let round = gate.as_ref().expect("only a judgment can add pins").verify_round;
+                for (key, _) in std::mem::take(&mut self.trials.pending) {
+                    self.pins.remove(&key);
+                }
+                self.replan(basis.round, basis_id, round);
+                self.trace.counts = counts;
+                self.trace.blame = self.blame;
+                self.trace.steps = self.steps;
+                self.trace.explain = self.explain;
+                self.trace.evidence = self.evidence;
+                self.trace.history = self.history;
+                self.trace.repairs = self.trials.records;
+                self.trace.refutations = refutations;
+                return Ok(Outcome::Replan(Box::new(Replan {
+                    survey: self.survey,
+                    pins: self.pins,
+                    trace: self.trace,
+                })));
+            }
             if !complete {
                 break;
             }
-            let (id, set) = if pass == 0 {
+            let (id, set) = if let Some(first_id) = initial.take() {
                 (first_id, basis.ordinary.clone())
             } else {
                 let (id, set, _) = project(
@@ -1057,7 +1173,7 @@ impl Projection {
                 break;
             }
             let unmoved = Self::unchanged_declarations(context.table, &set);
-            let holds = self.base_only(&movers, &unmoved);
+            let holds = self.base_only(&movers, &unmoved, context.table);
             let stays = self
                 .pins
                 .union(&self.withdrawal.entities)
@@ -1320,9 +1436,19 @@ impl Projection {
             "base_verified" => std::mem::take(&mut self.held),
             _ => BTreeMap::new(),
         };
-        Ok(self.finish(winner, stop, counts, terminal, (gate, refutations), held))
+        Ok(Outcome::Done(Box::new(self.finish(
+            winner,
+            stop,
+            counts,
+            terminal,
+            (gate, refutations),
+            context.table,
+            &movers,
+            held,
+        ))))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         mut self,
         winner: Option<Winner>,
@@ -1330,6 +1456,8 @@ impl Projection {
         counts: Counts,
         terminal: Option<u64>,
         (gate, refutations): (Option<publication::Verdict>, Vec<super::issues::Issue>),
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
         held: BTreeMap<Digest, Hold>,
     ) -> ResultOfPass {
         if winner.is_none() {
@@ -1346,7 +1474,19 @@ impl Projection {
         // its pins. It contributes no holds to the published census.
         let observed = if winner.is_some() { &held } else { &self.held };
         let report = self.report(counts.passes.len() as u64, terminal, observed);
+        let image =
+            winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
+        let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
+        if let (Some(w), Some(image)) = (&winner, image) {
+            census.account_wraps(&self.trials, &w.set, image);
+        }
+        census.applied.retain(|k| movers.contains(k));
+        #[cfg(test)]
+        if std::env::var_os("WP495_DROP_APPLIED").is_some() {
+            census.applied.pop_first().expect("the census probe needs an applied mover");
+        }
         ResultOfPass {
+            census,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             winner,
             stop: stop.into(),
@@ -1563,23 +1703,28 @@ fn original(
 
 // Only the display inventories change. The checked, published plan basis
 // remains immutable. On abandonment the banked image is the original tree.
+// Consume the provisional fold so only a checked partition can reach
+// the round record and final report.
 pub(super) fn record_sides(
-    fold: &mut slip_reduce::fold::FoldOutput,
-    pins: &BTreeSet<Digest>,
-    withdrawn: &BTreeSet<Digest>,
-    held: &BTreeMap<Digest, Hold>,
-    moved: bool,
-    identity: bool,
+    mut fold: FoldOutput,
+    result: &ResultOfPass,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
-) {
+    err: &mut dyn Write,
+) -> std::result::Result<FoldOutput, u8> {
+    let pins = &result.pins;
+    let withdrawn = &result.withdrawn;
+    let identity = result.stop == "base_verified";
+    let moved = result.winner.is_some() && !identity;
+    let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
     let label = |key: &Digest| {
         fold.physical.as_ref().and_then(|t| t.label(key)).unwrap_or_default().to_owned()
     };
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
-        let cause = held.get(&key);
-        if moved && !pinned && !frozen && cause.is_none() {
+        let cause = result.held.get(&key);
+        let held = result.census.held.get(&key);
+        if moved && !pinned && !frozen && cause.is_none() && held.is_none() {
             continue;
         }
         if pinned {
@@ -1600,10 +1745,12 @@ pub(super) fn record_sides(
                 "pin"
             } else if frozen {
                 "verify_rejected"
+            } else if result.winner.is_none() {
+                "abandoned"
             } else if identity {
                 "base"
             } else {
-                "abandoned"
+                held.expect("unselected declaration")
             }
             .into(),
             via: cause.and_then(|h| h.pin).map(|pin| (pin, label(&pin))).into_iter().collect(),
@@ -1617,11 +1764,22 @@ pub(super) fn record_sides(
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
     fold.mover_units.retain(|key| {
-        moved && !pins.contains(key) && !withdrawn.contains(key) && !held.contains_key(key)
+        moved
+            && !pins.contains(key)
+            && !withdrawn.contains(key)
+            && !result.held.contains_key(key)
+            && !result.census.held.contains_key(key)
     });
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
+    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned).map_err(
+        |problem| {
+            let _ = writeln!(err, "slip: {problem}");
+            crate::status::INTERNAL
+        },
+    )?;
+    Ok(fold)
 }
 
 #[cfg(test)]
@@ -1874,6 +2032,36 @@ mod tests {
     }
 
     #[test]
+    fn wp489_terminal_reset_matches_the_independent_write_in_the_new_map() {
+        let [same, changed, grouped, sibling, vanished] =
+            [1, 3, 5, 7, 9].map(|lo| site(b"/test", lo, lo + 1));
+        let write = |text: &[u8]| Rung::replace(vec![Piece::Literal(text.to_vec())]);
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&grouped, &sibling]);
+        for at in [&same, &changed, &grouped, &sibling] {
+            let spelling = if at == &changed { write(b"::acme") } else { write(b"acme") };
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, spelling)],
+                subjects: vec![],
+                unit: vec![],
+            });
+        }
+        let mut fresh = pass.finish(&Offers::default(), &ContestTally::default());
+        let terminal_resets = [&same, &changed, &grouped, &vanished]
+            .into_iter()
+            .map(|at| (at.clone(), write(b"acme")))
+            .collect();
+        fresh.resume(Trace { terminal_resets, ..Trace::default() });
+        let sites = &fresh.ladders.sites;
+        assert_eq!(sites[&same].number(), 0);
+        assert_eq!(sites[&changed].chosen(), &write(b"::acme"));
+        assert_eq!(sites[&grouped].number(), 1);
+        assert_eq!(sites[&sibling].number(), 1);
+        assert!(!sites.contains_key(&vanished));
+    }
+
+    #[test]
     fn wp471_declined_write_is_judged_but_stringized_data_stays() {
         let mut pass = Sweep::default();
         let member = site(b"/x.h", 1, 2);
@@ -1908,6 +2096,7 @@ mod tests {
             hi: 2,
             proposal: "keep".into(),
             retained_spelling: Some(selected),
+            declaration: None,
             found: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             found_breaks_h: false,
             found_refused: false,
@@ -2011,7 +2200,7 @@ mod tests {
             assert_eq!(projection.ladders.sites[&b].number(), 2);
             assert!(!projection.step(&failed, 4, true, &movers, None));
             assert_eq!(projection.evidence.len(), 1);
-            let held = projection.base_only(&movers, &BTreeMap::new());
+            let held = projection.base_only(&movers, &BTreeMap::new(), &Physical::default());
             projection.report(3, Some(4), &held)
         };
         assert_eq!(
@@ -2328,6 +2517,73 @@ mod physical_tests {
         assert!(p.pins.is_empty() && p.evidence.is_empty());
     }
 
+    fn check_reference_hold(
+        reference: &Site,
+        later: Option<(Site, Reason)>,
+        reason: &str,
+        expected: &Site,
+    ) {
+        use slip_reduce::fold::DeclarationRoot;
+        let movers = BTreeSet::from([MOVING]);
+        let mut table = Physical::default();
+        table.roots.insert(
+            b"/t.h".to_vec(),
+            vec![DeclarationRoot {
+                open: 10,
+                end: 60,
+                sites: BTreeSet::from([(20, 26)]),
+                units: movers.clone(),
+            }],
+        );
+        let mut pass = Sweep::default();
+        pass.proposals.observe(reference.clone(), &[MOVING], Reason::None);
+        if let Some((at, refusal)) = later {
+            pass.proposals.observe(at, &[MOVING], refusal);
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let held = p.base_only(&movers, &BTreeMap::new(), &table);
+        assert_eq!(held[&MOVING].reason, reason);
+        assert_eq!(&held[&MOVING].site, expected);
+        assert_eq!(held[&MOVING].pin, None);
+        p.held.insert(MOVING, Hold::shared(reference, OTHER));
+        let held = p.base_only(&movers, &BTreeMap::new(), &table);
+        assert_eq!(held[&MOVING].reason, "shared_write");
+        assert_eq!(&held[&MOVING].site, reference);
+        assert_eq!(held[&MOVING].pin, Some(OTHER));
+    }
+
+    #[test]
+    fn wp489_only_a_declaration_refusal_can_replace_a_generic_base_hold() {
+        let reference = site(b"/a.cpp", 10, 16);
+        let opening = site(b"/t.h", 10, 19);
+        for (at, reason, expected) in [
+            (None, "base", &reference),
+            (Some(site(b"/b.cpp", 10, 19)), "base", &reference),
+            (Some(site(b"/t.h", 30, 39)), "base", &reference),
+            (Some(opening.clone()), "stay_not_honoured", &opening),
+        ] {
+            let later = at.map(|site| (site, Reason::StayNotHonoured));
+            check_reference_hold(&reference, later, reason, expected);
+        }
+    }
+
+    #[test]
+    fn wp489_a_reasonless_opening_keeps_the_plain_reference_hold() {
+        let reference = site(b"/a.cpp", 10, 16);
+        let opening = site(b"/t.h", 10, 19);
+        check_reference_hold(&reference, Some((opening, Reason::None)), "base", &reference);
+    }
+
+    #[test]
+    fn wp489_an_insertion_at_the_opening_keeps_the_plain_reference_hold() {
+        use slip_model::edits::Side;
+        use slip_reduce::ladder::Insertion;
+        let reference = site(b"/a.cpp", 10, 16);
+        let slot =
+            Site::Insert(Insertion { path: b"/t.h".to_vec(), at: 10, side: Side::Before, rank: 1 });
+        check_reference_hold(&reference, Some((slot, Reason::StayNotHonoured)), "base", &reference);
+    }
+
     #[test]
     fn wp496_pin_reset_attributes_the_other_member_of_an_atomic_unit() {
         let sites = [site(FILE, 10, 16), site(FILE, 120, 126)];
@@ -2347,10 +2603,10 @@ mod physical_tests {
                 ladders: offers.reduce(|_, _| Base { rank: u32::MAX, start: false }),
                 ..Projection::default()
             };
-            assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
+            assert!(p.base_only(&movers, &BTreeMap::new(), &Physical::default()).is_empty());
             p.pins.insert(pin);
             p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-            let held = p.base_only(&movers, &BTreeMap::new());
+            let held = p.base_only(&movers, &BTreeMap::new(), &Physical::default());
             assert_eq!(held.len(), 1);
             assert_eq!(&held[&sibling].site, at);
             assert_eq!(held[&sibling].reason, "shared_write");
@@ -2379,15 +2635,18 @@ mod physical_tests {
             ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
             ..Projection::default()
         };
-        assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
+        assert!(p.base_only(&movers, &BTreeMap::new(), &Physical::default()).is_empty());
         p.pins.insert(MOVING);
         p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-        assert_eq!(p.base_only(&movers, &BTreeMap::new())[&OTHER].pin, Some(MOVING));
+        assert_eq!(
+            p.base_only(&movers, &BTreeMap::new(), &Physical::default())[&OTHER].pin,
+            Some(MOVING)
+        );
         // A fresh selection can propose the write again. The earlier
         // reset remains in the trace but no longer holds the neighbour.
         assert!(p.ladders.advance(&opening));
         assert_eq!(p.ladders.sites[&opening].number(), 2);
-        assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
+        assert!(p.base_only(&movers, &BTreeMap::new(), &Physical::default()).is_empty());
     }
 
     fn shared_opening() -> (Projection, Physical) {
