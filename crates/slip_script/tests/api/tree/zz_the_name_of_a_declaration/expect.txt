@@ -1,0 +1,20 @@
+transform <id>
+edit 0 t.cpp:2:17-2:18 tiers 0 = identifier("zz")
+edit 1 t.cpp:2:24-2:25 tiers 0 = identifier("zz")
+edit 2 t.cpp:2:28-2:29 tiers 0 = identifier("zz")
+edit 3 t.cpp:3:17-3:18 tiers 0 = identifier("zz")
+edit 4 t.cpp:3:29-3:30 tiers 1 = identifier("zz")
+edit 5 t.cpp:4:17-4:18 tiers 0 = identifier("zz")
+edit 6 t.cpp:4:24-4:25 tiers 0 = identifier("zz")
+edit 7 t.cpp:5:17-5:18 tiers 0 = identifier("zz")
+edit 8 t.cpp:5:27-5:28 tiers 0 = identifier("zz")
+report - note "-" attached
+report t.cpp:2:17-2:18 note "T"
+report t.cpp:2:24-2:25 note "f"
+report t.cpp:2:28-2:29 note "a"
+report t.cpp:3:17-3:18 note "T"
+report t.cpp:3:29-3:30 note "g"
+report t.cpp:4:17-4:18 note "T"
+report t.cpp:4:24-4:25 note "v"
+report t.cpp:5:17-5:18 note "T"
+report t.cpp:5:27-5:28 note "C"
