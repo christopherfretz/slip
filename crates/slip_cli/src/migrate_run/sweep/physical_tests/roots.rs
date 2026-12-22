@@ -39,10 +39,10 @@ fn cited(table: &Physical, set: &EditSet) -> Site {
     assert_eq!(unchanged.keys().collect::<Vec<_>>(), [&OTHER]);
     let held = Projection::default().base_only(&BTreeSet::from([OTHER]), &unchanged, table);
     assert_eq!(held.keys().collect::<Vec<_>>(), [&OTHER]);
-    let hold = &held[&OTHER];
-    assert_eq!((hold.pin, hold.reason), (None, "base"));
-    assert_eq!(hold.site, unchanged[&OTHER]);
-    hold.site.clone()
+    let cause = &held[&OTHER];
+    assert_eq!((cause.pin, cause.reason), (None, "base"));
+    assert_eq!(cause.site, unchanged[&OTHER]);
+    cause.site.clone()
 }
 
 #[test]
