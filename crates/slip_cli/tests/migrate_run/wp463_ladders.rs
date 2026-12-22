@@ -110,21 +110,34 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
         run_with_options(&root, "3", &format!("{SHADOW}\n"), KEEP_SHADOW, &[], &["--site-ladders"]);
     let result = report(&summary);
     let round = &rows(&summary, "rounds")[0];
-    let [pass] = rows(round, "judge_passes") else { panic!("{round:?}") };
+    // WP-465 locates the changed reference even though every binding slot
+    // answered. The driver can now repair its subject before withdrawal.
+    let [pass, repaired] = rows(round, "judge_passes") else { panic!("{round:?}") };
     assert!(get_u64(pass, "m4.rq.cert.post").unwrap() > 0);
-    for field in ["m4.rq.judge.refuted", "m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
+    for field in ["m4.rq.judge.blinded", "m4.rq.judge.unobserved"] {
         assert_eq!(get_u64(pass, field), Some(0));
     }
-    assert!(rows(result, "sites").iter().all(|s| rows(s, "refutations").is_empty()));
-    let [reader] = rows(pass, "judge_unattributed_observers") else { panic!("{pass:?}") };
+    assert_eq!(get_u64(pass, "m4.rq.judge.refuted"), Some(2));
+    assert_eq!(get_u64(repaired, "m4.rq.judge.refuted"), Some(0));
+    assert!(rows(pass, "judge_unattributed_observers").is_empty());
     let [rejected, rechecked] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(rejected.get("overlay"), pass.get("overlay"));
     assert!(
         rows(rejected.get("run_wide").unwrap(), "reasons").contains(&Value::Str("mismatch".into()))
     );
-    let [event] = rows(result.get("withdrawal").unwrap(), "events") else { panic!("{result:?}") };
-    assert_eq!(event.get("verify_round"), pass.get("verify_round"));
-    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader));
+    let changed = rows(rejected, "refutations")
+        .iter()
+        .find(|row| get_str(row.get("evidence").unwrap(), "kind") == Some("Changed"))
+        .unwrap();
+    let call = SHADOW.find("f(1)").unwrap() as u64;
+    assert_eq!(get_str(changed, "blame"), Some("unedited"));
+    assert_eq!(get_u64(changed.get("target").unwrap(), "lo"), Some(call));
+    let evidence = changed.get("evidence").unwrap();
+    assert_eq!(get_u64(evidence.get("pre").unwrap(), "offset"), Some(call));
+    assert_eq!(get_u64(evidence.get("post").unwrap(), "offset"), Some(call - 2));
+    assert_eq!(rows(result, "pins").len(), 1);
+    assert!(rows(result.get("withdrawal").unwrap(), "events").is_empty());
+    assert!(rows(rechecked, "refutations").is_empty());
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert!(rows(&summary, "changed_files").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
@@ -134,6 +147,43 @@ fn wp463_rejected_reader_vetoes_an_image_with_all_slots_confirmed() {
         round.get("publication").unwrap().get("verify_round"),
         rechecked.get("verify_round")
     );
+}
+
+fn check_opening_pins(class: &str, source: &str, summary: &Value) {
+    let result = report(summary);
+    let pins = rows(result, "pins");
+    // Only these two openings have a held member and other movers
+    // sharing its namespace-name write. The consequences are stayers,
+    // while blame still counts just the direct site or unit.
+    let tied = match class {
+        "pasted" => 1,      // k holds kv
+        "found_split" => 2, // k holds the moving overload and unrelated
+        _ => 0,
+    };
+    let same_side = |pin: &Value| get_str(pin, "reason") == Some("same_side");
+    let reset = rows(result, "shared_writes");
+    assert_eq!(reset.len(), tied, "{class} {pins:?}");
+    assert!(!pins.iter().any(same_side));
+    if tied > 0 {
+        assert_eq!(pins.len(), 1);
+        assert!(reset.iter().all(|k| rows(summary.get("sides").unwrap(), "stayers").contains(k)));
+        let sides = summary.get("sides").unwrap();
+        assert!(rows(sides, "movers").is_empty());
+        assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
+        let first = &rows(result, "blame")[0];
+        for pin in pins {
+            assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+            if class == "found_split" {
+                assert_eq!(pin.get("unit"), Some(&Value::Bool(true)));
+            } else {
+                assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+                assert_eq!(get_u64(pin, "rung"), Some(0));
+                assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::k").unwrap() as u64));
+                assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+                assert_eq!(get_u64(first, "units_refuted"), Some(0));
+            }
+        }
+    }
 }
 
 #[test]
@@ -193,7 +243,25 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
-        for pin in pins {
+        check_opening_pins(class, source, &summary);
+        for pin in pins.iter().filter(|pin| get_str(pin, "reason") != Some("same_side")) {
+            if get_field(pin, "unit") == Some(&Value::Bool(true)) {
+                // WP-465: the finding names the declaration of k. Its
+                // unedited split overload use must not cause a second pin.
+                assert_eq!(class, "found_split");
+                let first = &rows(result, "blame")[0];
+                assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+                assert_eq!(get_u64(first, "units_refuted"), Some(1));
+                let finding = &rows(first, "refutations")[0];
+                assert_eq!(get_str(finding, "reason"), Some("finding"));
+                assert_eq!(get_str(finding, "blame"), Some("unit"));
+                assert_eq!(get_str(finding, "target"), get_str(pin, "key"));
+                assert_eq!(get_u64(first, "verify_round"), get_u64(pin, "verify_round"));
+                let detail = get_field(finding, "evidence").unwrap();
+                assert_eq!(get_str(detail, "key"), get_str(pin, "key"));
+                assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(4));
+                continue;
+            }
             assert!(sites.iter().any(|s| {
                 get_str(pin, "path") == get_str(s, "path")
                     && get_u64(pin, "lo") == get_u64(s, "lo")
@@ -258,6 +326,44 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert!(rows(result, "pins").is_empty());
     assert!(!rows(result, "sites").is_empty());
     assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
+}
+
+#[test]
+fn wp465_both_diagnostics_refute_their_own_site_in_the_first_round() {
+    let root = test_root("wp465-two");
+    let source = r"namespace legacy { int foo() { return 0; } }
+namespace legacy { int bar() { return 1; } }
+#define BOTH(x) (#x, x)
+int a() { return BOTH(legacy::foo()); }
+int b() { return BOTH(legacy::bar()); }
+namespace legacy { int independent() { return 3; } }
+";
+    let summary = run_with_options(&root, "3", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let rounds = rows(result, "blame");
+    let first = &rounds[0];
+    assert_eq!(get_u64(first, "sites_refuted"), Some(2), "{rounds:?}");
+    let evidence = rows(first, "refutations");
+    let each: std::collections::BTreeSet<_> = evidence
+        .iter()
+        .filter_map(|r| {
+            if get_str(r, "reason") != Some("diagnostic") || get_str(r, "blame") != Some("unedited")
+            {
+                return None;
+            }
+            get_u64(get_field(r, "target")?, "lo")
+        })
+        .collect();
+    assert_eq!(
+        each,
+        ["legacy::foo", "legacy::bar"].map(|name| source.find(name).unwrap() as u64).into(),
+        "{first:?}"
+    );
+    assert_eq!(get_u64(get_field(first, "counts").unwrap(), "unattributed"), Some(0));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(2));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(rounds.len(), 2);
+    assert!(rows(&rounds[1], "refutations").is_empty());
 }
 
 #[test]
@@ -461,6 +567,186 @@ fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
 }
 
 #[test]
+fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
+    let root = test_root("wp465-cut-reader");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    // Moving both definitions removes legacy. Stop at the first error in
+    // the read-only header, where there is no choice to repair.
+    fs::write(
+        src.join("m.cpp"),
+        "namespace legacy { int f(int) { return 2; } }\n\
+         namespace legacy { int spare() { return 4; } }\n\
+         #include \"dep/d.h\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("d.h"), "int a = legacy::f(1);\n").unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let command = fs::read_to_string(&db).unwrap();
+    fs::write(&db, command.replace("\"-c\"", "\"-Wfatal-errors\", \"-c\"")).unwrap();
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judge-rounds",
+        "4",
+        "--site-ladders",
+    ]);
+    let summary_path = root.join("summary.json");
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src.clone()),
+        ("--readonly", dep),
+        ("--store", root.join("store")),
+        ("--summary", summary_path.clone()),
+        ("--relative-to", src),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(summary_path).unwrap()).unwrap();
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    assert_eq!(get_u64(result, "step_back_rounds"), Some(0));
+    assert_eq!(result.get("terminal_verify_round"), Some(&Value::Null));
+    assert!(rows(result, "pins").is_empty());
+    let [first, retry, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    let stopped = rows(first, "no_verdict");
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(rows(retry, "no_verdict"), stopped);
+    for pass in [first, retry] {
+        assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+        assert_eq!(get_u64(pass, "units_refuted"), Some(0));
+    }
+    assert_ne!(first.get("verify_round"), retry.get("verify_round"));
+    assert_eq!(first.get("overlay"), retry.get("overlay"));
+    let withdrawal = result.get("withdrawal").unwrap();
+    assert_eq!(rows(withdrawal, "readers"), stopped);
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(event.get("verify_round"), retry.get("verify_round"));
+    let [round] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
+    assert_eq!(recheck.get("verify_round"), Some(round));
+    assert_ne!(recheck.get("overlay"), retry.get("overlay"));
+    assert!(rows(recheck, "no_verdict").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
+    let root = test_root("wp465-terminal-unit");
+    // The stringized argument pins legacy::f in the only choosing pass.
+    // Now g in acme finds ::f, whose result cannot be passed to h(int).
+    // The candidate declaration blames a different unit at the terminal check.
+    let source = r#"const char* f(int) { return "a"; }
+namespace legacy { int f(int) { return 2; } }
+namespace legacy { int h(int) { return 0; } }
+namespace legacy { int g() { return h(f(1)); } }
+#define XX(x) (#x, x)
+int a() { return XX(legacy::f(1)); }
+"#;
+    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+    assert_eq!(terminal.get("verify_round"), result.get("terminal_verify_round"));
+    assert_eq!(get_u64(terminal, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(terminal, "units_refuted"), Some(1));
+    let [unit] = rows(terminal, "refutations") else { panic!("{terminal:?}") };
+    assert_eq!(get_str(unit, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(unit, "blame"), Some("unit"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+    assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+    assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::f").unwrap() as u64));
+    assert_ne!(get_str(pin, "key").unwrap(), get_str(unit, "target").unwrap());
+    assert!(rows(recheck, "refutations").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+}
+
+/// WP-465 (X9): a terminal comparison (`pass == budget`, `choosing == false`)
+/// whose unit diagnostic lands on the unit's own declaring tag must not call
+/// `place_tag_repairs` or record a site refutation row at the tag site.
+#[test]
+fn wp465_terminal_tag_diagnostic_records_no_tag_site_refutation() {
+    let root = test_root("wp465-terminal-tag");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    // `-Wfatal-errors` stops pass 0 at `XX(legacy::f(1))` (pinning `f`).
+    // At the terminal check (pass 1, `choosing == false`), `legacy::f` is
+    // back in `legacy` so parsing reaches `template<class T> struct B`,
+    // whose collision with `acme::B` blames `Unit(B)` with its caret on `B`.
+    let source = "namespace legacy { int f(int) { return 2; } }\n\
+#define XX(x) (#x, x)\n\
+int a() { return XX(legacy::f(1)); }\n\
+namespace acme { int B; }\n\
+namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; int other() { return 0; } }\n\
+int main() { legacy::B<int> b{1}; return legacy::other() + b.w - 1; }\n";
+    fs::write(src.join("m.cpp"), source).unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let command = fs::read_to_string(&db).unwrap();
+    fs::write(&db, command.replace("\"-c\"", "\"-Wfatal-errors\", \"-c\"")).unwrap();
+    let summary_path = root.join("summary.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judge-rounds",
+        "1",
+        "--site-ladders",
+    ]);
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src.clone()),
+        ("--store", root.join("store")),
+        ("--summary", summary_path.clone()),
+        ("--relative-to", src),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(summary_path).unwrap()).unwrap();
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(terminal.get("verify_round"), result.get("terminal_verify_round"));
+    assert_eq!(get_u64(terminal, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(terminal, "units_refuted"), Some(1));
+    let [unit] = rows(terminal, "refutations") else { panic!("{terminal:?}") };
+    assert_eq!(get_str(unit, "blame"), Some("unit"));
+    assert_eq!(get_str(unit, "reason"), Some("diagnostic"));
+    let tag_lo = source.find("struct B").unwrap() + "struct ".len();
+    let tag_site = rows(result, "sites")
+        .iter()
+        .find(|s| get_u64(s, "lo") == Some(tag_lo as u64))
+        .expect("terminal tag_diagnostics materialized tag site B");
+    assert!(
+        rows(tag_site, "refutations").is_empty(),
+        "terminal comparison must not move unit refutation onto tag site B: {tag_site:?}"
+    );
+    assert!(rows(recheck, "refutations").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+}
+
+#[test]
 fn wp463_withdrawal_refreshes_the_definition_set_of_a_kept_call() {
     let root = test_root("wp463-staying-overloads");
     let source = r#"
@@ -566,6 +852,420 @@ namespace legacy {int unrelated(){return 3;}}
     assert!(
         patch.contains("+namespace acme {int unrelated()") && !patch.contains("pick"),
         "{patch}"
+    );
+}
+
+// The macro stringizes an uneditable use of the primary. The split
+// openings give the explicit and partial specializations separate writes.
+// The dependent call keeps a closed definition set live across the repair.
+const PRIMARY: &str = r"namespace legacy { template<class T> struct A {}; }
+namespace legacy { template<class T> struct A<T*> {}; }
+namespace legacy { template<> struct A<int*> {}; }
+#define XX(x) (#x, x)
+int main() { return XX(sizeof(legacy::A<char>)); }
+namespace legacy { int spare() { return 42; } }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+
+#[test]
+fn wp465_primary_pin_holds_specializations_before_definition_recheck() {
+    let root = test_root("wp465-primary");
+    let summary =
+        run_with_options(&root, "10", PRIMARY, "stay legacy::pick\n", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let pins = rows(result, "pins");
+    let primary = PRIMARY.find("legacy::A").unwrap() as u64;
+    let cause = pins.iter().find(|p| get_u64(p, "lo") == Some(primary)).unwrap();
+    assert_eq!(get_u64(cause, "rung"), Some(0));
+    assert_eq!(get_str(cause, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(3));
+    assert_eq!(pins.len(), 3);
+    assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 2);
+    assert!(pins.iter().all(|p| p.get("verify_round") == cause.get("verify_round")));
+    let [first, second] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(second, "sites_refuted"), Some(0));
+    assert!(rows(result.get("withdrawal").unwrap(), "events").is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert_eq!(patch.lines().filter(|s| s.starts_with("+namespace")).count(), 1, "{patch}");
+    wp343_compile_image(
+        "wp465-primary",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp465_opening_write_holds_its_neighbour_and_its_neighbours_template() {
+    // The first pin may reach the shared opening either directly, or
+    // through A's specializations. Its neighbour can itself own an S7
+    // edge in either direction. A use of spare in this file is independent.
+    for (name, sibling, extra, primary_only, count) in [
+        ("direct", "int next() { return 3; }", "", true, 2),
+        ("direct-use", "int next() { return 3; }", "int use() { return legacy::next(); }", true, 2),
+        ("tied", "int next() { return 3; }", "", false, 4),
+        ("tied-use", "int next() { return 3; }", "int use() { return legacy::next(); }", false, 4),
+        (
+            "next-template",
+            "template<class U> struct B {};",
+            "namespace legacy { template<> struct B<int> {}; }",
+            false,
+            5,
+        ),
+        ("next-reverse", "template<> struct B<int> {};", "", false, 5),
+    ] {
+        let root = test_root(&format!("wp465-opening-{name}"));
+        let prefix = if name == "next-reverse" {
+            "namespace legacy { template<class U> struct B {}; }\n"
+        } else {
+            ""
+        };
+        let (decls, code) = PRIMARY.split_once("#define").unwrap();
+        let before = if primary_only { decls.lines().next().unwrap() } else { decls.trim_end() };
+        let before = before.strip_suffix('}').unwrap();
+        let source = format!(
+            "{prefix}{before}{sibling} }}\n#define{code}{extra}\nint read_spare() {{ return legacy::spare(); }}\n"
+        );
+        let summary =
+            run_with_options(&root, "10", &source, "stay legacy::pick\n", &[], &["--site-ladders"]);
+        let ladder = report(&summary);
+        let pins = rows(ladder, "pins");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name} {pins:?}");
+        let identities = if primary_only { 1 } else { 3 };
+        let reset = rows(ladder, "shared_writes");
+        assert_eq!(get_u64(&summary, "pins_added"), Some(identities), "{name} {pins:?}");
+        assert_eq!(reset.len() as u64, count - identities, "{name}");
+        assert!(
+            reset.iter().all(|key| rows(summary.get("sides").unwrap(), "stayers").contains(key)
+                && !pins.iter().any(|p| p.get("key") == Some(key)))
+        );
+        assert_eq!(get_u64(&summary, "judge_rounds"), Some(2), "{name} {pins:?}");
+        let sides = summary.get("sides").unwrap();
+        assert_eq!(rows(sides, "movers").len(), 1, "{name} {sides:?}");
+        assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
+        let [before, after] = rows(ladder, "blame") else { panic!("{name} {ladder:?}") };
+        let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+        assert_eq!(get_u64(gate, "unverified"), Some(0), "{name} {gate:?}");
+        assert_ne!(before.get("overlay"), after.get("overlay"));
+        assert_eq!(gate.get("verify_round"), after.get("verify_round"));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { int spare()"), "{name} {patch}");
+        assert!(patch.contains("+int read_spare() { return acme::spare(); }"), "{name} {patch}");
+        assert_eq!(
+            patch.lines().filter(|s| s.starts_with("+namespace")).count(),
+            1,
+            "{name} {patch}"
+        );
+    }
+}
+
+#[test]
+fn wp465_shared_name_holds_members_from_both_readers() {
+    let root = test_root("wp465-cross-reader");
+    let main = r#"#include "t.h"
+#define XX(x) (#x, x)
+int main() { return XX(sizeof(legacy::A<char>)); }
+"#;
+    let header = r"namespace legacy { template<class T> struct A {}; }
+namespace legacy { template<class T> struct A<T*> {}; }
+namespace legacy {
+#ifndef SECOND
+template<> struct A<int*> {};
+#else
+inline int next() { return 3; }
+#endif
+}
+namespace legacy { inline int spare() { return 42; } }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+inline int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+    let second = r#"#define SECOND
+#include "t.h"
+int ok() { return legacy::spare(); }
+int use() { return legacy::next(); }
+"#;
+    let summary = run_with_options(
+        &root,
+        "10",
+        main,
+        "stay legacy::pick\n",
+        &[("t.h", header), ("b.cpp", second)],
+        &["--site-ladders"],
+    );
+    let ladder = report(&summary);
+    let pins = rows(ladder, "pins");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
+    assert_eq!(pins.len(), 3);
+    assert_eq!(pins.iter().filter(|p| get_str(p, "reason") == Some("same_side")).count(), 2);
+    let [reset] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
+    assert!(rows(summary.get("sides").unwrap(), "stayers").contains(reset));
+    assert!(pins.iter().all(|p| p.get("key") != Some(reset)));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1);
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+    assert!(patch.contains("+int ok() { return acme::spare(); }"), "{patch}");
+    assert!(!patch.contains("+int use()"), "{patch}");
+    wp343_compile_image(
+        "wp465-cross-reader",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}
+
+const TRAITS_HEADER: &str = "template<class T> struct packed_endian_specific_integral {};
+namespace legacy { namespace yaml {
+template<class T, class Enable = void> struct ScalarTraits {};
+} }
+namespace legacy { namespace yaml {
+template<> struct ScalarTraits<bool> { static void output(bool); };
+} }
+namespace legacy { namespace yaml {
+template<class T> struct ScalarTraits<packed_endian_specific_integral<T>> {};
+} }
+";
+const TRAITS_MEMBER: &str = r#"#include "traits.h"
+using namespace legacy;
+using namespace yaml;
+void ScalarTraits<bool>::output(bool) {}
+
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+"#;
+
+#[test]
+fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
+    // The name of the explicit specialization's member is looked up
+    // through both using directives. Its unedited declarator refutes
+    // the primary and the explicit specialization at that same site.
+    let (source, header) = (TRAITS_MEMBER, TRAITS_HEADER);
+    let root = test_root("wp465-out-of-line");
+    let summary = run_with_options(
+        &root,
+        "10",
+        source,
+        "stay legacy::pick\n",
+        &[("traits.h", header), ("spare.cpp", "namespace legacy { int spare() { return 42; } }\n")],
+        &["--site-ladders"],
+    );
+    let ladder = report(&summary);
+    let first = &rows(ladder, "blame")[0];
+    let lo = source.find("ScalarTraits<bool>::output").unwrap() as u64;
+    let at_member = |site: &Value| {
+        get_str(site, "path").is_some_and(|path| path.ends_with("/m.cpp"))
+            && get_u64(site, "lo") == Some(lo)
+            && get_u64(site, "hi") == Some(lo + "ScalarTraits".len() as u64)
+    };
+    assert!(
+        rows(first, "refutations").iter().any(|r| {
+            get_str(r, "blame") == Some("unedited")
+                && get_str(r, "reason") == Some("diagnostic")
+                && r.get("target").is_some_and(at_member)
+                && get_str(r.get("evidence").unwrap(), "message")
+                    == Some("variable has incomplete type 'void'")
+        }),
+        "{first:?}"
+    );
+    let pins = rows(ladder, "pins");
+    assert_eq!(
+        pins.iter()
+            .filter(|pin| at_member(pin)
+                && get_u64(pin, "rung") == Some(0)
+                && get_str(pin, "reason") == Some("diagnostic"))
+            .count(),
+        2
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{pins:?}");
+    assert_eq!(pins.len(), 3);
+    assert!(pins.iter().any(|pin| {
+        get_str(pin, "reason") == Some("same_side") && pin.get("unit") == Some(&Value::Bool(true))
+    }));
+    assert!(pins.iter().all(|pin| pin.get("verify_round") == first.get("verify_round")));
+    let sides = summary.get("sides").unwrap();
+    assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
+    assert_eq!(rows(sides, "movers").len(), 1);
+    let [_, after] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("verify_round"), after.get("verify_round"));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert_eq!(
+        patch.lines().filter(|s| s.starts_with("+++")).collect::<Vec<_>>(),
+        ["+++ spare.cpp"],
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp465-out-of-line",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "spare.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp465_in_place_repair_reports_the_unverified_directive_reader() {
+    // This time the reader of the unqualified member also writes spare.
+    // The repair leaves its directives in place. A clear nomination can
+    // permit publication but cannot turn a mismatch into verification.
+    let source = TRAITS_MEMBER.replace(
+        "output(bool) {}\n",
+        "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
+    );
+    let root = test_root("wp465-directive-reader");
+    let summary = run_with_options(
+        &root,
+        "10",
+        &source,
+        "stay legacy::pick\n",
+        &[("traits.h", TRAITS_HEADER)],
+        &["--site-ladders"],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [reader] = rows(&summary, "units") else { panic!("{summary:?}") };
+    assert_eq!(reader.get("edited"), Some(&Value::Bool(true)));
+    assert_eq!(
+        rows(reader, "final_refusal_reasons"),
+        ["declarator_placement_unknown", "directive_visibility_unknown", "rq_unemitted"]
+            .map(|reason| Value::Str(reason.into()))
+    );
+    let ladder = report(&summary);
+    let [before, after] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert!(rows(gate, "rejected").is_empty());
+    assert!(rows(gate, "no_pre_image").is_empty());
+    assert!(rows(after, "no_verdict").is_empty());
+    assert!(rows(after, "refutations").is_empty());
+    assert_ne!(before.get("verify_round"), after.get("verify_round"));
+    assert_ne!(before.get("overlay"), after.get("overlay"));
+    assert_eq!(gate.get("verify_round"), after.get("verify_round"));
+    assert_eq!(summary.get("overlay"), after.get("overlay"));
+
+    let digest = |object, key| Digest::from_hex(get_str(object, key).unwrap()).unwrap();
+    let plan = digest(&summary, "plan");
+    let observer = digest(reader, "observer");
+    let round = get_u64(gate, "verify_round").unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let bytes = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+    let shard = slip_model::Shard::from_bytes(&bytes).unwrap();
+    assert_eq!(shard.observer, observer);
+    assert_eq!(shard.round, round);
+    assert_eq!(shard.binding.unwrap().overlay, Some(digest(&summary, "overlay")));
+    assert_eq!(shard.verdict.unwrap().kind, slip_model::verdict::VerdictKind::Mismatch);
+    assert!(shard.by_outcome.is_none());
+
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(!patch.contains("+using namespace"), "{patch}");
+    assert!(!patch.contains("-using namespace"), "{patch}");
+    wp343_compile_image(
+        "wp465-directive",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+
+    // Pre-pinning the primary lets planning rewrite both directives.
+    let twin = test_root("wp465-directive-pre-pinned");
+    let pinned = run_with_options(
+        &twin,
+        "10",
+        &source,
+        "stay legacy::pick\nstay legacy::yaml::ScalarTraits\n",
+        &[("traits.h", TRAITS_HEADER)],
+        &["--site-ladders"],
+    );
+    let gate = rows(&pinned, "rounds")[0].get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
+    assert!(rows(gate, "rejected").is_empty());
+    let patch = fs::read_to_string(twin.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;"),
+        "{patch}"
+    );
+    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    wp343_compile_image(
+        "wp465-directive-pre-pinned",
+        &twin.join("src"),
+        &twin.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp465_macro_opens_namespace_and_specializes_the_pinned_primary() {
+    // A partial and a full specialization have independently writable
+    // namespace openings. A third specialization only has a macro opening.
+    let root = test_root("wp465-macro-specialization");
+    let source = r"namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits; } }
+namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits<T*> {}; } }
+namespace legacy { namespace yaml { template<> struct SequenceElementTraits<int> {}; } }
+#define IS_SEQUENCE(TYPE) namespace legacy { namespace yaml { template<> struct SequenceElementTraits<TYPE> {}; } }
+IS_SEQUENCE(bool)
+namespace legacy { int spare() { return 42; } }
+
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+    let summary =
+        run_with_options(&root, "10", source, "stay legacy::pick\n", &[], &["--site-ladders"]);
+    let ladder = report(&summary);
+    // A macro expansion without a file cut is physically unwritable.
+    // The fold holds its primary and both siblings before judgment.
+    let reasons = summary.get("stayer_census").unwrap().get("by_rule").unwrap();
+    assert_eq!(get_u64(reasons, "S1g:unwritable_opening"), Some(1));
+    assert_eq!(get_u64(reasons, "S7:dependent_to_primary"), Some(1));
+    assert_eq!(get_u64(reasons, "S7:primary_to_dependent"), Some(2));
+    assert!(rows(ladder, "pins").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{ladder:?}");
+    let [first] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+    assert!(rows(first, "refutations").is_empty());
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("verify_round"), first.get("verify_round"));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    let sides = summary.get("sides").unwrap();
+    assert_eq!(rows(sides, "movers").len(), 1);
+    assert_eq!(rows(sides, "stayers").len(), 6);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert_eq!(patch.lines().filter(|s| s.starts_with("+namespace")).count(), 1, "{patch}");
+    wp343_compile_image(
+        "wp465-macro-specialization",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
     );
 }
 
@@ -693,13 +1393,31 @@ int main() { return legacy::call(3) - legacy::unrelated(); }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let repairs = rows(result, "repairs");
     assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
-    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
     wp512_created::rejected_call(&root, &summary, &rows(result, "blame")[1]);
-    // The revised driver withdraws the rejected reader and verifies the base.
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
-    assert_eq!(rows(result.get("withdrawal").unwrap(), "recheck_rounds").len(), 1);
-    assert!(patch.is_empty(), "{patch}");
-    assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(0));
+    // WP-465 locates the changed binding in the caller. The bad import
+    // is withdrawn and only the unrelated declaration can still move.
+    assert_eq!(get_u64(result, "judge_rounds"), Some(3));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(repairs.len(), 2);
+    assert_eq!(get_str(&repairs[1], "kind"), Some("co_location"));
+    assert_eq!(get_u64(&repairs[0], "lo"), get_u64(&repairs[1], "lo"));
+    assert_eq!(
+        get_u64(&repairs[1], "verify_round"),
+        get_u64(&rows(result, "blame")[1], "verify_round")
+    );
+    assert!(rows(&rows(result, "blame")[2], "refutations").is_empty());
+    assert!(
+        patch.contains("+namespace acme { int unrelated()") && !patch.contains("using ::acme::f"),
+        "{patch}"
+    );
+    assert_eq!(get_u64(get_field(&summary, "stayer_census").unwrap(), "movers"), Some(1));
+    wp343_compile_image(
+        "wp466-overload",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 /// Each repair needs an actual refutation of the recorded site. A successful
@@ -727,10 +1445,24 @@ fn wp466_repair(
     assert_eq!(rows(r, "pins").len(), pins);
     for pin in rows(r, "pins") {
         assert!(keys.contains(pin.get("key").unwrap()));
-        assert_eq!(get_str(pin, "repair"), Some(kind));
-        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
         assert_eq!(pin.get("verify_round"), repair.get("verify_round"));
     }
+    let direct = if kind == "hard_pin" {
+        // #329 closes the pin over declaration identity. Only the key named
+        // by the stringized use has a diagnostic at the repair site.
+        let [direct, tied] = rows(r, "pins") else { panic!("{r:?}") };
+        assert_ne!(direct.get("key"), tied.get("key"));
+        assert_eq!(get_u64(direct, "lo"), Some(lo));
+        assert_eq!(get_str(tied, "reason"), Some("same_side"));
+        assert_eq!(tied.get("unit"), Some(&Value::Bool(true)));
+        assert!(tied.get("repair").is_none());
+        direct
+    } else {
+        let [direct] = rows(r, "pins") else { panic!("{r:?}") };
+        direct
+    };
+    assert_eq!(get_str(direct, "repair"), Some(kind));
+    assert_eq!(get_str(direct, "reason"), Some("diagnostic"));
     let site = rows(r, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
     let [failure] = rows(site, "refutations") else { panic!("{site:?}") };
     assert_eq!(failure.get("verify_round"), repair.get("verify_round"));
@@ -756,6 +1488,22 @@ int main(){return legacy::other();}
 fn wp466_soft_s6_co_locates_the_caller_only_after_refutation() {
     // Kind 35 has a Pinned endpoint here. An unowned C-linkage function
     // has no fold entity. The dependent call retains the ordinary route.
+    // Instantiate within the opening so the frame is unedited. With an
+    // edited caller WP-465 must first refute that write (tested below).
+    let src = "#include \"dep/fix.h\"
+namespace legacy { template<class T> int g(T t){return fx(t);} template int g<int>(int); }
+namespace legacy { int extra(){return 1;} }
+int main(){return legacy::extra()-1;}
+";
+    let deps =
+        [("dep/fix.h", "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n")];
+    let patch = wp466_repair("wp466-soft", src, &deps, "fx(t)", "co_location", 1);
+    assert!(patch.contains("return acme::extra()-1"));
+    assert!(!patch.contains("using ::"));
+}
+
+#[test]
+fn wp466_soft_s6_edited_instantiation_frame_is_refuted_first() {
     let src = "#include \"dep/fix.h\"
 namespace legacy { template<class T> int g(T t){return fx(t);} }
 namespace legacy { int extra(){return 1;} }
@@ -763,9 +1511,17 @@ int main(){return legacy::g(1)-legacy::extra();}
 ";
     let deps =
         [("dep/fix.h", "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n")];
-    let patch = wp466_repair("wp466-soft", src, &deps, "fx(t)", "co_location", 1);
-    assert!(patch.contains("return legacy::g(1)-acme::extra()"));
-    assert!(!patch.contains("using ::"));
+    let root = test_root("wp466-soft-frame");
+    let summary = run_with_options(&root, "3", src, "", &deps, &["--site-ladders"]);
+    let r = report(&summary);
+    let first = &rows(&rows(r, "blame")[0], "refutations")[0];
+    assert_eq!(get_str(first, "blame"), Some("edited"));
+    assert_eq!(
+        get_u64(first.get("target").unwrap(), "lo"),
+        Some(src.find("legacy::g").unwrap() as u64)
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]
@@ -783,3 +1539,67 @@ namespace legacy { void extra(){} }
 
 #[path = "wp466_wraps.rs"]
 mod wp466_wraps;
+
+#[test]
+fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
+    // k's pasted use pins it directly. The only reason kv stays is that
+    // both move through the same write. The spare changes only whether
+    // the final judgment sees a nonempty patch.
+    for (tag, spare, stop) in [
+        ("identity", "", "base_verified"),
+        ("moving", "namespace legacy { int spare; }\n", "refusal_free"),
+    ] {
+        let root = test_root(&format!("wp465-shared-record-{tag}"));
+        let source = format!(
+            "#define PV(e) ((e) + e##v)\nnamespace legacy {{ inline int k = 1; inline int kv = 2; }}\nint main() {{ return PV(legacy::k) - 3; }}\n{spare}"
+        );
+        let declared = root.join("published.decl");
+        let summary = run_with_options(
+            &root,
+            "3",
+            &source,
+            "",
+            &[],
+            &["--site-ladders", "--declared", declared.to_str().unwrap()],
+        );
+        let ladder = report(&summary);
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+        let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+        let [shared] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
+        assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+        let k = get_str(pin, "key").unwrap();
+        let kv = shared.as_str().unwrap();
+        assert_ne!(k, kv);
+        let mut keys = [Digest::from_hex(k).unwrap(), Digest::from_hex(kv).unwrap()];
+        keys.sort_unstable();
+        let decl = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
+        assert_eq!(decl.kept(), keys, "{tag}");
+        let sides = summary.get("sides").unwrap();
+        assert_eq!(rows(sides, "stayers"), keys.map(|key| Value::Str(key.to_string())));
+        assert_eq!(rows(sides, "movers").len(), usize::from(!spare.is_empty()));
+        let census = summary.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "stayers"), Some(2));
+        assert_eq!(get_u64(census, "movers"), Some(u64::from(!spare.is_empty())));
+        let round = &rows(&summary, "rounds")[0];
+        assert_eq!(get_u64(round, "stayers"), Some(2));
+        assert_eq!(get_u64(round, "movers"), get_u64(census, "movers"));
+        assert_eq!(round.get("publication").unwrap().get("checked"), Some(&Value::Bool(true)));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        if spare.is_empty() {
+            assert!(patch.is_empty());
+        } else {
+            assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+            let rules = census.get("by_rule").unwrap();
+            assert_eq!(get_u64(rules, "-:shared_write"), Some(1));
+            assert_eq!(get_u64(rules, "S6:pin"), Some(1));
+            let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+            let lo = source.find("legacy").unwrap();
+            let via = format!("-\tshared_write\tlegacy::kv\t{kv}\tvia=1:legacy::k={k}\t");
+            assert!(
+                stay.lines()
+                    .any(|line| line.starts_with(&via) && line.ends_with(&format!("m.cpp@{lo}"))),
+                "{stay}"
+            );
+        }
+    }
+}

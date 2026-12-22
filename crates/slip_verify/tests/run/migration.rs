@@ -927,6 +927,41 @@ fn wp477_both_folds_must_cover_the_selected_readers() {
 }
 
 #[test]
+fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request() {
+    use slip_model::verdict::{Site, Where};
+
+    let at = |column| Site {
+        source: None,
+        file: FILE.to_vec(),
+        line: 1,
+        column,
+        node: "DeclRefExpr".to_owned(),
+        what: "reference".to_owned(),
+    };
+    let mut first = finding(FindingKind::Changed, 1, "/s/shared.h", "a");
+    first.location = Some(Where { pre: at(3), post: at(5) });
+    let second = finding(FindingKind::Changed, 2, "/s/shared.h", "b");
+    for enabled in [false, true] {
+        let mut report = report(false, false);
+        if enabled {
+            report.enable_ladder_findings();
+        }
+        let direct = vec![first.clone(), second.clone()];
+        let mut findings = direct.clone();
+        findings.push(finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "c"));
+        add_parse(&mut report, 0, mismatch(1, findings));
+        let indirect = vec![
+            finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "d"),
+            finding(FindingKind::Indeterminate, 5, "/s/shared.h", "e"),
+        ];
+        add_parse(&mut report, 1, mismatch(2, indirect));
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2)].into());
+        assert!(report.ladder_findings(&d(2)).is_empty());
+        assert_eq!(report.ladder_findings(&d(1)), if enabled { direct.as_slice() } else { &[] });
+    }
+}
+
+#[test]
 fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
     for changed in [false, true] {
         let mut report = Report::new(header(vec![], 2), &Declared::none());

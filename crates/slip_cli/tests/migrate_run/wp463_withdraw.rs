@@ -23,8 +23,10 @@ fn first_withdrawal(summary: &Value) -> &Value {
     event
 }
 
-/// b.cpp has no private write to undo. Its first withdrawal must
-/// include both shared inputs, before that reader can reject twice.
+/// The later ladder repairs leave both m.cpp and b.cpp rejecting. Let
+/// a.cpp read both headers without adding another use. Neither rejecting
+/// reader has a private write, so the first withdrawal must reach both
+/// shared inputs before either reader can reject twice.
 #[test]
 fn wp463_first_withdrawal_reaches_shared_inputs() {
     let root = test_root("wp463-shared-first");
@@ -35,8 +37,14 @@ fn wp463_first_withdrawal_reaches_shared_inputs() {
         "",
         &[
             ("lib.h", "namespace legacy { struct S {}; inline int other(S) { return 1; } }\n"),
-            ("a.cpp", "#include \"lib.h\"\nint ua() { return legacy::other(legacy::S{}); }\n"),
-            ("use.h", "inline int use2() { return legacy::other(legacy::S{}); }\n"),
+            (
+                "a.cpp",
+                "#include \"lib.h\"\nint ua() { return legacy::other(legacy::S{}); }\n#define HEADER_ONLY\n#include \"use.h\"\n",
+            ),
+            (
+                "use.h",
+                "#ifndef HEADER_ONLY\ninline int use2() { return legacy::other(legacy::S{}); }\n#endif\n",
+            ),
             (
                 "b.cpp",
                 "#include \"lib.h\"\nnamespace other { namespace legacy { struct S {}; inline int other(S) { return 2; } }\n#include \"use.h\"\n}\nint ub() { return other::use2(); }\n",
@@ -45,9 +53,14 @@ fn wp463_first_withdrawal_reaches_shared_inputs() {
         &["--site-ladders"],
     );
     let event = first_withdrawal(&summary);
-    let [reader] = rows(&summary, "frozen_observers") else { panic!("{event:?}") };
-    assert!(get_str(reader, "main_path").unwrap().ends_with("/b.cpp"));
-    assert_eq!(rows(event, "readers"), std::slice::from_ref(reader.get("observer").unwrap()));
+    let frozen = rows(&summary, "frozen_observers");
+    assert_eq!(frozen.len(), 2, "{event:?}");
+    for name in ["/m.cpp", "/b.cpp"] {
+        let reader =
+            frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with(name)).unwrap();
+        assert!(rows(event, "readers").contains(reader.get("observer").unwrap()));
+    }
+    assert_eq!(rows(event, "readers").len(), 2);
     let files: Vec<_> = rows(event, "files")
         .iter()
         .map(|v| Path::new(v.as_str().unwrap()).file_name().unwrap().to_str().unwrap())

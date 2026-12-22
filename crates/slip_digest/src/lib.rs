@@ -215,6 +215,9 @@ pub(crate) mod tables;
 
 mod attempts;
 mod attrs;
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 mod decl;
 mod decl_class;
 mod decl_func;

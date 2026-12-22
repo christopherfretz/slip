@@ -20,6 +20,7 @@ use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_inpu
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_kiln::diagnostics::{Capture, UnitEvidence};
 use slip_kiln::openings::PlacementOptions;
 use slip_kiln::placement_checks::Policy;
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -1512,6 +1513,7 @@ pub struct VerifyTask {
     locate: usize,
     closed_world: bool,
     diagnostics_dir: Option<std::path::PathBuf>,
+    ladders: bool,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1529,6 +1531,7 @@ impl VerifyTask {
             locate: size(locate),
             closed_world: false,
             diagnostics_dir: None,
+            ladders: false,
             kept: None,
             published: HashSet::new(),
         }
@@ -1621,19 +1624,30 @@ impl Task for VerifyTask {
         let store = open_store(&mut self.store, job)?;
         let (declared, image, params, sites) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
-        let mut points = Vec::new();
+        let mut capture = if self.ladders {
+            Some(Capture::Ladder(UnitEvidence::default()))
+        } else {
+            self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
+        };
         let shard = verify_caching_diagnostics(
             store,
             job,
             &params,
             &sites,
             &mut self.published,
-            self.diagnostics_dir.as_ref().map(|_| &mut points),
+            capture.as_mut(),
         );
-        if let (Some(dir), Ok(shard)) = (&self.diagnostics_dir, &shard) {
+        if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
             // message. A missing sidecar cannot supply attribution.
-            let _ = crate::verify_diagnostics::write(dir, job.plan, shard, &points);
+            let _ = match data {
+                Capture::Points(points) => {
+                    crate::verify_diagnostics::write(dir, job.plan, shard, &points)
+                }
+                Capture::Ladder(unit) => {
+                    crate::verify_diagnostics::write_ladder(dir, job.plan, shard, &unit)
+                }
+            };
         }
         self.kept = Some((declared, image, params, sites));
         shard
@@ -1743,6 +1757,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
+    task.verify.ladders = args.verify_ladders;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,

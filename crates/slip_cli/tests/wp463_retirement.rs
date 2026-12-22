@@ -138,8 +138,15 @@ fn main() -> ExitCode {
         let code = slip_cli::run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
-    for mode in ["private", "shared", "original_only", "changed_post", "wrong_map", "matching_map"]
-    {
+    for mode in [
+        "private",
+        "shared",
+        "independent",
+        "original_only",
+        "changed_post",
+        "wrong_map",
+        "matching_map",
+    ] {
         if let Some(filter) = args.iter().find(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
             && !format!("wp463_{mode}").contains(filter.to_str().unwrap())
         {
@@ -165,7 +172,10 @@ fn check(mode: &str) {
     } else {
         ""
     };
-    fs::write(src.join("slot.h"), format!("{HEADER}{definition}")).unwrap();
+    // A separate opening in the same file survives the first pin. Its
+    // own write must be withdrawn before m.cpp can be at base.
+    let extra = if mode == "independent" { "namespace legacy { int other(); }\n" } else { "" };
+    fs::write(src.join("slot.h"), format!("{HEADER}{definition}{extra}")).unwrap();
     fs::write(src.join("m.cpp"), "#include \"slot.h\"\n").unwrap();
     let include = if mode == "shared" { "#include \"slot.h\"\n" } else { "" };
     fs::write(
@@ -233,7 +243,19 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
     if mode.ends_with("_map") {
         assert_eq!(events.len(), 1);
         assert!(events[0].get("base_only").is_none());
-        assert_eq!(rows(ladders, "blame").len(), if stopped { 1 } else { 2 });
+        // The unattributed diagnostic gets a fresh terminal comparison
+        // before withdrawal. Only a matching map permits the next check.
+        assert!(rows(ladders, "pins").is_empty());
+        assert_eq!(events[0].get("verify_round").unwrap().as_u64(), Some(START + 1));
+        assert_eq!(events[0].get("writes").unwrap().as_u64(), Some(2));
+        let rounds: Vec<_> = rows(ladders, "blame")
+            .iter()
+            .map(|b| b.get("verify_round").unwrap().as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            rounds,
+            if stopped { vec![START, START + 1] } else { vec![START, START + 1, START + 2] }
+        );
         if !stopped {
             assert!(patch.contains("+namespace acme { int spare"));
             let at = (HEADER.len() + definition.find("legacy::choose(t)").unwrap()) as u64;
@@ -245,16 +267,59 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         }
         return;
     }
-    let [writes, retirement] = events else { panic!("{events:?}") };
-    assert!(writes.get("writes").unwrap().as_u64().unwrap() > 0);
-    assert!(writes.get("base_only").is_none());
-    assert!(rows(writes, "files").iter().any(|f| f.as_str().unwrap().ends_with("/slot.h")));
-    assert_eq!(writes.get("verify_round").unwrap().as_u64(), Some(START));
-    assert_eq!(retirement.get("verify_round").unwrap().as_u64(), Some(START + 1));
+    assert_retirement(mode, result, ladders, events, patch, stopped);
+}
+
+fn assert_retirement(
+    mode: &str,
+    result: &Value,
+    ladders: &Value,
+    events: &[Value],
+    patch: &str,
+    stopped: bool,
+) {
+    // The refuted binding alone is pinned. Resetting its shared write
+    // already returned both other declarations to base before withdrawal.
+    let [binding] = rows(ladders, "pins") else { panic!("{ladders:?}") };
+    assert_eq!(binding.get("reason").unwrap().as_str(), Some("binding"));
+    assert_eq!(binding.get("rung").unwrap().as_u64(), Some(0));
+    assert_eq!(binding.get("lo").unwrap().as_u64(), Some(HEADER.find("pick(1)").unwrap() as u64));
+    assert_eq!(binding.get("verify_round").unwrap().as_u64(), Some(START));
+    let [a, b] = rows(ladders, "shared_writes") else { panic!("{ladders:?}") };
+    let sides = result.get("sides").unwrap();
+    assert_ne!(a, b);
+    assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
+    for reset in [a, b] {
+        assert_ne!(binding.get("key"), Some(reset));
+        assert!(rows(sides, "stayers").contains(reset));
+    }
+    assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
+    assert_eq!(ladders.get("terminal_verify_round").unwrap().as_u64(), Some(START + 1));
     let withdrawal = ladders.get("withdrawal").unwrap();
     let checks: Vec<_> =
         rows(withdrawal, "recheck_rounds").iter().map(|x| x.as_u64().unwrap()).collect();
-    assert_eq!(checks, [START + 1, START + 2]);
+    let (retirement, when) = if mode == "independent" {
+        let [writes, retirement] = events else { panic!("{events:?}") };
+        assert_eq!(writes.get("writes").unwrap().as_u64(), Some(1));
+        assert!(writes.get("base_only").is_none());
+        let [file] = rows(writes, "files") else { panic!("{writes:?}") };
+        assert!(file.as_str().unwrap().ends_with("/slot.h"));
+        let [key] = rows(writes, "entities") else { panic!("{writes:?}") };
+        assert!(rows(sides, "stayers").contains(key));
+        assert!(rows(ladders, "pins").iter().all(|pin| pin.get("key") != Some(key)));
+        assert_eq!(writes.get("verify_round").unwrap().as_u64(), Some(START + 1));
+        assert_eq!(checks, [START + 2, START + 3]);
+        (retirement, START + 2)
+    } else {
+        let [retirement] = events else { panic!("{events:?}") };
+        assert!(rows(withdrawal, "entities").is_empty());
+        assert_eq!(checks, [START + 2]);
+        (retirement, START + 1)
+    };
+    assert_eq!(retirement.get("verify_round").unwrap().as_u64(), Some(when));
+    assert_eq!(retirement.get("writes").unwrap().as_u64(), Some(0));
+    assert!(rows(retirement, "files").is_empty());
+    assert!(rows(retirement, "entities").is_empty());
     assert_eq!(rows(withdrawal, "readers"), rows(retirement, "readers"));
     assert_eq!(retirement.get("base_only"), Some(&Value::Bool(true)));
     let [reader] = rows(retirement, "readers") else { panic!("{retirement:?}") };
