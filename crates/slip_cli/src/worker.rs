@@ -1145,14 +1145,17 @@ pub(crate) fn encode_site_proposals(
         if let Some(key) = s.declaration {
             e.digest(&key);
         }
-        e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused)).count(s.found.len());
-        for (key, side) in &s.found {
-            match key {
-                Some(k) => {
-                    e.u8(1).digest(k).u8(encode_side(*side));
-                }
-                None => {
-                    e.u8(0).u8(encode_side(*side));
+        e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused));
+        for sides in [&s.found, &s.entities] {
+            e.count(sides.len());
+            for (key, side) in sides {
+                match key {
+                    Some(k) => {
+                        e.u8(1).digest(k).u8(encode_side(*side));
+                    }
+                    None => {
+                        e.u8(0).u8(encode_side(*side));
+                    }
                 }
             }
         }
@@ -1174,6 +1177,19 @@ pub(crate) fn encode_site_proposals(
         e.digest(key);
     }
     e.into_bytes()
+}
+
+fn decode_sides(
+    d: &mut slip_model::wire::Decoder<'_>,
+) -> Result<Vec<(Option<Digest>, slip_refactor::relocate::requalify::Side)>, String> {
+    let len = d.count().map_err(|e| e.to_string())?;
+    let mut sides = Vec::with_capacity(len);
+    for _ in 0..len {
+        let has_key = d.u8().map_err(|e| e.to_string())? != 0;
+        let key = if has_key { Some(d.digest().map_err(|e| e.to_string())?) } else { None };
+        sides.push((key, decode_side(d.u8().map_err(|e| e.to_string())?)?));
+    }
+    Ok(sides)
 }
 
 /// Decodes requalify [`SiteProposal`]s written by [`encode_site_proposals`].
@@ -1202,14 +1218,8 @@ pub(crate) fn decode_site_proposals(
         };
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
-        let found_len = d.count().map_err(|e| e.to_string())?;
-        let mut found = Vec::with_capacity(found_len);
-        for _ in 0..found_len {
-            let has_key = d.u8().map_err(|e| e.to_string())? != 0;
-            let key = if has_key { Some(d.digest().map_err(|e| e.to_string())?) } else { None };
-            let side = decode_side(d.u8().map_err(|e| e.to_string())?)?;
-            found.push((key, side));
-        }
+        let found = decode_sides(&mut d)?;
+        let entities = decode_sides(&mut d)?;
         let demanded_len = d.count().map_err(|e| e.to_string())?;
         let mut demanded = Vec::with_capacity(demanded_len);
         for _ in 0..demanded_len {
@@ -1235,6 +1245,7 @@ pub(crate) fn decode_site_proposals(
             declaration,
             found_breaks_h,
             found,
+            entities,
             found_refused,
             demanded,
             head,

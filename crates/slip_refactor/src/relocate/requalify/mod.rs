@@ -120,6 +120,10 @@ pub struct SiteProposal {
     /// overload sets on two sides (`contested_split`) from one entity with a
     /// declaration on each side (`contested_side`).
     pub found: Vec<(Option<Digest>, Side)>,
+    /// The entities of the found declarations, each with its π, sorted, without
+    /// duplicates: `first(strip_shadow(d))` in Kiln's terms. `found` has the
+    /// declaration lookup sees, a using-shadow included.
+    pub entities: Vec<(Option<Digest>, Side)>,
     /// Some found declaration lies in an opening the plan refuses (WP-253): π read
     /// there (`S`) is not the round's answer, and a contest at such a site is
     /// counted as `m4.rq.contested_refused` only.
@@ -132,6 +136,16 @@ pub struct SiteProposal {
     /// the site's head obligation (§3.4). A run whose accepted set replaces
     /// the site gives the overlay the obligation.
     pub head: Option<HeadProposal>,
+}
+
+impl SiteProposal {
+    /// The keys a decision about this name concerns. The name of a qualified
+    /// declarator belongs to the entity it declares a member of (or redeclares),
+    /// also when lookup sees a using-declaration of it. A use has what lookup sees.
+    pub fn concerns(&self) -> impl Iterator<Item = Digest> + '_ {
+        let of = if self.declaration.is_some() { &self.entities } else { &self.found };
+        of.iter().filter_map(|&(key, _)| key)
+    }
 }
 
 /// One landing's share of a head obligation (design macro-viability §3.4,
@@ -526,6 +540,15 @@ fn claim_sites(
             .collect();
         found.sort_unstable();
         found.dedup();
+        let mut entities: Vec<(Option<Digest>, Side)> = found_decls
+            .iter()
+            .map(|&d| {
+                let d = ast.first(ast.strip_shadow(d));
+                (keys.key_id(d).ok(), world.found_side(d).unwrap_or_else(|| world.side(d)))
+            })
+            .collect();
+        entities.sort_unstable();
+        entities.dedup();
         let found_refused = found_decls.iter().any(|&d| world.in_refused(d));
         let declaration = ast.written_refs.declared(row.terminal).and_then(|d| {
             let u = namespace_scope_unit(ast, keys, d);
@@ -540,6 +563,7 @@ fn claim_sites(
             retained_spelling: None,
             found_breaks_h,
             found,
+            entities,
             found_refused,
             demanded: row.demanded.clone(),
             head: row.head.and_then(|h| {
@@ -1109,6 +1133,7 @@ mod tests {
             retained_spelling: None,
             found_breaks_h,
             found: Vec::new(),
+            entities: Vec::new(),
             found_refused: false,
             demanded: Vec::new(),
             head: None,
