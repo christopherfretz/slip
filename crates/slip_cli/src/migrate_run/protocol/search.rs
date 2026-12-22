@@ -34,7 +34,7 @@ struct Search<'a, D: Driver> {
     // Identities whose whole judgment rejected a reader that a one-reader
     // check then accepted. Good enough to go on from, never to publish.
     reconciled: BTreeMap<ImageId, Readers>,
-    // Two whole judgments of one identity gave different answers.
+    // A whole judgment differed from the answer of record of its identity.
     contradicted: bool,
     // Generations in a row that spent no judgment.
     free: u64,
@@ -123,9 +123,10 @@ impl<D: Driver> Search<'_, D> {
         Ok((id, answer))
     }
 
-    /// Discovery can end on an identity that was judged before. If the two
-    /// judgments differ, neither is evidence for the image, and evidence of
-    /// the caller cannot be merged. The search ends without publication.
+    /// Discovery can end on an identity that was judged before. `old` is its
+    /// answer of record, corrected by any one-reader check. If the two
+    /// differ, neither is evidence for the image, and evidence of the caller
+    /// cannot be merged. The search ends without publication.
     fn contradict(&mut self, old: &Judgment<D::Evidence>, new: &Judgment<D::Evidence>) {
         let differ: Readers = old
             .readers

@@ -131,8 +131,9 @@ pub trait Driver {
     /// set. Only the returned declared digest is taken. Cache entries use
     /// that digest exclusively. Subsequent projections must use the known
     /// declaration in `identity` to avoid repeating discovery. If discovery
-    /// ends on an identity judged before, the two answers must agree or the
-    /// search ends unpublished.
+    /// ends on an identity judged before, the fresh answer must equal the
+    /// answer of record or the search ends unpublished. That is the earlier
+    /// judgment as corrected by any one-reader check.
     fn judged_id(&self, original: ImageId, _judgment: &Judgment<Self::Evidence>) -> ImageId {
         original
     }
@@ -249,7 +250,8 @@ pub struct Outcome<I, E> {
     pub stop: Stop,
     pub forward_stop: &'static str,
     /// Empty if published. Else the readers that the control's judgments
-    /// reject and the one whose single check ended the search.
+    /// reject, those whose two answers for one identity differ and the one
+    /// whose single check ended the search.
     pub failure_readers: Readers,
 }
 

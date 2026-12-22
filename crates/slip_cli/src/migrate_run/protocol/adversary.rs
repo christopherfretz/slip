@@ -273,6 +273,45 @@ fn wp583_a_reconciled_answer_is_the_one_the_cache_returns() {
     assert_eq!(out.control.unwrap().id, id(1, 0));
 }
 
+/// Image 1 is rejected whole and put right by a check of its reader. Then an
+/// image advertised otherwise turns out to be image 1 and is judged whole
+/// with the verdict `again`. Image 2 is accepted whole, if it comes to that.
+fn reconciled_then_judged_again(again: bool, more: bool) -> Played {
+    let mut shots = vec![shot(id(1, 0), &[false]), renamed(id(1, 7), 0, &[again])];
+    if more {
+        shots.push(shot(id(2, 0), &[true]));
+    }
+    let shots = shots.into_iter().map(elsewhere).collect();
+    play_with(elsewhere(shot(id(0, 0), &[true])), shots, put_right())
+}
+
+/// Rejected, then accepted, are two whole judgments that differ. The fresh
+/// one equals the corrected answer, so the search goes on. It publishes the
+/// next image, which was judged whole, and never image 1 itself.
+#[test]
+fn wp583_a_fresh_acceptance_agrees_with_a_reconciled_answer_and_the_search_goes_on() {
+    for more in [false, true] {
+        let (out, _) = reconciled_then_judged_again(true, more);
+        assert_eq!(out.judgments, if more { 4 } else { 3 });
+        assert_eq!(out.generations[1].trials[0].declined, Some("unchanged"));
+        assert_eq!(out.forward_stop, "nothing_to_propose");
+        assert_eq!(out.stop, if more { Stop::Published } else { Stop::Rejected });
+        assert_eq!(out.failure_readers.is_empty(), more);
+        assert_eq!(out.control.unwrap().id, id(if more { 2 } else { 1 }, 0));
+    }
+}
+
+/// Rejected twice with equal rows are two equal whole judgments. The fresh
+/// one differs from the corrected answer, so the search ends.
+#[test]
+fn wp583_a_second_equal_rejection_differs_from_a_reconciled_answer_and_ends_the_search() {
+    let (out, _) = reconciled_then_judged_again(false, true);
+    assert_eq!(out.judgments, 3);
+    assert_eq!((out.stop, out.forward_stop), (Stop::Rejected, "judgments_disagreed"));
+    assert_eq!(out.failure_readers, Readers::from([digest(0)]));
+    assert_eq!(out.control.unwrap().id, id(1, 0));
+}
+
 /// The check of reader 0 fails on a control that is not published, since it
 /// rejects reader 1 or its gate is shut. The outcome names reader 0 with the
 /// control's own. A published outcome names nobody.
