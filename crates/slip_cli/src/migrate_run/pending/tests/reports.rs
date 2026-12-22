@@ -176,7 +176,7 @@ fn compare(
     })
 }
 
-fn charged(out: Comparison) {
+fn charged(out: &Comparison) {
     assert!(out.carried.is_empty() && out.restored.is_empty());
     let [issue] = out.issues.as_slice() else { panic!("{:?}", out.issues) };
     assert_eq!(issue.cause, "ownership_pending");
@@ -188,7 +188,7 @@ fn wp553_classify_charges_a_reader_whose_groups_all_vanished() {
     // Both compared states can witness disappearance even without 44 or 52.
     for kind in [VerdictKind::Verified, VerdictKind::Mismatch] {
         let out = compare(&image(8, 10, 2), &[1], |_| vec![Reader { kind, ..VERIFIED }]);
-        charged(out.unwrap());
+        charged(&out.unwrap());
     }
 }
 
@@ -196,7 +196,7 @@ fn wp553_classify_charges_a_reader_whose_groups_all_vanished() {
 fn wp553_classify_refuses_an_applied_group_the_survey_never_had() {
     // Section 52 alone still names an input to the image.
     let out = compare(&image(8, 10, 2), &[], |id| vec![Reader { sites: Some(id), ..VERIFIED }]);
-    charged(out.unwrap());
+    charged(&out.unwrap());
 }
 
 #[test]
