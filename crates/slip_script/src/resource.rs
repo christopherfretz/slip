@@ -27,7 +27,7 @@ pub const INTRINSICS_H: &[u8] = include_bytes!("../../../resource/include/slip/_
 /// The API level (`spec/api.md` §8.2): the value of `__slip_lib_meta`.
 /// Spelled as the macro is, year and month.
 #[allow(clippy::unreadable_literal)]
-pub const API_LEVEL: u64 = 202611;
+pub const API_LEVEL: u64 = 202612;
 
 /// The variable that names the resource directory (§2.1 rule 1).
 pub const RESOURCE_DIR_VAR: &str = "SLIP_RESOURCE_DIR";

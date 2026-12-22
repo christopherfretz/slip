@@ -1,0 +1,8 @@
+transform <id>
+report - note "B::m: two references with one name range"
+report t.cpp:6:7-6:11 note "names n::f"
+report t.cpp:6:7-6:11 note "names n::f(int)"
+report t.cpp:6:7-6:11 note "names n::f(long)"
+report t.cpp:15:12-15:13 note "names B::m(int)"
+report t.cpp:15:12-15:13 note "names B::m(long)"
+report t.cpp:18:12-18:13 note "uses n::f(int)"

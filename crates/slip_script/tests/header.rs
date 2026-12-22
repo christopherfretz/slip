@@ -99,6 +99,14 @@ fn s8_2_api_level_is_slip_lib_meta() {
     ] {
         assert_eq!(value(name), Some("202611L".to_owned()), "{name}");
     }
+    for name in [
+        "__slip_lib_meta_types",
+        "__slip_lib_meta_overrides",
+        "__slip_lib_meta_side_effects",
+        "__slip_lib_meta_declarative_references",
+    ] {
+        assert_eq!(value(name), Some("202612L".to_owned()), "{name}");
+    }
 }
 
 // ----- the resource directory (§2.1 rule 1) -----------------------------------

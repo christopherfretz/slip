@@ -25,6 +25,13 @@
 //! twice, an X-macro file read under two definitions give one reference
 //! when they give one name to edit (`spec/landed/api/WP-085.md`
 //! decision 3).
+//!
+//! **Declarative references** (§6.5 rule 4; `docs/wp/WP-597.md`). A name
+//! written in a declarative context is a reference of its own kind
+//! (`Ref::declarative`): the entry's role says so, or its qualifier chain
+//! ([`Declarative`]). It is never joined with a use of the same name, so
+//! the references that are not declarative are what they were before the
+//! declarative ones were returned.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -59,7 +66,8 @@ pub(super) struct Names {
     /// The number of unresolved written names spelled so, each written
     /// name once (§6.5 rule 6).
     unresolved: HashMap<Vec<u8>, u64>,
-    /// The reference of each entry, by the raw start of its name.
+    /// The reference of each entry that is a use, by the raw start of its
+    /// name.
     at_loc: HashMap<u32, u32>,
     /// The origin (§5.5, `slip_kiln::written::origin`, as an entity) of
     /// each declaration that is not its own.
@@ -127,6 +135,8 @@ struct Ref {
     nearest: Option<Range>,
     /// Lookup did not go through a using-declaration (§7.2 rule 1).
     direct: bool,
+    /// Written in a declarative context (§6.5 rule 4).
+    declarative: bool,
     /// The first entry joined into this reference: its index in
     /// `KilnSubject::refs` (the same list, in the same order, as
     /// `written::written_refs` gives [`Names::add_references`]).
@@ -151,23 +161,46 @@ struct Key {
     name: Option<Range>,
     extent: Option<Range>,
     direct: bool,
+    /// A name that is a use and a declarative reference (a macro argument
+    /// used as both) is one of each.
+    declarative: bool,
 }
 
-/// The roles of §6.5 rule 3. Kiln's other roles (stage 3: using-
-/// declarations and -directives, namespace alias targets, elaborated and
-/// friend references, specialisation targets, concept names, designators)
-/// are §6.5 rule 4's and are skipped until their feature test is defined.
-fn returned_role(role: Role) -> bool {
-    matches!(
-        role,
+/// What a name of role `role` is by its role alone: `Some(false)`, a use
+/// (§6.5 rule 3); `Some(true)`, a declarative reference (rule 4);
+/// `None`, no reference: an operator or a literal's suffix (left out of
+/// the list already) and a label, which is no entity of the subject.
+fn declarative_role(role: Role) -> Option<bool> {
+    match role {
         Role::Expr
-            | Role::Member
-            | Role::Nns
-            | Role::Type
-            | Role::Template
-            | Role::Base
-            | Role::MemInit
-    )
+        | Role::Member
+        | Role::Nns
+        | Role::Type
+        | Role::Template
+        | Role::Base
+        | Role::MemInit => Some(false),
+        Role::UsingDecl
+        | Role::UsingDirective
+        | Role::NamespaceAlias
+        | Role::Elaborated
+        | Role::SpecTarget
+        | Role::Concept
+        | Role::Designator
+        | Role::Redecl => Some(true),
+        Role::Operator | Role::UdSuffix | Role::Label => None,
+    }
+}
+
+/// The using-declarations by where the name in them starts, for what each
+/// names: one entry of the table names one function of an overload set, the
+/// using-declaration names them all.
+fn using_declarations(unit: &Unit<'_>) -> HashMap<u32, DeclId> {
+    let ast = unit.ast();
+    ast.decl_extents
+        .iter()
+        .filter(|&(d, _)| ast.decls.get(d).kind() == DeclKind::Using)
+        .map(|(d, row)| (row.name.lo.to_raw(), d))
+        .collect()
 }
 
 impl Names {
@@ -201,49 +234,73 @@ impl Names {
         }
     }
 
-    /// The references of §6.5 rule 3, one per written name (module
-    /// documentation).
+    /// The references of §6.5 rules 3 and 4, one per written name and
+    /// entity it names (module documentation).
     fn add_references(&mut self, s: &KilnSubject<'_>, unit: &Unit<'_>) {
         let sm = unit.sm();
         let refs = written::written_refs(unit);
         let declarative = Declarative::build(unit, &refs);
+        let usings = using_declarations(unit);
         let mut keys: HashMap<Key, u32> = HashMap::new();
         for (j, r) in refs.into_iter().enumerate() {
             let j = j as u32;
-            if !returned_role(r.role) || declarative.holds(&r) {
-                continue;
-            }
-            let referent = s.entity(r.referent);
-            if !s.is_entity(referent) {
-                continue;
-            }
-            let mut x = s.make_ref(unit, &r, referent);
-            x.entry = j;
-            x.origin = origin_of(s, unit, referent);
-            let key = Key {
-                origin: x.origin.index(),
-                spelled: sm.offset_of(sm.spelling_loc(r.name.lo)),
-                invocation: s.invocation(r.name.lo),
-                name: x.name.map(|g| g.0),
-                extent: x.extent.map(|g| g.0),
-                direct: x.direct,
-            };
-            // A later entry of one written name keeps the first entry's
-            // first token: Kiln records the entries of one written name in
-            // the order of their preprocessing, which is unit order.
-            let at = if let Some(&i) = keys.get(&key) {
-                self.more_entries.entry(i).or_default().push(j);
-                i
-            } else {
-                let i = self.refs.len() as u32;
-                keys.insert(key, i);
-                for g in [x.name, x.extent].into_iter().flatten() {
-                    self.tiers.entry(g.0).or_insert([false, false])[g.1 as usize] = true;
+            let Some(by_role) = declarative_role(r.role) else { continue };
+            let is_declarative = by_role || declarative.holds(&r);
+            let mut referents = vec![s.entity(r.referent)];
+            if r.role == Role::UsingDecl
+                && let Some(&u) = usings.get(&r.name.lo.to_raw())
+            {
+                for named in unit.ast().using_named(u) {
+                    let e = s.entity(named.target);
+                    if !referents.contains(&e) {
+                        referents.push(e);
+                    }
                 }
-                self.refs.push(x);
-                i
-            };
-            self.at_loc.entry(r.name.lo.to_raw()).or_insert(at);
+            }
+            for referent in referents {
+                if !s.is_entity(referent) {
+                    continue;
+                }
+                let mut x = s.make_ref(unit, &r, referent);
+                x.entry = j;
+                x.declarative = is_declarative;
+                x.origin = origin_of(s, unit, referent);
+                // The name of an out-of-line declaration is the
+                // declaration's own name (§5.1), unless it names a member
+                // of an explicit specialisation: then it is written as the
+                // member of the template, and says which one it specialises.
+                if r.role == Role::Redecl && x.origin == referent {
+                    continue;
+                }
+                let key = Key {
+                    origin: x.origin.index(),
+                    spelled: sm.offset_of(sm.spelling_loc(r.name.lo)),
+                    invocation: s.invocation(r.name.lo),
+                    name: x.name.map(|g| g.0),
+                    extent: x.extent.map(|g| g.0),
+                    direct: x.direct,
+                    declarative: is_declarative,
+                };
+                // A later entry of one written name keeps the first entry's
+                // first token: Kiln records the entries of one written name
+                // in the order of their preprocessing, which is unit order.
+                let at = if let Some(&i) = keys.get(&key) {
+                    self.more_entries.entry(i).or_default().push(j);
+                    i
+                } else {
+                    let i = self.refs.len() as u32;
+                    keys.insert(key, i);
+                    for g in [x.name, x.extent].into_iter().flatten() {
+                        self.tiers.entry(g.0).or_insert([false, false])[g.1 as usize] = true;
+                    }
+                    self.refs.push(x);
+                    i
+                };
+                // The callee of a call is a use.
+                if !is_declarative {
+                    self.at_loc.entry(r.name.lo.to_raw()).or_insert(at);
+                }
+            }
         }
     }
 }
@@ -362,16 +419,15 @@ fn identifier_at(unit: &Unit<'_>, at: Loc) -> Option<Vec<u8>> {
 /// qualifier chain, and every component of a chain has the chain's first
 /// token as its `first` (`slip_kiln::written`), so a context is that first
 /// token: the row's `qual` (a using-enum-declaration's `name` when it has
-/// none). Since Kiln WP-1932 (stage 3) the names of rule 4 have entries
-/// of rule 4's roles, which are not returned; their qualifiers are still
-/// of rule 3's roles, so a row gives each chain's first token, and an
-/// `Elaborated` entry gives a friend's elaborated specifier's. A name inside
-/// the chain that is not a component of it (a template argument,
-/// `n::W<n::A>::k`'s `n::A`) has a `first` of its own, and is returned.
-/// A namespace alias's target has no row `qual` and no entry of its own
-/// (Kiln records only its qualifiers), so a using-directive and a
-/// namespace alias are taken whole: every name in them, as raw locations
-/// of one entry (a namespace name has no template arguments).
+/// none). The names of rule 4 have entries of rule 4's roles
+/// ([`declarative_role`]); their qualifiers are of rule 3's roles, so a row
+/// gives each chain's first token, and an `Elaborated` entry gives a
+/// friend's elaborated specifier's. A name inside the chain that is not a
+/// component of it (a template argument, `n::W<n::A>::k`'s `n::A`) has a
+/// `first` of its own, and is a use.
+/// A using-directive and a namespace alias are taken whole: every name in
+/// them, as raw locations of one entry (a namespace name has no template
+/// arguments).
 struct Declarative {
     /// The raw locations of the first tokens of the chains.
     starts: HashSet<u32>,
@@ -546,6 +602,7 @@ impl KilnSubject<'_> {
             extent,
             nearest,
             direct: !r.via_using,
+            declarative: false,
             entry: 0,
         }
     }
@@ -629,6 +686,11 @@ impl KilnSubject<'_> {
         let done: Arc<[Reference]> = sorted.into_iter().map(Reference).collect();
         lock().insert(e.0, Arc::clone(&done));
         done.to_vec()
+    }
+
+    /// §6.5 rule 4.
+    pub(super) fn reference_is_declarative(&self, r: Reference) -> bool {
+        self.reference(r).is_some_and(|x| x.declarative)
     }
 
     /// §6.6 rule 1 of a reference.

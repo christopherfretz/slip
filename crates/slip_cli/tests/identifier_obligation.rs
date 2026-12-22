@@ -83,22 +83,73 @@ struct S {
 int u() { return n::f(2); }
 ";
 
+/// Declarative references (`spec/api.md` §6.5 rule 4), one context a line:
+/// every entity `rename` lists gets a `9` at the end of its name.
+const DECLARATIVE: &str = "namespace n {
+int f(int);
+struct A { void m(); int x; };
+struct A;
+enum class E { e };
+template <class T> concept C = true;
+template <class T> void tf(T) {}
+template <class T> struct S { void g() {} };
+namespace i {}
+}
+using n::f;
+struct D : n::A { using n::A::m; };
+using enum n::E;
+using namespace n::i;
+namespace al = n::i;
+void n::A::m() {}
+struct F { friend struct n::A; friend void n::A::m(); };
+template <> void n::tf<int>(int) {}
+template <> void n::S<int>::g() {}
+template void n::tf<long>(long);
+template <n::C T> void u(T) {}
+n::A a{.x = 1};
+int v() { using n::f; return f(1); }
+";
+
+const RENAME_ALL: &str = r#"#include <slip/meta.h>
+
+using namespace slip;
+
+consteval void rename(std::string_view name) {
+  info e = lookup(name)[0];
+  std::string to = std::string(identifier_of(e)) + "9";
+  expect_renamed(e, to);
+  for (info d : declarations_of(e)) replace(name_range_of(d), identifier(to));
+  for (info r : references_to(e)) replace(name_range_of(r), identifier(to));
+}
+
+consteval void transform() {
+  for (std::string_view name : {"n::f", "n::A", "n::A::m", "n::A::x", "n::E", "n::C", "n::tf",
+                                "n::S", "n::S::g", "n::i"})
+    rename(name);
+}
+"#;
+
 const MAIN: &str = "main.cpp";
 
 fn resource() -> PathBuf {
     std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource")).unwrap()
 }
 
-fn transform_file() -> (scratch::Scratch, PathBuf) {
+fn transform_file(transform: &str) -> (scratch::Scratch, PathBuf) {
     let dir = scratch::Scratch::from_root(common::work_root, "wp132-identifier").unwrap();
     let path = std::fs::canonicalize(dir.path()).unwrap().join("transform.cpp");
-    std::fs::write(&path, TRANSFORM).unwrap();
+    std::fs::write(&path, transform).unwrap();
     (dir, path)
 }
 
-/// The transform run in the host over `pre`.
+/// `TRANSFORM` run in the host over `pre`.
 fn run(pre: &'static str) -> (scratch::Scratch, RunOutput, PathBuf) {
-    let (dir, file) = transform_file();
+    run_with(TRANSFORM, pre)
+}
+
+/// `transform` run in the host over `pre`.
+fn run_with(transform: &str, pre: &'static str) -> (scratch::Scratch, RunOutput, PathBuf) {
+    let (dir, file) = transform_file(transform);
     let resource = resource();
     let output = std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -226,6 +277,64 @@ fn check(post: &str, rules: &RuleTable, obligations: &[Obligation]) -> Vec<Spell
         check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], &[], obligations)
     })
     .expect("the post-image parses")
+}
+
+/// `spec/api.md` §6.5 rule 4, §7.2 rule 6: an identifier piece at a
+/// declarative reference takes the entity's key as at a use, and the check of
+/// `spec/verify.md` §10.2 finds the renamed entity there, in every context.
+#[test]
+fn s6_5_rule4_a_rename_of_declarative_references_holds() {
+    let (_dir, out, _) = run_with(RENAME_ALL, DECLARATIVE);
+    let path = b"/src/main.cpp".to_vec();
+    let set = edit_set(&out, &path, DECLARATIVE);
+    let id = formats::content_id(&set.to_bytes()).unwrap();
+    let mem = Mem(BTreeMap::from([(path.clone(), DECLARATIVE.as_bytes().to_vec())]));
+    let built = build(&set, id, &mem).expect("apply builds");
+    let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+    // Every mention, with the `9`: nothing was left as it was written.
+    let mut want = DECLARATIVE.to_owned();
+    for (from, to) in [
+        ("f(", "f9("),
+        ("n::f;", "n::f9;"),
+        ("A ", "A9 "),
+        ("A;", "A9;"),
+        ("A:", "A9:"),
+        ("m(", "m9("),
+        ("m;", "m9;"),
+        ("int x;", "int x9;"),
+        (".x ", ".x9 "),
+        ("class E ", "class E9 "),
+        ("n::E;", "n::E9;"),
+        ("concept C ", "concept C9 "),
+        ("n::C ", "n::C9 "),
+        ("tf<", "tf9<"),
+        ("struct S ", "struct S9 "),
+        ("n::S<", "n::S9<"),
+        ("g(", "g9("),
+        ("namespace i ", "namespace i9 "),
+        ("n::i;", "n::i9;"),
+    ] {
+        assert!(want.contains(from), "{from}");
+        want = want.replace(from, to);
+    }
+    assert_eq!(post, want);
+    let obligations: Vec<Obligation> = built
+        .overlay
+        .spellings
+        .iter()
+        .map(|ob| Obligation {
+            file: MAIN.as_bytes().to_vec(),
+            lo: u32::try_from(ob.lo).unwrap(),
+            hi: u32::try_from(ob.hi).unwrap(),
+            key: ob.key,
+        })
+        .collect();
+    let rules = RuleTable::new(out.renamed.clone()).expect("a rule table");
+    // One at the name of each reference, the class declared again among them.
+    assert_eq!(obligations.len(), 21);
+    for (o, got) in obligations.iter().zip(check(&post, &rules, &obligations)) {
+        assert_eq!(got, Spelling::Holds, "{:?} at {}", &post[o.lo as usize..o.hi as usize], o.lo);
+    }
 }
 
 #[test]

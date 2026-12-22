@@ -1,0 +1,5 @@
+transform <id>
+report t.cpp:9:12-9:16 note "names n::f"
+report t.cpp:10:6-10:7 note "names n::g" attached
+report t.cpp:10:6-10:7 note "uses n::g"
+report t.cpp:11:7-11:8 note "names n::h" attached

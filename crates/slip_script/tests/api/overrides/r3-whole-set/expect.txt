@@ -1,0 +1,11 @@
+transform <id>
+report t.cpp:1:31-1:36 note "Left::clone: Shape::clone()"
+report t.cpp:2:37-2:42 note "Left::clone: Left::clone()"
+report t.cpp:3:39-3:44 note "Left::clone: Right::clone()"
+report t.cpp:4:35-4:40 note "Left::clone: Both::clone()"
+report t.cpp:5:28-5:33 note "Left::clone: Last::clone()"
+report t.cpp:6:31-6:36 note "Left::clone: Aside::clone()"
+report t.cpp:7:39-7:44 note "Left::clone: Printable::clone()"
+report t.cpp:8:38-8:43 note "Left::clone: Two::clone()"
+report t.cpp:9:31-9:36 note "Other::clone: Other::clone()"
+report t.cpp:10:31-10:36 note "Hides::clone: Hides::clone(int)"

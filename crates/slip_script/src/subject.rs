@@ -35,6 +35,11 @@ pub struct Reference(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Expression(pub u32);
 
+/// A type of the subject unit (§5.1, §6.9 rule 1): one number per type,
+/// aliases seen through, so that equal numbers are the same type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Type(pub u32);
+
 /// A file of the subject unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct File(pub u32);
@@ -96,23 +101,25 @@ impl Unqualified {
     }
 }
 
-/// An `info` (§5.1): a value of one of the four sorts.
+/// An `info` (§5.1): a value of one of the five sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Value {
     Entity(Entity),
     Declaration(Declaration),
     Reference(Reference),
     Expression(Expression),
+    Type(Type),
 }
 
 impl Value {
-    /// The sort's tag of §3.4 (1 to 4).
+    /// The sort's tag of §3.4 (1 to 4, and 7).
     pub fn tag(self) -> u8 {
         match self {
             Value::Entity(_) => crate::wire::TAG_ENTITY,
             Value::Declaration(_) => crate::wire::TAG_DECLARATION,
             Value::Reference(_) => crate::wire::TAG_REFERENCE,
             Value::Expression(_) => crate::wire::TAG_EXPRESSION,
+            Value::Type(_) => crate::wire::TAG_TYPE,
         }
     }
 
@@ -122,17 +129,19 @@ impl Value {
             Value::Entity(Entity(n))
             | Value::Declaration(Declaration(n))
             | Value::Reference(Reference(n))
-            | Value::Expression(Expression(n)) => n,
+            | Value::Expression(Expression(n))
+            | Value::Type(Type(n)) => n,
         }
     }
 
-    /// The value of sort `tag` (1 to 4) numbered `n`.
+    /// The value of sort `tag` (1 to 4, or 7) numbered `n`.
     pub fn from_tag(tag: u8, n: u32) -> Option<Value> {
         Some(match tag {
             crate::wire::TAG_ENTITY => Value::Entity(Entity(n)),
             crate::wire::TAG_DECLARATION => Value::Declaration(Declaration(n)),
             crate::wire::TAG_REFERENCE => Value::Reference(Reference(n)),
             crate::wire::TAG_EXPRESSION => Value::Expression(Expression(n)),
+            crate::wire::TAG_TYPE => Value::Type(Type(n)),
             _ => return None,
         })
     }
@@ -149,6 +158,7 @@ impl Value {
             Value::Declaration(_) => "a declaration",
             Value::Reference(_) => "a reference",
             Value::Expression(_) => "an expression",
+            Value::Type(_) => "a type",
         }
     }
 }
@@ -186,10 +196,10 @@ pub trait Subject {
     /// the host refuses with `wrong_kind`. `identifier` is one plain
     /// identifier (the host checked it).
     fn lookup_in(&self, scope: Entity, identifier: &[u8]) -> Option<Vec<Entity>>;
-    /// §6.3 rule 1. `None` only for an expression, which the host never
-    /// asks about: `None` for any other sort is a host failure. An empty
+    /// §6.3 rule 1. `None` only for an expression or a type, which the host
+    /// never asks about: `None` for any other sort is a host failure. An empty
     /// identifier is `Some(vec![])`.
-    fn identifier(&self, v: Value) -> Option<Vec<u8>>; // None: an expression
+    fn identifier(&self, v: Value) -> Option<Vec<u8>>; // None: an expression, a type
     fn display(&self, v: Value) -> String;
     fn parent(&self, e: Entity) -> Option<Entity>;
     /// §6.4 rule 2, for an entity or a declaration. `None` becomes
@@ -284,4 +294,22 @@ pub trait Subject {
     /// file is a host failure when a report asks.
     fn place(&self, v: Value) -> PlaceOf;
     fn file_ref(&self, f: File) -> slip_model::FileRef;
+
+    // Resolution queries (§6.9).
+    /// §6.9 rule 1, asked only for an entity or an expression. `Ok(None)`:
+    /// the type is not known in the unit. Allowed: `Err(WrongKind)` (an
+    /// entity that has no type).
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc>;
+    /// §6.4 rule 4 of a type: the class or the enumeration it is, its
+    /// qualifiers set aside; `None` for any other type.
+    fn type_entity(&self, t: Type) -> Option<Entity>;
+    /// §6.9 rule 2, in unit order. Allowed: `Err(WrongKind)` (not a
+    /// function).
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc>;
+    /// §6.9 rule 3, as [`Subject::overrides`].
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc>;
+    /// §6.9 rule 4.
+    fn has_side_effects(&self, x: Expression) -> bool;
+    /// §6.5 rule 4.
+    fn is_declarative(&self, r: Reference) -> bool;
 }

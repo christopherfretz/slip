@@ -90,6 +90,9 @@ pub(super) struct Index {
     not_written: u64,
     /// Expression index of every argument of a call.
     arguments: std::collections::HashSet<u32>,
+    /// Expression index of a live expression → the outermost node the front
+    /// end put around it, when it put one (`queries.rs`).
+    outer: HashMap<u32, ExprId>,
     /// The holder of each written-reference entry the walk passed as the
     /// name of an expression (a `DeclRefExpr`, a `MemberExpr`), by its
     /// index in `KilnSubject::refs` (WP-095); `None` when the walk
@@ -217,6 +220,7 @@ impl KilnSubject<'_> {
         let mut without_reference = 0u64;
         let mut not_written = 0u64;
         let mut ref_holder: HashMap<u32, Option<DeclId>> = HashMap::new();
+        let mut outer: HashMap<u32, ExprId> = HashMap::new();
         while let Some(item) = stack.pop() {
             match item {
                 Item::Decl(d, holder) => {
@@ -243,8 +247,28 @@ impl KilnSubject<'_> {
                         continue;
                     }
                     match self.call_of(e) {
-                        Shape::Call(c) => found.push((c, holder)),
-                        Shape::Other => {}
+                        Shape::Call(c) => {
+                            // A node is visited after the nodes around it,
+                            // so the first one recorded is the outermost.
+                            for a in ast.lists.iter::<ExprId>(ast.exprs.call_args(e)) {
+                                let written = self.as_written_expr(a);
+                                if written != a {
+                                    outer.entry(written.index()).or_insert(a);
+                                }
+                            }
+                            found.push((c, holder));
+                        }
+                        Shape::Other => {
+                            if self.transparent(e).is_some() {
+                                let written = self.as_written_expr(e);
+                                if matches!(
+                                    ast.exprs.get(written).kind(),
+                                    ExprKind::CallExpr | ExprKind::CXXMemberCallExpr
+                                ) {
+                                    outer.entry(written.index()).or_insert(e);
+                                }
+                            }
+                        }
                         Shape::NoReference => without_reference += 1,
                         Shape::NotWritten => not_written += 1,
                     }
@@ -273,7 +297,8 @@ impl KilnSubject<'_> {
         keyed.sort_by(|(ka, a, _), (kb, b, _)| {
             self.order(ka.0, kb.0).then_with(|| self.order(ka.1, kb.1)).then(a.expr.cmp(&b.expr))
         });
-        let mut index = Index { without_reference, not_written, ref_holder, ..Index::default() };
+        let mut index =
+            Index { without_reference, not_written, ref_holder, outer, ..Index::default() };
         for (_, c, h) in keyed {
             let i = index.calls.len() as u32;
             index.by_expr.insert(c.expr.index(), i);
@@ -1096,6 +1121,11 @@ impl KilnSubject<'_> {
     }
 
     // ---- what the subject answers --------------------------------------------
+
+    /// Live expression `x` with everything the front end put around it.
+    pub(super) fn outermost(&self, x: Expression) -> Option<ExprId> {
+        self.call_index().outer.get(&x.0).copied().or_else(|| self.expr(x.0))
+    }
 
     /// Whether expression `n` is live: a call or an argument of one.
     pub(super) fn expression_live(&self, n: u32) -> bool {

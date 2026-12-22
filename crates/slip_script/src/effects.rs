@@ -723,7 +723,9 @@ impl Host<'_> {
     /// §7.2 rule 1 at a name range (`spec/landed/api/WP-132.md`): for an
     /// edit of `r` that is the extent of no reference and whose code holds
     /// a spelled piece, when `r` is the name range of a reference or of a
-    /// declaration. `None`: `r` is neither, and rule 2 holds. Else the
+    /// declaration; or that is a declaration's own name and a declarative
+    /// reference's extent, but no use's (`class X;` again: no qualifier can
+    /// be written there). `None`: `r` is neither, and rule 2 holds. Else the
     /// code must be exactly one spelled piece for an entity `E` with an
     /// identifier, and every reference with that name range must meet the
     /// conditions of the sibling form (`E`'s parent is that of the
@@ -744,12 +746,16 @@ impl Host<'_> {
             return Ok(None);
         }
         let subject = self.subject;
-        if !subject.references_at(r).is_empty() {
-            return Ok(None);
+        let whole = subject.references_at(r);
+        for &x in &whole {
+            self.subject_value("references_at", Value::Reference(x))?;
+            if !subject.is_declarative(x) {
+                return Ok(None);
+            }
         }
         let refs = self.references_named(r)?;
         let decls = self.declarations_named(r)?;
-        if refs.is_empty() && decls.is_empty() {
+        if decls.is_empty() && (refs.is_empty() || !whole.is_empty()) {
             return Ok(None);
         }
         let [HeldPiece::Spelled { entity, key, text, identifier_at, .. }] = code.pieces.as_slice()
@@ -766,15 +772,21 @@ impl Host<'_> {
             self.subject_value("parent", Value::Entity(p))?;
         }
         let mut holds = subject.identifier(Value::Entity(e)).is_some_and(|id| !id.is_empty());
+        let mut referred = BTreeSet::new();
         for &x in &refs {
             let origin = self.origin_of(x)?;
             holds &= subject.parent(origin) == parent;
             holds &= subject.found_directly(x);
+            referred.insert(origin);
         }
         for &d in &decls {
             let declared = subject.entity_of(d);
             self.subject_value("entity_of", Value::Entity(declared))?;
-            holds &= subject.parent(declared) == parent;
+            // The own name of an explicit specialisation refers to the
+            // template: the reference has answered for it.
+            if !referred.contains(&subject.origin(declared)) {
+                holds &= subject.parent(declared) == parent;
+            }
         }
         if !holds {
             return refuse(
@@ -905,6 +917,9 @@ impl Host<'_> {
     fn expect_changed(&self, h: u64, reason: &[u8]) -> Step<Effect> {
         let v = self.value_arg(h)?;
         self.text_arg(reason, "a reason")?;
+        if let Value::Type(_) = v {
+            return Err(self.wrong_kind(v, "a reference or an expression"));
+        }
         if let Value::Entity(_) | Value::Declaration(_) = v {
             return Err(self.refusal_at(
                 v,

@@ -21,7 +21,8 @@ use slip_script::fake::{
     FakeCall, FakeDeclaration, FakeEntity, FakeExpression, FakeReference, FakeSubject,
 };
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
+    Value,
 };
 use slip_script::wire::Errc;
 
@@ -342,6 +343,24 @@ impl Subject for Liar<'_> {
     }
     fn file_ref(&self, f: File) -> slip_model::FileRef {
         self.0.file_ref(f)
+    }
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc> {
+        self.0.type_of(v)
+    }
+    fn type_entity(&self, t: Type) -> Option<Entity> {
+        self.0.type_entity(t)
+    }
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.0.overrides(e)
+    }
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.0.overriders(e)
+    }
+    fn has_side_effects(&self, x: Expression) -> bool {
+        self.0.has_side_effects(x)
+    }
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.0.is_declarative(r)
     }
 }
 

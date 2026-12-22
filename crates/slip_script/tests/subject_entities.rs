@@ -1553,5 +1553,84 @@ fn measure_lookup_absent() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// §6.9: the resolution queries, for what `lookup` does not find.
+
+/// §6.9 rule 1: a constructor and a destructor have no type, nor has a
+/// partial specialisation of a variable template, nor a parameter that is of
+/// no function (`requires (T t)`, a function type's).
+#[test]
+fn s6_9_rule1_what_has_no_type() {
+    let src = "struct S { S(); ~S(); operator int(); };
+template <class T> int vt = 0;
+template <class T> int vt<T*> = 1;
+template <class T> concept C = requires(T asked) { asked; };
+int (*fp)(int named);
+int v = vt<int>;
+";
+    with(&[("main.cpp", src)], |p, s| {
+        let first = |kind: DeclKind, name: &str| {
+            let found = find(p, kind, name, |_, _| true);
+            assert!(!found.is_empty(), "{kind:?} {name}");
+            found[0]
+        };
+        let none = [
+            first(DeclKind::CXXConstructor, ""),
+            first(DeclKind::CXXDestructor, ""),
+            first(DeclKind::ParmVar, "asked"),
+            first(DeclKind::ParmVar, "named"),
+            find(p, DeclKind::Var, "vt", |a, d| a.partial_spec_info(d).is_some())[0],
+        ];
+        for d in none {
+            let e = Entity(d.index());
+            assert_eq!(
+                s.type_of(Value::Entity(e)),
+                Err(Errc::WrongKind),
+                "{:?}",
+                s.display(Value::Entity(e))
+            );
+        }
+        let shown = |d: DeclId| {
+            let t = s.type_of(Value::Entity(Entity(d.index()))).expect("a type").expect("known");
+            s.display(Value::Type(t))
+        };
+        assert_eq!(shown(first(DeclKind::CXXConversion, "")), "int ()");
+        let made = find(p, DeclKind::Var, "vt", |a, d| {
+            a.partial_spec_info(d).is_none()
+                && spec_kind(a, d) == Some(SpecKind::ImplicitInstantiation)
+        });
+        assert_eq!(shown(made[0]), "int");
+    });
+}
+
+/// §6.9 rules 2 and 3: a destructor overrides its base's, the implicit one of
+/// a class that declares none too; in unit order, those that are written
+/// nowhere last.
+#[test]
+fn s6_9_rule3_destructors_and_unit_order() {
+    let src = "struct A { virtual ~A(); };
+struct Silent : A {};
+struct Said : A { ~Said(); };
+Silent use;
+struct Later : Silent { ~Later() override; };
+";
+    with(&[("main.cpp", src)], |p, s| {
+        let of = |class: &str| {
+            let c = one(s, class);
+            let found = find(p, DeclKind::CXXDestructor, "", |_, d| {
+                s.parent(s.entity_of(Declaration(d.index()))) == Some(c)
+            });
+            s.entity_of(Declaration(found[0].index()))
+        };
+        let (a, silent, said, later) = (of("A"), of("Silent"), of("Said"), of("Later"));
+        assert_eq!(s.overriders(a), Ok(vec![said, silent]));
+        assert_eq!(s.overriders(silent), Ok(vec![later]));
+        assert_eq!(s.overrides(later), Ok(vec![silent]));
+        assert_eq!(s.overrides(silent), Ok(vec![a]));
+        assert_eq!(s.overrides(a), Ok(Vec::new()));
+        assert_eq!(s.overrides(one(s, "A")), Err(Errc::WrongKind));
+    });
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

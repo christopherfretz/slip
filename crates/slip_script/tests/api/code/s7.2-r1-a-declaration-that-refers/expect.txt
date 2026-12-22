@@ -1,0 +1,12 @@
+transform <id>
+edit 0 t.cpp:6:7-6:8 tiers 0 = identifier("Y")
+edit 1 t.cpp:7:7-7:8 tiers 0 = spell("n::Y" "Y")
+edit 2 t.cpp:12:18-12:19 tiers 0 = spell("template <class> void n::t2(type-parameter-0-0)" "t2")
+edit 3 t.cpp:17:26-17:27 tiers 0 = spell("n::S::h()" "h")
+edit 4 t.cpp:19:7-19:11 tiers 0 = spell("m::k()" "::m::k")
+report - note "g, other scope: invalid_argument"
+report - note "g: returned"
+report - note "other scope: invalid_argument"
+report - note "sibling: returned"
+report - note "t: returned"
+report - note "using: returned"

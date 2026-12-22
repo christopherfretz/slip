@@ -18,10 +18,10 @@
 // edited (a name written in a macro's replacement list) is an error report,
 // not a review note.
 //
-// What version 0 cannot ask, this transform cannot check: whether the
-// function is virtual, and so whether a derived class overrides it (an
-// overrider would have to be renamed with it). Give it a function that is
-// not virtual.
+// This transform does not check whether the function is virtual, and so
+// whether a derived class overrides it (an overrider would have to be renamed
+// with it: `overrides_of` and `overriders_of` give the set). Give it a
+// function that is not virtual.
 
 #include <slip/meta.h>
 

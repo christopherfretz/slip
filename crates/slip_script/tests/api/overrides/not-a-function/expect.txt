@@ -1,0 +1,9 @@
+transform <id>
+report - note "a call: wrong_kind, wrong_kind"
+report - note "a class: wrong_kind, wrong_kind"
+report - note "a data member: wrong_kind, wrong_kind"
+report - note "a declaration: wrong_kind, wrong_kind"
+report - note "a function template: wrong_kind, wrong_kind"
+report - note "a function: returned, returned"
+report - note "a reference: wrong_kind, wrong_kind"
+report - note "a virtual function: returned, returned"

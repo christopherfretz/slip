@@ -19,7 +19,7 @@ use slip_script::fake::{
 use slip_script::host::{Host, KEYWORDS, Limits, check_identifier, parse_qualified_name};
 use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severity, Tiers};
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, Range, Reference, Subject, Type, Unqualified, Value,
 };
 use slip_script::wire::{self, Arity, Convention, Errc};
 
@@ -1436,6 +1436,124 @@ fn s3_5_random_calls_get_a_status_and_never_fail_the_host() {
 }
 
 // ---------------------------------------------------------------------------
+// §6.9, §6.5 rule 4: the resolution queries, over the fake subject.
+
+/// §5.1, §6.9 rule 1: a type is a value of its own sort, one handle a
+/// type; `kind` gives its sort bit and the type bit; it has a display
+/// string and an entity, and nothing else.
+#[test]
+fn s6_9_rule1_type_of() {
+    let mut w = world();
+    let int = w.fake.ty("int", None);
+    let s = w.fake.ty("S", Some(w.s));
+    w.fake.entities[w.a.0 as usize].ty = Some(Some(int));
+    w.fake.entities[w.b.0 as usize].ty = Some(Some(int));
+    w.fake.entities[w.hidden.0 as usize].ty = Some(Some(s));
+    w.fake.entities[w.main.0 as usize].ty = Some(None);
+    w.fake.expressions[1].ty = Some(int);
+    let mut h = host(&w.fake);
+    let foo = one(&mut h, "lib::foo");
+    let p = ints(&mut h, wire::OP_PARAMETERS_OF, &[foo], &[]);
+    let t = v(&mut h, wire::OP_TYPE_OF, &[p[0]]);
+    assert_eq!(t, u64::from(wire::TAG_TYPE) << 48);
+    assert_eq!(v(&mut h, wire::OP_TYPE_OF, &[p[1]]), t, "one type, one handle");
+    let call = ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0];
+    let args = ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[call], &[]);
+    assert_eq!(v(&mut h, wire::OP_TYPE_OF, &[args[0]]), t);
+    assert_eq!(v(&mut h, wire::OP_KIND, &[t]), wire::KIND_TYPE_VALUE | wire::KIND_TYPE);
+    assert_eq!(bytes(&mut h, wire::OP_DISPLAY_STRING_OF, &[t]), b"int");
+    assert_eq!(v(&mut h, wire::OP_ENTITY_OF, &[t]), 0, "int is no entity");
+    let hidden = one(&mut h, "hidden");
+    let ts = v(&mut h, wire::OP_TYPE_OF, &[hidden]);
+    assert_ne!(ts, t);
+    let class = one(&mut h, "S");
+    assert_eq!(v(&mut h, wire::OP_ENTITY_OF, &[ts]), class);
+    // Not known: null. No type at all: wrong_kind.
+    let main = one(&mut h, "main");
+    assert_eq!(v(&mut h, wire::OP_TYPE_OF, &[main]), 0);
+    assert_eq!(v(&mut h, wire::OP_TYPE_OF, &[args[1]]), 0);
+    let lib = one(&mut h, "lib");
+    let d = ints(&mut h, wire::OP_DECLARATIONS_OF, &[foo], &[])[0];
+    let r = ints(&mut h, wire::OP_REFERENCES_TO, &[foo], &[])[0];
+    for x in [lib, d, r, t] {
+        assert_eq!(status(&mut h, wire::OP_TYPE_OF, &[x], &[]), errc(Errc::WrongKind));
+    }
+    // Every operation that takes an info of another sort refuses a type.
+    for op in [
+        wire::OP_IDENTIFIER_OF,
+        wire::OP_PARENT_OF,
+        wire::OP_PARAMETERS_OF,
+        wire::OP_DECLARATIONS_OF,
+        wire::OP_REFERENCES_TO,
+        wire::OP_REFERENT_OF,
+        wire::OP_NAME_RANGE_OF,
+        wire::OP_EXTENT_OF,
+        wire::OP_CALLS_TO,
+        wire::OP_CALLEE_OF,
+        wire::OP_CALLEE_REFERENCE_OF,
+        wire::OP_ARGUMENTS_AS_WRITTEN,
+        wire::OP_EXPECT_CHANGED,
+        wire::OP_OVERRIDES_OF,
+        wire::OP_OVERRIDERS_OF,
+        wire::OP_HAS_SIDE_EFFECTS,
+        wire::OP_IS_DECLARATIVE,
+    ] {
+        let text: &[u8] = if op == wire::OP_EXPECT_CHANGED { b"a reason" } else { b"" };
+        assert_eq!(status(&mut h, op, &[t], text), errc(Errc::WrongKind), "op {op}");
+    }
+    // A type is a value like another: a number not issued is none (§5.2).
+    let never = u64::from(wire::TAG_TYPE) << 48 | 9;
+    assert_eq!(status(&mut h, wire::OP_KIND, &[never], &[]), errc(Errc::InvalidHandle));
+}
+
+/// §6.9 rules 2 and 3: the two directions, for a function only.
+#[test]
+fn s6_9_rule2_overrides_of() {
+    let mut w = world();
+    w.fake.entities[w.main.0 as usize].overrides = vec![w.foo, w.foo_spec];
+    let mut h = host(&w.fake);
+    let (foo, main) = (one(&mut h, "lib::foo"), one(&mut h, "main"));
+    let up = ints(&mut h, wire::OP_OVERRIDES_OF, &[main], &[]);
+    assert_eq!((up.len(), up[0]), (2, foo));
+    assert!(ints(&mut h, wire::OP_OVERRIDERS_OF, &[main], &[]).is_empty());
+    assert_eq!(ints(&mut h, wire::OP_OVERRIDERS_OF, &[foo], &[]), [main]);
+    assert!(ints(&mut h, wire::OP_OVERRIDES_OF, &[foo], &[]).is_empty());
+    let lib = one(&mut h, "lib");
+    let d = ints(&mut h, wire::OP_DECLARATIONS_OF, &[foo], &[])[0];
+    for x in [lib, d] {
+        for op in [wire::OP_OVERRIDES_OF, wire::OP_OVERRIDERS_OF] {
+            assert_eq!(status(&mut h, op, &[x], &[]), errc(Errc::WrongKind));
+        }
+    }
+}
+
+/// §6.9 rule 4: `has_side_effects` takes an expression; §6.5 rule 4:
+/// `is_declarative` takes a reference.
+#[test]
+fn s6_9_rule4_has_side_effects_and_s6_5_rule4_is_declarative() {
+    let mut w = world();
+    w.fake.expressions[1].side_effects = false;
+    let last = w.fake.references.len() - 1;
+    w.fake.references[last].declarative = true;
+    let mut h = host(&w.fake);
+    let foo = one(&mut h, "lib::foo");
+    let c = ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0];
+    let args = ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[c], &[]);
+    let answers = [c, args[0], args[1]].map(|x| v(&mut h, wire::OP_HAS_SIDE_EFFECTS, &[x]));
+    assert_eq!(answers, [1, 0, 1]);
+    let refs = ints(&mut h, wire::OP_REFERENCES_TO, &[foo], &[]);
+    let answers: Vec<u64> =
+        refs.iter().map(|&r| v(&mut h, wire::OP_IS_DECLARATIVE, &[r])).collect();
+    assert_eq!(answers, [0, 1]);
+    for x in [foo, refs[0]] {
+        assert_eq!(status(&mut h, wire::OP_HAS_SIDE_EFFECTS, &[x], &[]), errc(Errc::WrongKind));
+    }
+    for x in [foo, c] {
+        assert_eq!(status(&mut h, wire::OP_IS_DECLARATIVE, &[x], &[]), errc(Errc::WrongKind));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The fix round of the WP-081 review.
 
 /// §3.5 rule 3: the text of the first `kept_failures` failures and of the
@@ -1518,6 +1636,9 @@ enum Lie {
     CalleeNone,
     CalleeReferenceNone,
     ArgumentsNone,
+    TypeOf(Errc),
+    Overrides(Errc),
+    Overriders(Errc),
 }
 
 struct Liar<'a> {
@@ -1634,6 +1755,24 @@ impl Subject for Liar<'_> {
     fn file_ref(&self, f: File) -> FileRef {
         self.fake.file_ref(f)
     }
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc> {
+        if let Lie::TypeOf(e) = self.lie { Err(e) } else { self.fake.type_of(v) }
+    }
+    fn type_entity(&self, t: Type) -> Option<Entity> {
+        self.fake.type_entity(t)
+    }
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        if let Lie::Overrides(x) = self.lie { Err(x) } else { self.fake.overrides(e) }
+    }
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        if let Lie::Overriders(x) = self.lie { Err(x) } else { self.fake.overriders(e) }
+    }
+    fn has_side_effects(&self, x: Expression) -> bool {
+        self.fake.has_side_effects(x)
+    }
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.fake.is_declarative(r)
+    }
 }
 
 /// What one call gives under a lie: `Ok(status)` or the host failure.
@@ -1723,6 +1862,27 @@ fn s6_subject_statuses_outside_the_specification_are_host_failures() {
     assert_eq!(under(f, Lie::CalleeNone, wire::OP_CALLEE_OF, "call"), Ok(wrong));
     assert_eq!(under(f, Lie::CalleeReferenceNone, wire::OP_CALLEE_REFERENCE_OF, "call"), Ok(wrong));
     assert_eq!(under(f, Lie::ArgumentsNone, wire::OP_ARGUMENTS_AS_WRITTEN, "call"), Ok(wrong));
+}
+
+/// §6.9: `wrong_kind` is the one status the subject may give to the queries
+/// that can fail.
+#[test]
+fn s6_9_subject_statuses_outside_the_specification_are_host_failures() {
+    let w = world();
+    let f = &w.fake;
+    type Row = (fn(Errc) -> Lie, u32, &'static str);
+    let rows: [Row; 3] = [
+        (Lie::TypeOf, wire::OP_TYPE_OF, "Subject::type_of"),
+        (Lie::Overrides, wire::OP_OVERRIDES_OF, "Subject::overrides"),
+        (Lie::Overriders, wire::OP_OVERRIDERS_OF, "Subject::overriders"),
+    ];
+    for (lie, op, method) in rows {
+        assert_eq!(under(f, lie(Errc::WrongKind), op, "foo"), Ok(errc(Errc::WrongKind)));
+        for e in [Errc::InvalidHandle, Errc::Unsupported, Errc::LimitExceeded] {
+            let m = under(f, lie(e), op, "foo").expect_err("a host failure");
+            assert!(m.contains(&format!("{method} ")) && m.contains(e.name()), "{m}");
+        }
+    }
 }
 
 fn unresolved_counter(out: &RunOutput) -> Option<u64> {

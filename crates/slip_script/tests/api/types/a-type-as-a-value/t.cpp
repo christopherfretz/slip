@@ -1,0 +1,2 @@
+struct S {};
+S v;

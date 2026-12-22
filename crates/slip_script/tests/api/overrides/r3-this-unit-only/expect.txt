@@ -1,0 +1,2 @@
+transform <id>
+report t.cpp:2:27-2:28 note "Here::f()"

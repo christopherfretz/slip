@@ -30,7 +30,8 @@ use slip_model::FileRef;
 use slip_model::keys::Rule;
 
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
+    Value,
 };
 use crate::wire::{self, Errc};
 
@@ -38,6 +39,7 @@ mod calls;
 mod entities;
 mod keys;
 mod lookup;
+mod queries;
 mod references;
 
 pub use calls::{CallSite, ExtentCensus, NoExtent};
@@ -95,6 +97,8 @@ pub struct KilnSubject<'u> {
     calls: OnceLock<calls::Index>,
     /// The tiers of each extent of a live expression (`calls.rs`).
     call_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+    /// The override lists, both ways (`queries.rs`).
+    overrides: OnceLock<queries::Overrides>,
     /// The running key server, inside `with_keys` (`keys.rs`).
     keys: Mutex<Option<keys::Link>>,
     /// What the holder of a reference reads of Kiln's tables (`keys.rs`).
@@ -172,6 +176,7 @@ impl<'u> KilnSubject<'u> {
             ref_names: OnceLock::new(),
             calls: OnceLock::new(),
             call_tiers: OnceLock::new(),
+            overrides: OnceLock::new(),
             keys: Mutex::new(None),
             key_tables: OnceLock::new(),
             key_state: keys::KeyState::default(),
@@ -251,6 +256,7 @@ impl Subject for KilnSubject<'_> {
             }
             Value::Reference(r) => self.reference_is_live(r),
             Value::Expression(Expression(n)) => self.expression_live(n),
+            Value::Type(t) => self.type_live(t),
         }
     }
 
@@ -270,6 +276,7 @@ impl Subject for KilnSubject<'_> {
                     }
                 }
                 Value::Expression(Expression(n)) if self.is_call(n) => wire::KIND_CALL,
+                Value::Type(_) => wire::KIND_TYPE,
                 Value::Reference(_) | Value::Expression(_) => 0,
             }
     }
@@ -290,7 +297,7 @@ impl Subject for KilnSubject<'_> {
                 Some(self.decl(n).map(|d| self.identifier_of(d)).unwrap_or_default())
             }
             Value::Reference(r) => Some(self.reference_identifier(r)),
-            Value::Expression(_) => None,
+            Value::Expression(_) | Value::Type(_) => None,
         }
     }
 
@@ -310,6 +317,7 @@ impl Subject for KilnSubject<'_> {
             },
             Value::Reference(r) => self.reference_display(r),
             Value::Expression(Expression(n)) => self.expression_display(n),
+            Value::Type(t) => self.type_display(t),
         }
     }
 
@@ -326,7 +334,7 @@ impl Subject for KilnSubject<'_> {
                 self.function_of(self.first_written(e).unwrap_or(e))?
             }
             Value::Declaration(Declaration(n)) => self.function_of(self.decl(n)?)?,
-            Value::Reference(_) | Value::Expression(_) => return None,
+            Value::Reference(_) | Value::Expression(_) | Value::Type(_) => return None,
         };
         Some(self.parameters_of(f).into_iter().map(|p| Entity(p.index())).collect())
     }
@@ -361,7 +369,7 @@ impl Subject for KilnSubject<'_> {
             Value::Declaration(Declaration(n)) => {
                 self.decl(n).and_then(|d| self.declaration_name_range(d))
             }
-            Value::Entity(_) | Value::Expression(_) => None,
+            Value::Entity(_) | Value::Expression(_) | Value::Type(_) => None,
         })
     }
 
@@ -369,7 +377,7 @@ impl Subject for KilnSubject<'_> {
         Ok(match v {
             Value::Reference(r) => self.reference_extent(r),
             Value::Expression(Expression(n)) => self.expression_extent(n),
-            Value::Entity(_) | Value::Declaration(_) => None,
+            Value::Entity(_) | Value::Declaration(_) | Value::Type(_) => None,
         })
     }
 
@@ -486,6 +494,7 @@ impl Subject for KilnSubject<'_> {
             },
             Value::Reference(r) => self.reference_place(r),
             Value::Expression(Expression(n)) => self.expression_place(n),
+            Value::Type(_) => PlaceOf::Nowhere,
         }
     }
 
@@ -502,5 +511,29 @@ impl Subject for KilnSubject<'_> {
                 content: slip_model::hash::content_digest(&[]),
             },
         }
+    }
+
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc> {
+        self.type_of_value(v)
+    }
+
+    fn type_entity(&self, t: Type) -> Option<Entity> {
+        self.entity_of_type(t)
+    }
+
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.overrides_of_entity(e, false)
+    }
+
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.overrides_of_entity(e, true)
+    }
+
+    fn has_side_effects(&self, x: Expression) -> bool {
+        self.may_have_side_effects(x)
+    }
+
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.reference_is_declarative(r)
     }
 }

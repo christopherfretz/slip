@@ -1,0 +1,10 @@
+struct Shape { virtual Shape* clone(); };
+struct Left : virtual Shape { Left* clone() override; };
+struct Right : virtual Shape { Right* clone() override; };
+struct Both : Left, Right { Both* clone() override; };
+struct Last : Both { Last* clone() final; };
+struct Aside : Shape { Aside* clone(); };
+struct Printable { virtual Printable* clone(); };
+struct Two : Shape, Printable { Two* clone(); };
+struct Other { virtual Other* clone(); };
+struct Hides : Shape { Hides* clone(int); };

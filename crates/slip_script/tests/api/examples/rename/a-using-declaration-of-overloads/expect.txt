@@ -1,0 +1,8 @@
+transform <id>
+edit 0 t.cpp:6:5-6:13 tiers 0 = identifier("new_name")
+edit 1 t.cpp:7:5-7:13 tiers 0 = identifier("new_name")
+edit 2 t.cpp:9:12-9:20 tiers 0 = identifier("new_name")
+edit 3 t.cpp:10:20-10:28 tiers 0 = identifier("lib::old_name(int)" "new_name")
+edit 4 t.cpp:10:34-10:42 tiers 0 = identifier("lib::old_name(long)" "new_name")
+renamed function "lib" "new_name" disc 6a24f33c5d06c474047afdd910413f0b6374682e7c9acabb62356753febaad1c -> "lib" "old_name"
+renamed function "lib" "new_name" disc cb62fd8c624024a58df53a3d40209e222718a3038556e7b05e4e50c3346379e3 -> "lib" "old_name"

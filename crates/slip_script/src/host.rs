@@ -122,6 +122,10 @@ pub(crate) const ALLOWED_EXTENT: &[Errc] = &[];
 pub(crate) const ALLOWED_UNIT_KEYS: &[Errc] = &[Errc::Unsupported];
 /// `Subject::rename_rule`: §7.5 rule 3 (not a unit keyed by name).
 pub(crate) const ALLOWED_RENAME_RULE: &[Errc] = &[Errc::Unsupported];
+/// §6.9 rule 1: an entity that has no type.
+pub(crate) const ALLOWED_TYPE: &[Errc] = &[Errc::WrongKind];
+/// §6.9 rules 2 and 3: not a function.
+pub(crate) const ALLOWED_OVERRIDES: &[Errc] = &[Errc::WrongKind];
 
 /// What the effects record, raw: edits in request order, one list of raw
 /// edit indices per group made; declared changes as a set (§7.5 rule 4,
@@ -167,10 +171,11 @@ pub(crate) enum Answer {
 pub struct Host<'s> {
     pub(crate) subject: &'s (dyn Subject + Sync),
     pub(crate) limits: Limits,
-    /// Per sort (tag - 1): the subject's number of each index issued.
-    issued: [Vec<u32>; 4],
+    /// Per sort (tag - 1): the subject's number of each index issued. (The
+    /// places of code values and groups stay empty: `effects` holds those.)
+    issued: [Vec<u32>; wire::TAG_TYPE as usize],
     /// Per sort: the index issued for a subject number.
-    index_of: [HashMap<u32, u64>; 4],
+    index_of: [HashMap<u32, u64>; wire::TAG_TYPE as usize],
     /// The file of each file handle issued (handle = position + 1).
     files: Vec<File>,
     file_handle: HashMap<File, u32>,
@@ -430,7 +435,9 @@ impl<'s> Host<'s> {
         if h == 0 {
             return refuse(Errc::InvalidHandle, "a null info where a value is required");
         }
-        let Some(tag @ wire::TAG_ENTITY..=wire::TAG_EXPRESSION) = wire::handle_tag(h) else {
+        let Some(tag @ (wire::TAG_ENTITY..=wire::TAG_EXPRESSION | wire::TAG_TYPE)) =
+            wire::handle_tag(h)
+        else {
             return refuse(Errc::InvalidHandle, "not the handle of an info");
         };
         let index = wire::handle_index(h);
@@ -560,6 +567,7 @@ impl<'s> Host<'s> {
                         Value::Declaration(_) => wire::KIND_DEFINITION,
                         Value::Reference(_) => 0,
                         Value::Expression(_) => wire::KIND_CALL,
+                        Value::Type(_) => wire::KIND_TYPE,
                     };
                 if bits & v.sort_bit() == 0 || bits & !allowed != 0 {
                     return Err(Stop::Internal(format!(
@@ -571,7 +579,7 @@ impl<'s> Host<'s> {
             }
             wire::OP_IDENTIFIER_OF => {
                 let v = self.value_arg(ints[0])?;
-                if let Value::Expression(_) = v {
+                if let Value::Expression(_) | Value::Type(_) = v {
                     return Err(self.wrong_kind(v, "an entity, a declaration or a reference"));
                 }
                 match s.identifier(v) {
@@ -579,7 +587,7 @@ impl<'s> Host<'s> {
                     None => {
                         return Err(Stop::Internal(format!(
                             "Subject::identifier gave None for {}; §6.3 allows wrong_kind only \
-                             for an expression",
+                             for an expression or a type",
                             v.sort_name()
                         )));
                     }
@@ -595,7 +603,7 @@ impl<'s> Host<'s> {
             wire::OP_PARAMETERS_OF => {
                 let v = self.value_arg(ints[0])?;
                 let expected = "a function, a function template or a declaration of one";
-                if let Value::Reference(_) | Value::Expression(_) = v {
+                if let Value::Reference(_) | Value::Expression(_) | Value::Type(_) = v {
                     return Err(self.wrong_kind(v, expected));
                 }
                 match s.parameters(v) {
@@ -619,7 +627,8 @@ impl<'s> Host<'s> {
             }
             wire::OP_ENTITY_OF => match self.value_arg(ints[0])? {
                 Value::Declaration(d) => Answer::Info(Some(Value::Entity(s.entity_of(d)))),
-                v => return Err(self.wrong_kind(v, "a declaration")),
+                Value::Type(t) => Answer::Info(s.type_entity(t).map(Value::Entity)),
+                v => return Err(self.wrong_kind(v, "a declaration or a type")),
             },
             wire::OP_LOOKUP_IN => {
                 let e = self.entity_arg(ints[0])?;
@@ -645,7 +654,7 @@ impl<'s> Host<'s> {
             },
             wire::OP_NAME_RANGE_OF => {
                 let v = self.value_arg(ints[0])?;
-                if let Value::Entity(_) | Value::Expression(_) = v {
+                if let Value::Entity(_) | Value::Expression(_) | Value::Type(_) = v {
                     return Err(self.wrong_kind(v, "a declaration or a reference"));
                 }
                 match s.name_range(v) {
@@ -658,7 +667,7 @@ impl<'s> Host<'s> {
             wire::OP_EXTENT_OF => {
                 let v = self.value_arg(ints[0])?;
                 match v {
-                    Value::Entity(_) => {
+                    Value::Entity(_) | Value::Type(_) => {
                         return Err(self.wrong_kind(v, "a reference or an expression"));
                     }
                     Value::Declaration(_) => {
@@ -724,6 +733,45 @@ impl<'s> Host<'s> {
                     None => return Err(self.wrong_kind(v, "a call")),
                 }
             }
+            wire::OP_TYPE_OF => {
+                let v = self.value_arg(ints[0])?;
+                let expected = "an expression, or an entity that has a type (§6.9 rule 1)";
+                if !matches!(v, Value::Entity(_) | Value::Expression(_)) {
+                    return Err(self.wrong_kind(v, expected));
+                }
+                match s.type_of(v) {
+                    Ok(t) => Answer::Info(t.map(Value::Type)),
+                    Err(Errc::WrongKind) => return Err(self.wrong_kind(v, expected)),
+                    Err(errc) => return Err(self.subject_status("type_of", v, errc, ALLOWED_TYPE)),
+                }
+            }
+            wire::OP_OVERRIDES_OF | wire::OP_OVERRIDERS_OF => {
+                let e = self.entity_arg(ints[0])?;
+                let (method, answer) = if row.op == wire::OP_OVERRIDES_OF {
+                    ("overrides", s.overrides(e))
+                } else {
+                    ("overriders", s.overriders(e))
+                };
+                match answer {
+                    Ok(x) => Answer::Values(x.into_iter().map(Value::Entity).collect()),
+                    Err(errc) => {
+                        return Err(self.subject_status(
+                            method,
+                            Value::Entity(e),
+                            errc,
+                            ALLOWED_OVERRIDES,
+                        ));
+                    }
+                }
+            }
+            wire::OP_HAS_SIDE_EFFECTS => match self.value_arg(ints[0])? {
+                Value::Expression(x) => Answer::Word(u64::from(s.has_side_effects(x))),
+                v => return Err(self.wrong_kind(v, "an expression")),
+            },
+            wire::OP_IS_DECLARATIVE => match self.value_arg(ints[0])? {
+                Value::Reference(r) => Answer::Word(u64::from(s.is_declarative(r))),
+                v => return Err(self.wrong_kind(v, "a reference")),
+            },
             _ if row.effect => self.effect(row, ints, bytes)?,
             _ => unreachable!("operation {} is in the table and not dispatched", row.op),
         })

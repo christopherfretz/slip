@@ -28,12 +28,16 @@
 
 // Feature tests (spec/api.md §8.2). The value is the year and month of the
 // last change to the feature's specification.
-#define __slip_lib_meta 202611L           // values, entities, references, ranges
+#define __slip_lib_meta 202612L           // values, entities, references, ranges
 #define __slip_lib_meta_calls 202611L     // call expressions (provisional names)
 #define __slip_lib_meta_code 202611L      // code values (provisional names)
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_types 202612L         // type_of, and types as values
+#define __slip_lib_meta_overrides 202612L     // overrides_of, overriders_of
+#define __slip_lib_meta_side_effects 202612L  // has_side_effects
+#define __slip_lib_meta_declarative_references 202612L  // is_declarative, and those references
 
 namespace slip {
 inline namespace v0 {
@@ -72,7 +76,7 @@ class error {
 // Values (spec/api.md §5).
 
 // A piece of the subject translation unit: an entity, a declaration, a
-// written reference to an entity, or an expression. Opaque. A
+// written reference to an entity, an expression, or a type. Opaque. A
 // default-constructed info is null and denotes nothing.
 class info {
   __l0::__u64 __h = 0;
@@ -124,7 +128,8 @@ class group {
 };
 
 // ---------------------------------------------------------------------------
-// Sorts and kinds (spec/api.md §6.2). False for a null info.
+// Sorts and kinds (spec/api.md §6.2). False for a null info. A type that
+// type_of gave is none of the four sorts; is_type is true of it.
 
 consteval bool is_entity(info);
 consteval bool is_declaration(info);
@@ -132,7 +137,7 @@ consteval bool is_reference(info);
 consteval bool is_expression(info);
 
 consteval bool is_namespace(info __entity);
-consteval bool is_type(info __entity);       // class, enumeration or alias
+consteval bool is_type(info);                // class, enumeration or alias; a type
 consteval bool is_function(info __entity);   // not a function template
 consteval bool is_variable(info __entity);   // not a parameter
 consteval bool is_template(info __entity);
@@ -176,15 +181,18 @@ consteval std::vector<info> parameters_of(info __function);
 // unit order.
 consteval std::vector<info> declarations_of(info __entity);
 
-// The entity a declaration declares.
-consteval info entity_of(info __declaration);
+// The entity a declaration declares; the class or the enumeration a type is,
+// null for any other type.
+consteval info entity_of(info __declaration_or_type);
 
 // ---------------------------------------------------------------------------
 // References and ranges (spec/api.md §6.5, §6.6).
 
 // The written references to an entity in the subject unit, in unit order.
 // A reference to a specialisation of a template is a reference to the
-// template.
+// template. With __slip_lib_meta_declarative_references the names written in
+// declarations count too: in a using-declaration, a namespace alias, the
+// qualifier of an out-of-line definition (is_declarative).
 consteval std::vector<info> references_to(info __entity);
 
 // The entity a written reference denotes, after overload resolution.
@@ -221,6 +229,35 @@ consteval info callee_reference_of(info __call);
 // The argument expressions between the parentheses of a call, as written:
 // no defaulted argument, no object expression.
 consteval std::vector<info> arguments_as_written(info __call);
+
+// ---------------------------------------------------------------------------
+// Resolution queries (spec/api.md §6.5 rule 4, §6.9): what the front end
+// resolved about a value.
+
+// Whether a reference is written in a declarative context (a
+// using-declaration, a namespace alias, the qualifier of a definition out of
+// its class, ...), not where the entity is used.
+consteval bool is_declarative(info __reference);
+
+// The type of a variable, a data member, a function, a function parameter,
+// an enumerator, or an expression as written. Aliases are seen through: two
+// types are equal exactly when they are the same type. An expression's type
+// is never a reference type. Null when the type is not known in this unit (a
+// dependent expression, an undeduced placeholder).
+consteval info type_of(info __entity_or_expression);
+
+// The virtual functions a function overrides directly, as in
+// [class.virtual]; empty for a function that overrides none.
+consteval std::vector<info> overrides_of(info __function);
+
+// The functions of this unit that override a function directly. Another unit
+// may declare more: join the answers of every unit that sees the function.
+consteval std::vector<info> overriders_of(info __function);
+
+// Whether evaluating an expression may do anything but compute its value,
+// what is done to pass it on included (a conversion, a copy). False only when
+// it certainly does not; true may be wrong.
+consteval bool has_side_effects(info __expression);
 
 // ---------------------------------------------------------------------------
 // Code values (spec/api.md §7.1). PROVISIONAL names: __slip_lib_meta_code.
@@ -464,8 +501,8 @@ consteval std::vector<info> declarations_of(info __entity) {
   return __impl::__infos1(__l0::__op_declarations_of, __entity);
 }
 
-consteval info entity_of(info __declaration) {
-  return __impl::__info1(__l0::__op_entity_of, __declaration);
+consteval info entity_of(info __declaration_or_type) {
+  return __impl::__info1(__l0::__op_entity_of, __declaration_or_type);
 }
 
 consteval std::vector<info> references_to(info __entity) {
@@ -505,6 +542,26 @@ consteval info callee_reference_of(info __call) {
 
 consteval std::vector<info> arguments_as_written(info __call) {
   return __impl::__infos1(__l0::__op_arguments_as_written, __call);
+}
+
+consteval bool is_declarative(info __reference) {
+  return __impl::__v1(__l0::__op_is_declarative, __access::__raw(__reference)) != 0;
+}
+
+consteval info type_of(info __entity_or_expression) {
+  return __impl::__info1(__l0::__op_type_of, __entity_or_expression);
+}
+
+consteval std::vector<info> overrides_of(info __function) {
+  return __impl::__infos1(__l0::__op_overrides_of, __function);
+}
+
+consteval std::vector<info> overriders_of(info __function) {
+  return __impl::__infos1(__l0::__op_overriders_of, __function);
+}
+
+consteval bool has_side_effects(info __expression) {
+  return __impl::__v1(__l0::__op_has_side_effects, __access::__raw(__expression)) != 0;
 }
 
 consteval code text(std::string_view __s) {

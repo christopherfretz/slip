@@ -1,0 +1,13 @@
+transform <id>
+report - note "A: wrong_kind"
+report - note "C: wrong_kind"
+report - note "CT: wrong_kind"
+report - note "E: wrong_kind"
+report - note "S: wrong_kind"
+report - note "a declaration: wrong_kind"
+report - note "a reference: wrong_kind"
+report - note "a type: wrong_kind"
+report - note "a variable: returned"
+report - note "ft: wrong_kind"
+report - note "n: wrong_kind"
+report - note "vt: wrong_kind"

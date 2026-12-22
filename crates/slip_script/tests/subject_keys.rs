@@ -595,12 +595,24 @@ fn last_word(src: &str, name: &str) -> usize {
         .expect("an occurrence")
 }
 
-/// The keys of the one reference to `entity` (its last word in `src`),
-/// and the units that change, undeclared, when it is written `to`.
+/// The keys of the one use of `entity` (its last word in `src`), and the
+/// units that change, undeclared, when it is written `to`.
 fn oracle(src: &str, entity: &str, to: &str) -> (Result<Vec<String>, Why>, Vec<String>) {
+    oracle_of(src, entity, to, false)
+}
+
+/// The same for the one use (`declarative` false) or the one declarative
+/// reference (§6.5 rule 4).
+fn oracle_of(
+    src: &str,
+    entity: &str,
+    to: &str,
+    declarative: bool,
+) -> (Result<Vec<String>, Why>, Vec<String>) {
     let name = entity.rsplit("::").next().expect("a name");
     let (keys, declared, before) = with_files(&[("main.cpp", src)], |s, d| {
-        let refs = refs_to(s, one(s, entity));
+        let mut refs = refs_to(s, one(s, entity));
+        refs.retain(|&r| s.is_declarative(r) == declarative);
         assert_eq!(refs.len(), 1, "one reference to {entity}: {refs:?}\n{src}");
         let keys = keys_of(s, d, Value::Reference(refs[0]));
         let declared: BTreeSet<Digest> =
@@ -659,13 +671,71 @@ fn s7_5_rule1_block_scope_declarations_are_held_by_the_body() {
         assert_eq!(keys, want, "{body}");
         assert!(undeclared.is_empty(), "{body}: changed, not declared: {undeclared:?}");
     }
-    // A using-declaration at block scope (its own name refers to no
-    // class; the name it brings in does).
+    // A using-declaration at block scope: the use of the name it brings in.
     let src =
         "namespace n { struct B {}; struct B2 { int x; }; }\nvoid f() { using n::B; B* b; }\n";
     let (keys, undeclared) = oracle(src, "n::B", "n::B2");
     assert_eq!(keys, Ok(strs(&["f()"])));
     assert!(undeclared.is_empty(), "{undeclared:?}");
+}
+
+/// §7.5 rules 1 and 2 of a declarative reference (§6.5 rule 4): the unit of
+/// the declaration it is written in, or `unsupported` where that unit is keyed
+/// by content or cannot be established.
+#[test]
+fn s7_5_rule1_declarative_references() {
+    const N: &str = "\
+namespace n { struct A { void m(); static int k; }; int f(int); int f(long); enum E { e };
+template <class T> concept C = true; struct P { int x; }; template <class T> void t(T) {}
+namespace i {} }
+";
+    let content = || Err(Why::Key(slip_digest::query::NoKey::ContentKeyed));
+    let cases: [(&str, &str, Result<Vec<String>, Why>); 18] = [
+        ("using n::A;", "n::A", Ok(strs(&["<using n::A>"]))),
+        ("struct D : n::A { using n::A::m; };", "n::A::m", Ok(strs(&["D::<using n::A::m>"]))),
+        ("void g() { using n::A; }", "n::A", Ok(strs(&["g()"]))),
+        ("using enum n::E;", "n::E", content()),
+        ("namespace q = n::i;", "n::i", Ok(strs(&["q"]))),
+        ("using namespace n::i;", "n::i", content()),
+        ("void g() { using namespace n::i; }", "n::i", Ok(strs(&["g()"]))),
+        ("void n::A::m() {}", "n::A", Ok(strs(&["n::A::m()"]))),
+        ("int n::A::k = 1;", "n::A", Ok(strs(&["n::A::k"]))),
+        ("class Z; class Z;", "Z", Err(Why::NoHolder)),
+        ("struct F { friend struct n::A; };", "n::A", Err(Why::NoHolder)),
+        ("struct F { friend void n::A::m(); };", "n::A", content()),
+        ("static_assert(n::C<int>);", "n::C", content()),
+        (
+            "template <n::C T> void u(T) {}",
+            "n::C",
+            Ok(strs(&[
+                "template <n::C> void u(type-parameter-0-0)",
+                "template <n::C> void u(type-parameter-0-0)::<operands>",
+            ])),
+        ),
+        ("n::P p = {.x = 1};", "n::P::x", Ok(strs(&["p"]))),
+        ("void g() { n::P p = {.x = 1}; }", "n::P::x", Ok(strs(&["g()"]))),
+        ("template <> void n::t<int>(int) {}", "n::t", Ok(strs(&["n::t<int>(int)"]))),
+        ("template void n::t<int>(int);", "n::t", Err(Why::NoHolder)),
+    ];
+    for (body, entity, want) in cases {
+        with(&format!("{N}{body}\n"), |s, d| {
+            let mut refs = refs_to(s, one(s, entity));
+            refs.retain(|&r| s.is_declarative(r));
+            assert_eq!(refs.len(), 1, "{body}");
+            assert_eq!(keys_of(s, d, Value::Reference(refs[0])), want, "{body}");
+        });
+    }
+}
+
+/// §7.5 rule 1: the unit of a using-declaration is declared, and not those of
+/// the names it brings in: a change of what it names is judged by them.
+#[test]
+fn s7_5_rule1_a_using_declaration_and_what_it_brings_in() {
+    let src = "namespace n { struct A {}; struct A2 {}; }\nusing n::A;\n";
+    let (keys, mut undeclared) = oracle_of(src, "n::A", "A2", true);
+    undeclared.sort();
+    assert_eq!(keys, Ok(strs(&["<using n::A>"])));
+    assert_eq!(undeclared, ["<shadow n::A2>", "<shadow n::A>", "<using n::A2>"]);
 }
 
 // F5: the walk (the call's holder, `f`) and the table (the local

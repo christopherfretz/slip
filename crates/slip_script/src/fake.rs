@@ -14,7 +14,8 @@ use slip_model::{Digest, FileRef};
 
 use crate::host::Out;
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
+    Value,
 };
 use crate::wire::{self, Errc};
 
@@ -55,6 +56,11 @@ pub struct FakeEntity {
     /// key, from which the fake builds the rule that undoes a rename;
     /// `None`: not a unit keyed by name, `unsupported`.
     pub rule: Option<(Parent, KeyKind, Option<Digest>)>,
+    /// `Subject::type_of`: `None`, the entity has no type (`wrong_kind`);
+    /// `Some(None)`, its type is not known.
+    pub ty: Option<Option<Type>>,
+    /// `Subject::overrides`, for a function; `overriders` is the reverse.
+    pub overrides: Vec<Entity>,
 }
 
 impl FakeEntity {
@@ -123,6 +129,8 @@ pub struct FakeReference {
     pub extent: Option<Range>,
     /// §7.2 rule 1, third condition. Default `true`.
     pub direct: bool,
+    /// §6.5 rule 4. Default `false`.
+    pub declarative: bool,
     /// `Subject::unit_keys`. Default `Err(Unsupported)`.
     pub unit_keys: Result<Vec<Digest>, Errc>,
 }
@@ -136,6 +144,7 @@ impl FakeReference {
             name: None,
             extent: None,
             direct: true,
+            declarative: false,
             unit_keys: Err(Errc::Unsupported),
         }
     }
@@ -158,12 +167,31 @@ pub struct FakeExpression {
     pub call: Option<FakeCall>,
     /// `Subject::unit_keys`. Default `Err(Unsupported)`.
     pub unit_keys: Result<Vec<Digest>, Errc>,
+    /// `Subject::type_of`. Default `None`: not known.
+    pub ty: Option<Type>,
+    /// `Subject::has_side_effects`. Default `true`, always permitted.
+    pub side_effects: bool,
+}
+
+/// A type (§6.9 rule 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeType {
+    /// `display_string_of`.
+    pub display: String,
+    /// The class or enumeration it is.
+    pub entity: Option<Entity>,
 }
 
 impl FakeExpression {
     /// An expression that is not a call, written at `extent`.
     pub fn at(extent: Option<Range>) -> FakeExpression {
-        FakeExpression { extent, call: None, unit_keys: Err(Errc::Unsupported) }
+        FakeExpression {
+            extent,
+            call: None,
+            unit_keys: Err(Errc::Unsupported),
+            ty: None,
+            side_effects: true,
+        }
     }
 }
 
@@ -176,6 +204,7 @@ pub struct FakeSubject {
     pub declarations: Vec<FakeDeclaration>,
     pub references: Vec<FakeReference>,
     pub expressions: Vec<FakeExpression>,
+    pub types: Vec<FakeType>,
     /// Ranges inside a macro argument (§5.4 tier 1): a range given out that
     /// lies in one of these has tier 1.
     pub tier1: Vec<Range>,
@@ -219,6 +248,7 @@ impl FakeSubject {
             declarations: Vec::new(),
             references: Vec::new(),
             expressions: Vec::new(),
+            types: Vec::new(),
             tier1: Vec::new(),
             both: Vec::new(),
             nearest: Vec::new(),
@@ -253,6 +283,11 @@ impl FakeSubject {
     pub fn expression(&mut self, x: FakeExpression) -> Expression {
         self.expressions.push(x);
         Expression(self.expressions.len() as u32 - 1)
+    }
+
+    pub fn ty(&mut self, display: &str, entity: Option<Entity>) -> Type {
+        self.types.push(FakeType { display: display.to_owned(), entity });
+        Type(self.types.len() as u32 - 1)
     }
 
     /// The range of the `nth` (from 0) occurrence of `needle` in file `f`.
@@ -336,6 +371,7 @@ impl Subject for FakeSubject {
             Value::Declaration(_) => n < self.declarations.len(),
             Value::Reference(_) => n < self.references.len(),
             Value::Expression(_) => n < self.expressions.len(),
+            Value::Type(_) => n < self.types.len(),
         }
     }
 
@@ -355,6 +391,7 @@ impl Subject for FakeSubject {
                     }
                 }
                 Value::Reference(_) => 0,
+                Value::Type(_) => wire::KIND_TYPE,
                 Value::Expression(x) => {
                     if self.expressions[x.0 as usize].call.is_some() {
                         wire::KIND_CALL
@@ -407,7 +444,7 @@ impl Subject for FakeSubject {
             Value::Entity(e) => Some(self.ent(e).identifier.clone()),
             Value::Declaration(d) => Some(self.ent(self.entity_of(d)).identifier.clone()),
             Value::Reference(r) => Some(self.references[r.0 as usize].identifier.clone()),
-            Value::Expression(_) => None,
+            Value::Expression(_) | Value::Type(_) => None,
         }
     }
 
@@ -425,6 +462,7 @@ impl Subject for FakeSubject {
             Value::Declaration(d) => format!("a declaration of {}", name(self.entity_of(d))),
             Value::Reference(r) => format!("a reference to {}", name(self.referent(r))),
             Value::Expression(x) => format!("expression {}", x.0),
+            Value::Type(t) => self.types[t.0 as usize].display.clone(),
         }
     }
 
@@ -436,7 +474,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Entity(e) => self.ent(e).parameters.clone(),
             Value::Declaration(d) => self.ent(self.entity_of(d)).parameters.clone(),
-            Value::Reference(_) | Value::Expression(_) => None,
+            Value::Reference(_) | Value::Expression(_) | Value::Type(_) => None,
         }
     }
 
@@ -475,7 +513,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Declaration(d) => Ok(self.declarations[d.0 as usize].name),
             Value::Reference(r) => Ok(self.references[r.0 as usize].name),
-            Value::Entity(_) | Value::Expression(_) => Err(Errc::WrongKind),
+            Value::Entity(_) | Value::Expression(_) | Value::Type(_) => Err(Errc::WrongKind),
         }
     }
 
@@ -483,7 +521,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Reference(r) => Ok(self.references[r.0 as usize].extent),
             Value::Expression(x) => Ok(self.expressions[x.0 as usize].extent),
-            Value::Entity(_) => Err(Errc::WrongKind),
+            Value::Entity(_) | Value::Type(_) => Err(Errc::WrongKind),
             Value::Declaration(_) => Err(Errc::Unsupported),
         }
     }
@@ -618,7 +656,7 @@ impl Subject for FakeSubject {
         match v {
             Value::Reference(r) => self.references[r.0 as usize].unit_keys.clone(),
             Value::Expression(x) => self.expressions[x.0 as usize].unit_keys.clone(),
-            Value::Entity(_) | Value::Declaration(_) => Err(Errc::Unsupported),
+            Value::Entity(_) | Value::Declaration(_) | Value::Type(_) => Err(Errc::Unsupported),
         }
     }
 
@@ -646,6 +684,7 @@ impl Subject for FakeSubject {
             Value::Declaration(d) => self.declarations[d.0 as usize].name,
             Value::Reference(r) => self.references[r.0 as usize].extent,
             Value::Expression(x) => self.expressions[x.0 as usize].extent,
+            Value::Type(_) => return PlaceOf::Nowhere,
         };
         match own {
             Some(r) => PlaceOf::Own(r),
@@ -663,6 +702,44 @@ impl Subject for FakeSubject {
             size: file.text.len() as u64,
             content: slip_model::hash::content_digest(&file.text),
         }
+    }
+
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc> {
+        match v {
+            Value::Entity(e) => self.ent(e).ty.ok_or(Errc::WrongKind),
+            Value::Expression(x) => Ok(self.expressions[x.0 as usize].ty),
+            _ => Err(Errc::WrongKind),
+        }
+    }
+
+    fn type_entity(&self, t: Type) -> Option<Entity> {
+        self.types[t.0 as usize].entity
+    }
+
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        if self.is(e, wire::KIND_FUNCTION) {
+            Ok(self.ent(e).overrides.clone())
+        } else {
+            Err(Errc::WrongKind)
+        }
+    }
+
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        if !self.is(e, wire::KIND_FUNCTION) {
+            return Err(Errc::WrongKind);
+        }
+        Ok((0..self.entities.len() as u32)
+            .map(Entity)
+            .filter(|&m| self.ent(m).overrides.contains(&e))
+            .collect())
+    }
+
+    fn has_side_effects(&self, x: Expression) -> bool {
+        self.expressions[x.0 as usize].side_effects
+    }
+
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.references[r.0 as usize].declarative
     }
 }
 

@@ -1,0 +1,7 @@
+transform <id>
+report - note "B::type: no reference"
+report - note "B::x: no reference"
+report - note "O::q: no reference"
+report t.cpp:20:15-20:16 note "names O"
+report t.cpp:29:15-29:16 note "uses n"
+report t.cpp:29:15-29:20 note "names n::tf"

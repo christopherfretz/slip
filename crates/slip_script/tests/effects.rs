@@ -18,7 +18,8 @@ use slip_script::fake::{
 use slip_script::host::{Host, Limits};
 use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severity, Tiers};
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
+    Value,
 };
 use slip_script::wire::{self, Errc};
 
@@ -359,6 +360,7 @@ impl<'w, 's> Run<'w, 's> {
                 let i = f.arguments(w.call1).expect("a call").iter().position(|&a| a == x);
                 args[i.expect("an argument of the call")]
             }
+            Value::Type(_) => unreachable!("this world has no types"),
             Value::Declaration(d) => {
                 let e = f.entity_of(d);
                 let eh = self.handle(Value::Entity(e));
@@ -1584,6 +1586,24 @@ impl Subject for Liar<'_> {
     }
     fn file_ref(&self, f: File) -> FileRef {
         self.fake.file_ref(f)
+    }
+    fn type_of(&self, v: Value) -> Result<Option<Type>, Errc> {
+        self.fake.type_of(v)
+    }
+    fn type_entity(&self, t: Type) -> Option<Entity> {
+        self.fake.type_entity(t)
+    }
+    fn overrides(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.fake.overrides(e)
+    }
+    fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc> {
+        self.fake.overriders(e)
+    }
+    fn has_side_effects(&self, x: Expression) -> bool {
+        self.fake.has_side_effects(x)
+    }
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.fake.is_declarative(r)
     }
 }
 

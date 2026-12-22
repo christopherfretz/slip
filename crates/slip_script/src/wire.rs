@@ -43,6 +43,13 @@ pub const OP_REPORT: u32 = 82;
 pub const OP_EXPECT_CHANGED: u32 = 83;
 pub const OP_EXPECT_RENAMED: u32 = 84;
 
+// Resolution queries (§6.9).
+pub const OP_TYPE_OF: u32 = 128;
+pub const OP_OVERRIDES_OF: u32 = 129;
+pub const OP_OVERRIDERS_OF: u32 = 130;
+pub const OP_HAS_SIDE_EFFECTS: u32 = 131;
+pub const OP_IS_DECLARATIVE: u32 = 132;
+
 // ---------------------------------------------------------------------------
 // Statuses (§3.5, §4).
 
@@ -138,6 +145,7 @@ pub const TAG_REFERENCE: u8 = 3;
 pub const TAG_EXPRESSION: u8 = 4;
 pub const TAG_CODE: u8 = 5;
 pub const TAG_GROUP: u8 = 6;
+pub const TAG_TYPE: u8 = 7;
 
 /// Indices are 48 bits.
 pub const INDEX_MASK: u64 = (1 << 48) - 1;
@@ -162,6 +170,10 @@ pub const KIND_ENTITY: u64 = 1 << 0;
 pub const KIND_DECLARATION: u64 = 1 << 1;
 pub const KIND_REFERENCE: u64 = 1 << 2;
 pub const KIND_EXPRESSION: u64 = 1 << 3;
+/// The sort bit of a type (tag 7): bit 6, as each sort's bit is its tag's
+/// place. (Bits 4 and 5 would be those of a code value and a group, which
+/// are no `info`.)
+pub const KIND_TYPE_VALUE: u64 = 1 << 6;
 
 pub const KIND_NAMESPACE: u64 = 1 << 8;
 pub const KIND_TYPE: u64 = 1 << 9;
@@ -173,7 +185,7 @@ pub const KIND_PARAMETER: u64 = 1 << 13;
 pub const KIND_DEFINITION: u64 = 1 << 16;
 pub const KIND_CALL: u64 = 1 << 17;
 
-/// The kind bits only an entity may have (bits 8 to 13).
+/// The kind bits an entity may have (bits 8 to 13; a type has bit 9).
 pub const KIND_ENTITY_BITS: u64 =
     KIND_NAMESPACE | KIND_TYPE | KIND_FUNCTION | KIND_VARIABLE | KIND_TEMPLATE | KIND_PARAMETER;
 
@@ -184,6 +196,7 @@ pub const KINDS: &[(&str, u64)] = &[
     ("declaration", KIND_DECLARATION),
     ("reference", KIND_REFERENCE),
     ("expression", KIND_EXPRESSION),
+    ("type_value", KIND_TYPE_VALUE),
     ("namespace", KIND_NAMESPACE),
     ("type", KIND_TYPE),
     ("function", KIND_FUNCTION),
@@ -223,7 +236,7 @@ pub struct Operation {
     /// any byte with status 255.
     pub text: bool,
     pub convention: Convention,
-    /// Operations 64 to 84 (§7): they record, never answer.
+    /// Operations 64 to 95 (§7): they record, never answer.
     pub effect: bool,
 }
 
@@ -245,7 +258,14 @@ const fn row(
     text: bool,
     convention: Convention,
 ) -> Operation {
-    Operation { op, name, ints: Arity::Exactly(ints), text, convention, effect: op >= 64 }
+    Operation {
+        op,
+        name,
+        ints: Arity::Exactly(ints),
+        text,
+        convention,
+        effect: op >= 64 && op < 96,
+    }
 }
 
 use Convention::{B, V};
@@ -289,6 +309,11 @@ pub const OPERATIONS: &[Operation] = &[
     row(OP_REPORT, "report", 4, true, V),
     row(OP_EXPECT_CHANGED, "expect_changed", 1, true, V),
     row(OP_EXPECT_RENAMED, "expect_renamed", 1, true, V),
+    row(OP_TYPE_OF, "type_of", 1, false, V),
+    row(OP_OVERRIDES_OF, "overrides_of", 1, false, B),
+    row(OP_OVERRIDERS_OF, "overriders_of", 1, false, B),
+    row(OP_HAS_SIDE_EFFECTS, "has_side_effects", 1, false, V),
+    row(OP_IS_DECLARATIVE, "is_declarative", 1, false, V),
 ];
 
 /// The row of `op`, or `None` for a number the host does not have.

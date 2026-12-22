@@ -1,32 +1,35 @@
 // spec: §6.5 rule 4
-// What is not yet a reference (spec/api.md §6.5 rule 4, the first row):
-// the names in a using-declaration, a using-enum-declaration and a
-// using-directive, a namespace alias's target, the qualifier of a
-// declarator (`int n::f`) and of a class head (`struct n::S`), an
-// elaborated reference that declares (`class X;`, `friend struct n::A;`),
-// an explicit specialisation's target, a concept name, a designator. Only
-// the names of those contexts are left out: the template argument `n::A`
-// written inside a declarator's qualifier is returned, and so is an
-// elaborated type specifier that does not declare (`struct n::A* pa;`).
-// The other names that are returned: the type `n::P` of `p`. The feature
-// tests that will announce the rows are not defined.
+// The declarative contexts, one line of the subject each: a
+// using-declaration, a using-enum-declaration, a using-directive, a namespace
+// alias's target, the qualifier of a declarator (`int n::f`) and of a class
+// head (`struct n::S`), a class declared again (`class X;`) and one named by a
+// friend declaration, an explicit specialisation's and an explicit
+// instantiation's target, a concept name, a designator. Each name of them is
+// a reference of which `is_declarative` is true. A template argument written
+// inside a declarator's qualifier (`n::A`) is a use, and so is an elaborated
+// type specifier that does not declare (`struct n::A* pa;`). The two feature
+// tests of the names that are still not returned are not defined.
 #include <slip/meta.h>
 
 using namespace slip;
 
+// Every reference to each entity of these names, at its extent: `names` for a
+// declarative one, `uses` for another.
+consteval void show(std::initializer_list<std::string_view> names) {
+  for (std::string_view name : names)
+    for (info e : lookup(name)) {
+      std::vector<info> all = references_to(e);
+      if (all.empty()) report(severity::note, std::string(name) + ": no reference");
+      for (info r : all)
+        report(r, severity::note, (is_declarative(r) ? "names " : "uses ") + std::string(name));
+    }
+}
+
 consteval void transform() {
-  for (std::string_view name : {"n", "n::A", "n::E", "n::f", "n::W", "n::C", "n::P", "n::P::x",
-                                "n::S", "X"})
-    for (info e : lookup(name))
-      for (info r : references_to(e)) {
-        range x = extent_of(r);
-        if (x)
-          report(x, severity::note, name);
-        else
-          report(severity::note, std::string(name) + ": a reference with no extent");
-      }
-#ifdef __slip_lib_meta_declarative_references
-  report(severity::note, "__slip_lib_meta_declarative_references is defined");
+  show({"n", "n::A", "n::E", "n::f", "n::W", "n::W::k", "n::C", "n::P", "n::P::x", "n::S", "n::t",
+        "n::t2", "X"});
+#ifndef __slip_lib_meta_declarative_references
+  report(severity::note, "__slip_lib_meta_declarative_references is not defined");
 #endif
 #ifdef __slip_lib_meta_dependent_references
   report(severity::note, "__slip_lib_meta_dependent_references is defined");

@@ -4,8 +4,9 @@
 // `template <> void S<char>::g()` or to `template <> int vt<int>` is a
 // reference to the template or to the member of the template, and a call
 // of it is a call of the template. The explicit specialisation is not the
-// template, and it has a written declaration. Each use is reported at its
-// extent.
+// template, and it has a written declaration. Each reference is reported at
+// its extent: the uses, and the name in each explicit specialisation, which
+// is a declarative reference (§6.5 rule 4).
 #include <slip/meta.h>
 
 using namespace slip;

@@ -1,0 +1,6 @@
+transform <id>
+report - note "a declaration: wrong_kind"
+report - note "a reference: wrong_kind"
+report - note "a type: wrong_kind"
+report - note "an entity: wrong_kind"
+report - note "an expression: returned"

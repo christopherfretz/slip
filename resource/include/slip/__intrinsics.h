@@ -89,6 +89,12 @@ enum : unsigned {
   __op_report = 82,
   __op_expect_changed = 83,
   __op_expect_renamed = 84,
+
+  __op_type_of = 128,
+  __op_overrides_of = 129,
+  __op_overriders_of = 130,
+  __op_has_side_effects = 131,
+  __op_is_declarative = 132,
 };
 
 // Bits of the value of __op_kind (spec/api.md §3.4).
@@ -97,6 +103,7 @@ enum : __u64 {
   __kind_declaration = 1ull << 1,
   __kind_reference = 1ull << 2,
   __kind_expression = 1ull << 3,
+  __kind_type_value = 1ull << 6,
 
   __kind_namespace = 1ull << 8,
   __kind_type = 1ull << 9,

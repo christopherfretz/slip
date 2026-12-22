@@ -395,7 +395,7 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 20 | `parent_of` | entity | | V: entity or 0 |
 | 21 | `parameters_of` | function | | B: integers, entities |
 | 22 | `declarations_of` | entity | | B: integers, declarations |
-| 23 | `entity_of` | declaration | | V: entity |
+| 23 | `entity_of` | declaration or type | | V: entity, or 0 for a type that is none |
 | 24 | `lookup_in` | scope | identifier | B: integers, entities |
 | 32 | `references_to` | entity | | B: integers, references |
 | 33 | `referent_of` | reference | | V: entity |
@@ -417,6 +417,11 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 82 | `report` | where-kind, a, b, severity | message | V: 0 |
 | 83 | `expect_changed` | value | reason | V: 0 |
 | 84 | `expect_renamed` | entity | new identifier | V: 0 |
+| 128 | `type_of` | entity or expression | | V: type or 0 |
+| 129 | `overrides_of` | function | | B: integers, entities |
+| 130 | `overriders_of` | function | | B: integers, entities |
+| 131 | `has_side_effects` | expression | | V: 0 or 1 |
+| 132 | `is_declarative` | reference | | V: 0 or 1 |
 
 For `report`, where-kind 0 is "no place" (a and b are 0), 1 is a value in
 `a` (b is 0), 2 is a range in `a`, `b`. Any other where-kind, or a nonzero
@@ -459,6 +464,7 @@ fits the value of convention V. 0 is the null handle of every sort.
 | 4 | expression |
 | 5 | code |
 | 6 | group |
+| 7 | type |
 
 A file handle is a nonzero 32-bit number; a range is a file handle and two
 32-bit byte offsets.
@@ -470,8 +476,8 @@ because the header made it. That is all `code_copy`, `report`,
 `source_text_of` and `is_editable` require of a range: only its bytes
 matter to them. `replace` requires more (§7.3 rule 2).
 
-Kind bits (the value of `kind`): bits 0 to 3 are the sort (entity,
-declaration, reference, expression); bits 8 to 13 are namespace, type,
+Kind bits (the value of `kind`): bits 0 to 3 and bit 6 are the sort
+(entity, declaration, reference, expression; type); bits 8 to 13 are namespace, type,
 function, variable, template, parameter; bit 16 is definition; bit 17 is
 call. Other bits are 0.
 
@@ -574,15 +580,16 @@ class info {
 };
 ```
 
-An `info` denotes a piece of the subject unit. It has one of four
+An `info` denotes a piece of the subject unit. It has one of five
 **sorts**:
 
 | Sort | Denotes | Identity |
 |---|---|---|
 | entity | a namespace, type, function, variable, template, parameter, or another thing C++ gives a name or declares | the entity: all its declarations in the unit are one entity |
 | declaration | one declaration of an entity, as written | that declaration |
-| reference | one place where a name is written and denotes an entity; not a declaration's own name | that place |
+| reference | one place where a name is written and denotes an entity; not a declaration's own name, but for the two cases of §6.5 rule 4 | that place, and the entity: the name in a using-declaration can denote several |
 | expression | one expression as written. Version 0 produces only call expressions and their arguments | that expression |
+| type | a type (§6.9 rule 1): `const n::S&`, `int[3]` | the type, however it was written: an alias and what it names are one type |
 
 1. The sort is a property of the value, asked with §6.2. It is not in the
    C++ type, so that later versions can add sorts and kinds without
@@ -849,13 +856,15 @@ consteval bool is_definition(info);  consteval bool is_call(info);
 
 1. Each returns false for a null `info`, and throws `invalid_handle` only
    for a forged one.
-2. Exactly one of the four sort predicates is true of a live `info`.
-3. The kind predicates are true only of entities:
+2. Exactly one of the four sort predicates is true of a live `info` that
+   is not a type, and none of them of a type: what `type_of` gives (§6.9).
+3. The kind predicates are true only of entities, but for `is_type`, which
+   is true of a type too:
 
    | Predicate | True of |
    |---|---|
    | `is_namespace` | a namespace, the global one included |
-   | `is_type` | a class, an enumeration, a type alias |
+   | `is_type` | a class, an enumeration, a type alias; any type |
    | `is_function` | a function, member functions included; not a function template |
    | `is_variable` | a variable or a data member; not a parameter |
    | `is_template` | a template of any kind |
@@ -878,7 +887,7 @@ consteval std::string display_string_of(info);
    entity is declared with; of a reference, the identifier written there.
    It is empty when the name is not an identifier (an operator, a
    constructor, a destructor, a conversion function, an unnamed entity).
-   It throws `wrong_kind` for an expression.
+   It throws `wrong_kind` for an expression and for a type.
 2. `display_string_of` accepts every live `info` and returns a description
    for a person. Its text is not specified. A transform must not parse it,
    compare it or put it into code.
@@ -889,7 +898,7 @@ consteval std::string display_string_of(info);
 consteval info parent_of(info entity);
 consteval std::vector<info> parameters_of(info function);
 consteval std::vector<info> declarations_of(info entity);
-consteval info entity_of(info declaration);
+consteval info entity_of(info declaration_or_type);
 ```
 
 1. `parent_of`: the entity whose scope the entity is a member of: a
@@ -906,14 +915,19 @@ consteval info entity_of(info declaration);
    definition; for a namespace, each of its bodies. Empty for an entity
    with no written declaration. Throws `wrong_kind` for another sort and
    `unsupported` for a parameter.
-4. `entity_of`: the entity a declaration declares. Throws `wrong_kind` for
-   another sort.
+4. `entity_of`: the entity a declaration declares; for a type, the class
+   or the enumeration it is, whatever its `const`, and null for any other
+   type (a pointer to a class, `int`, a template's parameter, a class
+   template with arguments that depend on one). Never an alias: two types
+   written through an alias and without it are one type (§6.9 rule 1).
+   Throws `wrong_kind` for another sort.
 
 ### 6.5 References
 
 ```cpp
 consteval std::vector<info> references_to(info entity);
 consteval info referent_of(info reference);
+consteval bool is_declarative(info reference);
 ```
 
 1. `references_to(e)`: every reference in the subject unit whose
@@ -921,8 +935,8 @@ consteval info referent_of(info reference);
    another sort.
 2. `referent_of(r)`: the entity the reference denotes, as resolved. Never
    null. Throws `wrong_kind` for another sort.
-3. **What is a reference in version 0.** A name written in one of these
-   roles, when it was resolved while the unit was parsed:
+3. **What is a reference in version 0.** First, a **use**: a name written
+   in one of these roles, when it was resolved while the unit was parsed:
 
    | Role | Example (the bracketed name) |
    |---|---|
@@ -934,19 +948,73 @@ consteval info referent_of(info reference);
    | base specifier | `struct D : [B]` |
    | member initialiser | `D() : [B](1), [m](2)` |
 
-4. **What is not yet a reference.** These are written names that denote
+4. **Declarative references.** Second, under the feature test
+   `__slip_lib_meta_declarative_references`, a name written in one of these
+   contexts. `is_declarative(r)` is true of exactly these, and throws
+   `wrong_kind` for another sort than a reference. The list is the
+   definition: a concept name and a designator are in it too, though an
+   expression may be what holds them.
+
+   | Context | Example (the bracketed names) |
+   |---|---|
+   | a using-declaration | `using [n]::[f];` |
+   | a using-enum-declaration | `using enum [n]::[E];` |
+   | a using-directive | `using namespace [n]::[m];` |
+   | a namespace alias's target | `namespace a = [n]::[m];` |
+   | the qualifier of a name declared out of its scope | `void [n]::[A]::f() {}`, `struct [n]::S {};` |
+   | a class or an enumeration declared again, or by a friend declaration | `class X; class [X];`, `friend struct [n]::[A];` |
+   | an explicit specialisation's or instantiation's target | `template <> void [tf]<int>(int)`, `template <> void [S]<int>::[g]()`, `template void [n]::[tf]<long>(long);` |
+   | a concept name | `static_assert([C]<int>)`, `template <[C] T>` |
+   | a designator | `P p = {.[x] = 1};` |
+
+   Every rule of this section and of §6.6 holds for them as for a use.
+   Further:
+
+   - **They are added, never exchanged.** The references of which
+     `is_declarative` is false are those of rule 3, as they were before
+     the feature. A name that is written once and is both (the argument of
+     a macro that puts it in a using-declaration and in a call) is two
+     references with one extent.
+   - **Only the names of the context.** A template argument written inside
+     one (`template <> int n::W<[n::A]>::k`) is a type name of rule 3, a
+     use. So is an elaborated type specifier that does not declare
+     (`struct [S] *p;`).
+   - **A using-declaration names a set.** `using B::f;` is one reference
+     to each function it names, all with one extent and one name range, so
+     each is in `references_to` of its own function (§5.4 rule 3).
+   - **A declaration's own name is no reference** (§5.1): not the `f` of
+     `void n::A::f() {}`. Two are both. A class or an enumeration declared
+     again: its name is in `declarations_of` too. And the name of a member
+     or a function template explicitly specialised (`template <> void
+     S<int>::[g]()`): it is a reference to the template or the member of
+     the template, and the own name of the specialisation (§5.5). A
+     transform that edits both lists requests one edit twice, which is one
+     edit.
+
+   **Named gaps.** In these four places the front end records no entity,
+   or no context, and version 0 answers so:
+
+   - `using T::x;` and `using typename T::type;` in a template, `T` its
+     parameter: no reference, whatever an instantiation finds. (What the
+     name denotes depends on the parameter.)
+   - A designator of a type that depends on a parameter: `T{.x = 1}`. No
+     reference.
+   - `friend void O<T>::q();`, the member of a class with dependent
+     arguments: no reference to `O::q`. (`O` is one.)
+   - The qualifier of an explicit instantiation of a function template
+     (`template void [n]::tf<long>(long);`) is given as a use.
+
+   The first three are unresolved names, so rule 6 counts them. A rename
+   of a member leaves them as they are written, and verification judges
+   what that means, as for the names below.
+
+   **What is not yet a reference.** These are written names that denote
    entities and that version 0 does not return:
 
    | Not returned | Feature test that will announce it |
    |---|---|
-   | the name in a using-declaration, a using-enum-declaration (`using enum [n]::[E];`) or a using-directive, a namespace alias's target, the qualifier of a declarator (`void [A]::f()`), an elaborated reference that declares (`class [X];`, `friend struct [S];`), an explicit specialisation's target, a concept name, a designator | `__slip_lib_meta_declarative_references` |
    | a name in a template that is resolved only when the template is instantiated | `__slip_lib_meta_dependent_references` |
    | a name that reached the unit through a precompiled header or a module | `__slip_lib_meta_imported_references` |
-
-   Only the names of the first row's contexts are left out: a template
-   argument written inside one (`template <> int n::W<[n::A]>::k`) is a
-   type name of rule 3 and is returned. An elaborated type specifier that
-   does not declare (`struct [S] *p;`) is a type name.
 
 5. **Coverage only grows.** A later version returns everything this one
    returns, and more. A transform that edits every reference it is given
@@ -1068,13 +1136,96 @@ Not normative; `kiln-landed-2026-11.md` has the detail and the places.
 |---|---|---|
 | `lookup`, kinds, `identifier_of`, `parent_of`, `parameters_of`, `declarations_of`, `entity_of` | the declaration arena and its redeclaration chains | nothing |
 | `display_string_of` | the names `slip_digest` already renders | nothing |
-| `references_to`, `referent_of` | the written-reference table, stages 1 and 2 | a switch that records without printing; stages 3 to 5 for the rows of §6.5 rule 4 |
+| `references_to`, `referent_of`, `is_declarative` | the written-reference table, stages 1 to 3; the declarations' extents for the qualifiers of declarators; a using-declaration's shadows for what it names | stages 4 and 5 for the names §6.5 rule 4 does not return; its named gaps |
+| `type_of` | the types of declarations and expressions, canonical | nothing |
+| `overrides_of`, `overriders_of` | the overridden functions of each function, read both ways | nothing |
+| `has_side_effects` | the front end's query of the same name, on the expression with everything added around it | nothing |
 | `name_range_of`, `extent_of` of a reference | the entry's `range` and `qualifier` chain; where the chain's head starts (`global_colon`, `specifier_lo`) and an entry's `tilde` (WP-216); the source manager's expansion records | the end of a token after the unit is built |
 | `calls_to`, `callee_of`, `arguments_as_written` | a walk of the written declarations' bodies | nothing |
 | `callee_reference_of` | joining the callee's location to an entry's `range` | a statement in Kiln's specification that the two are equal |
 | `extent_of` of an expression | `Ast::begin_loc`, `Ast::end_loc` | an end that is exact or absent for every expression kind |
 | `source_text_of`, `is_editable` | the source manager; Slip's own ownership | nothing |
 | tier 1 ranges | the source manager's expansion records (argument or body) | which other uses an argument has (not needed by version 0) |
+
+### 6.9 Resolution queries
+
+```cpp
+consteval info type_of(info entity_or_expression);
+consteval std::vector<info> overrides_of(info function);
+consteval std::vector<info> overriders_of(info function);
+consteval bool has_side_effects(info expression);
+```
+
+What the front end resolved about a value. Each has a feature test of its
+own (§8.2): `__slip_lib_meta_types`, `__slip_lib_meta_overrides` (for the
+two), `__slip_lib_meta_side_effects`.
+
+1. `type_of`: the type of an entity or an expression, as `std::meta::type_of`
+   means it, `const` included.
+
+   - **An entity**: a variable, a data member, a function, a function
+     parameter, an enumerator. Its declared type, so a reference type
+     stays one; a placeholder is what it was deduced to be; an array has
+     the bound that some declaration of it in the unit gives. A
+     parameter's type is the one in the function's type: without its own
+     `const`, a pointer for an array or a function. An enumerator's is its
+     enumeration. Any other entity throws `wrong_kind`: it has no type (a
+     namespace, a class, an alias, a template, a concept, a constructor, a
+     destructor, and a parameter that is of no function, `requires (T t)`).
+   - **An expression**: its type as written, before the conversions its
+     context makes. Never a reference type: a name declared `int&` is an
+     expression of type `int`.
+   - **The type itself**, never the alias it was written through, and two
+     answers are equal exactly when they are one type. (The proposal for
+     standard reflection, P2996, does not say which `std::meta::type_of`
+     gives: its text is "the type of what is represented by `r`". It has
+     `dealias` to get from an alias to what it names, which would do
+     nothing here.) That a type was written through an alias is a fact of
+     the written tree, and `type_of` does not answer it.
+   - **Null** when the type is not known in the unit: an expression whose
+     type depends on a template parameter, a placeholder that is not
+     deduced or is deduced from such an expression. A declared type that
+     names a parameter is known: it is that type, comparable within its
+     template only (a parameter is known by its place, so `T` of one
+     template and `U` of another may be one type).
+   - The class or the enumeration a type is: `entity_of` (§6.4 rule 4).
+     The text for a report: `display_string_of`; a type is not code.
+2. `overrides_of(f)`: the virtual functions that `f` overrides directly
+   ([class.virtual]), one of each base class that has one: for `struct C :
+   B`, `B::f` and not the `A::f` that `B::f` overrides. Empty when it
+   overrides none, and for a function that only hides one of its name.
+   Overriding is resolved for a class, so the answer for a member of a
+   class template is that of the member as written and of every member
+   made from it in the unit. Throws `wrong_kind` for anything but a
+   function; a function template is none.
+3. `overriders_of(f)`: the functions **of this unit** that override `f`
+   directly: the functions `g` with `f` in `overrides_of(g)`, or in the
+   answer for a member made from `f`. An implicit destructor is among
+   them. Another unit may declare a class that this one does not: the
+   whole set is the union over every unit that sees `f`, which the
+   transform's report or the reduction of its edits joins; no run can.
+   A run gets the whole set as its unit has it by following both
+   functions from any member until nothing is new. Throws as rule 2.
+
+   Rules 2 and 3 give their answers in unit order, an entity with no
+   written declaration last.
+4. `has_side_effects(x)`: whether evaluating `x` may do anything but
+   compute its value, the conversions and the copy that pass it on
+   included. It is false only when the front end can tell that `x`
+   writes no object, reads no volatile one, throws nothing and calls no
+   function, but for one that has no effect visibly: declared `const` or
+   `pure` by an attribute, or a trivial special member. **True is always a
+   permitted answer**, and is the answer for every other call, a
+   `constexpr` function's too, for `new`, and for what depends on a
+   template parameter. An unevaluated operand (`sizeof(a = 1)`) and the
+   body of a lambda that is only defined do not count. It is the front
+   end's rule, not Slip's, and may say false more often in a later
+   release.
+
+   It is an input for a proposal, not a proof: that two expressions have
+   no side effects does not say that exchanging them changes nothing (one
+   may read what a third writes). The proof is verification's. Throws
+   `wrong_kind` for anything but an expression.
 
 ## 7. Effects
 
@@ -1219,24 +1370,29 @@ recorded. Version 0 has two spellings.
    **At a name range.** If the edit is `replace(n, c)`, `c` holds a
    spelled-entity piece for `E`, and `n` is no reference's extent but is
    the name range of references or of declarations (`name_range_of`;
-   `n::f` has the name range `f`), then `c` must be exactly that one
-   piece and each of these must hold: `E` has an identifier; for each
-   reference `R` named at `n`, the last three conditions above; for each
-   declaration `D` named at `n`, `parent_of(E)` equals the parent of
-   `D`'s entity. The recorded edit replaces `n` with the identifier of
+   `n::f` has the name range `f`), or `n` is a declaration's own name and
+   the extent of declarative references only (§6.5 rule 4: `class X;`
+   again), then `c` must be exactly that one piece and each of these must
+   hold: `E` has an identifier; for each reference `R` named at `n`, the
+   last three conditions above; for each declaration `D` named at `n`,
+   `parent_of(E)` equals the parent of `D`'s entity, unless the origin of
+   `D`'s entity is that of a reference named at `n`, which then speaks
+   for it (the own name of an explicit specialisation takes a sibling of
+   the template). The recorded edit replaces `n` with the identifier of
    `E`, as above. When `n` names declarations only, the record is
    `identifier(` the identifier of `E` `)` with no key (rule 6), not a
    spelled piece: a declaration's own name is no written reference
    (`spec/verify.md` §10.7), so an obligation there could never be
    checked and would always be `unseen`; the digests judge what a
    declaration's name declares. The record there does not say which
-   entity was meant. That changes when declarative references exist
-   (WP-133, under the feature test
-   `__slip_lib_meta_declarative_references`). Otherwise `replace` throws `invalid_argument`: a name
-   range takes a sibling's identifier, and another entity is spelled at
-   the extent, where its qualifier can be written. Rule 2 is never used
-   at a name range (it would put `::n::g` after the qualifier written,
-   `n::::n::g`).
+   entity was meant. A declaration's own name that is a declarative
+   reference too (§6.5 rule 4, under
+   `__slip_lib_meta_declarative_references`) names both: the record is
+   the spelled piece, and it is checked. Otherwise `replace` throws
+   `invalid_argument`: a name range takes a sibling's identifier, and
+   another entity is spelled at the extent, where its qualifier can be
+   written. Rule 2 is never used at a name range (it would put `::n::g`
+   after the qualifier written, `n::::n::g`).
 
    **An entity with no qualified name** (§7.1 rule 4) takes both forms
    as any other entity does, and the second condition compares the
@@ -1312,7 +1468,7 @@ recorded. Version 0 has two spellings.
    only, or no name range at all), when the piece is not the whole
    replacement, and when the references named at the range have origins
    that do not all have the one key (two references at one name range
-   that disagree). The key is decided by the references named at the
+   that disagree; a using-declaration that names several functions). The key is decided by the references named at the
    range alone. A declaration's name is no reference and has no
    obligation (`spec/verify.md` §10.7); when one range is the name of
    references and of declarations too (a macro argument written once and
@@ -1434,6 +1590,11 @@ consteval void expect_renamed(info entity, std::string_view new_identifier);
      specialisation) is contained by the class; for a class template,
      the derived units are those of every instantiation and of its
      members.
+   - A declarative reference (§6.5 rule 4) is contained by the
+     declaration it is written in: a name in a using-declaration by the
+     using-declaration. The units of what the using-declaration brings
+     in are units of their own (`spec/digest.md` §2.1) and are not
+     declared with it.
    - An expression and its callee's reference are answered each on its
      own: an expression of a header entered in two units has its own
      unit, while the one written name has two.
@@ -1640,18 +1801,24 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 
 | Macro | Value | Covers |
 |---|---|---|
-| `__slip_lib_meta` | `202611L` | §4, §5, §6.1 to §6.6; also the API level |
+| `__slip_lib_meta` | `202612L` | §4, §5, §6.1 to §6.6; also the API level |
 | `__slip_lib_meta_calls` | `202611L` | §6.7 |
 | `__slip_lib_meta_code` | `202611L` | §7.1, §7.2 |
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
+| `__slip_lib_meta_declarative_references` | `202612L` | §6.5 rule 4: `is_declarative`, and those references in `references_to`; §7.2 rule 1 at a name that is a declaration's own and one of them |
+| `__slip_lib_meta_types` | `202612L` | §6.9 rule 1, the sort `type` of §5.1 |
+| `__slip_lib_meta_overrides` | `202612L` | §6.9 rules 2 and 3 |
+| `__slip_lib_meta_side_effects` | `202612L` | §6.9 rule 4 |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
    specification last changed, and never decreases.
-2. A feature added later gets its own macro. The three named in §6.5
-   rule 4 are reserved for the coverage they announce.
+2. A feature added later gets its own macro. The two in the last table of
+   §6.5 rule 4 are reserved for the coverage they announce. Coverage grows
+   for every transform (§6.5 rule 5): a macro says that it has, and a
+   transform that does not test it gets the new references all the same.
 3. A transform states what it needs with `#if` and `#error`. There is no
    host function that reports features (§2.6 rule 4).
 
@@ -1824,7 +1991,7 @@ describes beyond version 0 as later.
 Reserved for later versions; none of these names may be used for anything
 else: `insert`, `remove`, `create_file`, `before`, `after`, `relocate`,
 `contribute`, `holds`, `guard`, `fact`, `on`, `file`, `file_of`,
-`path_of`, `type_of`, `operands_of`, `object_of`, `origin_of`,
+`path_of`, `operands_of`, `object_of`, `origin_of`,
 `template_of`, `enclosing_declaration_of`, `statements_of`,
 `constant_value_of`, `expansions_of`, `tokens_of`.
 
@@ -1839,7 +2006,7 @@ To be created by the work packages named; none exists yet.
 | `crates/slip_script/tests/header.rs` | the two headers compile in the transform universe; every name of §4 to §7 is declared with the signature given; the feature-test macros; the header compiles with a second compiler when one is installed; `transform-header` | WP-082 |
 | `crates/slip_script/tests/subject_entities.rs` | §5.5, §6.1 to §6.4 against Kiln, rule by rule | WP-083 |
 | `crates/slip_kiln/tests/ranges.rs` | §1 unit order; §5.4 tiers 0 and 1 and each case that is neither | WP-084 |
-| `crates/slip_script/tests/subject_references.rs` | §6.5, §6.6: one test per role; one per row of §6.5 rule 4 showing absence and the counter; a leading `::`; editability | WP-085 |
+| `crates/slip_script/tests/subject_references.rs` | §6.5, §6.6: one test per role; one per context of §6.5 rule 4, its named gaps, and the counter; a leading `::`; editability | WP-085 |
 | `crates/slip_script/tests/subject_calls.rs` | §6.7 rule by rule | WP-086 |
 | `crates/slip_digest/tests/api_keys.rs` | §7.5 rules 1 to 3: the unit that holds a place, its derived units, the rule of a rename, each refusal | WP-087 |
 | `crates/slip_script/tests/effects.rs` | §7.1 to §7.7 against the fake subject: each piece kind, the sibling rule's conditions one at a time, each throw, identity by content, groups, reports, declared changes, limits | WP-088 |
@@ -1856,6 +2023,8 @@ To be created by the work packages named; none exists yet.
 | `crates/slip_cli/tests/transform_map.rs` | a transform run through a worker: the run output arrives in the shard; a failing transform fails the observer; one compile per worker | WP-092 |
 | `crates/slip_script/tests/cost.rs` | §9: the cost table, measured (not in the gate) | WP-093 |
 | `crates/slip_cli/tests/demo3_small.rs` | §10 end to end on a small corpus: plan, map, reduce, apply, verify | WP-094 |
+
+| `crates/slip_script/tests/api/types/`, `overrides/`, `side-effects/`, `references/r4-*`, `code/s7.2-r1-a-declaration-that-refers`; `subject_entities.rs` | §6.9 rule by rule, §6.5 rule 4, §7.2 rule 1 at a name that is both | WP-597 |
 
 ## Open questions
 

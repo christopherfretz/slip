@@ -299,9 +299,9 @@ Rulings of 2026-11-23, from the first conformance run of version 0
   sibling's identifier or is refused; it never writes a qualified name
   after a written qualifier (`docs/wp/WP-132.md`).
 - The names written in declarative contexts (a using-declaration, a
-  namespace alias, a declarator's qualifier) are references. What a
-  version does not yet return, it counts: a rename is never silent
-  about a place it did not reach (`docs/wp/WP-133.md`).
+  namespace alias, a declarator's qualifier) are references
+  (`docs/wp/WP-597.md`). What a version does not yet return is named in
+  the specification with a test, and the unresolved names are counted.
 - A wrap (`f(x)` to `g(f(x))`) is the first entry of the backlog of
   primitives: it waits for fragments with holes.
 

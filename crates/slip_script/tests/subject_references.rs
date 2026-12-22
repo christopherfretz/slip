@@ -99,6 +99,19 @@ fn refs_exact(s: &KilnSubject<'_>, e: Entity) -> Vec<String> {
         .collect()
 }
 
+/// `names extent` of each declarative reference to `e` (§6.5 rule 4),
+/// `uses extent` of each other, in the order given.
+fn roles(s: &KilnSubject<'_>, e: Entity) -> Vec<String> {
+    s.references_to(e)
+        .into_iter()
+        .map(|r| {
+            let role = if s.is_declarative(r) { "names" } else { "uses" };
+            let shown = show(s, extent(s, r));
+            format!("{role} {}", shown.strip_prefix("main.cpp:").unwrap_or(&shown))
+        })
+        .collect()
+}
+
 /// `main.cpp:lo..hi:text` of the last `text` inside the `k`-th
 /// occurrence of `context` in `src`.
 fn at(src: &str, context: &str, k: usize, text: &str) -> String {
@@ -253,11 +266,11 @@ fn s6_5_rule3_base_specifier_and_member_initialiser() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 2: §6.5 rule 4, not returned.
+// Test 2: §6.5 rule 4, the declarative contexts.
 
-/// Rule 4 rows over one prelude: `none` names the entities of which no
-/// reference may be returned.
-fn not_returned(rest: &str, none: &[&str]) {
+/// Rule 4 over one prelude: `want` gives, for each entity, all its
+/// references ([`roles`]).
+fn contexts(rest: &str, want: &[(&str, &[&str])]) {
     let src = format!(
         "namespace a {{ namespace b {{
 struct T {{ void f(); static int s; }};
@@ -268,66 +281,87 @@ struct P {{ int x; }};
 {rest}"
     );
     main_only(&src, |_, s| {
-        for n in none {
-            assert_eq!(refs(s, one(s, n)), Vec::<String>::new(), "{n} in {rest}");
+        for (n, want) in want {
+            assert_eq!(roles(s, one(s, n)), *want, "{n} in {rest}");
         }
     });
 }
 
 #[test]
 fn s6_5_rule4_using_declaration() {
-    not_returned("using a::b::T;\n", &["a", "a::b", "a::b::T"]);
+    contexts(
+        "using a::b::T;\n",
+        &[("a", &["names a"]), ("a::b", &["names a::b"]), ("a::b::T", &["names a::b::T"])],
+    );
 }
 
 #[test]
 fn s6_5_rule4_using_directive() {
-    not_returned("using namespace a::b;\n", &["a", "a::b"]);
+    contexts("using namespace a::b;\n", &[("a", &["names a"]), ("a::b", &["names a::b"])]);
 }
 
 #[test]
 fn s6_5_rule4_namespace_alias_target() {
-    not_returned("namespace Y = a::b;\n", &["a", "a::b"]);
+    contexts("namespace Y = a::b;\n", &[("a", &["names a"]), ("a::b", &["names a::b"])]);
 }
 
 #[test]
 fn s6_5_rule4_declarator_qualifier() {
-    not_returned("void a::b::T::f() {}\nint a::b::T::s = 1;\n", &["a", "a::b", "a::b::T"]);
+    contexts(
+        "void a::b::T::f() {}\nint a::b::T::s = 1;\n",
+        &[
+            ("a", &["names a", "names a"]),
+            ("a::b", &["names a::b", "names a::b"]),
+            ("a::b::T", &["names a::b::T", "names a::b::T"]),
+            // The declarator's own name is the declaration's (§5.1).
+            ("a::b::T::f", &[]),
+            ("a::b::T::s", &[]),
+        ],
+    );
 }
 
 #[test]
 fn s6_5_rule4_friend_reference() {
-    not_returned("struct W { friend struct a::b::S2; };\n", &["a", "a::b", "a::b::S2"]);
+    contexts(
+        "struct W { friend struct a::b::S2; };\n",
+        &[("a", &["names a"]), ("a::b", &["names a::b"]), ("a::b::S2", &["names a::b::S2"])],
+    );
 }
 
 #[test]
 fn s6_5_rule4_elaborated_declaration() {
-    not_returned(
+    // The first declaration refers to nothing; each later one does, and is a
+    // declaration too (§6.4 rule 3).
+    contexts(
         "namespace a { namespace b { struct S2; } }\nclass Fwd;\nclass Fwd;\n",
-        &["a::b::S2", "Fwd"],
+        &[("a::b::S2", &["names S2"]), ("Fwd", &["names Fwd"])],
     );
 }
 
 #[test]
 fn s6_5_rule4_explicit_specialisation_target() {
-    not_returned("template <> void a::b::tf<int>(int) {}\n", &["a", "a::b", "a::b::tf"]);
+    contexts(
+        "template <> void a::b::tf<int>(int) {}\n",
+        &[("a", &["names a"]), ("a::b", &["names a::b"]), ("a::b::tf", &["names a::b::tf"])],
+    );
 }
 
 #[test]
 fn s6_5_rule4_concept_name() {
-    not_returned("static_assert(Co<int>);\n", &["Co"]);
+    contexts("static_assert(Co<int>);\n", &[("Co", &["names Co"])]);
 }
 
 #[test]
 fn s6_5_rule4_designator() {
-    not_returned("P pp = { .x = 1 };\n", &["P::x"]);
+    contexts("P pp = { .x = 1 };\n", &[("P::x", &["names x"])]);
 }
 
 /// §6.5 rule 4 row 2: a name resolved only at instantiation.
 #[test]
 fn s6_5_rule4_dependent_name() {
-    not_returned(
+    contexts(
         "template <class X> void h(X t) { t.f(); a::b::tf(t); }\nvoid g() { h(a::b::T()); }\n",
-        &["a::b::T::f"],
+        &[("a::b::T::f", &[])],
     );
 }
 
@@ -365,16 +399,101 @@ fn k3_fixed_a_qualified_elaborated_specifier_keeps_the_row() {
 
 /// Kiln hole K1 (`spec/landed/edits/WP-067.md`): an explicit instantiation
 /// of a function template has no row, so its declarator's qualifiers are
-/// not known to be declarative and are returned today. Its name is a
-/// specialisation target, not returned.
+/// not known to be declarative and are given as uses. Its name is a
+/// specialisation target.
 #[test]
 fn kiln_hole_k1_explicit_instantiation_qualifiers_are_returned() {
     let src = "namespace a { template <class U> void tf(U) {} }
 template void a::tf<long>(long);
 ";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "a")), ["main.cpp:a | main.cpp:a"]);
-        assert_eq!(refs(s, one(s, "a::tf")), Vec::<String>::new());
+        assert_eq!(roles(s, one(s, "a")), ["uses a"]);
+        assert_eq!(roles(s, one(s, "a::tf")), ["names a::tf"]);
+    });
+}
+
+/// §6.5 rule 4: the declarative contexts of a header read by two units are
+/// references in each, at the same bytes, and the uses stay uses.
+#[test]
+fn s6_5_rule4_a_shared_header_read_by_two_units() {
+    let header = "#pragma once
+namespace n { struct A { void m(); int x; }; void f(int); void f(long); enum class E { e }; }
+using n::f;
+using enum n::E;
+namespace q = n;
+inline void n::A::m() { f(1); }
+struct F { friend struct n::A; };
+inline n::A a{.x = 1};
+";
+    let read = |main: &str| {
+        with(&[("main.cpp", main), ("h.h", header)], |_, s| {
+            let mut out = Vec::new();
+            for name in ["n", "n::A", "n::A::x", "n::E", "n::f"] {
+                let (global, components) = parse_qualified_name(name.as_bytes()).unwrap();
+                for e in s.lookup(global, &components) {
+                    for r in s.references_to(e) {
+                        let role = if s.is_declarative(r) { "names" } else { "uses" };
+                        let shown = exact(s, extent(s, r));
+                        out.push(format!("{role} {}", shown.strip_prefix("h.h:").unwrap()));
+                    }
+                }
+            }
+            out
+        })
+    };
+    let first = read("#include \"h.h\"\nint one;\n");
+    let second = read("int two(int);\nstruct Z {};\n#include \"h.h\"\n#include \"h.h\"\n");
+    assert_eq!(first, second);
+    let words: Vec<String> = first
+        .iter()
+        .map(|l| {
+            let (role, rest) = l.split_once(' ').unwrap();
+            format!("{role} {}", rest.split_once(':').unwrap().1)
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "names n",
+            "names n",
+            "names n",
+            "names n",
+            "names n",
+            "uses n", // n
+            "names n::A",
+            "names n::A",
+            "uses n::A",  // n::A
+            "names x",    // n::A::x
+            "names n::E", // n::E
+            "names n::f",
+            "uses f",     // n::f(int)
+            "names n::f", // n::f(long)
+        ]
+    );
+}
+
+/// §6.5 rule 4, the named gaps: the front end records no entity for a
+/// using-declaration of a member of a parameter, a designator of a dependent
+/// type and a friend declaration of a member of a class with dependent
+/// arguments. Each is among the unresolved names, so rule 6 counts it.
+#[test]
+fn s6_5_rule4_named_gaps() {
+    let src = "struct B { int x; using type = int; };
+template <class T> struct U : T { using T::x; using typename T::type; };
+template <class T> T designate() { return T{.x = 1}; }
+template <class T> struct O { void q(); };
+template <class T> struct Friend { friend void O<T>::q(); };
+U<B> u;
+B b = designate<B>();
+Friend<int> f;
+";
+    main_only(src, |_, s| {
+        for n in ["B::x", "B::type", "O::q"] {
+            assert_eq!(roles(s, one(s, n)), Vec::<String>::new(), "{n}");
+        }
+        assert_eq!(roles(s, one(s, "O")), ["names O"]);
+        let counted = ["x", "type", "q"].map(|n| s.unresolved_named(n.as_bytes()));
+        assert_eq!(counted, [Some(2), Some(1), Some(1)]);
     });
 }
 
@@ -776,9 +895,12 @@ using namespace n;
 int u2 = b + c;
 ";
     main_only(src, |_, s| {
+        // The using-declaration's own name is found where it is written, the
+        // use through the using-declaration is not.
         let a = s.references_to(one(s, "n::a"));
-        assert_eq!(a.len(), 1);
-        assert!(!s.found_directly(a[0]));
+        let found: Vec<(bool, bool)> =
+            a.iter().map(|&r| (s.is_declarative(r), s.found_directly(r))).collect();
+        assert_eq!(found, [(true, true), (false, false)]);
         for n in ["n::b", "n::i::c"] {
             let r = s.references_to(one(s, n));
             assert_eq!(r.len(), 1, "{n}");
@@ -1123,23 +1245,23 @@ fn s6_5_rule1_outermost_first_at_one_token() {
 }
 
 /// §6.5 rule 4: a declarator's qualifier that a macro produces is still a
-/// declarator's.
+/// declarator's (and has no extent: it is in a replacement list).
 #[test]
 fn s6_5_rule4_a_declarator_qualifier_from_a_macro() {
     let src = "namespace a { struct T { void f(); }; }\n#define Q a::T\nvoid Q::f() {}\n";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "a")), Vec::<String>::new());
-        assert_eq!(refs(s, one(s, "a::T")), Vec::<String>::new());
+        assert_eq!(roles(s, one(s, "a")), ["names -"]);
+        assert_eq!(roles(s, one(s, "a::T")), ["names -"]);
     });
 }
 
 /// §6.5 rule 4: a macro in the middle of a declarator's qualifier, whose
-/// two ends are file text: the names it produces are not returned.
+/// two ends are file text: the names it produces are declarative too.
 #[test]
 fn s6_5_rule4_a_macro_inside_a_declarator_qualifier() {
     let src = "namespace a { namespace b { struct T { void f(); }; } }\n#define M b\nvoid a::M::T::f() {}\nint u = sizeof(a::b::T);\n";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "a::b")), ["main.cpp:b | main.cpp:a::b"]);
+        assert_eq!(roles(s, one(s, "a::b")), ["names a::M", "uses a::b"]);
     });
 }
 
@@ -1149,20 +1271,20 @@ fn s6_5_rule4_a_macro_inside_a_declarator_qualifier() {
 fn s6_5_rule4_a_declarator_qualifier_ending_in_a_macro() {
     let src = "namespace a { struct T { void f(); }; }\n#define QN T::f\nvoid a::QN() {}\nint u = sizeof(a::T);\n";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "a")), ["main.cpp:a | main.cpp:a"]);
-        assert_eq!(refs(s, one(s, "a::T")), ["main.cpp:T | main.cpp:a::T"]);
+        assert_eq!(roles(s, one(s, "a")), ["names a", "uses a"]);
+        assert_eq!(roles(s, one(s, "a::T")), ["names -", "uses a::T"]);
     });
 }
 
-/// §6.5 rule 4: the names of a using-directive and a namespace alias are
-/// not returned, whatever their rows' qualifiers.
+/// §6.5 rule 4: every name of a using-directive and of a namespace alias
+/// is declarative, whatever their rows' qualifiers.
 #[test]
 fn s6_5_rule4_using_directive_and_alias_whole() {
     let src = "namespace a { namespace b { int c; } }\nusing namespace a::b;\nnamespace Y = a::b;\nusing a::b::c;\n";
     main_only(src, |_, s| {
-        for n in ["a", "a::b", "a::b::c"] {
-            assert_eq!(refs(s, one(s, n)), Vec::<String>::new(), "{n}");
-        }
+        assert_eq!(roles(s, one(s, "a")), ["names a"; 3]);
+        assert_eq!(roles(s, one(s, "a::b")), ["names a::b"; 3]);
+        assert_eq!(roles(s, one(s, "a::b::c")), ["names a::b::c"]);
     });
 }
 
@@ -1638,18 +1760,30 @@ template <> int vt<int> = 1;
 void g() { n::tf(1); S<int>().f(); int v = vt<int>; (void)v; }
 ";
     main_only(src, |_, s| {
+        // The first of each is the name in the explicit specialisation
+        // itself (§6.5 rule 4).
+        let pair = |context: &str, name: &str, extent: &str| {
+            format!("{} | {}", at(src, context, 0, name), at(src, context, 0, extent))
+        };
         assert_eq!(
             refs_exact(s, one(s, "n::tf")),
-            [format!("{} | {}", at(src, "n::tf(1)", 0, "tf"), at(src, "n::tf(1)", 0, "n::tf"))]
+            [pair("tf<int>", "tf", "tf"), pair("n::tf(1)", "tf", "n::tf")]
         );
         assert_eq!(
             refs_exact(s, one(s, "S::f")),
-            [format!("{} | {}", at(src, ".f()", 0, "f"), at(src, ".f()", 0, "f"))]
+            [pair("S<int>::f", "f", "S<int>::f"), pair(".f()", "f", "f")]
         );
         assert_eq!(
             refs_exact(s, one(s, "vt")),
-            [format!("{} | {}", at(src, "= vt<int>", 0, "vt"), at(src, "= vt<int>", 0, "vt"))]
+            [pair("int vt<int>", "vt", "vt"), pair("= vt<int>", "vt", "vt")]
         );
+        for (n, extents) in [
+            ("n::tf", ["names tf", "uses n::tf"]),
+            ("S::f", ["names S<int>::f", "uses f"]),
+            ("vt", ["names vt", "uses vt"]),
+        ] {
+            assert_eq!(roles(s, one(s, n)), extents);
+        }
     });
 }
 
@@ -1674,9 +1808,9 @@ void h() { C<int>().g(); }
     });
 }
 
-/// §6.5 rule 4 (B2): a using-enum-declaration is declarative: neither
-/// `n` nor `E` is returned, qualified or not; a use of an enumerator it
-/// brings in is.
+/// §6.5 rule 4 (B2): a using-enum-declaration is declarative: so are both
+/// `n` and `E`, qualified or not; a use of an enumerator it brings in is a
+/// use, and the using-enum-declaration writes no enumerator's name.
 #[test]
 fn s6_5_rule4_using_enum_declaration() {
     let src = "namespace n { enum class E { x }; }
@@ -1684,23 +1818,23 @@ void f() { using enum n::E; (void)x; }
 namespace m { using enum n::E; }
 ";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "n")), Vec::<String>::new());
-        assert_eq!(refs(s, one(s, "n::E")), Vec::<String>::new());
-        assert_eq!(refs(s, one(s, "n::E::x")), ["main.cpp:x | main.cpp:x"]);
+        assert_eq!(roles(s, one(s, "n")), ["names n", "names n"]);
+        assert_eq!(roles(s, one(s, "n::E")), ["names n::E", "names n::E"]);
+        assert_eq!(roles(s, one(s, "n::E::x")), ["uses x"]);
     });
     // Unqualified: the enumeration's name is the declaration's own (the
     // row's name, with no qualifier).
     let src = "namespace n { enum class E { x }; void g() { using enum E; (void)x; } }
 ";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "n::E")), Vec::<String>::new());
-        assert_eq!(refs(s, one(s, "n::E::x")), ["main.cpp:x | main.cpp:x"]);
+        assert_eq!(roles(s, one(s, "n::E")), ["names E"]);
+        assert_eq!(roles(s, one(s, "n::E::x")), ["uses x"]);
     });
 }
 
 /// §6.5 rule 4 (B3, decided): a template argument inside a declarator's
-/// qualifier is an ordinary type name and is returned; the qualifier's own
-/// components are not.
+/// qualifier is an ordinary type name, a use; the qualifier's own
+/// components are declarative.
 #[test]
 fn s6_5_rule4_a_template_argument_inside_a_declarator_qualifier() {
     let src = "namespace n { struct A {}; template <class T> struct W { static int k; }; }
@@ -1713,8 +1847,11 @@ template <> int n::W<n::A>::k = 1;
         );
         let lo = src.find("<n::A>").unwrap() + 1;
         let n = format!("main.cpp:{lo}..{}:n", lo + 1);
-        assert_eq!(refs_exact(s, one(s, "n")), [format!("{n} | {n}")]);
-        assert_eq!(refs(s, one(s, "n::W")), Vec::<String>::new());
+        let q = at(src, "int n", 0, "n");
+        assert_eq!(refs_exact(s, one(s, "n")), [format!("{q} | {q}"), format!("{n} | {n}")]);
+        assert_eq!(roles(s, one(s, "n")), ["names n", "uses n"]);
+        assert_eq!(roles(s, one(s, "n::A")), ["uses n::A"]);
+        assert_eq!(roles(s, one(s, "n::W")), ["names n::W"]);
     });
 }
 
