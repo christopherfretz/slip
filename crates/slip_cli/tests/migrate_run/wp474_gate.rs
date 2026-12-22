@@ -703,7 +703,7 @@ fn judged_merge(root: &Path, reader: &str, nomination_only: u64) -> Value {
 }
 
 #[path = "wp492_judged.rs"]
-mod wp492_judged;
+pub(super) mod wp492_judged;
 
 #[test]
 fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {

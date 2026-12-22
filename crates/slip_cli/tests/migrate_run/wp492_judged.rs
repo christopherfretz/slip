@@ -16,6 +16,12 @@ fn read(root: &Path, summary: &Value) -> (Store, Digest, Shard) {
 
 pub(super) fn exact_pair(root: &Path, summary: &Value) {
     let (_, _, shard) = read(root, summary);
+    clear_pair(shard, &root.join("src/a.cpp"));
+}
+
+/// The reader has one cleared nomination, written at line 2 of `file`,
+/// and no other finding.
+pub(crate) fn clear_pair(shard: Shard, file: &Path) {
     let clear = shard.counters.iter().find(|c| c.name == "verify.findings.nominations_clear");
     assert_eq!(clear.unwrap().value, 2);
     let v = shard.verdict.unwrap();
@@ -41,7 +47,7 @@ pub(super) fn exact_pair(root: &Path, summary: &Value) {
     }
     assert_eq!(pair.sites.len(), 1);
     let site = &pair.sites[0];
-    assert_eq!(site.file, root.join("src/a.cpp").as_os_str().as_bytes());
+    assert_eq!(site.file, file.as_os_str().as_bytes());
     assert_eq!((site.line, site.column), (2, 1));
 }
 
