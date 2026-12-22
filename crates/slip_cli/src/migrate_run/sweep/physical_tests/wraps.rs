@@ -61,6 +61,8 @@ fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
         &table,
         &BTreeSet::from([MOVING, OTHER]),
         BTreeMap::new(),
+        0,
+        1,
     );
     assert!(result.winner.is_none());
     let rows = |name| result.report.get(name).unwrap().as_array().unwrap();
@@ -744,4 +746,125 @@ fn wp465_only_shared_holds_retain_pin_evidence_after_a_reset() {
     assert_eq!(p.held[&OTHER].pin, Some(MOVING));
     check(&mut p, &[]);
     assert!(p.held.is_empty());
+}
+
+fn wrapped_unit(sibling_key: Digest) -> (Projection, Physical) {
+    let (_, table) = shared_opening();
+    let mut pass = Sweep::default();
+    let sibling = site(FILE, 140, 146);
+    for (lo, subjects, unit) in [
+        (10, vec![MOVING, OTHER], vec![sibling.clone()]),
+        (140, vec![sibling_key], vec![]),
+        (120, vec![OTHER], vec![]),
+    ] {
+        pass.proposals.add(Proposal {
+            site: site(FILE, lo, lo + 6),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects,
+            unit,
+        });
+    }
+    pass.proposals.observe(site(FILE, 42, 43), &[MOVING], Reason::TagDeclares);
+    pass.proposals.observe(site(FILE, 150, 151), &[sibling_key], Reason::None);
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    let opening = site(FILE, 10, 16);
+    let unit = p.ladders.sites[&opening].unit.expect("atomic opening");
+    assert_eq!(p.ladders.sites[&sibling].unit, Some(unit));
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER, sibling_key]);
+    let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    assert!(p.step(&failed, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.trials.pending[&MOVING].0.get("repair").unwrap().as_str(), Some("wrap"));
+    assert_eq!(p.ladders.sites[&opening].number(), 1);
+    assert_eq!(p.ladders.sites[&sibling].number(), 1);
+    (p, table)
+}
+
+/// WP-466, repair order. The only refutation is outside the unit. It
+/// pins the sibling's key, absent from the opening itself. Undoing the
+/// sibling returns the entire unit to base and settles the pending wrap.
+#[test]
+fn wp466_outside_pin_restoring_an_atomic_opening_gets_the_credit() {
+    let (mut p, table) = wrapped_unit(HELD);
+    let opening = site(FILE, 10, 16);
+    let sibling = site(FILE, 140, 146);
+    let outside = site(FILE, 150, 151);
+    assert!(p.ladders.sites[&outside].unit.is_none());
+    assert!(!p.ladders.sites[&opening].subjects.contains(&HELD));
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER, HELD]);
+    let failed = BTreeMap::from([(outside, "binding")]);
+    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.ladders.sites[&opening].number(), 0);
+    assert_eq!(p.ladders.sites[&sibling].number(), 0);
+    assert!(p.trials.pending.is_empty());
+    assert_eq!(p.pins, BTreeSet::from([MOVING, HELD]));
+    let pin = p
+        .evidence
+        .iter()
+        .find(|r| r.get("key") == Some(&Value::Str(MOVING.to_string())))
+        .expect("settled wrap pin");
+    assert_eq!(pin.get("repair").unwrap().as_str(), Some("hard_pin"));
+    assert_eq!(pin.get("reason").unwrap().as_str(), Some("binding"));
+    assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+    assert_eq!(pin.get("lo"), Some(&json_u64(150)));
+    assert_eq!(pin.get("hi"), Some(&json_u64(151)));
+}
+
+/// The sibling and the opening are in one atomic unit. Co-location
+/// restores the opening before `undo_pinned` can see it as affected.
+/// The pending wrap must credit the sibling's repair.
+#[test]
+fn wp466_unit_repair_that_restores_a_wrapped_opening_gets_the_credit() {
+    let (mut p, mut table) = wrapped_unit(OTHER);
+    let opening = site(FILE, 10, 16);
+    let sibling = site(FILE, 140, 146);
+    table.lookups.entry(FILE.to_vec()).or_default().insert(
+        140,
+        vec![HoldRow {
+            class: HoldClass::HDep,
+            site: 140,
+            holder: Some(UnitRef::Keyed(OTHER)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(MOVING), kind: RouteKind::OrdNs }],
+        }],
+    );
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    let failed = BTreeMap::from([(sibling.clone(), "binding")]);
+    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.ladders.sites[&opening].number(), 0);
+    assert_eq!(p.ladders.sites[&sibling].number(), 0);
+    assert!(p.trials.pending.is_empty());
+    let pin = p
+        .evidence
+        .iter()
+        .find(|r| r.get("key") == Some(&Value::Str(MOVING.to_string())))
+        .expect("settled wrap pin");
+    assert_eq!(pin.get("repair").unwrap().as_str(), Some("co_location"));
+    assert_eq!(pin.get("reason").unwrap().as_str(), Some("binding"));
+    assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+    assert_eq!(pin.get("lo"), Some(&json_u64(140)));
+    assert_eq!(pin.get("hi"), Some(&json_u64(146)));
+}
+
+/// Only the outer row has guards. Processing the shorter row first
+/// would look for an insertion point that the wrap never needs.
+#[test]
+fn wp466_contained_row_with_the_same_start_needs_no_guards() {
+    use slip_model::edits::TokenRange;
+
+    let (_, mut table) = shared_opening();
+    table.declarations.get_mut(FILE).unwrap().push(Written {
+        lo: 25,
+        hi: 40,
+        keys: BTreeSet::from([MOVING]),
+        root_name: Some((10, 16)),
+        root_close: Some((90, 91)),
+    });
+    let row = table.declarations[FILE][0].clone();
+    assert!(!table.anchors[FILE].contains_key(&(25, 40)));
+    assert_eq!(
+        table.wrap_runs(FILE, &row, &row.keys),
+        Some(vec![[TokenRange { lo: 25, hi: 28 }, TokenRange { lo: 50, hi: 51 }]])
+    );
 }

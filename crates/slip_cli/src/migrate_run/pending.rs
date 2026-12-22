@@ -193,7 +193,7 @@ impl Group {
 /// to the order unit. No counter means the old, deferred reading.
 pub(crate) const APPLIED: &str = "m4.survey.pending_applied";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Survey {
     sites: Digest,
     applied: u64,

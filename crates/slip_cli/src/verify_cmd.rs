@@ -166,6 +166,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         0,
         migration,
         None,
+        None,
         err,
     )?;
 
@@ -218,10 +219,32 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     })
 }
 
+fn observation_args(
+    args: &mut Vec<OsString>,
+    store: &Store,
+    round: u64,
+    observe: Option<&slip_model::migrate::MigrateRule>,
+) -> Result<()> {
+    if let Some(rule) = observe {
+        use slip_model::migrate::MigrateRule;
+        let dir = crate::migrate_run::observations(store, round)?;
+        std::fs::create_dir(&dir).map_err(|e| input(format!("{}: {e}", dir.display())))?;
+        args.extend(["--migrate-sites-dir".into(), dir.into_os_string()]);
+        args.extend([
+            "--survey-from".into(),
+            MigrateRule::format_path(&rule.from).into(),
+            "--survey-to".into(),
+            MigrateRule::format_path(&rule.to).into(),
+        ]);
+    }
+    Ok(())
+}
+
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
     a: &VerifyArgs,
     store: &Store,
@@ -232,6 +255,7 @@ pub(crate) fn verify_pass(
     pre_round: u64,
     migration: bool,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
+    observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let closed_world = plan.closed_world
@@ -250,6 +274,7 @@ pub(crate) fn verify_pass(
         evidence.clear();
         worker.args.push("--verify-ladders".into());
     }
+    observation_args(&mut worker.args, store, a.round, observe)?;
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),

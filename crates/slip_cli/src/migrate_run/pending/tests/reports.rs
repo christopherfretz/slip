@@ -326,3 +326,79 @@ fn wp553_judge_restores_only_a_previously_applied_matching_group() {
         }
     });
 }
+
+#[test]
+fn wp553_adoption_checks_the_reader_sites_and_applied_count() {
+    use crate::migrate_run::blame;
+
+    with_sites(|store, sites| {
+        let mut row = shard(&Reader { sites: Some(sites), ..VERIFIED }, declared().rules_id());
+        row.counters.push(Counter { name: APPLIED.into(), value: 1 });
+        let mut survey = blame::Survey::default();
+        survey.observe(store, &row).unwrap();
+        survey.check_pending(&row);
+        assert_eq!(survey.pending(row.observer), Some(Survey { sites, applied: 1 }));
+
+        // An internal mismatch must reach the coordinator's status 70
+        // boundary, never become an absent or deferred group.
+        let rejects = |adopted: &Shard| {
+            assert!(std::panic::catch_unwind(|| survey.check_pending(adopted)).is_err());
+        };
+        row.counters.pop();
+        rejects(&row);
+        row.counters.push(Counter { name: APPLIED.into(), value: 1 });
+        row.pending_sites = Some(Digest([51; 32]));
+        rejects(&row);
+        row.pending_sites = None;
+        rejects(&row);
+        row.observer = Digest([52; 32]);
+        rejects(&row);
+        survey.observe(store, &row).unwrap();
+        survey.check_pending(&row);
+    });
+}
+
+#[test]
+fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
+    use crate::migrate_run::blame;
+
+    with_sites(|store, sites| {
+        let reader = Reader { sites: Some(sites), pending: Some("skipped"), ..VERIFIED };
+        let mut row = shard(&reader, declared().rules_id());
+        row.counters.push(Counter { name: APPLIED.into(), value: 1 });
+        let mut adopted = blame::Survey::default();
+        adopted.observe(store, &row).unwrap();
+        let original = [UnitTrack {
+            pending_sites: Survey::from_shard(&row),
+            observer: row.observer,
+            main_path: b"/a.cpp".to_vec(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::new(),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }];
+        for image in [image(16, 16, 0), image(8, 10, 2)] {
+            let mut report = report(std::slice::from_ref(&reader), &image);
+            report.set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
+            let check = |lookup: &dyn Fn(Digest) -> Option<Survey>| {
+                let input = JudgeInput {
+                    plan: PLAN,
+                    declared: DECLARED,
+                    round: 1,
+                    overlay: IMAGE,
+                    sites: &[],
+                };
+                judge(store, lookup, &report, &image, input, BTreeSet::new()).unwrap()
+            };
+            let (ordinary, from_tracks) = check(&survey(&original));
+            let (ladder, from_adoption) = check(&|id| adopted.pending(id));
+            assert_eq!(ordinary, ladder);
+            assert_eq!(format!("{from_tracks:?}"), format!("{from_adoption:?}"));
+            assert_eq!(from_tracks.accepts(), image.files[0].spans[0].pre_lo == 16);
+        }
+    });
+}
