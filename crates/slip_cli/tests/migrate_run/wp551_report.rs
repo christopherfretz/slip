@@ -84,7 +84,7 @@ fn check(two: bool) {
     let control = report(&summary).get("judged_control").unwrap();
     assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"));
     assert_eq!(get_str(control, "stop"), Some("published"));
-    assert_eq!(get_u64(control, "judgments"), Some(2));
+    assert_eq!(get_u64(control, "judgments"), Some(if two { 4 } else { 2 }));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let trial = control.get("withdrawal_trial").unwrap();
     let n = if two { 2 } else { 1 };
@@ -125,4 +125,61 @@ fn wp551_one_rejected_reader_costs_two_writes_and_three_entities() {
 #[test]
 fn wp551_two_independent_readers_share_one_judgment_and_have_separate_costs() {
     check(true);
+}
+
+// At three judgments the forward phase has no trial. The same recorded
+// lookup can be served by a named import, unless it changes a second reader.
+fn import_retreat(harm: bool) {
+    let root = test_root(if harm { "wp551-import-harm" } else { "wp551-import" });
+    let header = "namespace acme { int Name(double); }\nnamespace legacy { inline int Name(int){return 1;} }\nnamespace legacy { inline int other(){return 4;} }\nnamespace legacy { int extra(); }\n#define USE(acme) legacy::Name(42)\n";
+    let unrelated = if harm {
+        "#include \"def.h\"\nint Name(double); using namespace legacy; int result=Name(0.4);\n"
+    } else {
+        "#include \"def.h\"\nint reader();\n"
+    };
+    let (summary, text) = run_with_report(
+        &root,
+        "3",
+        "#include \"def.h\"\nint value=USE(arg);\n",
+        "stay legacy::other\n",
+        &[
+            ("def.h", header),
+            ("third.cpp", unrelated),
+            ("spare.cpp", "namespace legacy { int spare(); }\n"),
+        ],
+        &["--judged-control"],
+        |_| {},
+    );
+    let control = report(&summary).get("judged_control").unwrap();
+    assert_eq!(get_str(control, "stop"), Some("published"));
+    assert_eq!(get_str(control, "forward_stop"), Some("reserve"));
+    let trials = rows(control, "retreat_trials");
+    let retreat = control.get("retreat").unwrap();
+    let sites = rows(retreat, "tier1");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(get_str(&trials[0], "stage"), Some("site"));
+    assert_eq!(get_u64(control, "judgments"), Some(if harm { 3 } else { 2 }));
+    assert_eq!(patch.contains("using ::acme::Name;"), !harm);
+    if harm {
+        assert_eq!(get_str(&trials[0], "decision"), Some("regression"));
+        assert_eq!(get_str(&trials[1], "stage"), Some("file"));
+        assert!(sites.is_empty());
+        assert_eq!(rows(retreat.get("tier3").unwrap(), "readers").len(), 1);
+    } else {
+        assert_eq!(sites.len(), 1);
+        assert!(get_str(&sites[0], "text").unwrap().contains("using ::acme::Name;"));
+        assert!(get_str(sites[0].get("site").unwrap(), "path").unwrap().ends_with("def.h"));
+        assert!(text.contains("tier=1 observer="));
+        assert!(text.contains("using ::acme::Name;"));
+        assert!(rows(retreat.get("tier3").unwrap(), "readers").is_empty());
+    }
+}
+
+#[test]
+fn wp551_named_import_keeps_the_mover_when_forward_search_is_over() {
+    import_retreat(false);
+}
+#[test]
+fn wp551_import_that_breaks_a_different_reader_gives_way_to_file_withdrawal() {
+    import_retreat(true);
 }

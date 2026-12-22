@@ -12,6 +12,10 @@ use std::io::Write;
 pub(super) struct Report {
     control: Option<Value>,
     tier3: Option<Value>,
+    kept: Option<Value>,
+    offers: BTreeMap<super::Delta, Vec<Value>>,
+    tried: Vec<Value>,
+    sites: Vec<Value>,
 }
 
 fn movement(moved: usize, owned: &BTreeSet<Digest>) -> Value {
@@ -37,6 +41,40 @@ fn cost(files: &[&[u8]], entities: &BTreeSet<Digest>, writes: u64) -> Vec<(&'sta
 }
 
 impl Report {
+    pub(super) fn offer(
+        &mut self,
+        d: &super::Delta,
+        at: &super::Site,
+        slot: &super::Site,
+        text: &str,
+        readers: &BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>,
+    ) {
+        for &id in readers.keys() {
+            self.offers.entry(d.clone()).or_default().push(json_obj(vec![
+                ("observer", Value::Str(Digest(id).to_string())),
+                ("site", super::blame::location(at)),
+                ("insertion", super::blame::location(slot)),
+                ("text", Value::Str(text.to_owned())),
+            ]));
+        }
+    }
+
+    pub(super) fn reset(&mut self, units: &[super::Unit]) {
+        self.tier3 = None;
+        self.tried = units
+            .iter()
+            .flat_map(|u| &u.deltas)
+            .filter_map(|d| self.offers.get(d))
+            .flatten()
+            .cloned()
+            .collect();
+    }
+
+    pub(super) fn keep(&mut self) {
+        self.kept = self.tier3.take();
+        self.sites = std::mem::take(&mut self.tried);
+    }
+
     pub(super) fn begin(&mut self, c: &Control, owned: &BTreeSet<Digest>) {
         self.control.get_or_insert_with(|| {
             // Reconcile uses the uncapped placement evidence for applied
@@ -120,11 +158,12 @@ impl Report {
         let Value::Object(fields) = report else { return };
         let published = pass.winner.is_some();
         let moved = if published { pass.census.applied.len() } else { 0 };
-        let mut tier3 = self.tier3.unwrap_or_else(|| {
-            let mut empty = cost(&[], &BTreeSet::new(), 0);
-            empty.push(("readers", Value::Array(Vec::new())));
-            json_obj(empty)
-        });
+        let mut tier3 = if published { self.kept } else { self.tier3.or(self.kept) }
+            .unwrap_or_else(|| {
+                let mut empty = cost(&[], &BTreeSet::new(), 0);
+                empty.push(("readers", Value::Array(Vec::new())));
+                json_obj(empty)
+            });
         if let Value::Object(rows) = &mut tier3 {
             rows.push(("kept".into(), Value::Bool(published && pass.withdrawal_start.is_some())));
         }
@@ -132,6 +171,7 @@ impl Report {
             ("control", self.control.unwrap_or(Value::Null)),
             ("published", movement(moved, owned)),
             ("published_image", Value::Bool(published)),
+            ("tier1", Value::Array(self.sites)),
             ("tier3", tier3),
         ]);
         fields.push(("retreat".into(), retreat));
@@ -164,6 +204,19 @@ pub(in crate::migrate_run) fn text(out: &mut dyn Write, report: &Value) {
             count(image, "movers"),
             count(image, "stayers")
         );
+    }
+    for row in rows(retreat, "tier1") {
+        if let Some(site) = row.get("site") {
+            let _ = writeln!(
+                out,
+                "retreat tier=1 observer={} site={}..{}..{} import={}",
+                field(row, "observer"),
+                field(site, "path"),
+                count(site, "lo"),
+                count(site, "hi"),
+                field(row, "text")
+            );
+        }
     }
     if let Some(tier) = retreat.get("tier3") {
         let kept = tier.get("kept").and_then(Value::as_bool).unwrap_or(false);

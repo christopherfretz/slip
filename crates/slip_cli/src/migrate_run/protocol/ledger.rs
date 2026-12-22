@@ -68,7 +68,7 @@ impl Ledger {
         units
     }
 
-    fn merge(units: &mut Vec<Unit>, mut unit: Unit) {
+    pub(super) fn merge(units: &mut Vec<Unit>, mut unit: Unit) {
         // An intersecting pair of atomic units is itself indivisible.
         units.retain(|other| {
             if unit.deltas.is_disjoint(&other.deltas) {

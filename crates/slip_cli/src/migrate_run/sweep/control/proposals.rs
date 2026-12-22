@@ -41,6 +41,9 @@ fn insert(l: &Ladders, slots: &BTreeSet<Site>, kind: &'static str) -> Option<Del
 
 impl Engine<'_, '_> {
     fn install(&mut self, change: &Change, round: u64) -> Option<Delta> {
+        self.install_with_slot(change, round).map(|(delta, _)| delta)
+    }
+    fn install_with_slot(&mut self, change: &Change, round: u64) -> Option<(Delta, Option<Site>)> {
         let p = &mut *self.p;
         let (slots, kind) = match change {
             Change::Anchor(at, readers) => {
@@ -98,10 +101,10 @@ impl Engine<'_, '_> {
                 (slots, *kind)
             }
             Change::Step(at, rung, _) => {
-                return p.ladders.retry(at, rung).then(|| step(&p.ladders, at, rung));
+                return p.ladders.retry(at, rung).then(|| (step(&p.ladders, at, rung), None));
             }
         };
-        insert(&p.ladders, &slots, kind)
+        Some((insert(&p.ladders, &slots, kind)?, slots.into_iter().next()))
     }
 
     fn remove(&mut self, c: &Control, target: &Delta) -> bool {
@@ -369,5 +372,61 @@ impl Engine<'_, '_> {
                 }
             }
         }
+    }
+}
+
+// Only measured rows may request a retreat. For unedited text the range is
+// the recorded lookup selected by blame, never a name parsed from prose.
+impl Engine<'_, '_> {
+    pub(super) fn site_offers(&mut self, c: &Control) -> Vec<Unit> {
+        let m = &c.judgment.evidence;
+        m.frame.restore(self.p);
+        let rejected = c.rejected();
+        let targets: BTreeSet<_> = m
+            .requests
+            .iter()
+            .filter(|&(at, rows)| {
+                matches!(at, Site::Range(_))
+                    && rows.keys().any(|r| rejected.contains(r))
+                    && self.p.ladders.sites.get(at).is_some_and(|l| l.unit.is_none())
+                    && !self.p.ladders.dropped.contains_key(at)
+            })
+            .map(|(at, _)| at.clone())
+            .collect();
+        let cuts =
+            Rc::new(self.p.alias_cuts(&targets, &m.failures, &self.movers, Some(self.context)));
+        let mut units = vec![];
+        for at in targets {
+            let Site::Range(r) = &at else { continue };
+            let mut requests = m.requests[&at].clone();
+            requests.retain(|id, _| rejected.contains(id));
+            let change = if self.p.ladders.nominations.contains_key(r) {
+                Change::Anchor(at.clone(), requests.keys().copied().map(Digest).collect())
+            } else {
+                Change::Soft {
+                    at: at.clone(),
+                    kind: "old_spelling_alias",
+                    cuts: cuts.clone(),
+                    predicted: false,
+                }
+            };
+            let base = self.p.ladders.sites[&at].number() == 0;
+            let Some((d, Some(slot))) = self.install_with_slot(&change, m.verdict.verify_round)
+            else {
+                continue;
+            };
+            let Rung::Write { pieces, .. } = self.p.ladders.sites[&slot].chosen() else { continue };
+            let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice() else { continue };
+            let text = String::from_utf8_lossy(bytes);
+            self.retreat_report.offer(&d, &at, &slot, &text, &requests);
+            self.changes.entry(d.clone()).or_insert(change);
+            let mut unit = Unit::one(d);
+            if !base {
+                unit.deltas.insert(self.remember_step(&at, Rung::Base));
+            }
+            unit.requesters = requests;
+            units.push(unit);
+        }
+        units
     }
 }

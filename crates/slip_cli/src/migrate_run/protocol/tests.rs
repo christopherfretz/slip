@@ -47,6 +47,8 @@ struct Lab {
     offers: Vec<Vec<Unit>>,
     files: [u8; 32],
     retreat: Option<u32>,
+    soft: Vec<Unit>,
+    file_bits: BTreeMap<Digest, u32>,
     refused: bool,
     retry_answer: Option<Retry<u32>>,
     gate_block: Option<u32>,
@@ -64,6 +66,8 @@ impl Lab {
             offers,
             files: [0; 32],
             retreat: None,
+            soft: vec![],
+            file_bits: BTreeMap::new(),
             refused: false,
             retry_answer: None,
             gate_block: None,
@@ -152,7 +156,25 @@ impl Driver for Lab {
         }
         Ok((!self.refused).then(|| self.image(bits)))
     }
-    fn retreat(&mut self, _: &TestControl) -> Result<Option<Image>, Infallible> {
+    fn site_retreat(&mut self, _: &TestControl) -> Vec<Unit> {
+        self.soft.clone()
+    }
+    fn retreat(
+        &mut self,
+        c: &TestControl,
+        sites: &[Unit],
+        readers: &Readers,
+    ) -> Result<Option<Image>, Infallible> {
+        if !self.file_bits.is_empty() || readers.is_empty() {
+            let mut bits = c.image.bits;
+            for d in sites.iter().flat_map(|u| &u.deltas) {
+                bits |= flag(d);
+            }
+            for reader in readers {
+                bits |= self.file_bits[reader];
+            }
+            return Ok(Some(self.image(bits)));
+        }
         Ok(self.retreat.map(|n| self.image(n)))
     }
     fn compound(
@@ -887,4 +909,87 @@ fn wp551_publication_rechecks_plan_overlay_and_declaration_after_judgment() {
             assert_eq!(out.control.unwrap().id, lab.judged[0]);
         }
     }
+}
+
+#[test]
+fn wp551_site_before_file_and_last_judgment_for_files() {
+    for budget in [2, 3, 40] {
+        let mut lab = Lab::new(|bits| one(reader(bits != 0, 0, bits)), vec![]);
+        lab.soft = vec![unit(0)];
+        lab.file_bits.insert(digest(0), 2);
+        let first = lab.image(0);
+        let out = run(&mut lab, first, Readers::from([digest(0)]), budget, 6).unwrap();
+        assert_eq!(out.stop, Stop::Published);
+        assert_eq!(out.judgments, 2);
+        assert_eq!(out.withdrawal_trial.is_some(), budget == 2);
+        assert_eq!(out.control.unwrap().image.bits, if budget == 2 { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn wp551_regressing_site_is_isolated_and_file_withdrawal_keeps_the_safe_half() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, bits)),
+                (digest(1), reader(bits & (2 | 8) != 0, 1, bits)),
+                (digest(2), reader(bits & 2 == 0, 2, bits)),
+            ])
+        },
+        vec![],
+    );
+    lab.soft = vec![unit(0), unit(1)];
+    lab.file_bits = BTreeMap::from([(digest(0), 4), (digest(1), 8)]);
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.retreat_trials[0].decision, "regression");
+    assert_eq!(out.retreat_trials[1].decision, "kept");
+    let files = out.retreat_trials.iter().find(|t| t.stage == "file").unwrap();
+    assert_eq!(files.files, Readers::from([digest(1)]));
+    assert_eq!(files.before, files.files);
+    assert_eq!(out.control.unwrap().image.bits, 9);
+}
+
+#[test]
+fn wp551_shrink_keeps_a_needed_unit_and_returns_a_redundant_one_only_after_judgment() {
+    for needed in [true, false] {
+        let mut lab = Lab::new(
+            move |bits| one(reader(bits & 1 != 0 && (!needed || bits & 2 != 0), 0, bits)),
+            vec![],
+        );
+        lab.soft = vec![unit(0), unit(1)];
+        let out = lab.go();
+        assert_eq!(out.stop, Stop::Published);
+        let trials = &out.retreat_trials;
+        assert_eq!(trials[0].stage, "site");
+        assert_eq!(trials[1].stage, "shrink");
+        assert_eq!(trials[1].decision, "regression");
+        assert_eq!(trials[2].decision, if needed { "regression" } else { "kept" });
+        assert_eq!(out.judgments, 4);
+        let c = out.control.unwrap();
+        assert_eq!(c.image.bits, if needed { 3 } else { 1 });
+        assert_eq!(c.id, lab.judged[if needed { 1 } else { 3 }]);
+    }
+}
+
+#[test]
+fn wp551_withdrawal_that_regresses_a_reader_with_no_improvement_is_discarded() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(false, 0, bits)),
+                (digest(1), reader(bits == 0, 1, bits)),
+            ])
+        },
+        vec![],
+    );
+    lab.file_bits.insert(digest(0), 1);
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Rejected);
+    let trial = &out.retreat_trials[0];
+    assert_eq!(trial.decision, "regression");
+    assert_eq!(trial.before, Readers::from([digest(0)]));
+    assert_eq!(trial.after, Readers::from([digest(0), digest(1)]));
+    assert_ne!(trial.image, Some(trial.control));
+    assert_eq!(out.control.unwrap().id, trial.control);
 }
