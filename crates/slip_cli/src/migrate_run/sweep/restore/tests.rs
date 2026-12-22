@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, fs};
 
 const OTHER: Digest = Digest([8; 32]);
 
-fn fixture(test: impl FnOnce(Input<'_>, Trials, Evidence)) {
+pub(in crate::migrate_run::sweep) fn fixture(test: impl FnOnce(Input<'_>, Trials, Evidence)) {
     let dir = crate::case_scratch::Scratch::in_temp("wp529-restore").unwrap();
     let store = Store::open(&dir, Access::Exclusive).unwrap();
     let opts = "migrate run --plan abc --owned /s --from legacy --to acme --site-ladders --judge-rounds 8 --passes 2";
