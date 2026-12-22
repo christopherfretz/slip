@@ -225,7 +225,8 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
         Some(o) => {
             let files_id =
                 store.publish_blob(&o.to_bytes()).map_err(|e| store_failure(store.root(), &e))?;
-            let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+            let extra =
+                JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
             pool::run_with(
                 &store,
                 &id,

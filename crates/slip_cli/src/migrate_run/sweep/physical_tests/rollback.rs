@@ -178,7 +178,7 @@ fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
             p.pins.insert(MOVING);
         }
         p.step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(cx));
-        let report = p.report(1, None);
+        let report = p.report(1, None, &p.held);
         let counts = report.get("hard_pin_no_candidate_by_class").unwrap();
         assert_eq!(counts.get("spell_rejected"), (!already_pinned).then(|| json_u64(1)).as_ref());
     }

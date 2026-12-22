@@ -49,7 +49,8 @@ use slip_model::container::{Reader, TRAILER_LEN};
 use slip_model::declared::Declared;
 use slip_model::hash::content_digest;
 use slip_model::{
-    Digest, EditSet, Overlay, Phase, Plan, RunRecord, Shard, Transform, TransformResult, formats,
+    Digest, EditSet, ImageObject, Overlay, Phase, Plan, RunRecord, Shard, Transform,
+    TransformResult, formats,
 };
 
 /// The text of `VERSION`: 2 since the lock is taken through claims and
@@ -1472,6 +1473,8 @@ pub enum Object {
     Overlay,
     /// `results/<result id>.rslt`, kind `RSLT`.
     Result,
+    /// `images/<image id>.imag`, kind `IMAG` (`spec/edits.md` §8, M4; WP-464).
+    Image,
 }
 
 impl Object {
@@ -1482,6 +1485,7 @@ impl Object {
             Object::EditSet => "edits",
             Object::Overlay => "overlays",
             Object::Result => "results",
+            Object::Image => "images",
         }
     }
 
@@ -1492,6 +1496,7 @@ impl Object {
             Object::EditSet => "edts",
             Object::Overlay => "ovly",
             Object::Result => "rslt",
+            Object::Image => "imag",
         }
     }
 
@@ -1502,6 +1507,7 @@ impl Object {
             Object::EditSet => *b"EDTS",
             Object::Overlay => *b"OVLY",
             Object::Result => *b"RSLT",
+            Object::Image => *b"IMAG",
         }
     }
 
@@ -1514,6 +1520,7 @@ impl Object {
             Object::EditSet => EditSet::VERSION,
             Object::Overlay => Overlay::VERSION,
             Object::Result => TransformResult::VERSION,
+            Object::Image => ImageObject::VERSION,
         }
     }
 }

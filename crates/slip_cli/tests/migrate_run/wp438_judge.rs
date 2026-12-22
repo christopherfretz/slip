@@ -32,7 +32,19 @@ pub(super) fn run_with_options(
     additional: &[(&str, &str)],
     options: &[&str],
 ) -> Value {
-    run_configured(root, limit, source, policy, additional, options, |_| {})
+    run_with_standard(root, limit, source, policy, additional, options, "c++20")
+}
+
+pub(super) fn run_with_standard(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    standard: &str,
+) -> Value {
+    run_fixture(root, limit, source, policy, additional, (options, standard), |_| {})
 }
 
 pub(super) fn run_configured(
@@ -42,6 +54,18 @@ pub(super) fn run_configured(
     policy: &str,
     additional: &[(&str, &str)],
     options: &[&str],
+    configure: impl FnOnce(&Path),
+) -> Value {
+    run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
+}
+
+fn run_fixture(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    (options, standard): (&[&str], &str),
     configure: impl FnOnce(&Path),
 ) -> Value {
     let src = root.join("src");
@@ -61,7 +85,7 @@ pub(super) fn run_configured(
             units.push(path);
         }
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     configure(&cdb);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     if !limit.is_empty() {

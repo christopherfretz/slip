@@ -161,6 +161,11 @@ impl Physical {
         unwritable
     }
 
+    /// Diagnostic name for a stay and the pin that caused it.
+    pub fn label(&self, key: &Digest) -> Option<&str> {
+        self.labels.get(key).map(String::as_str)
+    }
+
     /// Potential calls outside the compilation database supply no repair.
     pub fn reach_lost(&self, stays: &dyn Fn(&Digest) -> bool) -> Vec<super::AdlReachLost> {
         super::collect_reach(
