@@ -4333,6 +4333,46 @@ mod tests {
     }
 
     #[test]
+    fn wp511_unpublished_round_drops_an_alias_still_in_the_last_bank() {
+        // A failed final gate clears the edit set but can leave the
+        // declaration of the last bank, including both import keys.
+        let root = content_digest(b"legacy");
+        let keys = slip_digest::forwarder_keys(
+            root,
+            root,
+            &slip_model::keys::Name::Identifier(b"Name".to_vec()),
+            content_digest(b"Name"),
+        );
+        let created = BTreeSet::from(keys);
+        assert_eq!(created.len(), 2);
+        let bank =
+            Declared::new(vec![], vec![], created.iter().copied().collect(), vec![]).unwrap();
+        let alias = json_obj(vec![
+            ("text", Value::Str("namespace legacy { using ::acme::Name; }".into())),
+            ("created", Value::Array(keys.iter().map(|key| Value::Str(key.to_string())).collect())),
+        ]);
+        for published in [true, false] {
+            let mut last = json_obj(vec![("aliases", Value::Array(vec![alias.clone()]))]);
+            reconcile_published_aliases(&mut last, published, Some(&bank), &created, &[], 2);
+            let listed = last.get("aliases").unwrap().as_array().unwrap();
+            if published {
+                assert_eq!(listed, std::slice::from_ref(&alias));
+                assert!(last.get("dropped_aliases").is_none());
+            } else {
+                assert!(listed.is_empty());
+                let [dropped] = last.get("dropped_aliases").unwrap().as_array().unwrap() else {
+                    panic!("{last:?}")
+                };
+                assert_eq!(dropped.get("created"), alias.get("created"));
+                assert_eq!(dropped.get("text"), alias.get("text"));
+                assert_eq!(dropped.get("pass"), Some(&json_u64(2)));
+                assert!(dropped.get("replay").is_none());
+                assert!(dropped.get("action").is_none());
+            }
+        }
+    }
+
+    #[test]
     fn wp464_corpus_assertion_detects_a_different_overlay() {
         use slip_model::overlay::{Content, OverlayFile};
         let root = crate::case_scratch::Scratch::in_test_root_or_temp("m4-corpus")

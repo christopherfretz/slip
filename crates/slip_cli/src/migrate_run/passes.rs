@@ -998,6 +998,30 @@ mod tests {
     }
 
     #[test]
+    fn wp511_forced_undo_marks_only_the_discarded_pass_undone() {
+        let bound = 10;
+        for (sweeps, expected) in [(bound - 2, "stepped_back"), (bound - 1, "undone")] {
+            let mut frames = vec![frame(), frame()];
+            let mut log = Log { sweeps, ..Log::default() };
+            for pass in 1..=2 {
+                log.rows.push(json_obj(vec![
+                    ("pass", json_u64(pass)),
+                    ("state", Value::Str("banked".into())),
+                ]));
+            }
+            let hits = BTreeSet::from([Origin { pass: 1, site: at(4), rung: 1 }]);
+            assert_eq!(
+                respond(&mut frames, &mut log, &hits, &BTreeSet::new(), bound),
+                Some((1, expected == "undone"))
+            );
+            assert_eq!(frames.len(), 1);
+            let [first, second] = log.rows.as_slice() else { panic!("{:?}", log.rows) };
+            assert_eq!(first.get("state").and_then(Value::as_str), Some("banked"));
+            assert_eq!(second.get("state").and_then(Value::as_str), Some(expected));
+        }
+    }
+
+    #[test]
     fn wp476_two_replays_then_undo_the_unit_and_list_every_dropped_origin() {
         let mut frames = vec![frame(), frame()];
         let mut log = Log::default();
