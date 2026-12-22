@@ -108,3 +108,72 @@ fn wp544_no_verdict_is_rejected_even_without_a_finding() {
     assert!(after.rejected(&A, &verdict));
     assert!(after.rejected(&Digest([5; 32]), &verdict));
 }
+
+fn pin(id: usize, key: Digest) -> Element {
+    Element {
+        retained: None,
+        unavailable: None,
+        birth: BTreeSet::new(),
+        requesters: BTreeMap::new(),
+        change: None,
+        id,
+        round: 1,
+        origin: Origin::Reader(A),
+        source: Value::Null,
+        evidence_round: 1,
+        kind: "pin",
+        keys: BTreeSet::from([key]),
+        edges: BTreeMap::new(),
+        signals: blame::Signals::default(),
+        skipped: Value::Array(vec![]),
+        text: Value::Null,
+        generation: 0,
+        cause: None,
+        state: "trial",
+        harmed: BTreeSet::new(),
+        grew: false,
+        progress: false,
+        deferred: false,
+        reapplied: 0,
+        isolation: None,
+    }
+}
+
+#[test]
+fn wp544_pin_trial_lists_only_files_with_its_keys() {
+    let files = [b"/main".to_vec(), b"/header".to_vec()];
+    let changed = Paths::from(files.clone());
+    let pins = [pin(5, B), pin(6, C)];
+    for input in [0, 1] {
+        let before = frame(&[input]);
+        let mut after = frame(&[input]);
+        after.rejected.insert(A);
+        after.subjects.insert(files[0].clone(), BTreeSet::from([B]));
+        after.subjects.insert(files[1].clone(), BTreeSet::from([C]));
+        let trials = pins.each_ref().map(|e| {
+            assert!(e.is_pin());
+            Trial::ledger(e, &BTreeSet::new(), false, &changed, &after, &before)
+        });
+        for (trial, file) in trials.iter().zip(&files) {
+            assert_eq!(trial.files, Paths::from([file.clone()]));
+        }
+
+        // The other pin alone cannot explain this reader's regression.
+        let report =
+            |batch: &[Trial]| document(&BTreeSet::from([A]), &after, Some((1, &before)), batch);
+        let other = report(std::slice::from_ref(&trials[1 - input]));
+        assert_eq!(other.get("regressions"), Some(&Value::Int(1)));
+        assert_eq!(other.get("regression_without_difference"), Some(&Value::Int(1)));
+        assert_eq!(other.get("single_suspect"), Some(&Value::Int(0)));
+        assert_eq!(other.get("largest_suspect_set"), Some(&Value::Int(0)));
+        assert!(rows(&rows(&other, "readers")[0], "suspects").is_empty());
+
+        // With both pins in the batch, only the one writing this input qualifies.
+        let both = report(&trials);
+        assert_eq!(both.get("regressions"), Some(&Value::Int(1)));
+        assert_eq!(both.get("regression_without_difference"), Some(&Value::Int(0)));
+        assert_eq!(both.get("single_suspect"), Some(&Value::Int(1)));
+        assert_eq!(both.get("largest_suspect_set"), Some(&Value::Int(1)));
+        assert_eq!(rows(&rows(&both, "readers")[0], "suspects"), [json_u64(input as u64)]);
+    }
+}
