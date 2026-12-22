@@ -444,13 +444,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         return Ok(status::USAGE);
     }
 
-    let complete_placement_population = plan.closed_world
-        && plan.excluded.is_empty()
-        && !selected.is_empty()
-        && selected.len() == plan.observers.len()
-        && tracks.iter().all(|track| track.round0_status == Status::Ok);
-    let mut placement_report =
-        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let round0_statuses: Vec<(&[u8], Status)> =
+        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    let population =
+        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |_| {
+            placement::ExcludedEvidence::None
+        });
+    let mut placement_report = placement::Report::new(a.placement_assumptions, population);
+    placement_report.write_disabled_notice(err);
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -666,6 +667,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 for t in &mut tracks {
                     t.refuse(reason.clone());
                 }
+                write_round_record(a.rounds_dir.as_deref(), &rs)?;
                 rounds.push(rs);
                 "fold_error".clone_into(&mut final_stop_reason);
                 final_edit_set = None;
@@ -1105,6 +1107,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
+            write_store_file_atomic(
+                &store,
+                &format!("stay-explain.{round}"),
+                stay_explain_text(&reported).as_bytes(),
+            )?;
             if !result.frozen.is_empty() {
                 let explanation = &mut reported.frozen_explain;
                 explanation.observers.extend(result.frozen);
@@ -1117,7 +1124,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     explanation.to_text().as_bytes(),
                 )?;
             }
-            sweep_pins.extend(result.shared_writes);
+            // Match the shared resets admitted to this image by the judge.
+            sweep_pins.extend(sweep::shared_writes(&result.held));
             sweep_pins.extend(result.withdrawn);
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
@@ -1649,9 +1657,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
-        if stop_reason == "continue" {
-            write_round_record(a.rounds_dir.as_deref(), &rs)?;
-        }
+        // Preserve the attempt even if building or publishing its image
+        // fails. A completed run without changes projects this record below.
+        write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
 
         // Re-fold guard pins before applying the image. On a pin or round
@@ -1745,6 +1753,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
+            if a.assert_flatten_i4 {
+                verify_corpus_flatten_i4(&store, edit_set, &built)?;
+            }
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
             for f in &built.files {
                 if f.post.content != f.pre.content {
@@ -1756,29 +1767,24 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     vfs_entries.push((f.path.clone(), real_blob));
                 }
             }
-            if !a.site_ladders && !changed_files.is_empty() {
-                let fold = final_fold.as_ref().ok_or_else(|| {
-                    Failure::Input(
-                        "migrate run: internal error: published edits without a final fold".into(),
-                    )
-                })?;
-                check_mover_writes(&fold.mover_units, edit_set)?;
-            }
-            if let Some(patch_path) = &a.patch
-                && let Some(refused) =
-                    write_patch(&store, &built, patch_path, a.relative_to.as_deref())
-                        .map_err(crate::transform::failure)?
-            {
-                let (name, _) = crate::transform::apply::refused_name(&refused);
-                return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
-            }
-            if let Some(vfs_path) = &a.vfs {
-                let text = format_vfs_overlay(&vfs_entries)?;
-                write_file_atomic(vfs_path, text.as_bytes())?;
-            }
-            if let Some((decl_path, decl)) = declared {
-                write_file_atomic(decl_path, &decl.to_bytes())?;
-            }
+            publish_files(
+                edit_set,
+                final_fold.as_ref(),
+                &vfs_entries,
+                a.vfs.as_deref(),
+                declared,
+                || {
+                    if let Some(patch_path) = &a.patch
+                        && let Some(refused) =
+                            write_patch(&store, &built, patch_path, a.relative_to.as_deref())
+                                .map_err(crate::transform::failure)?
+                    {
+                        let (name, _) = crate::transform::apply::refused_name(&refused);
+                        return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
+                    }
+                    Ok(())
+                },
+            )?;
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.
@@ -1892,9 +1898,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
             if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
         });
+    let assumptions_suffix =
+        placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -2107,6 +2115,85 @@ fn residue_readers(set: &EditSet, tracks: &[UnitTrack]) -> BTreeMap<Vec<u8>, BTr
             (path.clone(), readers.collect())
         })
         .collect()
+}
+
+/// Verifies Invariant I4 (`spec/edits.md` §8, M4; WP-464) on a corpus run's
+/// accepted edit set and built overlay when `--assert-flatten-i4` is set:
+/// composes the first pass with F(0), checks sequential apply,
+/// and checks every edited file byte for byte against the overlay's blobs.
+fn verify_corpus_flatten_i4(
+    store: &Store,
+    edit_set: &EditSet,
+    overlay: &slip_model::Overlay,
+) -> Result<()> {
+    let base = EditSet::original_image(edit_set.plan, edit_set.transform);
+    let flat = slip_apply::flatten::flatten(&base, edit_set, 1, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: flatten failed: {e:?}")))?;
+    slip_apply::flatten::assert_i4(&base, edit_set, &flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: {e:?}")))?;
+    let flat_built = slip_apply::flatten::build_flat(&flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: build_flat failed: {e:?}")))?;
+    let flat_blobs: BTreeMap<Digest, &[u8]> =
+        flat_built.blobs.iter().map(|(id, bytes)| (*id, bytes.as_slice())).collect();
+    let flat_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        flat_built.overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let ov_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let mut all_paths: BTreeSet<&[u8]> = BTreeSet::new();
+    all_paths.extend(ov_by_path.keys().copied());
+    all_paths.extend(flat_by_path.keys().copied());
+    for path in all_paths {
+        let ov_bytes: Vec<u8> = match ov_by_path.get(path) {
+            Some(ov_file) => store
+                .read_blob(&ov_file.post.content)
+                .map_err(|e| commands::store_failure(store.root(), &e))?
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: overlay blob {} for {} missing from store",
+                        ov_file.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?,
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        let flat_bytes: Vec<u8> = match flat_by_path.get(path) {
+            Some(ff) => flat_blobs
+                .get(&ff.post.content)
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: flat blob {} missing for {}",
+                        ff.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?
+                .to_vec(),
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        if ov_bytes != flat_bytes {
+            let diff = ov_bytes
+                .iter()
+                .zip(&flat_bytes)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| ov_bytes.len().min(flat_bytes.len()));
+            return Err(Failure::Input(format!(
+                "assert-flatten-i4: I4 violated on {}: overlay len {}, flat len {}, first diff at byte {diff}",
+                String::from_utf8_lossy(path),
+                ov_bytes.len(),
+                flat_bytes.len()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Every reader of each listed file is in the final fold's frozen set.
@@ -2801,7 +2888,7 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
     let run = pool::run_with(
         store,
         plan_id,
@@ -3141,6 +3228,34 @@ fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
     json::write_pretty(&doc).map_err(|e| Failure::Input(format!("vfs overlay: {e}")))
 }
 
+/// Check the final write subjects before any of the public outputs.
+/// Every changed file has one VFS entry, even without a requested VFS.
+fn publish_files(
+    set: &EditSet,
+    final_fold: Option<&FoldOutput>,
+    entries: &[(Vec<u8>, PathBuf)],
+    vfs: Option<&Path>,
+    declared: Option<(&PathBuf, Declared)>,
+    patch: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !entries.is_empty() {
+        let fold = final_fold.ok_or_else(|| {
+            Failure::Input(
+                "migrate run: internal error: published edits without a final fold".into(),
+            )
+        })?;
+        check_mover_writes(&fold.mover_units, set)?;
+    }
+    patch()?;
+    if let Some(path) = vfs {
+        write_file_atomic(path, format_vfs_overlay(entries)?.as_bytes())?;
+    }
+    if let Some((path, decl)) = declared {
+        write_file_atomic(path, &decl.to_bytes())?;
+    }
+    Ok(())
+}
+
 fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()> {
     let Some(dir) = rounds_dir else { return Ok(()) };
     let path = dir.join(format!("round-{}.json", rs.round));
@@ -3336,30 +3451,6 @@ fn phase_val(m: &PhaseMetrics) -> Value {
         ("peak_rss_max", json_u64(m.peaks.max)),
         ("peak_rss_sum", json_u64(m.peaks.sum)),
     ])
-}
-
-fn census_json(
-    final_fold: Option<&FoldOutput>,
-    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
-    unpublished: Option<&Unpublished<'_>>,
-) -> Value {
-    if let Some(stopped) = unpublished {
-        return stopped.census().json();
-    }
-    let Some(fold) = final_fold else { return Value::Null };
-    let mut value = stayer_census(fold, pinned_by).json();
-    if let (Some(table), Value::Object(fields)) = (&fold.physical, &mut value) {
-        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
-        fields.push((
-            "written_declarations".to_owned(),
-            json_obj(vec![
-                ("movers", json_u64(yes)),
-                ("stayers", json_u64(no)),
-                ("moved_pct", moved_pct_json(yes, no)),
-            ]),
-        ));
-    }
-    value
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3575,6 +3666,17 @@ fn policy_report_json(fold: &FoldOutput, unpublished: Option<&Unpublished<'_>>) 
     Value::Array(entries)
 }
 
+fn census_json(
+    fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    unpublished: Option<&Unpublished<'_>>,
+) -> Value {
+    unpublished.map_or_else(
+        || fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
+        |s| s.census(fold).json(),
+    )
+}
+
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
@@ -3608,7 +3710,9 @@ fn stayer_census(
         }
     }
     let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
-    StayerCensus { movers, stayers, by_rule, pinned }
+    let written =
+        fold.physical.as_ref().map(|table| table.census(&fold.mover_units, &fold.stayer_units));
+    StayerCensus { written, movers, stayers, by_rule, pinned }
 }
 
 /// `movers / (movers + stayers)` in percent, to one decimal (WP-404); null with neither.
@@ -3810,6 +3914,100 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wp464_corpus_assertion_detects_a_different_overlay() {
+        use slip_model::overlay::{Content, OverlayFile};
+        let root = crate::case_scratch::Scratch::in_test_root_or_temp("m4-corpus")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let file = root.join("a.cc");
+        fs::write(&file, b"abc").unwrap();
+        let id = content_digest(b"abc");
+        let mut set = EditSet::original_image(id, id);
+        set.flat = None;
+        set.files.push(slip_model::FileRef {
+            path: file.as_os_str().as_bytes().to_vec(),
+            size: 3,
+            content: id,
+        });
+        set.edits.push(slip_model::editset::Edit {
+            file: 0,
+            lo: 1,
+            hi: 2,
+            pieces: vec![slip_model::edits::Piece::Literal(b"x".to_vec())],
+            subjects: Vec::new(),
+            tiers: slip_model::edits::tiers::T0,
+            macro_site: None,
+            notes: Vec::new(),
+            observers: 1,
+            votes: 1,
+            first: vec![id],
+        });
+        let bytes = Content { size: 3, content: id };
+        let mut overlay = slip_model::Overlay {
+            edits: id,
+            files: vec![OverlayFile {
+                path: file.as_os_str().as_bytes().to_vec(),
+                pre: bytes,
+                post: bytes,
+                spans: Vec::new(),
+            }],
+            spellings: Vec::new(),
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        overlay.files[0].post.content = store.publish_blob(b"axc").unwrap();
+        verify_corpus_flatten_i4(&store, &set, &overlay).unwrap();
+        overlay.files[0].post.content = store.publish_blob(b"abc").unwrap();
+        let Err(Failure::Input(reason)) = verify_corpus_flatten_i4(&store, &set, &overlay) else {
+            panic!("different image passed I4");
+        };
+        assert!(
+            reason.contains("assert-flatten-i4: I4 violated")
+                && reason.contains("first diff at byte 1"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn wp496_corrupt_mover_stops_publication_before_the_patch() {
+        let set = publication::tests::golden_set();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let first = set.edits[0].subjects[0];
+        let mut fold = issues::tests::fold_with_movers(&[first]);
+        fold.mover_units.push(content_digest(b"unwritten"));
+        let mut written = false;
+        let result = publish_files(&set, Some(&fold), &entries, None, None, || {
+            written = true;
+            Ok(())
+        });
+        assert!(!written);
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("2 reported movers, 1 covered by final writes"))
+        );
+        fold.mover_units.pop();
+        publish_files(&set, Some(&fold), &entries, None, None, || {
+            written = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(written);
+    }
+
+    #[test]
+    fn wp496_changed_files_require_a_final_fold() {
+        let set = publication::tests::golden_set();
+        let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
+        let result = publish_files(&set, None, &entries, None, None, || panic!("unchecked patch"));
+        assert!(
+            matches!(result, Err(Failure::Input(e)) if e.contains("published edits without a final fold"))
+        );
+        publish_files(&set, None, &[], None, None, || Ok(())).unwrap();
+    }
+
     pub(super) fn track() -> UnitTrack {
         UnitTrack {
             observer: content_digest(b"observer"),
@@ -3934,6 +4132,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         assert_eq!(
             unvouched_edit(&set, &explanation, std::slice::from_ref(&failed)),
