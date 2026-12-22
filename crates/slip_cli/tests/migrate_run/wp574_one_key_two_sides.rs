@@ -587,3 +587,5 @@ fn wp574_tu_local_functions_of_one_name_are_two_entities() {
         assert_eq!(image.verdict, "not_verified");
     });
 }
+
+mod zz_tie_in_linkage_block;
