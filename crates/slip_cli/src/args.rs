@@ -1569,6 +1569,7 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     expanded
 }
 
+#[allow(clippy::too_many_lines, reason = "flat flag parser for migrate run")]
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     let own = [

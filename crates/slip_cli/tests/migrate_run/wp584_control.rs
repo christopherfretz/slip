@@ -9,6 +9,8 @@ const JUDGED: &[&str] = &["--judged-control"];
 
 fn control(summary: &Value) -> &Value {
     assert_eq!(get_u64(summary, "pins_added"), Some(0));
+    // The control plans once, whatever it finds.
+    assert_eq!(rows(summary, "rounds").len(), 1);
     let c = report(summary).get("judged_control").unwrap();
     assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{c:?}");
     assert_eq!(get_u64(c, "reader_retries"), Some(0));
@@ -152,4 +154,208 @@ fn wp584_a_split_entity_rejects_its_reader() {
         assert_eq!(get_str(issue, "name"), Some("legacy::f()"));
         assert_eq!(issue.get("pin"), Some(&Value::Null));
     });
+}
+
+/// Two directives claim one name under this rule, so one reader has no plan
+/// at all. It is judged and rejected. The other readers go on to their own
+/// answers, and only the missing plan holds back the image.
+#[test]
+fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
+    let directives = "using namespace legacy;\nusing namespace sys;\n";
+    let header = "namespace legacy { namespace sys { int f(); } }\n";
+    let definition = "#include \"a.h\"
+namespace legacy { namespace sys { int f() { return 7; } } }
+";
+    let user = "#include \"a.h\"
+namespace other { namespace msys { int f(); } }
+using namespace legacy;
+using namespace other;
+int q() { return sys::f(); }
+namespace legacy { namespace sys { int moved() { return 2; } } }
+";
+    let extra = [("a.h", header), ("d.cpp", definition), ("n.cpp", user)];
+    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let run = |tag: &str, main: &str| {
+        let root = test_root(tag);
+        let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
+        let summary = run_with_options(&root, "20", &main, "", &extra, &options);
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+    };
+    let programs = [
+        ("global", format!("{directives}int g() {{ return f(); }}\n")),
+        ("qualuse", format!("{directives}int g() {{ return sys::f(); }}\n")),
+        (
+            "withext",
+            format!(
+                "namespace legacy {{ int h() {{ return 0; }} }}\n{directives}\
+                 int g() {{ return f() + h(); }}\n"
+            ),
+        ),
+    ];
+    for (name, main) in programs {
+        let (summary, patch) = run(&format!("wp584-unplanned-{name}"), &main);
+        let left = unpublished(&summary, &patch, "/m.cpp");
+        assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
+        assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
+        assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"], "{name}");
+    }
+    let (summary, patch) = run("wp584-unplanned-twin", "int g() { return legacy::sys::f(); }\n");
+    assert_eq!(get_str(control(&summary), "stop"), Some("published"));
+    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
+    for line in ["int q() { return legacy::msys::f(); }", "msys { int moved() { return 2; } } }"] {
+        assert!(patch.lines().any(|l| l.starts_with('+') && l.ends_with(line)), "{patch}");
+    }
+}
+
+/// The one reader of the program is rejected for no reason but that verify
+/// does not accept it. The summary names it, with the judge's findings.
+fn stopped_by_verify_alone(run: &Run, name: &str) {
+    let c = control(&run.summary);
+    let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
+    assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
+    assert_eq!(get_str(reader, "reasons"), Some("mismatch"), "{name}");
+    let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
+    assert!(kinds.contains(&Some("DerivedChanged")), "{name}: {kinds:?}");
+    // The search and the publication each refuse the image.
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
+    let why = c.get("unpublished").unwrap();
+    assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
+    let [unverified] = rows(c, "unverified") else { panic!("{name}: {c:?}") };
+    assert_eq!(unverified.get("accepted"), Some(&Value::Bool(false)), "{name}");
+    assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
+}
+
+const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
+
+fn c_linkage(name: &str, otherwise: u8) -> Run {
+    let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
+    let main = format!(
+        "#include \"dep/dep.h\"
+namespace legacy {{ extern \"C\" int cf(int x, int y) {{ return x + y; }} }}
+namespace app {{ template <class T> int f(T t) {{
+  if constexpr (requires {{ legacy::cf(t); }}) return {otherwise}; else return 4; }} }}
+int main() {{ return app::f(1); }}
+{UNRELATED}"
+    );
+    migrate(&format!("wp584-c-linkage-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+}
+
+/// The default argument of the C function's other declaration comes into
+/// view with the move, so a `requires` in a template changes its answer.
+/// The program returned 4, and the image that verify does not accept 3.
+#[test]
+fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
+    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
+}
+
+/// A STATED LIMIT, not wanted behaviour. This image is right, since both
+/// answers of the `requires` return 4. Verify sees the changed answer and
+/// not that nothing depends on it, so the control publishes nothing.
+#[test]
+fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
+    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
+}
+
+/// One overload is read-only and stays, so the set's other members cannot
+/// move away from it. The gate that all modes share refuses this one.
+#[test]
+fn wp584_a_set_of_which_a_part_stays_is_not_published() {
+    let dep = "namespace legacy { inline long h(long) { return 7; } }\n";
+    let main = format!(
+        "#include \"dep/dep.h\"
+namespace other {{ inline int h(double) {{ return 2; }} }}
+namespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}
+template <class T> int call(T (*)(T), long) {{ return 7; }}
+int call(int (*)(int), int) {{ return 8; }}
+int main() {{ return call(legacy::h, 1L); }}
+{UNRELATED}"
+    );
+    let run = migrate("wp584-part-stays", &main, &[("dep/dep.h", dep)], "", JUDGED, None);
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert_eq!(left.iter().filter(|(why, _)| *why == "finding").count(), 1, "{left:?}");
+    assert!(rows(control(&run.summary), "stopped_by_verify_alone").is_empty());
+}
+
+const TYPE: &str = "namespace legacy { struct A {}; }\n";
+const GENERIC: &str = "namespace legacy { template <class T> int f(T) { return 4; } }\n";
+const CALL: &str = "namespace legacy { template <class T> int call(T x) { return f(x); } }\n";
+const LATER: &str = "namespace legacy { inline int f(A) { return 9; } }\n";
+const STAY: &str = "stay legacy::call\nstay legacy::A\n";
+
+fn lookup(name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
+    let main = format!(
+        "#include \"dep/dep.h\"\n{TYPE}{}int main() {{ return legacy::call(legacy::A{{}}); }}\n",
+        parts.concat()
+    );
+    let tag = format!("wp584-lookup-{name}");
+    migrate(&tag, &main, &[("dep/dep.h", dep)], policy, JUDGED, None)
+}
+
+/// Only the argument's namespace leads the kept call to the later overload.
+/// With the overload moved it calls the generic one: 9 before, 4 after.
+#[test]
+fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
+    // The generic one is read-only, so the first image parses.
+    let run = lookup("read-only", &[CALL, LATER], GENERIC, STAY);
+    stopped_by_verify_alone(&run, "later overload");
+
+    // With the generic one moved as well, the kept call names nothing.
+    let run = lookup("later", &[GENERIC, CALL, LATER], "", STAY);
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
+}
+
+/// A STATED LIMIT, not wanted behaviour. Both programs have a right image,
+/// which returns 9 as they do. It needs a `using` declaration that lets the
+/// kept call find the moved template. The ladder loop adds one as a repair.
+/// The control only chooses among the steps of the sites, and has none here.
+#[test]
+fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
+    let run = lookup("type-moves", &[GENERIC, CALL, LATER], "", "stay legacy::call\n");
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
+
+    let run = lookup("earlier", &[GENERIC, LATER, CALL], "", STAY);
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
+}
+
+/// The type moves together with its overload, and the kept call still
+/// finds it. No reader is unverified, and the image is published.
+#[test]
+fn wp584_a_kept_call_that_keeps_its_overload_is_published() {
+    let run = lookup("both", &[CALL, LATER], GENERIC, "stay legacy::call\n");
+    let c = control(&run.summary);
+    assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
+    assert!(run.patch.contains("+namespace acme { inline int f(A)"), "{}", run.patch);
+    assert!(rows(c, "unverified").is_empty());
+}
+
+/// The twin: this reader is `unverified` for a pending ownership row that
+/// is no one's fault, and verify accepts its comparison. It publishes, and
+/// the summary lists the reader.
+#[test]
+fn wp584_a_reader_with_only_a_pending_ownership_row_is_accepted() {
+    let dep = "#ifdef Y_H
+#define DEP_SKIP_Y 1
+#endif
+#ifndef DEP_SKIP_Y
+#include \"missing.h\"
+namespace depns { int off(); }
+#endif
+namespace depns { void consume(int); }
+";
+    let other = "#define Y_H 1\n#include \"dep/d.h\"\nint main(){return 0;}\n";
+    let extra = [("b.cpp", other), ("dep/d.h", dep)];
+    let main = "namespace legacy { int spare(){return 1;} }\n";
+    let run = migrate("wp584-ownership", main, &extra, "", JUDGED, None);
+    let c = control(&run.summary);
+    assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
+    assert!(run.patch.contains("+namespace acme { int spare"), "{}", run.patch);
+    assert!(rows(c, "stopped_by_verify_alone").is_empty());
+    let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"));
+    assert_eq!(get_str(reader, "reasons"), Some("ownership"));
+    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }

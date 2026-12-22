@@ -125,6 +125,11 @@ struct Engine<'a, 'b> {
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
+    /// Steps that no image can take, with the last reason.
+    unavailable: BTreeMap<Delta, String>,
+    /// Readers that some whole image lost only because verify does not
+    /// accept them, with the reasons and rows of the last time.
+    stopped: compare::Stopped,
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
 }
@@ -167,7 +172,7 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
-        Ok(self.next_units(&c.judgment.evidence, ledger))
+        self.next_units(&c.judgment.evidence, ledger)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -179,6 +184,8 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 }
 
+// The caller plans again as often as it is asked to, and a search starts
+// afresh with each plan. The return type leaves no way to ask.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut p: Projection,
@@ -190,7 +197,7 @@ pub(super) fn run(
     declare: &Declare<'_>,
     driver: &mut Driver,
     err: &mut dyn Write,
-) -> Result<Outcome> {
+) -> Result<Box<ResultOfPass>> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
@@ -208,18 +215,23 @@ pub(super) fn run(
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
+        unavailable: BTreeMap::new(),
+        stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first =
-        if complete { engine.prepare(Some(first_id))? } else { Err("incomplete_verification") };
+    let first = if complete {
+        engine.prepare(Some(first_id))?
+    } else {
+        Err("incomplete_verification".into())
+    };
     let searched = match first {
         Ok(first) => {
             let readers = basis.selected.iter().map(|o| o.id.0).collect();
             Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
         }
-        Err(why) => Err(why),
+        Err(why) => Err(why.stop),
     };
-    let Engine { counts, judges, outside, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
     let mut trace = Value::Null;
@@ -230,10 +242,19 @@ pub(super) fn run(
             if let Value::Object(fields) = &mut trace {
                 let outside = outside.iter().map(|id| Value::Str(id.to_string())).collect();
                 fields.push(("outside_readers".into(), Value::Array(outside)));
+                let steps = unavailable.iter().map(|(delta, why)| {
+                    let (at, _) = &steps[delta];
+                    json_obj(vec![("site", blame::location(at)), ("why", Value::Str(why.clone()))])
+                });
+                fields.push(("unavailable_steps".into(), Value::Array(steps.collect())));
             }
             let mut stop = result.stop.as_str();
             if let Some(c) = result.control.take() {
                 let rejected = c.rejected();
+                if let Value::Object(fields) = &mut trace {
+                    let m = &c.judgment.evidence;
+                    fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+                }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
                 m.frame.restore(&mut p);
@@ -268,7 +289,7 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Outcome::Done(Box::new(pass)))
+    Ok(Box::new(pass))
 }
 
 /// Name the readers that kept the image from being published.

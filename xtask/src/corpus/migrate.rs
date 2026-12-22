@@ -1366,7 +1366,7 @@ fn execute_run(
         let inventory = probe.verify(
             layout,
             work_dir,
-            &migrate_store_dir,
+            migrate_store_dir,
             plan_id,
             selected_observers(&plan, &opts.only),
             summary.overlay_id.as_deref(),
