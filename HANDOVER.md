@@ -322,3 +322,26 @@ Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_ru
 * HashBuilderTest.cpp:273–274, ExprId(141157), all 411 observer inputs matched. At ec5500e90 the list is empty, exact false, NonBodyOccurrence, verdict Unknown. At a47d8ce95 it is exact with no inexact reason. DeclId(95018) is Deferred. DeclIds 125561, 125623, 125697, 125759, 125833 and 125895 are Unknown. Aggregate verdict **Unknown**. The reduced static member template reproduces the six Unknown holders even in the standalone form.
 * `crates/slip_digest/src/relax_str.rs:419` requires exact, nonempty and aggregate **Deferred**. Both probes fail that gate. Six relaxed instantiated bodies do not certify the primary template. Keep the Unknown rejection and the independent mixed-pack control at `probes/526-mixed-pack`. The front-end issue is filed. Wait for the static member template decay fix and the pin dependencies #414 and #419. Replay the exact observer first. No control-3 branch was built.
 
+
+## WP-511 · #371 · next after F
+
+`handover/wp511` **46551f6137124f947b8f897556cb01aa11ecbf8d** is the reviewed alias tip itself. There is **no resolved scratch merge** in this snapshot. The previous PR base is `work/530`. Rehearse against the actual top of F, then present the resolution before pushing anything. The following is a conflict map and proposal only.
+
+`git merge-tree --write-tree --name-only 46551f613 1e23e3be7` gives 12 conflicted files. Line numbers refer to the marker tree from that command. Unless prefixed otherwise, paths are under `crates/slip_cli`.
+
+| File and line | Reason and proposed resolution |
+| --- | --- |
+| `src/args.rs:659` | Main moved the site-ladders flag. Register it once and keep the alias opt-out. |
+| `src/migrate_run.rs:596` | Initialize the alias bank and the sweep trace. The bank counts only surviving published entries. |
+| `src/migrate_run/blame.rs:268` | Preserve kept pre/post component ranges for unedited names, with delivery false on these ordinary intervals. Keep main’s separate delivery records and bounds. |
+| `src/migrate_run/repairs.rs:417,434` | Use current coordinates and retain the direct-key set for audit. Enrich the existing record with import metadata, created sites and spelling. Check the returned Choice against F2. |
+| `src/migrate_run/sweep.rs:757` | Audit the proposed element before the forwarder/alias early continue. A trial alias must not fall through into a hard pin. |
+| `src/migrate_run/sweep.rs:1827,2589` | Port only the live-alias collection, report and result fields to the active finish function (main line 1715). The old duplicate reads obsolete shared_writes. Keep held causes, withdrawal_start, the corruption control and both test modules. |
+| `tests/migrate_run.rs:2578` | Register both alias suites alongside the census, recheck and later suites. |
+| `tests/migrate_run/wp463_ladders.rs:903,2061` | Compare names before moving code. WP-466 cases were split into their own module. Preserve the terminal-unit and qualified-placement controls and the reviewed repair order without duplicating the old helper. |
+| `tests/migrate_run/wp476_passes.rs:113` | Plain stringization now starts early. Preserve the discarded-paste fixture for the pin path and measure the plain variant at the actual join. |
+| `crates/slip_reduce/src/fold/physical.rs:405` | Both sides consume the same next counted section, one for old components, enumerators and names, one for friend writers. Check the paired writer even if it merged cleanly. Match the exact order, keep friends last and check truncation, trailing bytes and a mixed round trip. |
+| `xtask/src/corpus.rs:71,82`, `xtask/src/corpus/migrate.rs:51`, `xtask/src/corpus/targets.rs:45` | Combine the opt-out with the newer command synopsis, including passes and target options. Check forwarded arguments. |
+
+Keep `wp511_forced_undo_marks_only_the_discarded_pass_undone` (`passes.rs:1001`) and `wp511_unpublished_round_drops_an_alias_still_in_the_last_bank` (`migrate_run.rs:4341`). The latter requires alias_count zero even with a populated bank and fails when the overlay-presence guard is forced true. Keep the two-reader, replay-discard, published-round and overload controls. Recheck every test name against both actual parents.
+
