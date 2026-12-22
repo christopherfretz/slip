@@ -8690,6 +8690,8 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
             written.clone();
         *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "old_spelling_aliases") = Value::Bool(target);
+        *edit_field(&mut summary, "alias_count") = Value::Int(if target { 3 } else { 0 });
         *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
         *edit_field(&mut summary, "rounds_run") = Value::Int(1);
         let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
@@ -8697,7 +8699,10 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(&mut rounds[0], "round") = Value::Int(1);
         *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
         write_json(&path, &summary);
-        let flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        let mut flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        if !target {
+            flags.push("--no-old-spelling-aliases".into());
+        }
         let mut out = Vec::new();
         let (result, history, prefix) = if target {
             let mut args = strs(&[
@@ -8734,7 +8739,11 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
-        assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
+        assert_eq!(cmd.contains(" --no-old-spelling-aliases"), !target, "{cmd}");
+        assert!(cmd.contains(" --site-ladders") && cmd.contains(" --judge-rounds 7"), "{cmd}");
+        let aliases =
+            format!("old_spelling_aliases={target} alias_count={}", if target { 3 } else { 0 });
+        assert!(line.contains(&aliases), "{line}");
         let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
         let table = if target {
             let histories = BTreeMap::from([("mini-all".into(), points)]);
@@ -8748,6 +8757,7 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert!(table.contains(&aliases), "{table}");
         assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
             assert_eq!(doc.get("written_declarations"), Some(&written));
@@ -8766,6 +8776,8 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         "--judge-rounds -2",
         "--judge-rounds 1 --judge-rounds 2",
         "--site-ladders --site-ladders",
+        "--no-old-spelling-aliases",
+        "--site-ladders --no-old-spelling-aliases --no-old-spelling-aliases",
         "--site-ladders --judge-rounds 0",
         "--judge-rounds 0 --site-ladders",
     ] {

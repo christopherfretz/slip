@@ -1671,6 +1671,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // `replace`s that differ first refused (WP-375).
     let mut groups: BTreeMap<(FileId, u64, u64), Vec<Claim>> = BTreeMap::new();
     for c in claims {
+        // Keep the qualifier evidence before a refusal merges unrelated
+        // pins at the same extent. In particular, class X has no SiteProposal.
+        if builder.site_ladders {
+            record_old_name(&classifier, unit, keys, &mut ns_cache, &c, subject_path, builder);
+        }
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
@@ -2379,6 +2384,61 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A leading global qualifier is allowed, but it alone proves nothing.
+/// Check every component of the old root against Kiln's namespace chain.
+fn record_old_name(
+    classifier: &Classifier<'_, '_>,
+    input: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns: &mut NsCache<'_>,
+    claim: &Claim,
+    path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) {
+    let ast = input.ast();
+    let wr = &ast.written_refs;
+    let Some(chain) = components(ast, claim.anchor) else { return };
+    let n = ns.rule.from.len();
+    if chain.len() <= n
+        || !chain.iter().rev().take(n).enumerate().all(|(i, &id)| {
+            let part = wr.get(id);
+            let Some(d) = part.found.or(part.entity) else { return false };
+            ast.decls.get(d).kind() == DeclKind::Namespace
+                && ns.path_with_anon(ast, d) == ns.rule.from[..=i]
+        })
+    {
+        return;
+    }
+    // A rebuilt claim may cover only its first token. Join a diagnostic
+    // on any other component of the same written chain to that claim.
+    let components: Vec<_> = chain
+        .iter()
+        .filter_map(|&id| {
+            let range = wr.get(id).range;
+            let (file, lo) = input.sm().offset_of(range.lo)?;
+            let (last, hi) = input.sm().offset_of(range.hi)?;
+            (file == claim.at.file && file == last && lo < hi && u64::from(lo) >= claim.at.hi)
+                .then_some((u64::from(lo), u64::from(hi)))
+        })
+        .collect();
+    let anchor = wr.get(claim.anchor);
+    for d in classifier.found(claim.anchor, anchor).unwrap_or_default() {
+        let owner = namespace_scope_unit(ast, keys, d);
+        let (Ok(entity), Ok(unit)) = (keys.key_id(d), keys.unit_id(owner)) else { continue };
+        builder.old_names.insert(crate::relocate::blocks::OldName {
+            path: path(claim.at.file),
+            lo: claim.at.lo,
+            hi: claim.at.hi,
+            entity,
+            unit,
+            components: components.clone(),
+            enumerator: (ast.decls.get(d).kind() == DeclKind::EnumConstant)
+                .then(|| keys.designator(d))
+                .flatten(),
+        });
+    }
 }
 
 /// The namespaces each component before the anchor found, leader first.
