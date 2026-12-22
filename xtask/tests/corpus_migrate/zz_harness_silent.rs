@@ -427,3 +427,21 @@ fn zz_disjoint_sites_add_up() {
         "{graded:?}"
     );
 }
+
+/// A row that waives pattern sites and no finding does not cover for the
+/// direct findings of an observer that verify rejects.
+#[test]
+fn zz_a_pattern_waiver_does_not_cover_a_mismatch() {
+    let mut report = nomination_report(3, 0);
+    *edit_field(&mut report, "closed_world_effective") = Value::Bool(true);
+    *edit_field(&mut report, "strict_patterns") = Value::Bool(false);
+    let left = object(&[("observer", Value::Str("a".into())), ("sites", Value::Int(1))]);
+    *edit_field(&mut report, "patterns") =
+        object(&[("residue_observers", Value::Array(vec![left]))]);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
+        ("observer", Value::Str("a".into())),
+        ("keys", Value::Int(0)),
+        ("pattern_sites", Value::Int(1)),
+    ])]);
+    assert_eq!(grade(&report), None);
+}
