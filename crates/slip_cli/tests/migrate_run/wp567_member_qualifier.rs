@@ -211,7 +211,12 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
         for (name, body, result) in &cases {
             let tag = format!("{mode}-{name}");
             let (lines, _) = migrated(&tag, body, *result, options);
-            assert_eq!(lines, [] as [&str; 0], "{tag}");
+            // The ladders wrap a held declaration in its own opening (WP-471)
+            // before they hold the whole one. The name stays as written.
+            let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
+                 { return p->X<legacy::Y>::k(); } } namespace acme {  }";
+            let expected: &[&str] = if tag == "ladders-template-id" { &[wrapped] } else { &[] };
+            assert_eq!(lines, expected, "{tag}");
         }
     }
 }
