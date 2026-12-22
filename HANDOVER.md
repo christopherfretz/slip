@@ -156,3 +156,40 @@ The last name audit for both joins found no lost lower-layer test names. The fol
 - `wp509_two_stringized_writes_get_votes_without_a_unique_root`
 
 Compare each tree with both parents using `git grep -h 'fn wp' REV -- 'crates/*/tests' 'crates/*/src' | sort` and compare the resulting sets. Include test-only functions in source modules. Build one new merge per layer on the reviewed first parent. Use the actual landed main as F1 second parent and finalized F1 as F2 second parent. List each conflict, each changed expectation with old and new outcomes, and all new logic and killing tests under “supplied by neither parent”. The snapshot messages are intentionally incomplete. Only fast-forward the two approved branches after proof and send both parent pairs for stack submission.
+
+## WP-550 · #410 · judged control and duplicate nominations
+
+`handover/wp550` · `7acc2cc3fd78f4a2e8f1a50b02c28ec3076b8ed9` contains the complete scratch changes above `9be69cabd`. Use the tip. The first WIP commit lacked the new nomination module. No part of this fix has been pushed to #410.
+
+**Run first**
+
+```sh
+cargo test --no-fail-fast -p slip_cli --lib --test migrate_run -- wp550_retarget_retires wp550_a_routed_use --test-threads=1
+cargo test --no-fail-fast -p slip_cli --lib --test migrate_run -- wp550 protocol:: wp500_ wp517_ wp518_ wp528_ wp533_ --test-threads=2
+```
+
+The first build stopped with E0107, E0277 and E0308 because the local Result alias accepts one type. The snapshot uses `std::result::Result<Option<Site>, ()>`. That correction has not been rebuilt. There is no observed assertion failure or passing result for the new tests yet. Run strict Clippy, format, lint and the three mutations after compiling.
+
+**Two distinct routes to the doubled directive**
+
+- Job 56, `29051dc8a`, YAMLTraits.cpp:31. Pre-image 1013..1035 holds `using namespace llvm;` and newline. J1 retained 1029..1033 on rung 0 and inserted ` using namespace ::mason;` at 1034 After/2 on rung 1. J2 advanced the original range to rung 1, replacing llvm with ::mason while retaining the insertion. J3 and J5 repeated the double destination. The planned insertion already exists before driver proposals. Checking only driver-installed repairs misses it.
+- On the same binary a routed Pair and a Step could also arrive in one generation. Reproduce with one C++20 main, empty policy, read-only dep directory, `--from legacy --to acme --judged-control --judge-rounds 20 -j 1`. Read the intermediate overlays even if the final image is clean.
+
+```cpp
+namespace legacy { struct Bits { unsigned width; }; }
+using namespace legacy;
+int f(Bits b) { return b.width; }
+#include "dep/old.h"
+int g(){return spare();}
+```
+
+The header declares `namespace legacy { int spare(); }`. A second reproduction replaces the include with `namespace legacy { int spare(){return 2;} }` and policy `stay legacy::spare`. Both require the call in g. Dropping it did not reproduce the same competition.
+
+**Snapshot and mutation plan**
+
+- `crates/slip_cli/src/migrate_run/sweep/control/proposals/nomination.rs:18,36,92` constructs one reversible unit for the retarget and reset to base of its exact active companion. Require a single recorded owner, matching route, range, token, slot, destination and generated pieces. Never remove an unrelated write or part of a joined unit. Ambiguity declines the step. The guard can follow the nomination.
+- `nomination.rs:116`, `wp550_retarget_retires_only_the_matching_planned_second_directive`. Delete the insertion of the companion reset into unit.deltas. Separately replace `other.unit.is_some()` by false. Require this test to fail for each.
+- `proposals.rs:202,226,231,239,270` collects retargets in the current batch and excludes a routed pair at the same directive. Remove `!retargets.contains(&directive)`. Require `crates/slip_cli/tests/migrate_run/wp550.rs:228`, `wp550_a_routed_use_cannot_append_the_destination_beside_a_retarget`, to fail on the actual trial image. The spec change is in `spec/landed/migrate/WP-550.md`.
+- Still separate and unimplemented here is alias-plus-directive composition. Do not broadly delete every After/2 or waive verification.
+
+**Integration before review.** The original implementation came from the #408 line. The #329 reconciliation is landed, but #410 still needs the reconciled ladder chain through #408 and the tested #355 parent after #412. Never submit the closure measurement tree. Preserve the current held projection, survey, reader identities, declared sides and physical writes when joining. Check default-mode parity on old fixtures. The earlier comparison on the old base matched 16 cases after producer provenance. Recheck the 26-import split, a harmful singleton, no moving subject, and the two changed-call controls. A regression or missing verdict cannot replace the accepted control. A rejected trial leaves image, full judgment and accepted units unchanged. A known image reuses its judgment. Empty proposals spend no judgment. No forward hard pins. The applied-group attribution gap needs WP-553 with WP-551.
