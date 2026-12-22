@@ -145,6 +145,7 @@ impl Projection {
             movers.contains(key)
                 && !self.pins.contains(key)
                 && !self.withdrawal.entities.contains(key)
+                && !self.held.contains_key(key)
         });
         if !slots.keys.is_empty()
             && self.remove_writes(&BTreeMap::new(), table, movers, verdict, slots.keys)
@@ -219,14 +220,29 @@ impl Projection {
         true
     }
 
-    fn remove_writes(
+    // Close resets on the current map. A withdrawal also starts from all
+    // declarations and writes in the affected files. Sharing a write is
+    // not itself a declaration-identity constraint for the next map.
+    pub(super) fn close_writes<'a>(
         &mut self,
-        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        files: &BTreeMap<&'a [u8], BTreeSet<Digest>>,
         table: &Physical,
         movers: &BTreeSet<Digest>,
-        verdict: &publication::Verdict,
         mut roots: BTreeSet<Digest>,
-    ) -> bool {
+    ) -> (BTreeSet<Digest>, usize, BTreeSet<&'a [u8]>) {
+        // Carry one real pin along each reset path. Withdrawal starts
+        // from unpinned keys or files and never creates a pin cause.
+        let mut causes: BTreeMap<_, _> = roots.intersection(&self.pins).map(|&k| (k, k)).collect();
+        for &key in &roots {
+            if !causes.contains_key(&key) && !causes.is_empty() {
+                let tied = table.close([key]);
+                if let Some(&pin) = tied.intersection(&self.pins).next() {
+                    for k in tied {
+                        causes.entry(k).or_insert(pin);
+                    }
+                }
+            }
+        }
         let mut removed = BTreeSet::new();
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
@@ -253,7 +269,7 @@ impl Projection {
                 let file = path(at);
                 let local = files.get_key_value(file);
                 if local.is_none()
-                    && l.subjects.is_disjoint(&roots)
+                    && l.subjects.intersection(&roots).all(|k| self.trials.preserves(at, k))
                     && !self.trials.source_in(at, files)
                 {
                     continue;
@@ -262,10 +278,31 @@ impl Projection {
                     affected.insert(f);
                 }
                 removed.insert(at.clone());
-                if let Some(id) = l.unit {
-                    for member in &self.ladders.units[&id] {
-                        removed.insert(member.clone());
-                        roots.extend(&self.ladders.sites[member].subjects);
+                if l.unit.is_none() && !self.survey.openings.contains(at) {
+                    continue;
+                }
+                let pin = l
+                    .subjects
+                    .iter()
+                    .find_map(|k| causes.get(k).copied().filter(|_| !self.trials.preserves(at, k)));
+                let members = l.unit.map(|id| &self.ladders.units[&id]);
+                for member in members.into_iter().flatten().chain(std::iter::once(at)) {
+                    removed.insert(member.clone());
+                    for &subject in &self.ladders.sites[member].subjects {
+                        if !roots.insert(subject) {
+                            continue;
+                        }
+                        let Some(pin) = pin else { continue };
+                        for key in table.close([subject]) {
+                            causes.entry(key).or_insert(pin);
+                            roots.insert(key);
+                            if movers.contains(&key)
+                                && !self.pins.contains(&key)
+                                && !self.withdrawal.entities.contains(&key)
+                            {
+                                self.held.entry(key).or_insert_with(|| Hold::shared(member, pin));
+                            }
+                        }
                     }
                 }
             }
@@ -276,13 +313,29 @@ impl Projection {
         let keys: BTreeSet<_> = roots
             .intersection(movers)
             .copied()
-            .filter(|k| !self.pins.contains(k) && !self.withdrawal.entities.contains(k))
+            .filter(|k| {
+                !self.pins.contains(k)
+                    && !self.withdrawal.entities.contains(k)
+                    && !self.held.contains_key(k)
+            })
             .collect();
-        if removed.is_empty() && keys.is_empty() {
-            return false;
-        }
         for at in &removed {
             self.ladders.undo(at);
+        }
+        (keys, removed.len(), affected)
+    }
+
+    fn remove_writes(
+        &mut self,
+        files: &BTreeMap<&[u8], BTreeSet<Digest>>,
+        table: &Physical,
+        movers: &BTreeSet<Digest>,
+        verdict: &publication::Verdict,
+        roots: BTreeSet<Digest>,
+    ) -> bool {
+        let (keys, removed, affected) = self.close_writes(files, table, movers, roots);
+        if removed == 0 && keys.is_empty() {
+            return false;
         }
         // Withdrawing a different key can return a shared opening to base.
         // Settle its trial before the next projection and count both halves.
@@ -313,7 +366,7 @@ impl Projection {
                 ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
             ),
             ("entities", ids(keys.iter().copied())),
-            ("writes", json_u64((removed.len() + settled) as u64)),
+            ("writes", json_u64((removed + settled) as u64)),
             (
                 "files",
                 Value::Array(

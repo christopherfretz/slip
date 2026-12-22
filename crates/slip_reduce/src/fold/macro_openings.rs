@@ -65,6 +65,21 @@ impl Facts {
         self.reading_groups.entry(file.to_vec()).or_default().push((blob, group));
     }
 
+    pub(super) fn complete(
+        &self,
+        site: &crate::ladder::Range,
+        seen: &BTreeSet<u32>,
+        readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
+    ) -> bool {
+        self.reading_groups.get(&site.path).is_some_and(|groups| {
+            groups.iter().all(|&(blob, group)| {
+                readings[&site.path][group].0.instances.iter().all(|reading| {
+                    !reading.opaque && (seen.contains(&blob) || !reading.lexes(site.lo, site.hi))
+                })
+            })
+        })
+    }
+
     pub(super) fn decide(
         self,
         readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,

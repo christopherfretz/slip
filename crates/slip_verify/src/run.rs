@@ -352,8 +352,11 @@ fn direct_findings(counts: &[u64; 8]) -> u64 {
 /// `indeterminate` or derived finding never does, so a reader whose only
 /// finding on that unit is one of them stays frozen.
 fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> + '_ {
-    let direct = [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
-    findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
+    findings.iter().filter(|f| direct_kind(f.kind)).filter_map(|f| f.key)
+}
+
+fn direct_kind(kind: FindingKind) -> bool {
+    matches!(kind, FindingKind::Changed | FindingKind::Removed | FindingKind::Added)
 }
 
 /// Rule S and pending defaults account for disjoint kinds. Check the
@@ -1290,6 +1293,9 @@ pub struct Report {
     /// With D-1 verdicts: the keys of each `mismatch` observer's listed
     /// direct findings (`changed`, `removed`, `added`), by observer (WP-264).
     migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// Exact direct findings for the ladder judge only. The ordinary
+    /// migration gate needs just their keys.
+    ladder_findings: Option<BTreeMap<Digest, Vec<Finding>>>,
     states: [u64; 7],
     /// Observers with an independently valid comparison, including those
     /// whose final grade is residue. This is evidence for closed-world checks.
@@ -1493,6 +1499,7 @@ impl Report {
             observers: BTreeSet::new(),
             migration_observers: None,
             migration_findings: BTreeMap::new(),
+            ladder_findings: None,
             states: [0; 7],
             compared: 0,
             indeterminate_only: 0,
@@ -2633,6 +2640,11 @@ impl Report {
                         .entry(*observer)
                         .or_default()
                         .extend(migration_finding_keys(&verdict.findings));
+                    if let Some(by_reader) = &mut self.ladder_findings {
+                        by_reader.entry(*observer).or_default().extend(
+                            verdict.findings.iter().filter(|f| direct_kind(f.kind)).cloned(),
+                        );
+                    }
                 }
             }
         }

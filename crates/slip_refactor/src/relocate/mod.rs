@@ -6,6 +6,7 @@
 //! a basis, or another observer, and nothing here writes edit claims.
 
 pub mod blocks;
+mod body;
 pub mod chains;
 mod defined;
 mod destination;
@@ -313,6 +314,9 @@ pub fn extract_with_declarations(
     }
 
     let root_name = rule.from.last().expect("validated migration root");
+    for (file, uses) in body::collect(unit, root_name, &mut keys, &mut ns_cache, &mut file_cache) {
+        by_file.entry(file).or_default().push(slip_model::migrate::body::BodyUse::row(&uses));
+    }
     for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
         let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
         by_file.entry(file).or_default().push(row);

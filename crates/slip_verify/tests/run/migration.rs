@@ -891,38 +891,38 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
     assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
 }
 
-/// Equal fold counts can both omit the same reader. An unexplained discrepancy
-/// cannot even identify which reader's ownership evidence went missing.
 #[test]
-fn wp477_both_folds_must_cover_the_selected_readers() {
-    use std::collections::BTreeSet;
-    let declared = existing_declared(&[], &[]);
-    let both = BTreeSet::from([d(1), d(2)]);
-    for completed in 0..=2 {
-        let mut readers = with_overlay(existing_report(&declared, 2), false, false, vec![]);
-        for id in 1_u8..=2 {
-            let position = u64::from(id - 1);
-            if position < completed {
-                add_parse(&mut readers, position, rule_shard(id, &declared));
-            } else {
-                readers.add_failed_at(position, &d(id), MAIN, "attempts exhausted".into());
-            }
+fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request() {
+    use slip_model::verdict::{Site, Where};
+
+    let at = |column| Site {
+        source: None,
+        file: FILE.to_vec(),
+        line: 1,
+        column,
+        node: "DeclRefExpr".to_owned(),
+        what: "reference".to_owned(),
+    };
+    let mut first = finding(FindingKind::Changed, 1, "/s/shared.h", "a");
+    first.location = Some(Where { pre: at(3), post: at(5) });
+    let second = finding(FindingKind::Changed, 2, "/s/shared.h", "b");
+    for enabled in [false, true] {
+        let mut report = report(false, false);
+        if enabled {
+            report.enable_ladder_findings();
         }
-        readers.set_ownership(OwnershipFoldResult {
-            folded_observers: completed,
-            ..Default::default()
-        });
-        let expected = match completed {
-            0 => both.clone(),
-            1 => BTreeSet::from([d(2)]),
-            _ => BTreeSet::new(),
-        };
-        assert_eq!(readers.migration_coverage(), (expected, completed == 2));
-        if completed == 2 {
-            readers
-                .set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
-            assert_eq!(readers.migration_coverage(), (both.clone(), false));
-        }
+        let direct = vec![first.clone(), second.clone()];
+        let mut findings = direct.clone();
+        findings.push(finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "c"));
+        add_parse(&mut report, 0, mismatch(1, findings));
+        let indirect = vec![
+            finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "d"),
+            finding(FindingKind::Indeterminate, 5, "/s/shared.h", "e"),
+        ];
+        add_parse(&mut report, 1, mismatch(2, indirect));
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2)].into());
+        assert!(report.ladder_findings(&d(2)).is_empty());
+        assert_eq!(report.ladder_findings(&d(1)), if enabled { direct.as_slice() } else { &[] });
     }
 }
 
@@ -979,5 +979,40 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         );
         trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}
+
+/// Equal fold counts can both omit the same reader. An unexplained discrepancy
+/// cannot even identify which reader's ownership evidence went missing.
+#[test]
+fn wp477_both_folds_must_cover_the_selected_readers() {
+    use std::collections::BTreeSet;
+    let declared = existing_declared(&[], &[]);
+    let both = BTreeSet::from([d(1), d(2)]);
+    for completed in 0..=2 {
+        let mut readers = with_overlay(existing_report(&declared, 2), false, false, vec![]);
+        for id in 1_u8..=2 {
+            let position = u64::from(id - 1);
+            if position < completed {
+                add_parse(&mut readers, position, rule_shard(id, &declared));
+            } else {
+                readers.add_failed_at(position, &d(id), MAIN, "attempts exhausted".into());
+            }
+        }
+        readers.set_ownership(OwnershipFoldResult {
+            folded_observers: completed,
+            ..Default::default()
+        });
+        let expected = match completed {
+            0 => both.clone(),
+            1 => BTreeSet::from([d(2)]),
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(readers.migration_coverage(), (expected, completed == 2));
+        if completed == 2 {
+            readers
+                .set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
+            assert_eq!(readers.migration_coverage(), (both.clone(), false));
+        }
     }
 }

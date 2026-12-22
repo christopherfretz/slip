@@ -44,6 +44,7 @@ pub(crate) fn image_hash_count() -> usize {
 /// is set (WP-482). No-op in normal runs.
 pub(crate) fn record_image_hash_count(role: &str) {
     let Some(dir) = std::env::var_os("SLIP_IMAGE_HASH_LOG") else { return };
+    // test-scratch: one case owner: the instrumented test supplies its own log directory.
     let path = std::path::PathBuf::from(dir).join(format!("{role}.{}", std::process::id()));
     let _ = fs::write(path, format!("{}\n", image_hash_count()));
 }

@@ -309,7 +309,7 @@ pub(super) mod tests {
 
     // Only the mover and member tables are used by attribution. Start
     // with an empty real fold so the other tables cannot supply an owner.
-    pub(in crate::migrate_run) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
+    pub(in super::super) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
         use slip_model::migrate::MigrateRule;
         use slip_model::transform::Ownership;
         use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};

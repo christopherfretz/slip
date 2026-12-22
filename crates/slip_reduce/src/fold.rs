@@ -41,10 +41,12 @@ use slip_model::{Counter, Phase, Shard, Status};
 use crate::Shards;
 use crate::directives::U1Directives;
 
+mod body;
 mod frozen;
 mod macro_openings;
+pub use body::{Bodies, Body};
 mod physical;
-pub use physical::{Physical, Written};
+pub use physical::{DeclarationRoot, Physical, Written};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -232,6 +234,8 @@ pub enum Wraps {
 pub struct FoldOptions {
     /// Ladder pass. Lookup rows are consulted only after a judge refutation.
     pub physical_only: bool,
+    /// The replan passes only pins already established by the judge.
+    pub judged_pins: bool,
     /// The migration rule (`--from`, `--to`).
     pub rule: MigrateRule,
     /// Parsed policy file (S3, `moves`, etc.).
@@ -273,6 +277,7 @@ impl fmt::Debug for FoldOptions {
         let names: Vec<&str> = self.rules.iter().map(|r| r.name()).collect();
         f.debug_struct("FoldOptions")
             .field("physical_only", &self.physical_only)
+            .field("judged_pins", &self.judged_pins)
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
@@ -297,6 +302,7 @@ impl FoldOptions {
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             physical_only: false,
+            judged_pins: false,
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
@@ -1247,6 +1253,7 @@ fn fold_from_summary(
     let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
+    let mut outside = BTreeMap::<Vec<u8>, BTreeSet<Digest>>::new();
     let mut all_member_units: HashSet<Digest> = HashSet::new();
     // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
     // ONLY per observer to the declared-only members that observer saw.
@@ -1283,6 +1290,7 @@ fn fold_from_summary(
     // WP-193 K2: each file's distinct readings (`ReadingFact`s), each with the first
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
+    let mut bodies = Bodies::default();
     let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
@@ -1614,6 +1622,9 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
                     all_member_units.extend(fact.outside.iter().copied());
+                    if options.physical_only && !fact.outside.is_empty() {
+                        outside.entry(blob.file.clone()).or_default().extend(fact.outside);
+                    }
                     if !has_reading && !fact.openings.is_empty() {
                         return Err(FoldError::MissingReading {
                             observer: None,
@@ -1694,6 +1705,11 @@ fn fold_from_summary(
                         group
                     });
                     macro_opening_facts.reading(&blob.file, blob_idx, group);
+                }
+                slip_model::migrate::body::FACT_KIND_BODY if options.physical_only => {
+                    let uses = slip_model::migrate::body::BodyUse::read(&row.payload)
+                        .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+                    bodies.read(&blob.file, blob_idx, uses);
                 }
                 FACT_KIND_MACRO_OPENINGS => {
                     let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
@@ -1975,11 +1991,12 @@ fn fold_from_summary(
         let depth = *depth as usize;
         notes.push(format!(
             "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
-             {}@{offset}: every opening of `{}` that would be renamed refuses",
+             {}@{offset}: every opening of `{}` that would be renamed {}",
             MigrateRule::format_path(&options.rule.to[..depth]),
             String::from_utf8_lossy(&options.rule.to[depth - 1]),
             String::from_utf8_lossy(file),
             MigrateRule::format_path(&options.rule.from),
+            if options.physical_only { "requires judgement" } else { "refuses" },
         ));
     }
 
@@ -2017,6 +2034,34 @@ fn fold_from_summary(
     // WP-295: where each (key, reason) came from, the first time it was added.
     let mut prov: BTreeMap<(Digest, StayReason), Prov> = BTreeMap::new();
 
+    if options.physical_only {
+        bodies.join(options, &file_readings, &macro_opening_facts, |file| {
+            incomplete_observers.is_empty() && !unvouched.contains(file)
+        });
+        // Join each specialisation to its primary before adding the edges
+        // between different expansions. A primary is a subject of this
+        // write, not another entity declared by the invocation.
+        for body in bodies.sites.values_mut() {
+            let primaries: BTreeSet<_> = body
+                .subjects
+                .iter()
+                .filter_map(|key| dependent_to_primaries.get(key))
+                .flatten()
+                .copied()
+                .collect();
+            body.subjects.extend(primaries);
+        }
+        for body in bodies.sites.values().filter(|b| b.reason.is_none()) {
+            // A single name controls every enclosed declaration. Keep this
+            // physical link distinct from lookup holds.
+            if let Some(&first) = body.subjects.first() {
+                for &key in body.subjects.iter().skip(1) {
+                    primary_to_dependents.entry(first).or_default().insert(key);
+                    dependent_to_primaries.entry(key).or_default().insert(first);
+                }
+            }
+        }
+    }
     // S1: dependency entity in any observer (program-wide and file-scoped TU-local; MF-B).
     for (key, info) in &entities {
         if info.ever_dependency {
@@ -2182,6 +2227,8 @@ fn fold_from_summary(
     }
     let mut physical = options.physical_only.then(Physical::default);
     if let Some(table) = &mut physical {
+        table.bodies = bodies;
+        table.outside = outside;
         // A macro opening with a WP-426 file cut is writable. Check
         // only the availability of this edit kind here. The actual
         // first mover and cut follow the completed physical closure.
@@ -2205,7 +2252,8 @@ fn fold_from_summary(
         }
     }
     // S6: pins from earlier rounds.
-    let mut pins_sorted = if options.physical_only { vec![] } else { options.pins.clone() };
+    let mut pins_sorted =
+        if options.physical_only && !options.judged_pins { vec![] } else { options.pins.clone() };
     pins_sorted.sort();
     pins_sorted.dedup();
     for key in &pins_sorted {
@@ -2697,6 +2745,7 @@ fn fold_from_summary(
                 .enumerate()
                 .map(|(i, &(open, acc))| {
                     if root_of[i] != i
+                        || physical.as_ref().is_some_and(|table| table.bodies.writes(file, open))
                         || options.wraps != Wraps::Wired
                         || options.rule.from.len() != 1
                         || options.rule.to.len() != 1
@@ -2818,6 +2867,9 @@ fn fold_from_summary(
                 // An owned macro header can keep its spelling through a checked
                 // file cut. Without such a cut these braces pin the root's movers.
                 if macro_cut[root_of[i]].is_none()
+                    && !physical
+                        .as_ref()
+                        .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
                         || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
@@ -2927,7 +2979,12 @@ fn fold_from_summary(
                     && first.as_ref().is_some_and(|(_, l)| {
                         l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
                     });
-                let kind = if unspelled && macro_cut[root_of[i]].is_none() {
+                let kind = if unspelled
+                    && macro_cut[root_of[i]].is_none()
+                    && !physical
+                        .as_ref()
+                        .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
+                {
                     BlockRefusalKind::MacroBody
                 } else if opaque.is_some() || fault.is_some() {
                     BlockRefusalKind::IncludeSplit
@@ -3011,7 +3068,9 @@ fn fold_from_summary(
             // (`to_ambiguous`). Any rename of the root declares the new name, so every
             // opening of `--from` that would be renamed refuses, with its subtree's movers
             // across every observer; with none, the empty-pin rule below keeps it whole.
-            if dest_ambiguous.is_some() {
+            // WP-471: the existing opening edit is a proposal in the
+            // ladder driver. Judge its effect on the actual readers.
+            if dest_ambiguous.is_some() && !options.physical_only {
                 for i in 0..n {
                     let (open_offset, acc) = ordered[i];
                     if dispositions[i] == BlockDisposition::AllStayers
@@ -3247,6 +3306,37 @@ fn fold_from_summary(
                     .collect();
                 let first_cut =
                     macro_cut[r].filter(|_| !block_refused[r] && !subtree_movers[r].is_empty());
+                // The census needs *every* declaration, including a root
+                // where no reader will propose a write. A nested namespace
+                // moves with the outer component selected by the rule.
+                if let Some(table) = &mut physical
+                    && !subtree_movers[r].is_empty()
+                {
+                    let (open, acc) = ordered[r];
+                    let sites = if let Some(at) = first_cut {
+                        BTreeSet::from([(at, at)])
+                    } else {
+                        let mut names = BTreeSet::new();
+                        for (rf, _) in readings {
+                            for reading in &rf.instances {
+                                for role in reading.roles_at(open) {
+                                    if rf.path_of(role) == options.rule.from
+                                        && let Some(name) = role.name
+                                    {
+                                        names.insert(name);
+                                    }
+                                }
+                            }
+                        }
+                        names
+                    };
+                    table.roots.entry(file.clone()).or_default().push(DeclarationRoot {
+                        open,
+                        end: acc.close_offset,
+                        sites,
+                        units: subtree_movers[r].clone(),
+                    });
+                }
                 if blocks.is_empty() && first_cut.is_none() {
                     continue;
                 }
@@ -3285,6 +3375,10 @@ fn fold_from_summary(
             root_movers.sort_by_key(|r| r.open_offset);
             let row = RootMovers { roots: root_movers }.into_row();
             ext_map.insert(row.kind, row.payload);
+        }
+        if let Some(offsets) = physical.as_ref().and_then(|p| p.bodies.openings.get(file)) {
+            use slip_model::migrate::body::{BODY_OPENINGS, encode_offsets};
+            ext_map.insert(BODY_OPENINGS, encode_offsets(offsets));
         }
         if !macro_cuts.is_empty() {
             macro_cuts.sort_by_key(|cut| cut.root.open_offset);

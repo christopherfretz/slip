@@ -434,6 +434,7 @@ fn thread_cpu_ns() -> u64 {
 /// dropped: the times are a measurement, never the job's result.
 fn record_times(observer: &Digest, t: &Times, job_wall: u64, job_cpu: u64) {
     let Some(dir) = std::env::var_os(TIMES_ENV).filter(|d| !d.is_empty()) else { return };
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let path = Path::new(&dir).join(format!("{}.tsv", std::process::id()));
     let line = format!(
         "{observer}\t{}\t{}\t{job_wall}\t{job_cpu}\t{}\t{}\t{}\t{}\n",
