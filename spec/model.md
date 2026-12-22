@@ -819,8 +819,12 @@ Neither establishes an unchanged group. A missing definition location
 sets the unknown flag.
 
 A survey records its own pre-image evidence. The verification shard
-records the corresponding post-image evidence alongside the existing
-aggregate section 44. A group observed more than once at a single
+records the corresponding post-image evidence independently of the
+aggregate section 44. When the survey applies the skipped-group causes
+to the order unit, its section 4 counter `m4.survey.pending_applied`
+records the number of distinct groups. A missing counter gives no
+evidence of application ([WP-553](landed/migrate/WP-553.md)).
+A group observed more than once at a single
 opener retains the union of its causes and owned definition roots.
 [Migration](landed/migrate/WP-477.md) compares the two images.
 

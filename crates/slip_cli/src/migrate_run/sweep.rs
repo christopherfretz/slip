@@ -1367,11 +1367,13 @@ impl Projection {
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             judges += 1;
-            let (report, checked, cpu) = basis.compare(
+            // A later pass edits the banked input. Its pending groups
+            // already include any shifts made by the preceding passes.
+            let (report, checked, verdict, cpu) = basis.compare(
                 round,
                 (overlay_id, &image),
                 (&declared, declared_id),
-                &sites,
+                (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),
                 err,
             )?;
@@ -1386,7 +1388,7 @@ impl Projection {
                 slots: &slots,
                 sites: &sites,
             };
-            let judged = self.judge(basis, context, &movers, &compared)?;
+            let judged = self.judge(basis, context, &movers, &compared, verdict)?;
             let clean = judged.publishes();
             let gate::Judged { verdict, mut blame, refuted, base_readers, undo, stop: cut, .. } =
                 judged;
@@ -1658,6 +1660,13 @@ impl Projection {
             let post = &overlay.files[i].post;
             if post.content == point.file.content && post.size == point.file.size {
                 points.entry(i).or_default().insert(u64::from(point.lo));
+            }
+        }
+        // The blame index already matched the pending post range to
+        // the edited site. Also charge an enclosing trial at that point.
+        for issue in &verdict.issues {
+            if let super::issues::Source::Pending { file, lo, .. } = issue.source {
+                points.entry(file).or_default().insert(lo);
             }
         }
         self.trials.attribute_openings(overlay, &points, failures);

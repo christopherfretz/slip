@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The cause and class of [`splits`].
 pub(super) const SPLIT: &str = "split";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Source {
     Made {
         file: Vec<u8>,

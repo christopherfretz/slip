@@ -428,6 +428,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
             ownership_pending: None,
+            applied_pending: None,
         };
         return PairResult {
             pre_out: dummy.clone(),

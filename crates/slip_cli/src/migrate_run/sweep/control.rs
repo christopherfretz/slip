@@ -272,7 +272,7 @@ pub(super) fn run(
 }
 
 /// Name the readers that kept the image from being published.
-pub(in crate::migrate_run) fn text(out: &mut dyn Write, ladders: &Value) {
+pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     let Some(control) = ladders.get("judged_control") else { return };
     let field = |v: &Value, key| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     let rows = |v: &Value, key| {

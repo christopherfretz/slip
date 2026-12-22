@@ -45,9 +45,9 @@ impl Projection {
         context: Context<'_>,
         movers: &BTreeSet<Digest>,
         image: &Compared<'_>,
+        verdict: publication::Verdict,
     ) -> Result<Judged> {
         let &Compared { round, overlay, report, checked, evidence, slots, sites } = image;
-        let mut verdict = basis.verdict_of(report, checked, overlay, round, BTreeSet::new());
         let mut blame = blame::Round::default();
         self.checked_slots.clear();
         if !verdict.missing.is_empty() {
@@ -59,13 +59,6 @@ impl Projection {
             let stop = Some("incomplete_verification");
             return Ok(Judged { verdict, blame, stop, ..Judged::default() });
         }
-        crate::migrate_run::pending::classify_with(
-            basis.store,
-            |id| self.survey.pending_sites.get(&id).copied().flatten(),
-            report,
-            overlay,
-            &mut verdict,
-        )?;
         let mut base_readers = report.migration_base_readers();
         withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, overlay);
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {

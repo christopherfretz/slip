@@ -431,6 +431,9 @@ fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
     }
 }
 
+#[path = "wp553_pending.rs"]
+mod wp553_pending;
+
 // After q.cpp was withdrawn the dropped nomination requires a fully
 // verified image. The judged image also merges hook into a read-only
 // declaration. That rejection must be repaired on the judged image.

@@ -360,11 +360,11 @@ impl Basis<'_> {
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_judge_round(self.store)?;
-            let (report, checked, verify_cpu_ns) = self.compare(
+            let (report, checked, verdict, verify_cpu_ns) = self.compare(
                 round,
                 (overlay_id, &image),
                 (declared, *declared_id),
-                &sites,
+                (&sites, super::pending::survey(self.tracks)),
                 None,
                 err,
             )?;
@@ -383,7 +383,6 @@ impl Basis<'_> {
             };
             // A partial comparison cannot drive a fallback, a pin or even a
             // preview. Return the attempted image to the publication gate.
-            let mut verdict = self.verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             if !verdict.missing.is_empty() {
                 counts.passes.push(pass);
                 return Ok((
@@ -452,7 +451,6 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
                 if verdict.accepts() && !self.rollback.holds(&verdict, false) {
                     // An unverified choice cannot finish a rollback. Use
                     // the ordinary reduction and its publication gate.
@@ -521,10 +519,11 @@ impl Basis<'_> {
         round: u64,
         image: (Digest, &Image),
         declaration: (&Declared, Digest),
-        sites: &[CandidateSite],
+        readers: (&[CandidateSite], impl Fn(Digest) -> Option<super::pending::Survey>),
         evidence: Option<&mut crate::verify_diagnostics::Evidence>,
         err: &mut dyn Write,
-    ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
+    ) -> Result<(slip_verify::run::Report, MigrationReport, publication::Verdict, u64)> {
+        let (sites, survey) = readers;
         let (overlay_id, image) = image;
         let (declared, declared_id) = declaration;
         let args = VerifyArgs {
@@ -556,19 +555,25 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
-        let checked = report
-            .migration_verdicts(JudgeInput {
+        let Some((_, overlay)) = image.overlay_of() else {
+            return Err(Failure::Input("migration judge is missing its overlay".into()));
+        };
+        let (checked, verdict) = super::pending::judge(
+            self.store,
+            survey,
+            &report,
+            overlay,
+            JudgeInput {
                 plan: self.plan_id,
                 declared: declared_id,
                 round,
                 overlay: overlay_id,
                 sites,
-            })
-            .ok_or_else(|| {
-                Failure::Input("migration judge is missing its exact-image report".into())
-            })?;
-
-        Ok((report, checked, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
+            },
+            BTreeSet::new(),
+            (self.fold, self.tracks),
+        )?;
+        Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
 
     fn reduce(
