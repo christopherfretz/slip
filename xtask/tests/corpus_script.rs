@@ -245,6 +245,9 @@ fn records(store: &Path) -> (Digest, Digest) {
     };
     let overlay = st.publish_object(Object::Overlay, &o.to_bytes()).unwrap();
     let res = TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: d(1),
         round: 1,

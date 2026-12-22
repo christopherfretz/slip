@@ -16,7 +16,7 @@ kept 0; unresolved 0
 declared <id>: rules 1, exempt 0
 overlay <id>: files 1, spellings 1
 verify: verified 1, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
-tier strict: strict 1, by_outcome 0, not_accepted 0; run reasons partial
+tier not_accepted: strict 1, by_outcome 0, not_accepted 1; run reasons unparsed; unparsed 1 @ROOT@/bad.cpp; unparsed_reason @ROOT@/bad.cpp not_named; unverified_by_unparsed 1 @ROOT@/a.cpp
 agreement: stale 0, unused rules 0
 spellings: passed 1, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0

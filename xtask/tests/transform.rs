@@ -310,6 +310,9 @@ fn result_of(
     };
     let obligations = if refused { 0 } else { obligations };
     TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: d(0x11),
         round: 1,
@@ -573,7 +576,8 @@ fn s6_2_parse_every_directive() {
     assert_eq!(t.tu, ["b.cpp", "a.cpp"]);
     assert_eq!(t.owned, ["a.cpp", "inc"]);
     assert_eq!(t.readonly, ["dep"]);
-    assert_eq!(t.allow, [Allow::Residue, Allow::Unparsed, Allow::Partial, Allow::Errors]);
+    assert_eq!(t.allow, [Allow::Residue, Allow::Partial, Allow::Errors]);
+    assert_eq!(t.unparsed, ["b.cpp"]);
     assert_eq!(
         t.oracle_off,
         [
@@ -660,6 +664,13 @@ fn s6_2_parse_malformed() {
         ("owned: nowhere\n", "test.txt:4: owned: `nowhere` is not a file or directory of pre/"),
         ("readonly: a.cpp\nreadonly: a.cpp\n", "test.txt:5: readonly: `a.cpp` given twice"),
         ("allow: all\n", "test.txt:4: allow: `all` is not residue"),
+        ("allow: unparsed\n", "test.txt:4: allow: `unparsed` is not residue"),
+        ("allow: unparsed b.cpp\n", "test.txt:4: allow: `b.cpp` is not a file of pre/"),
+        ("allow: unparsed ../a.cpp\n", "test.txt:4: `../a.cpp` is not a path relative to the tree"),
+        (
+            "allow: unparsed a.cpp\nallow: unparsed a.cpp\n",
+            "test.txt:5: allow: `unparsed a.cpp` given twice",
+        ),
         ("allow: residue\nallow: residue\n", "test.txt:5: allow: `residue` given twice"),
         ("oracle: no-speed fast\n", "test.txt:4: oracle: `no-speed` is not no-determinism"),
         ("oracle: back x\n", "test.txt:4: oracle: `back` is not no-determinism"),
@@ -736,7 +747,17 @@ fn s6_2_parse_malformed() {
         assert_eq!(parse_test(&c.dir()).unwrap_err(), *want);
     }
     // The options the runner gives itself.
-    for opt in ["--write", "--store x", "--db=x", "-j 4", "-j4", "--allow-residue", "--patch p"] {
+    for opt in [
+        "--write",
+        "--store x",
+        "--db=x",
+        "-j 4",
+        "-j4",
+        "--allow-residue",
+        "--allow-unparsed a.cpp",
+        "--allow-unparsed-file=list",
+        "--patch p",
+    ] {
         let c = Case::new("malformed");
         c.write("test.txt", &format!("spec: edits §1\nrun: rename {opt}\nstate: verified\n"));
         c.write("pre/a.cpp", "");
@@ -838,7 +859,7 @@ fn s6_2_post_errors() {
         c.write("test.txt", &format!("{vwr}allow: {allow}\n"));
         assert!(c.test().may_write(), "{allow}");
     }
-    c.write("test.txt", &format!("{vwr}allow: unparsed\nallow: partial\n"));
+    c.write("test.txt", &format!("{vwr}allow: unparsed a.cpp\nallow: partial\n"));
     assert!(parse_test(&c.dir()).is_err());
     // A mode is part of a file: post/ differing only in mode is a change.
     c.write("test.txt", base);
@@ -940,15 +961,91 @@ fn s6_3_passing_test_and_its_command_lines() {
     );
 }
 
+// §6.3: an allowance only for a named path. A named path may lose it, for any
+// reason but `not_named` (`spec/verify.md` §7.4), and then the whole run has none.
+#[test]
+fn wp545_transform_checks_each_unparsed_path() {
+    use result::Withheld::{MainEdited, MapFailed, NotNamed, UncoveredEdit};
+    let c = Case::new("unparsed-paths");
+    c.write("test.txt", "spec: harness §6.3\nrun: rename --from a::f --to g\nstate: incomplete\nallow: unparsed left/b.cpp\n");
+    c.write("pre/a.cpp", PRE);
+    c.write("pre/left/b.cpp", "int b(;");
+    c.write("pre/right/b.cpp", "int b(;");
+    for (left, right, wrong) in [
+        (None, Some(NotNamed), None),
+        (Some(MainEdited), Some(NotNamed), None),
+        (Some(UncoveredEdit), Some(NotNamed), None),
+        (Some(MapFailed), Some(NotNamed), None),
+        (Some(NotNamed), Some(NotNamed), Some(("not_named", "left/b.cpp, which the test names"))),
+        (None, None, Some(("unparsed_allowed", "right/b.cpp, which the test does not name"))),
+        (None, Some(MapFailed), Some(("map_failed", "right/b.cpp, which the test does not name"))),
+    ] {
+        let r = c.tree_records(State::Incomplete, |r| {
+            r.tally = Tally { selected: 3, unparsed: 2, verified: 1, ..Tally::default() };
+            r.allow_unparsed = left.is_none() && right.is_none();
+            for (id, path, withheld) in [(1, "left/b.cpp", left), (2, "right/b.cpp", right)] {
+                r.unparsed_observers.push(result::UnparsedObserver {
+                    observer: d(id),
+                    main: c.tree_path(path),
+                    diagnostic: "expected expression".into(),
+                    withheld,
+                });
+                if matches!(withheld, Some(MainEdited | UncoveredEdit)) {
+                    r.unverified_by_unparsed.push(c.tree_path(path));
+                }
+            }
+        });
+        let mut output = main_out(&r);
+        output[3] = "map: selected 3, ok 1, not ok 2, failed runs 0".into();
+        c.write("pre/fake.txt", &format!("== rename *\n{}{}exit 4\n", r.publish, outs(&output)));
+        c.write("expect.txt", &golden(&output));
+        let outcome = c.run();
+        if let Some((says, whose)) = wrong {
+            let message = fail_message(&outcome);
+            assert!(message.contains(&format!("the result says {says} for ")), "{message}");
+            assert!(message.contains(whose), "{message}");
+        } else {
+            assert_eq!(outcome, Outcome::Pass, "{left:?}");
+        }
+    }
+}
+
+// §6.3: with every gap named, the run's flag follows the rows, not the names.
+#[test]
+fn wp545_transform_expects_no_flag_when_a_named_allowance_is_withheld() {
+    let c = Case::new("unparsed-withheld");
+    c.write("test.txt", "spec: harness §6.3\nrun: rename --from a::f --to g\nstate: not_verified\nallow: unparsed b.cpp\n");
+    c.write("pre/a.cpp", PRE);
+    c.write("pre/b.cpp", "int b(;");
+    let r = c.tree_records(State::NotVerified, |r| {
+        r.tally = Tally { selected: 2, unparsed: 1, verified: 1, ..Tally::default() };
+        r.unparsed_observers.push(result::UnparsedObserver {
+            observer: d(1),
+            main: c.tree_path("b.cpp"),
+            diagnostic: "expected expression".into(),
+            withheld: Some(result::Withheld::UncoveredEdit),
+        });
+        r.unverified_by_unparsed.push(c.tree_path("a.cpp"));
+    });
+    let mut output = main_out(&r);
+    output[3] = "map: selected 2, ok 1, not ok 1, failed runs 0".into();
+    c.write("pre/fake.txt", &format!("== rename *\n{}{}exit 1\n", r.publish, outs(&output)));
+    c.write("expect.txt", &golden(&output));
+    assert_eq!(c.run(), Outcome::Pass);
+}
+
 // §6.2, §6.3: std, args, tu, owned, readonly and allow reach the command
 // lines; `check` gets `--allow-unparsed`; cdb.json has @ROOT@ replaced.
 #[test]
 fn s6_3_directives_reach_the_command_lines() {
     let txt = "spec: harness §6.3\nrun: rename --from a::f --to g --kind function\nstate: verified\n\
                std: c++26\nargs: -DX -DY\ntu: b.cpp a.cpp\nowned: a.cpp\nowned: b.cpp\n\
-               allow: unparsed\nallow: residue\noracle: no-mutation none\noracle: no-back none\n";
+               allow: unparsed b.cpp\nallow: unparsed a.cpp\nallow: residue\noracle: no-mutation none\noracle: no-back none\n";
     let c = Case::new("lines");
-    let r = c.tree_records(State::Verified, |r| r.allow_unparsed = true);
+    let r = c.tree_records(State::Verified, |r| {
+        r.allow_unparsed = true;
+        r.allowance_unused = vec![c.tree_path("a.cpp"), c.tree_path("b.cpp")];
+    });
     c.write("test.txt", txt);
     c.write("pre/a.cpp", PRE);
     c.write("pre/b.cpp", "int b;\n");
@@ -965,10 +1062,14 @@ fn s6_3_directives_reach_the_command_lines() {
         format!(
             "rename --from a::f --to g --kind function --db {w}/cdb.json --owned {t}/a.cpp \
              --owned {t}/b.cpp --readonly {t}/dep --store {w}/store --relative-to {t} --write -j 2 \
-             --allow-residue --allow-unparsed"
+             --allow-residue --allow-unparsed {t}/a.cpp --allow-unparsed {t}/b.cpp"
         )
     );
-    assert!(log[1].ends_with(" -j 2 --allow-unparsed"), "{}", log[1]);
+    assert!(
+        log[1].ends_with(&format!(" -j 2 --allow-unparsed {t}/a.cpp --allow-unparsed {t}/b.cpp")),
+        "{}",
+        log[1]
+    );
     let db = std::fs::read_to_string(work.join("cdb.json")).unwrap();
     let cmds = read_commands(&db).unwrap();
     let files: Vec<&str> = cmds.iter().map(|(_, a)| a.last().unwrap().as_str()).collect();
@@ -978,9 +1079,11 @@ fn s6_3_directives_reach_the_command_lines() {
     let r2 = c.tree_records(State::Verified, |_| {});
     c.write("pre/fake.txt", &good_script(&r2));
     c.write("expect.txt", &golden(&main_out(&r2)));
-    assert!(fail_message(&c.run()).starts_with(
-        "store: the result says allow_unparsed false, and the run was given --allow-unparsed"
-    ));
+    assert!(
+        fail_message(&c.run()).starts_with(
+            "store: the result says allow_unparsed false, expected true from its rows"
+        )
+    );
 
     // A test's cdb.json, with @ROOT@ for the tree.
     let (c, _) = standard("cdb", TEST_TXT, |s| s);

@@ -526,6 +526,7 @@ fn map_shard() -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 
@@ -655,6 +656,7 @@ fn verify_shard() -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 
@@ -925,6 +927,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 
@@ -1806,13 +1809,13 @@ fn json_members() {
 }
 
 // spec/model.md §5 rule 2, §8: sections 21, 22 and 23 are known (and 32, 24,
-// 26 and 48: `tests/edits.rs`, `known_sections_of_m2`); 16, 18 and 20 stay
+// 26 and 48: `tests/edits.rs`, `known_sections_of_m2`; 16: `tests/coverage.rs`); 18 and 20 stay
 // reserved, and 19 (`digests` before WP-143), 25 (`rule_use` before WP-111),
 // 29 (`rule_use` before WP-220 fix round 2) and 17 (`edits` before WP-139)
 // are retired: UnknownSection.
 #[test]
 fn reserved_ids_still_unknown() {
-    for id in [16u64, 17, 18, 19, 20, 25, 29] {
+    for id in [17u64, 18, 19, 20, 25, 29] {
         let mut sections = raw_sections(&map_shard());
         sections.push((id, Vec::new()));
         sections.sort_by_key(|s| s.0);

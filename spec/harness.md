@@ -1351,7 +1351,7 @@ and lines starting with `#` are skipped:
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
 | `owned`, `readonly`, `rebuilt` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
-| `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
+| `allow` | `residue`, `partial` or `errors` gives the run `--allow-<value>`. Each `unparsed <path>` names one file of `pre/` relative to the tree. May repeat with distinct values. | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
 | `symlink` | `<link> -> <target>`: a symbolic link the runner creates in the work tree before each run (relative `<link>` not colliding with `pre/` or another symlink, relative `<target>` staying inside the tree and passing through no other declared symlink; never stored in git; may repeat) | none |
@@ -1409,8 +1409,11 @@ For each test, in byte order of paths:
    volume folds case, and skips the test (`SKIP`) if it does not. Nothing
    is written into the test's own directory except by `--bless`.
 2. `slip <run> --db <database> --owned … --readonly … [--policy <file>] --store <store>
-   --relative-to <tree> --write -j 2` and the `allow` options. `--write` is
-   always given: a result that does not permit it must leave the tree
+   --relative-to <tree> --write -j 2` and the `allow` options. For each
+   `allow: unparsed <path>`, the runner passes `--allow-unparsed <tree>/<path>`
+   in byte order of paths. The same names go to each repeat, the inverse
+   run and each `slip check` oracle. A bare `allow: unparsed` is invalid.
+   The runner always passes `--write`. A result that forbids it must leave the tree
    untouched, and the test checks that. If `slip` exits with status 2 and
    first standard-error line ``slip: unknown command `<cmd>` ``, the
    command does not exist yet and the run is a `FAIL` (hence `XFAIL` under
@@ -1440,7 +1443,13 @@ For each test, in byte order of paths:
    and transform, where printed); the edit set, the declared changes
    (`declared/<id>.decl`, `spec/exec.md` §2) and the overlay must be in
    the store and valid, the overlay of that edit set; no `write.journal`
-   may be left. **The records are of this tree**: every file the edit set
+   may be left. An unparsed row has a usable allowance
+   only if its path is one of the supplied paths. A supplied path without
+   one has a reason other than `not_named` (`spec/verify.md` §7.4), and a
+   path that was not supplied has the reason `not_named`. The stored
+   `allow_unparsed` flag must be true exactly when paths were supplied and
+   every unparsed row has a usable allowance.
+   **The records are of this tree**: every file the edit set
    or the overlay names is a regular file of `pre/` at its path under
    the tree (the tree's path, then `/`, then a relative path with no
    `.` or `..`), and the record's pre-image of it (size and content
@@ -1648,7 +1657,8 @@ cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
 ```
 
 runs `slip rename` over the corpus's database (§8) with a store under the
-corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
+corpus's build directory, one `--allow-unparsed <src>/<path>` for each
+`expected_unparsed` entry under the canonical source root, `--allow-residue`, and
 `--candidate-patch` (`spec/edits.md` §8.6: the patch whatever the state,
 its first line saying whether the result is accepted; never `--write`:
 the corpus's source tree is shared and stays as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
@@ -1895,7 +1905,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `database: …` before `slip` runs if any entry cannot run), then runs
   the inverse of §6.4 (`--from <prefix>::<to> --to <last>`) over
   `rename-build/compile_commands.json`, `--owned` mapped into the copy,
-  `--allow-unparsed --allow-residue --write`; status 0 or 1 goes on to
+  one `--allow-unparsed <rename-copy>/<path>` for each of the same entries
+  under the canonical copy root, and `--allow-residue --write`. Status 0 or 1 goes on to
   the comparison. `back` does not run a separate `coverage` check on the
   inverse store: the inverse run is guarded by the byte-for-byte
   comparison of every entry of `src/` (without `.git`) and of the copy
@@ -3131,7 +3142,7 @@ letters, digits, `-`, `_`). All keys except `expected_unparsed` and
 | `c_compiler`, `cxx_compiler` | strings, compiler names looked up on `PATH`: non-empty, no whitespace, no `/` |
 | `configure` | array of strings, further CMake arguments, in order |
 | `generate` | non-empty array of distinct entries: a build-target name (`[A-Za-z0-9_.+-]`, not starting with `-`), or `<target>:<file>`, one generated file made by a rule of that target's `build.make` (a relative path without `.`, `..` or empty components, without whitespace or `:`, with an extension of §8.6) |
-| `expected_unparsed` | optional array of strings (default empty), each `<outcome>:<path>:<reason>`: `<outcome>` is `diagnosed`, `rejected` or `failed`; `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<reason>` is a non-empty one-line reason. Used by `corpus rename`'s `coverage` check (§6.5) |
+| `expected_unparsed` | optional array of strings (default empty), each `<outcome>:<path>:<reason>`: `<outcome>` is `diagnosed`, `rejected` or `failed`; `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<reason>` is a non-empty one-line reason. Used by `corpus rename` for named allowances in both directions and independently for the `coverage` check (§6.5) |
 | `expected_excluded` | optional array of strings (default empty), each `<reason>:<path>:<note>`: `<reason>` is a plan exclusion reason (`not_a_compile`, `unsupported_language`, `unsupported_flag`, `missing_file`, `malformed_entry`, or `unsupported_compiler`); `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<note>` is a non-empty one-line note. Used by `corpus rename`'s `coverage` check (§6.5) |
 
 The pin comes from the Kiln row, so Slip and Kiln measure the same code:
@@ -3621,7 +3632,8 @@ is configured, and applying `--only`, `--limit` and `-j` follow §9.
     `unparsed` and grouped in `unparsed_by_status` (`diagnosed`,
     `rejected`); they are listed with their counts and noted in the last
     line, but do **not** make the census unclean (`corpus rename` passes
-    `--allow-unparsed`, and unparsed coverage is a separate check).
+    only the named `expected_unparsed` paths as allowances and checks
+    unparsed coverage separately).
   - `failed` shards and missing/mismatched shards (`NoJob`, `NoShard`,
     `Absent`, `Other`, grouped as `incomplete`) are counted in `not_ok` and
     `not_ok_by_status` and make the census unclean.

@@ -969,6 +969,9 @@ fn overlay() -> Overlay {
 /// category.
 fn result() -> TransformResult {
     TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: d(0x01),
         round: 2,
@@ -1359,6 +1362,9 @@ fn small_overlay_bytes() -> Vec<u8> {
 /// A refused result: nothing optional, two counts of the map phase.
 fn small_result() -> TransformResult {
     TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: d(0x11),
         round: 0,
@@ -1634,7 +1640,7 @@ fn result_v3() -> TransformResult {
 }
 
 // spec/edits.md §8.5 (WP-111, WP-154, WP-284, WP-290): `RSLT` reads versions 2
-// to 6; version 1 and version 7 are refused, from bytes (`UnsupportedVersion` at
+// to 7. Versions 1 and 8 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1642,7 +1648,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 7] {
+    for v in [1u32, 8] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1652,7 +1658,7 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 7] {
+    for v in [1i128, 8] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
@@ -4621,4 +4627,70 @@ fn result_v3_tokens_and_residue_reasons_round_trip_and_invariants() {
         "sections.result.tokens.tokens[0]",
         "a verified result has a token that is not vouched or covered",
     );
+}
+
+#[test]
+fn wp545_named_map_coverage_preserves_the_other_limits_and_checks_the_allowance() {
+    use slip_model::result::{UnparsedObserver, Withheld};
+    let mut r = result_v6(State::VerifiedByOutcome);
+    r.unparsed_observers.push(UnparsedObserver {
+        observer: d(0xea),
+        main: b"/src/gap.cpp".to_vec(),
+        diagnostic: "/src/gap.cpp:3:2: unknown type".into(),
+        withheld: None,
+    });
+    r.allowance_unused.push(b"/src/ok.cpp".to_vec());
+    r.validate().unwrap();
+    let bytes = r.to_bytes();
+    assert_eq!(&bytes[12..16], &7u32.to_le_bytes());
+    assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), r);
+    assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+    let mut bad = r.clone();
+    bad.unparsed_observers[0].withheld = Some(Withheld::NotNamed);
+    assert!(bad.validate().is_err());
+    bad.allow_unparsed = false;
+    assert!(bad.validate().is_err(), "an uncovered gap blocks the accepted state");
+    let mut edited = r.clone();
+    edited.unverified_by_unparsed.push(b"/src/private.h".to_vec());
+    assert!(edited.validate().is_err(), "a usable allowance beside an unverified edit");
+    let mut wrong_count = r.clone();
+    wrong_count.unparsed_observers.clear();
+    assert!(wrong_count.validate().is_err());
+    r.allowance_unused.push(r.allowance_unused[0].clone());
+    assert!(r.validate().is_err());
+}
+
+// spec/edits.md §8.5: a version 7 result stores why each allowance is withheld,
+// in both forms, and JSON repeats it as `state`.
+#[test]
+fn wp545_every_reason_for_a_withheld_allowance_round_trips() {
+    use slip_model::result::{UnparsedObserver, Withheld};
+    for (why, name, names_an_edit) in [
+        (Withheld::NotNamed, "not_named", false),
+        (Withheld::MapFailed, "map_failed", false),
+        (Withheld::TreeImage, "tree_image", false),
+        (Withheld::MainEdited, "main_edited", true),
+        (Withheld::NoIdentity, "no_identity", false),
+        (Withheld::UncoveredEdit, "uncovered_edit", true),
+    ] {
+        assert_eq!(why.name(), name);
+        let mut r = result_in(State::NotVerified);
+        r.allow_unparsed = false;
+        r.unparsed_observers = vec![UnparsedObserver {
+            observer: d(0xea),
+            main: b"/src/gap.cpp".to_vec(),
+            diagnostic: "/src/gap.cpp:3:2: unknown type".into(),
+            withheld: Some(why),
+        }];
+        assert_eq!(r.validate().is_err(), names_an_edit, "{name}: no edited file");
+        r.unverified_by_unparsed.push(b"/src/private.h".to_vec());
+        let bytes = r.to_bytes();
+        assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), r);
+        let text = dump(&bytes).unwrap();
+        assert!(text.contains(&format!("\"{name}\"")), "{text}");
+        assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+        let lie = text.replace("\"state\": \"unparsed\"", "\"state\": \"unparsed_allowed\"");
+        assert_ne!(lie, text);
+        assert!(undump(&parse(&lie)).is_err());
+    }
 }

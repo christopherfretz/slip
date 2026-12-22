@@ -44,6 +44,25 @@ pub struct OverlayFile {
 }
 
 impl OverlayFile {
+    /// The edit spans of a changed file (`spec/verify.md` §7.4, WP-545): its
+    /// `spans`, or the whole file when the overlay records none. An unchanged
+    /// file has none. A writer and a reader of shard section 16 both count
+    /// spans with this function.
+    pub fn edit_spans(&self) -> Vec<OverlaySpan> {
+        if self.pre == self.post {
+            Vec::new()
+        } else if self.spans.is_empty() {
+            vec![OverlaySpan {
+                pre_lo: 0,
+                pre_hi: self.pre.size,
+                post_lo: 0,
+                post_hi: self.post.size,
+            }]
+        } else {
+            self.spans.clone()
+        }
+    }
+
     /// The post-image coordinates of an unchanged pre-image range.
     pub fn kept_post_range(&self, lo: u64, hi: u64) -> Option<(u64, u64)> {
         let at = self.spans.partition_point(|span| span.pre_hi <= lo);

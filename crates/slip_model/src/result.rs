@@ -113,6 +113,8 @@ pub enum RunReason {
     PatternPremiseIncomplete = 7,
     /// An unwitnessed pattern site the closed world does not waive (§9.3).
     PatternResidue = 8,
+    /// A selected observer has no allowed map verdict.
+    Unparsed = 9,
 }
 
 /// What a [`Limit`] is (`spec/verify.md` §7.4, §9.3; WP-290): the closed
@@ -251,6 +253,43 @@ pub enum State {
     VerifiedByOutcome = 5,
 }
 
+/// A selected map observer without a comparison. The first error is the
+/// original Outcome message including its location, if supplied by Kiln.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnparsedObserver {
+    pub observer: Digest,
+    pub main: Vec<u8>,
+    pub diagnostic: String,
+    /// Why it has no usable allowance. Absent: it has one.
+    pub withheld: Option<Withheld>,
+}
+
+impl UnparsedObserver {
+    /// Whether its allowance is usable (`spec/verify.md` §7.4).
+    pub fn allowed(&self) -> bool {
+        self.withheld.is_none()
+    }
+}
+
+/// Why an unparsed observer has no usable allowance (`spec/verify.md` §7.4).
+/// The first that applies, in the order of that section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Withheld {
+    /// No option names its main.
+    NotNamed = 0,
+    /// Named, but its map worker gave no parse at all.
+    MapFailed = 1,
+    /// The image is a tree, whose edits cannot be enumerated.
+    TreeImage = 2,
+    /// Its main is a changed file, by path or by identity.
+    MainEdited = 3,
+    /// Its main or a changed file has no identity.
+    NoIdentity = 4,
+    /// A changed file is not covered by the compared readers.
+    UncoveredEdit = 5,
+}
+
 /// The result of one run of a transform (§8.5). `Result` in the spec.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TransformResult {
@@ -269,8 +308,14 @@ pub struct TransformResult {
     pub state: State,
     /// The run selected fewer observers than the plan has.
     pub partial: bool,
-    /// The run was given `--allow-unparsed`.
+    /// True when an exact allowance was supplied and covers every missing map verdict.
     pub allow_unparsed: bool,
+    /// Map failures in plan order, present since RSLT version 7.
+    pub unparsed_observers: Vec<UnparsedObserver>,
+    /// Explicitly allowed main paths that did parse, sorted and unique.
+    pub allowance_unused: Vec<Vec<u8>>,
+    /// Edited files opened only by observers without a map verdict.
+    pub unverified_by_unparsed: Vec<Vec<u8>>,
     /// Absent if the verify phase did not run or did not finish.
     pub verdict: Option<RunVerdict>,
     pub tally: Tally,

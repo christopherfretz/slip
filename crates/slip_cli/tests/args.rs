@@ -645,6 +645,7 @@ fn s8_7_verify_options() {
             strict_names: true,
             strict_strings: true,
             strict_patterns: false,
+            unparsed: args::UnparsedArgs::default(),
             harness_selection: None,
             run: RunArgs {
                 store: "s".into(),
@@ -675,6 +676,7 @@ fn s8_7_verify_options() {
             strict_names: false,
             strict_strings: false,
             strict_patterns: false,
+            unparsed: args::UnparsedArgs::default(),
             harness_selection: None,
             run: default_run(),
         }

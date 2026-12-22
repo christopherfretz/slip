@@ -1302,6 +1302,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 
@@ -2115,6 +2116,549 @@ fn rule_u_adds_no_used_exemption() {
     assert_eq!(ex.len(), 1);
     assert_eq!(ex[0].get("list").unwrap().as_str(), Some("changed"));
     assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
+}
+
+/// The allowances for unparsed observers (`spec/verify.md` §7.4), over forged
+/// `coverage` sections: no worker writes one yet, so these tests hold the
+/// accepted runs as well as the withheld ones.
+///
+/// Two mutants of the code around these rules are equivalent, so no test here
+/// or in `slip_cli` can kill them:
+///
+/// - taking the Rule U identities (`pass.identities`) after the loop over the
+///   gaps' mains in the transform's `map_pass`: Rule U judges only a reader without a job, and
+///   the loop before has looked up every input of such a reader. A gap's main
+///   adds an entry for its own path only, so it changes no answer;
+/// - recording a parsed main again in `Report::add_unchanged_at`: `map_pass`
+///   records every `ok` map with `Gaps::observe`, and `Gaps::add_to` hands
+///   them to the report, whatever state each observer gets. The second record
+///   is therefore not made.
+mod wp545 {
+    use super::*;
+    use slip_model::overlay::{OverlaySpan, ResidueSite};
+    use slip_model::{Coverage, FileCover, Shard};
+    use slip_verify::run::acceptance::Tier;
+    use std::collections::BTreeSet;
+
+    const BAD: &[u8] = b"/s/bad.cpp";
+
+    fn example() -> Run {
+        let mut run = Run::new(vec![], Some(Overlay { spellings: vec![], ..overlay() }));
+        run.plan_observers = 2;
+        run
+    }
+
+    fn identities() -> BTreeMap<Vec<u8>, (u64, u64)> {
+        ids(&[("/s/bad.cpp", (1, 10)), ("/s/alias.h", (1, 1))])
+    }
+
+    fn report(run: &Run) -> Report {
+        let mut r = run.report();
+        r.allowances(&[BAD.to_vec()].into(), identities());
+        r
+    }
+
+    fn gap(r: &mut Report) {
+        r.add_gap(0, d(1), BAD, Status::Diagnosed, "bad.cpp:1:1: unknown type", false);
+    }
+
+    fn post(r: &mut Report, s: &Shard) {
+        r.add_at(1, &s.observer, b"/s/x.cpp", Some(s), common::MAP_OK);
+    }
+
+    /// A file, by index, and its spans read before and after the edits.
+    type Read<'a> = (u64, &'a [u64], &'a [u64]);
+
+    /// Forge section 16: the spans of each overlay file, by index, that the
+    /// reader's front end compiled in the pre-image and in the post-image.
+    fn compiled(mut s: Shard, files: &[Read<'_>]) -> Shard {
+        let files = files
+            .iter()
+            .map(|&(file, pre, post)| FileCover { file, pre: pre.to_vec(), post: post.to_vec() })
+            .collect();
+        s.coverage = Some(Coverage { files });
+        s.validate().expect("a valid shard");
+        s
+    }
+
+    /// Both changed files, which carry no spans: one whole-file span each.
+    const WHOLE: [Read<'_>; 2] = [(0, &[0], &[0]), (1, &[0], &[0])];
+
+    fn reader(run: &Run, observer: u8) -> Shard {
+        run.ok(observer, run.verdict(VerdictKind::Verified), &[0, 1], &[])
+    }
+
+    fn compared(run: &Run) -> Shard {
+        compiled(reader(run, 2), &WHOLE)
+    }
+
+    /// `/s/a.h` is the only changed file, with these spans. There is room for
+    /// one gap and three readers.
+    fn spanned(spans: &[(u64, u64, u64, u64)]) -> Run {
+        let mut run = example();
+        run.plan_observers = 4;
+        let files = &mut run.overlay.as_mut().unwrap().files;
+        files[1].post = files[1].pre;
+        files[0].spans = spans
+            .iter()
+            .map(|&(pre_lo, pre_hi, post_lo, post_hi)| OverlaySpan {
+                pre_lo,
+                pre_hi,
+                post_lo,
+                post_hi,
+            })
+            .collect();
+        run
+    }
+
+    /// The report of a gap and one compared reader for each entry, which
+    /// compiled the given pre and post spans of `/s/a.h`.
+    fn read_by(run: &Run, readers: &[(&[u64], &[u64])]) -> Report {
+        let mut r = report(run);
+        gap(&mut r);
+        for (n, &(pre, post)) in (1u8..).zip(readers) {
+            let s = compiled(reader(run, n + 1), &[(0, pre, post)]);
+            r.add_at(n.into(), &s.observer, b"/s/x.cpp", Some(&s), common::MAP_OK);
+        }
+        r
+    }
+
+    /// The allowance is usable and the run is accepted.
+    fn accepted(r: &Report, readers: u64) {
+        assert!(r.coverage().covers(true), "{}", r.to_text());
+        assert!(r.coverage().unverified.is_empty());
+        assert!(!r.run_wide_failure());
+        assert_eq!(r.acceptance().counts(), [readers, 0, 0]);
+        assert_eq!(r.acceptance().run, Tier::Strict);
+        assert_eq!(r.verdict(), RunVerdict::Verified);
+        let line = r.acceptance().tier_line();
+        assert!(line.contains("unparsed_allowed 1 /s/bad.cpp"), "{line}");
+        assert!(!line.contains("unparsed_reason"), "{line}");
+    }
+
+    /// These files are listed, and every allowance is withheld for them.
+    fn uncovered(r: &Report, files: &[&str]) {
+        let files: BTreeSet<_> = files.iter().map(|f| f.as_bytes().to_vec()).collect();
+        assert_eq!(r.coverage().unverified, files);
+        assert_eq!(reason(r), "uncovered_edit");
+        assert_eq!(r.acceptance().run, Tier::NotAccepted);
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    }
+
+    fn reason(r: &Report) -> String {
+        r.acceptance().to_json().get("observers").unwrap().as_array().unwrap()[0]
+            .get("reason")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn only_changed_files_without_a_compared_post_are_unverified_in_either_order() {
+        let run = example();
+        let good = compiled(reader(&run, 2), &WHOLE[..1]);
+        for first in [false, true] {
+            let mut r = report(&run);
+            r.set_pattern_premise(true, true, false);
+            if first {
+                gap(&mut r);
+                assert_eq!(r.coverage().unverified.len(), 2);
+                post(&mut r, &good);
+            } else {
+                post(&mut r, &good);
+                assert!(r.coverage().is_empty());
+                gap(&mut r);
+            }
+            assert_eq!(r.accepting_observers(), [good.observer]);
+            assert_eq!(r.acceptance().counts(), [1, 0, 1]);
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            assert!(r.run_wide_failure());
+            assert_eq!(reason(&r), "uncovered_edit");
+            assert_eq!(r.coverage().unverified, BTreeSet::from([b"/s/b.h".to_vec()]));
+            assert!(r.acceptance().tier_line().contains("unverified_by_unparsed 1 /s/b.h"));
+            assert_eq!(
+                r.acceptance().to_json().get("unverified_by_unparsed"),
+                Some(&json::Value::Array(vec![json::Value::Str("/s/b.h".into())]))
+            );
+        }
+    }
+
+    // spec/verify.md §7.4: the shape of an accepted run with an allowance.
+    // The order of the gap and its readers does not matter.
+    #[test]
+    fn wp545_compiled_edits_grant_the_allowance_and_the_run_is_accepted() {
+        let run = example();
+        let mut r = report(&run);
+        post(&mut r, &compared(&run));
+        gap(&mut r);
+        accepted(&r, 1);
+
+        let mut r = report(&run);
+        gap(&mut r);
+        post(&mut r, &compiled(with_reads(&run, run.by_outcome(2)), &WHOLE));
+        assert!(r.coverage().covers(true));
+        assert_eq!(r.acceptance().counts(), [0, 1, 0]);
+        assert_eq!(r.acceptance().run, Tier::ByOutcome);
+    }
+
+    /// `s` with the input table of a reader of both changed files.
+    fn with_reads(run: &Run, mut s: Shard) -> Shard {
+        s.inputs = reader(run, 2).inputs;
+        s
+    }
+
+    // spec/verify.md §7.4: a compared reader is one whose final state is
+    // `verified` or `mismatch`, after every demotion.
+    #[test]
+    fn wp545_coverage_counts_only_for_a_compared_reader() {
+        let run = example();
+        let refused = compiled(with_reads(&run, run.unverifiable(2, "guard refused")), &WHOLE);
+        let mut absent = compared(&run);
+        absent.verdict = None;
+        let mut stale = compared(&run);
+        stale.verdict.as_mut().unwrap().pre = d(0x99);
+        let mut foreign = compared(&run);
+        foreign.round += 1;
+        let mut residue = example();
+        residue.overlay.as_mut().unwrap().residue.push(ResidueSite {
+            path: b"/s/c.h".to_vec(),
+            lo: 0,
+            hi: 1,
+            expected_entities: vec![],
+            reasons: vec!["test".into()],
+            observers: vec![d(2)],
+        });
+        for (run, s, state) in [
+            (&run, refused, State::Unverifiable),
+            (&run, absent, State::Failed),
+            (&run, stale, State::Failed),
+            (&run, foreign, State::Failed),
+            (&residue, compared(&run), State::Unverifiable),
+        ] {
+            let mut r = report(run);
+            gap(&mut r);
+            assert_eq!(s.outcome.status, Status::Ok);
+            post(&mut r, &s);
+            assert_eq!(count(&r, state), 1, "{s:?}");
+            assert_eq!(r.coverage().unverified.len(), 2, "{state:?}");
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            assert!(!r.coverage().rows[&0].allowed());
+        }
+    }
+
+    // spec/verify.md §7.4: an input entry says that the front end looked for
+    // the file, not that it compiled the edit.
+    #[test]
+    fn wp545_shard_without_coverage_covers_nothing() {
+        let run = example();
+        let s = reader(&run, 2);
+        for path in [&b"/s/a.h"[..], b"/s/b.h"] {
+            assert!(s.inputs.iter().flatten().any(|f| f.path == path));
+        }
+        let mut r = report(&run);
+        gap(&mut r);
+        post(&mut r, &s);
+        assert_eq!(count(&r, State::Verified), 1);
+        uncovered(&r, &["/s/a.h", "/s/b.h"]);
+    }
+
+    // spec/verify.md §7.4: the post spans need the overlay's post-image in the
+    // reader's input table, by path, size and digest. Its pre spans do not.
+    #[test]
+    fn wp545_coverage_needs_the_matching_post_input() {
+        let run = spanned(&[]);
+        for input in [
+            None,
+            Some(file("/s/alias.h", 12, 0x61)),
+            Some(file("/s/a.h", 11, 0x61)),
+            Some(file("/s/a.h", 12, 0x51)),
+        ] {
+            let mut s = compiled(reader(&run, 2), &[(0, &[0], &[0])]);
+            let inputs = s.inputs.as_mut().unwrap();
+            inputs.retain(|f| f.path != b"/s/a.h");
+            inputs.extend(input);
+            inputs.sort_by(|a, b| a.path.cmp(&b.path));
+            let mut r = report(&run);
+            gap(&mut r);
+            post(&mut r, &s);
+            assert_eq!(count(&r, State::Verified), 1, "reader must really compare: {s:?}");
+            uncovered(&r, &["/s/a.h"]);
+            let s = compiled(reader(&run, 3), &[(0, &[], &[0])]);
+            r.add_at(2, &s.observer, b"/s/y.cpp", Some(&s), common::MAP_OK);
+            accepted(&r, 2);
+        }
+    }
+
+    // spec/verify.md §7.4: one unread side of one span leaves the file uncovered.
+    #[test]
+    fn wp545_every_span_and_both_sides_are_needed() {
+        let run = spanned(&[(0, 2, 0, 3), (5, 6, 6, 8)]);
+        for (pre, post) in [
+            (&[1][..], &[0, 1][..]),
+            (&[0], &[0, 1]),
+            (&[0, 1], &[1]),
+            (&[0, 1], &[0]),
+            (&[], &[0, 1]),
+            (&[0, 1], &[]),
+            (&[0], &[0]),
+        ] {
+            uncovered(&read_by(&run, &[(pre, post)]), &["/s/a.h"]);
+        }
+        accepted(&read_by(&run, &[(&[0, 1], &[0, 1])]), 1);
+    }
+
+    // spec/verify.md §7.4: different readers may read different sides and spans.
+    #[test]
+    fn wp545_sides_and_spans_may_come_from_different_readers() {
+        let run = spanned(&[(0, 2, 0, 3), (5, 6, 6, 8)]);
+        let readers: [(&[u64], &[u64]); 3] = [(&[0], &[]), (&[], &[0]), (&[1], &[1])];
+        accepted(&read_by(&run, &readers), 3);
+        for missing in 0..3 {
+            let mut some = readers.to_vec();
+            some.remove(missing);
+            uncovered(&read_by(&run, &some), &["/s/a.h"]);
+        }
+    }
+
+    // spec/verify.md §7.4: a section that does not fit the overlay is not of
+    // this overlay. None of it counts, whatever else it says.
+    #[test]
+    fn wp545_coverage_index_outside_the_overlay_covers_nothing() {
+        let run = example();
+        let bad: [&[Read<'_>]; 5] = [
+            &[WHOLE[0], WHOLE[1], (2, &[0], &[])], // unchanged
+            &[WHOLE[0], WHOLE[1], (3, &[0], &[0])],
+            &[WHOLE[0], WHOLE[1], (u64::MAX, &[0], &[0])],
+            &[WHOLE[0], (1, &[0, 1], &[0])],
+            &[WHOLE[0], (1, &[0], &[0, 1])],
+        ];
+        for files in bad {
+            let mut r = report(&run);
+            gap(&mut r);
+            post(&mut r, &compiled(reader(&run, 2), files));
+            assert_eq!(count(&r, State::Verified), 1);
+            uncovered(&r, &["/s/a.h", "/s/b.h"]);
+        }
+    }
+
+    // spec/verify.md §7.4: an insertion has no pre side, a deletion no post side.
+    #[test]
+    fn wp545_a_side_that_is_empty_needs_no_reader() {
+        let (pre, post): ((&[u64], &[u64]), _) = ((&[0], &[]), (&[][..], &[0][..]));
+        for (span, enough, other) in [((3, 3, 3, 5), post, pre), ((3, 5, 3, 3), pre, post)] {
+            let run = spanned(&[span]);
+            accepted(&read_by(&run, &[enough]), 1);
+            uncovered(&read_by(&run, &[other]), &["/s/a.h"]);
+        }
+    }
+
+    // spec/verify.md §7.4: a gap's main is edited by path or by identity. The
+    // path is enough when the file has no identity, and no reader discharges it.
+    #[test]
+    fn wp545_edited_main_without_an_identity_is_listed_by_path() {
+        let run = example();
+        let main = b"/s/a.h".to_vec();
+        let mut r = run.report();
+        let mut known = identities();
+        known.remove(&main);
+        r.allowances(&[main.clone()].into(), known);
+        r.add_gap(0, d(1), &main, Status::Diagnosed, "unknown", false);
+        post(&mut r, &compared(&run));
+        assert_eq!(r.coverage().unverified, BTreeSet::from([main]));
+        assert_eq!(reason(&r), "main_edited");
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    }
+
+    // spec/verify.md §7.4: a main that was named, whose map has no parse.
+    #[test]
+    fn wp545_named_failed_map_has_its_own_reason_and_is_no_edit() {
+        let run = example();
+        for (named, why) in [(true, "map_failed"), (false, "not_named")] {
+            let mut r = run.report();
+            let names = if named { [BAD.to_vec()].into() } else { BTreeSet::new() };
+            r.allowances(&names, identities());
+            r.add_gap(0, d(1), BAD, Status::Failed, "killed", false);
+            assert_eq!(reason(&r), why);
+            assert_eq!(r.coverage().unverified.len(), 2);
+            assert!(!r.run_wide_failure(), "an allowance withheld for no edit");
+            assert_eq!(r.verdict(), RunVerdict::Incomplete);
+        }
+    }
+
+    #[test]
+    fn missing_main_or_changed_file_identity_blocks_even_if_compared() {
+        let run = example();
+        for path in [BAD, b"/s/a.h", b"/s/b.h", b"/s/c.h"] {
+            let mut r = run.report();
+            let mut known = identities();
+            known.remove(path);
+            r.allowances(&[BAD.to_vec()].into(), known);
+            gap(&mut r);
+            post(&mut r, &compared(&run));
+            assert!(r.coverage().unverified.is_empty());
+            if path == b"/s/c.h" {
+                assert_eq!(r.verdict(), RunVerdict::Verified, "unchanged entry");
+            } else {
+                assert_eq!(r.verdict(), RunVerdict::NotVerified);
+                assert_eq!(reason(&r), "no_identity");
+            }
+        }
+    }
+
+    #[test]
+    fn changed_main_cannot_borrow_a_compared_readers_verdict_and_blocks_every_gap() {
+        let mut run = example();
+        run.plan_observers = 3;
+        for main in [b"/s/a.h".as_slice(), b"/s/alias.h"] {
+            let mut r = run.report();
+            r.allowances(&[BAD.to_vec(), main.to_vec()].into(), identities());
+            r.add_gap(0, d(1), main, Status::Rejected, "unsupported", false);
+            post(&mut r, &compared(&run));
+            r.add_gap(2, d(3), BAD, Status::Diagnosed, "unknown", false);
+            assert_eq!(r.coverage().unverified, BTreeSet::from([b"/s/a.h".to_vec()]));
+            assert_eq!(reason(&r), "main_edited");
+            assert_eq!(r.acceptance().counts(), [1, 0, 2]);
+            assert_eq!(r.verdict(), RunVerdict::NotVerified);
+        }
+    }
+
+    #[test]
+    fn a_failed_post_never_covers_even_with_a_map_read_and_a_later_success_can() {
+        let mut run = example();
+        run.plan_observers = 3;
+        let mut failed = run.unparsed(2, Status::Diagnosed, "post failed");
+        failed.inputs = compared(&run).inputs;
+        let mut r = report(&run);
+        gap(&mut r);
+        post(&mut r, &failed);
+        assert_eq!(count(&r, State::NotParsed), 1);
+        assert_eq!(r.coverage().unverified.len(), 2);
+        let ok = compiled(with_reads(&run, run.mismatch(3)), &WHOLE);
+        r.add_at(2, &ok.observer, b"/s/m.cpp", Some(&ok), common::MAP_OK);
+        assert_eq!(count(&r, State::Mismatch), 1);
+        assert!(r.coverage().covers(true));
+        assert!(r.coverage().unverified.is_empty());
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    }
+
+    #[test]
+    fn tree_without_other_failure_is_incomplete_even_with_successful_post_reads() {
+        let mut run = Run::new(vec![], None);
+        run.plan_observers = 2;
+        let mut good = run.verified(2);
+        let all = compared(&example());
+        (good.inputs, good.coverage) = (all.inputs, all.coverage);
+        for parsed in [false, true] {
+            let mut r = report(&run);
+            r.add_gap(0, d(1), BAD, Status::Diagnosed, "missing", parsed);
+            post(&mut r, &good);
+            assert_eq!(r.acceptance().counts(), [1, 0, 1]);
+            assert!(r.coverage().unverified.is_empty());
+            assert_eq!(r.verdict(), RunVerdict::Incomplete);
+            assert_eq!(reason(&r), "tree_image");
+            assert_eq!(count(&r, if parsed { State::Unverifiable } else { State::NeverParsed }), 1);
+        }
+    }
+
+    #[test]
+    fn no_image_is_distinct_from_an_interrupted_overlay_and_a_tree() {
+        use slip_verify::run::coverage::Gaps;
+        let run = example();
+        let mut map = Gaps::default();
+        let bad = run.unparsed(1, Status::Diagnosed, "unknown type");
+        let named = [BAD.to_vec()].into();
+        map.observe(0, BAD, &bad, &named);
+        assert!(map.refused(&named, &identities()).covers(true));
+        assert!(!map.refused(&named, &BTreeMap::new()).covers(true));
+        let interrupted = map.uncompared(&named, &identities(), run.overlay.as_ref().unwrap());
+        assert_eq!(interrupted.unverified.len(), 2);
+        assert!(!interrupted.covers(true));
+    }
+
+    #[test]
+    fn unnamed_gap_still_lists_the_whole_uncovered_set_without_an_edit_verdict() {
+        let run = example();
+        let mut r = run.report();
+        r.allowances(&BTreeSet::new(), identities());
+        gap(&mut r);
+        post(&mut r, &run.verified(2));
+        assert_eq!(r.coverage().unverified.len(), 2);
+        assert_eq!(r.verdict(), RunVerdict::Incomplete);
+        assert_eq!(reason(&r), "not_named");
+    }
+
+    #[test]
+    fn no_checked_observer_even_when_all_gaps_allowed() {
+        let mut run = example();
+        run.plan_observers = 1;
+        run.overlay.as_mut().unwrap().files.clear();
+        let mut r = report(&run);
+        gap(&mut r);
+        assert_eq!(r.verdict(), RunVerdict::Incomplete);
+        assert!(r.accepting_observers().is_empty());
+        assert_eq!(r.acceptance().counts(), [0, 0, 0]);
+        assert!(r.acceptance().tier_line().contains("run reasons no_observer;"));
+    }
+
+    #[test]
+    fn gap_neither_proves_a_kept_key_absent_nor_erases_a_stale_pair() {
+        for mut run in [kept_run(2), two_rules()] {
+            let kept = !run.declared.kept().is_empty();
+            run.plan_observers = 2;
+            run.overlay = example().overlay;
+            let mut r = report(&run);
+            gap(&mut r);
+            let uses = if kept { used(0, 1, 0) } else { used(0, 0, 2) };
+            let s = run.ok(0xa1, run.verdict(VerdictKind::Verified), &[0, 1], &[uses]);
+            let s = compiled(s, &WHOLE);
+            post(&mut r, &s);
+            assert!(r.coverage().covers(true));
+            if kept {
+                assert_eq!(r.unseen_kept(), [key(0x50)]);
+                assert_eq!(r.verdict(), RunVerdict::Verified);
+            } else {
+                assert_eq!(r.stale(), [stale(0, 0xa1, 2)]);
+                assert_eq!(r.verdict(), RunVerdict::NotVerified);
+            }
+        }
+    }
+
+    #[test]
+    fn allowed_gap_still_breaks_a_requested_closed_world() {
+        let run = example();
+        let mut r = report(&run);
+        r.set_pattern_premise(true, true, false);
+        gap(&mut r);
+        post(&mut r, &compared(&run));
+        assert_eq!(r.acceptance().counts(), [1, 0, 0]);
+        assert!(r.run_wide_failure());
+        assert_eq!(r.verdict(), RunVerdict::NotVerified);
+        assert!(r.acceptance().tier_line().contains("pattern_premise_incomplete"));
+    }
+}
+
+#[test]
+fn wp545_allowance_cannot_cover_a_missing_failed_or_wrong_verify_job() {
+    let run = Run::new(vec![], None);
+    let report = run.report();
+    let map = Some(common::map_of(Status::Diagnosed));
+    let bad = run.unparsed(3, Status::Diagnosed, "bad.cpp:2:4: incomplete type");
+    let failed = run.unparsed(3, Status::Failed, "worker failed");
+    let mut other = bad.clone();
+    other.round += 1;
+    assert!(report.map_gap(&bad.observer, map, Some(&bad)));
+    for job in [
+        None,
+        Some(&failed),
+        Some(&other),
+        Some(&run.verified(3)),
+        Some(&run.unverifiable(3, "stale pre-image")),
+    ] {
+        assert!(!report.map_gap(&bad.observer, map, job), "{job:?}");
+    }
+    assert!(!report.map_gap(&bad.observer, common::MAP_OK, Some(&bad)));
+    assert!(!report.map_gap(&bad.observer, None, Some(&bad)));
 }
 
 #[test]

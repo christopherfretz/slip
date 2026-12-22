@@ -12,8 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use slip_apply::{ApplyError, Blobs as _};
@@ -29,6 +27,7 @@ use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
 use slip_verify::conclude::{Concluded, Facts, Scan, conclude};
+use slip_verify::run::coverage::{Coverage, Gaps};
 use slip_verify::run::{FileId, Header, Report};
 
 use super::lines::edit_set_summary;
@@ -46,6 +45,7 @@ use crate::commands::{self, open_store};
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 use crate::verify_cmd;
+use crate::worker::post::identity;
 
 /// What [`check`] runs.
 #[derive(Debug)]
@@ -67,6 +67,7 @@ pub struct CheckInput<'a> {
     pub declared: Option<(Digest, Declared)>,
     /// `--allow-unparsed`, `--residue-ext`.
     pub options: &'a TransformOptions,
+    pub allowed: &'a BTreeSet<Vec<u8>>,
     /// `--report`, `--findings`, `--locate` (`spec/exec.md` §8.7).
     pub report: Option<&'a Path>,
     pub findings: u64,
@@ -135,7 +136,8 @@ struct Pass {
     ok: Vec<bool>,
     read_overlay: Vec<bool>,
     read_by_some: Vec<Vec<u8>>,
-    unparsed_mains: Vec<Vec<u8>>,
+    gaps: Gaps,
+    allowance_ids: BTreeMap<Vec<u8>, FileId>,
     identities: BTreeMap<Vec<u8>, FileId>,
 }
 
@@ -165,15 +167,14 @@ impl Identities {
         if let Some(id) = self.0.get(path) {
             return *id;
         }
-        let id =
-            std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok().map(|m| (m.dev(), m.ino()));
+        let id = identity(path);
         self.0.insert(path.to_vec(), id);
         id
     }
 
     /// Every identity found, by path.
-    fn found(self) -> BTreeMap<Vec<u8>, FileId> {
-        self.0.into_iter().filter_map(|(p, id)| Some((p, id?))).collect()
+    fn found(&self) -> BTreeMap<Vec<u8>, FileId> {
+        self.0.iter().filter_map(|(p, &id)| Some((p.clone(), id?))).collect()
     }
 }
 
@@ -194,6 +195,9 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
         match ids.of(&f.path) {
             Some(id) => {
                 overlaid.insert(id);
+                if f.pre != f.post {
+                    pass.allowance_ids.insert(f.path.clone(), id);
+                }
             }
             None => all_read = true,
         }
@@ -213,9 +217,7 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
                         || ids.of(&f.path).is_none_or(|id| overlaid.contains(&id))
                 })),
         );
-        if !ok {
-            pass.unparsed_mains.push(o.main.path.clone());
-        }
+        pass.gaps.observe(i as u64, &o.main.path, &shard, input.allowed);
         for f in inputs {
             if input.transform.ownership.is_owned(&f.path) {
                 read.insert(f.path.clone());
@@ -223,7 +225,15 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
         }
     }
     pass.read_by_some = read.into_iter().collect();
+    // Snapshot job-selection evidence before looking up gap mains. A
+    // gap must not contribute a new identity to Rule U.
     pass.identities = ids.found();
+    for (&i, &ok) in input.selected.iter().zip(&pass.ok) {
+        let main = &input.plan.observers[i].main.path;
+        if !ok && let Some(id) = ids.of(main) {
+            pass.allowance_ids.insert(main.clone(), id);
+        }
+    }
     Ok(pass)
 }
 
@@ -288,7 +298,7 @@ fn verify(
     input: &CheckInput<'_>,
     overlay: (Digest, &Overlay),
     declared: (Digest, &Declared),
-    pass: &Pass,
+    pass: &mut Pass,
     record: &mut Record,
     err: &mut dyn Write,
 ) -> Result<Option<Report>, CommandError> {
@@ -354,7 +364,8 @@ fn verify(
     report.set_pattern_premise(input.plan.closed_world, false, false);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
-    report.identities(pass.identities.clone());
+    report.identities(std::mem::take(&mut pass.identities));
+    report.allowances(input.allowed, std::mem::take(&mut pass.allowance_ids));
     fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
@@ -376,9 +387,10 @@ fn fold_verify_observers(
     let last = verify_cmd::last_shards(run);
     let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
     let mut ownership_fold = OwnershipFolder::new(store);
+    pass.gaps.add_to(report);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
-            // Unparsed: counted by the result, no state in the report.
+            // No post-image comparison exists for a gap.
             continue;
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
@@ -459,6 +471,7 @@ fn stored_result(
     declared: Option<&(Digest, Declared)>,
     overlay: Option<Digest>,
     c: Concluded,
+    coverage: Coverage,
     residue: Vec<Residue>,
 ) -> TransformResult {
     TransformResult {
@@ -471,7 +484,10 @@ fn stored_result(
         overlay,
         state: c.state,
         partial: input.partial,
-        allow_unparsed: input.options.allow_unparsed,
+        allow_unparsed: coverage.covers(!input.allowed.is_empty()),
+        unparsed_observers: coverage.rows.into_values().collect(),
+        allowance_unused: coverage.unused.into_iter().collect(),
+        unverified_by_unparsed: coverage.unverified.into_iter().collect(),
         verdict: c.verdict,
         tally: c.tally,
         agreement: c.agreement,
@@ -486,12 +502,21 @@ fn stored_result(
     }
 }
 
-/// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
-/// round; publishes the overlay, its blobs, the declared changes when
-/// derived, and the result, and prints from the `overlay` line to the
-/// `state` line of §10.5. A refused set runs none of apply, verify and
-/// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
-/// the result is concluded without a report, `incomplete` (§10.6).
+/// A refused set has no image but still names every map failure.
+fn refused_coverage(input: &CheckInput<'_>) -> Result<Coverage, CommandError> {
+    let mut gaps = Gaps::default();
+    let mut ids = Identities::default();
+    for &i in input.selected {
+        let o = &input.plan.observers[i];
+        let shard = map_shard_of_round(input.store, &input.plan_id, input.round, o)?;
+        gaps.observe(i as u64, &o.main.path, &shard, input.allowed);
+        if shard.outcome.status != Status::Ok {
+            let _ = ids.of(&o.main.path);
+        }
+    }
+    Ok(gaps.refused(input.allowed, &ids.found()))
+}
+
 /// The residue scan of a rename (`spec/edits.md` §8.4), then, WP-294,
 /// residue `not_instantiated` for the declared tokens no observer
 /// instantiates and no verified observer vouches (the run's cover check),
@@ -500,19 +525,18 @@ fn scan(
     input: &CheckInput<'_>,
     pass: &Pass,
     d: &Declared,
-    report: Option<&Report>,
+    report: &Report,
+    coverage: &Coverage,
 ) -> Result<Vec<Residue>, CommandError> {
     let set = input.set;
-    let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
+    let mains: Vec<_> =
+        coverage.rows.values().filter(|r| r.allowed()).map(|r| r.main.clone()).collect();
     let ext = extensions(input.options.residue_ext.as_deref());
     let mut found = with_threads(input.tokens, |threads| {
-        residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
+        residue(input.transform, set, &pass.read_by_some, &mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-    let Some(r) = report else {
-        return Ok(found);
-    };
-    let tokens: Vec<u64> = r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
+    let tokens: Vec<u64> = report.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
     let more = not_instantiated(set, d.tokens(), &tokens)
         .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
     if !more.is_empty() {
@@ -523,6 +547,12 @@ fn scan(
     Ok(found)
 }
 
+/// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
+/// round; publishes the overlay, its blobs, the declared changes when
+/// derived, and the result, and prints from the `overlay` line to the
+/// `state` line of §10.5. A refused set runs none of apply, verify and
+/// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
+/// the result is concluded without a report, `incomplete` (§10.6).
 pub fn check(
     input: &CheckInput<'_>,
     record: &mut Record,
@@ -537,6 +567,7 @@ pub fn check(
 
     let mut overlay: Option<(Digest, Overlay)> = None;
     let mut report = None;
+    let coverage;
     let mut found = Vec::new();
     let mut scanned = false;
     if let Some((declared_id, d)) = &declared {
@@ -558,17 +589,31 @@ pub fn check(
             built.spellings.len()
         );
         let _ = out.flush();
-        let pass = map_pass(input, &built)?;
+        let mut pass = map_pass(input, &built)?;
         if !interrupted() {
-            report = verify(input, (id, &built), (*declared_id, d), &pass, record, err)?;
+            report = verify(input, (id, &built), (*declared_id, d), &mut pass, record, err)?;
         }
-        if report.is_some() && input.transform.kind == TransformKind::Rename && !interrupted() {
+        coverage = report.as_ref().map_or_else(
+            || pass.gaps.uncompared(input.allowed, &pass.allowance_ids, &built),
+            Report::coverage,
+        );
+        if let Some(report) = &report
+            && input.transform.kind == TransformKind::Rename
+            && !interrupted()
+        {
             let clock = Clock::start(StepName::Scan);
-            found = scan(input, &pass, d, report.as_ref())?;
+            found = scan(input, &pass, d, report, &coverage)?;
             record.steps.push(clock.end(None));
             scanned = true;
         }
         overlay = Some((id, built));
+    } else {
+        coverage = refused_coverage(input)?;
+    }
+    if !coverage.rows.values().map(|r| r.observer).eq(set.unparsed.iter().copied()) {
+        return Err(CommandError::Input(
+            "the unparsed observers differ from the edit set's map round".into(),
+        ));
     }
 
     let clock = Clock::start(StepName::Conclude);
@@ -576,7 +621,7 @@ pub fn check(
         set,
         selected: input.selected.len() as u64,
         report: report.as_ref(),
-        allow_unparsed: input.options.allow_unparsed,
+        allow_unparsed: coverage.covers(!input.allowed.is_empty()),
         // Whether the scan ran is a value (WP-076 fix round, B1): a rename
         // whose scan did not run concludes as a run cut short.
         scan: match (input.transform.kind, scanned) {
@@ -586,7 +631,8 @@ pub fn check(
         },
     };
     let c = conclude(&facts, overlay.as_ref().map(|o| &o.1));
-    let result = stored_result(input, declared.as_ref(), overlay.as_ref().map(|o| o.0), c, found);
+    let result =
+        stored_result(input, declared.as_ref(), overlay.as_ref().map(|o| o.0), c, coverage, found);
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())
         .map_err(|e| store_error(store, &e))?;
@@ -831,6 +877,7 @@ pub(crate) fn main(
     let published = install_signals(&store, super::apply::remove_patch_tmp);
     let mut record = Record::new();
     let (plan, plan_id) = commands::load_plan_for_kiln(&store, &a.plan)?;
+    let allowed = a.options.unparsed.resolve(&plan)?;
     let selected = selected_of_round(&store, plan_id, &plan, a.round).map_err(failure)?;
     if let Some(map_bytes) = store
         .latest_run_of_round(&plan_id, Phase::Map, a.round)
@@ -881,6 +928,7 @@ pub(crate) fn main(
         set_id,
         set: &set,
         declared,
+        allowed: &allowed,
         options: &a.options,
         report: a.report.as_deref(),
         findings: a.findings,

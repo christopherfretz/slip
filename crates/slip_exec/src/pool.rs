@@ -1214,6 +1214,7 @@ impl Coordinator<'_> {
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

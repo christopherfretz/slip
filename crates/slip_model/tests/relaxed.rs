@@ -116,6 +116,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 

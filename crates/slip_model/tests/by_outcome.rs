@@ -106,6 +106,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 

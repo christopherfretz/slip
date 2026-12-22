@@ -72,6 +72,8 @@ mod wp484_prototypes;
 mod wp504_ctor_errors;
 #[path = "verify/wp512_created.rs"]
 mod wp512_created;
+#[path = "verify/wp545.rs"]
+mod wp545;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -534,6 +536,11 @@ fn s7_unverifiable_without_a_map_shard() {
     assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
     assert_eq!(out.stderr_lines(), [format!("slip: unverifiable: {u1}: pre-image: no map shard")]);
+    // No shard means no evidence of a parse failure to allow.
+    let (named, report) = f.verify_report(&plan, &["--allow-unparsed", &u1]);
+    assert_verdict(&named, &report, "incomplete");
+    assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
+    assert_eq!(named.stderr_lines(), out.stderr_lines());
 }
 
 // spec/verify.md §7 `failed`, spec/exec.md §5.4: a worker killed for its
@@ -580,6 +587,13 @@ fn s7_failed_by_the_memory_cap() {
     assert_eq!(shard.outcome.status, Status::Failed);
     let last = Fixture::run_record(&out).jobs.into_iter().rfind(|j| j.observer == o1).unwrap();
     assert_eq!(last.shard, Some(id), "the failed shard is this run's");
+    // Its map was good. Naming it cannot excuse a later worker failure.
+    args.extend(["--allow-unparsed", &u1]);
+    let (named, report) = f.verify_report(&plan, &args);
+    assert_verdict(&named, &report, "incomplete");
+    assert_eq!(states(&report), [0, 0, 0, 0, 0, 0, 1]);
+    assert!(named.stderr.contains(&format!("slip: failed: {u1}: ")), "{named:?}");
+    assert_eq!(get(&report, "acceptance.allowance_unused"), &Value::Array(vec![Value::Str(u1)]));
 }
 
 // spec/exec.md §8.7: a run over an empty selection is incomplete, with the
@@ -5597,7 +5611,12 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     };
     let observers = f.plan(&plan).observers;
     let o = observers[0].id;
+    let closed_world = std::cell::Cell::new(false);
     let send = |hint, hit| {
+        let mut worker = worker.clone();
+        if closed_world.get() {
+            worker.args.push("--closed-world".into());
+        }
         let mut options = Options::new(1, Config::with_budget(0));
         options.image_identity = hint;
         let summary = pool::run_with(
@@ -5655,6 +5674,14 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     std::fs::write(&path, broken).unwrap();
     assert_eq!(second.to_bytes(), run(false).to_bytes());
     assert_eq!(second.to_bytes(), run(true).to_bytes());
+    // spec/verify.md §7.4: a gap in the map withdraws the closed-world premise
+    // of the job, so one pre-image can be verified with it and without it. The
+    // premise acts on the walk. It is not in the key, and the saved parse
+    // gives the shard that a fresh parse gives.
+    closed_world.set(true);
+    let saved = run(true);
+    assert_eq!(saved.to_bytes(), send(None, false).to_bytes());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 /// A stuck opening cannot contain the explicit specialisation of a moved

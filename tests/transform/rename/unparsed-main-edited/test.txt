@@ -1,0 +1,7 @@
+# bad.cpp is named, but the rename edits it, through a.cpp. Its allowance is withheld.
+spec: edits §8.5
+spec: verify §7.4
+run: rename --from a::f --to g
+state: not_verified
+allow: unparsed bad.cpp
+oracle: no-clang harness §6.4: the pre-image holds a file that does not parse, which is the case under test

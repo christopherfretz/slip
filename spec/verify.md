@@ -4625,6 +4625,32 @@ selected observer ends in one **state**:
 | `never_parsed` | its shard is `diagnosed` or `rejected`, and its map shard is absent or not `ok`: nothing is known to have changed |
 | `failed` | anything else: a shard of status `failed`, no shard, an `ok` shard without a verdict, a shard that is not this run's; a `verified` or `mismatch` verdict whose map shard is absent or not `ok` (the pre shard it compared against is not the one the store has now); a shard of another observer or round, or a verdict under rules other than the run's (`Report::add`, §7.3) |
 
+**Map coverage (WP-545).** A selected observer whose map diagnosed or
+rejected the pre-image counts as `never_parsed` when neither side
+parsed or the transform scheduled no comparison. A successful post parse
+against that map keeps its `unverifiable` state. Standalone verify
+requires its own job to match the run and the gap (diagnosed, rejected
+or unverifiable against that map). A missing job, failed worker or stale
+result keeps its ordinary failure. A post-image failure after a successful
+map is still `not_parsed` even for a named main.
+
+The acceptance row distinguishes `unparsed` from `unparsed_allowed`.
+Both include the plan position, observer id, exact main path and the
+map's first diagnostic, including the recorded file, line and column.
+The former has tier `not_accepted`, tier reason `unparsed` and a row
+field `reason` explaining the denial (§7.4). The latter has
+null tier and contributes a named limit. These readers contribute no
+agreement, ownership, spelling, kept-key or pattern evidence. An
+allowance does not complete the closed world. The command withholds
+the closed-world worker option when any selected pre-image did not
+parse. This includes a full harness selection with spelling roles.
+The migration judge and publication checks always request strict
+patterns. The transform check never requests the closed-world option.
+Independently, the report requires every plan observer to have been
+selected and compared before that premise can discharge a site.
+Neither a transform nor a standalone verification may count a gap as
+a successful comparison.
+
 A `verified` or `mismatch` verdict is believed only against the map shard
 whose content id it names as its `pre`: "its map shard" in the rows above
 is that shard, compared by id (§9.3).
@@ -4636,8 +4662,9 @@ left, or put there since, is not read as a result of this one.
 
 The run has the verdict:
 
-- **verified**: at least one observer was selected, and every selected
-  observer is `verified` or `unchanged`, with none of the exceptions below;
+- **verified** requires at least one `verified` or `unchanged` reader;
+  every remaining selected reader must be `verified`, `unchanged` or
+  explicitly `unparsed_allowed`, with none of the exceptions below;
 - **not verified**: some observer is `mismatch` or `not_parsed`; or,
   without a namespace rule, step 2r accepted a changed string literal in
   some `verified` or `mismatch` observer (§7.4 `strings_changed`,
@@ -5111,6 +5138,85 @@ order (`RunReason` of `edits.md` §8.5):
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+| `unparsed` | a selected map gap has no usable allowance |
+
+With any map coverage entry the JSON report includes `acceptance` with
+all selected observers in plan order. The tier line and JSON identify
+the allowed mains (`unparsed_allowed`), named mains that parsed
+(`allowance_unused`) and the edits below (`unverified_by_unparsed`).
+
+A failed parse may have stopped before any include. The decision uses
+no input table from a gap, and claims nothing about what the gap would
+read. It depends only on what the compared readers compiled, by these
+definitions (WP-545):
+
+- **Changed file**: an overlay file whose pre and post size or digest
+  differ.
+- **Compared reader**: a reader whose final report state is `verified`
+  or `mismatch`, after every demotion.
+- **Edit span**: one span of a changed file (`edits.md` §7.1): a pre
+  range, the text the edit removed, and a post range, the text it
+  wrote. It has a **pre side** if the pre range is not empty and a
+  **post side** if the post range is not empty. A changed file without
+  spans has one, the whole file before and after.
+- **Compiled**: a reader compiled a byte range of a file in one image
+  when its front end, run on that image, entered the file as source and
+  interpreted every byte of the range. A byte of a token is interpreted
+  when the token reached the parser, or the preprocessor used it in a
+  directive it executed or a macro invocation that happened. A byte of
+  no token is interpreted when the preprocessor passed over it in text
+  it was compiling. Nothing else is: text in a skipped group, a
+  condition not evaluated, a replacement list never expanded, an
+  argument substituted nowhere, an ignored pragma, or any text of a file
+  that was only looked for (`__has_include`), embedded, or read for its
+  size and digest. Where the front end cannot say, the range is not
+  compiled.
+- **Side read**: the pre side of a span is read when a compared reader
+  compiled the pre range in the pre-image, the post side when one
+  compiled the post range in the post-image. One reader compiles the
+  whole range of a side. Different readers may read different sides and
+  different spans.
+- **Covered**: a changed file is covered when every side of every one of
+  its spans is read.
+
+A reader states what it compiled in section 16 of its verify shard
+(`coverage`, `model.md` §8.15). Its input table is no such statement: it
+also lists files the front end only looked for. The report takes the post
+spans of a file only when the reader's post input table gives the file's
+exact path, post size and post content digest. It ignores a section that
+names a file or a span the overlay does not have as changed. A reader
+without the section covers nothing. **No writer produces the section
+yet**: it needs a front-end query for compiled ranges. Until then no
+changed file of a real run is covered, so every allowance over an edit is
+withheld.
+
+Whenever the run has a gap, list every uncovered change and every
+changed file that is a gap's main, even if covered elsewhere. Compare
+mains by exact path and by device and inode from stat at verification
+time, following links. List the overlay paths in subject path order,
+without duplicates. A nonempty list withdraws **every** allowance.
+A refused transform with no image has no changed files.
+
+A gap requires its exact main path on the allowance list. Otherwise
+the row gives `not_named`. A named gap whose map worker is `failed`
+gave no parse to allow: the row gives `map_failed`, and the run stays
+`incomplete` in the absence of another failure. The allowance is for a
+`diagnosed` or `rejected` map. For a mapped tree or the identity image the changed set cannot be
+enumerated from parse records. A named gap then gives `tree_image`
+and remains `incomplete` in the absence of another failure. Otherwise
+an edited main gives `main_edited`, an unknown identity for this main
+or any changed file gives `no_identity`, and any remaining nonempty
+list gives `uncovered_edit`. These last three reasons on a requested
+allowance make the verdict `not_verified` and bar acceptance by
+outcome. An unrequested gap already prevents acceptance and listing
+the edits alone preserves `incomplete`. The check concerns overlay
+edits. It cannot detect changes on disk read only by an unparsed
+observer, or infer aliasing across distinct device identities.
+
+A usable allowance removes only that reader's missing pre-image from
+the tier decision. The limit means these files were not edited and not
+checked. No permission follows for a failed obligation or an empty
+set of checked readers.
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
 strict verdict is `Report::verdict`'s, and the stored result keeps its

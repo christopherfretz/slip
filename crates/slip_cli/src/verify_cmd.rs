@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,13 +24,14 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
-use slip_verify::run::{Header, MapShard, Report};
+use slip_verify::run::{FileId, Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+use crate::worker::post::identity;
 
 /// Select exact observer IDs for the migration harness, including distinct
 /// configurations of the same source file.
@@ -219,6 +220,32 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     })
 }
 
+/// Set the worker premise only when the selected maps actually parsed.
+/// A missing map still goes through the usual worker and report checks.
+fn complete_maps(store: &Store, plan: &Digest, round: u64, selected: &[Observer]) -> Result<bool> {
+    for o in selected {
+        if !matches!(
+            map_status(store, plan, round, &o.id, None)?,
+            Some(MapShard::Read { status: Status::Ok, .. })
+        ) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The report gets its allowance evidence before its first observer.
+/// Any selected main could turn out to be a gap. Keep one device/inode
+/// lookup per distinct path, separate from the evidence for Rule U.
+fn allowance_ids(image: &Image, selected: &[Observer]) -> BTreeMap<Vec<u8>, FileId> {
+    let Some((_, overlay)) = image.overlay_of() else {
+        return BTreeMap::new();
+    };
+    let changed = overlay.files.iter().filter(|f| f.pre != f.post).map(|f| &f.path);
+    let paths: BTreeSet<_> = selected.iter().map(|o| &o.main.path).chain(changed).collect();
+    paths.into_iter().filter_map(|p| Some((p.clone(), identity(p)?))).collect()
+}
+
 fn observation_args(
     args: &mut Vec<OsString>,
     store: &Store,
@@ -258,10 +285,12 @@ pub(crate) fn verify_pass(
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
+    let allowed = a.unparsed.resolve(plan)?;
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile)
+        && complete_maps(store, &plan_id, pre_round, selected)?;
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
@@ -281,26 +310,8 @@ pub(crate) fn verify_pass(
         ..JobExtra::default()
     };
 
-    let summary = match pool::run_with(
-        store,
-        &plan_id,
-        selected,
-        Phase::Verify,
-        a.round,
-        &extra,
-        &worker,
-        &options,
-        &tokens,
-        &ProcSampler,
-    ) {
-        Ok(summary) => summary,
-        Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
-        Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
-        Err(PoolError::Io(e)) => return Err(Failure::Input(format!("verify: {e}"))),
-        Err(PoolError::Refused(what)) => {
-            unreachable!("verify gives every job a post and no transform: {what}")
-        }
-    };
+    let summary =
+        run_jobs((store, &plan_id), selected, a.round, &extra, &worker, &options, &tokens)?;
 
     // The report (§7.1), observer by observer in plan order.
     let mut report = report_for_pass(
@@ -321,6 +332,9 @@ pub(crate) fn verify_pass(
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
+    if !migration {
+        report.allowances(&allowed, allowance_ids(image, selected));
+    }
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
@@ -330,17 +344,26 @@ pub(crate) fn verify_pass(
             let expected = (o.id, a.round, binding);
             collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
         }
-        // The comparison needs a map for parsed or diagnosed post-images.
-        // Residue grading also uses the pre-image when the post job failed.
-        let map = if report.has_residue_paths()
-            || verify.as_ref().is_some_and(|s| {
-                matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
-            }) {
-            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
+        let (map, pre) = if needs_map(migration, &report, verify.as_ref()) {
+            map_status_and_shard(store, &plan_id, pre_round, &o.id, None)?
         } else {
-            None
+            (None, None)
         };
         let position = positions[&o.id];
+        if let Some(pre) = pre.as_deref() {
+            if !migration && report.map_gap(&o.id, map, verify.as_ref()) {
+                report.add_gap(
+                    position,
+                    o.id,
+                    &o.main.path,
+                    pre.outcome.status,
+                    &pre.outcome.message,
+                    verify.as_ref().is_some_and(|v| v.outcome.status == Status::Ok),
+                );
+                continue;
+            }
+            report.record_residue_inputs(&o.id, pre);
+        }
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
@@ -362,6 +385,48 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+/// One verify job for each selected observer.
+fn run_jobs(
+    (store, plan_id): (&Store, &Digest),
+    selected: &[Observer],
+    round: u64,
+    extra: &JobExtra,
+    worker: &pool::WorkerCommand,
+    options: &pool::Options,
+    tokens: &slip_exec::jobserver::Pool,
+) -> Result<pool::Summary> {
+    pool::run_with(
+        store,
+        plan_id,
+        selected,
+        Phase::Verify,
+        round,
+        extra,
+        worker,
+        options,
+        tokens,
+        &ProcSampler,
+    )
+    .map_err(|e| match e {
+        PoolError::Cancelled => Failure::Interrupted,
+        PoolError::Store(e) => commands::store_failure(store.root(), &e),
+        PoolError::Io(e) => Failure::Input(format!("verify: {e}")),
+        PoolError::Refused(what) => {
+            unreachable!("verify gives every job a post and no transform: {what}")
+        }
+    })
+}
+
+/// Standalone verification names every selected map gap. Migration needs
+/// the map for a comparison or for residue grading, including failed jobs.
+fn needs_map(migration: bool, report: &Report, verify: Option<&Shard>) -> bool {
+    !migration
+        || report.has_residue_paths()
+        || verify.is_some_and(|s| {
+            matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+        })
 }
 
 /// Set up common report policy before the first observer is added.
@@ -784,6 +849,7 @@ mod tests {
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         }
         .to_bytes()
     }
@@ -986,10 +1052,7 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
-            openings: std::collections::BTreeMap::from([(
-                "legacy".into(),
-                (b"/s/a.cpp".to_vec(), 2),
-            )]),
+            openings: BTreeMap::from([("legacy".into(), (b"/s/a.cpp".to_vec(), 2))]),
             cut_short: false,
             diagnostics: vec![
                 Diagnostic { message: "first error".into(), sites: vec![first] },

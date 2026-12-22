@@ -1763,3 +1763,38 @@ fn s8_5_wp290_limits_out_of_digest_order_are_stored_ascending() {
         result
     );
 }
+
+#[test]
+fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() {
+    let s = set(SetFacts { unparsed: 1, ..Default::default() });
+    let mut run = outcome_run(&s, vec![]);
+    run.plan_observers = 3;
+    let mut r = run.report();
+    let main = b"/bad.cpp".to_vec();
+    let ids = [(main.clone(), (1, 1)), (b"/s/a.h".to_vec(), (1, 2)), (b"/s/b.h".to_vec(), (1, 3))];
+    r.allowances(&[main.clone()].into(), ids.into());
+    let mut good = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[0, 1], &[]);
+    // Section 16: it compiled both whole-file edits, before and after.
+    let files = [0, 1].map(|file| slip_model::FileCover { file, pre: vec![0], post: vec![0] });
+    good.coverage = Some(slip_model::Coverage { files: files.into() });
+    for shard in [good, run.by_outcome(0xa1)] {
+        r.add(&shard.observer, b"/m.cc", Some(&shard), common::MAP_OK);
+    }
+    r.add_gap(2, s.unparsed[0], &main, Status::Diagnosed, "bad.cpp:3:4: unknown type", false);
+    let row = r.coverage().rows[&2].clone();
+    assert_eq!(r.acceptance().run, Tier::ByOutcome);
+    assert_eq!(r.acceptance().counts(), [1, 1, 0]);
+    let (c, mut result) = outcome_result(&s, &r, true, &[]);
+    result.unparsed_observers.push(row);
+    assert_eq!(c.state, State::VerifiedByOutcome);
+    assert_eq!((c.tally.selected, c.tally.unparsed, c.tally.never_parsed), (3, 1, 0));
+    assert!(permits(&result, &s, Allow::default()));
+    // An uncovered edit withdraws every allowance. A result that says
+    // otherwise is malformed, and `permits` does not rely on that check.
+    let mut unverified = result.clone();
+    unverified.unverified_by_unparsed.push(b"/private.h".to_vec());
+    assert!(unverified.validate().is_err());
+    assert!(!permits(&unverified, &s, ALL_ALLOWED));
+    result.unparsed_observers[0].observer = d(0x86);
+    assert!(!permits(&result, &s, ALL_ALLOWED));
+}

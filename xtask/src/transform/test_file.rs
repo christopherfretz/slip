@@ -68,18 +68,13 @@ impl Expected {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Allow {
     Residue,
-    Unparsed,
     Partial,
     Errors,
 }
 
 impl Allow {
-    pub const ALL: [(&'static str, Allow); 4] = [
-        ("residue", Allow::Residue),
-        ("unparsed", Allow::Unparsed),
-        ("partial", Allow::Partial),
-        ("errors", Allow::Errors),
-    ];
+    pub const ALL: [(&'static str, Allow); 3] =
+        [("residue", Allow::Residue), ("partial", Allow::Partial), ("errors", Allow::Errors)];
 
     pub fn name(self) -> &'static str {
         Allow::ALL.iter().find(|(_, a)| *a == self).map_or("", |(n, _)| n)
@@ -164,6 +159,8 @@ pub struct Test {
     pub rebuilt: Vec<String>,
     /// Sorted, no two equal.
     pub allow: Vec<Allow>,
+    /// Named `allow: unparsed <path>` entries relative to the tree, sorted and unique.
+    pub unparsed: Vec<String>,
     /// The oracles turned off, with their reasons; sorted, no two equal.
     pub oracle_off: Vec<(Oracle, String)>,
     /// `require`: capabilities the test needs; sorted, no two equal.
@@ -239,7 +236,7 @@ const RESERVED_ENTRIES: [&str; 6] = ["test.txt", "pre", "post", "expect.txt", "c
 
 /// Options the runner gives every run itself (§6.3 step 2), which `run`
 /// may not name.
-const RUNNER_OPTIONS: [&str; 15] = [
+const RUNNER_OPTIONS: [&str; 16] = [
     "--db",
     "--plan",
     "--owned",
@@ -253,6 +250,7 @@ const RUNNER_OPTIONS: [&str; 15] = [
     "-j",
     "--allow-residue",
     "--allow-unparsed",
+    "--allow-unparsed-file",
     "--allow-partial",
     "--allow-errors",
 ];
@@ -319,6 +317,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
 
     let mut allow = d.allow;
     allow.sort();
+    d.unparsed.sort();
     let mut oracle_off = d.oracle_off;
     oracle_off.sort();
     let mut require = d.require;
@@ -340,6 +339,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         readonly,
         rebuilt: d.rebuilt,
         allow,
+        unparsed: d.unparsed,
         oracle_off,
         require,
         symlinks,
@@ -574,6 +574,7 @@ struct Directives {
     readonly: Vec<String>,
     rebuilt: Vec<String>,
     allow: Vec<Allow>,
+    unparsed: Vec<String>,
     oracle_off: Vec<(Oracle, String)>,
     require: Vec<Capability>,
     symlinks: Vec<(usize, Symlink)>,
@@ -691,9 +692,20 @@ impl Directives {
                 list.push(value.to_owned());
             }
             "allow" => {
+                if let Some(path) = value.strip_prefix("unparsed ") {
+                    check_relative(path, false)?;
+                    if !matches!(pre.get(path), Some(Entry::File { .. })) {
+                        return Err(format!("allow: `{path}` is not a file of pre/"));
+                    }
+                    if self.unparsed.iter().any(|p| p == path) {
+                        return Err(format!("allow: `{value}` given twice"));
+                    }
+                    self.unparsed.push(path.to_owned());
+                    return Ok(());
+                }
                 let Some((_, a)) = Allow::ALL.iter().find(|(n, _)| *n == value) else {
                     return Err(format!(
-                        "allow: `{value}` is not residue, unparsed, partial or errors"
+                        "allow: `{value}` is not residue, unparsed <path>, partial or errors"
                     ));
                 };
                 if self.allow.contains(a) {

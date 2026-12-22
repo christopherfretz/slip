@@ -69,6 +69,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 

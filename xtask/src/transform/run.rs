@@ -13,7 +13,7 @@ use slip_model::editset::{EditSet, SetState};
 use slip_model::formats;
 use slip_model::json::{self, Value};
 use slip_model::overlay::{Content, Overlay};
-use slip_model::result::{State, TransformResult};
+use slip_model::result::{State, TransformResult, Withheld};
 use slip_verify::conclude;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
@@ -25,13 +25,19 @@ use std::time::{Duration, Instant};
 /// command packages can be checked against them
 /// (`spec/landed/harness/WP-077.md` §2).
 pub mod cmdline {
-    use super::{Allow, Ctx};
+    use super::Ctx;
     use std::ffi::OsString;
     use std::path::Path;
 
+    fn unparsed_args(ctx: &Ctx<'_>, args: &mut Vec<OsString>) {
+        for path in &ctx.test.unparsed {
+            args.extend(["--allow-unparsed".into(), ctx.tree_path(path).into()]);
+        }
+    }
+
     /// `slip <run> --db <work>/cdb.json --owned <tree>/<p>… --readonly
     /// <tree>/<p>… --store <store> --relative-to <tree> --write -j <jobs>
-    /// --allow-<v>…` (§6.3 step 2).
+    /// --allow-<v>… [--allow-unparsed <tree>/<p>]…` (§6.3 step 2).
     pub fn transform(ctx: &Ctx<'_>, run: &[String], store: &Path, jobs: u32) -> Vec<OsString> {
         let mut a: Vec<OsString> = run.iter().map(OsString::from).collect();
         a.push("--db".into());
@@ -67,12 +73,13 @@ pub mod cmdline {
             for allow in &ctx.test.allow {
                 a.push(format!("--allow-{}", allow.name()).into());
             }
+            unparsed_args(ctx, &mut a);
         }
         a
     }
 
     /// `slip check --plan <plan id> --round <n> --edits <edit set>
-    /// [--declared <declared id>] --store <store> -j 2 [--allow-unparsed]`
+    /// [--declared <declared id>] --store <store> -j 2 [--allow-unparsed <tree>/<p>]…`
     /// (§6.4 `verify` and `mutation`; `spec/edits.md` §10.2,
     /// `spec/exec.md` §8).
     pub fn check(
@@ -100,9 +107,7 @@ pub mod cmdline {
         a.push(store.into());
         a.push("-j".into());
         a.push("2".into());
-        if ctx.test.allows(Allow::Unparsed) {
-            a.push("--allow-unparsed".into());
-        }
+        unparsed_args(ctx, &mut a);
         a
     }
 
@@ -815,15 +820,35 @@ pub fn read_record(ctx: &Ctx<'_>, ran: &Ran) -> Result<Record, String> {
         }
         None => None,
     };
-    if result.allow_unparsed != ctx.test.allows(Allow::Unparsed) {
-        return Err(format!(
-            "the result says allow_unparsed {}, and the run was{} given --allow-unparsed",
-            result.allow_unparsed,
-            if ctx.test.allows(Allow::Unparsed) { "" } else { " not" }
-        ));
-    }
+    check_unparsed(ctx, &result)?;
     of_the_tree(&ctx.tree, &ctx.pre, &set, overlay.as_ref())?;
     Ok(Record { id, bytes, result, set_id: set_digest(&set), set, declared, overlay })
+}
+
+/// An allowance is only for a named path, and a named path without one needs
+/// a reason other than `not_named` (`spec/verify.md` §7.4).
+fn check_unparsed(ctx: &Ctx<'_>, result: &TransformResult) -> Result<(), String> {
+    let mut covered = !ctx.test.unparsed.is_empty();
+    for row in &result.unparsed_observers {
+        let named = tree_relative(&ctx.tree, &row.main)
+            .is_some_and(|path| ctx.test.unparsed.binary_search(&path).is_ok());
+        if named == (row.withheld == Some(Withheld::NotNamed)) {
+            return Err(format!(
+                "the result says {} for {}, which the test {}",
+                row.withheld.map_or("unparsed_allowed", Withheld::name),
+                String::from_utf8_lossy(&row.main),
+                if named { "names" } else { "does not name" }
+            ));
+        }
+        covered &= row.allowed();
+    }
+    if result.allow_unparsed != covered {
+        return Err(format!(
+            "the result says allow_unparsed {}, expected {covered} from its rows",
+            result.allow_unparsed
+        ));
+    }
+    Ok(())
 }
 
 /// `path` (a record's real path) as a path of the tree rooted at `root`:

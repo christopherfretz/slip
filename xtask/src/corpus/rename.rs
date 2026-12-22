@@ -1657,6 +1657,18 @@ impl Rename<'_> {
         self.opts.dependent.map_or_else(Vec::new, |d| vec!["--dependent".into(), d.name().into()])
     }
 
+    /// Match the plan's main paths under the source tree for this direction.
+    fn unparsed_args(&self, args: &mut Vec<OsString>, root: &Path) -> Result<(), String> {
+        if !self.c.expected_unparsed.is_empty() {
+            let root =
+                std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+            for expected in &self.c.expected_unparsed {
+                args.extend(["--allow-unparsed".into(), root.join(&expected.path).into()]);
+            }
+        }
+        Ok(())
+    }
+
     fn remap_for_back(&self, path: &Path, src: &Path, build: Option<&Path>) -> PathBuf {
         let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Ok(rel) = real.strip_prefix(src) {
@@ -1906,10 +1918,10 @@ impl Rename<'_> {
             args.extend(["--rebuilt".into(), r.into()]);
         }
         args.extend(self.dependent_args());
+        self.unparsed_args(&mut args, &self.layout.src)?;
         args.extend([
             "--store".into(),
             p.store.clone().into(),
-            "--allow-unparsed".into(),
             "--allow-residue".into(),
             "--candidate-patch".into(),
             p.patch.clone().into(),
@@ -2401,10 +2413,10 @@ impl Rename<'_> {
             ]);
         }
         args.extend(self.dependent_args());
+        self.unparsed_args(&mut args, &p.copy)?;
         args.extend([
             "--store".into(),
             p.back_store.clone().into(),
-            "--allow-unparsed".into(),
             "--allow-residue".into(),
             "--write".into(),
         ]);

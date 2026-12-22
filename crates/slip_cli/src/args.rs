@@ -25,7 +25,8 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
                   [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--findings <n>] [--locate <n>] [--report <file>]
-                  [--strict-names] [--strict-strings] [--strict-patterns] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
+                  [--strict-names] [--strict-strings] [--strict-patterns] [--allow-unparsed <path>]... [--allow-unparsed-file <file>]
+                  [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
@@ -50,12 +51,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
                   [--report <file>]
-                  [--allow-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
+                  [--allow-residue] [--allow-unparsed <path>]... [--allow-unparsed-file <file>] [--allow-partial] [--allow-errors]
                   [--residue-ext <list>] [--findings <n>] [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
-                  [--report <file>] [--allow-unparsed] [--residue-ext <list>]
+                  [--report <file>] [--allow-unparsed <path>]... [--allow-unparsed-file <file>] [--residue-ext <list>]
                   [--candidate-patch <file> [--relative-to <dir>]] [--findings <n>] [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
@@ -101,6 +102,13 @@ pub const DEFAULT_LOCATE: u64 = 16;
 /// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
 pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
 pub const DEFAULT_MIGRATE_JUDGE_ROUNDS: u64 = 4;
+
+/// Explicit plan main paths. Resolve the optional list once per invocation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UnparsedArgs {
+    pub paths: Vec<PathBuf>,
+    pub file: Option<PathBuf>,
+}
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +225,7 @@ pub struct RunArgs {
 /// `slip verify` (§8.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyArgs {
+    pub unparsed: UnparsedArgs,
     /// `--plan <id prefix or file>`, as given.
     pub plan: OsString,
     /// `--round` (default 0).
@@ -431,7 +440,7 @@ pub struct TransformOptions {
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
     pub allow_residue: bool,
-    pub allow_unparsed: bool,
+    pub unparsed: UnparsedArgs,
     pub allow_partial: bool,
     pub allow_errors: bool,
     pub relative_to: Option<PathBuf>,
@@ -668,7 +677,6 @@ const TRANSFORM_FLAGS: &[&str] = &[
     "--write",
     "--recover",
     "--allow-residue",
-    "--allow-unparsed",
     "--allow-partial",
     "--allow-errors",
     "--indivisible",
@@ -736,6 +744,16 @@ fn scan_with<'a>(
         else {
             return usage(format!("unknown option `{}`", arg.to_string_lossy()));
         };
+        if matches!(name, "--allow-unparsed" | "--allow-unparsed-file")
+            && joined.as_ref().map_or_else(
+                || args.get(i).is_none_or(|v| v.is_empty() || os_bytes(v).starts_with(b"-")),
+                |v| v.is_empty(),
+            )
+        {
+            return usage(
+                "name an exact plan path with `--allow-unparsed <path>` or use `--allow-unparsed-file <file>`",
+            );
+        }
         if flags.contains(&name) {
             if joined.is_some() {
                 return usage(format!("`{name}` takes no value"));
@@ -769,6 +787,13 @@ struct Values {
 }
 
 impl Values {
+    fn unparsed(&self) -> UnparsedArgs {
+        UnparsedArgs {
+            paths: self.paths("--allow-unparsed"),
+            file: self.one("--allow-unparsed-file").map(PathBuf::from),
+        }
+    }
+
     fn push(
         &mut self,
         name: &'static str,
@@ -1030,8 +1055,14 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--harness-selection",
         "--strict-strings",
         "--strict-patterns",
+        "--allow-unparsed",
+        "--allow-unparsed-file",
     ];
-    let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
+    let values = options_only(
+        args,
+        &with_run_options(&own),
+        &["--only", "--root", "--post", "--allow-unparsed"],
+    )?;
     let image = values.image()?;
     let overlay = values.digest_opt("--overlay")?;
     if overlay.is_some() && !image.roots.is_empty() {
@@ -1046,6 +1077,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         }
     }
     Ok(Invocation::Verify(VerifyArgs {
+        unparsed: values.unparsed(),
         plan: values.plan("verify")?,
         round: values.number("--round", 0)?.unwrap_or(0),
         declared: values.one("--declared").map(PathBuf::from),
@@ -1214,7 +1246,7 @@ impl Values {
             readonly,
             rebuilt,
             allow_residue: self.flag("--allow-residue"),
-            allow_unparsed: self.flag("--allow-unparsed"),
+            unparsed: self.unparsed(),
             allow_partial: self.flag("--allow-partial"),
             allow_errors: self.flag("--allow-errors"),
             relative_to: self.one("--relative-to").map(PathBuf::from),
@@ -1372,6 +1404,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--report",
         "--allow-residue",
         "--allow-unparsed",
+        "--allow-unparsed-file",
         "--allow-partial",
         "--allow-errors",
         "--residue-ext",
@@ -1382,7 +1415,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         args,
         &with_run_options(&own),
         TRANSFORM_FLAGS,
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--allow-unparsed"],
     )?;
     let source = plan_or_db(&values, "rename")?;
     let target = rename_target(&values, "rename")?;
@@ -1421,13 +1454,19 @@ fn parse_check(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--declared",
         "--report",
         "--allow-unparsed",
+        "--allow-unparsed-file",
         "--residue-ext",
         "--candidate-patch",
         "--relative-to",
         "--findings",
         "--locate",
     ];
-    let values = options_only_with(args, &with_run_options(&own), TRANSFORM_FLAGS, &["--only"])?;
+    let values = options_only_with(
+        args,
+        &with_run_options(&own),
+        TRANSFORM_FLAGS,
+        &["--only", "--allow-unparsed"],
+    )?;
     let plan = values.plan("check")?;
     let options = values.transform_options()?;
     let candidate_patch = values.one("--candidate-patch").map(PathBuf::from);

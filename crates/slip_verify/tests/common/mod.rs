@@ -276,6 +276,7 @@ impl Run {
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         }
     }
 
@@ -563,6 +564,9 @@ pub fn result_of(
 ) -> TransformResult {
     let refused = c.state == State::Refused;
     TransformResult {
+        unparsed_observers: Vec::new(),
+        allowance_unused: Vec::new(),
+        unverified_by_unparsed: Vec::new(),
         scheme: 1,
         plan: set.plan,
         round: set.round,

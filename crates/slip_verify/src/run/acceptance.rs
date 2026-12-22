@@ -227,6 +227,7 @@ pub struct ObserverAcceptance {
 /// The acceptance of a run (§7.4): what every consumer reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Acceptance {
+    pub coverage: super::coverage::Coverage,
     pub run: Tier,
     /// In plan order: every observer added.
     pub observers: Vec<ObserverAcceptance>,
@@ -242,7 +243,7 @@ pub struct Acceptance {
 impl Acceptance {
     /// The observers in each tier, in the order of [`Tier::ALL`].
     pub fn counts(&self) -> [u64; 3] {
-        let mut n = [0u64; 3];
+        let mut n = [0, 0, self.coverage.denied()];
         for o in &self.observers {
             n[o.tier as usize] += 1;
         }
@@ -279,6 +280,7 @@ impl Acceptance {
             line.push(' ');
             line.push_str(&open.to_string());
         }
+        self.coverage.summary(&mut line);
         line
     }
 
@@ -321,21 +323,26 @@ impl Acceptance {
     /// The JSON form (§7.4).
     pub fn to_json(&self) -> Value {
         let [strict, by_outcome, not_accepted] = self.counts();
-        let limits = self.limits.iter().map(Limit::to_json).collect::<Vec<_>>();
-        let observers = self
+        let mut limits = self.limits.iter().map(Limit::to_json).collect::<Vec<_>>();
+        let mut observers = self
             .observers
             .iter()
             .map(|o| {
-                obj(vec![
-                    ("position", uv(o.position)),
-                    ("observer", digest(&o.observer)),
-                    ("main", bytes(&o.main)),
-                    ("state", Value::Str(o.state.name().to_owned())),
-                    ("tier", Value::Str(o.tier.name().to_owned())),
-                    ("reasons", Value::Array(o.reasons.iter().map(Reason::to_json).collect())),
-                ])
+                (
+                    o.position,
+                    obj(vec![
+                        ("position", uv(o.position)),
+                        ("observer", digest(&o.observer)),
+                        ("main", bytes(&o.main)),
+                        ("state", Value::Str(o.state.name().to_owned())),
+                        ("tier", Value::Str(o.tier.name().to_owned())),
+                        ("reasons", Value::Array(o.reasons.iter().map(Reason::to_json).collect())),
+                    ]),
+                )
             })
-            .collect();
+            .collect::<BTreeMap<_, _>>();
+        self.coverage.add_json(&mut observers, &mut limits);
+        let observers = observers.into_values().collect();
         let mut json = obj(vec![
             ("run", Value::Str(self.run.name().to_owned())),
             (
@@ -360,6 +367,29 @@ impl Acceptance {
             && let Value::Object(members) = &mut json
         {
             members.push(("limits".to_owned(), Value::Array(limits)));
+        }
+        if let Value::Object(members) = &mut json {
+            let allowed: Vec<_> = self
+                .coverage
+                .rows
+                .values()
+                .filter(|row| row.allowed())
+                .map(|row| bytes(&row.main))
+                .collect();
+            if !allowed.is_empty() {
+                members.push(("unparsed_allowed".into(), Value::Array(allowed)));
+            }
+            for (name, paths) in [
+                ("allowance_unused", &self.coverage.unused),
+                ("unverified_by_unparsed", &self.coverage.unverified),
+            ] {
+                if !paths.is_empty() {
+                    members.push((
+                        name.into(),
+                        Value::Array(paths.iter().map(|p| bytes(p)).collect()),
+                    ));
+                }
+            }
         }
         json
     }
@@ -475,14 +505,22 @@ impl Report {
         if unattributed || residue.keys().any(|pos| !outcome.contains_key(pos)) {
             reasons.push(RunReason::PatternResidue);
         }
-        let run = if self.verdict() == RunVerdict::Verified {
+        let coverage = self.coverage();
+        if coverage.denied() > 0 {
+            reasons.push(RunReason::Unparsed);
+        }
+        let run = self.run_tier(&observers, &reasons);
+        Acceptance { coverage, run, observers, reasons, limits }
+    }
+
+    fn run_tier(&self, observers: &[ObserverAcceptance], reasons: &[RunReason]) -> Tier {
+        if self.verdict() == RunVerdict::Verified {
             Tier::Strict
         } else if reasons.is_empty() && observers.iter().all(|o| o.tier != Tier::NotAccepted) {
             Tier::ByOutcome
         } else {
             Tier::NotAccepted
-        };
-        Acceptance { run, observers, reasons, limits }
+        }
     }
 }
 

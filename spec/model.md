@@ -414,7 +414,7 @@ whole file. The order of checks is:
 1. The container (§5.3): `BadMagic`, `UnsupportedVersion`, `Truncated`,
    `Corrupt`, section framing.
 2. `UnknownSection` for any critical section id the format does not define
-   (for the shard this includes the reserved ids 16, 18 and 20), before
+   (for the shard this includes the reserved ids 18 and 20), before
    any section is interpreted.
 3. Each defined section in ascending id order: absent and required is
    `Malformed` at the offset of the `end` byte (file length − 33); otherwise
@@ -658,7 +658,7 @@ the same bytes.
 | 2 | outcome | yes | `Outcome` |
 | 3 | inputs | no | `list<FileRef>` sorted by `path`: every file the front end read, the main file included |
 | 4 | counters | yes | `list<Counter>` sorted by `name` |
-| 16 | coverage | — | reserved (M4, with the preprocessing record) |
+| 16 | coverage | no | `Coverage` (§8.15; `verify.md` §7.4): per changed overlay file, the edit spans this observer's front end compiled in the pre-image and in the post-image (WP-545); phase `verify`, status `ok`. Critical. No writer produces it yet |
 | 17 | — | — | retired (WP-139): `edits` before `instances`; no writer writes it |
 | 18 | facts | — | reserved (M3) |
 | 19 | — | — | retired (WP-143): `digests` before alternates (`alt`); no writer writes it |
@@ -726,7 +726,7 @@ harness gates on counters exactly (`spec/harness.md`).
 A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
-A reserved id (16, 18, 20) or a retired one (17, 19, 25, 42) is a critical id no
+A reserved id (18, 20) or a retired one (17, 19, 25, 42) is a critical id no
 reader knows: a file with one is `UnknownSection`. Id 30 is
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
@@ -737,14 +737,15 @@ took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
-`pending_sites`; section 64 (ignorable,
+`pending_sites`; WP-545 gave the reserved section 16 its payload,
+`coverage`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame` and 68 `one_sided_derived`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
-follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 as critical sections, and 64 by the read-only includer diagnostic
+follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 and 16 by WP-545 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
 (`blame`, WP-287) and 68 by the one-sided derived key diagnostic (`one_sided_derived`) as ignorable sections (an older reader skips one without
@@ -1831,6 +1832,29 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 - JSON form: `"token_homes": [ { "token": <n>, "entries": [ { "rows": <n>,
   "complete": <bool>, "homes": [ { "key": <id>, "digest": <id>,
   "ordinal": <n> }, … ] }, … ] }, … ]`.
+
+### 8.15 The `coverage` section
+
+What the observer's front end compiled of the overlay's edits (WP-545).
+`verify.md` §7.4 defines an edit span, compiled, and how the report uses
+the section to decide whether an allowance for an unparsed observer is
+usable. Section 16, critical, phase `verify`, status `ok`.
+
+```
+Coverage  := files: list<FileCover>   not empty, strictly ascending by file
+FileCover := file: uv                 index in the overlay's files
+             pre:  list<uv>           spans whose pre range was compiled in the pre-image
+             post: list<uv>           spans whose post range was compiled in the post-image
+```
+
+`pre` and `post` are strictly ascending and not both empty. A span is
+named by its index in the file's edit spans
+(`OverlayFile::edit_spans`): the overlay's spans of the file, or one span
+of the whole file, index 0, when it has none. The shard does not hold the
+overlay, so the format does not check the indices against it. The report
+does. In JSON the section is
+`coverage: { files: [{ file, pre: [..], post: [..] }] }`. No writer
+produces it yet: it waits for a front-end query for compiled ranges.
 
 ## 9. The run record
 

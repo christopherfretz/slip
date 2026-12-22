@@ -514,6 +514,7 @@ impl Fx {
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         }
     }
 
@@ -645,6 +646,9 @@ impl Fx {
             ..Tally::default()
         };
         TransformResult {
+            unparsed_observers: Vec::new(),
+            allowance_unused: Vec::new(),
+            unverified_by_unparsed: Vec::new(),
             scheme: slip_model::result::SCHEME,
             plan: set.plan,
             round: set.round,

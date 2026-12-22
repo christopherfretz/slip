@@ -15,9 +15,9 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
-    cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
-    names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
-    read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
+    cmdline_skipped, consulted, coverage, digests, edits, existing_use, facts, found, insertions,
+    made_by, names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending,
+    pins, read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
     token_homes, token_use, verdict, watched,
 };
 
@@ -25,6 +25,7 @@ const HEADER: u64 = 1;
 const OUTCOME: u64 = 2;
 const INPUTS: u64 = 3;
 const COUNTERS: u64 = 4;
+const COVERAGE: u64 = coverage::ID;
 const EDITS: u64 = edits::ID;
 const VERDICT: u64 = verdict::ID;
 const DIGESTS: u64 = digests::ID;
@@ -110,6 +111,7 @@ enum Loc {
     Blame(blame::Loc),
     OneSidedDerived(one_sided_derived::Loc),
     BaseImage,
+    Coverage(coverage::Loc),
 }
 
 impl Loc {
@@ -152,6 +154,7 @@ impl Loc {
             Loc::Blame(l) => l.path(),
             Loc::OneSidedDerived(l) => l.path(),
             Loc::BaseImage => "sections.base_image".to_owned(),
+            Loc::Coverage(l) => l.path(),
         }
     }
 }
@@ -373,6 +376,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if s.base_image.is_some() && phase != crate::Phase::Map {
         return Some((Loc::BaseImage, "base_image is present for a verify shard"));
     }
+    // `coverage`, id 16 (critical; WP-545).
+    if let Some(c) = &s.coverage
+        && let Some((l, what)) = coverage::violation(c, phase, status)
+    {
+        return Some((Loc::Coverage(l), what));
+    }
     if s.pending_sites.is_some() && status != Status::Ok {
         return Some((
             Loc::PendingSites,
@@ -453,6 +462,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
     // `edits` is id 32 since WP-139 (17 retired), after `found`;
     // `rebuilt_use` is id 33 (WP-118), after `edits`.
     let optional = [
+        (COVERAGE, section(s.coverage.as_ref(), coverage::encode)),
         (VERDICT, section(s.verdict.as_ref(), verdict::encode)),
         (DIGESTS, section(s.digests.as_ref(), digests::encode)),
         (SURPLUS, section(s.surplus.as_ref(), |e, x| agreement::encode_surplus(e, x))),
@@ -544,6 +554,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             OUTCOME,
             INPUTS,
             COUNTERS,
+            COVERAGE,
             VERDICT,
             DIGESTS,
             SURPLUS,
@@ -589,6 +600,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         outcome,
         inputs,
         counters,
+        coverage_sec,
         verdict,
         digests,
         surplus,
@@ -944,6 +956,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(id), at)
         }
     };
+    let (coverage, coverage_at) = match coverage_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = coverage::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (one_sided_derived, one_sided_derived_at) = match one_sided_derived_sec {
         None => (None, None),
         Some(mut d) => {
@@ -991,6 +1011,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         blame,
         one_sided_derived,
         base_image,
+        coverage,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -1115,6 +1136,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 |o| o.of(l),
             ),
             Loc::BaseImage => base_image_at,
+            Loc::Coverage(l) => coverage_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a coverage violation without coverage"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -1124,11 +1148,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
     SectionName { id: COUNTERS, name: "counters", required: true },
+    SectionName { id: COVERAGE, name: "coverage", required: false },
     SectionName { id: VERDICT, name: "verdict", required: false },
     SectionName { id: DIGESTS, name: "digests", required: false },
     SectionName { id: SURPLUS, name: "surplus", required: false },
@@ -1198,6 +1223,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
         .map(|c| object(vec![("name", Value::Str(c.name.clone())), ("value", json_uv(c.value))]))
         .collect();
     sections.push(("counters", Value::Array(counters)));
+    if let Some(x) = &s.coverage {
+        sections.push(("coverage", coverage::render(x)));
+    }
     if let Some(v) = &s.verdict {
         sections.push(("verdict", verdict::render(v)));
     }
@@ -1317,6 +1345,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         Some(outcome),
         inputs,
         Some(counters),
+        coverage_sec,
         verdict,
         digests,
         surplus,
@@ -1470,6 +1499,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     }
     let base_image =
         base_image_sec.map(|v| read_digest(v, &sections.key("base_image"))).transpose()?;
+    let coverage =
+        coverage_sec.map(|v| coverage::read(v, &sections.key("coverage"))).transpose()?;
     let one_sided_derived = one_sided_derived_sec
         .map(|v| one_sided_derived::read(v, &sections.key("one_sided_derived")))
         .transpose()?;
@@ -1512,6 +1543,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         blame,
         one_sided_derived,
         base_image,
+        coverage,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
