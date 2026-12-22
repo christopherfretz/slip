@@ -82,20 +82,16 @@ fn ran(tag: &str, mode: &[&str], declarations: &str, result: &str, policy: &str)
     fs::write(&policy_file, policy).unwrap();
     let mut options = vec!["--policy", policy_file.to_str().unwrap()];
     options.extend(mode);
-    let (patch, report, summary) = wp343_run_image(
-        &format!("wp580-{tag}"),
-        &[("a.cpp", &source)],
-        &["a.cpp"],
-        false,
-        None,
-        &options,
-        &|src, vfs| {
-            let (main, program) = (src.join("a.cpp"), src.join("program"));
-            assert_eq!(clang_runs_fixture(&main, &program, None), 4, "{tag}: before");
-            let image = vfs.exists().then_some(vfs);
-            assert_eq!(clang_runs_fixture(&main, &program, image), 4, "{tag}: after");
-        },
-    );
+    let on_image = |src: &Path, vfs: &Path| {
+        let (main, program) = (src.join("a.cpp"), src.join("program"));
+        assert_eq!(clang_runs_fixture(&main, &program, None), 4, "{tag}: before");
+        let image = vfs.exists().then_some(vfs);
+        assert_eq!(clang_runs_fixture(&main, &program, image), 4, "{tag}: after");
+    };
+    let root = test_root(&format!("wp580-{tag}"));
+    let files = [("a.cpp", source.as_str())];
+    let (patch, report, summary) =
+        wp343_run_image(&root, tag, &files, &["a.cpp"], false, None, (&options, &on_image));
     Ran { patch, report, summary }
 }
 

@@ -1293,46 +1293,9 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
             if missing(&by_key, &alt_ns_key, &named).next().is_some() {
                 continue;
             }
-            let saved_unit = w.take_unit();
-            let saved_types = w.take_types();
-            let saved_names = w.names_off();
-            let saved_bytes = w.bytes;
-            w.dropped += 1;
-            w.ns_refs.override_whole = Some((from, alt_ns_key));
-            let mut stream = Stream::new();
-            w.decl_stream(&mut stream, from, d);
-            if kind == DeclKind::NamespaceAlias {
-                crate::enclosing::write(w, &mut stream, d);
-            }
-            crate::own_spelling::write_unit_list(w, &mut stream);
-            let hashed = stream.finish(UNIT_TAG);
-            w.ns_refs.override_whole = None;
-            w.dropped -= 1;
-            w.names_end(saved_names);
-            w.restore_types(saved_types);
-            w.unit = saved_unit;
-            w.bytes = saved_bytes;
-            if hashed.cause.is_some() {
-                continue;
-            }
-            let alt_key = if kind == DeclKind::UsingDirective {
-                let Ok((parent, None)) = w.parent_in(d, None) else { continue };
-                w.map_key(
-                    d,
-                    None,
-                    Key {
-                        kind: KeyKind::UsingDirective,
-                        parent,
-                        name: Name::Content,
-                        disc: Some(hashed.digest),
-                    },
-                )
-                .id()
-            } else {
-                u.key
-            };
-            if (alt_key, hashed.digest) != (u.key, u.digest) {
-                u.alternates_mut().push((alt_key, hashed.digest));
+            let Some(alt) = whole_unit(w, u, d, from, alt_ns_key) else { continue };
+            if alt != (u.key, u.digest) {
+                u.alternates_mut().push(alt);
             }
         }
         if !u.alternates().is_empty() {
@@ -1341,6 +1304,120 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
             alts.dedup();
         }
     }
+}
+
+/// Write the existing unit and key with exactly one substitution: the
+/// nominee's reading is `Ref::unit(alt_ns_key)`. Keep the directive's own
+/// parent and all other rows. Shared by alternates and R1 identity.
+fn whole_unit(
+    w: &mut Walk<'_>,
+    u: &crate::units::Written,
+    d: DeclId,
+    from: DeclId,
+    alt_ns_key: Digest,
+) -> Option<(Digest, Digest)> {
+    let kind = w.ast.decls.get(d).kind();
+    let saved_unit = w.take_unit();
+    let saved_types = w.take_types();
+    let saved_names = w.names_off();
+    let saved_bytes = w.bytes;
+    w.dropped += 1;
+    w.ns_refs.override_whole = Some((from, alt_ns_key));
+    let mut stream = Stream::new();
+    w.decl_stream(&mut stream, from, d);
+    if kind == DeclKind::NamespaceAlias {
+        crate::enclosing::write(w, &mut stream, d);
+    }
+    crate::own_spelling::write_unit_list(w, &mut stream);
+    let hashed = stream.finish(UNIT_TAG);
+    w.ns_refs.override_whole = None;
+    w.dropped -= 1;
+    w.names_end(saved_names);
+    w.restore_types(saved_types);
+    w.unit = saved_unit;
+    w.bytes = saved_bytes;
+    if hashed.cause.is_some() {
+        return None;
+    }
+    let alt_key = if kind == DeclKind::UsingDirective {
+        let Ok((parent, None)) = w.parent_in(d, None) else { return None };
+        w.map_key(
+            d,
+            None,
+            Key {
+                kind: KeyKind::UsingDirective,
+                parent,
+                name: Name::Content,
+                disc: Some(hashed.digest),
+            },
+        )
+        .id()
+    } else {
+        u.key
+    };
+    Some((alt_key, hashed.digest))
+}
+
+/// Every occurrence matters, including repeated directives of one key
+/// and repeats introduced by including the same file more than once.
+pub(crate) fn directives(
+    w: &mut Walk<'_>,
+    written: &[crate::units::Written],
+) -> BTreeMap<Digest, Option<Vec<crate::DirectiveOccurrence>>> {
+    let mut out = BTreeMap::new();
+    for u in written.iter().filter(|u| u.kind == KeyKind::UsingDirective) {
+        let list = out.entry(u.key).or_insert_with(|| Some(Vec::new()));
+        if let Some(items) = list {
+            if let Some(occurrence) = directive_occurrence(w, u) {
+                items.push(occurrence);
+            } else {
+                *list = None;
+            }
+        }
+    }
+    out
+}
+
+fn directive_occurrence(
+    w: &mut Walk<'_>,
+    u: &crate::units::Written,
+) -> Option<crate::DirectiveOccurrence> {
+    let d = u.entity?;
+    if u.cause().is_some()
+        || u.class != GroupClass::Declared
+        || w.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+    {
+        return None;
+    }
+    w.directive_scope(d)?;
+    let pos = w.sm.line_col(w.sm.expansion_loc(w.ast.decls.get(d).loc()))?;
+    let file = (w.subject_path)(pos.file);
+    if file.is_empty() || pos.line == 0 || pos.col == 0 {
+        return None;
+    }
+    let site = slip_model::verdict::DirectiveSite {
+        file,
+        line: u64::from(pos.line),
+        column: u64::from(pos.col),
+    };
+    let (whole, moved_parent) = if w.ns_refs.part.contains_key(&d) {
+        let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
+        // A rule can map a *different* namespace to the old key. Only
+        // the original namespace's staying view is a dropped nomination.
+        let KeyRes::Key { id, cause: None, .. } = w.key(ns) else { return None };
+        let KeyRes::Key { id: staying, cause: None, .. } = w.view_key(ns, false) else {
+            return None;
+        };
+        if id != staying {
+            return None;
+        }
+        let (mapped, None) = w.parent_in(d, None).ok()? else { return None };
+        let (raw, None) = w.parent_in(d, Some(false)).ok()? else { return None };
+        (whole_unit(w, u, d, u.read?, id)?.0, mapped != raw)
+    } else {
+        (u.key, false)
+    };
+    Some(crate::DirectiveOccurrence { whole, moved_parent, site })
 }
 
 /// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace

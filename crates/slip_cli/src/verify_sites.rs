@@ -454,7 +454,13 @@ pub fn tier_with_sites(
         return tier(findings);
     }
     let mut b = match tier(&rest) {
-        None => ByOutcome { keys: 0, waived: Vec::new(), templates: Vec::new(), templates_more: 0 },
+        None => ByOutcome {
+            keys: 0,
+            waived: Vec::new(),
+            templates: Vec::new(),
+            templates_more: 0,
+            nominations: Vec::new(),
+        },
         Some(Ok(b)) => b,
         Some(Err(r)) => return Some(Err(r)),
     };

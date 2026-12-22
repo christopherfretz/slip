@@ -4,8 +4,11 @@
 //! ```text
 //! ByOutcome := keys:           uv               the waived keys, the verdict's total; not 0
 //!              waived:         list<Waived>     not empty, strictly ascending by (cause, kind)
-//!              templates:      list<Template>   1 to 16, by keys descending then name; names unique
+//!              templates:      list<Template>   0 to 16, by keys descending then name; names unique
 //!              templates_more: uv               0 unless templates has 16
+//!              nominations: list<Pair>         absent when empty
+//! Pair      := removed: digest, added: digest, sites: list<DirectiveSite>
+//! DirectiveSite := file: bytes, line: uv, column: uv
 //! Waived    := cause: str, kind: str, keys: uv  each string 1 to 4096 bytes; keys 1 to `keys`
 //! Template  := name: str, keys: uv              name at most 4096 bytes; keys 1 to `keys`
 //! ```
@@ -14,12 +17,15 @@
 //! shard, so no older reader can count the observer without its tier.
 
 use crate::json::Value;
-use crate::verdict::{ByOutcome, Verdict, VerdictKind, Waived, WaivedTemplate};
+use crate::verdict::{
+    ByOutcome, ClearedNomination, DirectiveSite, Verdict, VerdictKind, Waived, WaivedTemplate,
+};
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
 
 use super::common::{
-    JResult, Result, dec_list, json_uv, object, read_list, read_record, read_str, read_uv,
+    JResult, Result, dec_list, json_bytes, json_digest, json_uv, malformed, object, read_bytes,
+    read_digest, read_list, read_record, read_str, read_uv,
 };
 use super::{At, MESSAGE_MAX};
 
@@ -34,6 +40,7 @@ pub(super) enum Loc {
     Waived(usize),
     Template(usize),
     More,
+    Nomination(usize),
 }
 
 impl Loc {
@@ -44,6 +51,7 @@ impl Loc {
             Loc::Keys => format!("{S}.keys"),
             Loc::Waived(i) => format!("{S}.waived[{i}]"),
             Loc::Template(i) => format!("{S}.templates[{i}]"),
+            Loc::Nomination(i) => format!("{S}.nominations[{i}]"),
             Loc::More => format!("{S}.templates_more"),
         }
     }
@@ -52,7 +60,8 @@ impl Loc {
 /// The first violation, in order: phase `verify`; status `ok`; a verdict
 /// `mismatch` whose `total` is `keys`; `keys` not 0; `waived` not empty,
 /// each string 1 to 4096 bytes, `keys` 1 to the section's, strictly
-/// ascending by `(cause, kind)`; `templates` 1 to 16, each name at most
+/// ascending by `(cause, kind)`; `templates` 0 to 16 (empty only when
+/// all keys are cleared nominations), each name at most
 /// 4096 bytes, `keys` 1 to the section's, ordered by keys descending then
 /// name strictly ascending; `templates_more` 0 unless `templates` is full.
 pub(super) fn violation(
@@ -95,7 +104,31 @@ pub(super) fn violation(
             return Some((Loc::Waived(i), "waived is not strictly ascending by (cause, kind)"));
         }
     }
-    if b.templates.is_empty() || b.templates.len() > ByOutcome::TEMPLATES_MAX {
+    let direct = 2 * b.nominations.len() as u64;
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, n) in b.nominations.iter().enumerate() {
+        if (i > 0 && b.nominations[i - 1].removed >= n.removed)
+            || !seen.insert(n.removed)
+            || !seen.insert(n.added)
+        {
+            return Some((Loc::Nomination(i), "nomination keys repeated or out of order"));
+        }
+        if n.sites.is_empty()
+            || !n.sites.is_sorted()
+            || n.sites.iter().any(|s| s.file.is_empty() || s.line == 0 || s.column == 0)
+        {
+            return Some((Loc::Nomination(i), "missing, invalid or unordered directive sites"));
+        }
+    }
+    let cleared =
+        b.waived.iter().find(|w| w.cause == "nomination/clear" && w.kind == "using_directive");
+    if direct > b.keys || cleared.map_or(0, |w| w.keys) != direct {
+        return Some((Loc::Section, "nomination pairs disagree with waived keys"));
+    }
+    if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != 1) {
+        return Some((Loc::Section, "other waivers beside a nomination-only census"));
+    }
+    if (direct < b.keys && b.templates.is_empty()) || b.templates.len() > ByOutcome::TEMPLATES_MAX {
         return Some((Loc::Section, "templates is empty or has more than 16 entries"));
     }
     for (i, t) in b.templates.iter().enumerate() {
@@ -144,6 +177,15 @@ pub(super) fn encode(e: &mut Encoder, b: &ByOutcome) {
         e.uv(t.keys);
     }
     e.uv(b.templates_more);
+    if !b.nominations.is_empty() {
+        e.count(b.nominations.len());
+        for n in &b.nominations {
+            e.digest(&n.removed).digest(&n.added).count(n.sites.len());
+            for s in &n.sites {
+                e.bytes(&s.file).uv(s.line).uv(s.column);
+            }
+        }
+    }
 }
 
 /// File offsets of what an invariant can name.
@@ -153,6 +195,7 @@ pub(super) struct Offsets {
     waived: Vec<usize>,
     templates: Vec<usize>,
     more: usize,
+    nominations: Vec<usize>,
 }
 
 impl Offsets {
@@ -162,6 +205,7 @@ impl Offsets {
             Loc::Waived(i) => self.waived[i],
             Loc::Template(i) => self.templates[i],
             Loc::More => self.more,
+            Loc::Nomination(i) => self.nominations[i],
         }
     }
 }
@@ -177,7 +221,23 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(ByOutcome, Offsets)> {
     })?;
     o.more = d.offset();
     let templates_more = d.uv()?;
-    Ok((ByOutcome { keys, waived, templates, templates_more }, o))
+    let mut nominations = Vec::new();
+    if d.remaining() != 0 {
+        let at = d.offset();
+        nominations = dec_list(d, Some(&mut o.nominations), |d| {
+            Ok(ClearedNomination {
+                removed: d.digest()?,
+                added: d.digest()?,
+                sites: dec_list(d, None, |d| {
+                    Ok(DirectiveSite { file: d.bytes()?.to_vec(), line: d.uv()?, column: d.uv()? })
+                })?,
+            })
+        })?;
+        if nominations.is_empty() {
+            return Err(malformed(at, "empty nominations must be omitted"));
+        }
+    }
+    Ok((ByOutcome { keys, waived, templates, templates_more, nominations }, o))
 }
 
 // ---------------------------------------------------------------------------
@@ -200,17 +260,73 @@ pub(super) fn render(b: &ByOutcome) -> Value {
         .iter()
         .map(|t| object(vec![("name", Value::Str(t.name.clone())), ("keys", json_uv(t.keys))]))
         .collect();
-    object(vec![
+    let mut fields = vec![
         ("keys", json_uv(b.keys)),
         ("waived", Value::Array(waived)),
         ("templates", Value::Array(templates)),
         ("templates_more", json_uv(b.templates_more)),
-    ])
+    ];
+    if !b.nominations.is_empty() {
+        fields.push((
+            "nominations",
+            Value::Array(
+                b.nominations
+                    .iter()
+                    .map(|n| {
+                        object(vec![
+                            ("removed", json_digest(&n.removed)),
+                            ("added", json_digest(&n.added)),
+                            (
+                                "sites",
+                                Value::Array(
+                                    n.sites
+                                        .iter()
+                                        .map(|s| {
+                                            object(vec![
+                                                ("file", json_bytes(&s.file)),
+                                                ("line", json_uv(s.line)),
+                                                ("column", json_uv(s.column)),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
+    }
+    object(fields)
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<ByOutcome> {
-    let [keys, waived, templates, more] =
-        read_record(v, at, ["keys", "waived", "templates", "templates_more"])?;
+    let mut nominations = Vec::new();
+    let [keys, waived, templates, more] = if v.get("nominations").is_some() {
+        let [keys, waived, templates, more, ns] =
+            read_record(v, at, ["keys", "waived", "templates", "templates_more", "nominations"])?;
+        nominations = read_list(ns, &at.key("nominations"), |v, at| {
+            let [removed, added, sites] = read_record(v, at, ["removed", "added", "sites"])?;
+            Ok(ClearedNomination {
+                removed: read_digest(removed, &at.key("removed"))?,
+                added: read_digest(added, &at.key("added"))?,
+                sites: read_list(sites, &at.key("sites"), |v, at| {
+                    let [file, line, column] = read_record(v, at, ["file", "line", "column"])?;
+                    Ok(DirectiveSite {
+                        file: read_bytes(file, &at.key("file"))?,
+                        line: read_uv(line, &at.key("line"))?,
+                        column: read_uv(column, &at.key("column"))?,
+                    })
+                })?,
+            })
+        })?;
+        if nominations.is_empty() {
+            return Err(at.key("nominations").error("empty nominations must be omitted"));
+        }
+        [keys, waived, templates, more]
+    } else {
+        read_record(v, at, ["keys", "waived", "templates", "templates_more"])?
+    };
     Ok(ByOutcome {
         keys: read_uv(keys, &at.key("keys"))?,
         waived: read_list(waived, &at.key("waived"), |v, at| {
@@ -229,5 +345,6 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<ByOutcome> {
             })
         })?,
         templates_more: read_uv(more, &at.key("templates_more"))?,
+        nominations,
     })
 }
