@@ -250,8 +250,8 @@ int main() {{ return legacy::call({argument}) - legacy::unrelated(); }}
         wp343_verified(tag, &verified, &patch);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
         let ladders = report(&summary);
-        let [forwarder] = rows(ladders, "repairs") else { panic!("{tag}: {ladders:?}") };
-        assert_eq!(get_str(forwarder, "text"), Some(forwarded), "{tag}");
+        let [import] = rows(ladders, "repairs") else { panic!("{tag}: {ladders:?}") };
+        assert_eq!(get_str(import, "text"), Some(forwarded), "{tag}");
         assert!(rows(ladders, "pins").is_empty(), "{tag}");
         let added: Vec<_> = patch
             .lines()
