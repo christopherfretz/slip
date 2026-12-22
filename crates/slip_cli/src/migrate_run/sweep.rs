@@ -760,35 +760,75 @@ impl Projection {
         }
     }
 
-    // A later selected write releases the reset subject even when
-    // another site is still at base. Apply this before constructing
-    // the declaration as well as when explaining the winning image.
-    fn release_selected(&mut self) {
-        if self.held.is_empty() {
-            return;
-        }
-        for ladder in self.ladders.sites.values().filter(|l| l.number() != 0) {
-            for key in &ladder.subjects {
-                self.held.remove(key);
+    // A selected reference can name a declaration that stayed behind.
+    // Check the reduced writes against the recorded physical openings,
+    // including a refused opening with no proposal of its own.
+    fn unchanged_declarations(table: &Physical, set: &EditSet) -> BTreeMap<Digest, Site> {
+        let path = |file: u64| set.files[file as usize].path.as_slice();
+        let written: BTreeSet<_> = set
+            .edits
+            .iter()
+            .map(|e| (path(e.file), e.lo, e.hi))
+            .chain(set.insertions.edits.iter().map(|e| (path(e.file), e.at, e.at)))
+            .collect();
+        // A macro can supply the opening from a different file. Only a
+        // surviving definition edit writes the openings it actually delivers.
+        let mut delivered = BTreeSet::new();
+        for (range, body) in &table.bodies.sites {
+            if body.reason.is_some()
+                || !written.contains(&(range.path.as_slice(), range.lo, range.hi))
+            {
+                continue;
+            }
+            for row in &body.observations {
+                if let slip_model::migrate::body::Delivery::Opening(keys) = &row.delivery {
+                    for &key in keys {
+                        delivered.insert((row.invocation.as_slice(), row.offset, key));
+                    }
+                }
             }
         }
+        let mut unchanged = BTreeMap::new();
+        for (file, roots) in &table.roots {
+            for root in roots {
+                if root.sites.iter().any(|&(lo, hi)| written.contains(&(file.as_slice(), lo, hi))) {
+                    continue;
+                }
+                let (lo, hi) = root.sites.first().copied().unwrap_or((root.open, root.open));
+                for &key in &root.units {
+                    if !delivered.contains(&(file.as_slice(), root.open, key)) {
+                        unchanged.entry(key).or_insert_with(|| site(file, lo, hi));
+                    }
+                }
+            }
+        }
+        unchanged
     }
 
-    // Read the winning cursors, independently of the reduced edit set.
-    // One selected write suffices here. The publication check must still
-    // catch a selected subject dropped by reduction, or an unknown key.
-    fn base_only(&self, movers: &BTreeSet<Digest>) -> BTreeMap<Digest, Hold> {
+    fn release_selected(&mut self, selected: &BTreeSet<Digest>) {
+        self.held.retain(|key, _| !selected.contains(key));
+    }
+
+    // Release a shared reset only if the new selection also moves the
+    // declaration. Preserve its original cause otherwise. Ordinary base
+    // holds belong to this image only and never seed the repair loop.
+    fn base_only(
+        &mut self,
+        movers: &BTreeSet<Digest>,
+        unchanged: &BTreeMap<Digest, Site>,
+    ) -> BTreeMap<Digest, Hold> {
         let selected: BTreeSet<_> = self
             .ladders
             .sites
             .values()
             .filter(|l| l.number() != 0)
             .flat_map(|l| l.subjects.iter().copied())
+            .filter(|k| !unchanged.contains_key(k))
             .collect();
+        self.release_selected(&selected);
         let mut held = self.held.clone();
         held.retain(|key, _| {
             movers.contains(key)
-                && !selected.contains(key)
                 && !self.pins.contains(key)
                 && !self.withdrawal.entities.contains(key)
         });
@@ -806,6 +846,18 @@ impl Projection {
                 }
                 let reason = l.reasons.first().map_or("base", |r| r.name());
                 held.insert(key, Hold { site: at.clone(), pin: None, reason });
+            }
+        }
+        for (&key, at) in unchanged {
+            if movers.contains(&key)
+                && !self.pins.contains(&key)
+                && !self.withdrawal.entities.contains(&key)
+            {
+                held.entry(key).or_insert_with(|| Hold {
+                    site: at.clone(),
+                    pin: None,
+                    reason: "base",
+                });
             }
         }
         held
@@ -918,6 +970,7 @@ impl Projection {
         let mut previous_stays = BTreeSet::new();
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
+        let mut winning_holds = BTreeMap::new();
         let mut gate: Option<publication::Verdict> = None;
         let mut stop = "verify_rejected";
         let complete = basis.selected.len() == basis.plan.observers.len()
@@ -965,12 +1018,13 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
-            self.release_selected();
+            let unmoved = Self::unchanged_declarations(context.table, &set);
+            let holds = self.base_only(&movers, &unmoved);
             let stays = self
                 .pins
                 .union(&self.withdrawal.entities)
                 .copied()
-                .chain(shared_writes(&self.held))
+                .chain(holds.keys().copied())
                 .collect();
             let applied = if unchanged { &movers } else { &stays };
             if applied != &previous_stays {
@@ -1129,6 +1183,7 @@ impl Projection {
             }
             if clean {
                 basis.publish(&set, id)?;
+                winning_holds = holds;
                 winner = Some(Winner {
                     carried: None,
                     set_id: id,
@@ -1171,7 +1226,7 @@ impl Projection {
             }
         }
         let held = match stop {
-            "refusal_free" => self.base_only(&movers),
+            "refusal_free" => winning_holds,
             "base_verified" => std::mem::take(&mut self.held),
             _ => BTreeMap::new(),
         };
@@ -1834,7 +1889,8 @@ mod tests {
             assert_eq!(projection.ladders.sites[&b].number(), 2);
             assert!(!projection.step(&failed, 4, true, &movers, None));
             assert_eq!(projection.evidence.len(), 1);
-            projection.report(3, Some(4), &projection.base_only(&movers))
+            let held = projection.base_only(&movers, &BTreeMap::new());
+            projection.report(3, Some(4), &held)
         };
         assert_eq!(
             run([(&a, first_key), (&b, second_key), (&c, first_key)]),
@@ -1845,6 +1901,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod holds;
     mod wraps;
     use super::*;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
@@ -1954,10 +2011,10 @@ mod physical_tests {
                 ladders: offers.reduce(|_, _| Base { rank: u32::MAX, start: false }),
                 ..Projection::default()
             };
-            assert!(p.base_only(&movers).is_empty());
+            assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
             p.pins.insert(pin);
             p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-            let held = p.base_only(&movers);
+            let held = p.base_only(&movers, &BTreeMap::new());
             assert_eq!(held.len(), 1);
             assert_eq!(&held[&sibling].site, at);
             assert_eq!(held[&sibling].reason, "shared_write");
@@ -1986,15 +2043,15 @@ mod physical_tests {
             ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
             ..Projection::default()
         };
-        assert!(p.base_only(&movers).is_empty());
+        assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
         p.pins.insert(MOVING);
         p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-        assert_eq!(p.base_only(&movers)[&OTHER].pin, Some(MOVING));
+        assert_eq!(p.base_only(&movers, &BTreeMap::new())[&OTHER].pin, Some(MOVING));
         // A fresh selection can propose the write again. The earlier
         // reset remains in the trace but no longer holds the neighbour.
         assert!(p.ladders.advance(&opening));
         assert_eq!(p.ladders.sites[&opening].number(), 2);
-        assert!(p.base_only(&movers).is_empty());
+        assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
     }
 
     fn shared_opening() -> (Projection, Physical) {
