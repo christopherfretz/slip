@@ -69,6 +69,7 @@ use census::{StayerCensus, Unpublished, check_mover_writes};
 
 mod blame;
 mod census;
+mod generated;
 mod issues;
 mod judge;
 mod judge_pairs;
@@ -2260,6 +2261,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
         }
+        generated::append(
+            &mut doc,
+            (initial_surveys, &blob_store, &rule),
+            final_fold.as_ref(),
+            unpublished.as_ref(),
+            final_edit_set.as_ref().filter(|_| overlay_id.is_some()).map(|(_, set)| set),
+            &changed_files,
+        );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
         write_file_atomic(summary_path, text.as_bytes())?;

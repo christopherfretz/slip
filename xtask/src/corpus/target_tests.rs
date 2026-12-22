@@ -12,6 +12,9 @@
 //! closures and reports are cached under a key of the corpus, its configure,
 //! the tools and the test list, and reused by the next run with that key.
 
+#[path = "generated_judge.rs"]
+mod generated_judge;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -1774,7 +1777,16 @@ fn after_migration(
         let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
         say(out, &format!("migrated: copying and applying {}", final_patch.display()));
         a.run.copy(a.migr)?;
-        a.run.apply(a.migr, final_patch, 1, "the migration's final.patch")?;
+        let frozen = if t.name == support_tests::TARGET
+            && std::env::var_os("SLIP_GENERATED_INPUTS").is_some()
+        {
+            let image = generated_judge::Frozen::apply(a.run, a.migr, final_patch)?;
+            say(out, &format!("migrated: {} frozen generated inputs", image.len()));
+            Some(image)
+        } else {
+            a.run.apply(a.migr, final_patch, 1, "the migration's final.patch")?;
+            None
+        };
         // Read-only sources are checked against the corpus's before any
         // companion patch: the migration's own patch must leave them alone.
         readonly_changed =
@@ -1801,18 +1813,31 @@ fn after_migration(
             )?;
         }
         a.run.seal(a.migr)?;
-        let model = a.run.configure(a.migr)?;
+        let model = if let Some(image) = &frozen {
+            let model = a.run.configure_with(a.migr, &image.flags()?)?;
+            image.verify(&a.migr.layout())?;
+            model
+        } else {
+            a.run.configure(a.migr)?
+        };
         let ml = a.migr.layout();
         let msrc_dir = ml.source_dir(a.run.corpus);
         let mclosures = closures(&model, &ml.build, &msrc_dir, &ml.src, &t.tests)?;
         let mextras = extra_closures(&model, &msrc_dir, &ml.src, &t.closure_targets)?;
+        let build = |cl: &str, units: &BTreeSet<String>| {
+            let built = a.run.build(a.migr, cl, units)?;
+            if let Some(image) = &frozen {
+                image.verify(&ml)?;
+            }
+            Ok::<_, String>(built)
+        };
         let same = mclosures.iter().zip(a.bins).all(|(m, b)| *m == b.closure)
             && mextras.iter().zip(a.extras).all(|(m, e)| *m == e.closure);
         migrated_side_same = Value::Bool(same);
         for b in a.bins {
             let cl = &b.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            let built = build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
@@ -1844,7 +1869,7 @@ fn after_migration(
         for ex in a.extras {
             let cl = &ex.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let mut built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            let mut built = build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
