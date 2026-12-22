@@ -324,3 +324,20 @@ fn wp567_refusal_holds_no_neighbour() {
     );
     assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1));
 }
+
+/// A destructor name on a dependent object under the site ladders. Their offers
+/// for a refused spelling pass the same check: without it the read-only `B` is
+/// written `p->legacy::B::~B()`, which Clang rejects.
+#[test]
+fn wp567_member_destructor_name_is_no_ladder_candidate() {
+    let ladders = ["--site-ladders", "--judge-rounds", "10"];
+    for (name, expr) in [("plain", "(p->~B(), 7)"), ("qualified", "(p->B::~B(), 7)")] {
+        let tag = format!("ladders-destructor-{name}");
+        let (lines, _, _) = judged(&tag, &template(expr, "legacy::B"), 7, &ladders);
+        // Held in its own opening (WP-471), with the name as written.
+        let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
+             { return (p->B::~B(), 7); } } namespace acme {  }";
+        let expected: &[&str] = if name == "qualified" { &[wrapped] } else { &[] };
+        assert_eq!(lines, expected, "{tag}");
+    }
+}
