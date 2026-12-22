@@ -370,7 +370,7 @@ impl Walk<'_> {
 
     /// The `data` row of `d`'s kind (§5.3).
     #[allow(clippy::match_same_arms, reason = "one arm per row of §5.3 `DeclNode` `<Kind>.data`")]
-    fn decl_data(&mut self, s: &mut Stream, d: DeclId, kind: DeclKind) {
+    pub(crate) fn decl_data(&mut self, s: &mut Stream, d: DeclId, kind: DeclKind) {
         let ast = self.ast;
         match kind {
             DeclKind::NamespaceAlias | DeclKind::UsingDirective | DeclKind::UsingEnum => {

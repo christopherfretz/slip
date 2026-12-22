@@ -1790,7 +1790,9 @@ The keys are sorted and duplicates removed. One key is written as
 named namespace has two view keys.
 
 *Named whole*: the namespace a using-directive at namespace scope
-nominates, and the target of a namespace alias. In a read-only file
+nominates, and the target of a namespace alias at namespace scope. (In a
+function each is a plain `Ref::unit` with the namespace's own key,
+`digest-kinds.md` §2.4.) In a read-only file
 (by the path of the file the declaration is written in) it is written
 with its key in the unmapped view (its one view key if it has no unmapped
 part), never `Ref::part`, and offers no alternate; a declaration entered

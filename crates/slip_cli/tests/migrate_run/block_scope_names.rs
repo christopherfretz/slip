@@ -1,0 +1,375 @@
+//! What a block-scope directive, alias or using-declaration names is part of
+//! its function (`spec/digest-kinds.md` §2.4; WP-602): a run does not publish
+//! one that names another entity, and still publishes the right ones.
+use super::wp329_retained_spelling::verify;
+use super::*;
+
+const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
+const MODES: [bool; 2] = [false, true];
+
+/// `f` moves from `llvm::sys`; `llvm::w` holds another `msys::f`.
+fn beside_another(function: &str, call: &str) -> String {
+    format!(
+        "namespace llvm {{\nnamespace sys {{ inline int f() {{ return 7; }} }}\nnamespace w {{\n\
+         namespace msys {{ inline int f() {{ return 9; }} }}\n{function}\n}}\n}}\n\
+         int main() {{ return {call}; }}\n"
+    )
+}
+
+struct Ran {
+    root: case_scratch::Scratch,
+    summary: Value,
+}
+
+fn mains<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
+    let main = |name: &&str| Path::new(name).extension().is_some_and(|e| e == "cpp");
+    files.iter().map(|f| f.0).filter(main).collect()
+}
+
+/// Clang's value of the program, on disk or in the run's image.
+fn value(root: &Path, files: &[(&str, &str)], image: bool) -> i32 {
+    let src = root.join("src");
+    let program = root.join(if image { "post" } else { "pre" });
+    let mut clang = oracle::oracle().link();
+    clang.arg("-std=c++20").arg("-I").arg(&src);
+    if image {
+        clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
+    }
+    let mains = mains(files).into_iter().map(|main| src.join(main));
+    let output = clang.args(mains).arg("-o").arg(&program).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    proc::program(&program).status().unwrap().code().unwrap()
+}
+
+/// One migration of `files`. Its image, if there is one, returns 7 too.
+fn run(
+    tag: &str,
+    names: [&str; 2],
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    ladders: bool,
+) -> Ran {
+    run_to(7, tag, names, files, policy, ladders)
+}
+
+/// One migration of a program that returns 7. Its image, if there is one,
+/// returns `after`.
+fn run_to(
+    after: i32,
+    tag: &str,
+    [from, to]: [&str; 2],
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    ladders: bool,
+) -> Ran {
+    let mode = if ladders { "ladders" } else { "ordinary" };
+    let root = test_root(&format!("block-names-{tag}-{mode}"));
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &mains(files));
+    assert_eq!(value(&root, files, false), 7, "{tag}");
+    let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
+    if ladders {
+        args.extend(os(&["--site-ladders", "--judge-rounds", "20"]));
+    }
+    if let Some(policy) = policy {
+        let path = root.join("policy");
+        fs::write(&path, policy).unwrap();
+        args.extend(["--policy".into(), path.into()]);
+    }
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--store", root.join("store")),
+        ("--declared", root.join("declared.decl")),
+        ("--vfs", root.join("vfs.json")),
+        ("--summary", root.join("summary.json")),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let ran = Ran { root, summary };
+    if ran.published() {
+        assert_eq!(value(&ran.root, files, true), after, "{tag} {mode}: the image's value");
+    }
+    ran
+}
+
+impl Ran {
+    fn published(&self) -> bool {
+        self.summary.get("overlay") != Some(&Value::Null)
+    }
+
+    fn movers(&self) -> (u64, u64) {
+        let census = self.summary.get("stayer_census").unwrap();
+        (get_u64(census, "movers").unwrap(), get_u64(census, "stayers").unwrap())
+    }
+
+    fn overlay(&self) -> (Digest, Vec<u8>) {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let id = Digest::from_hex(get_str(&self.summary, "overlay").unwrap()).unwrap();
+        (id, store.read_object(Object::Overlay, &id).unwrap().unwrap())
+    }
+
+    /// `name`'s text in the run's image.
+    fn image(&self, name: &str) -> String {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let overlay = Overlay::from_bytes(&self.overlay().1).unwrap();
+        let path = self.root.join("src").join(name);
+        overlay.find(path.as_os_str().as_bytes()).map_or_else(
+            || fs::read_to_string(&path).unwrap(),
+            |i| {
+                let blob = store.read_blob(&overlay.files[i].post.content).unwrap().unwrap();
+                String::from_utf8(blob).unwrap()
+            },
+        )
+    }
+
+    /// The exit code of a separate verify of the run's image.
+    fn verified(&self) -> i32 {
+        let mut args = os(&["parse", "-j", "1"]);
+        for (flag, path) in
+            [("--db", "src/compile_commands.json"), ("--owned", "src"), ("--store", "verify-store")]
+        {
+            args.extend([OsString::from(flag), self.root.join(path).into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, None);
+        assert_eq!(code, 0, "{out}\n{err}");
+        let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+        let (id, bytes) = self.overlay();
+        {
+            // Every file of the image, those with unchanged bytes included.
+            let from = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+            let to = Store::open(&self.root.join("verify-store"), Access::Exclusive).unwrap();
+            for file in &Overlay::from_bytes(&bytes).unwrap().files {
+                to.publish_blob(&from.read_blob(&file.post.content).unwrap().unwrap()).unwrap();
+            }
+            assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
+        }
+        verify(&self.root, plan, id).0
+    }
+
+    /// Nothing moved: there is no image, or it is the program as it was.
+    fn assert_unmoved(&self, files: &[(&str, &str)], tag: &str) {
+        assert_eq!(self.movers().0, 0, "{tag}");
+        if self.published() {
+            for (name, text) in files {
+                assert_eq!(self.image(name), *text, "{tag} {name}");
+            }
+        }
+    }
+
+    fn frozen(&self) -> Vec<&str> {
+        let frozen = self.summary.get("frozen_observers").unwrap().as_array().unwrap();
+        frozen.iter().map(|o| get_str(o, "cause").unwrap()).collect()
+    }
+}
+
+/// Site ladders took `using sys::f;` to `using msys::f;`, which is
+/// `llvm::w::msys::f`, and verify said nothing, because nothing used the name.
+/// The wrong image is gone. The ladder tries no other text there, so the unit
+/// is withdrawn and nothing moves: a limit of the ladder.
+#[test]
+fn a_block_scope_name_of_another_entity_is_not_published() {
+    for (tag, function) in [
+        ("using", "void g() { using sys::f; }"),
+        ("using-pattern", "template<class T> void g(T) { using sys::f; }"),
+        ("directive", "void g() { using namespace sys; }"),
+        ("directive-pattern", "template<class T> void g(T) { using namespace sys; }"),
+    ] {
+        let source = beside_another(function, "7");
+        let files = [("m.cpp", source.as_str())];
+        for ladders in MODES {
+            let ran = run(tag, LL, &files, None, ladders);
+            ran.assert_unmoved(&files, tag);
+            let expected: &[&str] = if ladders { &["verify_rejected"] } else { &[] };
+            assert_eq!(ran.frozen(), expected, "{tag} ladders={ladders}");
+        }
+    }
+}
+
+/// The control: a use of the name was always compared.
+#[test]
+fn a_used_block_scope_name_of_another_entity_is_not_published() {
+    let source = beside_another("int g() { using sys::f; return f(); }", "llvm::w::g()");
+    let files = [("m.cpp", source.as_str())];
+    for ladders in MODES {
+        run("used", LL, &files, None, ladders).assert_unmoved(&files, "used");
+    }
+}
+
+/// `operator==` of a local class's defaulted comparison is found through the
+/// directive alone, and nothing else reports it. The image that names
+/// `w::msys` returns 50.
+fn defaulted(function: &str, call: &str) -> [(String, &'static str); 2] {
+    let header = "#pragma once\nstruct E { int v; };\nnamespace llvm { namespace sys { \
+                  inline bool operator==(E, E) { return true; } int f(); } }\n";
+    let body = "using namespace sys; struct L { E e; bool operator==(const L&) const = default; }; \
+                return L{} == L{} ? 7 : 50;";
+    let other = "namespace msys { inline bool operator==(E, E) { return false; } }";
+    in_both(&format!("{other}\n{}", function.replace('#', body)), call).map(|s| (s, header))
+}
+
+/// `w`, with `sys` found through a directive and then lexically.
+fn in_both(inner: &str, call: &str) -> [String; 2] {
+    [
+        format!(
+            "#include \"a.h\"\nusing namespace llvm;\nnamespace w {{ {inner} }}\n\
+             int main() {{ return w::{call}; }}\n"
+        ),
+        format!(
+            "#include \"a.h\"\nnamespace llvm {{ namespace w {{ {inner} }} }}\n\
+             int main() {{ return llvm::w::{call}; }}\n"
+        ),
+    ]
+}
+
+const F: &str = "#include \"a.h\"\nint llvm::sys::f() { return 7; }\n";
+
+fn never_moves(tag: &str, programs: &[(String, &str)]) {
+    for ((source, header), form) in programs.iter().zip(["through", "lexical"]) {
+        let files = [("a.h", *header), ("d.cpp", F), ("m.cpp", source.as_str())];
+        for ladders in MODES {
+            let tag = format!("{tag}-{form}");
+            run(&tag, LL, &files, None, ladders).assert_unmoved(&files, &tag);
+        }
+    }
+}
+
+#[test]
+fn a_defaulted_comparison_in_a_function_is_not_rebound() {
+    never_moves("eq-function", &defaulted("int g() { # }", "g()"));
+}
+
+#[test]
+fn a_defaulted_comparison_in_a_member_function_is_not_rebound() {
+    never_moves("eq-member", &defaulted("struct S { int g() { # } int k = 0; };", "S{}.g()"));
+}
+
+#[test]
+fn a_defaulted_comparison_in_a_lambda_is_not_rebound() {
+    never_moves("eq-lambda", &defaulted("int g() { return [] { # }(); }", "g()"));
+}
+
+#[test]
+fn a_defaulted_comparison_beside_a_qualified_use_is_not_rebound() {
+    never_moves("eq-qualified", &defaulted("int g() { (void)llvm::sys::f(); # }", "g()"));
+}
+
+/// Nothing is found through the directive, and it still names `llvm::sys`.
+#[test]
+fn a_block_scope_directive_keeps_its_nominee() {
+    let inner = "namespace msys { } int g() { using namespace sys; return llvm::sys::f(); }";
+    let header = "#pragma once\nnamespace llvm { namespace sys { int f(); } }\n";
+    never_moves("nominee", &in_both(inner, "g()").map(|s| (s, header)));
+}
+
+/// `f` moves and `s` stays in one namespace. Each image names one half where
+/// it named the whole, and verifies.
+#[test]
+fn block_scope_names_of_a_split_namespace_are_published() {
+    let whole =
+        "namespace llvm { namespace sys { int f() { return 3; } int s() { return 4; } } }\n";
+    for (tag, before, after) in [
+        // Both halves are used, the directive keeps the stayers.
+        (
+            "directive",
+            "int g() { using namespace llvm::sys; return f() + s(); }",
+            "int g() { using namespace llvm::sys; return ::llvm::msys::f() + s(); }",
+        ),
+        // Nothing is found through the kept directive any more.
+        (
+            "directive-left",
+            "int g() { using namespace llvm::sys; return f() + 4; }",
+            "int g() { using namespace llvm::sys; return ::llvm::msys::f() + 4; }",
+        ),
+        (
+            "alias",
+            "int g() { namespace A = llvm::sys; return A::s() + A::f(); }",
+            "int g() { namespace A = llvm::sys; return A::s() + ::llvm::msys::f(); }",
+        ),
+        (
+            "using",
+            "int g() { using llvm::sys::f; using llvm::sys::s; return f() + s(); }",
+            "int g() { using llvm::msys::f; using llvm::sys::s; return f() + s(); }",
+        ),
+    ] {
+        let source = format!("{whole}{before}\nint main() {{ return g(); }}\n");
+        for ladders in MODES {
+            let files = [("m.cpp", source.as_str())];
+            let ran = run(tag, LL, &files, Some("stay llvm::sys::s\n"), ladders);
+            assert_eq!(ran.movers(), (1, 1), "{tag} ladders={ladders}");
+            assert!(ran.image("m.cpp").contains(after), "{tag}: {}", ran.image("m.cpp"));
+            assert_eq!(ran.verified(), 0, "{tag} ladders={ladders}");
+        }
+    }
+}
+
+/// The enclosing root moves and a directive written from inside it names the
+/// movers' half, in a function and in a pattern.
+#[test]
+fn a_block_scope_directive_may_follow_the_movers_of_a_split_namespace() {
+    let source = "namespace llvm { namespace support { int f() { return 7; } int s() { return 1; } }\n\
+                  struct M { int g() { using namespace support; return f(); } };\n\
+                  template<class T> int h(T) { using namespace support; return f(); } }\n\
+                  int main() { return llvm::M().g() + llvm::h(1) - 7; }\n";
+    for ladders in MODES {
+        let ran = run(
+            "followed",
+            ["llvm", "mason"],
+            &[("m.cpp", source)],
+            Some("stay llvm::support::s\n"),
+            ladders,
+        );
+        assert_eq!(ran.movers(), (3, 1), "ladders={ladders}");
+        assert_eq!(ran.verified(), 0, "ladders={ladders}");
+    }
+}
+
+/// A KNOWN WRONG RESULT of site ladders, not wanted behaviour
+/// (`spec/verify.md` §8, WP-602). The bound makes `g` indeterminate, and the
+/// publication gate rejects only `changed`, `removed` and `added` findings. So
+/// the image that rebinds `operator+` and returns 50 is published. A separate
+/// verify does not accept it.
+#[test]
+fn known_wrong_a_rebound_array_bound_is_published() {
+    let header = "#pragma once\nenum U { u0, u1 };\nnamespace llvm { namespace sys { \
+                  inline int operator+(U, U) { return 7; } int f(); } }\n";
+    let inner = "namespace msys { }\n\
+                 int g() { using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; }";
+    let [_, lexical] = in_both(inner, "g()");
+    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
+    run("bound", LL, &files, None, false).assert_unmoved(&files, "bound");
+    let ran = run_to(50, "bound", LL, &files, None, true);
+    assert!(ran.published());
+    assert_eq!(ran.movers(), (2, 0));
+    assert_eq!(ran.verified(), 1);
+}
+
+/// A KNOWN WRONG RESULT of site ladders and of verify, not wanted behaviour
+/// (`spec/verify.md` §8, WP-602; WP-607 is to cure it). `operator==` moves,
+/// the directive keeps the stayers' half, and the local class's defaulted
+/// comparison picks the template. The image returns 50 and verifies.
+#[test]
+fn known_wrong_a_split_namespace_rebinds_a_defaulted_comparison() {
+    let source = "struct E { int v; };\n\
+                  namespace fb { template<class T> bool operator==(const T&, const T&) { return false; } }\n\
+                  namespace llvm { namespace sys { inline bool operator==(E, E) { return true; } \
+                  int s() { return 4; } } }\n\
+                  int g() { using namespace fb; using namespace llvm::sys; \
+                  struct L { E e; bool operator==(const L&) const = default; }; \
+                  return L{} == L{} ? 7 : 50; }\n\
+                  int main() { return g(); }\n";
+    let files = [("m.cpp", source)];
+    let policy = Some("stay llvm::sys::s\n");
+    run("split-eq", LL, &files, policy, false).assert_unmoved(&files, "split-eq");
+    let ran = run_to(50, "split-eq", LL, &files, policy, true);
+    assert!(ran.published());
+    assert_eq!(ran.movers(), (1, 1));
+    assert_eq!(ran.verified(), 0);
+}

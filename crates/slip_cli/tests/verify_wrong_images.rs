@@ -95,6 +95,8 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
+#[path = "verify_wrong_images/block_scope_names.rs"]
+mod block_scope_names;
 #[path = "verify_wrong_images/wp284.rs"]
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]

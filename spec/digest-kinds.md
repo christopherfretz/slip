@@ -426,8 +426,19 @@ says so in its note.
   holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
-- a using-declaration, a using-directive and an empty declaration write
-  nothing: their effect is in the references resolved through them;
+- a using-directive and a namespace alias write the `ref` of the namespace
+  they name, through any alias, and a `using enum` that of its enumeration.
+  A namespace is a plain `ref` here, not a reading (digest §3.4 *Named
+  whole*). A using-declaration writes what its qualifier holds (§4.4
+  "Spellings", rule 11) and then, as `ref*sorted`, the entities it brings
+  in, each behind any other using-declaration; a dependent one brings in
+  none, nor does a `using_if_exists` that found nothing. None of them has a
+  unit of its own in a block, so what such a declaration names is the
+  function's meaning even when nothing is found through it. A member
+  using-declaration of a local class writes no entities: its shadows are
+  units ([WP-602](landed/digest-kinds/WP-602.md)). The ordinary order of
+  statements holds the order of directives;
+- an empty declaration writes nothing;
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
   unit of the namespace it belongs to. A function's `ref` is followed by a

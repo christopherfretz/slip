@@ -2251,7 +2251,9 @@ The observer is **verified** when there is no finding.
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
      namespace alias or unpaired directive has no exception. Block-scope
-     directives are part of their function's digest.
+     directives are part of their function's digest: one that names another
+     entity makes the function `changed`, which neither tier accepts (§8
+     has the limit for a split namespace).
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -5269,6 +5271,37 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
+
+- **Which half of a split namespace a block-scope declaration names**
+  (WP-602). A rule that moves some members of a namespace and leaves others
+  splits it. A using-directive or a namespace alias at block scope refers to
+  the namespace as one entity (`digest-kinds.md` §2.4), and the halves are
+  the same entity under the rule. An image that names the other half has no
+  finding at the declaration; a changed reference found through it is still
+  a finding of its own. Both halves are accepted on purpose: a run may keep
+  the old name for the members that stay or take the new one for those that
+  moved, and it writes no second directive in a block. A namespace that is
+  no half of it is a finding. At namespace scope the declaration must name
+  each half that holds something (`digest.md` §3.4).
+  (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`.)
+
+  **Known wrong result.** The operator that a local class's explicitly
+  defaulted comparison picks is in no finding. If it moved and the directive
+  names the stayers' half, the comparison can pick another operator, and an
+  image with other behaviour is `verified`. Site ladders publish such an
+  image. WP-607 is to cure this.
+  (`known_wrong_a_split_namespace_can_rebind_a_defaulted_comparison`,
+  `known_wrong_a_split_namespace_rebinds_a_defaulted_comparison`.)
+
+- **An array bound that is no constant expression** (WP-602). Its type is
+  unsupported (`VariableArray`), so its function is indeterminate, and
+  verify answers `not_verified` for a right image and a wrong one alike.
+  **Known wrong result:** the publication gate rejects only `changed`,
+  `removed` and `added` findings (`migrate.md`, "Publication gate"), so site
+  ladders publish an image whose directive rebinds an operator in the bound,
+  and it behaves differently.
+  (`a_directive_that_rebinds_an_array_bound_is_not_accepted`,
+  `known_wrong_a_rebound_array_bound_is_published`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every
