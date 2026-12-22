@@ -989,7 +989,10 @@ impl Projection {
     // A selected reference can name a declaration that stayed behind.
     // Check the reduced writes against the recorded physical openings,
     // including a refused opening with no proposal of its own.
-    fn unchanged_declarations(table: &Physical, set: &EditSet) -> BTreeMap<Digest, Site> {
+    pub(super) fn unchanged_declarations(
+        table: &Physical,
+        set: &EditSet,
+    ) -> BTreeMap<Digest, Site> {
         let path = |file: u64| set.files[file as usize].path.as_slice();
         let written: BTreeSet<_> = set
             .edits
