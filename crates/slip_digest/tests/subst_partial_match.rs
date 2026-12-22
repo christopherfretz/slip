@@ -1877,3 +1877,7 @@ fn no_key_partial_has_unit() {
     let c: Vec<_> = causes(&pre).into_iter().filter(|(n, _)| n.starts_with(UNIT_NAME)).collect();
     assert_eq!(c.len(), 1, "the unit fails closed: {c:?}");
 }
+#[path = "subst_partial_match/zz_review_386r2_chains.rs"]
+mod zz_review_386r2_chains;
+#[path = "subst_partial_match/zz_review_386r2_roles.rs"]
+mod zz_review_386r2_roles;
