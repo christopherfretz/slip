@@ -9646,11 +9646,13 @@ fn nested_name_root(
     let mut store = BTreeMap::new();
     let mut items = Vec::new();
     for (i, instances) in observers.into_iter().enumerate() {
-        let rows = vec![
-            OwnershipFact { entities: entities.clone(), local: vec![] }.into_row(),
-            MembersFact { openings: vec![opening.clone()], outside: vec![] }.into_row(),
-            build_reading(&[], instances).into_row(),
-        ];
+        let mut rows = vec![OwnershipFact { entities: entities.clone(), local: vec![] }.into_row()];
+        // The first observer records the opening for all: another one may read it
+        // only through a linkage block, which gives it no opening of its own.
+        if i == 0 {
+            rows.push(MembersFact { openings: vec![opening.clone()], outside: vec![] }.into_row());
+        }
+        rows.push(build_reading(&[], instances).into_row());
         let blobs = vec![put_blob(&mut store, &FactBlob::new(file.clone(), rows))];
         let facts = Facts { rule: rule.clone(), pp_complete: true, blobs };
         let id = d(20 + u8::try_from(i).unwrap());
