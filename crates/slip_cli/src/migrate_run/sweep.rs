@@ -23,6 +23,9 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+mod directives;
+mod evidence;
+pub(super) mod ledger;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -58,7 +61,8 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
 }
 
 impl Sweep {
-    pub fn new(survey: blame::Survey) -> Self {
+    pub fn new(mut survey: blame::Survey) -> Self {
+        survey.stringized.clear();
         Self { survey, ..Self::default() }
     }
 
@@ -70,7 +74,16 @@ impl Sweep {
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
-                    self.stringized.insert(site(&edits.files[c.file as usize].path, c.lo, c.hi));
+                    let path = &edits.files[c.file as usize].path;
+                    let at = site(path, c.lo, c.hi);
+                    if let Some(m) = &c.macro_site {
+                        self.survey
+                            .stringized
+                            .entry((path.clone(), m.name_start))
+                            .or_default()
+                            .insert(at.clone());
+                    }
+                    self.stringized.insert(at);
                 }
             }
             for row in &edits.reports {
@@ -223,12 +236,11 @@ impl Sweep {
                 .or_default()
                 .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
-        let mut ladders = self.proposals.reduce(|at, _| Base {
+        let mut ladders = self.proposals.reduce(|_, _| Base {
             rank: u32::MAX,
             // The bridge-free migration pass ranks the original last.
-            // A refusal does not erase a proposal. A stringized
-            // spelling is also data, which a name edit cannot preserve.
-            start: self.stringized.contains(at),
+            // The whole-image comparison checks stringized copies too.
+            start: false,
         });
         ladders.bodies = self.bodies;
         let contested = ladders
@@ -300,6 +312,7 @@ pub(super) struct Replan {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    pub ledger: ledger::Ledger,
     judges: u64,
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
@@ -318,9 +331,10 @@ pub(super) struct ResultOfPass {
     pub judges: u64,
     pub withdrawal_bound: u64,
     pub ladders: Ladders,
-    census: census::Census,
+    pub(super) census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -330,6 +344,7 @@ pub(super) struct ResultOfPass {
     pub refutations: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub withdrawal_start: Option<u64>,
     pub held: BTreeMap<Digest, Hold>,
 }
 
@@ -400,8 +415,13 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
+    paired: BTreeSet<Site>,
+    nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
+    guards: BTreeMap<Site, (Digest, String)>,
+    placement: crate::verify_diagnostics::Evidence,
     declarations: census::Declarators,
-    trace: Trace,
+    pub trace: Trace,
     pub ladders: Ladders,
     definitions: Vec<Value>,
     survey: blame::Survey,
@@ -482,9 +502,44 @@ impl PinCause<'_> {
 
 impl Projection {
     fn record_pin(&mut self, key: Digest, cause: PinCause<'_>) {
-        let (record, line) = cause.record(key, self.class_json(cause.at));
+        let (mut record, line) = cause.record(key, self.class_json(cause.at));
+        self.trace.ledger.audit.settled(key, &mut record);
         self.evidence.push(record);
         self.explain.push_str(&line);
+    }
+
+    fn record_adoption(
+        &mut self,
+        key: Digest,
+        cause: PinCause<'_>,
+        element: Option<usize>,
+        direct: bool,
+    ) {
+        // The identity closure is part of the same atomic repair.
+        // Only direct subjects own the diagnostic.
+        let round = cause.round;
+        let (mut record, line) = if cause.kind == "hard_pin" && !direct {
+            (
+                json_obj(vec![
+                    ("key", Value::Str(key.to_string())),
+                    ("verify_round", json_u64(round)),
+                    ("reason", Value::Str("same_side".into())),
+                    ("unit", Value::Bool(true)),
+                ]),
+                format!("adopted\t{key}\tjudge\t{round}\tsame_side\tunit\n"),
+            )
+        } else {
+            cause.record(key, self.class_json(cause.at))
+        };
+        if let Some(id) = element {
+            self.trace.ledger.audit.pin(id, key, &mut record);
+        }
+        if cause.kind == "wrap" {
+            self.trials.pending.insert(key, (record, line));
+        } else {
+            self.evidence.push(record);
+            self.explain.push_str(&line);
+        }
     }
 
     // A withdrawal or abandoned pass resets the opening itself, without
@@ -577,7 +632,7 @@ impl Projection {
         table: &Physical,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
         blame: &mut blame::Round,
     ) {
         use crate::verify_diagnostics::Kind;
@@ -642,9 +697,13 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
-            let l = &self.ladders.sites[at];
-            let number = l.number();
+            let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
+            if self.step_nomination(at, number, limit, context) {
+                changed = true;
+                continue;
+            }
+            let l = &self.ladders.sites[at];
             if l.unit.is_some() || number == 0 {
                 repairs.insert(at);
             } else if limit {
@@ -673,7 +732,8 @@ impl Projection {
                 .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
                 .collect();
             let direct = subjects.clone();
-            let (keys, kind) = if let Some(cx) = context {
+            let (keys, kind, element) = if let Some(cx) = context {
+                let before = self.trials.records.len();
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
@@ -684,12 +744,24 @@ impl Projection {
                     round,
                 );
                 changed |= choice.trial;
+                let element = self.trials.records.get(before).map(|record| {
+                    self.trace.ledger.audit.propose(
+                        round,
+                        &Source::Site(at.clone()),
+                        choice.kind,
+                        &choice.direct,
+                        &choice.keys,
+                        record,
+                        cx.table,
+                        &self.ladders,
+                    )
+                });
                 if choice.kind == "forwarder" {
                     continue;
                 }
-                (choice.keys, choice.kind)
+                (choice.keys, choice.kind, element)
             } else {
-                (subjects, "hard_pin")
+                (subjects, "hard_pin", None)
             };
             self.impacts.push(Impact { source: Source::Site(target), kind, keys: keys.clone() });
             changed |= number != 0;
@@ -701,17 +773,7 @@ impl Projection {
                 let added = self.pins.insert(key);
                 if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
                     adopted.insert(key, cause);
-                    if kind == "wrap" {
-                        self.trials
-                            .pending
-                            .insert(key, cause.record(key, self.class_json(cause.at)));
-                    } else if kind == "hard_pin" && !direct.contains(&key) {
-                        // Identity ties move atomically, but only the direct
-                        // subjects own the refutation.
-                        self.record_unit(key, "same_side", round);
-                    } else {
-                        self.record_pin(key, cause);
-                    }
+                    self.record_adoption(key, cause, element, direct.contains(&key));
                     changed |= added;
                 }
             }
@@ -763,7 +825,7 @@ impl Projection {
             .filter(|k| !self.withdrawal.entities.contains(k))
             .map(|&k| (k, "same_side"))
             .collect();
-        self.pin_units(&repairs, round);
+        self.pin_related(&repairs, round);
         self.held.retain(|key, _| !self.pins.contains(key));
         self.close_writes(&BTreeMap::new(), table, movers, identities);
     }
@@ -778,11 +840,22 @@ impl Projection {
         round: Option<u64>,
     ) -> bool {
         let (RecheckFailure::Unit(key), Some(round)) = (failure, round) else { return false };
-        if !live.contains(&key)
-            || !self.pin_units(&BTreeMap::from([(key, "definition_recheck")]), round)
-        {
+        if !live.contains(&key) || self.pins.contains(&key) {
             return false;
         }
+        let direct = BTreeSet::from([key]);
+        let keys = table.close([key]).intersection(live).copied().collect();
+        self.trace.ledger.audit.propose(
+            round,
+            &Source::Unit(key),
+            "definition_recheck",
+            &direct,
+            &keys,
+            &Value::Null,
+            table,
+            &self.ladders,
+        );
+        self.pin_related(&BTreeMap::from([(key, "definition_recheck")]), round);
         self.hold_ties(table, live, round);
         true
     }
@@ -810,6 +883,24 @@ impl Projection {
         }
     }
 
+    fn pin_related(&mut self, units: &BTreeMap<Digest, &'static str>, round: u64) -> bool {
+        let mut changed = false;
+        for (&key, &reason) in units {
+            if self.pins.insert(key) {
+                changed = true;
+                let _ = writeln!(self.explain, "adopted\t{key}\tjudge\t{round}\t{reason}\tunit");
+                self.evidence.push(json_obj(vec![
+                    ("key", Value::Str(key.to_string())),
+                    ("verify_round", json_u64(round)),
+                    ("reason", Value::Str(reason.into())),
+                    ("unit", Value::Bool(true)),
+                ]));
+                self.trace.ledger.audit.related(key, self.evidence.last_mut().unwrap());
+            }
+        }
+        changed
+    }
+
     fn replan(&mut self, map_round: u64, basis_id: Digest, round: u64) {
         let mut counts = BTreeMap::new();
         for at in self.ladders.sites.keys() {
@@ -819,6 +910,10 @@ impl Projection {
         }
         self.trace.replans.push(json_obj(vec![
             ("map_round", json_u64(map_round)),
+            (
+                "ledger_would_skip",
+                json_u64(self.trace.ledger.would_skip.get(&map_round).copied().unwrap_or(0)),
+            ),
             ("basis_id", Value::Str(basis_id.to_string())),
             ("verify_round", json_u64(round)),
             ("counts", map_to_json(&counts)),
@@ -1074,10 +1169,19 @@ impl Projection {
                 ])
             })
             .collect();
+        let guards = self.live_guards();
         json_obj(vec![
+            ("ledger", self.trace.ledger.report()),
+            ("elements", self.trace.ledger.audit.json()),
+            ("guard_count", json_u64(guards.len() as u64)),
+            ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
+            (
+                "pending_pins",
+                Value::Array(self.trials.pending.values().map(|(row, _)| row.clone()).collect()),
+            ),
             ("repairs", Value::Array(self.trials.records.clone())),
             ("blame", Value::Array(self.blame.clone())),
             (
@@ -1095,20 +1199,40 @@ impl Projection {
         ])
     }
 
+    // Commit after the decisions for this comparison and before any
+    // further map or judge work. A killed writer leaves earlier files intact.
+    fn flush(
+        &self,
+        basis: &Basis<'_>,
+        round: u64,
+        counts: &Counts,
+        terminal: Option<u64>,
+    ) -> Result<()> {
+        let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
+        let doc = json_obj(vec![
+            ("map_round", json_u64(basis.round)),
+            ("verify_round", json_u64(round)),
+            ("site_ladders", self.report(counts.passes.len() as u64, terminal, &self.held)),
+        ]);
+        let text = slip_model::json::write_pretty(&doc)
+            .map_err(|e| Failure::Input(format!("site ladders {round}: {e}")))?;
+        super::write_file_atomic(&dir.join(format!("site-ladders-{round}.json")), text.as_bytes())
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn run(
         mut self,
         basis: &Basis<'_>,
         first_id: Digest,
         offers: &mut Offers,
-        movers: &[Digest],
+        plan: &FoldOutput,
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
-        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);
         counts.joined = self.ladders.sites.len() as u64;
@@ -1131,8 +1255,12 @@ impl Projection {
         let mut terminal = None;
         let mut progress = Progress::default();
         let mut transition = Transition::default();
+        let mut pending = None;
         // The terminal reset gets a confirmation, never another choice.
         loop {
+            if let Some(round) = pending.take() {
+                self.flush(basis, round, &counts, terminal)?;
+            }
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
@@ -1145,6 +1273,7 @@ impl Projection {
                 for (key, _) in std::mem::take(&mut self.trials.pending) {
                     self.pins.remove(&key);
                 }
+                self.trace.ledger.audit.remove_unjudged();
                 self.replan(basis.round, basis_id, round);
                 self.trace.counts = counts;
                 self.trace.judges = judges;
@@ -1316,9 +1445,11 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
+            pending = Some(round);
             let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
+            let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {
                 // A lost reader cannot refute an edit or confirm a retired
                 // reader's base image. Record this attempt without making
@@ -1326,6 +1457,17 @@ impl Projection {
                 self.last_round = round;
                 self.checked_slots.clear();
                 blame.no_verdict.clone_from(&verdict.missing);
+                self.observe_judgment(
+                    basis.round,
+                    context.table,
+                    &plan.pins.pins,
+                    &live,
+                    &checked,
+                    &verdict,
+                    &BTreeSet::new(),
+                    &mut blame,
+                    overlay_id,
+                );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 if choosing {
@@ -1345,10 +1487,30 @@ impl Projection {
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
+                self.checked_slots.clear();
+                self.observe_judgment(
+                    basis.round,
+                    context.table,
+                    &plan.pins.pins,
+                    &live,
+                    &checked,
+                    &verdict,
+                    &BTreeSet::new(),
+                    &mut blame,
+                    overlay_id,
+                );
+                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 stop = "pass_abandoned";
                 break;
             }
-            self.tag_diagnostics(context.table, &verdict, &overlay, &evidence, &mut blame);
+            self.tag_diagnostics(
+                context.table,
+                &verdict,
+                &overlay,
+                &evidence.diagnosed,
+                &mut blame,
+            );
+            self.directive_diagnostics(context, &verdict, &overlay, &evidence.diagnosed);
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();
@@ -1362,6 +1524,7 @@ impl Projection {
                         &bindings,
                         &base_readers,
                         &self.ladders,
+                        &mut blame.sites.entry(at.physical()).or_default().helped,
                     );
                 }
             }
@@ -1372,9 +1535,16 @@ impl Projection {
                 &movers,
                 &verdict,
                 &report,
-                &evidence,
+                &evidence.diagnosed,
             );
-            self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
+            self.splits = std::mem::take(&mut blame.splits);
+            let undo = blame.rejected_pairs(
+                std::mem::take(&mut self.paired),
+                basis.tracks,
+                &verdict,
+                &self.ladders,
+            );
+            self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // A rejected spelling steps first. On exhaustion, keep the
             // split entity together in the fresh plan. Missing readings
             // and unkeyed stale counts never constitute a diagnosis.
@@ -1392,8 +1562,36 @@ impl Projection {
             let clean = blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
+            self.observe_judgment(
+                basis.round,
+                context.table,
+                &plan.pins.pins,
+                &live,
+                &checked,
+                &verdict,
+                &base_readers,
+                &mut blame,
+                overlay_id,
+            );
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
+                for at in undo {
+                    self.history.entry(at.clone()).or_default().push((
+                        round,
+                        self.ladders.sites[&at].number(),
+                        "directive_pair",
+                    ));
+                    self.ladders.undo(&at);
+                }
+                self.steps += 1;
+                gate = Some(verdict);
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                }
+                self.summarize(self.evidence.len(), self.trials.records.len());
+                continue;
+            }
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);
@@ -1405,6 +1603,7 @@ impl Projection {
                 break;
             }
             if clean {
+                self.placement = evidence;
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 basis.publish(&set, id)?;
                 winning_holds = holds;
@@ -1477,6 +1676,9 @@ impl Projection {
                 break;
             }
         }
+        if let Some(round) = pending {
+            self.flush(basis, round, &counts, terminal)?;
+        }
         let held = match stop {
             "refusal_free" => winning_holds,
             "base_verified" => std::mem::take(&mut self.held),
@@ -1503,7 +1705,7 @@ impl Projection {
             terminal,
             (gate, refutations),
             context.table,
-            &movers,
+            &movers.iter().chain(&plan.stayer_units).copied().collect(),
             held,
             judges,
             withdrawal_bound,
@@ -1519,7 +1721,7 @@ impl Projection {
         terminal: Option<u64>,
         (gate, refutations): (Option<publication::Verdict>, Vec<super::issues::Issue>),
         table: &Physical,
-        movers: &BTreeSet<Digest>,
+        owned: &BTreeSet<Digest>,
         held: BTreeMap<Digest, Hold>,
         judges: u64,
         withdrawal_bound: u64,
@@ -1537,14 +1739,18 @@ impl Projection {
         // An abandoned attempt still reports its shared resets alongside
         // its pins. It contributes no holds to the published census.
         let observed = if winner.is_some() { &held } else { &self.held };
-        let report = self.report(counts.passes.len() as u64, terminal, observed);
+        let mut report = self.report(counts.passes.len() as u64, terminal, observed);
         let image =
             winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
         let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
         if let (Some(w), Some(image)) = (&winner, image) {
             census.account_wraps(&self.trials, &w.set, image);
         }
-        census.applied.retain(|k| movers.contains(k));
+        census.applied.retain(|k| owned.contains(k));
+        if winner.is_some() && stop != "base_verified" {
+            census.reconcile(&self.placement, owned, &self.ladders, &self.history);
+        }
+        census.report(&mut report);
         #[cfg(test)]
         if std::env::var_os("WP495_DROP_APPLIED").is_some() {
             census.applied.pop_first().expect("the census probe needs an applied mover");
@@ -1553,6 +1759,7 @@ impl Projection {
             census,
             judges,
             withdrawal_bound,
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -1562,6 +1769,7 @@ impl Projection {
             ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            withdrawal_start: self.withdrawal.start,
             held,
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
@@ -1576,7 +1784,7 @@ impl Projection {
         &self,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
         failures: &mut BTreeMap<Site, &'static str>,
     ) {
         let mut points = BTreeMap::<usize, BTreeSet<u64>>::new();
@@ -1600,29 +1808,6 @@ impl Projection {
             }
         }
         self.trials.attribute_openings(overlay, &points, failures);
-    }
-
-    fn record_unit(&mut self, key: Digest, reason: &'static str, round: u64) {
-        let _ = writeln!(self.explain, "adopted\t{key}\tjudge\t{round}\t{reason}\tunit");
-        self.evidence.push(json_obj(vec![
-            ("key", Value::Str(key.to_string())),
-            ("verify_round", json_u64(round)),
-            ("reason", Value::Str(reason.into())),
-            ("unit", Value::Bool(true)),
-        ]));
-    }
-
-    // A finding that names only a declaration refutes its move once.
-    // Never manufacture a separate refutation for each use of the key.
-    fn pin_units(&mut self, units: &BTreeMap<Digest, &'static str>, round: u64) -> bool {
-        let mut changed = false;
-        for (&key, &reason) in units {
-            if self.pins.insert(key) {
-                changed = true;
-                self.record_unit(key, reason, round);
-            }
-        }
-        changed
     }
 
     fn repair_units(
@@ -1671,6 +1856,16 @@ impl Projection {
                 ("created", Value::Array(vec![])),
                 ("text", Value::Str(String::new())),
             ]));
+            let id = self.trace.ledger.audit.propose(
+                round,
+                &Source::Unit(target),
+                "hard_pin",
+                &BTreeSet::from([target]),
+                &keys,
+                self.trials.records.last().unwrap(),
+                context.table,
+                &self.ladders,
+            );
             self.impacts.push(Impact {
                 source: Source::Unit(target),
                 kind: "hard_pin",
@@ -1691,6 +1886,7 @@ impl Projection {
                         ("classes", Value::Array(vec![Value::Str("unit".into())])),
                         ("target", Value::Str(target.to_string())),
                     ]));
+                    self.trace.ledger.audit.pin(id, key, self.evidence.last_mut().unwrap());
                 }
             }
         }
@@ -1781,9 +1977,23 @@ pub(super) fn record_sides(
 ) -> std::result::Result<FoldOutput, u8> {
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
+    let cascade: BTreeSet<_> = result
+        .frozen
+        .iter()
+        .filter(|reader| reader.failure.cause == publication::WITHDRAWAL_CASCADE)
+        .flat_map(|reader| reader.units.keys().copied())
+        .collect();
     let identity = result.stop == "base_verified";
-    let moved = result.winner.is_some() && !identity;
-    let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
+    let applied = result.census.published(result.winner.is_some(), &result.stop);
+    let owned: BTreeSet<_> = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
+    // Report the judged partition independently of the reconciled image audit.
+    let reported: BTreeSet<_> = owned
+        .iter()
+        .filter(|key| {
+            result.winner.is_some() && !identity && !result.census.held.contains_key(*key)
+        })
+        .copied()
+        .collect();
     let label = |key: &Digest| {
         fold.physical.as_ref().and_then(|t| t.label(key)).unwrap_or_default().to_owned()
     };
@@ -1792,7 +2002,7 @@ pub(super) fn record_sides(
         let frozen = withdrawn.contains(&key);
         let cause = result.held.get(&key);
         let held = result.census.held.get(&key);
-        if moved && !pinned && !frozen && cause.is_none() && held.is_none() {
+        if reported.contains(&key) {
             continue;
         }
         if pinned {
@@ -1808,11 +2018,22 @@ pub(super) fn record_sides(
                 pinned.then_some(slip_model::migrate::StayReason::S6Pin)
             },
             arm: if let Some(h) = cause {
-                h.reason
+                // Refine only the label. Preserve the recorded hold and its provenance.
+                if h.reason == "base"
+                    && h.pin.is_none()
+                    && !pinned
+                    && result.census.findings.contains_key(&key)
+                {
+                    "rung_zero"
+                } else {
+                    h.reason
+                }
             } else if pinned {
                 "pin"
+            } else if cascade.contains(&key) {
+                publication::WITHDRAWAL_CASCADE
             } else if frozen {
-                "verify_rejected"
+                publication::FROZEN_CAUSE
             } else if result.winner.is_none() {
                 "abandoned"
             } else if identity {
@@ -1829,24 +2050,18 @@ pub(super) fn record_sides(
             }),
         });
     }
+    fold.stayer_units.retain(|key| !reported.contains(key));
     fold.stayer_units.sort_unstable();
+    fold.stay_why.retain(|w| !reported.contains(&w.key));
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| {
-        moved
-            && !pins.contains(key)
-            && !withdrawn.contains(key)
-            && !result.held.contains_key(key)
-            && !result.census.held.contains_key(key)
-    });
+    fold.mover_units = reported.into_iter().collect();
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
-    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned).map_err(
-        |problem| {
-            let _ = writeln!(err, "slip: {problem}");
-            crate::status::INTERNAL
-        },
-    )?;
+    census::check(&fold.mover_units, applied, &fold.stayer_units, &owned).map_err(|problem| {
+        let _ = writeln!(err, "slip: {problem}");
+        crate::status::INTERNAL
+    })?;
     Ok(fold)
 }
 
@@ -1854,6 +2069,81 @@ pub(super) fn record_sides(
 mod tests {
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
+
+    #[test]
+    fn wp465_recheck_requires_a_new_live_unit_and_a_preceding_judgment() {
+        let mut pass = Sweep::default();
+        let [subject, tied, spare, inactive, withdrawn] = [1, 2, 3, 4, 5].map(|i| Digest([i; 32]));
+        let at = site(b"/part.h", 1, 2);
+        let independent = site(b"/part.h", 3, 4);
+        let keep = site(b"/other.h", 1, 2);
+        for (s, subjects) in
+            [(&at, vec![tied]), (&independent, vec![subject, spare]), (&keep, vec![spare])]
+        {
+            pass.proposals.add(Proposal {
+                site: s.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects,
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let live = BTreeSet::from([subject, tied, spare]);
+        let mut table = Physical::default();
+        table.tie(subject, inactive);
+        table.tie(inactive, tied);
+        table.tie(tied, withdrawn);
+        p.withdrawal.entities.insert(withdrawn);
+        let error = RecheckFailure::Unit(subject);
+        assert!(!p.repair_recheck(RecheckFailure::Unavailable, &table, &live, Some(1)));
+        assert!(!p.repair_recheck(error, &table, &live, None));
+        assert!(!p.repair_recheck(RecheckFailure::Unit(inactive), &table, &live, Some(1)));
+        assert!(p.pins.is_empty());
+        assert!(p.repair_recheck(error, &table, &live, Some(1)));
+        assert_eq!(p.pins, BTreeSet::from([subject, tied]));
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        assert_eq!(p.ladders.sites[&independent].number(), 0);
+        assert_eq!(p.ladders.sites[&keep].number(), 1);
+        assert!(!p.repair_recheck(error, &table, &live, Some(1)));
+        assert_eq!(p.evidence.len(), 2);
+        assert_eq!(p.evidence[0].get("reason"), Some(&Value::Str("definition_recheck".into())));
+        assert_eq!(p.evidence[1].get("reason"), Some(&Value::Str("same_side".into())));
+        assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
+        assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
+        assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
+        assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
+    }
+
+    #[test]
+    fn wp489_terminal_reset_matches_the_independent_write_in_the_new_map() {
+        let [same, changed, grouped, sibling, vanished] =
+            [1, 3, 5, 7, 9].map(|lo| site(b"/test", lo, lo + 1));
+        let write = |text: &[u8]| Rung::replace(vec![Piece::Literal(text.to_vec())]);
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&grouped, &sibling]);
+        for at in [&same, &changed, &grouped, &sibling] {
+            let spelling = if at == &changed { write(b"::acme") } else { write(b"acme") };
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, spelling)],
+                subjects: vec![],
+                unit: vec![],
+            });
+        }
+        let mut fresh = pass.finish(&Offers::default(), &ContestTally::default());
+        let terminal_resets = [&same, &changed, &grouped, &vanished]
+            .into_iter()
+            .map(|at| (at.clone(), write(b"acme")))
+            .collect();
+        fresh.resume(Trace { terminal_resets, ..Trace::default() });
+        let sites = &fresh.ladders.sites;
+        assert_eq!(sites[&same].number(), 0);
+        assert_eq!(sites[&changed].chosen(), &write(b"::acme"));
+        assert_eq!(sites[&grouped].number(), 1);
+        assert_eq!(sites[&sibling].number(), 1);
+        assert!(!sites.contains_key(&vanished));
+    }
 
     #[test]
     fn wp468_one_claim_and_one_shared_step() {
@@ -2060,77 +2350,7 @@ mod tests {
     }
 
     #[test]
-    fn wp465_recheck_requires_a_new_live_unit_and_a_preceding_judgment() {
-        let mut pass = Sweep::default();
-        let [subject, tied, spare, inactive, withdrawn] = [1, 2, 3, 4, 5].map(|i| Digest([i; 32]));
-        let at = site(b"/part.h", 1, 2);
-        let independent = site(b"/part.h", 3, 4);
-        let keep = site(b"/other.h", 1, 2);
-        for (s, subjects) in
-            [(&at, vec![tied]), (&independent, vec![subject, spare]), (&keep, vec![spare])]
-        {
-            pass.proposals.add(Proposal {
-                site: s.clone(),
-                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
-                subjects,
-                unit: vec![],
-            });
-        }
-        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
-        let live = BTreeSet::from([subject, tied, spare]);
-        let mut table = Physical::default();
-        table.tie(subject, inactive);
-        table.tie(inactive, tied);
-        table.tie(tied, withdrawn);
-        p.withdrawal.entities.insert(withdrawn);
-        let error = RecheckFailure::Unit(subject);
-        assert!(!p.repair_recheck(RecheckFailure::Unavailable, &table, &live, Some(1)));
-        assert!(!p.repair_recheck(error, &table, &live, None));
-        assert!(!p.repair_recheck(RecheckFailure::Unit(inactive), &table, &live, Some(1)));
-        assert!(p.pins.is_empty());
-        assert!(p.repair_recheck(error, &table, &live, Some(1)));
-        assert_eq!(p.pins, BTreeSet::from([subject, tied]));
-        assert_eq!(p.ladders.sites[&at].number(), 0);
-        assert_eq!(p.ladders.sites[&independent].number(), 0);
-        assert_eq!(p.ladders.sites[&keep].number(), 1);
-        assert!(!p.repair_recheck(error, &table, &live, Some(1)));
-        assert_eq!(p.evidence.len(), 2);
-        assert_eq!(p.evidence[0].get("reason"), Some(&Value::Str("definition_recheck".into())));
-        assert_eq!(p.evidence[1].get("reason"), Some(&Value::Str("same_side".into())));
-    }
-
-    #[test]
-    fn wp489_terminal_reset_matches_the_independent_write_in_the_new_map() {
-        let [same, changed, grouped, sibling, vanished] =
-            [1, 3, 5, 7, 9].map(|lo| site(b"/test", lo, lo + 1));
-        let write = |text: &[u8]| Rung::replace(vec![Piece::Literal(text.to_vec())]);
-        let mut pass = Sweep::default();
-        pass.proposals.tie([&grouped, &sibling]);
-        for at in [&same, &changed, &grouped, &sibling] {
-            let spelling = if at == &changed { write(b"::acme") } else { write(b"acme") };
-            pass.proposals.add(Proposal {
-                site: at.clone(),
-                rungs: vec![(0, spelling)],
-                subjects: vec![],
-                unit: vec![],
-            });
-        }
-        let mut fresh = pass.finish(&Offers::default(), &ContestTally::default());
-        let terminal_resets = [&same, &changed, &grouped, &vanished]
-            .into_iter()
-            .map(|at| (at.clone(), write(b"acme")))
-            .collect();
-        fresh.resume(Trace { terminal_resets, ..Trace::default() });
-        let sites = &fresh.ladders.sites;
-        assert_eq!(sites[&same].number(), 0);
-        assert_eq!(sites[&changed].chosen(), &write(b"::acme"));
-        assert_eq!(sites[&grouped].number(), 1);
-        assert_eq!(sites[&sibling].number(), 1);
-        assert!(!sites.contains_key(&vanished));
-    }
-
-    #[test]
-    fn wp471_declined_write_is_judged_but_stringized_data_stays() {
+    fn wp509_declined_and_stringized_writes_start_first_and_units_withdraw_together() {
         let mut pass = Sweep::default();
         let member = site(b"/x.h", 1, 2);
         let other = site(b"/x.h", 3, 4);
@@ -2148,11 +2368,15 @@ mod tests {
         pass.proposals.observe(member.clone(), &[], Reason::SpellRejected);
         pass.proposals.observe(declined.clone(), &[], Reason::SpellRejected);
         pass.stringized.extend([other.clone(), independent.clone()]);
-        let projection = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
         assert_eq!(projection.ladders.sites[&member].number(), 1);
         assert_eq!(projection.ladders.sites[&other].number(), 1);
-        assert_eq!(projection.ladders.sites[&independent].number(), 0);
+        assert_eq!(projection.ladders.sites[&independent].number(), 1);
         assert_eq!(projection.ladders.sites[&declined].number(), 1);
+        projection.ladders.undo(&other);
+        assert_eq!(projection.ladders.sites[&member].number(), 0);
+        assert_eq!(projection.ladders.sites[&other].number(), 0);
+        assert_eq!(projection.ladders.sites[&independent].number(), 1);
         assert!(projection.pins.is_empty());
     }
 
@@ -2943,7 +3167,7 @@ mod physical_tests {
     #[test]
     fn wp465_tag_diagnostics_requires_matching_post_buffer_and_subject_or_caret() {
         use crate::verify_diagnostics::{
-            Diagnostic, Evidence, Kind, Site as DiagSite, UnitEvidence,
+            Diagnostic, Diagnostics as Evidence, Kind, Site as DiagSite, UnitEvidence,
         };
         use slip_model::FileRef;
         use slip_model::hash::content_digest;
@@ -2987,6 +3211,7 @@ mod physical_tests {
             let evidence = Evidence::from([(
                 READER,
                 UnitEvidence {
+                    openings: BTreeMap::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
                         message: "tag collision".into(),

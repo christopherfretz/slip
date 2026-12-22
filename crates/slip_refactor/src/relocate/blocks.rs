@@ -78,9 +78,11 @@ pub struct RootSegments {
     pub(super) first_cut: Option<MacroRootCut>,
 }
 
-/// A checked leading cut that reopens the macro-written chain under the new root.
+/// A leading cut that reopens the macro-written chain under the new root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MacroRootCut {
+    /// If set, only judging the resulting image may accept this cut.
+    pub proposed: bool,
     pub at: Loc,
     pub openings: Vec<DeclId>,
 }
@@ -976,8 +978,13 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         .map(|(reason, _)| Link::refused(Step::Block, reason.name()))
                         .collect();
                     let located = sites.name_token(ext.name, old_ident);
-                    let census_root =
-                        WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                    let census_root = WrapRoot {
+                        decl: d,
+                        file: open_file,
+                        path: &file_path,
+                        open_offset,
+                        propose_leading: false,
+                    };
                     let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
                     links.extend(census_after_block(
                         unit,
@@ -1050,7 +1057,15 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 return Err(unplanned_refusal(sm, open_file, &file_path, rf));
             }
             let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-            let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+            let root = WrapRoot {
+                decl: d,
+                file: open_file,
+                path: &file_path,
+                open_offset,
+                propose_leading: builder.site_ladders
+                    && decision.disposition == BlockDisposition::AllMovers
+                    && macro_cut.as_ref().is_some_and(|c| c.root.blocks.is_empty()),
+            };
             let mut assumptions = openings::PlacementAssumptions::default();
             let planned = plan_root_wraps(
                 unit,

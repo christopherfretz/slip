@@ -1,6 +1,7 @@
-//! Reconcile the final cursor positions with what apply actually wrote.
-//! Both measurements use Kiln's pre-image declaration locations. Neither
-//! infers movement from write subjects: a reference to a held unit may itself be edited.
+//! The judge records the actual side of each declaration. Separately,
+//! follow the pre-image declarations to the spans apply wrote, including
+//! tokens delivered through a macro. Sites explain a stay and audit a
+//! write. A missing site does not decide which namespace owns the entity.
 use super::{Digest, Ladders, Overlay, Site};
 use slip_reduce::fold::Physical;
 use slip_refactor::relocate::requalify::{Side, SiteProposal};
@@ -117,12 +118,88 @@ impl Declarators {
 }
 
 #[derive(Default)]
-pub(super) struct Census {
+pub(in crate::migrate_run) struct Census {
     pub held: BTreeMap<Digest, &'static str>,
     pub applied: BTreeSet<Digest>,
+    pub findings: BTreeMap<Digest, (usize, usize)>,
+    unselected: BTreeMap<(Vec<u8>, u64, u64), BTreeSet<Digest>>,
+    pub without_span: BTreeSet<Digest>,
+    pub missing: bool,
+}
+
+fn written_spans(image: Option<&Overlay>) -> BTreeMap<&[u8], Spans> {
+    let mut written = BTreeMap::new();
+    for file in image.into_iter().flat_map(|i| &i.files) {
+        if file.pre != file.post {
+            written.insert(
+                file.path.as_slice(),
+                file.spans.iter().map(|s| (s.pre_lo, s.pre_hi)).collect(),
+            );
+        }
+    }
+    written
 }
 
 impl Census {
+    // A span audit alone cannot credit an identity or an abandoned pass.
+    // Use this same set for the stayer reasons and both final inventories.
+    pub(super) fn published(&self, winner: bool, stop: &str) -> &BTreeSet<Digest> {
+        static EMPTY: BTreeSet<Digest> = BTreeSet::new();
+        if winner && stop != "base_verified" { &self.applied } else { &EMPTY }
+    }
+
+    pub(super) fn reconcile(
+        &mut self,
+        evidence: &crate::verify_diagnostics::Evidence,
+        owned: &BTreeSet<Digest>,
+        ladders: &Ladders,
+        history: &BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
+    ) {
+        self.missing = evidence.missing;
+        let written = std::mem::take(&mut self.applied);
+        for key in owned {
+            if !self.missing && evidence.placement.get(key) == Some(&true) {
+                self.held.remove(key);
+                self.applied.insert(*key);
+                if !written.contains(key) {
+                    self.without_span.insert(*key);
+                }
+            } else {
+                self.held.entry(*key).or_insert("unexplained");
+            }
+        }
+        // Indices address this round's site and its last refuted nonzero
+        // rung. An initial refusal has no such finding and retains its cause.
+        for (index, (at, ladder)) in ladders.sites.iter().enumerate() {
+            if ladder.number() != 0 {
+                continue;
+            }
+            let Some(finding) =
+                history.get(at).and_then(|rows| rows.iter().rposition(|r| r.1 != 0))
+            else {
+                continue;
+            };
+            let (file, lo, hi, _) = super::coordinates(at);
+            let Some(keys) = self.unselected.get(&(file.to_vec(), lo, hi)) else { continue };
+            for key in keys {
+                if let Some(reason) = self.held.get_mut(key) {
+                    *reason = "rung_zero";
+                    self.findings.entry(*key).or_insert((index, finding));
+                }
+            }
+        }
+    }
+
+    pub(super) fn report(&self, report: &mut super::Value) {
+        use super::Value;
+        let Value::Object(fields) = report else { return };
+        fields.push(("placement_missing".into(), Value::Bool(self.missing)));
+        fields.push((
+            "moved_without_span".into(),
+            Value::Array(self.without_span.iter().map(|key| Value::Str(key.to_string())).collect()),
+        ));
+    }
+
     pub(super) fn account_wraps(
         &mut self,
         trials: &super::Trials,
@@ -134,7 +211,7 @@ impl Census {
         }
     }
 
-    pub fn measure(
+    pub(super) fn measure(
         table: &Physical,
         declarations: &Declarators,
         ladders: &Ladders,
@@ -143,44 +220,83 @@ impl Census {
         let mut chosen: BTreeMap<&[u8], Spans> = BTreeMap::new();
         let mut reasons = BTreeMap::new();
         for (at, ladder) in &ladders.sites {
-            if ladder.number() == 0 {
-                if let Some(reason) = ladder.reasons.first() {
-                    for key in &ladder.subjects {
-                        reasons.entry(*key).or_insert(reason.name());
-                    }
-                }
-                continue;
-            }
             let (file, span) = match at {
                 Site::Range(r) => (r.path.as_slice(), (r.lo, r.hi)),
                 Site::Insert(i) => (i.path.as_slice(), (i.at, i.at)),
             };
-            chosen.entry(file).or_default().insert(span);
-        }
-        let mut written: BTreeMap<&[u8], Spans> = BTreeMap::new();
-        for file in image.into_iter().flat_map(|i| &i.files) {
-            if file.pre != file.post {
-                written
-                    .insert(&file.path, file.spans.iter().map(|s| (s.pre_lo, s.pre_hi)).collect());
+            if ladder.number() == 0 {
+                if let Some(reason) = ladder.reasons.first() {
+                    // A refusal may address the opening keyword rather
+                    // than its namespace token. It records the subjects
+                    // whose declaration could not be written there.
+                    for &key in &ladder.subjects {
+                        reasons.entry((file, key, span.0)).or_insert(reason.name());
+                    }
+                }
+            } else {
+                chosen.entry(file).or_default().insert(span);
             }
         }
+        let written = written_spans(image);
         // One obligation per opening, plus one for each qualified
         // declarator outside an opening. Repeated readings of one physical
         // declaration and multiple declarations in one root agree.
+        // A namespace emitted by a macro has an opening at the expansion,
+        // but its namespace token is written in the replacement list. Join
+        // by the exact invocation and delivered key. A second root for the
+        // same key still has its own independent obligation.
+        let mut deliveries = BTreeMap::<_, BTreeSet<_>>::new();
+        for (token, body) in &table.bodies.sites {
+            if body.reason.is_some() {
+                continue;
+            }
+            for row in &body.observations {
+                if let slip_model::migrate::body::Delivery::Opening(keys) = &row.delivery {
+                    for &key in keys {
+                        deliveries
+                            .entry((row.invocation.as_slice(), row.offset, key))
+                            .or_default()
+                            .insert(token);
+                    }
+                }
+            }
+        }
         let mut result = Self::default();
         let mut complete = BTreeMap::new();
-        let mut require = |key: Digest, path: &[u8], alternatives: &Spans| {
+        let mut require = |key: Digest, path: &[u8], alternatives: &Spans, open: Option<u64>| {
             if chosen.get(path).is_none_or(|writes| writes.is_disjoint(alternatives)) {
-                result.held.insert(key, reasons.get(&key).copied().unwrap_or("rung_zero"));
+                for &(lo, hi) in alternatives {
+                    result.unselected.entry((path.to_vec(), lo, hi)).or_default().insert(key);
+                }
+                if let Some(&reason) = open
+                    .into_iter()
+                    .chain(alternatives.iter().map(|p| p.0))
+                    .find_map(|offset| reasons.get(&(path, key, offset)))
+                {
+                    result.held.insert(key, reason);
+                }
             }
             let covered =
                 alternatives.iter().any(|at| written.get(path).is_some_and(|w| w.contains(at)));
             *complete.entry(key).or_insert(true) &= covered;
         };
+        let mut rooted_friends = BTreeMap::<Digest, BTreeSet<Digest>>::new();
         for (file, roots) in &table.roots {
             for root in roots {
                 for &key in &root.units {
-                    require(key, file, &root.sites);
+                    if let Some(writers) = table.friend_writers.get(&key) {
+                        rooted_friends
+                            .entry(key)
+                            .or_default()
+                            .extend(writers.intersection(&root.units));
+                    }
+                    if let Some(tokens) = deliveries.get(&(file.as_slice(), root.open, key)) {
+                        for token in tokens {
+                            require(key, &token.path, &Spans::from([(token.lo, token.hi)]), None);
+                        }
+                    } else {
+                        require(key, file, &root.sites, Some(root.open));
+                    }
                 }
             }
         }
@@ -197,12 +313,19 @@ impl Census {
                     {
                         continue;
                     }
-                    require(key, file, &Spans::from([at]));
+                    require(key, file, &Spans::from([at]), None);
                     found = true;
                 }
-                if !found && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
+                // MembersFact propagates a class's outside status to the
+                // friends its text writes. A qualified member definition
+                // does not redeclare those friends. The opening above
+                // already requires a write for each of them. Still require
+                // every actual out-of-line friend declarator separately.
+                if !found
+                    && rooted_friends.get(&key).is_none_or(|writers| writers.is_disjoint(keys))
+                    && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
                 {
-                    require(key, file, &Spans::new());
+                    require(key, file, &Spans::new(), None);
                 }
             }
         }
@@ -241,12 +364,22 @@ pub(super) fn check(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Reason, site};
+    use super::super::{Reason, ResultOfPass, record_sides, site};
     use super::*;
+    use slip_reduce::fold::FoldOutput;
 
     #[test]
-    fn wp495_record_sides_rejects_a_mover_absent_from_the_image() {
-        use super::super::{Counts, EditSet, ResultOfPass, Value, Winner, record_sides};
+    fn wp501_identity_and_abandonment_cannot_credit_a_span() {
+        let mut audit = Census::default();
+        let key = Digest([9; 32]);
+        audit.applied.insert(key);
+        assert!(audit.published(true, "refusal_free").contains(&key));
+        assert!(audit.published(true, "base_verified").is_empty());
+        assert!(audit.published(false, "pass_abandoned").is_empty());
+    }
+
+    fn winning_pass() -> (FoldOutput, ResultOfPass) {
+        use super::super::{Counts, EditSet, Value, Winner};
         use slip_model::{migrate::MigrateRule, transform::Ownership};
         use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
 
@@ -283,8 +416,9 @@ mod tests {
             withdrawal_bound: 1,
             trials: super::super::Trials::default(),
             ladders: Ladders::default(),
-            census: Census { held: BTreeMap::new(), applied: BTreeSet::from([b]) },
+            census: Census { applied: BTreeSet::from([b]), ..Census::default() },
             created: BTreeSet::new(),
+            created_units: BTreeSet::new(),
             refutations: vec![],
             held: BTreeMap::new(),
             winner: Some(Winner {
@@ -304,7 +438,56 @@ mod tests {
             gate: None,
             frozen: vec![],
             withdrawn: BTreeSet::new(),
+            withdrawal_start: None,
         };
+        (partition, result)
+    }
+
+    #[test]
+    fn wp501_only_a_proven_refutation_refines_an_unpinned_base_hold() {
+        use super::super::Hold;
+
+        let pin = Digest([3; 32]);
+        for (reason, via, pinned, proof, expected) in [
+            ("base", None, false, true, "rung_zero"),
+            ("base", None, false, false, "base"),
+            ("base", Some(pin), false, true, "base"),
+            ("base", None, true, true, "base"),
+            ("spell_rejected", None, false, true, "spell_rejected"),
+            ("shared_write", Some(pin), false, true, "shared_write"),
+        ] {
+            let (partition, mut pass) = winning_pass();
+            let [a, b] = partition.mover_units[..] else { unreachable!() };
+            let at = site(b"/use.cpp", 11, 17);
+            pass.held.insert(a, Hold { site: at.clone(), pin: via, reason });
+            if pinned {
+                pass.pins.insert(a);
+            }
+            pass.census.held.insert(a, if proof { "rung_zero" } else { "unexplained" });
+            if proof {
+                pass.census.findings.insert(a, (1, 0));
+            }
+            let fold =
+                record_sides(partition, &pass, &mut BTreeMap::new(), &mut Vec::new()).unwrap();
+            assert_eq!(fold.mover_units, [b]);
+            assert_eq!(fold.stayer_units, [a]);
+            let [why] = &fold.stay_why[..] else { unreachable!() };
+            assert_eq!(why.arm, expected);
+            assert_eq!(why.at, Some((b"/use.cpp".to_vec(), 11)));
+            assert_eq!(
+                why.via.iter().map(|v| v.0).collect::<Vec<_>>(),
+                via.into_iter().collect::<Vec<_>>()
+            );
+            assert_eq!(pass.held[&a].site, at);
+            assert_eq!(pass.held[&a].reason, reason);
+            assert_eq!(pass.held[&a].pin, via);
+        }
+    }
+
+    #[test]
+    fn wp495_record_sides_rejects_a_mover_absent_from_the_image() {
+        let (partition, result) = winning_pass();
+        let a = partition.mover_units[0];
         let mut stderr = Vec::new();
         let code = record_sides(partition, &result, &mut BTreeMap::new(), &mut stderr).unwrap_err();
         assert_eq!(code, 70);
@@ -316,6 +499,77 @@ mod tests {
             "{err}"
         );
         assert!(err.contains(&format!("first report-only {a}, image-only -")), "{err}");
+    }
+
+    // The provisional stayer actually moved. The other key has no
+    // placement vote at all, even though a span appears to cover it.
+    fn moved_stayer() -> (FoldOutput, ResultOfPass, Digest, Digest) {
+        use crate::verify_diagnostics::Evidence;
+        use slip_reduce::fold::StayWhy;
+
+        let (mut partition, mut result) = winning_pass();
+        let b = partition.mover_units.pop().unwrap();
+        let a = partition.mover_units[0];
+        partition.stayer_units.push(b);
+        partition.stay_why.push(StayWhy {
+            key: b,
+            name: "legacy::b".into(),
+            rule: Some(slip_model::migrate::StayReason::S6Pin),
+            arm: "pin".into(),
+            via: vec![],
+            via_count: 0,
+            at: None,
+        });
+        result.census.applied = BTreeSet::from([a]);
+        let mut evidence = Evidence::new();
+        evidence.observe(Some(vec![(b, true)]));
+        result.census.reconcile(
+            &evidence,
+            &BTreeSet::from([a, b]),
+            &result.ladders,
+            &BTreeMap::new(),
+        );
+        (partition, result, a, b)
+    }
+
+    #[test]
+    fn wp501_record_sides_credits_a_provisional_stayer_but_not_unknown_placement() {
+        let (partition, result, a, b) = moved_stayer();
+        assert_eq!(result.census.held, BTreeMap::from([(a, "unexplained")]));
+        assert_eq!(result.census.applied, BTreeSet::from([b]));
+        assert_eq!(result.census.without_span, BTreeSet::from([b]));
+        let mut stderr = Vec::new();
+        let reported = record_sides(partition, &result, &mut BTreeMap::new(), &mut stderr).unwrap();
+        assert!(stderr.is_empty());
+        assert_eq!(reported.mover_units, [b]);
+        assert_eq!(reported.stayer_units, [a]);
+        let [why] = reported.stay_why.as_slice() else { panic!("{:?}", reported.stay_why) };
+        assert_eq!((why.key, why.arm.as_str(), why.rule), (a, "unexplained", None));
+    }
+
+    #[test]
+    fn wp501_record_sides_rejects_credit_for_an_unknown_placement() {
+        let (partition, mut result, a, _) = moved_stayer();
+        // Corrupt only the image inventory. Reporting must still hold a.
+        result.census.applied.insert(a);
+        let mut stderr = Vec::new();
+        let code = record_sides(partition, &result, &mut BTreeMap::new(), &mut stderr).unwrap_err();
+        assert_eq!(code, 70);
+        let err = String::from_utf8(stderr).unwrap();
+        assert!(err.contains("internal error: 1 reported movers, 2 moved by image"), "{err}");
+        assert!(err.contains(&format!("first report-only -, image-only {a}")), "{err}");
+    }
+
+    #[test]
+    fn wp501_record_sides_rejects_swapped_partitions_at_equal_counts() {
+        let (partition, mut result, a, b) = moved_stayer();
+        result.census.held = BTreeMap::from([(b, "unexplained")]);
+        let mut stderr = Vec::new();
+        let code = record_sides(partition, &result, &mut BTreeMap::new(), &mut stderr).unwrap_err();
+        assert_eq!(code, 70);
+        let err = String::from_utf8(stderr).unwrap();
+        assert!(err.contains("internal error: 1 reported movers, 1 moved by image"), "{err}");
+        assert!(err.contains(&format!("first report-only {a}, image-only {b}")), "{err}");
     }
 
     #[test]
@@ -394,25 +648,306 @@ mod tests {
     }
 
     #[test]
+    fn wp495_macro_delivery_covers_only_its_own_opening_and_key() {
+        use slip_model::migrate::body::{BodyUse, Delivery};
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::{Body, DeclarationRoot};
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let key = Digest([7; 32]);
+        let other = Digest([8; 32]);
+        let token = Range { path: b"/defs.h".to_vec(), lo: 24, hi: 30 };
+        let mut body = Body::default();
+        body.observations.insert(BodyUse {
+            lo: 24,
+            hi: 30,
+            replacement: (14, 48),
+            name: "DECL".into(),
+            invocation: b"/a.cpp".to_vec(),
+            offset: 8,
+            line: 2,
+            column: 1,
+            names: BTreeSet::new(),
+            delivery: Delivery::Opening(BTreeSet::from([key])),
+        });
+        let mut table = Physical::default();
+        table.bodies.sites.insert(token.clone(), body);
+        let mut proposals = Proposals::default();
+        proposals.add(Proposal {
+            site: Site::Range(token.clone()),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![key],
+            unit: vec![],
+        });
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path: token.path.clone(),
+                pre: Content { content: Digest([1; 32]), size: 48 },
+                post: Content { content: Digest([2; 32]), size: 46 },
+                spans: vec![OverlaySpan { pre_lo: 24, pre_hi: 30, post_lo: 24, post_hi: 28 }],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let root = |open, k| DeclarationRoot {
+            open,
+            end: open + 6,
+            units: BTreeSet::from([k]),
+            sites: Spans::from([(open, open + 6)]),
+        };
+        for (file, opening, subject, covered) in [
+            (b"/a.cpp", 8, key, true),
+            (b"/b.cpp", 8, key, false),
+            (b"/a.cpp", 9, key, false),
+            (b"/a.cpp", 8, other, false),
+        ] {
+            table.roots = BTreeMap::from([(file.to_vec(), vec![root(opening, subject)])]);
+            let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+            assert_eq!(m.applied.contains(&subject), covered);
+            assert_eq!(m.unselected.is_empty(), covered);
+        }
+        table.roots = BTreeMap::from([(b"/a.cpp".to_vec(), vec![root(8, key), root(32, key)])]);
+        let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+        assert!(m.applied.is_empty() && !m.unselected.is_empty());
+        table.roots.get_mut(b"/a.cpp".as_slice()).unwrap().pop();
+        image.files[0].spans.clear();
+        let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+        assert!(m.applied.is_empty() && m.held.is_empty());
+    }
+
+    #[test]
     fn wp495_a_reference_write_never_covers_a_missing_external_declarator() {
-        let (table, mut ladders, mut image) = outside_declarator();
-        let file = FILE.to_vec();
-        let units = BTreeSet::from([KEY]);
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::DeclarationRoot;
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let file = b"/f.cpp".to_vec();
+        let key = Digest([7; 32]);
+        let units = BTreeSet::from([key]);
+        let mut table = Physical::default();
+        table.roots.insert(
+            file.clone(),
+            vec![DeclarationRoot {
+                open: 0,
+                end: 30,
+                units: units.clone(),
+                sites: Spans::from([(10, 16)]),
+            }],
+        );
+        table.outside.insert(file.clone(), units.clone());
         let mut names = Declarators::default();
-        names.direct.insert(file, BTreeMap::from([(KEY, Spans::from([(40, 49)]))]));
+        names.direct.insert(file.clone(), BTreeMap::from([(key, Spans::from([(40, 49)]))]));
+        let mut proposals = Proposals::default();
+        let mut spans = Vec::new();
+        // The root, an out-of-line definition, and a reference all name
+        // the same key. The last cannot back up the second.
+        for (lo, hi) in [(10, 16), (40, 49), (75, 84)] {
+            proposals.add(Proposal {
+                site: Site::Range(Range { path: file.clone(), lo, hi }),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+            spans.push(OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo, post_hi: hi });
+        }
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path: file.clone(),
+                pre: Content { content: Digest([1; 32]), size: 90 },
+                post: Content { content: Digest([2; 32]), size: 90 },
+                spans,
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
         let complete = Census::measure(&table, &names, &ladders, Some(&image));
         assert_eq!(complete.applied, units);
         assert!(complete.held.is_empty());
+
+        // WP-501. An outside observation with no declarator is covered
+        // only for a friend written by the same class in this opening.
+        let friend = Digest([8; 32]);
+        let mut tied = table.clone();
+        tied.roots.get_mut(&file).unwrap()[0].units.insert(friend);
+        tied.outside.get_mut(&file).unwrap().insert(friend);
+        let covered =
+            |t: &Physical, n: &Declarators| Census::measure(t, n, &ladders, Some(&image)).applied;
+        assert_eq!(covered(&tied, &names), units);
+        tied.friend_writers.insert(friend, units.clone());
+        assert!(covered(&tied, &names).contains(&friend));
+        names.direct.get_mut(&file).unwrap().insert(friend, Spans::from([(57, 66)]));
+        assert_eq!(covered(&tied, &names), units);
+        names.direct.get_mut(&file).unwrap().remove(&friend);
         image.files[0].spans.remove(1);
         let partial = Census::measure(&table, &names, &ladders, Some(&image));
         assert!(partial.applied.is_empty() && partial.held.is_empty());
-        assert!(check(&[KEY], &partial.applied, &[], &units).is_err());
-        ladders.undo(&site(FILE, 40, 49));
-        let held = Census::measure(&table, &names, &ladders, Some(&image));
-        assert_eq!(held.held[&KEY], "rung_zero");
+        assert!(check(&[key], &partial.applied, &[], &units).is_err());
+        let declarator = Site::Range(Range { path: file, lo: 40, hi: 49 });
+        let rung = ladders.sites[&declarator].number();
+        assert_eq!(rung, 1);
+        ladders.undo(&declarator);
+        let mut held = Census::measure(&table, &names, &ladders, Some(&image));
+        assert!(held.held.is_empty(), "no judge refutation");
         assert!(held.applied.is_empty());
+
+        // Only a refutation of the selected declarator explains the undo.
+        // Neither the reference nor a judgment of the base supplies one.
+        let mut stationary = crate::verify_diagnostics::Evidence::new();
+        stationary.observe(Some(vec![(key, false)]));
+        held.reconcile(&stationary, &units, &ladders, &BTreeMap::new());
+        assert_eq!(held.held[&key], "unexplained");
+        assert!(held.findings.is_empty() && held.applied.is_empty());
+        let history =
+            BTreeMap::from([(declarator, vec![(2, rung, "diagnostic"), (3, 0, "diagnostic")])]);
+        let mut refuted = Census::measure(&table, &names, &ladders, Some(&image));
+        refuted.reconcile(&stationary, &units, &ladders, &history);
+        assert_eq!(refuted.held[&key], "rung_zero");
+        assert_eq!(refuted.findings[&key], (1, 0));
+        assert!(refuted.applied.is_empty());
     }
 
+    fn friend_is_covered(writer_file: &[u8], same_opening: bool) -> bool {
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::DeclarationRoot;
+
+        let class = Digest([7; 32]);
+        let friend = Digest([8; 32]);
+        let mut table = Physical::default();
+        table.friend_writers.insert(friend, BTreeSet::from([class]));
+        table.outside.entry(b"/m.cpp".to_vec()).or_default().insert(friend);
+        table.outside.entry(writer_file.to_vec()).or_default().insert(class);
+        let mut names = Declarators::default();
+        names.carried.insert(writer_file.to_vec(), BTreeSet::from([class]));
+        let root = |open, key| DeclarationRoot {
+            open,
+            end: open + 40,
+            units: BTreeSet::from([key]),
+            sites: Spans::from([(open + 10, open + 16)]),
+        };
+        let mut roots = vec![root(0, friend)];
+        if same_opening {
+            roots[0].units.insert(class);
+        } else {
+            roots.push(root(50, class));
+        }
+        let spans = roots
+            .iter()
+            .map(|r| OverlaySpan {
+                pre_lo: r.open + 10,
+                pre_hi: r.open + 16,
+                post_lo: r.open + 10,
+                post_hi: r.open + 16,
+            })
+            .collect();
+        let path = b"/s.h".to_vec();
+        table.roots.insert(path.clone(), roots);
+        let image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path,
+                pre: Content { content: Digest([1; 32]), size: 100 },
+                post: Content { content: Digest([2; 32]), size: 100 },
+                spans,
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let audit = Census::measure(&table, &names, &Ladders::default(), Some(&image));
+        assert!(audit.applied.contains(&class));
+        audit.applied.contains(&friend)
+    }
+
+    #[test]
+    fn wp501_friend_outside_needs_the_writer_in_that_file() {
+        assert!(friend_is_covered(b"/m.cpp", true));
+        assert!(!friend_is_covered(b"/other.cpp", true));
+    }
+
+    #[test]
+    fn wp501_friend_outside_needs_the_writer_in_that_opening() {
+        assert!(friend_is_covered(b"/m.cpp", true));
+        assert!(!friend_is_covered(b"/m.cpp", false));
+    }
+
+    #[test]
+    fn wp501_no_selected_span_cannot_override_the_judged_namespace() {
+        use crate::verify_diagnostics::Evidence;
+        use slip_reduce::fold::DeclarationRoot;
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let file = b"/f.cpp".to_vec();
+        let key = Digest([9; 32]);
+        let units = BTreeSet::from([key]);
+        let mut table = Physical::default();
+        table.roots.insert(
+            file.clone(),
+            vec![DeclarationRoot {
+                open: 0,
+                end: 30,
+                units: units.clone(),
+                sites: Spans::from([(10, 16)]),
+            }],
+        );
+        let site = Site::Range(Range { path: file, lo: 10, hi: 16 });
+        let mut proposals = Proposals::default();
+        proposals.add(Proposal {
+            site: site.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![key],
+            unit: vec![],
+        });
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        ladders.undo(&site);
+        let census =
+            |evidence: &Evidence, history: &BTreeMap<Site, Vec<(u64, usize, &'static str)>>| {
+                let mut result = Census::measure(&table, &Declarators::default(), &ladders, None);
+                assert!(!result.unselected.is_empty());
+                result.reconcile(evidence, &units, &ladders, history);
+                result
+            };
+        let mut evidence = Evidence::new();
+        evidence.observe(Some(vec![(key, true)]));
+        let moved = census(&evidence, &BTreeMap::new());
+        assert_eq!(moved.applied, units);
+        assert_eq!(moved.without_span, units);
+        assert!(moved.held.is_empty());
+
+        // A second reader sees a declaration still in the original root.
+        // Neither vote, nor the absence of a write, explains why it stayed.
+        evidence.observe(Some(vec![(key, false)]));
+        let held = census(&evidence, &BTreeMap::new());
+        assert!(held.applied.is_empty());
+        assert_eq!(held.held[&key], "unexplained");
+        assert!(held.findings.is_empty());
+
+        // A non-zero rung refuted by the judge supplies the actual reason.
+        let held = census(
+            &evidence,
+            &BTreeMap::from([(
+                site.clone(),
+                vec![(2, 2, "binding"), (3, 1, "diagnostic"), (4, 0, "diagnostic")],
+            )]),
+        );
+        assert_eq!(held.held[&key], "rung_zero");
+        assert_eq!(held.findings[&key], (0, 1));
+
+        let mut partial = Evidence::new();
+        partial.observe(Some(vec![(key, true)]));
+        partial.observe(None);
+        let missing = census(&partial, &BTreeMap::new());
+        assert!(missing.missing && missing.applied.is_empty());
+        assert_eq!(missing.held[&key], "unexplained");
+    }
     // Only the opening and a reference were edited. A kept outside
     // declarator can follow the opening only through a known moving binding.
     fn unwritten_outside(proposal: &str, found: Vec<(Option<Digest>, Side)>) -> Census {
@@ -624,3 +1159,6 @@ mod split_tests {
         assert!(named(&table, &ladders, &failures).is_empty());
     }
 }
+
+#[cfg(test)]
+mod block_scope;

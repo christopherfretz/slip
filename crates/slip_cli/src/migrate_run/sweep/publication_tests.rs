@@ -6,7 +6,7 @@ use slip_verify::run::{Header, Report, RunVerdict};
 
 const READER: Digest = Digest([1; 32]);
 
-fn checked() -> MigrationReport {
+pub(super) fn checked() -> MigrationReport {
     MigrationReport {
         verdict: RunVerdict::NotVerified,
         run_wide_failure: true,
