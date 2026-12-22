@@ -1408,6 +1408,7 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     mp.judge_sites,
                     mp.census,
+                    mp.physical,
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
             })?

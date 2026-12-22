@@ -167,8 +167,11 @@ fn check(mode: &str) {
         scratch::Scratch::in_test_root_or_temp("wp463-retire").unwrap().canonicalized().unwrap();
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
+    // The ladder repairs the qualified call on its first rung. Force a
+    // real post-image diagnostic independent of that spelling: the
+    // function name begins "int legacy::" only in the original namespace.
     let definition = if mode.ends_with("_map") {
-        "namespace legacy { template<class T> int choose(T t) { return int(t); } int choose(int t) { return t; } }\ntemplate<class T> int call(T t) { return legacy::choose(t); }\nint instantiate() { return call(0); }\n"
+        "namespace legacy { template<class T> int choose(T t) { return int(t); } int choose(int t) { static_assert(__PRETTY_FUNCTION__[4] == 'l'); return t; } }\ntemplate<class T> int call(T t) { return legacy::choose(t); }\nint instantiate() { return call(0); }\n"
     } else {
         ""
     };
@@ -224,11 +227,20 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
 
     let events = rows(ladders.get("withdrawal").unwrap(), "events");
     if mode == "original_only" {
-        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("verify_rejected"));
+        // WP-477 makes a missing observer a named terminal failure.
+        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("incomplete_verification"));
+        let gate = rows(result, "rounds")[0].get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
+        let [missing] = rows(gate, "missing") else { panic!("{gate:?}") };
+        assert!(missing.get("main").unwrap().as_str().unwrap().ends_with("/m.cpp"));
         assert!(patch.is_empty());
         assert!(events.is_empty());
         assert!(rows(ladders, "sites").iter().all(|s| rows(s, "base_readers").is_empty()));
         let [pass] = rows(ladders, "blame") else { panic!("{ladders:?}") };
+        assert_eq!(
+            rows(pass, "no_verdict"),
+            std::slice::from_ref(missing.get("observer").unwrap())
+        );
         assert!(
             rows(pass.get("run_wide").unwrap(), "reasons").contains(&Value::Str("coverage".into()))
         );
@@ -247,7 +259,16 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         // before withdrawal. Only a matching map permits the next check.
         assert!(rows(ladders, "pins").is_empty());
         assert_eq!(events[0].get("verify_round").unwrap().as_u64(), Some(START + 1));
-        assert_eq!(events[0].get("writes").unwrap().as_u64(), Some(2));
+        // Both namespace openings and the now-proposed qualified call.
+        assert_eq!(events[0].get("writes").unwrap().as_u64(), Some(3));
+        for pass in &rows(ladders, "blame")[..2] {
+            let [failure] = rows(pass, "refutations") else { panic!("{pass:?}") };
+            assert_eq!(failure.get("reason").unwrap().as_str(), Some("diagnostic"));
+            assert_eq!(failure.get("blame").unwrap().as_str(), Some("unattributed"));
+            let message =
+                failure.get("evidence").unwrap().get("message").unwrap().as_str().unwrap();
+            assert!(message.contains("__PRETTY_FUNCTION__"), "{message}");
+        }
         let rounds: Vec<_> = rows(ladders, "blame")
             .iter()
             .map(|b| b.get("verify_round").unwrap().as_u64().unwrap())
