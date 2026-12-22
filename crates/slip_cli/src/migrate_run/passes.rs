@@ -976,7 +976,8 @@ mod tests {
         let mut split = Issue::new(SPLIT, Source::Unit(F), vec![]);
         split.entity = Some(F);
         let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
-        let mut gate = Gate { id: F, clean: false, verdict, points: vec![] };
+        let placement = crate::verify_diagnostics::Evidence::default();
+        let mut gate = Gate { id: F, clean: false, verdict, points: vec![], placement };
         assert_eq!(origins(&set, &overlay, &gate), expected);
         gate.verdict.issues.clear();
         assert!(origins(&set, &overlay, &gate).is_empty());

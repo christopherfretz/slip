@@ -15,6 +15,7 @@ const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy 
 const LADDERS: &[&str] = &["--site-ladders"];
 
 struct Run {
+    root: case_scratch::Scratch,
     summary: Value,
     patch: String,
     /// Not written by an ordinary run which publishes nothing.
@@ -64,7 +65,7 @@ fn migrate(
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
     }
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { summary, patch, declared }
+    Run { root, summary, patch, declared }
 }
 
 impl Run {
@@ -198,6 +199,49 @@ namespace legacy { int z() { return 0; } int keep() { return 0; } }
     assert!(run.side("stayers").contains(&Digest::from_hex(pin).unwrap()));
 }
 
+/// More entities are split than a reader lists. The listed ones are pinned
+/// first and the next image names the rest. Its reader takes the pre-image
+/// from the parse saved for the first image, and has its stale rows still.
+#[test]
+#[cfg(target_os = "linux")]
+fn wp571_the_next_image_names_the_unlisted_movers() {
+    let list =
+        |text: &str| -> String { (0..100).map(|n| text.replace('#', &n.to_string())).collect() };
+    let mut main = format!(
+        "#define OPEN namespace legacy\n#define BOTH(N) OPEN {{ {}}} namespace N {{ {}}}\nBOTH(legacy)\n",
+        list("void f#(); "),
+        list("void f#() {} "),
+    );
+    for i in 0..5 {
+        main += &format!(
+            "#define ALSO{i}(N) namespace legacy {{ void g{i}(); }} namespace N {{ void g{i}() {{}} }}\nALSO{i}(legacy)\n"
+        );
+    }
+    main += "int main() { legacy::g0(); }\n";
+    let run = migrate("wp571-many", &main, &[], "", LADDERS, None);
+    assert_eq!(run.stop(), "base_verified");
+    assert!(run.patch.is_empty() && run.side("movers").is_empty());
+    run.sides_agree();
+    let [first, second, _] = rows(&run.summary, "judge_passes") else {
+        panic!("{:?}", run.summary)
+    };
+    let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
+    let [listed, rest, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
+    assert_eq!(rows(listed, "refutations").len(), 64);
+    assert!(!rows(rest, "refutations").is_empty());
+    assert!(rows(last, "refutations").is_empty());
+    let id = |v, name| Digest::from_hex(get_str(v, name).unwrap()).unwrap();
+    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
+    for (pass, cached) in [(first, false), (second, true)] {
+        let round = get_u64(pass, "verify_round").unwrap();
+        let plan = id(&run.summary, "plan");
+        let bytes = store.latest_run_of_round(&plan, Phase::Verify, round).unwrap().unwrap();
+        let record = RunRecord::from_bytes(&bytes).unwrap();
+        let [job] = record.jobs.as_slice() else { panic!("{record:?}") };
+        assert_eq!(job.verify.unwrap().pre_cached, cached, "{job:?}");
+    }
+}
+
 /// Both openings can be written, so both halves move together.
 #[test]
 fn wp571_two_eligible_definitions_move_together() {
@@ -209,6 +253,7 @@ BOTH
     assert_eq!(run.stop(), "refusal_free");
     assert_eq!(run.patch.matches("namespace acme").count(), 3, "{}", run.patch);
     assert!(run.declared.as_ref().unwrap().kept().is_empty(), "{:?}", run.declared);
+    assert!(run.side("stayers").is_empty(), "{:?}", run.summary);
     assert!(run.splits().is_empty(), "{:?}", run.summary);
 }
 
