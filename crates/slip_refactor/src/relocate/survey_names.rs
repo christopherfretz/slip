@@ -27,7 +27,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 
 use super::defined::is_var_definition;
-use super::keyless::{Holder, unit_holding};
+use super::holder::{self, Holder, HolderCache, unit_holding};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 pub(super) struct NamesSurveyOutput {
@@ -78,7 +78,7 @@ pub(super) fn collect(
 ) -> NamesSurveyOutput {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params = HolderCache::default();
 
     // WP-394: under a nested rule (`outer::legacy => outer::acme`) a path that names
     // `--from` or `--to` starts with the root (`outer::legacy::x`) or, written
@@ -363,7 +363,7 @@ pub(super) fn collect(
                 && !r.found_in.is_local()
                 && !matches!(r.role, Role::Operator | Role::UdSuffix)
                 && !matches!(r.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
-                && r.enclosing.is_some_and(|enc| {
+                && holder::lexical_writer_of_detailed(ast, &mut params, r).is_some_and(|enc| {
                     ns_cache.under_to(ast, enc)
                         || (!scopes_using_to.is_empty()
                             && enclosing_uses_to(ast, Some(enc), &scopes_using_to))
@@ -381,10 +381,11 @@ pub(super) fn collect(
         }
 
         let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) else { continue };
+        let enc_writer = holder::lexical_writer_of_detailed(ast, &mut params, r);
 
         // Track enclosing scopes for owned references too (for `ShadowsFact`), only if needed.
         if class == FileClass::Owned && !shadow_decls.is_empty() {
-            owned_decl_ctxs.push((fid, r.enclosing));
+            owned_decl_ctxs.push((fid, enc_writer));
         }
 
         // GeneratedFact: rebuilt file references to `--from` and root qualifiers.
@@ -415,8 +416,7 @@ pub(super) fn collect(
             continue;
         }
         let Some(first_ident) = first_ident_at(sm, r.first) else { continue };
-        let ctx_ns = r
-            .enclosing
+        let ctx_ns = enc_writer
             .map(|enc| {
                 ns_cache
                     .canonical_path(ast, enc)
@@ -435,7 +435,7 @@ pub(super) fn collect(
         // R11 `dest_chain_writes`: context chain already contains `--to`.
         let in_dest_chain = ctx_ns.starts_with(&rule.to)
             || (!scopes_using_to.is_empty()
-                && enclosing_uses_to(ast, r.enclosing, &scopes_using_to));
+                && enclosing_uses_to(ast, enc_writer, &scopes_using_to));
         if in_dest_chain {
             root_by_file.entry(file).or_default().dest_chain_writes.insert(DestChainWrite {
                 ident: first_ident,
@@ -447,7 +447,7 @@ pub(super) fn collect(
 
     // Also include dependent names in owned/rebuilt files for `NamesFact::written`,
     // iterating `ast.written_refs.iter()` directly so read-only stdlib rows are skipped.
-    for (_, dep) in ast.written_refs.iter() {
+    for (dep_id, dep) in ast.written_refs.iter() {
         if dep.entity.is_some() || matches!(dep.role, Role::Operator | Role::UdSuffix) {
             continue;
         }
@@ -457,8 +457,7 @@ pub(super) fn collect(
         }
         let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) else { continue };
         let Some(ident) = first_ident_at(sm, dep.range.lo) else { continue };
-        let ctx_ns = dep
-            .enclosing
+        let ctx_ns = holder::lexical_writer_of(ast, dep_id, &mut params)
             .map(|enc| {
                 ns_cache
                     .canonical_path(ast, enc)

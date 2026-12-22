@@ -30,7 +30,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 
 use super::fates;
-use super::keyless::{Holder, unit_holding};
+use super::holder::{self, Holder, HolderCache, unit_holding};
 use super::survey_names::loc_line_col;
 use super::{FileCache, NsCache, unit_key};
 
@@ -102,7 +102,7 @@ fn collect_macro_names(
     // Map: ExpIx -> (referent_keys, context_unit, qualified, has_body_origin)
     let mut by_exp: HashMap<ExpIx, ExpAcc> = HashMap::new();
     let mut defs_with_refs: HashSet<DefIx> = HashSet::new();
-    let mut params_cache: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params_cache = HolderCache::default();
 
     for r in all_refs {
         if !r.name.lo.is_macro() && !r.first.is_macro() {
@@ -135,13 +135,12 @@ fn collect_macro_names(
         let def_ix = pp.exp(exp).def;
         defs_with_refs.insert(def_ix);
         let qualified = r.first != r.name.lo || r.global;
-        let ctx_unit =
-            r.enclosing.and_then(|enc| match unit_holding(ast, keys, &mut params_cache, enc) {
-                Holder::Unit(u) if ns_cache.under_from(ast, u) => {
-                    unit_key(ast, sm, keys, file_cache, u)
-                }
-                _ => None,
-            });
+        let ctx_unit = match holder::of_detailed_ref(ast, keys, &mut params_cache, r) {
+            Holder::Unit(u) if ns_cache.under_from(ast, u) => {
+                unit_key(ast, sm, keys, file_cache, u)
+            }
+            _ => None,
+        };
         let acc = by_exp.entry(exp).or_insert_with(|| ExpAcc {
             referents: BTreeSet::new(),
             context_unit: ctx_unit,

@@ -71,7 +71,35 @@ pub fn read(
 
 pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
 
-pub(crate) type Evidence = std::collections::BTreeMap<Digest, UnitEvidence>;
+pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
+
+/// Post-image placement is report evidence only. Never infer it from the
+/// capped section 48 samples or alter the judge verdict if it is absent.
+#[derive(Default)]
+pub(crate) struct Evidence {
+    pub diagnosed: Diagnostics,
+    pub placement: std::collections::BTreeMap<Digest, bool>,
+    pub missing: bool,
+}
+
+impl Evidence {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn observe(&mut self, rows: Option<Vec<(Digest, bool)>>) {
+        if let Some(rows) = rows {
+            for (key, moved) in rows {
+                self.placement.entry(key).and_modify(|m| *m &= moved).or_insert(moved);
+            }
+        } else {
+            self.missing = true;
+        }
+    }
+}
+
+mod placement;
+pub(crate) use placement::{read_placement, write_placement};
 
 const KINDS: &[Kind] =
     &[Kind::Subject, Kind::Declaration, Kind::Caret, Kind::Frame, Kind::Range, Kind::Note];

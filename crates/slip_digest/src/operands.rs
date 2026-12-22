@@ -2097,7 +2097,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
             if scratch.cause() == Some(Cause::UndeclaredLocal) {
                 gs.uv(u64::from(NAME)).indeterminate(UNWALKED_LOCAL);
             } else {
-                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb_stream(scratch);
+                gs.uv(u64::from(NAME)).append(scratch).absorb_stream(scratch);
             }
             if counting(w) {
                 w.op_counts.sites[usize::from(NAME)] += 1;
@@ -2121,7 +2121,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
         Op::Expr(..) | Op::Alias(_) => {
             let (es, written, _) = entry(w, op);
             if written {
-                gs.raw(es.as_bytes()).absorb_stream(&es);
+                gs.append(&es).absorb_stream(&es);
             }
             written
         }
@@ -2173,12 +2173,12 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
                 }
                 if written {
                     count += 1;
-                    gs.raw(es.as_bytes()).absorb_stream(&es);
+                    gs.append(&es).absorb_stream(&es);
                 }
             }
             if count > 0 {
                 s.count(count);
-                s.raw(gs.as_bytes()).absorb_stream(&gs);
+                s.append(&gs).absorb_stream(&gs);
                 total += count;
             }
         };
@@ -2222,7 +2222,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
             for (ahead, loc) in at {
                 s.mark_name(ahead, loc);
             }
-            s.raw(gs.as_bytes()).absorb_stream(&gs);
+            s.append(&gs).absorb_stream(&gs);
             total += count;
         }
     }
@@ -2839,7 +2839,7 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
             marks.push((ahead, w.ast.written_refs.name_lo(r)));
             site9_reached(w, r, None);
         }
-        stream.raw(es.as_bytes()).absorb_stream(&es);
+        stream.append(&es).absorb_stream(&es);
     }
     w.unit = saved;
     w.order_names = Some(Names { count: marks.len(), stream, marks });
@@ -3003,7 +3003,7 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
                     es.indeterminate(UNWALKED_LOCAL);
                 }
             } else {
-                es.raw(ns.as_bytes()).absorb_stream(&ns);
+                es.append(&ns).absorb_stream(&ns);
             }
             NAME
         }
@@ -3102,11 +3102,11 @@ pub(crate) fn write_inline(w: &mut Walk<'_>, ops: Vec<Op>, s: &mut Stream) {
         }
         if written {
             count += 1;
-            gs.raw(es.as_bytes()).absorb_stream(&es);
+            gs.append(&es).absorb_stream(&es);
         }
     }
     s.count(count);
-    s.raw(gs.as_bytes()).absorb_stream(&gs);
+    s.append(&gs).absorb_stream(&gs);
 }
 
 /// The operand unit of `parent` (a unit of entity `e`, written), whose
@@ -3182,13 +3182,13 @@ fn order_stream(
     if not_recorded {
         let (es, _, _) = entry(w, Op::Unkept(NOT_RECORDED));
         s.count(1);
-        s.raw(es.as_bytes()).absorb_stream(&es);
+        s.append(&es).absorb_stream(&es);
         total += 1;
     }
     for &cause in order_gaps {
         let (es, _, _) = entry(w, Op::Unkept(cause));
         s.count(1);
-        s.raw(es.as_bytes()).absorb_stream(&es);
+        s.append(&es).absorb_stream(&es);
         total += 1;
     }
     if let Some(n) = names
@@ -3198,13 +3198,13 @@ fn order_stream(
         for (ahead, loc) in n.marks {
             s.mark_name(ahead, loc);
         }
-        s.raw(n.stream.as_bytes()).absorb(n.stream.cause());
+        s.append(&n.stream).absorb(n.stream.cause());
         total += n.count;
     }
     if unclaimed > 0 {
         let (es, _, _) = entry(w, Op::Unkept(UNCLAIMED));
         s.count(1);
-        s.raw(es.as_bytes()).absorb_stream(&es);
+        s.append(&es).absorb_stream(&es);
         total += 1;
     }
     total

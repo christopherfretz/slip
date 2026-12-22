@@ -34,7 +34,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::keyless::{Holder, unit_holding};
+use super::holder::{Holder, HolderCache, unit_holding};
 use super::survey_names::{first_ident_at, immediate_namespace};
 use super::{
     AliasRedecls, FileCache, NsCache, alias_scope, is_synthetic_or_invalid, unit_key, unit_key_why,
@@ -80,7 +80,7 @@ fn witness_record(
     unit: &Unit<'_>,
     d: DeclId,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> DirectiveWitnessRecord {
@@ -109,7 +109,7 @@ fn exact_witness_record(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> DirectiveWitnessRecord {
@@ -323,7 +323,7 @@ pub(super) fn collect(
     let ast = unit.ast();
     let sm = unit.sm();
     let pp = unit.pp_record();
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params = HolderCache::default();
 
     // 1. Build the ONE per-TU directive token table in ONE SINGLE PASS (`09` §3.3, §14.3).
     //    `directive_table_passes` counts actual invocations of `build_directive_table_one_pass`
@@ -357,9 +357,7 @@ pub(super) fn collect(
     for (id, e) in wr_table.iter() {
         match e.role {
             RefRole::NamespaceAlias => {
-                if let Some(enc) = e.enclosing
-                    && ast.decls.get(enc).kind() == DeclKind::NamespaceAlias
-                {
+                if let Some(enc) = super::holder::namespace_alias_of(ast, id) {
                     let child = redecls.canon(enc);
                     if let Some(ent) = e.entity
                         && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
@@ -420,7 +418,7 @@ pub(super) fn collect(
     // a reached stayer, `spec/migrate.md` §2.2); with no path it is skipped as before
     // (its members are credited by their own rows).
     let resolve_reached = |keys: &mut Keys<'_>,
-                           params: &mut Option<HashMap<DeclId, DeclId>>,
+                           params: &mut HolderCache,
                            file_cache: &mut FileCache<'_>,
                            referent: DeclId,
                            has_path: bool|
@@ -872,18 +870,14 @@ fn route_namespace_target(
     udir_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
     alias_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
 ) -> bool {
-    let e = ast.written_refs.get(id);
-    let Some(enc) = e.enclosing else { return false };
-    match (e.role, ast.decls.get(enc).kind()) {
-        (RefRole::UsingDirective, DeclKind::UsingDirective) => {
-            udir_edges.push((enc, links.to_vec()));
-            true
-        }
-        (RefRole::NamespaceAlias, DeclKind::NamespaceAlias) => {
-            alias_edges.push((redecls.canon(enc), links.to_vec()));
-            true
-        }
-        _ => false,
+    if let Some(enc) = super::holder::using_directive_of(ast, id) {
+        udir_edges.push((enc, links.to_vec()));
+        true
+    } else if let Some(enc) = super::holder::namespace_alias_of(ast, id) {
+        alias_edges.push((redecls.canon(enc), links.to_vec()));
+        true
+    } else {
+        false
     }
 }
 
@@ -979,7 +973,7 @@ fn build_directive_table_one_pass(
     dest_closure_idents: &HashSet<Vec<u8>>,
     pp: Option<&PpRecord>,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     file_cache: &mut FileCache<'_>,
     passes: &mut u64,
 ) -> DirectiveTableBuild {
@@ -1070,7 +1064,7 @@ fn collect_raw_directive_tokens(
     dest_closure_idents: &HashSet<Vec<u8>>,
     pp: Option<&PpRecord>,
     keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     file_cache: &mut FileCache<'_>,
 ) -> Vec<RawTableToken> {
     let ast = unit.ast();
@@ -1275,7 +1269,7 @@ mod tests {
         f: impl FnOnce(
             &Ast,
             &mut Keys<'_>,
-            &mut Option<HashMap<DeclId, DeclId>>,
+            &mut HolderCache,
             &mut dyn FnMut(&[DeclId], &mut Keys<'_>) -> DirectiveWitnessRecord,
         ) -> R
         + Send,
@@ -1294,12 +1288,12 @@ mod tests {
                 let sp = |_: FileId| Vec::new();
                 let input = slip_digest::Input { ast, sm, subject_path: &sp, inclusions: None };
                 let mut keys = Keys::new(&input);
-                let mut params = None;
+                let mut params = HolderCache::default();
                 let mut ns_cache = NsCache::new(&rule);
                 let ownership =
                     Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
                 let mut file_cache = FileCache::new(&ownership, &sp);
-                let mut record_params = None;
+                let mut record_params = HolderCache::default();
                 let mut record = |moved: &[DeclId], keys: &mut Keys<'_>| {
                     exact_witness_record(
                         moved.iter().copied(),

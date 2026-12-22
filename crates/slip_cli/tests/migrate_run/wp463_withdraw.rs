@@ -354,32 +354,146 @@ fn wp500_second_reader_cannot_name_the_staying_namespace() {
     );
 }
 
-// No resident declaration at the destination. A using-directive in
-// acme::inner exposes a competing overload only when the trial names it.
-// The writer in m.cpp has ample evidence for the pair. b.cpp vetoes it.
-fn competing_nomination(ty: &str) {
-    let root = test_root(&format!("wp500-compete-{ty}"));
-    let prelude = "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\n";
-    let reader = format!(
-        "namespace other {{int pick({ty});}}\n{prelude}\
-         namespace helper {{int pick(int);}}\nnamespace acme::inner {{using namespace helper;}}\n\
+const COMPETING_PRELUDE: &str = "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\n";
+const MOVING: &str = "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n";
+const COMPETITOR: &str = "namespace acme::inner {using namespace helper;}";
+const SPARE_PATCH: &str = r"--- c.cpp
++++ c.cpp
+@@ -1 +1 @@
+-namespace legacy {int spare(){return 42;}}
++namespace acme {int spare(){return 42;}}
+";
+const QUALIFIED_PATCH: &str = r#"--- b.cpp
++++ b.cpp
+@@ -8,4 +8,4 @@
+ namespace helper {int pick(int);}
+ namespace acme::inner {using namespace helper;}
+ using namespace other;
+-int f(){return pick(1)+moving();}
++int f(){return pick(1)+::acme::inner::moving();}
+--- c.cpp
++++ c.cpp
+@@ -1 +1 @@
+-namespace legacy {int spare(){return 42;}}
++namespace acme {int spare(){return 42;}}
+--- m.cpp
++++ m.cpp
+@@ -4,4 +4,4 @@
+ static_assert(true);
+ CLOSE
+ #include "shared.h"
+-int x(){return moving();}
++int x(){return ::acme::inner::moving();}
+--- shared.h
++++ shared.h
+@@ -1,2 +1,2 @@
+-namespace legacy { namespace inner { inline int moving(){return 4;} } }
++namespace acme { namespace inner { inline int moving(){return 4;} } }
+ using namespace legacy::inner;
+"#;
+
+fn competing_reader(ty: &str, import: &str) -> String {
+    format!(
+        "namespace other {{int pick({ty});}}\n{COMPETING_PRELUDE}\
+         namespace helper {{int pick(int);}}\n{import}\n\
          using namespace other;\nint f(){{return pick(1)+moving();}}\n"
-    );
-    let summary = run_with_options(
-        &root,
+    )
+}
+
+fn run_competing(root: &Path, reader: &str, header: &str, call: &str) -> Value {
+    run_with_options(
+        root,
         "10",
-        &format!("{prelude}int x(){{return moving();}}\n"),
+        &format!("{COMPETING_PRELUDE}int x(){{return {call};}}\n"),
         "",
         &[
-            (
-                "shared.h",
-                "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n",
-            ),
-            ("b.cpp", &reader),
+            ("shared.h", header),
+            ("b.cpp", reader),
             ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
+            ("dep/more.h", COMPETITOR),
         ],
         &["--site-ladders"],
-    );
+    )
+}
+
+// Link a separate witness so neither the candidate set nor the input
+// records of the migration include the definitions used to identify pick.
+fn check_competing_result(root: &Path, ty: &str) {
+    let witness = root.join("witness.cpp");
+    fs::write(
+        &witness,
+        format!(
+            "namespace other {{int pick({ty}) {{return 20;}}}}\n\
+         namespace helper {{int pick(int) {{return 70;}}}}\n\
+         int x(); int f(); int main() {{return x() == 4 && f() == 24 ? 0 : 1;}}\n"
+        ),
+    )
+    .unwrap();
+    for after in [false, true] {
+        let mut clang = oracle::oracle().link();
+        clang.arg("-std=c++20");
+        if after {
+            clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
+        }
+        let program = root.join(if after { "after" } else { "before" });
+        let output = clang
+            .arg(root.join("src/m.cpp"))
+            .arg(root.join("src/b.cpp"))
+            .arg(root.join("src/c.cpp"))
+            .arg(&witness)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(proc::program(&program).status().unwrap().success(), "after={after}");
+    }
+}
+
+fn check_competing_publication(summary: &Value, movers: usize, nominations: u64) {
+    let round = &rows(summary, "rounds")[0];
+    let last = rows(round.get("site_ladders").unwrap(), "blame").last().unwrap();
+    let gate = round.get("publication").unwrap();
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), movers);
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(nominations));
+    assert_eq!(get_u64(gate, "unverified"), Some(nominations));
+    assert!(rows(gate, "rejected").is_empty() && rows(gate, "missing").is_empty());
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert_eq!(summary.get("overlay"), last.get("overlay"));
+    assert!(rows(last, "refutations").is_empty());
+}
+
+fn qualified_nomination(ty: &str) {
+    let root = test_root(&format!("wp500-qualified-{ty}"));
+    let reader = competing_reader(ty, COMPETITOR);
+    let summary = run_competing(&root, &reader, MOVING, "moving()");
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    assert_eq!(rows(ladder, "blame").len(), 1);
+    assert!(rows(ladder, "pins").is_empty());
+    check_competing_publication(&summary, 2, 2);
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), QUALIFIED_PATCH);
+    check_competing_result(&root, ty);
+}
+
+#[test]
+fn wp500_qualified_call_avoids_an_ambiguous_import() {
+    qualified_nomination("int");
+}
+
+#[test]
+fn wp500_qualified_call_preserves_the_long_overload() {
+    qualified_nomination("long");
+}
+
+fn rejected_nomination(ty: &str) {
+    let root = test_root(&format!("wp500-compete-{ty}"));
+    // The competing import in a read-only header already causes a
+    // conflict on the first, one-sided nomination. The pair is tried
+    // next and must be withdrawn as soon as b.cpp rejects it.
+    let reader = competing_reader(ty, "#include \"dep/more.h\"");
+    let summary = run_competing(&root, &reader, MOVING, "moving()");
     let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
     let trial = rows(&rows(ladder, "blame")[1], "refutations");
     let rollback = trial.iter().find(|r| get_str(r, "reason") == Some("directive_pair")).unwrap();
@@ -408,17 +522,61 @@ fn competing_nomination(ty: &str) {
                     == Some(reader.find("pick(1)").unwrap() as u64)
         }
     }));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
+    let [first, paired, undone, _] = rows(ladder, "blame") else {
+        panic!("expected a pair, its rollback and a pin")
+    };
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    for (pass, has_pair) in [(first, false), (paired, true), (undone, false)] {
+        let overlay = comparison_image(&store, pass);
+        let shared = overlay.files.iter().find(|f| f.path.ends_with(b"shared.h")).unwrap();
+        let bytes = store.read_blob(&shared.post.content).unwrap().unwrap();
+        let image = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(image.contains("using namespace ::acme::inner;"), has_pair, "{image}");
+    }
+    let missing = rows(undone, "refutations");
+    assert_eq!(missing.len(), 2);
+    assert!(missing.iter().all(|r| get_str(r.get("evidence").unwrap(), "message")
+        == Some("use of undeclared identifier 'moving'")));
+    let [stay] = rows(summary.get("stayer_census").unwrap(), "rows") else {
+        panic!("only moving stays")
+    };
+    assert_eq!(get_str(stay, "name"), Some("legacy::inner::moving()"));
+    assert_eq!(get_str(stay, "rule"), Some("S6:pin"));
+    assert_eq!(stay.get("key"), rows(ladder, "pins")[0].get("key"));
+    check_competing_publication(&summary, 1, 0);
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), SPARE_PATCH);
+    check_competing_result(&root, ty);
 }
 
 #[test]
-fn wp500_ambiguous_directive_pair_is_rolled_back() {
-    competing_nomination("int");
+fn wp500_read_only_import_ambiguous_pair_is_rolled_back() {
+    rejected_nomination("int");
 }
 
 #[test]
-fn wp500_parseable_pair_that_changes_the_callee_is_rolled_back() {
-    competing_nomination("long");
+fn wp500_read_only_import_changed_callee_pair_is_rolled_back() {
+    rejected_nomination("long");
+}
+
+#[test]
+fn wp500_qualification_selecting_a_different_callee_is_not_published() {
+    let root = test_root("wp500-wrong-qualified");
+    let reader = competing_reader("int", "namespace acme::inner {int moving(int){return 9;}}")
+        .replace("moving()", "moving(1)");
+    let summary =
+        run_competing(&root, &reader, &MOVING.replace("moving()", "moving(long)"), "moving(1)");
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let first = &rows(ladder, "blame")[0];
+    let lo = reader.find("moving(1)").unwrap() as u64;
+    assert!(rows(first, "refutations").iter().any(|r| {
+        get_str(r, "reason") == Some("finding")
+            && r.get("evidence").is_some_and(|e| {
+                get_str(e, "kind") == Some("Changed")
+                    && get_u64(e.get("pre").unwrap(), "offset") == Some(lo)
+            })
+    }));
+    assert_ne!(first.get("overlay"), summary.get("overlay"));
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), SPARE_PATCH);
+    check_competing_publication(&summary, 1, 0);
+    check_competing_result(&root, "int");
 }

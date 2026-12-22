@@ -206,6 +206,9 @@ impl Causes {
 /// Informational: no verdict and no state reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Blame {
+    /// Section 69, separate on the wire so older readers still read
+    /// section 67. Strictly ascending by finding, a subset of reasons.
+    pub attempts: Vec<AttemptBlame>,
     /// The fields and reasons `fields` and `reasons` name, strictly
     /// ascending, each 1 to 4096 bytes and named by some entry.
     pub names: Vec<String>,
@@ -220,6 +223,15 @@ pub struct Blame {
     /// determinate findings, listed or not, have it. Strictly ascending by
     /// `class`; not empty.
     pub classes: Vec<BlameClass>,
+}
+
+/// The first failed holder or outer check of a listed attempt (WP-493).
+/// Exactly one key is present. Place and feed errors have no such row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptBlame {
+    pub finding: u64,
+    pub holder: Option<Digest>,
+    pub outer: Option<Digest>,
 }
 
 /// One listed finding and a name ([`Blame::fields`], [`Blame::reasons`]).

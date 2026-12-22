@@ -149,6 +149,8 @@ pub struct World<'u> {
     memo: HashMap<DeclId, Side>,
     /// Memo of [`World::found_side`].
     found_memo: HashMap<DeclId, Option<Side>>,
+    /// Per-TU cache for canonical closure-owner resolution (`relocate::holder`).
+    holders: std::cell::RefCell<super::super::holder::HolderCache>,
 }
 
 impl std::fmt::Debug for World<'_> {
@@ -275,6 +277,7 @@ impl<'u> World<'u> {
             sm: unit.sm(),
             memo: HashMap::new(),
             found_memo: HashMap::new(),
+            holders: std::cell::RefCell::new(super::super::holder::HolderCache::default()),
         })
     }
 
@@ -690,11 +693,7 @@ impl<'u> World<'u> {
     /// ([expr.prim.lambda.closure]/2) while its text, and every name written in it,
     /// is the declaration's. Any other declaration: Kiln's lexical context.
     fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        match ast.closure_owner(x) {
-            Some(o) if o != ast.closure_owner_default(ast.first(x)) => Some(o),
-            _ => ast.decls.lexical_ctx(x),
-        }
+        super::super::holder::closure_text_ctx(self.ast, &mut self.holders.borrow_mut(), x)
     }
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the
