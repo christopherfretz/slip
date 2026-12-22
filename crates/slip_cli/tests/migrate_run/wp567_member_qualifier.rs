@@ -37,10 +37,21 @@ fn migrated(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String
 /// returns `result` before and after. Gives the changed lines after the edit,
 /// without [`MOVED`], the first round's sites by reason and verify's report.
 fn judged(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value, Value) {
+    judged_beside(DEP, tag, body, result, options)
+}
+
+/// [`judged`] with the read-only header `dep`.
+fn judged_beside(
+    dep: &str,
+    tag: &str,
+    body: &str,
+    result: i32,
+    options: &[&str],
+) -> (Vec<String>, Value, Value) {
     let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
     let (patch, report, summary) = wp343_run_image(
         &format!("wp567-{tag}"),
-        &[("a.cpp", &source), ("dep/dep.h", DEP)],
+        &[("a.cpp", &source), ("dep/dep.h", dep)],
         &["a.cpp"],
         true,
         None,
@@ -58,7 +69,7 @@ fn judged(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>,
         .collect();
     let at = lines.iter().position(|l| l == MOVED).unwrap_or_else(|| panic!("{tag}: {patch}"));
     lines.remove(at);
-    if options.is_empty() {
+    if !options.contains(&"--judge-rounds") {
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     }
     let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap().clone();
@@ -98,6 +109,13 @@ fn over_own(expr: &str, arg: &str) -> String {
     format!("{}\n{}", own_template(arg), template(expr, "Own"))
 }
 
+/// [`TEMPLATE_KEYWORD`] on a class with no member template `X` of its own: GCC
+/// rejects the form where the object's class has one the definition cannot see.
+fn keyword_on_own() -> String {
+    let own = "struct Own : legacy::X<legacy::Y> { using Arg = legacy::Y; };";
+    format!("{own}\n{}", template(TEMPLATE_KEYWORD, "Own"))
+}
+
 const TEMPLATE_KEYWORD: &str = "p->template X<typename T::Arg>::k()";
 
 /// The four forms first found: `p->X<ns::Y>::k()` (the namespace is found in the
@@ -107,7 +125,7 @@ const TEMPLATE_KEYWORD: &str = "p->template X<typename T::Arg>::k()";
 #[test]
 fn wp567_member_template_qualifier_is_never_respelled() {
     held("template-id", &over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1, 1);
-    held("keyword", &over_own(TEMPLATE_KEYWORD, "legacy::Y"), 1, 1);
+    held("keyword", &keyword_on_own(), 1, 1);
     held("builtin-arg", &over_own("p->X<int>::k()", "int"), 1, 1);
     held("other-namespace", &over_own("p->X<other::Y>::k()", "other::Y"), 1, 1);
     let uninstantiated = "namespace legacy { template <class T> int f(T *p) \
@@ -201,7 +219,7 @@ fn wp567_member_qualifier_in_a_macro_is_never_respelled() {
 fn wp567_member_qualifier_is_no_judged_candidate() {
     let cases = [
         ("template-id", over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1),
-        ("keyword", over_own(TEMPLATE_KEYWORD, "legacy::Y"), 1),
+        ("keyword", keyword_on_own(), 1),
         ("class", template("p->B::k()", "legacy::S"), 4),
     ];
     // The use in `main` steps through every rung before its declaration is
@@ -227,8 +245,7 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
 /// Kiln accepts the form, `f` moves as written and this expectation changes.
 #[test]
 fn wp567_template_name_unseen_at_the_definition_is_held_until_kiln_accepts_it() {
-    let own = "struct Own : legacy::X<legacy::Y> { using Arg = legacy::Y; };";
-    let body = format!("{own}\n{}", template(TEMPLATE_KEYWORD, "Own"));
+    let body = keyword_on_own();
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
     let (lines, _) = migrated("ladders-unseen-name", &body, 1, &ladders);
     assert_eq!(lines, [] as [&str; 0]);
@@ -304,6 +321,100 @@ fn wp567_other_member_qualifiers_are_still_respelled() {
             "int main() { legacy::X<acme::M> s; return app::f(&s); }",
         ],
     );
+}
+
+/// `other::h(double)` beside `legacy::h(int)`, both members of `legacy`.
+const OTHER: &str = "namespace other { inline int h(double) { return 2; } }";
+
+/// A name whose found declarations belong to two namespaces has no one owner
+/// either (`QualifierUnstable`, asserted for these rows in `spell.rs`), and the
+/// whole set moves with `legacy`: it is respelled.
+#[test]
+fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
+    let set = "{ inline int h(int) { return 1; } using other::h; }";
+    let moved = format!("namespace acme {set}");
+    for (tag, uses, expected) in [
+        (
+            "set-address",
+            "int main() { int (*p)(int) = &legacy::h; return p(1); }",
+            "int main() { int (*p)(int) = &acme::h; return p(1); }",
+        ),
+        (
+            "set-dependent-call",
+            "namespace app { template <class T> int f(T t) { return legacy::h(t); } }\n\
+             int main() { return app::f(1); }",
+            "namespace app { template <class T> int f(T t) { return acme::h(t); } }",
+        ),
+        (
+            "set-using",
+            "namespace app { using legacy::h; }\nint main() { return app::h(1); }",
+            "namespace app { using acme::h; }",
+        ),
+        (
+            "set-argument",
+            "int call(int (*p)(int)) { return p(1); }\nint main() { return call(legacy::h); }",
+            "int main() { return call(acme::h); }",
+        ),
+    ] {
+        let body = format!("{OTHER}\nnamespace legacy {set}\n// apart\n// apart\n{uses}");
+        respelled(tag, &body, 1, &[&moved, expected]);
+    }
+}
+
+/// A dependent call and a using-declaration name the whole set. When a part of
+/// it stays, by the policy or in a read-only header, no spelling finds it, and
+/// P0 refuses the name (`found_split`) before Kiln is asked for its owner.
+/// Without that check the using-declaration is written and its image fails, so
+/// the rest of the file would not move either.
+#[test]
+fn wp567_name_of_a_set_moved_in_part_is_never_respelled() {
+    let root = test_root("wp567-split-policy");
+    fs::create_dir_all(&root).unwrap();
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::h(long)\n").unwrap();
+    let policy = ["--policy", policy.to_str().unwrap()];
+    let ladders = ["--site-ladders", "--judge-rounds", "10"];
+    let header = format!(
+        "{DEP}namespace legacy {{ inline int h(char) {{ return 7; }} \
+         inline int h(double *) {{ return 8; }} }}\n"
+    );
+    for (form, uses, result) in [
+        (
+            "dependent-call",
+            "namespace app { template <class T> int f(T t) { return legacy::h(t); } }\n\
+             int main() { return app::f(1) * 10 + app::f(1.0); }",
+            12,
+        ),
+        (
+            "using",
+            "namespace app { using legacy::h; }\nint main() { return app::h(1) * 10 + app::h(1.0); }",
+            12,
+        ),
+    ] {
+        let by_policy = format!(
+            "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} }}\n// apart\n\
+             namespace legacy {{ inline int h(long) {{ return 3; }} using other::h; }}\n\
+             // apart\n{uses}"
+        );
+        let by_header = format!(
+            "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}\n\
+             // apart\n{uses}"
+        );
+        for (part, dep, body, options) in
+            [("policy", DEP, &by_policy, &policy[..]), ("read-only", &header, &by_header, &[])]
+        {
+            for with_ladders in [false, true] {
+                let tag = format!("part-{form}-{part}-{with_ladders}");
+                let options = [options, if with_ladders { &ladders[..] } else { &[] }].concat();
+                let (lines, sites, report) = judged_beside(dep, &tag, body, result, &options);
+                assert_eq!(lines, [] as [&str; 0], "{tag}");
+                wp343_verified(&tag, &report, "");
+                if !with_ladders {
+                    assert_eq!(get_u64(&sites, "found_split"), Some(1), "{tag}: {sites:?}");
+                }
+            }
+        }
+    }
 }
 
 /// The refusal holds its holder only: a neighbour that names the same class

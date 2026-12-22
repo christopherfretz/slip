@@ -655,16 +655,75 @@ fn writable(ask: &Ask<'_>, pieces: &Replacement) -> Result<(), Why> {
 /// up there. After `.` or `->` on a type-dependent object the qualifier is
 /// looked up in the object's class at instantiation
 /// ([basic.lookup.qual.general]/2, /4), and Kiln refuses every respelling
-/// ([`RequalReason::DependentMemberQualifier`]). Kiln's other reasons say why
-/// the name has no one projected namespace owner, which is no statement about
-/// a respelling (a class member or a dependent call has none), so they decide
-/// nothing here.
+/// ([`RequalReason::DependentMemberQualifier`]).
+///
+/// A refusal is no licence to write: each holds the name with its own reason
+/// ([`requal_refusal`]), but for one, [`RequalReason::QualifierUnstable`].
 fn respellable(ask: &Ask<'_>) -> Result<(), Why> {
     let session =
         ask.requal.or_else(|| ask.retained.and_then(Result::ok)).ok_or(R::RequalNoSession)?;
     match session.projected_ref_owner(ask.anchor) {
-        Err(RequalReason::DependentMemberQualifier) => Err(R::DependentMemberQualifier.into()),
-        Ok(_) | Err(_) => Ok(()),
+        Ok(_) => Ok(()),
+        Err(reason) => requal_refusal(reason).map_or(Ok(()), |held| Err(held.into())),
+    }
+}
+
+/// The code a name is held with when Kiln answers `reason` for its owner;
+/// `None` when it may still be written.
+///
+/// `QualifierUnstable` alone may: the declarations the name finds, or the
+/// redeclarations of the one it names, belong to more than one namespace (an
+/// overload set widened by a using-declaration, a C-linkage function declared
+/// in two namespaces). The name has no one owner, and its namespace's image
+/// still finds what it found when all of that moves. That is not checked here:
+/// P0 refuses a name whose found declarations are on two sides
+/// ([`super::rows::Proposal::Split`], `found_split`), a using-shadow counting as
+/// itself, before any spelling of it is built. Where Kiln records the one
+/// function chosen (an address, an argument), its side alone counts. Verify is
+/// the backstop.
+///
+/// Every reason is listed, so a new one in Kiln does not compile until it is
+/// decided here.
+const fn requal_refusal(reason: RequalReason) -> Option<R> {
+    use RequalReason as Q;
+    match reason {
+        Q::QualifierUnstable => None,
+        Q::DependentMemberQualifier => Some(R::DependentMemberQualifier),
+        Q::DependentName => Some(R::RequalDependentName),
+        Q::InjectedClassName => Some(R::RequalInjectedClassName),
+        Q::NoEvidence => Some(R::RequalNoEvidence),
+        Q::NotNamespaceMember => Some(R::RequalNotNamespaceMember),
+        Q::FriendDeclares => Some(R::RequalFriendDeclares),
+        Q::DeclaratorId => Some(R::RequalDeclaratorId),
+        // Returned before the name is read, or only of a session with edits.
+        Q::LayoutNotRecorded
+        | Q::NoNameToken
+        | Q::Forwarder
+        | Q::DirectiveNomination
+        | Q::DirectivePairs(_)
+        | Q::DirectiveRespelling(_)
+        // Answers to other queries: the owner query returns none of them.
+        | Q::NotLeader
+        | Q::InsideMacroInvocation
+        | Q::Landing(_)
+        | Q::HiddenEntity
+        | Q::DeclaresTag
+        | Q::FindsMovedTag
+        | Q::FriendMemberDeclarator
+        | Q::KeptClassRedeclaration
+        | Q::MemberSpecialization
+        | Q::ConversionTypeLookup
+        | Q::DeclarativeRow
+        | Q::SignatureUnstable
+        | Q::GccPortability
+        | Q::QualifierGlues
+        | Q::QualifierIsMacro(_)
+        | Q::TriviaInExtent
+        | Q::UnsupportedForm
+        | Q::TrailingReturnForm
+        | Q::TrailingReturnLookup
+        | Q::DirectiveSite
+        | Q::Unchanged(_) => Some(R::RequalUnanswered),
     }
 }
 
@@ -2361,6 +2420,82 @@ namespace use_site { ENABLE() }
             let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
             assert!(!rungs.is_empty() && rungs.iter().all(|(_, c)| c.is_err()));
         });
+    }
+
+    /// WP-567: the names Kiln gives no one owner because what they find belongs
+    /// to two namespaces. They are written (the `migrate_run` twins check the
+    /// images), so each must be a row with exactly this answer.
+    #[test]
+    fn wp567_a_set_of_two_namespaces_is_unstable_and_respellable() {
+        let set = "namespace other { inline int h(double) { return 2; } }
+namespace legacy { inline int h(int) { return 1; } using other::h; }
+";
+        for tail in [
+            "int main() { int (*p)(int) = &legacy::h; return p(1); }",
+            "namespace app { template <class T> int f(T t) { return legacy::h(t); } }",
+            "namespace app { using legacy::h; }",
+            "int call(int (*p)(int)) { return p(1); } int main() { return call(legacy::h); }",
+        ] {
+            with_name(&format!("{set}{tail}"), "legacy::h", "legacy", "acme", |ask, _, _| {
+                let answer = ask.requal.unwrap().projected_ref_owner(ask.anchor);
+                assert_eq!(answer, Err(RequalReason::QualifierUnstable), "{tail}");
+                assert_eq!(respellable(ask), Ok(()), "{tail}");
+            });
+        }
+    }
+
+    /// WP-567: the other answers Kiln gives for a name of these programs hold it.
+    #[test]
+    fn wp567_a_name_kiln_refuses_is_held_with_its_reason() {
+        let source = "namespace legacy { template <class T> int f(T x) { return x; }
+template <class T> int call(T x) { return (f)(x); }
+struct B { B *next; }; }
+int v = sizeof(legacy::B);
+";
+        with_name(source, "legacy::B", "legacy", "acme", |ask, _, _| {
+            assert_eq!(respellable(ask), Ok(()));
+            let refs = &ask.unit.ast().written_refs;
+            let row = |text: &str, skip: usize| {
+                let at = ask.unit.main_file().unwrap();
+                let lo = u32::try_from(source.find(text).unwrap() + skip).unwrap();
+                refs.iter()
+                    .find(|(_, r)| ask.unit.sm().offset_of(r.range.lo) == Some((at, lo)))
+                    .unwrap()
+                    .0
+            };
+            let (dependent, injected) = (row("(f)(x)", 1), row("B *next", 0));
+            for (anchor, answer, held) in [
+                (dependent, RequalReason::DependentName, R::RequalDependentName),
+                (injected, RequalReason::InjectedClassName, R::RequalInjectedClassName),
+            ] {
+                ask.anchor = anchor;
+                assert_eq!(ask.requal.unwrap().projected_ref_owner(anchor), Err(answer));
+                assert_eq!(respellable(ask), Err(held.into()));
+            }
+        });
+    }
+
+    /// WP-567: what each refusal of the owner query does to the name. The last
+    /// ones cannot be returned for a row of a session without edits.
+    #[test]
+    fn wp567_every_other_refusal_holds() {
+        use RequalReason as Q;
+        for (reason, held) in [
+            (Q::QualifierUnstable, None),
+            (Q::DependentMemberQualifier, Some(R::DependentMemberQualifier)),
+            (Q::DependentName, Some(R::RequalDependentName)),
+            (Q::InjectedClassName, Some(R::RequalInjectedClassName)),
+            (Q::NoEvidence, Some(R::RequalNoEvidence)),
+            (Q::NotNamespaceMember, Some(R::RequalNotNamespaceMember)),
+            (Q::FriendDeclares, Some(R::RequalFriendDeclares)),
+            (Q::DeclaratorId, Some(R::RequalDeclaratorId)),
+            (Q::LayoutNotRecorded, Some(R::RequalUnanswered)),
+            (Q::NoNameToken, Some(R::RequalUnanswered)),
+            (Q::Forwarder, Some(R::RequalUnanswered)),
+            (Q::DirectiveNomination, Some(R::RequalUnanswered)),
+        ] {
+            assert_eq!(requal_refusal(reason), held, "{reason:?}");
+        }
     }
 
     /// The declarator of the WP-252 cases: a return type that ends in a
