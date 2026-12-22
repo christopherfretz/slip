@@ -11,6 +11,7 @@ const HEADER: &[u8] = b"/s/shared.h";
 enum Companion {
     Separate,
     Tied,
+    Different,
 }
 
 #[derive(Default)]
@@ -47,8 +48,12 @@ fn projection(at: &Site, case: Case) -> Projection {
     if let Some(companion) = case.companion {
         let slot =
             Site::Insert(Insertion { path: HEADER.to_vec(), at: 23, side: Side::After, rank: 2 });
+        let text = match companion {
+            Companion::Separate | Companion::Tied => b"using namespace ::acme;".to_vec(),
+            Companion::Different => b"using namespace ::other;".to_vec(),
+        };
         let insertion = Rung::Write {
-            pieces: vec![Piece::Literal(b"using namespace ::acme;".to_vec())],
+            pieces: vec![Piece::Literal(text)],
             token: Some(TokenRange { lo: 22, hi: 23 }),
         };
         offers.add(Proposal {
@@ -73,7 +78,7 @@ fn projection(at: &Site, case: Case) -> Projection {
         ..Projection::default()
     };
     assert!(p.ladders.advance(at));
-    if matches!(case.companion, Some(Companion::Separate)) {
+    if matches!(case.companion, Some(Companion::Separate | Companion::Different)) {
         let slot = p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
         assert!(p.ladders.advance(&slot));
     }
@@ -411,5 +416,65 @@ fn wp560_file_scope_relaxes_enclosing_scope_but_never_a_namespace_alias() {
     exercise(opening(), |e, at| assert!(e.p.file_anchor(at, e.context).is_ok()));
     exercise(Case { opening: Some("namespace_alias"), ..pair() }, |e, at| {
         assert_eq!(e.p.file_anchor(at, e.context).err(), Some("namespace_alias"));
+    });
+}
+
+// A linkage specification in the includer leaves one reader without a
+// file anchor. Both digest orders must report the disagreement.
+#[test]
+fn wp560_readers_must_agree_on_the_file_anchor_in_either_order() {
+    let nominee = |file_anchor| slip_reduce::fold::Nominee {
+        token_end: 5,
+        skip: "enclosing_scope".into(),
+        inline: vec![false],
+        members: Some(BTreeSet::from([KEY])),
+        file_anchor,
+        ..Default::default()
+    };
+    for (first, second) in [(Some((0, 5)), None), (None, Some((0, 5)))] {
+        exercise(pair(), |e, at| {
+            let mut table = Physical::default();
+            table.directives.clone_from(&e.context.table.directives);
+            table.nominees.entry(HEADER.to_vec()).or_default().insert(
+                (0, 23),
+                BTreeMap::from([
+                    (READER, BTreeSet::from([nominee(first)])),
+                    (OTHER, BTreeSet::from([nominee(second)])),
+                ]),
+            );
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let cx = Context { table: &table, rule: &rule };
+            assert_eq!(e.p.file_anchor(at, cx).err(), Some("different_openings"));
+        });
+    }
+}
+
+// The write is advanced independently, like the separate companion, but it
+// supplies a different namespace at the slot after the semicolon.
+#[test]
+fn wp560_an_opening_is_not_offered_around_a_different_write() {
+    exercise(Case { companion: Some(Companion::Different), ..opening() }, |e, at| {
+        let c = after_refusal(e, at);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.iter().all(|u| !u.deltas.iter().any(is_opening)));
+        assert!(!e.directive_forms.anchored.contains_key(at));
+    });
+}
+
+// Only a live opening serves the site. An offer alone leaves the skip visible.
+#[test]
+fn wp560_an_opening_outside_the_control_does_not_hide_the_skip() {
+    exercise(opening(), |e, at| {
+        let c = after_refusal(e, at);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.iter().any(|u| u.deltas.iter().any(is_opening)));
+        assert!(e.directive_forms.anchored.contains_key(at));
+        e.directive_forms.observe(&c);
+        let mut report = json_obj(vec![]);
+        std::mem::take(&mut e.directive_forms).report(&mut report, &protocol::Ledger::default());
+        let Some(Value::Array(rows)) = report.get("directive_skips") else { panic!("{report:?}") };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("site"), Some(&blame::location(at)));
+        assert_eq!(rows[0].get("reason"), Some(&Value::Str("no_common_directive_form".into())));
     });
 }

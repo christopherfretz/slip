@@ -7,20 +7,20 @@ use super::wp558::{
 use super::*;
 
 fn run(label: &str, header: &str, order: &[&str], nested: bool) -> (Value, String) {
-    run_sources(label, header, order, nested, AFTER, BEFORE, BITS)
+    run_sources(&test_root(label), header, order, nested, [AFTER, BEFORE], BITS, &[])
 }
 
 fn run_sources(
-    label: &str,
+    input: &Path,
     header: &str,
     order: &[&str],
     nested: bool,
-    main: &str,
-    second: &str,
+    [main, second]: [&str; 2],
     bits: &str,
+    options: &[&str],
 ) -> (Value, String) {
-    let root = test_root(label);
-    let src = root.join("src");
+    let root = test_root("wp560-output");
+    let src = input.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
     let ns = if nested { "outer::legacy" } else { "legacy" };
@@ -46,6 +46,7 @@ fn run_sources(
         "--judge-rounds",
         "20",
     ]);
+    args.extend(os(options));
     let summary = root.join("summary.json");
     let vfs = root.join("vfs.json");
     let patch = root.join("final.patch");
@@ -334,12 +335,53 @@ fn wp560_a_relative_nominee_inside_its_parent_stays_refused() {
 #[test]
 fn wp560_qualified_nominee_without_a_late_opening_needs_no_anchor() {
     let header = HEADER.replace("namespace legacy;", "namespace outer::legacy;");
-    let (result, patch) =
-        run_sources("wp560-qual-none", &header, &["m.cpp"], true, INCLUDE, BEFORE, BITS);
+    let (result, patch) = run_sources(
+        &test_root("wp560-qual-none"),
+        &header,
+        &["m.cpp"],
+        true,
+        [INCLUDE, BEFORE],
+        BITS,
+        &[],
+    );
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{patch}");
     assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
     no_anchor_trial(report(&result).get("judged_control").unwrap());
     assert!(patch.contains("+using namespace outer::acme;"), "{patch}");
+}
+
+// Only the qualified new-root trial can resolve the first directive here.
+// The later one supplies the old view in that same unnamed namespace.
+fn qualified_later_directive(options: &[&str]) -> (Value, String) {
+    let header = with_later_directive().replace("namespace legacy;", "namespace outer::legacy;");
+    run_sources(
+        &test_root("wp560-qualified-later"),
+        &header,
+        &["m.cpp"],
+        true,
+        [INCLUDE, BEFORE],
+        BITS,
+        options,
+    )
+}
+
+#[test]
+fn wp560_qualified_later_directive_with_anchors() {
+    let (result, patch) = qualified_later_directive(&[]);
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{patch}");
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    no_anchor_trial(report(&result).get("judged_control").unwrap());
+    assert!(patch.contains("+using namespace ::outer::acme;"), "{patch}");
+}
+
+#[test]
+fn wp560_qualified_later_directive_without_anchors() {
+    let (result, patch) = qualified_later_directive(&["--no-namespace-anchors"]);
+    assert_eq!(result.get("namespace_anchors"), Some(&Value::Bool(false)));
+    assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"), "{patch}");
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    no_anchor_trial(report(&result).get("judged_control").unwrap());
 }
 
 #[test]
@@ -372,8 +414,15 @@ fn wp560_a_later_directive_in_the_reader_still_needs_the_opening_in_the_header()
          namespace {{\nunsigned w() {{ unsigned n = 0; each(1u, [&](Bits b) {{ n = b.width; }}); return n; }}\n}}\n\
          unsigned call() {{ return w(); }}\n"
     );
-    let (result, patch) =
-        run_sources("wp560-reader-directive", HEADER, &["m.cpp"], false, &source, BEFORE, BITS);
+    let (result, patch) = run_sources(
+        &test_root("wp560-reader-directive"),
+        HEADER,
+        &["m.cpp"],
+        false,
+        [&source, BEFORE],
+        BITS,
+        &[],
+    );
     published(&result, &patch, 1);
     anchor(
         &rows(&result, "namespace_anchor_residue")[0],
@@ -384,29 +433,47 @@ fn wp560_a_later_directive_in_the_reader_still_needs_the_opening_in_the_header()
     );
 }
 
-fn readers_disagree(label: &str, enclosing: &str) -> (Value, String) {
-    let second =
+fn readers_disagree(input: &Path, enclosing: &str, swap: bool) -> (Value, String) {
+    let wrapped =
         format!("#include \"bits.h\"\n{enclosing} {{\n{INCLUDE}}}\n#include \"dep/old.h\"\n");
+    let readers = if swap { [wrapped.as_str(), AFTER] } else { [AFTER, wrapped.as_str()] };
     run_sources(
-        label,
+        input,
         HEADER,
         &["m.cpp", "b.cpp"],
         false,
-        AFTER,
-        &second,
+        readers,
         &format!("#pragma once\n{BITS}"),
+        &[],
     )
 }
 
 #[test]
 fn wp560_a_linkage_includer_cannot_supply_the_same_file_anchor() {
-    let (result, patch) = readers_disagree("wp560-linkage-disagreement", "extern \"C++\"");
-    no_common_form(&result, &patch);
+    // The command paths determine the observer digests. Keep them fixed
+    // and swap the source contents so each reader leads exactly once.
+    let input = test_root("wp560-linkage-disagreement");
+    let orders = [false, true].map(|swap| {
+        let (result, patch) = readers_disagree(&input, "extern \"C++\"", swap);
+        no_common_form(&result, &patch);
+        let observer = |name: &str| {
+            let row = rows(&result, "units")
+                .iter()
+                .find(|row| get_str(row, "main_path").unwrap().ends_with(name))
+                .unwrap();
+            get_str(row, "observer").unwrap()
+        };
+        let (m, b) = (observer("/m.cpp"), observer("/b.cpp"));
+        assert_ne!(m, b);
+        if swap { b < m } else { m < b }
+    });
+    assert_ne!(orders[0], orders[1]);
 }
 
 #[test]
 fn wp560_a_namespace_includer_would_open_the_wrong_namespace() {
-    let (result, patch) = readers_disagree("wp560-namespace-disagreement", "namespace wrap");
+    let (result, patch) =
+        readers_disagree(&test_root("wp560-namespace-disagreement"), "namespace wrap", false);
     assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
     assert!(patch.is_empty(), "{patch}");
     assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
