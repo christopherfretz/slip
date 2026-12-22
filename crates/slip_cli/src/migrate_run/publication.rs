@@ -35,6 +35,9 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 /// The cause recorded for a reader the gate freezes.
 pub(super) const FROZEN_CAUSE: &str = "verify_rejected";
 
+/// The first rejection or slot failure came on a withdrawal recheck.
+pub(super) const WITHDRAWAL_CASCADE: &str = "withdrawal_cascade";
+
 /// The cause recorded for a reader frozen because verify has no pre-image to
 /// compare it with.
 pub(super) const NO_PRE_IMAGE_CAUSE: &str = "pre_image_unavailable";
@@ -43,7 +46,7 @@ pub(super) const NO_PRE_IMAGE_CAUSE: &str = "pre_image_unavailable";
 /// reads it as a failed map: it claims nothing. A reader frozen for a failed
 /// round map is mapped again, and a recovered map contributes claims.
 pub(super) fn withholds(cause: &str) -> bool {
-    cause == FROZEN_CAUSE || cause == NO_PRE_IMAGE_CAUSE
+    matches!(cause, FROZEN_CAUSE | WITHDRAWAL_CASCADE | NO_PRE_IMAGE_CAUSE)
 }
 
 /// What the gate does with an image.
@@ -209,6 +212,8 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            None,
+            None,
             err,
         )?;
         let (_, verdict) = super::pending::judge(
@@ -502,7 +507,7 @@ pub(super) mod tests {
 
     use super::*;
 
-    pub(in crate::migrate_run) fn golden_set() -> EditSet {
+    pub(in super::super) fn golden_set() -> EditSet {
         let json = slip_model::json::parse(include_bytes!(
             "../../../slip_model/tests/golden/editset.json"
         ))
@@ -513,7 +518,7 @@ pub(super) mod tests {
     }
 
     /// An image of `set`'s first edit: one file, one span over the edit.
-    pub(in crate::migrate_run) fn image(set: &EditSet) -> Overlay {
+    pub(in super::super) fn image(set: &EditSet) -> Overlay {
         let edit = &set.edits[0];
         let content = Content { size: edit.hi + 8, content: Digest([3; 32]) };
         Overlay {
@@ -671,6 +676,27 @@ pub(super) mod tests {
             [key]
         );
         assert!(edits_in(&set, &overlay, &BTreeSet::from([0])).flatten().any(|k| *k == key));
+    }
+
+    #[test]
+    fn wp471_a_missing_reader_blocks_both_pin_and_freeze_for_a_known_error() {
+        let set = golden_set();
+        let mut verdict = rejected(vec![(0, set.edits[0].lo + 1)]);
+        verdict.missing.insert(Digest([8; 32]));
+        // The other reader's error would normally pin the edit's subjects
+        // or, on the final round, freeze that reader instead.
+        for last in [false, true] {
+            let out = repairs(
+                &set,
+                &image(&set),
+                &verdict,
+                (&BTreeSet::new(), &StaySetPart::default(), &Trials::new()),
+                &BTreeMap::new(),
+                (&mains(), &BroughtKeeps::new()),
+                (2, last),
+            );
+            assert!(out.is_empty(), "{out:?}");
+        }
     }
 
     #[test]

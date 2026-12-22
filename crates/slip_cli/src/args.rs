@@ -520,8 +520,10 @@ pub struct MigrateRunArgs {
     /// An explicit budget, including zero, bounds residue before any reader withdrawal.
     pub residue_budget: Option<u64>,
     /// Total post-image judge pass limit. Zero uses C-plan only.
+    pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
+    pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -561,6 +563,9 @@ pub struct WorkerArgs {
     pub migrate_census: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+    /// Collect written error sites and instantiation frames, including on stopped readers.
+    pub verify_ladders: bool,
+    pub migrate_pre: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -651,6 +656,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--no-old-spelling-aliases",
     "--assert-flatten-i4",
     "--site-ladders",
     "--members-only",
@@ -1548,7 +1554,23 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
+    // The bare opt-in selects two passes. Preserve the existing argument
+    // checks for duplicates, zero, malformed counts and non-ladder runs.
+    let mut expanded = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        expanded.push(arg.clone());
+        if arg == "--passes"
+            && args.get(i + 1).is_none_or(|v| v == "-j" || v.as_encoded_bytes().starts_with(b"--"))
+        {
+            expanded.push("2".into());
+        }
+    }
+    expanded
+}
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let args = &with_pass_default(args);
     let own = [
         "--plan",
         "--closed-world",
@@ -1566,8 +1588,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-rounds",
         "--max-pins",
         "--residue-budget",
+        "--passes",
         "--judge-rounds",
         "--site-ladders",
+        "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
         "--declared",
@@ -1607,15 +1631,17 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?;
     let site_ladders = values.flag("--site-ladders");
+    let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
+    if no_old_spelling_aliases && !site_ladders {
+        return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
+    }
+    let passes = values.number("--passes", 1)?;
+    if passes.is_some() && !site_ladders {
+        return usage("`--passes` requires `--site-ladders`");
+    }
     let judge_rounds = values
         .number("--judge-rounds", u64::from(site_ladders))?
         .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
-    let patch = values.one("--patch").map(PathBuf::from);
-    let vfs = values.one("--vfs").map(PathBuf::from);
-    let declared = values.one("--declared").map(PathBuf::from);
-    let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
-    let summary = values.one("--summary").map(PathBuf::from);
-    let relative_to = values.one("--relative-to").map(PathBuf::from);
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1632,14 +1658,16 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_rounds,
         max_pins,
         residue_budget,
+        passes: passes.unwrap_or(1),
         judge_rounds,
         site_ladders,
-        patch,
-        vfs,
-        declared,
-        rounds_dir,
-        summary,
-        relative_to,
+        no_old_spelling_aliases,
+        patch: values.one("--patch").map(PathBuf::from),
+        vfs: values.one("--vfs").map(PathBuf::from),
+        declared: values.one("--declared").map(PathBuf::from),
+        rounds_dir: values.one("--rounds-dir").map(PathBuf::from),
+        summary: values.one("--summary").map(PathBuf::from),
+        relative_to: values.one("--relative-to").map(PathBuf::from),
         run: values.run()?,
     }))
 }
@@ -1722,6 +1750,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-physical",
             "--migrate-census",
             "--verify-diagnostics-dir",
+            "--verify-ladders",
+            "--migrate-pre",
             "--closed-world",
         ],
         &[
@@ -1729,6 +1759,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--closed-world",
             "--migrate-judge-sites",
             "--migrate-census",
+            "--verify-ladders",
+            "--migrate-pre",
             "--migrate-physical",
         ],
         &[],
@@ -1794,6 +1826,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judge_sites,
         migrate_physical,
         migrate_census,
+        migrate_pre: values.flag("--migrate-pre"),
+        verify_ladders: values.flag("--verify-ladders"),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

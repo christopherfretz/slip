@@ -56,9 +56,23 @@ impl FindingKind {
     }
 }
 
+/// Kiln's expansion offset and the buffer in which it is meaningful.
+/// The subject path is the enclosing site's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourcePoint {
+    /// End of a file-spelled using-directive, from Kiln's semicolon.
+    /// The flag says this image names only the moved part of the nominee.
+    pub directive: Option<(u64, bool)>,
+    pub offset: u64,
+    pub buffer: crate::overlay::Content,
+}
+
 /// A place in one image.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Site {
+    /// Temporary ladder evidence carried separately from the stable SHRD
+    /// display fields. Absent on ordinary verdicts and bare shard reads.
+    pub source: Option<SourcePoint>,
     /// Subject path; empty if unknown.
     pub file: Vec<u8>,
     /// 1-based; 0 with `column` 0 if the node has no location.
@@ -70,8 +84,9 @@ pub struct Site {
     pub what: String,
 }
 
-/// Where two streams first differ (`spec/verify.md` §6.1). For people; no
-/// verdict depends on it.
+/// Where two streams first differ (`spec/verify.md` §6.1). The display
+/// coordinates never drive a verdict. The migration judge uses only a
+/// separately bound source point to attribute an existing refutation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Where {
     pub pre: Site,

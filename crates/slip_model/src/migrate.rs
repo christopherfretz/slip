@@ -77,6 +77,7 @@ pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Fact kind 36: every observed fate of a root-name token in an owned macro body.
 pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
+pub mod body;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
@@ -1028,6 +1029,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
+        }
+        body::FACT_KIND_BODY => {
+            body::BodyUse::read(payload)?;
         }
         FACT_KIND_MACRO_OPENINGS => {
             MacroOpeningUse::read_row(payload)?;

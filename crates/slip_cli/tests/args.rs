@@ -219,6 +219,8 @@ fn s8_4_worker_options() {
             migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -239,6 +241,8 @@ fn s8_4_worker_options() {
             migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -259,6 +263,8 @@ fn s8_4_worker_options() {
             migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -279,8 +285,14 @@ fn s8_4_worker_options() {
             migrate_physical: false,
             migrate_census: false,
             verify_diagnostics_dir: None,
+            verify_ladders: false,
+            migrate_pre: false,
         }))
     );
+}
+
+#[test]
+fn s8_4_worker_rejects_invalid_options() {
     for words in [
         &["__worker", "--declared", "d.decl"][..],
         &["__worker", "--root", "/s"],

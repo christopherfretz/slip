@@ -3,6 +3,7 @@
 //! alternative for the judge at its recorded site, never an edge of that graph.
 
 use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
+use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
@@ -14,15 +15,36 @@ type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
+    pub bodies: super::Bodies,
+    /// File-written root openings, distinct from ordinary references to
+    /// the same subjects. Used to join a primary to a body specialisation.
+    pub root_names: BTreeSet<Range>,
     links: Links,
+    edge_kinds: BTreeMap<(Digest, Digest), &'static str>,
+    /// Owned declarations grouped by the physical root whose name (or
+    /// leading cut) moves them. A refused opening remains in this inventory.
+    pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
+    /// Classes whose text declares the friend, for the write audit only.
+    pub friend_writers: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// File-scope qualified declarations and the units tied to their text.
+    pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     written: ByExtent<BTreeSet<Digest>>,
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
+    /// Each using-directive extent maps to its nomination and content key.
+    pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
+    /// Qualified references by exact pre-image claim extent. The name
+    /// can differ from its moving unit, e.g. an unscoped enumerator.
+    pub old_components: BTreeMap<Range, BTreeSet<(u64, u64)>>,
+    pub enumerators: BTreeMap<Digest, Designator>,
+    pub old_names: ByExtent<BTreeSet<(Digest, Digest)>>,
+    /// Root closing tokens usable even for declarations in nested namespaces.
+    pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
 }
@@ -39,7 +61,71 @@ pub struct Written {
     pub root_close: Option<(u64, u64)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct DeclarationRoot {
+    pub open: u64,
+    pub end: u64,
+    /// Kiln's name ranges, or the empty interval of a leading macro cut.
+    pub sites: BTreeSet<(u64, u64)>,
+    pub units: BTreeSet<Digest>,
+}
+
 impl Physical {
+    pub(super) fn record_links(
+        &mut self,
+        entities: &BTreeMap<Digest, EntityInfo>,
+        links: &Links,
+        shared: &BTreeSet<(Digest, Digest)>,
+        friends: &std::collections::HashSet<(Digest, Digest)>,
+    ) {
+        for (&a, bs) in links {
+            for &b in bs {
+                use slip_model::designator::DesignatorHow;
+                use slip_model::keys::KeyKind;
+                self.tie(a, b);
+                let pair = super::unordered_link(a, b);
+                let how =
+                    |key| entities.get(key).and_then(|e| e.designator.as_ref()).map(|d| d.how);
+                let kind_of = |key| entities.get(key).map(|e| e.kind);
+                let kind = if friends.contains(&pair) {
+                    "friend_first"
+                } else if shared.contains(&pair) {
+                    "shared_text"
+                } else if kind_of(&b) == Some(KeyKind::DeductionGuide) {
+                    "guide"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::BlockFirst)) {
+                    "block_scope"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::FriendFirst)) {
+                    "friend_first"
+                } else if kind_of(&b) == Some(KeyKind::ExplicitInstantiation)
+                    || (kind_of(&a) == Some(KeyKind::PartialSpecialisation)
+                        && matches!(
+                            kind_of(&b),
+                            Some(KeyKind::ClassTemplate | KeyKind::VariableTemplate)
+                        ))
+                {
+                    // An explicit instantiation is its primary's unit. When
+                    // Kiln also records the partial it came from, that link
+                    // runs from the partial back to the primary.
+                    "explicit_instantiation"
+                } else if matches!(
+                    kind_of(&b),
+                    Some(KeyKind::Specialisation | KeyKind::PartialSpecialisation)
+                ) {
+                    "primary_specialization"
+                } else {
+                    "other"
+                };
+                // The forward specialization and reverse instantiation
+                // share a pair. Preserve the more specific cause in either
+                // digest order.
+                if self.edge_kinds.get(&pair) != Some(&"explicit_instantiation") {
+                    self.edge_kinds.insert(pair, kind);
+                }
+            }
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "borrow existing fold tables without rebuilding them"
@@ -51,7 +137,6 @@ impl Physical {
         blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
         readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
-        links: &Links,
         holds: &[(Vec<u8>, HoldRow)],
     ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
         let rule = &options.rule;
@@ -59,11 +144,6 @@ impl Physical {
             self.labels.insert(key, info.name.clone());
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
-            }
-        }
-        for (&a, bs) in links {
-            for &b in bs {
-                self.tie(a, b);
             }
         }
         for (file, row) in holds {
@@ -93,6 +173,9 @@ impl Physical {
                     }
                 }
             }
+            for &(lo, hi) in names.values().flatten() {
+                self.root_names.insert(Range { path: file.clone(), lo, hi });
+            }
             for (&open, b) in openings {
                 if !b.views.iter().any(|(path, _)| path.starts_with(&rule.from)) {
                     continue;
@@ -110,6 +193,7 @@ impl Physical {
                         inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
                     });
                 if !can_cut
+                    && !self.bodies.writes(file, open)
                     && (macros.contains(&open)
                         || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
                 {
@@ -126,6 +210,9 @@ impl Physical {
                     && b.body_hi < b.close_offset
                     && !macros.contains(&open))
                 .then_some((b.body_hi, b.close_offset));
+                if let Some(pair) = anchor {
+                    self.root_closes.entry(file.clone()).or_default().insert(open, pair);
+                }
                 for m in &b.members {
                     if b.barriers
                         .iter()
@@ -173,6 +260,31 @@ impl Physical {
         self.links.entry(dependent).or_default().insert(primary);
     }
 
+    /// One shortest path to every indirect key. The graph and its
+    /// traversal are independent of the proposed repair order.
+    pub fn closure_edges(
+        &self,
+        roots: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, (Digest, &'static str)> {
+        let mut edges = BTreeMap::new();
+        let mut todo: std::collections::VecDeque<_> = roots.iter().copied().collect();
+        let mut seen = roots.clone();
+        while let Some(from) = todo.pop_front() {
+            for &to in self.links.get(&from).into_iter().flatten() {
+                if seen.insert(to) {
+                    let kind = self
+                        .edge_kinds
+                        .get(&super::unordered_link(from, to))
+                        .copied()
+                        .unwrap_or("other");
+                    edges.insert(to, (from, kind));
+                    todo.push_back(to);
+                }
+            }
+        }
+        edges
+    }
+
     /// Close a single judge repair without consulting any other site's ties.
     pub fn close(&self, roots: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
         let mut todo: Vec<_> = roots.into_iter().collect();
@@ -214,6 +326,40 @@ impl Physical {
             .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
     }
 
+    /// The smallest recorded broken route or split overload family
+    /// involving a subject of this site. Never compare printed names.
+    pub fn smallest_tie(
+        &self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        subjects: &BTreeSet<Digest>,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) -> Option<Vec<Digest>> {
+        let families = subjects.iter().filter_map(|key| {
+            let (ns, name) = self.names.get(key)?;
+            if name.scope.iter().any(|s| s.unnamed) {
+                return None;
+            }
+            let mut split = false;
+            let mut moving = Vec::new();
+            for (other, (other_ns, d)) in &self.names {
+                if ns == other_ns && d.scope == name.scope && d.name == name.name {
+                    if stays(other) {
+                        split = true;
+                    } else {
+                        moving.push(*other);
+                    }
+                }
+            }
+            (split && !moving.is_empty()).then_some(moving)
+        });
+        self.co_location(path, lo, hi, stays)
+            .into_iter()
+            .chain(families)
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    }
+
     /// Merge identical extents across observers. Conflicting anchors
     /// make the declaration unavailable as an insertion target.
     pub fn add_written(&mut self, bytes: &[u8]) -> Result<(), slip_model::wire::Error> {
@@ -241,6 +387,55 @@ impl Physical {
                     }
                 })
                 .or_insert(anchors);
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                self.directives.entry(path).or_default().entry(extent).or_default().insert((
+                    d.uv()?,
+                    d.uv()?,
+                    d.digest()?,
+                    d.bool()?,
+                ));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let (friend, class) = (d.digest()?, d.digest()?);
+                self.friend_writers.entry(friend).or_default().insert(class);
+            }
+        }
+        // An empty inventory is omitted, so its count is never zero.
+        if d.remaining() != 0 {
+            let at = d.offset();
+            let rows = d.count()?;
+            if rows == 0 {
+                let what = "empty old-spelling inventory";
+                return Err(slip_model::wire::Error::new(
+                    slip_model::wire::ErrorKind::Malformed,
+                    at,
+                    what,
+                ));
+            }
+            for _ in 0..rows {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                let (entity, unit) = (d.digest()?, d.digest()?);
+                for _ in 0..d.count()? {
+                    let range = Range { path: path.clone(), lo: extent.0, hi: extent.1 };
+                    self.old_components.entry(range).or_default().insert((d.uv()?, d.uv()?));
+                }
+                if d.bool()? {
+                    self.enumerators.insert(entity, Designator::decode(&mut d)?);
+                }
+                self.old_names
+                    .entry(path)
+                    .or_default()
+                    .entry(extent)
+                    .or_default()
+                    .insert((entity, unit));
+            }
         }
         d.finish()
     }
@@ -309,4 +504,81 @@ impl Physical {
         }
         counts
     }
+}
+
+#[test]
+fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
+    let friend = Digest([1; 32]);
+    let a = Digest([2; 32]);
+    let b = Digest([3; 32]);
+    let mut table = Physical::default();
+    for class in [a, b, a] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(0).count(1).digest(&friend).digest(&class);
+        table.add_written(survey.as_bytes()).unwrap();
+    }
+    assert_eq!(table.friend_writers[&friend], BTreeSet::from([a, b]));
+    assert_eq!(table.close([friend]), BTreeSet::from([friend]));
+    assert_eq!(table.close([a]), BTreeSet::from([a]));
+    assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
+}
+
+#[test]
+fn wp500_written_empty_directives_and_no_friends_roundtrip() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0);
+    let mut table = Physical::default();
+    table.add_written(survey.as_bytes()).unwrap();
+    assert!(table.directives.is_empty());
+    assert!(table.friend_writers.is_empty());
+}
+
+#[test]
+fn wp500_written_rejects_partial_directive_and_friend_tails() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(1).bytes(b"file").uv(0).uv(23).uv(16).uv(22).digest(&Digest([1; 32]));
+    assert!(Physical::default().add_written(survey.as_bytes()).is_err());
+    survey.bool(true).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let mut bytes = survey.into_bytes();
+    Physical::default().add_written(&bytes).unwrap();
+    bytes.pop();
+    assert!(Physical::default().add_written(&bytes).is_err());
+}
+
+#[test]
+fn wp511_written_old_spellings_follow_the_friend_inventory() {
+    let [friend, class, entity, unit] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    for friends in [0, 1] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(0).count(friends);
+        if friends == 1 {
+            survey.digest(&friend).digest(&class);
+        }
+        let n = survey.as_bytes().len();
+        let mut empty = survey.as_bytes().to_vec();
+        survey.count(1).bytes(b"file").uv(6).uv(12).digest(&entity).digest(&unit);
+        survey.count(1).uv(14).uv(18).bool(false);
+        let mut table = Physical::default();
+        table.add_written(survey.as_bytes()).unwrap();
+        assert_eq!(table.friend_writers.len(), friends);
+        assert_eq!(table.old_names[&b"file"[..]][&(6, 12)], BTreeSet::from([(entity, unit)]));
+        let range = Range { path: b"file".to_vec(), lo: 6, hi: 12 };
+        assert_eq!(table.old_components[&range], BTreeSet::from([(14, 18)]));
+        // The map omits an empty inventory. An explicit one is malformed.
+        empty.push(0);
+        let error = Physical::default().add_written(&empty).unwrap_err();
+        assert_eq!(error.kind, slip_model::wire::ErrorKind::Malformed);
+        assert_eq!(error.offset, n);
+    }
+}
+
+#[test]
+fn wp500_written_rejects_trailing_bytes_after_friends() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let n = survey.as_bytes().len();
+    survey.u8(0);
+    let error = Physical::default().add_written(survey.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, slip_model::wire::ErrorKind::Malformed);
+    assert_eq!(error.offset, n);
 }

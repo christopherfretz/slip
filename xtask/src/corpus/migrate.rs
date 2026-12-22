@@ -48,7 +48,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -112,6 +112,8 @@ pub struct Options {
     pub max_rounds: u64,
     pub residue_budget: Option<u64>,
     pub site_ladders: bool,
+    pub no_old_spelling_aliases: bool,
+    pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -127,9 +129,6 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
-    /// Entries left out of the filtered database because Slip does not parse
-    /// their language (WP-481 interim harness filter).
-    pub db_entries_left_out: Vec<super::targets::LeftOutEntry>,
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
@@ -519,6 +518,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
+    let mut no_old_spelling_aliases = false;
+    let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
@@ -530,6 +531,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
 
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
+        let bare_passes = it.as_slice().first().is_none_or(|v| v == "-j" || v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("`{arg}` needs a value"));
         let twice = || format!("`{arg}` is given twice");
         match arg.as_str() {
@@ -544,6 +546,12 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
+            "--no-old-spelling-aliases" if !no_old_spelling_aliases => {
+                no_old_spelling_aliases = true;
+            }
+            "--passes" if passes.is_none() => {
+                passes = Some(if bare_passes { 2 } else { parse_limit(arg, &value()?, 1)? });
+            }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
             }
@@ -580,6 +588,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--keep" if !keep => keep = true,
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
+            | "--no-old-spelling-aliases"
+            | "--passes"
             | "--judge-rounds"
             | "--from"
             | "--to"
@@ -598,6 +608,12 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         }
     }
 
+    if no_old_spelling_aliases && !site_ladders {
+        return Err("--no-old-spelling-aliases requires --site-ladders".into());
+    }
+    if passes.is_some() && !site_ladders {
+        return Err("--passes requires --site-ladders".into());
+    }
     check_judge_limit(site_ladders, judge_rounds)?;
     let (from, to) = namespaces(from, to)?;
     if corpus == "llvm" && only.is_empty() {
@@ -616,6 +632,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget,
             site_ladders,
+            no_old_spelling_aliases,
+            passes,
             judge_rounds,
             jobs,
             slip,
@@ -624,7 +642,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
-            db_entries_left_out: Vec::new(),
             closed_world: false,
             assert_flatten_i4,
             plan_only: false,
@@ -868,21 +885,18 @@ pub fn run_recorded(
         }
         None => work_dir.join("migrate-store"),
     };
-    let mut effective_opts;
-    let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
-        let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
-        let (filtered, left_out) =
-            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
-                .map_err(e)?;
-        super::targets::log_left_out(out, &left_out);
-        effective_opts = opts.clone();
-        effective_opts.database = Database::Filtered(filtered);
-        effective_opts.db_entries_left_out.extend(left_out);
-        &effective_opts
-    } else {
-        opts
-    };
-    let database = match &opts.database {
+    let sliced;
+    let database =
+        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+            sliced = Database::Filtered(
+                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
+            );
+            &sliced
+        } else {
+            &opts.database
+        };
+    let database = match database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = if opts.reuse_store.is_some() {
@@ -950,6 +964,13 @@ pub fn run_recorded(
         total_start,
         out,
     );
+
+    // On SIGTERM/SIGINT, wait for the forwarding signal thread to exit with
+    // 128 + sig without deleting the stopped run's store/rounds or appending a
+    // bogus error row to the history file of record (WP-524).
+    if slip_exec::signals::interrupted().is_some() {
+        slip_exec::signals::exit_interrupted();
+    }
 
     let keep = if exec_result.is_ok() { opts.keep } else { opts.keep_failed };
     let kept = if keep {
@@ -1074,6 +1095,9 @@ fn judge_fields(opts: &Options, used: Option<u64>) -> Vec<(&'static str, Value)>
         ("site_ladders", Value::Bool(opts.site_ladders)),
         ("judge_rounds", used.map_or(Value::Null, u64_val)),
     ];
+    if let Some(limit) = opts.passes.filter(|n| *n > 1) {
+        fields.push(("passes_limit", u64_val(limit)));
+    }
     if let Some(limit) = opts.judge_rounds {
         fields.push(("judge_rounds_limit", u64_val(limit)));
     }
@@ -1094,7 +1118,7 @@ fn judge_usage(opts: &Options, summary: &Value) -> Result<Option<u64>, String> {
     } else {
         return Ok(None);
     };
-    if used > opts.judge_rounds.unwrap_or(3) {
+    if used > opts.judge_rounds.unwrap_or(3).saturating_mul(opts.passes.unwrap_or(1)) {
         return Err("migration exceeded its judge round budget".into());
     }
     Ok(Some(used))
@@ -1233,6 +1257,12 @@ fn execute_run(
     }
     if opts.site_ladders {
         m_args.push("--site-ladders".into());
+        if opts.no_old_spelling_aliases {
+            m_args.push("--no-old-spelling-aliases".into());
+        }
+    }
+    if let Some(n) = opts.passes {
+        m_args.extend(["--passes".into(), n.to_string().into()]);
     }
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
@@ -1255,7 +1285,8 @@ fn execute_run(
     if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
         m_cmd.env("SLIP_REQUAL_CENSUS", "1");
     }
-    let m_out = m_cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let m_out = slip_run::output_child(&mut m_cmd)
+        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let stderr = String::from_utf8_lossy(&m_out.stderr);
     if m_out.status.code() == Some(2)
         && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")
@@ -1282,9 +1313,27 @@ fn execute_run(
         summary.withhold_moves()?;
     }
     let used = judge_usage(opts, &summary_val)?;
-    let judge_label = used.map_or_else(String::new, |n| {
+    let mut judge_label = used.map_or_else(String::new, |n| {
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
     });
+    // Preserve historical records from binaries that predate WP-511.
+    let mut aliases = vec![];
+    if opts.site_ladders
+        && (opts.no_old_spelling_aliases
+            || get_field(&summary_val, "old_spelling_aliases").is_some()
+            || get_field(&summary_val, "alias_count").is_some())
+    {
+        let enabled = summary_bool(&summary_val, "old_spelling_aliases")?;
+        let count = summary_number(&summary_val, "alias_count")?;
+        if enabled == opts.no_old_spelling_aliases || (!enabled && count != 0) {
+            return Err("migration summary disagrees with old-spelling alias setting"
+                .to_owned()
+                .into());
+        }
+        aliases.push(("old_spelling_aliases", Value::Bool(enabled)));
+        aliases.push(("alias_count", u64_val(count)));
+        let _ = write!(judge_label, " old_spelling_aliases={enabled} alias_count={count}");
+    }
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
         return Err(
@@ -1837,7 +1886,6 @@ fn execute_run(
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
-    let left_out_tag = super::targets::db_entries_left_out_text(&opts.db_entries_left_out);
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
@@ -1862,10 +1910,6 @@ fn execute_run(
         outcomes_line.push(' ');
         outcomes_line.push_str(tag);
     }
-    if let Some(tag) = &left_out_tag {
-        outcomes_line.push(' ');
-        outcomes_line.push_str(tag);
-    }
     if let Some(reuse) = survey_reuse {
         let _ = write!(
             outcomes_line,
@@ -1880,6 +1924,17 @@ fn execute_run(
         );
     }
     say(out, &outcomes_line);
+    if let Some(rows) =
+        summary.assumptions.as_ref().and_then(|a| a.get("excluded")).and_then(members)
+    {
+        for row in rows {
+            if let (Some(path), Some(class)) = (get_str(row, "path"), get_str(row, "class")) {
+                let complete =
+                    if matches!(class, "clear" | "touches_run") { " (complete)" } else { "" };
+                say(out, &format!("  excluded {path}: {class}{complete}"));
+            }
+        }
+    }
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -2112,25 +2167,9 @@ fn execute_run(
         if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
             fields.push(("written_declarations".to_owned(), written.clone()));
         }
+        fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
-        if let Some(tag) = &left_out_tag {
-            fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
-            fields.push((
-                "db_entries_left_out_entries".to_owned(),
-                Value::Array(
-                    opts.db_entries_left_out
-                        .iter()
-                        .map(|entry| {
-                            obj(vec![
-                                ("path", Value::Str(strip_prefixes(&entry.path, &prefixes))),
-                                ("language", Value::Str(entry.language.clone())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ));
-        }
         if let Some(reuse) = survey_reuse {
             fields.push((
                 "survey_reuse".to_owned(),
@@ -2188,6 +2227,7 @@ fn execute_run(
         ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
     history.extend(judge_fields(opts, used));
+    history.extend(aliases);
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
     if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
@@ -2206,9 +2246,6 @@ fn execute_run(
     }
     if let Some(tag) = assumptions_status {
         history.push(("assumptions_status", Value::Str(tag)));
-    }
-    if let Some(tag) = left_out_tag {
-        history.push(("db_entries_left_out", Value::Str(tag)));
     }
     if let Some(reuse) = survey_reuse {
         history.push(("survey_reused", u64_val(reuse.reused)));
@@ -2879,7 +2916,7 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     premise
 }
 
-/// Formats `assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+/// Formats the distinct file and macro counts or the disabling causes
 /// from a `summary.json` `assumptions` object when placement assumptions were
 /// requested (WP-481). Returns `None` when absent or not requested.
 pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
@@ -2900,7 +2937,21 @@ pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<Str
         .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
         .unwrap_or(false);
     if enabled {
-        return Some("assumptions=on".to_owned());
+        let mut files = BTreeSet::new();
+        let mut macros = BTreeSet::new();
+        for row in assumptions.get("excluded").and_then(members).unwrap_or_default() {
+            if let Some(paths) = row.get("files").and_then(members) {
+                files.extend(paths.iter().filter_map(Value::as_str));
+            }
+            if let Some(defs) = row.get("macros").and_then(members) {
+                macros.extend(defs.iter().filter_map(|d| get_str(d, "name")));
+            }
+        }
+        return Some(format!(
+            "assumptions=on(withheld {} files, {} macros)",
+            files.len(),
+            macros.len(),
+        ));
     }
     let mut excluded = 0u64;
     let mut unselected = 0u64;

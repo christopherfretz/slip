@@ -859,23 +859,6 @@ case "$cmd" in
     cat "$STAGE/toolchain.json"
     exit 0
     ;;
-  plan)
-    store=""
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --store) store="$2"; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    mkdir -p "$store"
-    cp -R "$STAGE/store/." "$store/"
-    if [ -f "$STAGE/filter-plan-id" ]; then
-      echo "plan $(cat "$STAGE/filter-plan-id")"
-    else
-      echo "plan {plan_id}"
-    fi
-    exit 0
-    ;;
   migrate)
     sub="$1"
     shift
@@ -5136,6 +5119,41 @@ fn wp492_zero_findings_cannot_clear_a_strict_notes_mismatch() {
     assert!(parse_fixture_verdicts(&nomination_report(0, 0), &[&a]).is_none());
 }
 
+/// The row of a reader with a clear pair and one waived pending default,
+/// with the counts `slip verify` reports for it. The default counts as
+/// indeterminate, so the pair accounts for every direct finding. A finding
+/// accepted at a declared site is direct as well and no pair covers it.
+#[test]
+fn wp492_pair_beside_a_pending_default_classifies_and_beside_a_site_fails() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(3, 1);
+    add_pair(&mut report, vec![directive(1, 2, 7)]);
+    let tier = VerifyVerdict::AcceptedByOutcome { cause: "mismatch:nomination".into() };
+    assert_eq!(parse_fixture_verdicts(&report, &[&a]).unwrap()["a"], tier);
+    let mut report = nomination_report(4, 1);
+    add_pair(&mut report, vec![directive(1, 2, 7)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+
+    // The whole run stops on such a row. It never goes on without the report.
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows {
+        let main = get_field(row, "main").and_then(Value::as_str).unwrap_or("");
+        if main.ends_with("verify_rejected_tu.cpp") {
+            *edit_field(row, "findings") = Value::Int(5);
+        }
+    }
+    add_pair(&mut report, vec![directive(1, 2, 17)]);
+    write_json(&path, &report);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("inconsistent observer outcomes"))
+    );
+    assert_judge_run_error(&fx);
+}
+
 #[test]
 fn wp492_pairs_cannot_share_their_keys_crosswise() {
     let a = summary_unit("a");
@@ -7289,6 +7307,24 @@ fn wp287_verify_blame_lines_and_json() {
     }
 }
 
+fn closed_world_slice_options(fx: &MigrateFixture) -> migrate::Options {
+    // Run as a closed-world slice target selecting `src/`.
+    fs::write(
+        fx.repo.join(targets::REGISTRY),
+        "[mini-slice]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+         tier = \"manual\"\nstate = \"bring-up\"\nonly = [\"src/\"]\n\
+         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
+    )
+    .unwrap();
+    let mut opts = targets::migrate_options(
+        &fx.repo,
+        &targets::load(&fx.repo).unwrap()[0],
+        &RunOptions { no_tests: true, keep: true, ..target_options(fx, "mini-slice") },
+    );
+    opts.closed_world = true;
+    opts
+}
+
 /// A legacy worker's final fold says 37/42 even when it returned no
 /// overlay. The same guard applies to a non-null overlay with no patch.
 #[test]
@@ -7438,37 +7474,53 @@ fn wp496_unpublished_attempted_mover_is_a_stayer_for_witnesses() {
     }
 }
 
-fn stage_filter_plan_with_excluded(
-    stage: &Path,
-    entry_idx: u64,
-    file: &Path,
-    reason: Reason,
-    detail: &str,
-) {
-    let store = Store::open(&stage.join("store"), Access::Exclusive).unwrap();
-    let plan = Plan {
-        tool_slip: "0.1.0".into(),
-        tool_kiln: "kiln-test".into(),
-        closed_world: false,
-        configurations: vec![Configuration {
-            name: "default".into(),
-            database: FileRef { path: b"/db".to_vec(), size: 2, content: content_digest(b"[]") },
-        }],
-        observers: Vec::new(),
-        excluded: vec![Excluded {
-            configuration: 0,
-            entry: entry_idx,
-            file: file.display().to_string().into_bytes(),
-            reason,
-            detail: detail.to_owned(),
-        }],
+#[test]
+fn wp499_class_lines_mark_only_complete_records() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    let row = |path: &str, class: &str| {
+        object(&[("path", Value::Str(path.into())), ("class", Value::Str(class.into()))])
     };
-    let id = store.publish_plan(&plan.to_bytes()).unwrap();
-    fs::write(stage.join("filter-plan-id"), id.to_string()).unwrap();
+    let mut summary = read_json(&fx.stage.join("summary.json"));
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push((
+            "assumptions".to_owned(),
+            object(&[
+                ("requested", Value::Bool(true)),
+                ("enabled", Value::Bool(true)),
+                ("disabled_by", Value::Array(Vec::new())),
+                (
+                    "excluded",
+                    Value::Array(vec![
+                        row("src/clear.S", "clear"),
+                        row("src/tied.S", "touches_run"),
+                        row("src/cut.S", "incomplete"),
+                        row("src/refused.S", "not_preprocessable"),
+                    ]),
+                ),
+            ]),
+        ));
+    }
+    write_json(&fx.stage.join("summary.json"), &summary);
+    let opts = closed_world_slice_options(&fx);
+    let mut buf = Vec::new();
+    let env = fx.env();
+    let rec = migrate::Record::ResultOnly(result_path(&fx.repo, "mini", "legacy", "acme"));
+    let migrated = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf).unwrap();
+    let out = String::from_utf8(buf).unwrap();
+    assert!(migrated.passed, "{out}");
+    for line in [
+        "  excluded src/clear.S: clear (complete)\n",
+        "  excluded src/tied.S: touches_run (complete)\n",
+        "  excluded src/cut.S: incomplete\n",
+        "  excluded src/refused.S: not_preprocessable\n",
+    ] {
+        assert!(out.contains(line), "missing {line:?}:\n{out}");
+    }
 }
 
 #[test]
-fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on() {
+fn wp499_closed_world_slice_surveys_assembly_and_reports_its_class() {
     let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
     // Append a `.S` assembly entry to the corpus's compile_commands.json.
     let asm_path = fx.layout.src.join("fast_asm.S");
@@ -7478,7 +7530,6 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
         Value::Array(arr) => arr,
         other => panic!("expected array: {other:?}"),
     };
-    let asm_idx = entries.len() as u64;
     let asm_str = asm_path.display().to_string();
     entries.push(object(&[
         ("directory", Value::Str(fx.layout.build.display().to_string())),
@@ -7493,16 +7544,7 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
         ),
     ]));
     write_json(&db_path, &Value::Array(entries));
-    stage_filter_plan_with_excluded(
-        &fx.stage,
-        asm_idx,
-        &asm_path,
-        Reason::NotACompile,
-        "input `fast_asm.S` is not a source file",
-    );
 
-    // Mark assumptions enabled on the staged closed-world summary (as `slip`
-    // sees once the `.S` entry is left out).
     let mut summary = read_json(&fx.stage.join("summary.json"));
     if let Value::Object(fields) = &mut summary {
         fields.retain(|(k, _)| k != "assumptions");
@@ -7512,43 +7554,32 @@ fn wp481_xtask_filter_leaves_out_assembly_labels_output_and_keeps_assumptions_on
                 ("requested", Value::Bool(true)),
                 ("enabled", Value::Bool(true)),
                 ("disabled_by", Value::Array(Vec::new())),
+                (
+                    "excluded",
+                    Value::Array(vec![object(&[
+                        ("path", Value::Str("src/fast_asm.S".into())),
+                        ("class", Value::Str("clear".into())),
+                    ])]),
+                ),
             ]),
         ));
     }
     write_json(&fx.stage.join("summary.json"), &summary);
 
-    // Run as a closed-world slice target selecting `src/`.
-    fs::write(
-        fx.repo.join(targets::REGISTRY),
-        "[mini-slice]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
-         tier = \"manual\"\nstate = \"bring-up\"\nonly = [\"src/\"]\n\
-         owned = [\"src\"]\nreadonly = [\"src/dep\"]\n",
-    )
-    .unwrap();
-    let mut opts = targets::migrate_options(
-        &fx.repo,
-        &targets::load(&fx.repo).unwrap()[0],
-        &RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-slice") },
-    );
-    opts.closed_world = true;
+    let opts = closed_world_slice_options(&fx);
     let mut buf = Vec::new();
     let env = fx.env();
     let rec = migrate::Record::ResultOnly(result_path(&fx.repo, "mini", "legacy", "acme"));
     let migrated = migrate::run_recorded(&fx.repo, "mini", &opts, &env, &rec, &mut buf).unwrap();
     let out = String::from_utf8(buf).unwrap();
     assert!(migrated.passed, "{out}");
-    // Verify the filtered database handed to `slip` left out `fast_asm.S` and kept C++ entries.
     let (work_dir, _) = migrated.kept.as_ref().expect("keep=true");
     let handed_db = fs::read_to_string(work_dir.join("compile_commands.json")).unwrap();
-    assert!(!handed_db.contains("fast_asm.S"), "filtered db must omit .S:\n{handed_db}");
+    assert!(handed_db.contains("fast_asm.S"), "filtered db must keep .S:\n{handed_db}");
     assert!(handed_db.contains("ok_tu.cpp"), "filtered db must keep C++:\n{handed_db}");
-    assert!(
-        out.contains("db_entries_left_out=1(not_a_compile)") && out.contains("fast_asm.S"),
-        "expected left-out log and result label:\n{out}"
-    );
+    assert!(out.contains("excluded src/fast_asm.S: clear (complete)"), "{out}");
     assert!(out.contains("assumptions=on"), "expected assumptions=on:\n{out}");
     let target_line = targets::line(&migrated.point, None);
-    assert!(target_line.contains("db_entries_left_out=1(not_a_compile)"), "{target_line}");
     assert!(target_line.contains("assumptions=on"), "{target_line}");
 
     // Also verify `assumptions=off(...)` surfaces on result lines when disabled.
@@ -8924,6 +8955,8 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
             written.clone();
         *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "old_spelling_aliases") = Value::Bool(target);
+        *edit_field(&mut summary, "alias_count") = Value::Int(if target { 3 } else { 0 });
         *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
         *edit_field(&mut summary, "rounds_run") = Value::Int(1);
         let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
@@ -8931,7 +8964,10 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(&mut rounds[0], "round") = Value::Int(1);
         *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
         write_json(&path, &summary);
-        let flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        let mut flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        if !target {
+            flags.push("--no-old-spelling-aliases".into());
+        }
         let mut out = Vec::new();
         let (result, history, prefix) = if target {
             let mut args = strs(&[
@@ -8968,7 +9004,11 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
-        assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
+        assert_eq!(cmd.contains(" --no-old-spelling-aliases"), !target, "{cmd}");
+        assert!(cmd.contains(" --site-ladders") && cmd.contains(" --judge-rounds 7"), "{cmd}");
+        let aliases =
+            format!("old_spelling_aliases={target} alias_count={}", if target { 3 } else { 0 });
+        assert!(line.contains(&aliases), "{line}");
         let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
         let table = if target {
             let histories = BTreeMap::from([("mini-all".into(), points)]);
@@ -8982,6 +9022,7 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert!(table.contains(&aliases), "{table}");
         assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
             assert_eq!(doc.get("written_declarations"), Some(&written));
@@ -9000,6 +9041,8 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         "--judge-rounds -2",
         "--judge-rounds 1 --judge-rounds 2",
         "--site-ladders --site-ladders",
+        "--no-old-spelling-aliases",
+        "--site-ladders --no-old-spelling-aliases --no-old-spelling-aliases",
         "--site-ladders --judge-rounds 0",
         "--judge-rounds 0 --site-ladders",
     ] {
@@ -9016,17 +9059,12 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
     );
 }
 
-/// WP-481 F2 (M8): `targets::run` closure path (`--no-tests`) leaves out `.S`
-/// entries excluded by `slip plan` from the closure database, logs each
-/// left-out path, and reports `db_entries_left_out=1(not_a_compile)` on
-/// the outcomes line, target line, and result JSON.
 #[test]
-fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
+fn wp499_target_run_closure_includes_assembly() {
     let fx = target_fixture();
     let asm = fx.layout.src.join("fast_asm.S");
     fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
     let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
-    let asm_idx = entries.len() as u64;
     entries.push(Value::Object(vec![
         ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
         (
@@ -9040,13 +9078,6 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
         ("file".to_owned(), Value::Str(asm.display().to_string())),
     ]));
     write_json(&fx.layout.database(), &Value::Array(entries));
-    stage_filter_plan_with_excluded(
-        &fx.stage,
-        asm_idx,
-        &asm,
-        Reason::NotACompile,
-        "input `fast_asm.S` is not a source file",
-    );
 
     let unit = |name: &str| fx.layout.src.join(name).display().to_string();
     let reply = fx.stage.join("file-api-reply");
@@ -9101,37 +9132,19 @@ fn wp481_target_run_closure_leaves_out_assembly_and_labels_output() {
     let passed = targets::run(&fx.repo, &opts, &env, &mut out);
     let transcript = String::from_utf8_lossy(&out).into_owned();
     assert!(passed.is_ok(), "{passed:?}\n{transcript}");
-    assert!(
-        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
-            && transcript.contains("left out (not_a_compile): fast_asm.S"),
-        "closure log must name left-out assembly entry:\n{transcript}"
-    );
-    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
-    assert!(
-        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
-        "outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
-    );
-    let tline = target_line(&out);
-    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target line: {tline}");
-    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
-    assert_eq!(
-        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
-        Some("db_entries_left_out=1(not_a_compile)"),
-        "{doc:?}"
-    );
+    assert_assembly_selected(&fx);
+}
+
+fn assert_assembly_selected(fx: &MigrateFixture) {
     let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
     let migrate_line = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
     let at = migrate_line.find(" --db ").unwrap() + " --db ".len();
     let filtered_db = fs::read_to_string(migrate_line[at..].split(' ').next().unwrap()).unwrap();
-    assert!(!filtered_db.contains("fast_asm.S"), "filtered db must omit .S:\n{filtered_db}");
+    assert!(filtered_db.contains("fast_asm.S"), "filtered db must keep .S:\n{filtered_db}");
 }
 
-/// WP-481 F2 (M9): `target_tests::run` closure path leaves out `.S` entries
-/// excluded by `slip plan`, logs each left-out path, and reports
-/// `db_entries_left_out=1(not_a_compile)` on the outcomes line, target
-/// line, and result JSON.
 #[test]
-fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
+fn wp499_target_tests_closure_includes_assembly() {
     let fx = target_fixture();
     let env = tests_fixture(
         &fx,
@@ -9141,7 +9154,6 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
     let asm = fx.layout.src.join("fast_asm.S");
     fs::write(&asm, ".text\n.globl fast_fn\nfast_fn:\n  ret\n").unwrap();
     let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
-    let asm_idx = entries.len() as u64;
     entries.push(Value::Object(vec![
         ("directory".to_owned(), Value::Str(fx.layout.build.display().to_string())),
         (
@@ -9155,13 +9167,6 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
         ("file".to_owned(), Value::Str(asm.display().to_string())),
     ]));
     write_json(&fx.layout.database(), &Value::Array(entries));
-    stage_filter_plan_with_excluded(
-        &fx.stage,
-        asm_idx,
-        &asm,
-        Reason::NotACompile,
-        "input `fast_asm.S` is not a source file",
-    );
     let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
     write_file_api_reply(
         &fx.stage.join("file-api-reply"),
@@ -9173,27 +9178,10 @@ fn wp481_target_tests_closure_leaves_out_assembly_and_labels_output() {
         ],
     );
 
-    let opts = target_options(&fx, "mini-tests");
+    let opts = RunOptions { keep: true, ..target_options(&fx, "mini-tests") };
     let (r, transcript) = tests_run(&fx, &env, &opts);
     assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
-    assert!(
-        transcript.contains("database filter: db_entries_left_out=1(not_a_compile)")
-            && transcript.contains("left out (not_a_compile): fast_asm.S"),
-        "target_tests log must name left-out assembly entry:\n{transcript}"
-    );
-    let outcomes = transcript.lines().find(|l| l.contains("outcomes (total=")).unwrap_or("");
-    assert!(
-        outcomes.contains("db_entries_left_out=1(not_a_compile)"),
-        "target_tests outcomes line must carry db_entries_left_out=1(not_a_compile):\n{transcript}"
-    );
-    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
-    assert_eq!(
-        get_field(&doc, "db_entries_left_out").and_then(Value::as_str),
-        Some("db_entries_left_out=1(not_a_compile)"),
-        "{doc:?}"
-    );
-    let tline = target_line(transcript.as_bytes());
-    assert!(tline.contains("db_entries_left_out=1(not_a_compile)"), "target_tests line: {tline}");
+    assert_assembly_selected(&fx);
 }
 
 /// WP-466. A written census cannot borrow the entity share, even when
@@ -9221,6 +9209,37 @@ fn wp466_written_share_uses_only_written_counts() {
     let mut out = Vec::new();
     assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
     assert!(String::from_utf8(out).unwrap().contains("moved=88.1%(37/42) moved_written=- "));
+}
+
+#[test]
+fn wp476_harness_checks_and_forwards_the_pass_limit() {
+    for flags in ["--passes 2", "--site-ladders --passes 0", "--passes 2 --passes 2 --site-ladders"]
+    {
+        let flags: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
+        let args = |base: &[&str]| [strs(base), flags.clone()].concat();
+        assert!(targets::parse_run_args(&args(&["mini"])).is_err());
+        assert!(parse_args(&args(&["mini", "--from", "a", "--to", "b"])).is_err());
+    }
+    let bare = strs(&["--site-ladders", "--passes", "-j", "1"]);
+    assert_eq!(
+        targets::parse_run_args(&[strs(&["mini"]), bare.clone()].concat()).unwrap().passes,
+        Some(2)
+    );
+    assert_eq!(
+        parse_args(&[strs(&["mini", "--from", "a", "--to", "b"]), bare].concat()).unwrap().1.passes,
+        Some(2)
+    );
+    let fx = target_fixture();
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+    *edit_field(&mut summary, "judge_rounds") = Value::Int(5);
+    write_json(&path, &summary);
+    let mut args = fixture_args(&fx, "1");
+    args.extend(strs(&["--passes", "2", "--site-ladders"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+    let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(calls.lines().any(|l| l.starts_with("migrate run ") && l.contains(" --passes 2")));
 }
 
 /// WP-480 r4 (F8): the F5 refusal is scoped strictly to `Status::Diagnosed`

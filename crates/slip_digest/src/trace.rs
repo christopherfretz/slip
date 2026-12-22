@@ -69,10 +69,12 @@ use std::sync::{Mutex, PoisonError};
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclFlags;
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
+use slip_model::overlay::Content;
+use slip_model::verdict::SourcePoint;
 
 use crate::keys::{Role, info};
 use crate::stream::{Armed, Hook, Recording, Stream, UNIT_TAG};
@@ -92,6 +94,8 @@ pub const WRITTEN_NAME: &str = "written name";
 /// Where the walk began to write a node of a unit's stream (§6.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
+    /// Byte offset in Kiln's expansion buffer, distinct from the stream offset.
+    pub source: Option<SourcePoint>,
     /// The stream's length when the walk began to write the node.
     pub offset: u64,
     /// The variant's name in Kiln's `ExprKind` or `StmtKind`; for a unit's
@@ -241,6 +245,7 @@ fn traces_into(
     }
     let unit_keys: HashSet<Digest> = written.iter().map(|u| u.key).collect();
     // The second writing of the parts of one owner is one run of its arms.
+    let mut buffers = HashMap::new();
     let mut parts: HashMap<DeclId, Vec<(Written, Recording)>> = HashMap::new();
     for u in written {
         if keys.binary_search(&u.key).is_err() {
@@ -275,7 +280,7 @@ fn traces_into(
             || (u.owner().is_none() && content(w, u.entity));
         let mut again = again;
         let fields = std::mem::take(&mut again.fields);
-        out(made(w, u, again, first_only, &unit_keys), fields);
+        out(made(w, u, again, first_only, &unit_keys, &mut buffers), fields);
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
     }
@@ -479,9 +484,23 @@ fn made(
     rec: Recording,
     first_only: bool,
     unit_keys: &HashSet<Digest>,
+    buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
-    let (file, line, column) = located(w, place(w, u));
-    let mut marks = vec![Mark { offset: 0, node: u.kind.name(), file, line, column }];
+    let loc = place(w, u);
+    let (file, line, column, mut source) = located(w, loc, buffers);
+    if let Some(point) = &mut source
+        && let Some(d) = u.entity
+        && w.ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::UsingDirective
+        && !loc.is_macro()
+        && let Some(extent) = w.ast.decl_extents.get(d)
+        && let Some(semi) = extent.semi()
+        && !semi.lo.is_macro()
+        && let Some((id, end)) = w.sm.offset_of(semi.lo)
+        && w.sm.offset_of(loc).is_some_and(|(f, lo)| f == id && lo < end)
+    {
+        point.directive = Some((u64::from(end) + 1, w.ns_refs.part.get(&d) == Some(&true)));
+    }
+    let mut marks = vec![Mark { source, offset: 0, node: u.kind.name(), file, line, column }];
     if !first_only {
         let mut names = Names::default();
         for &(offset, node) in &rec.marks {
@@ -497,8 +516,8 @@ fn made(
                 Hook::Decls(e) => (DECLARATIONS, entity_place(w, e)),
                 Hook::Name(loc) => (WRITTEN_NAME, loc),
             };
-            let (file, line, column) = located(w, loc);
-            marks.push(Mark { offset, node, file, line, column });
+            let (file, line, column, source) = located(w, loc, buffers);
+            marks.push(Mark { source, offset, node, file, line, column });
         }
     }
     let refs = rec
@@ -560,11 +579,29 @@ fn made_before_explicit_specialisation(w: &Walk<'_>, d: DeclId) -> bool {
 /// The subject path, line and column of `loc` taken to its outermost
 /// expansion, in the physical file (a `#line` directive does not move it:
 /// the place is for opening the file); empty, 0, 0 if it has none.
-fn located(w: &Walk<'_>, loc: Loc) -> (Vec<u8>, u64, u64) {
-    match w.sm.line_col(loc) {
-        Some(p) => ((w.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
-        None => (Vec::new(), 0, 0),
-    }
+fn located(
+    w: &Walk<'_>,
+    loc: Loc,
+    buffers: &mut HashMap<FileId, Content>,
+) -> (Vec<u8>, u64, u64, Option<SourcePoint>) {
+    let Some(p) = w.sm.line_col(loc) else { return (Vec::new(), 0, 0, None) };
+    let source = source_point(w.sm, loc, buffers).filter(|(file, _)| *file == p.file);
+    ((w.subject_path)(p.file), u64::from(p.line), u64::from(p.col), source.map(|(_, point)| point))
+}
+
+// Offsets refer to the decoded bytes. A replacement character can make this
+// identity differ from the raw input, in which case the judge cannot join it.
+fn source_point(
+    sm: &SourceManager,
+    loc: Loc,
+    buffers: &mut HashMap<FileId, Content>,
+) -> Option<(FileId, SourcePoint)> {
+    let (file, offset) = sm.offset_of(sm.expansion_loc(loc))?;
+    let buffer = *buffers.entry(file).or_insert_with(|| {
+        let bytes = sm.text(file).as_bytes();
+        Content { size: bytes.len() as u64, content: slip_model::hash::content_digest(bytes) }
+    });
+    Some((file, SourcePoint { offset: u64::from(offset), buffer, directive: None }))
 }
 
 /// The names of node kinds met in one trace, as Kiln's `Debug` prints the
@@ -713,6 +750,28 @@ int v = h(1);
             tokens: &[],
             owned_lists: false,
         }
+    }
+
+    #[test]
+    fn wp465_finding_point_matches_kilns_own_offset_and_buffer() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-buffer").unwrap();
+        let path = dir.join("pattern.h");
+        let raw = b"int a; /*\xff*/ int target = 0;\n";
+        std::fs::write(&path, raw).unwrap();
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).unwrap();
+        assert!(!sm.load_report(file).is_clean());
+        let offset = u32::try_from(sm.text(file).find("target").unwrap()).unwrap();
+        let loc = sm.loc(file, offset);
+        let (id, point) = source_point(&sm, loc, &mut HashMap::new()).unwrap();
+        assert_eq!(sm.offset_of(loc), Some((id, u32::try_from(point.offset).unwrap())));
+        assert_eq!(point.offset, 19);
+        assert_eq!(raw.windows(6).position(|w| w == b"target"), Some(17));
+        assert_ne!(point.buffer.content, slip_model::hash::content_digest(raw));
+        assert_eq!(
+            point.buffer.content,
+            slip_model::hash::content_digest(sm.text(file).as_bytes())
+        );
     }
 
     // The field logger starts only after the strict walk, and a

@@ -78,9 +78,11 @@ pub struct RootSegments {
     pub(super) first_cut: Option<MacroRootCut>,
 }
 
-/// A checked leading cut that reopens the macro-written chain under the new root.
+/// A leading cut that reopens the macro-written chain under the new root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MacroRootCut {
+    /// If set, only judging the resulting image may accept this cut.
+    pub proposed: bool,
     pub at: Loc,
     pub openings: Vec<DeclId>,
 }
@@ -134,6 +136,19 @@ pub struct MigratePlan {
     pub counters: Vec<Counter>,
     /// D-1 candidate offers collected by the harness on request.
     pub judge_sites: Vec<JudgeSite>,
+    /// Old-root qualified references at exact claim sites, for ladder repair.
+    pub old_names: BTreeSet<OldName>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct OldName {
+    pub path: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+    pub entity: Digest,
+    pub unit: Digest,
+    pub components: Vec<(u64, u64)>,
+    pub enumerator: Option<slip_model::designator::Designator>,
 }
 
 /// Site key in pre-indexed `FileId` space (remapped to sorted `edits.files`
@@ -178,6 +193,8 @@ pub struct MigrateClaimBuilder {
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
+    pub(super) site_ladders: bool,
+    pub(super) old_names: BTreeSet<OldName>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
@@ -206,6 +223,8 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            site_ladders: false,
+            old_names: BTreeSet::new(),
             judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),
@@ -974,8 +993,13 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         .map(|(reason, _)| Link::refused(Step::Block, reason.name()))
                         .collect();
                     let located = sites.name_token(ext.name, old_ident);
-                    let census_root =
-                        WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                    let census_root = WrapRoot {
+                        decl: d,
+                        file: open_file,
+                        path: &file_path,
+                        open_offset,
+                        propose_leading: false,
+                    };
                     let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
                     links.extend(census_after_block(
                         unit,
@@ -1014,6 +1038,17 @@ pub fn plan_blocks<L: BasisPartLoader>(
             keep_only = !mover_refusals.is_empty();
         }
 
+        // A joined definition owns this name. The map contributes no
+        // refusal or spelling at any of its individual invocations.
+        if ext.name.lo.is_macro()
+            && let Some(raw) =
+                basis.file_extension(&file_path, slip_model::migrate::body::BODY_OPENINGS)?
+            && slip_model::migrate::body::decode_offsets(&raw)
+                .map_err(|e| e.to_string())?
+                .contains(&open_offset)
+        {
+            continue;
+        }
         // Classify the root opening's name token (`ext.name`).
         let located = sites.name_token(ext.name, old_ident);
         let macro_cut = if needs_rename && !keep_only && ext.name.lo.is_macro() {
@@ -1037,7 +1072,15 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 return Err(unplanned_refusal(sm, open_file, &file_path, rf));
             }
             let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-            let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+            let root = WrapRoot {
+                decl: d,
+                file: open_file,
+                path: &file_path,
+                open_offset,
+                propose_leading: builder.site_ladders
+                    && decision.disposition == BlockDisposition::AllMovers
+                    && macro_cut.as_ref().is_some_and(|c| c.root.blocks.is_empty()),
+            };
             let mut assumptions = openings::PlacementAssumptions::default();
             let planned = plan_root_wraps(
                 unit,
@@ -1617,9 +1660,10 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
     basis: BasisLookup<'_, L>,
 ) -> MigratePlan {
     let judge_sites = builder.take_judge_sites();
+    let old_names = std::mem::take(&mut builder.old_names);
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    MigratePlan { edits, pins, consulted, counters, judge_sites }
+    MigratePlan { edits, pins, consulted, counters, judge_sites, old_names }
 }
 
 // ---------------------------------------------------------------------------

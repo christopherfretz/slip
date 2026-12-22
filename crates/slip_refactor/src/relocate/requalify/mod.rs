@@ -17,7 +17,7 @@ pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
 mod spell;
-mod udir;
+pub(super) mod udir;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -46,7 +46,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
-pub use udir::{VISIBILITY_NOTE, VisibilityArm};
+pub use udir::{VISIBILITY_NOTE, VisibilityArm, guarded_nomination};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -106,6 +106,8 @@ pub struct SiteProposal {
     /// `spell_<side> <namespace path>` with the path's inline and unnamed
     /// components removed.
     pub proposal: String,
+    /// Namespace-scope unit declared at this written name, if any.
+    pub declaration: Option<Digest>,
     /// The original binding of an emitted identifier keep.
     pub retained_spelling: Option<Digest>,
     /// Whether a declaration P0 found here breaks H in this observer (its π is
@@ -118,6 +120,10 @@ pub struct SiteProposal {
     /// overload sets on two sides (`contested_split`) from one entity with a
     /// declaration on each side (`contested_side`).
     pub found: Vec<(Option<Digest>, Side)>,
+    /// The entities of the found declarations, each with its π, sorted, without
+    /// duplicates: `first(strip_shadow(d))` in Kiln's terms. `found` has the
+    /// declaration lookup sees, a using-shadow included.
+    pub entities: Vec<(Option<Digest>, Side)>,
     /// Some found declaration lies in an opening the plan refuses (WP-253): π read
     /// there (`S`) is not the round's answer, and a contest at such a site is
     /// counted as `m4.rq.contested_refused` only.
@@ -130,6 +136,14 @@ pub struct SiteProposal {
     /// the site's head obligation (§3.4). A run whose accepted set replaces
     /// the site gives the overlay the obligation.
     pub head: Option<HeadProposal>,
+}
+
+impl SiteProposal {
+    /// The keys a decision about this name concerns: the entities it names, also
+    /// where lookup sees a using-declaration of one. Only an entity can be held.
+    pub fn concerns(&self) -> impl Iterator<Item = Digest> + '_ {
+        self.entities.iter().filter_map(|&(key, _)| key)
+    }
 }
 
 /// One landing's share of a head obligation (design macro-viability §3.4,
@@ -524,8 +538,22 @@ fn claim_sites(
             .collect();
         found.sort_unstable();
         found.dedup();
+        let mut entities: Vec<(Option<Digest>, Side)> = found_decls
+            .iter()
+            .map(|&d| {
+                let d = ast.first(ast.strip_shadow(d));
+                (keys.key_id(d).ok(), world.found_side(d).unwrap_or_else(|| world.side(d)))
+            })
+            .collect();
+        entities.sort_unstable();
+        entities.dedup();
         let found_refused = found_decls.iter().any(|&d| world.in_refused(d));
+        let declaration = ast.written_refs.declared(row.terminal).and_then(|d| {
+            let u = namespace_scope_unit(ast, keys, d);
+            unit_key(ast, unit.sm(), keys, file_cache, u)
+        });
         sites.push(SiteProposal {
+            declaration,
             path,
             lo,
             hi,
@@ -533,6 +561,7 @@ fn claim_sites(
             retained_spelling: None,
             found_breaks_h,
             found,
+            entities,
             found_refused,
             demanded: row.demanded.clone(),
             head: row.head.and_then(|h| {
@@ -1098,9 +1127,11 @@ mod tests {
             lo,
             hi: lo + 1,
             proposal: proposal.to_owned(),
+            declaration: None,
             retained_spelling: None,
             found_breaks_h,
             found: Vec::new(),
+            entities: Vec::new(),
             found_refused: false,
             demanded: Vec::new(),
             head: None,

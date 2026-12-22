@@ -62,24 +62,25 @@ use slip_model::agreement::Use;
 use slip_model::declared::Declared;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 
+fn options(rules: &RuleTable, rule_use: bool) -> Options<'_> {
+    Options {
+        rules,
+        // Every file owned (WP-110): §9.1's counts, as before ownership.
+        read_only: slip_digest::ReadOnly::NO_FILE,
+        existing: &[],
+        existing_local: &[],
+        existing_openings: &[],
+        detail: Detail::All,
+        names: true,
+        rule_use,
+        reach_net: false,
+        tokens: &[],
+        owned_lists: false,
+    }
+}
+
 fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
-    slip_digest::digest(
-        input,
-        &Options {
-            rules,
-            // Every file owned (WP-110): §9.1's counts, as before ownership.
-            read_only: slip_digest::ReadOnly::NO_FILE,
-            existing: &[],
-            existing_local: &[],
-            existing_openings: &[],
-            detail: Detail::All,
-            names: true,
-            rule_use,
-            reach_net: false,
-            tokens: &[],
-            owned_lists: false,
-        },
-    )
+    slip_digest::digest(input, &options(rules, rule_use))
 }
 
 /// What a case's `expect.txt` says.
@@ -155,6 +156,7 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         kept: Vec::new(),
         named: Vec::new(),
         named_more: [0; 3],
+        imports: Vec::new(),
         made: Vec::new(),
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
@@ -518,4 +520,121 @@ fn a_deep_stop_counts_the_same_in_every_order() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn check_import(source: &str, resolved: bool) {
+    check_import_with(source, true, resolved);
+}
+
+fn check_import_with(source: &str, record: bool, resolved: bool) {
+    use slip_model::migrate::MigrateRule;
+    common::on_walk_stack(|| {
+        let rules =
+            RuleTable::new(vec![MigrateRule::parse("acme", "legacy").unwrap().to_key_rule()])
+                .unwrap();
+        let files = [("main.cpp", source)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let pp = record.then(|| p.unit().pp_record().unwrap());
+                let on = slip_digest::digest_post(&input, &options(&rules, true), &[], None, pp);
+                assert_eq!(on.imports.len(), 1);
+                assert_eq!(on.imports[0].resolved, resolved, "{source}");
+                same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
+                // The walk of a site-ladders judge has the same evidence.
+                let ladder = slip_digest::records::digest_with_creations(
+                    &input,
+                    &options(&rules, true),
+                    &[],
+                    None,
+                    pp,
+                    &mut std::collections::BTreeMap::new(),
+                    (&[], &mut std::collections::BTreeSet::new()),
+                );
+                assert_eq!(ladder.imports, on.imports, "{source}");
+            },
+        )
+        .unwrap();
+    });
+}
+
+/// Kiln is asked which names a dependent object's class may hold. Without the
+/// preprocessing record it cannot be, and only names that are no such qualifier
+/// are evidence.
+#[test]
+fn wp557_first_name_of_a_dependent_member_access_is_no_evidence() {
+    let source = |body: &str| {
+        format!(
+            "namespace acme {{ struct Name {{ int m(); static const int v = 1; }}; }} \
+             namespace legacy {{ using ::acme::Name; {body} }}"
+        )
+    };
+    for (body, with_record, without) in [
+        ("int g() { return Name::v; }", true, false),
+        ("Name *g();", true, false),
+        ("template <class T> struct D : T { int g() { return this->Name::m(); } };", false, false),
+        ("template <class T> int g(T *p) { return p->Name::m(); }", false, false),
+        ("template <class T> void g(T &x) { x.Name::~Name(); }", false, false),
+        ("template <class T> int g(T t) { return t.legacy::Name::m(); }", true, true),
+        ("int g() { return legacy::Name::v; }", true, true),
+    ] {
+        check_import_with(&source(body), true, with_record);
+        check_import_with(&source(body), false, without);
+    }
+    let function =
+        "namespace acme { int f(); } namespace legacy { using ::acme::f; int g() { return f(); } }";
+    check_import_with(function, false, true);
+}
+
+/// The class is looked up in at instantiation, and the import only when the
+/// class has no such name. Kiln records no lookup of the qualifier for the
+/// specialization, so the import stays without evidence.
+#[test]
+fn wp557_instantiation_gives_a_dependent_member_qualifier_no_row() {
+    for (alias, base) in
+        [("struct Name { int m(); };", "Name"), ("struct S { int m(); }; using Name = S;", "S")]
+    {
+        let source = format!(
+            "namespace acme {{ {alias} }} namespace legacy {{ using ::acme::Name; \
+             template <class T> struct D : T {{ int g() {{ return this->Name::m(); }} }}; }} \
+             struct Y : acme::{base} {{}}; int k(legacy::D<Y> d) {{ return d.g(); }}"
+        );
+        check_import(&source, false);
+    }
+}
+
+#[test]
+fn wp512_only_the_selected_overload_supplies_a_lookup() {
+    check_import(
+        "namespace acme { void f(int); } namespace legacy { using ::acme::f; void f(double); } void g() { legacy::f(1.5); }",
+        false,
+    );
+}
+
+#[test]
+fn wp512_qualified_dependent_call_uses_only_the_selected_route() {
+    for (arg, resolved) in [("1.5", false), ("1", true)] {
+        let source = format!(
+            "namespace acme {{ inline int f(int) {{ return 1; }} }}
+             namespace legacy {{ using ::acme::f; inline int f(double) {{ return 2; }}
+             template<class T> int call(T x) {{ return legacy::f(x); }} }}
+             int g() {{ return legacy::call({arg}); }}"
+        );
+        check_import(&source, resolved);
+    }
 }

@@ -70,6 +70,10 @@ mod wp475_determinate;
 mod wp484_prototypes;
 #[path = "verify/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
+#[path = "verify/wp512_created.rs"]
+mod wp512_created;
+#[path = "verify/wp557_import_evidence.rs"]
+mod wp557_import_evidence;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -903,12 +907,8 @@ fn s2_3_relocate_into_a_parent_of_the_post_image() {
     }
 }
 
-// spec/verify.md §2.2, §7.1 `exemptions`: a change declared `changed`
-// through `slip declare` (no rule, so the report is M1's and can say
-// `verified`): verified with the file, status 0, the exemption used by the
-// one observer that needed it; not verified without it. The job's
-// `post.declared` is the published container: the verdict's `used` holds
-// the key.
+// The declaration permits the whole change by outcome. The strict
+// verdict and exit status still tell the caller it needs an outcome check.
 #[test]
 fn s2_2_exemption_through_the_whole_path() {
     let f = two_units("exemption");
@@ -938,7 +938,9 @@ fn s2_2_exemption_through_the_whole_path() {
     let mut with = img.clone();
     with.extend(["--declared", "c.decl"]);
     let (out, report) = f.verify_report(&plan, &with);
-    assert_verdict(&out, &report, "verified");
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(str_at(&report, "outcome_verdict"), "verified_by_outcome");
+    assert_eq!(out.value("outcome_verdict"), Some("verified_by_outcome"));
     assert_eq!(states(&report), [2, 0, 0, 0, 0, 0, 0]);
     let ex = get(&report, "exemptions").as_array().unwrap();
     assert_eq!(ex.len(), 1);
@@ -947,6 +949,8 @@ fn s2_2_exemption_through_the_whole_path() {
         ("changed", key.to_string().as_str())
     );
     assert_eq!(u64_at(&ex[0], "observers"), 1);
+    assert_eq!(str_at(&ex[0], "scope"), "whole_entity");
+    assert!(out.stdout.contains("declared whole_entity"));
     assert_eq!(
         out.value("exemption"),
         Some(format!("changed {} observers 1", &key.to_string()[..16]).as_str())
@@ -1575,7 +1579,7 @@ fn s2_1_rule_naming_a_dependency_entity_matches_nothing() {
 // part (`dep/old.h`, A4 + C2), neither reference is whole for `old`, so
 // both still fail closed without declarations, and declaring `changed L`,
 // `removed <using_directive old>`, `created <using_directive fresh>`
-// verifies.
+// verifies by outcome through the declared alias.
 #[test]
 fn wp140_redirected_references_declared() {
     // Part 1 (WP-143 turnover): no dependency `old` -> verifies without
@@ -1607,7 +1611,7 @@ fn wp140_redirected_references_declared() {
 
     // Part 2 (A4 + C2): `old` also has a dependency part -> fails closed
     // without declarations; declaring `changed L` and the directive's
-    // removal/creation verifies.
+    // removal/creation verifies by outcome.
     let f = Fixture::new("wp140-references-both-deps");
     f.both("dep/d.h", "namespace fresh { struct D {}; }\n");
     f.both("dep/old.h", "namespace old { int dep_fn(); }\n");
@@ -1650,7 +1654,9 @@ fn wp140_redirected_references_declared() {
     let out = declare(&f, &plan, "t.txt", &extra);
     assert_eq!(out.code(), Some(0), "{out:?}");
     let (out, report) = f.verify_report(&plan, &with);
-    assert_verdict(&out, &report, "verified");
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(str_at(&report, "outcome_verdict"), "verified_by_outcome");
+    assert!(groups(&report).is_empty());
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
 }
 

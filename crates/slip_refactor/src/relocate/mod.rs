@@ -6,6 +6,7 @@
 //! a basis, or another observer, and nothing here writes edit claims.
 
 pub mod blocks;
+mod body;
 pub mod chains;
 mod defined;
 mod destination;
@@ -242,7 +243,14 @@ pub fn extract_with_declarations(
         bqual_unattributed,
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let mut written_friends = BTreeSet::new();
+    let mut ties = decl_only_ties(
+        unit,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        written.is_some().then_some(&mut written_friends),
+    )?;
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mut hold_rows =
@@ -313,6 +321,9 @@ pub fn extract_with_declarations(
     }
 
     let root_name = rule.from.last().expect("validated migration root");
+    for (file, uses) in body::collect(unit, root_name, &mut keys, &mut ns_cache, &mut file_cache) {
+        by_file.entry(file).or_default().push(slip_model::migrate::body::BodyUse::row(&uses));
+    }
     for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
         let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
         by_file.entry(file).or_default().push(row);
@@ -342,8 +353,14 @@ pub fn extract_with_declarations(
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
     if let Some(bytes) = written {
-        *bytes =
-            wrap::written_declarations(unit, &mut keys, &mut ns_cache, ownership, subject_path);
+        *bytes = wrap::written_declarations(
+            unit,
+            &mut keys,
+            &mut ns_cache,
+            ownership,
+            subject_path,
+            written_friends,
+        );
     }
     Ok(ObserverFacts {
         rule: rule.clone(),
@@ -371,8 +388,16 @@ fn decl_only_ties(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    written: Option<&mut BTreeSet<(Digest, Digest)>>,
 ) -> Result<FriendTies, String> {
     let mut ties = friend_ties(unit, keys, ns_cache, file_cache)?;
+    // Only the original friend links denote declarations written in
+    // the class. Block-scope declarations also populate by_class.
+    if let Some(snapshot) = written {
+        for (&class, friends) in &ties.by_class {
+            snapshot.extend(friends.iter().map(|&friend| (friend, class)));
+        }
+    }
     block_scope_ties(unit, keys, ns_cache, file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
     Ok(ties)
@@ -421,7 +446,7 @@ fn discover_members(
     let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, None)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
     let (members, _) = members::collect(

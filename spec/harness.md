@@ -1659,12 +1659,12 @@ directory exists (so generated files in the build tree are marked rebuilt).
 `--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
-1. **coverage**: every database entry excluded by the plan matches the
-   corpus's **expected excluded entries** (§8.1, empty for `llvm`), and
-   every observer of the plan has map outcome `ok`, except the corpus's
-   **expected unparsed observers** (§8.1, §8.7), which must have their
-   listed non-`ok` outcomes (read from the store's map phase run record
-   and its shards);
+1. **coverage**: the plan matches the corpus's **expected excluded
+   entries** (§8.1, empty for `llvm`) and may also exclude entries for
+   `not_a_compile` (`spec/cdb.md` §5). Every plan observer has map outcome
+   `ok`, except the corpus's **expected unparsed observers** (§8.1, §8.7),
+   which must have their listed non-`ok` outcomes (read from the store's
+   map phase run record and its shards).
 2. **state**: the state is `--expect` (default `verified_with_residue` or
    `verified`);
 3. **determinism**: `slip reduce` run again over the same shards gives the
@@ -1804,9 +1804,15 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `plan.excluded` against the corpus's `expected_excluded` list (§8.1,
   paths relative to `src/`), and verifies each plan observer's map shard
   against the run record (`invariants::side`) and `expected_unparsed`
-  (§8.1, paths relative to `src/`). `ok` when the excluded entries match
-  `expected_excluded` with their exact reasons and the non-`ok` plan
-  observers match `expected_unparsed` with their exact outcomes
+  (§8.1, paths relative to `src/`). Each listed path must be excluded for
+  its exact reason. Additional exclusions are allowed only for the plan's
+  `not_a_compile` reason. The check prints `excluded <path>: not_a_compile`
+  for every such entry in plan order, including listed entries and repeated
+  paths. This inventory does not use the failure limit. The check appends
+  `, <n> not_a_compile` to its detail on success and failure, including
+  zero, both on the check line and in the result file's `checks` array.
+  With those exclusions accounted for, the check is `ok` when the non-`ok`
+  plan observers match `expected_unparsed` with their exact outcomes
   (`<ok> of <total> observer|observers ok`, with `(<u> expected unparsed)`
   and/or `(<x> expected excluded)` when those lists are non-empty).
   `FAIL` otherwise, printing up to 10 failing entries (with a trailing
@@ -2037,6 +2043,87 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   round before publication so a failed publication retains its diagnostic
   record. On a completed run without changes, replace the final record
   with the published counts.
+
+  **Old spellings ([WP-511](landed/migrate/WP-511.md)).** With site
+  ladders, the summary and harness line include `old_spelling_aliases`
+  (enabled by default) and `alias_count` (distinct published named imports
+  for old spellings). Pass `--no-old-spelling-aliases` with
+  `--site-ladders` to disable that repair. The per-round
+  `site_ladders.aliases` lists its insertions and their requesting sites.
+
+  **Ladder counts (WP-495, WP-501).** For each owned unit in a published
+  image, use the declarations in the final post-image judgment. The unit
+  moved if the judgment saw it in the destination namespace and every
+  observation of the unit agrees. Its namespace is the semantic namespace
+  of its declaration, using the judge's namespace identities under the
+  migration rule. If the first declaration is a block-scope function or
+  an `extern` variable at block scope, Kiln records the enclosing function
+  as its immediate parent. Use the innermost semantic namespace that
+  Kiln reports as the target of that declaration.
+  Its key is the judge's corresponding unit key, scoped
+  by file for local entities. This includes instantiated friends. Part
+  records are not declarations. Repeated sightings in one or more
+  commands contribute one unit. The final comparison of a composed or
+  replayed image takes precedence over the intermediate counts. Its
+  placement evidence also determines the last round's `placement_missing`
+  flag. A verified identity and an abandoned pass count no movers.
+
+  Each ladder comparison takes these observations from the existing
+  digest walk. A temporary, uncapped table per observer stores the plan
+  and exact verify shard ids, a row count and one sorted key and side
+  per unit in either namespace (33 bytes per row). The coordinator
+  combines sides by conjunction. The table has the same lifetime and
+  attempt, observer, round and image checks as the diagnostic files.
+  An absent, stale or incomplete table gives no positive evidence of
+  movement. The round reports `placement_missing` and unexplained stays
+  remain visible. This evidence cannot change selection, verification
+  or publication. Ordinary runs do not collect or emit it.
+
+  Separately, audit the applied spans against each opening or leading
+  cut and each qualified declarator outside the openings. A kept
+  declarator can follow its moved binding. A binding through a
+  using-declaration counts as the entity it introduces, which a kept
+  name follows (RQ-24). A class opening writes the
+  friends declared in its text, including those defined later at
+  namespace scope. The ladder's written declaration data records these
+  friend and class keys separately from the physical definition links.
+  A qualified member definition can propagate the class's outside status
+  to a friend without declaring it again. Credit the opening only if the
+  friend and class share that opening and the class is outside in the
+  same file. A block-scope declaration ties its entity to the writer of
+  the enclosing function but grants no such exemption. Require a separate
+  write for each actual qualified declarator.
+  For a macro opening join the invocation file, offset and delivered
+  unit key to the token in the replacement list, even if the definition
+  is in a different file.
+  The round's `site_ladders.moved_without_span` lists moved keys for
+  which this audit finds incomplete coverage. A missing span neither
+  proves a stay nor identifies a refutation. The checked plan retains
+  its own `plan_movers` and `plan_stayers` counts in the ladder report.
+
+  `stayer_census.rows` lists every stayer in key order with its name,
+  key and rule. The histogram `by_rule` counts these labels. A pin has
+  its recorded evidence under its key, and a rejected reader has its
+  withdrawal record. A `-:rung_zero` row has a `finding_id` naming the
+  map round and the zero-based indices of the site and refutation in
+  that round's `site_ladders.sites[site].refutations[refutation]`.
+  Only a recorded refutation of a nonzero choice can supply this reason.
+  In the report it takes precedence over a generic unpinned base hold.
+  Specific and shared holds keep their reasons. This does not change
+  the hold, its source location, the published image or the partition.
+  A stayer without a recorded cause is `-:unexplained`. Its count
+  appears in `stayer_census.unexplained` and a nonzero count prints a
+  census defect line. The summary, round and printed percentage all
+  describe the same partition. A verified identity and an abandoned
+  pass have no movers and retain their ladder causes.
+
+  For a published nonidentity image, the reported movers are the
+  owned units outside the reconciled holds. Compare them with the
+  applied set after reconciliation against the final placement
+  observations. A missing span is audited separately as above.
+  Check that movers and stayers partition the owned units. On disagreement
+  the run prints counts and differing keys and exits with status 70
+  before writing the round record, summary or final patch.
 
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.
@@ -2483,16 +2570,14 @@ in `verified_by_outcome`.
     their `directory`, is a selected unit, byte for byte and in order, written
     as `compile_commands.json` in the run's work directory and passed as
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
-    Closure units with no database entry are printed and recorded. Until Kiln's
-    preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`),
-    the slice and closure database filters run `slip plan` on the unfiltered
-    compilation database and leave out only the entries that `slip plan`
-    excludes with `not_a_compile` or `unsupported_language` (matched by entry
-    index), log every left-out path, and append
-    `db_entries_left_out=<n>(<reason>)` to the result line (zero entries left
-    out produces no output); every entry `slip plan` keeps (or excludes for any
-    other reason) is retained. When placement assumptions are requested, result
-    lines also carry `assumptions=on` or
+    Closure units with no database entry are printed and recorded.
+    Both slice and closure selection pass every selected command to the
+    survey. For each excluded entry the harness prints its path and class
+    from the summary. `clear` and `touches_run` indicate complete records.
+    `incomplete` and `not_preprocessable` disable placement assumptions.
+    When placement assumptions are requested, result
+    lines also carry `assumptions=on(withheld <n> files, <n> macros)`
+    with the distinct counts from `spec/migrate.md` §9.2 or
     `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.

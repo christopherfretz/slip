@@ -54,7 +54,7 @@ fn wp553_ordinary_gate_lists_the_group_without_clearing_a_nomination() {
     listed(&summary, &["/a.cpp"]);
 }
 
-fn strict(tag: &str, judge: &str, shared: bool) {
+fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
     let root = test_root(tag);
     let uses = "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n";
     let q = format!("{Q}#define OMIT\n#include \"uses.h\"\n");
@@ -68,7 +68,7 @@ fn strict(tag: &str, judge: &str, shared: bool) {
             ("own.h", OWN_YAML),
             ("uses.h", if shared { uses } else { USES }),
             ("a.cpp", &pending()),
-            ("dep/observe.h", SKIPPED),
+            ("dep/observe.h", &SKIPPED.repeat(openers)),
             ("b.cpp", B),
             ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
             ("q.cpp", if shared { &q } else { Q }),
@@ -111,22 +111,31 @@ fn strict(tag: &str, judge: &str, shared: bool) {
     } else {
         "+namespace acme::detail"
     }));
-    listed(&summary, &["/a.cpp"]);
+    if openers == 1 {
+        listed(&summary, &["/a.cpp"]);
+    } else {
+        listed_twice(&summary);
+    }
 }
 
 #[test]
 fn wp553_withdrawn_reader_keeps_its_tier_and_lists_the_group() {
-    strict("wp553-withdrawn", "0", false);
+    strict("wp553-withdrawn", "0", false, 1);
+}
+
+#[test]
+fn wp553_withdrawn_reader_keeps_both_applied_openers_and_its_tier() {
+    strict("wp553-withdrawn-two", "0", false, 2);
 }
 
 #[test]
 fn wp553_withdrawn_reader_after_a_judged_choice() {
-    strict("wp553-judged", "4", false);
+    strict("wp553-judged", "4", false, 1);
 }
 
 #[test]
 fn wp553_shared_writer_retry_lists_only_the_final_group() {
-    strict("wp553-shared", "0", true);
+    strict("wp553-shared", "0", true, 1);
 }
 
 #[test]
@@ -147,12 +156,16 @@ fn wp553_ladder_lists_each_opener_and_keeps_a_deferred_reader_unverified() {
     let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
     assert_eq!(get_u64(gate, "unverified"), Some(1));
     assert!(rows(&summary, "refutations").is_empty());
-    let carried = rows(&summary, "carried_pending");
-    assert_eq!(get_u64(&summary, "carried_pending_count"), Some(2));
+    listed_twice(&summary);
+}
+
+fn listed_twice(summary: &Value) {
+    let carried = rows(summary, "carried_pending");
+    assert_eq!(get_u64(summary, "carried_pending_count"), Some(2));
     assert_eq!(get_u64(summary.get("carried_pending_by_cause").unwrap(), CAUSE), Some(2));
     assert_eq!(carried.len(), 2);
     for (row, line) in carried.iter().zip([1, 4]) {
-        assert_eq!(row.get("observer"), unit(&summary, "/a.cpp").get("observer"));
+        assert_eq!(row.get("observer"), unit(summary, "/a.cpp").get("observer"));
         assert_eq!(get_u64(row.get("place").unwrap(), "line"), Some(line));
         assert_eq!(rows(row, "causes"), [Value::Str(CAUSE.into())]);
     }

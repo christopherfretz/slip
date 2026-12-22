@@ -4,13 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::spelling::Requirement;
-use slip_model::edits::{Piece, Place, Stance};
+use slip_model::edits::{Piece, Place, Stance, tiers};
 use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
 use slip_model::transform::is_file_path;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Digest, FileRef, Shard};
+use slip_model::{Digest, FileRef, Observer, Shard};
 use slip_reduce::ClaimAlternative;
+use slip_refactor::relocate::requalify::recheck::{
+    self, DefinitionSite, Failure as RecheckFailure,
+};
 use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
 };
@@ -85,7 +88,10 @@ fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
+fn decode(
+    bytes: &[u8],
+    pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
+) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
     let mut offers = Vec::new();
@@ -145,12 +151,41 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
         }
         offers.push(Offer { site, original, start, candidates });
     }
+    while d.remaining() != 0 {
+        let path = d.bytes().map_err(wire_error)?;
+        if !is_file_path(path) {
+            return Err("invalid paste evidence path".into());
+        }
+        let offsets = pasted.entry(path.to_vec()).or_default();
+        for _ in 0..d.count().map_err(wire_error)? {
+            let offset = u32::try_from(d.uv().map_err(wire_error)?)
+                .map_err(|_| "paste offset exceeds u32")?;
+            offsets.insert(offset);
+        }
+    }
     d.finish().map_err(wire_error)?;
     Ok(offers)
 }
 
+type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
+
+// Even a named failure belongs to this round only on identical inputs.
+fn checked_keys(
+    status: slip_model::Status,
+    inputs: Option<&[FileRef]>,
+    original: Option<&[FileRef]>,
+    answer: Option<DefinitionKeys>,
+) -> DefinitionKeys {
+    if status != slip_model::Status::Ok || inputs.is_none() || inputs != original {
+        return Err(RecheckFailure::Unavailable);
+    }
+    answer.unwrap_or(Err(RecheckFailure::Unavailable))
+}
+
 #[derive(Default)]
 pub(super) struct Offers {
+    pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    arguments: BTreeSet<(Site, Digest)>,
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
@@ -189,7 +224,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw)? {
+        for offer in decode(raw, &mut self.pasted)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -200,12 +235,21 @@ impl Offers {
             let at = edits.claims.partition_point(|c| (c.file, c.lo, c.hi) < range);
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
-            if !claims.next().is_some_and(|c| c.stance == offer.original && c.tiers == 1)
+            let Some(claim) = claims.next() else { continue };
+            // The mapper emits a T1 offer only for a refused stringized
+            // argument after checking every landing. Still match the
+            // original stance and unique range against this shard.
+            let argument = claim.tiers == tiers::T1;
+            if claim.stance != offer.original
+                || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()
             {
                 // A later claim with this site's coordinates won or added a
                 // second reading. Keep ordinary agreement for that site.
                 continue;
+            }
+            if argument {
+                self.arguments.insert((offer.site.clone(), shard.observer));
             }
             self.by_site.entry(offer.site.clone()).or_default().insert(shard.observer, offer);
         }
@@ -547,10 +591,20 @@ impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, readers) in &self.by_site {
-            for offer in readers.values() {
-                if offer.original == Stance::Keep {
-                    // A reader proposing no change contributes only its
-                    // comparison. Do not turn its backups into a write.
+            let pasted = self
+                .pasted
+                .get(&site.file.path)
+                .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
+            for (&reader, offer) in readers {
+                // Exclude only the additional T1 offer. An existing mapped
+                // write or a file spelling still goes to the full judge.
+                if pasted && self.arguments.contains(&(site.clone(), reader)) {
+                    proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
+                    continue;
+                }
+                if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
+                    // Uncontested keeps are comparison points. A refused
+                    // site may also use another reader's alternatives.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
                     continue;
                 }
@@ -583,10 +637,51 @@ impl Offers {
         rule: &slip_model::migrate::MigrateRule,
         live: &BTreeSet<Digest>,
         affected: &BTreeSet<Digest>,
-    ) -> crate::commands::Result<bool> {
+    ) -> crate::commands::Result<Option<RecheckFailure>> {
         use crate::commands::Failure;
         use slip_model::Phase;
-        use slip_refactor::relocate::requalify::recheck;
+        self.recheck_readers(basis.selected, affected, |observer, sites| {
+            let mut parse = slip_kiln::ParseOptions::default();
+            parse.written = true;
+            parse.pp_record = true;
+            parse.odr_uses = true;
+            let entries = basis
+                .pass
+                .and_then(|p| p.bank)
+                .map(super::passes::Bank::entries)
+                .unwrap_or_default();
+            parse.overlay = &entries;
+            let (shard, answer) =
+                slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
+                    recheck::recheck_definitions(unit, rule, live, sites)
+                })
+                .map_err(Failure::Input)?;
+            let original = basis
+                .store
+                .read_shard(&basis.plan_id, Phase::Map, basis.round, &observer.id)
+                .map_err(|e| crate::commands::store_failure(basis.store.root(), &e))?
+                .map(|bytes| Shard::from_bytes(&bytes))
+                .transpose()
+                .map_err(|e| Failure::Input(e.to_string()))?;
+            let keys = checked_keys(
+                shard.outcome.status,
+                shard.inputs.as_deref(),
+                original.as_ref().and_then(|s| s.inputs.as_deref()),
+                answer,
+            );
+            Ok((shard.inputs.unwrap_or_default(), keys))
+        })
+    }
+
+    fn recheck_readers(
+        &mut self,
+        selected: &[Observer],
+        affected: &BTreeSet<Digest>,
+        mut read: impl FnMut(
+            &Observer,
+            &BTreeSet<DefinitionSite>,
+        ) -> crate::commands::Result<(Vec<FileRef>, DefinitionKeys)>,
+    ) -> crate::commands::Result<Option<RecheckFailure>> {
         let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
         for (site, offers) in &self.by_site {
             for (&reader, offer) in offers {
@@ -601,49 +696,43 @@ impl Offers {
                 }
             }
         }
-        for observer in basis.selected {
+        let mut updates = Vec::new();
+        for observer in selected {
             let Some(sites) = requests.get(&observer.id) else { continue };
-            let mut parse = slip_kiln::ParseOptions::default();
-            parse.written = true;
-            parse.pp_record = true;
-            parse.odr_uses = true;
-            let (shard, answer) =
-                slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
-                    recheck::recheck_definitions(unit, rule, live, sites)
-                })
-                .map_err(Failure::Input)?;
-            let original = basis
-                .store
-                .read_shard(&basis.plan_id, Phase::Map, basis.round, &observer.id)
-                .map_err(|e| crate::commands::store_failure(basis.store.root(), &e))?
-                .map(|bytes| Shard::from_bytes(&bytes))
-                .transpose()
-                .map_err(|e| Failure::Input(e.to_string()))?;
-            if shard.outcome.status != slip_model::Status::Ok
-                || shard.inputs.is_none()
-                || shard.inputs != original.and_then(|s| s.inputs)
-            {
-                return Ok(false);
-            }
-            let Some(Ok(keys)) = answer else { return Ok(false) };
+            let (files, keys) = read(observer, sites)?;
+            let keys = match keys {
+                Ok(keys) => keys,
+                Err(error) => return Ok(Some(error)),
+            };
             for at in sites {
-                let Some(&key) = keys.get(at) else { return Ok(false) };
-                let Some(files) = &shard.inputs else { return Ok(false) };
+                let Some(&key) = keys.get(at) else { return Ok(Some(RecheckFailure::Unavailable)) };
                 let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
-                    return Ok(false);
+                    return Ok(Some(RecheckFailure::Unavailable));
                 };
                 let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
-                let offer = self
-                    .by_site
-                    .get_mut(&site)
-                    .and_then(|offers| offers.get_mut(&observer.id))
-                    .expect("requested reading");
-                for candidate in &mut offer.candidates {
-                    candidate.expected.key = key;
-                }
+                updates.push((site, observer.id, key));
             }
         }
-        Ok(true)
+        // All affected readers must describe one movement. A late failure
+        // leaves the last successful set of offers intact.
+        for (site, reader, key) in updates {
+            let offer = self
+                .by_site
+                .get_mut(&site)
+                .and_then(|offers| offers.get_mut(&reader))
+                .expect("requested reading");
+            for candidate in &mut offer.candidates {
+                candidate.expected.key = key;
+            }
+        }
+        Ok(None)
+    }
+
+    /// A retirement consumes a candidate-only slot. Such a slot requires
+    /// an offer from that observer at the site. Rechecking definitions
+    /// changes expected keys, never the set of offers.
+    pub(super) fn offered_readings(&self) -> u64 {
+        self.by_site.values().fold(0, |n, offers| n.saturating_add(offers.len() as u64))
     }
 
     pub(super) fn sweep_choices<'a>(
@@ -690,6 +779,151 @@ impl Offers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp471_only_a_refusal_activates_the_keep_readers_alternative() {
+        use slip_model::edits::Reason;
+        use slip_reduce::ladder::{Base, Proposals};
+
+        let site = Site {
+            file: FileRef { path: b"/src/shared.h".to_vec(), size: 1, content: Digest([1; 32]) },
+            lo: 0,
+            hi: 1,
+        };
+        let expected = ExpectedBinding {
+            key: Digest([2; 32]),
+            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+        };
+        let write = JudgeAction::Replace(b"::acme::f".to_vec());
+        let keep = Offer {
+            site: site.clone(),
+            original: Stance::Keep,
+            start: JudgeRung::Keep,
+            candidates: vec![
+                Candidate {
+                    rung: JudgeRung::Keep,
+                    action: JudgeAction::Keep,
+                    expected,
+                    certified: true,
+                },
+                Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: write.clone(),
+                    expected,
+                    certified: false,
+                },
+            ],
+        };
+        let mut offers = Offers::default();
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        // The second reader supplies only a refusal. Its shard has no replacement bytes.
+        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
+        {
+            let mut proposals = Proposals::default();
+            proposals.observe(site.physical(), &[expected.key], reason);
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn wp465_named_failure_is_evidence_only_for_the_original_successful_inputs() {
+        use slip_model::Status;
+        let file = FileRef { path: b"/shared.h".to_vec(), size: 8, content: Digest([4; 32]) };
+        let files = [file.clone()];
+        let changed = [FileRef { content: Digest([1; 32]), ..file }];
+        let named = RecheckFailure::Unit(Digest([9; 32]));
+        for (status, read, original) in [
+            (Status::Failed, Some(files.as_slice()), Some(files.as_slice())),
+            (Status::Ok, None, None),
+            (Status::Ok, Some(changed.as_slice()), Some(files.as_slice())),
+            (Status::Ok, Some(files.as_slice()), None),
+        ] {
+            assert_eq!(
+                checked_keys(status, read, original, Some(Err(named))),
+                Err(RecheckFailure::Unavailable)
+            );
+        }
+        let check = |answer| checked_keys(Status::Ok, Some(&files), Some(&files), answer);
+        assert_eq!(check(None), Err(RecheckFailure::Unavailable));
+        assert_eq!(check(Some(Err(named))), Err(named));
+    }
+
+    #[test]
+    fn wp465_late_recheck_failure_leaves_every_reader_at_the_previous_movement() {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-readers").unwrap();
+        let tree =
+            slip_kiln::tree::Tree::new(&scratch, "shared", &[("a.cpp", b""), ("b.cpp", b"")])
+                .unwrap();
+        let readers = ["a.cpp", "b.cpp"].map(|f| tree.observer(f, "c++20", &[]));
+        let ids = BTreeSet::from([readers[0].id, readers[1].id]);
+        let site = Site {
+            file: FileRef { path: b"/header.h".to_vec(), size: 3, content: Digest([2; 32]) },
+            lo: 0,
+            hi: 1,
+        };
+        let initial = Digest([1; 32]);
+        let candidate = Candidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            certified: false,
+            expected: ExpectedBinding {
+                key: initial,
+                requirement: Requirement::DefinitionCandidates,
+            },
+        };
+        let offer = Offer {
+            site: site.clone(),
+            start: JudgeRung::Keep,
+            original: Stance::Refuse,
+            candidates: vec![candidate.clone(), candidate],
+        };
+        let mut offers = Offers::default();
+        offers.by_site.insert(site.clone(), ids.iter().map(|&id| (id, offer.clone())).collect());
+        let check = |offers: &Offers, want| {
+            assert!(
+                offers.by_site[&site]
+                    .values()
+                    .flat_map(|o| &o.candidates)
+                    .all(|c| c.expected.key == want)
+            );
+        };
+        let failed = RecheckFailure::Unit(Digest([7; 32]));
+        let next = Digest([5; 32]);
+        let mut seen = Vec::new();
+        for retry in [false, true] {
+            let result = offers
+                .recheck_readers(&readers, &ids, |reader, sites| {
+                    seen.push(reader.id);
+                    let key = if retry { next } else { Digest([3; 32]) };
+                    let answer = if !retry && reader.id == readers[1].id {
+                        Err(failed)
+                    } else {
+                        Ok(sites.iter().cloned().map(|s| (s, key)).collect())
+                    };
+                    Ok((vec![site.file.clone()], answer))
+                })
+                .unwrap();
+            assert_eq!(result, (!retry).then_some(failed));
+            check(&offers, if retry { next } else { initial });
+        }
+        let [a, b] = [readers[0].id, readers[1].id];
+        assert_eq!(seen, [a, b, a, b]);
+        let missing = offers
+            .recheck_readers(&readers, &ids, |_, _| {
+                Ok((vec![site.file.clone()], Ok(BTreeMap::new())))
+            })
+            .unwrap();
+        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        let missing = offers
+            .recheck_readers(&readers, &ids, |_, sites| {
+                Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
+            })
+            .unwrap();
+        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        check(&offers, next);
+    }
 
     #[test]
     fn header_ladder_requires_one_action_for_every_reader() {
@@ -908,9 +1142,9 @@ mod tests {
             pending_sites: None,
             pins: None,
             cmdline_skipped: None,
+            token_homes: None,
             read_only_cuts: None,
             made_by: None,
-            token_homes: None,
             by_outcome: None,
             causes: None,
             blame: None,
@@ -1039,83 +1273,6 @@ mod tests {
         assert!(!pass.accepted(true));
         let mut choice = choice;
         assert!(!choice.review(SiteAnswer::Unobserved));
-    }
-
-    #[test]
-    fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
-        use super::super::{issues, publication};
-        use slip_model::Status;
-        use slip_model::declared::Declared;
-        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
-        use slip_verify::run::migration::JudgeInput;
-        use slip_verify::run::{Header, MapShard, Report};
-        let [reader, old, new, key, image, plan, declared_id] =
-            [1, 2, 3, 4, 5, 6, 7].map(|v| Digest([v; 32]));
-        let declared = Declared::none();
-        let header = Header {
-            plan,
-            round: 1,
-            declared: declared_id,
-            rules: declared.rules_id(),
-            image: vec![],
-            limit: 8,
-            locate: 0,
-            plan_observers: 1,
-            run: b"/store/verify.run".to_vec(),
-        };
-        let input = FileRef { path: b"/src/shared.h".to_vec(), size: 17, content: new };
-        let overlay = Overlay {
-            edits: old,
-            files: vec![OverlayFile {
-                path: input.path.clone(),
-                pre: Content { size: 9, content: old },
-                post: Content { size: 17, content: new },
-                spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 2, post_lo: 1, post_hi: 10 }],
-            }],
-            spellings: vec![Obligation { file: 0, lo: 1, hi: 10, key }],
-            heads: vec![],
-            spelling_roles: vec![],
-            residue: vec![],
-        };
-        for reason in ["unseen", "denotes_other", "passed"] {
-            let mut report = Report::new(header.clone(), &declared);
-            report.enable_migration_verdicts();
-            report.overlay(image, &overlay);
-            if reason != "unseen" {
-                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
-                let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
-                report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
-            }
-            let mut checked = report
-                .migration_verdicts(JudgeInput {
-                    plan,
-                    declared: declared_id,
-                    round: 1,
-                    overlay: image,
-                    sites: &[],
-                })
-                .unwrap();
-            if reason == "unseen" {
-                // The file appeared in a failed parse. With no rejected
-                // reader to repair, the spelling must still be charged.
-                checked.unparsed_files.insert(input.path.clone());
-                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
-            }
-            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
-            assert!(verdict.rejected.is_empty());
-            if reason == "passed" {
-                assert!(checked.failed_spellings.is_empty());
-                assert!(verdict.accepts());
-                continue;
-            }
-            assert_eq!(checked.failed_spellings, BTreeSet::from([0]));
-            assert!(!verdict.accepts());
-            let [row] = verdict.issues.as_slice() else { panic!("{verdict:?}") };
-            assert!(
-                matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
-            );
-            assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
-        }
     }
 
     #[test]
@@ -1303,6 +1460,82 @@ mod tests {
         assert_eq!(ladder.chosen(), &write(b'z'));
         for (maps, proposals) in [(reverse, forward), (forward, reverse), (reverse, reverse)] {
             assert_eq!(project(maps, proposals), reference);
+        }
+    }
+    #[test]
+    fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
+        use super::super::{issues, publication};
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+        let [reader, old, new, key, image, plan, declared_id] =
+            [1, 2, 3, 4, 5, 6, 7].map(|v| Digest([v; 32]));
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/shared.h".to_vec(), size: 17, content: new };
+        let overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: input.path.clone(),
+                pre: Content { size: 9, content: old },
+                post: Content { size: 17, content: new },
+                spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 2, post_lo: 1, post_hi: 10 }],
+            }],
+            spellings: vec![Obligation { file: 0, lo: 1, hi: 10, key }],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        for reason in ["unseen", "denotes_other", "passed"] {
+            let mut report = Report::new(header.clone(), &declared);
+            report.enable_migration_verdicts();
+            report.overlay(image, &overlay);
+            if reason != "unseen" {
+                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
+                let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+                report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
+            }
+            let mut checked = report
+                .migration_verdicts(JudgeInput {
+                    plan,
+                    declared: declared_id,
+                    round: 1,
+                    overlay: image,
+                    sites: &[],
+                })
+                .unwrap();
+            if reason == "unseen" {
+                // The file appeared in a failed parse. With no rejected
+                // reader to repair, the spelling must still be charged.
+                checked.unparsed_files.insert(input.path.clone());
+                assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
+            }
+            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            assert!(verdict.rejected.is_empty());
+            if reason == "passed" {
+                assert!(checked.failed_spellings.is_empty());
+                assert!(verdict.accepts());
+                continue;
+            }
+            assert_eq!(checked.failed_spellings, BTreeSet::from([0]));
+            assert!(!verdict.accepts());
+            let [row] = verdict.issues.as_slice() else { panic!("{verdict:?}") };
+            assert!(
+                matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
+            );
+            assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
         }
     }
 }

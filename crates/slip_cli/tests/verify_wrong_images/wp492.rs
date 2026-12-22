@@ -334,3 +334,56 @@ fn wp492_following_using_declaration_and_directive_compare_independently() {
         assert_eq!(c.report.migration_definite_rejections().rejected.len(), 1);
     }
 }
+
+/// WP-486 beside WP-492, on real parses in one report. The first reader
+/// has a clear pair and a pending default that matches. In the second a
+/// call reaches the mover through the directive. In the third the written
+/// default differs. In the last a function body does.
+#[test]
+fn wp492_pending_default_beside_a_clear_pair_needs_both_rules() {
+    const PENDING: &str = "template<class T> int f(T, bool b = false) { return b ? 1 : 0; }\n\
+                           template<> int f<int>(int, bool b) { return b ? 2 : 3; }\n";
+    let inc = "#include \"dep/keep.h\"\n";
+    let pre = format!("{inc}{BEFORE}{PENDING}{DIR}{CALL}");
+    let post = format!("{inc}{AFTER}{PENDING}{DIR}{QUALIFIED}");
+    let witnessed = post.replace(QUALIFIED, CALL);
+    let changed = post.replace("2 : 3", "3 : 2");
+    let gained = pre.replace(" = false", "");
+    let c = image(
+        "with-default",
+        TRANSITIVE,
+        &[
+            ("a.cpp", &pre, &post),
+            ("b.cpp", &pre, &witnessed),
+            ("c.cpp", &gained, &post),
+            ("d.cpp", &pre, &changed),
+        ],
+    );
+    c.tier(1);
+    let row = &c.json.get("verified_by_outcome").unwrap().as_array().unwrap()[0];
+    assert!(row.get("main").unwrap().as_str().unwrap().ends_with("a.cpp"));
+    c.listed("a.cpp", &[5]);
+    let waived: Vec<_> = row
+        .get("waived")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            let word = |name| w.get(name).unwrap().as_str().unwrap();
+            (word("cause"), word("kind"), w.get("keys").unwrap().as_u64().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        waived,
+        [
+            ("ParamData/flags-default-arg-pending", "default_argument", 1),
+            ("nomination/clear", "using_directive", 2)
+        ]
+    );
+    assert_eq!((c.count("nominations_clear"), c.count("nominations_witnessed")), (6, 2));
+    // Every other reader fails on its own findings, not on a bad image.
+    let observers = c.json.get("observers").unwrap();
+    assert_eq!(observers.get("plan").unwrap().as_u64(), Some(4));
+    assert_eq!(observers.get("mismatch").unwrap().as_u64(), Some(4));
+}

@@ -357,3 +357,74 @@ fn wp462_nested_ranges_sharing_an_end_are_both_kept() {
         }
     }
 }
+
+#[test]
+fn wp468_join_only_complete_ranges_in_the_same_replacement_list() {
+    let mut proposals = Proposals::default();
+    let extent = Range { path: b"/t.h".to_vec(), lo: 15, hi: 60 };
+    let definition = site(22, 28);
+    let first = site(15, 20);
+    let last = site(56, 60);
+    let comparison = Range { path: extent.path.clone(), lo: 34, hi: 40 };
+    let excluded =
+        [site(14, 16), site(58, 61), Site::Range(Range { path: b"/u.h".to_vec(), lo: 34, hi: 40 })];
+    for at in [&definition, &first, &last].into_iter().chain(&excluded) {
+        proposals.add(offer(at, 0, b"acme", 1));
+        proposals.observe(at.clone(), &[], Reason::MacroBody);
+    }
+    let name = Site::Range(comparison.clone());
+    proposals.observe(name.clone(), &[], Reason::MacroBody);
+    assert_eq!(proposals.join_body(&definition, &extent), [comparison]);
+    let result = proposals.reduce(terminal);
+    let unit = result.sites[&definition].unit.unwrap();
+    assert_eq!(result.units[&unit], [first.clone(), definition.clone(), last.clone()]);
+    for at in [first, last, name] {
+        assert!(result.sites[&at].reasons.is_empty());
+    }
+    assert!(result.sites[&definition].reasons.contains(&Reason::MacroBody));
+    for at in excluded {
+        assert!(result.sites[&at].unit.is_none());
+        assert!(result.sites[&at].reasons.contains(&Reason::MacroBody));
+    }
+}
+
+#[test]
+fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
+    use crate::outcome::{Outcome, chosen_range};
+    use crate::records::{ClaimVal, Sample};
+    use slip_model::edits::MacroSite;
+
+    let at = site(10, 19);
+    let mut proposals = Proposals::default();
+    proposals.add(offer(&at, 1, b"::acme::KnownBits", 1));
+    let ladders = proposals.reduce(terminal);
+    let invocation = MacroSite { name_start: 0, name: b"CHECK".to_vec() };
+    let claim = ClaimVal {
+        subjects: vec![key(1)],
+        tiers: tiers::T1,
+        macro_site: Some(invocation.clone()),
+        reason: Reason::SpellRejected,
+        notes: vec![b"stringized CHECK".to_vec()],
+        votes: 1,
+        sample: Sample::one(0),
+        single: Sample::one(0),
+        pins: None,
+        vocab: true,
+    };
+    let choose = |row| chosen_range(ladders.sites.get(&at), vec![(Stance::Refuse, vec![], row)]);
+    let mut joined = claim.clone();
+    joined.join(&ClaimVal {
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        sample: Sample::one(1),
+        single: Sample::one(1),
+        ..claim.clone()
+    });
+    let Outcome::Live { val, .. } = choose(joined).unwrap().outcome else { panic!() };
+    assert_eq!(val.tiers, tiers::T0 | tiers::T1);
+    assert_eq!(val.macro_site, Some(invocation));
+    assert_eq!(val.votes, 2);
+    assert!(choose(ClaimVal { tiers: tiers::T2, ..claim.clone() }).is_err());
+    assert!(choose(ClaimVal { notes: vec![], ..claim }).is_err());
+}

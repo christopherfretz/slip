@@ -2552,8 +2552,41 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
 mod wp463_ladders;
+#[path = "migrate_run/wp465_reselected.rs"]
+mod wp465_reselected;
+#[path = "migrate_run/wp468_body.rs"]
+mod wp468_body;
+#[path = "migrate_run/wp471_convergence.rs"]
+mod wp471_convergence;
+#[path = "migrate_run/wp471_repair.rs"]
+mod wp471_repair;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
+#[path = "migrate_run/wp512_created.rs"]
+mod wp512_created;
+
+#[path = "migrate_run/wp495_census.rs"]
+mod wp495_census;
+#[path = "migrate_run/wp500_directives.rs"]
+mod wp500_directives;
+#[path = "migrate_run/wp500_opening.rs"]
+mod wp500_opening;
+#[path = "migrate_run/wp501_block_scope.rs"]
+mod wp501_block_scope;
+#[path = "migrate_run/wp501_census.rs"]
+mod wp501_census;
+#[path = "migrate_run/wp501_friends.rs"]
+mod wp501_friends;
+#[path = "migrate_run/wp506_recheck.rs"]
+mod wp506_recheck;
+#[path = "migrate_run/wp509.rs"]
+mod wp509;
+#[path = "migrate_run/wp511_alias.rs"]
+mod wp511_alias;
+#[path = "migrate_run/wp511_overloads.rs"]
+mod wp511_overloads;
+#[path = "migrate_run/wp513.rs"]
+mod wp513;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -3252,11 +3285,25 @@ mod wp463_withdraw;
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
 
+#[path = "migrate_run/wp476_passes.rs"]
+mod wp476_passes;
+#[path = "migrate_run/wp530_forwarders.rs"]
+mod wp530_forwarders;
+
+#[path = "migrate_run/wp499_readers.rs"]
+mod wp499_readers;
+
 #[path = "migrate_run/wp539_using_definition.rs"]
 mod wp539_using_definition;
 
+#[path = "migrate_run/wp547_stringized_unknown.rs"]
+mod wp547_stringized_unknown;
+
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
+
+#[path = "migrate_run/wp557_using_shadow.rs"]
+mod wp557_using_shadow;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;

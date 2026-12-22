@@ -1175,7 +1175,7 @@ fn s6_5_expect_refused() {
     let (r, out) = w.run(&["--expect", "refused", "--accept"]);
     assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok)");
+    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok, 0 not_a_compile)");
     assert_eq!(c[1], "check state: ok (refused)");
     assert!(c[2].starts_with("check determinism: ok"), "{}", c[2]);
     assert_eq!(c[3], "check accept: skipped (the result is refused: there is no post-image)");
@@ -1193,7 +1193,7 @@ fn s6_5_expect_refused() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok)");
+    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok, 0 not_a_compile)");
     assert_eq!(
         c[1],
         "check state: FAIL (state refused, expected verified, verified_with_residue or verified_by_outcome)"
@@ -1912,6 +1912,194 @@ fn s6_5_census_gate() {
     assert!(!has_call(&w.log(), "parse "), "incomplete must not run census: {}", w.log());
 }
 
+// The stand-in supplies the plan and map shards. Keep the on-disk database
+// in step with that plan so the real preflight and all six checks run.
+fn coverage_fixture(
+    tag: &str,
+    entries: &[(&str, PlanReason)],
+    failed: bool,
+    expected: &str,
+) -> (bool, String, String) {
+    let w = World::with_corpora(tag, &format!("{CORPORA}{expected}"));
+    let mut plan = w.plan();
+    plan.observers.truncate(1);
+    let db = w.dir().join("build/compile_commands.json");
+    let Value::Array(mut commands) = json::parse(&std::fs::read(&db).unwrap()).unwrap() else {
+        panic!()
+    };
+    commands.truncate(1);
+    let mut run = Run1::of(State::Verified);
+    if failed {
+        run.map_outcomes.push(("a.cpp", Status::Failed, "parse failed"));
+    }
+    for &(file, reason) in entries {
+        std::fs::write(w.src.join(file), "").unwrap();
+        run.excluded.push(Excluded {
+            configuration: 0,
+            entry: commands.len() as u64,
+            file: file.as_bytes().to_vec(),
+            reason,
+            detail: String::new(),
+        });
+        let args = match reason {
+            PlanReason::MalformedEntry => vec![],
+            PlanReason::UnsupportedCompiler => vec!["clang-cl", file],
+            _ => vec!["clang", file],
+        };
+        commands.push(Value::Object(vec![
+            ("directory".into(), Value::Str(w.src.display().to_string())),
+            ("file".into(), Value::Str(file.into())),
+            (
+                "arguments".into(),
+                Value::Array(args.into_iter().map(|s| Value::Str(s.into())).collect()),
+            ),
+        ]));
+    }
+    std::fs::write(db, json::write_pretty(&Value::Array(commands)).unwrap()).unwrap();
+    w.records_with_plan(&run, plan);
+    let (result, out) = w.run(&["--skip-census", "--accept", "--build", "-j", "1"]);
+    let ok = result.unwrap_or_else(|err| panic!("{err:?}\n{out}"));
+    let path = w.f.path(RESULT_FILE);
+    let path = if ok { path } else { rename::new_path(&path) };
+    let result = json::parse(&std::fs::read(path).unwrap()).unwrap();
+    let coverage = &result.get("checks").unwrap().as_array().unwrap()[0];
+    assert_eq!(coverage.get("check").unwrap().as_str(), Some("coverage"));
+    let detail = coverage.get("detail").unwrap().as_str().unwrap();
+    (ok, out, detail.to_owned())
+}
+
+#[test]
+fn wp538_assembly_is_listed_and_counted_before_later_checks() {
+    let (ok, out, detail) =
+        coverage_fixture("rename-assembly", &[("fast.S", PlanReason::NotACompile)], false, "");
+    assert!(ok, "{out}");
+    assert_eq!(out.matches("  excluded fast.S: not_a_compile\n").count(), 1, "{out}");
+    assert!(at(&out, "  excluded fast.S:") < at(&out, "check coverage:"));
+    assert_eq!(detail, "1 of 1 observer ok, 1 not_a_compile");
+    let lines = checks(&out);
+    assert_eq!(lines[0], format!("check coverage: ok ({detail})"));
+    assert_eq!(lines.len(), 6);
+    assert!(lines[1..].iter().all(|line| line.contains(": ok (")), "{out}");
+}
+
+#[test]
+fn wp538_assembly_outside_src_is_listed_by_absolute_path_and_counted() {
+    let f = Fixture::empty("rename-assembly-outside-src");
+    let src = f.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let st = Store::open(&f.path("store"), Access::Exclusive).unwrap();
+    let o = one_observer(&src, "a.cpp", 1);
+    let obj = f.path("build/lib/fast.S");
+    let excluded = vec![Excluded {
+        configuration: 0,
+        entry: 7,
+        file: obj.display().to_string().into_bytes(),
+        reason: PlanReason::NotACompile,
+        detail: "input is not a source file".into(),
+    }];
+    let plan = st.publish_plan(&hand_plan(vec![o.clone()], excluded).to_bytes()).unwrap();
+    let sh = ok_shard(o.id, 0).to_bytes();
+    let sid = id(&sh);
+    st.publish_shard(&plan, Phase::Map, 1, &o.id, &sh).unwrap();
+    let job = Job {
+        observer: o.id,
+        attempt: 1,
+        end: End::Completed,
+        shard: Some(sid),
+        verify: None,
+        queued_ns: 0,
+        wall_ns: 1,
+        cpu_ns: 1,
+        peak_rss: 1,
+        estimate: 1,
+    };
+    let run_path = st
+        .publish_run(&plan, Phase::Map, 1, STARTED, &hand_run(plan, vec![job]).to_bytes())
+        .unwrap();
+    drop(st);
+    let loaded = xtask::perf::load(&run_path).unwrap();
+    let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
+    assert_eq!(outcome, rename::Outcome::Ok("1 of 1 observer ok, 1 not_a_compile".into()));
+    assert_eq!(lines, [format!("  excluded {}: not_a_compile", obj.display())]);
+}
+
+#[test]
+fn wp538_source_only_has_a_zero_count_and_no_listing() {
+    let (ok, out, detail) = coverage_fixture("rename-source", &[], false, "");
+    assert!(ok, "{out}");
+    assert_eq!(detail, "1 of 1 observer ok, 0 not_a_compile");
+    assert_eq!(checks(&out)[0], format!("check coverage: ok ({detail})"));
+    assert!(!out.contains("  excluded "), "{out}");
+}
+
+#[test]
+fn wp538_other_exclusions_still_stop_coverage() {
+    // An unsupported compiler can reject exactly the same assembly file
+    // before the normaliser examines the extension.
+    for (file, reason, name) in [
+        ("solver.f90", PlanReason::UnsupportedLanguage, "unsupported_language"),
+        ("fast.S", PlanReason::UnsupportedCompiler, "unsupported_compiler"),
+        ("gen.cpp", PlanReason::MissingFile, "missing_file"),
+        ("odd.cpp", PlanReason::UnsupportedFlag, "unsupported_flag"),
+    ] {
+        let (ok, out, detail) = coverage_fixture(name, &[(file, reason)], false, "");
+        assert!(!ok, "{out}");
+        assert!(out.contains(&format!("  excluded {file}: {name}\n")), "{out}");
+        assert_eq!(detail, "1 database entry excluded beyond the expected 0, 0 not_a_compile");
+        assert_eq!(checks(&out)[0], format!("check coverage: FAIL ({detail})"));
+        assert_eq!(checks(&out)[1], "check state: not run (an earlier check failed)");
+    }
+}
+
+#[test]
+fn wp538_failed_observer_still_stops_coverage_with_assembly() {
+    let (ok, out, detail) =
+        coverage_fixture("rename-unparsed", &[("fast.S", PlanReason::NotACompile)], true, "");
+    assert!(!ok, "{out}");
+    assert!(out.contains("  excluded fast.S: not_a_compile\n"), "{out}");
+    assert!(out.contains("  a.cpp: failed: parse failed\n"), "{out}");
+    assert_eq!(detail, "1 observer not ok beyond the expected 0, 1 not_a_compile");
+    assert_eq!(checks(&out)[0], format!("check coverage: FAIL ({detail})"));
+    assert_eq!(checks(&out)[1], "check state: not run (an earlier check failed)");
+}
+
+#[test]
+fn wp538_counts_entries_without_capping_the_listing_or_hiding_failures() {
+    // Each command counts even when several name the same file. The
+    // diagnostic limit applies only to errors, never to this inventory.
+    let mut entries = vec![("shared.bc", PlanReason::NotACompile); 11];
+    entries.push(("bad.cpp", PlanReason::MalformedEntry));
+    let (ok, out, detail) = coverage_fixture("rename-many", &entries, false, "");
+    assert!(!ok, "{out}");
+    assert_eq!(out.matches("  excluded shared.bc: not_a_compile\n").count(), 11, "{out}");
+    assert!(out.contains("  excluded bad.cpp: malformed_entry\n"), "{out}");
+    assert_eq!(detail, "1 database entry excluded beyond the expected 0, 11 not_a_compile");
+    assert_eq!(checks(&out)[0], format!("check coverage: FAIL ({detail})"));
+}
+
+#[test]
+fn wp538_explicit_exclusion_still_requires_its_exact_reason() {
+    let entries = [("fast.S", PlanReason::NotACompile)];
+    let (ok, out, detail) = coverage_fixture(
+        "rename-listed",
+        &entries,
+        false,
+        "expected_excluded = [\"not_a_compile:fast.S:assembly\"]\n",
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out.matches("  excluded fast.S: not_a_compile\n").count(), 1);
+    assert_eq!(detail, "1 of 1 observer ok (1 expected excluded), 1 not_a_compile");
+    let (ok, out, detail) = coverage_fixture(
+        "rename-conflict",
+        &entries,
+        false,
+        "expected_excluded = [\"unsupported_flag:fast.S:unexpected option\"]\n",
+    );
+    assert!(!ok, "{out}");
+    assert_eq!(detail, "expected excluded entry fast.S is not_a_compile, 1 not_a_compile");
+    assert!(out.contains("  excluded fast.S: not_a_compile (expected unsupported_flag)"), "{out}");
+}
+
 // §6.5 (WP-169 case a): all observers `ok` passes `coverage`, and a corpus
 // whose not-ok set exactly equals its `expected_unparsed` list with matching
 // outcomes also passes `coverage`.
@@ -1922,7 +2110,7 @@ fn s6_5_coverage_ok() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok)");
+    assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok, 0 not_a_compile)");
     assert!(out.ends_with("corpus rename: ok\n"), "{out}");
 
     let corpora =
@@ -1934,7 +2122,10 @@ fn s6_5_coverage_ok() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: ok (2 of 3 observers ok (1 expected unparsed))");
+    assert_eq!(
+        c[0],
+        "check coverage: ok (2 of 3 observers ok (1 expected unparsed), 0 not_a_compile)"
+    );
     assert!(out.ends_with("corpus rename: ok\n"), "{out}");
 }
 
@@ -1958,7 +2149,10 @@ fn s6_5_coverage_unexpected_not_ok() {
     assert!(!out.contains("second diagnostic line"), "{out}");
     let c = checks(&out);
     assert_eq!(c.len(), 6);
-    assert_eq!(c[0], "check coverage: FAIL (1 observer not ok beyond the expected 0)");
+    assert_eq!(
+        c[0],
+        "check coverage: FAIL (1 observer not ok beyond the expected 0, 0 not_a_compile)"
+    );
     for (line, name) in c[1..].iter().zip(["state", "determinism", "accept", "build", "back"]) {
         assert_eq!(*line, format!("check {name}: not run (an earlier check failed)"));
     }
@@ -1978,7 +2172,10 @@ fn s6_5_coverage_unexpected_not_ok() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: FAIL (1 observer not ok beyond the expected 1)");
+    assert_eq!(
+        c[0],
+        "check coverage: FAIL (1 observer not ok beyond the expected 1, 0 not_a_compile)"
+    );
     assert!(out.contains("  a.cpp: diagnosed: a.cpp:1:1: error: boom\n"), "{out}");
     assert!(out.contains("  bad.cpp: ok (expected diagnosed)\n"), "{out}");
     assert_eq!(c[1], "check state: not run (an earlier check failed)");
@@ -1997,7 +2194,10 @@ fn s6_5_coverage_expected_parsed_or_changed() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: FAIL (expected unparsed observer bad.cpp is ok)");
+    assert_eq!(
+        c[0],
+        "check coverage: FAIL (expected unparsed observer bad.cpp is ok, 0 not_a_compile)"
+    );
     assert!(out.contains("  bad.cpp: ok (expected diagnosed)\n"), "{out}");
     for (line, name) in c[1..].iter().zip(["state", "determinism", "accept", "build", "back"]) {
         assert_eq!(*line, format!("check {name}: not run (an earlier check failed)"));
@@ -2012,7 +2212,10 @@ fn s6_5_coverage_expected_parsed_or_changed() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: FAIL (expected unparsed observer bad.cpp is failed)");
+    assert_eq!(
+        c[0],
+        "check coverage: FAIL (expected unparsed observer bad.cpp is failed, 0 not_a_compile)"
+    );
     assert!(out.contains("  bad.cpp: failed (expected diagnosed): worker exited 139\n"), "{out}");
     assert_eq!(c[1], "check state: not run (an earlier check failed)");
     assert!(out.ends_with("corpus rename: FAILED (coverage)\n"), "{out}");
@@ -2138,7 +2341,10 @@ fn s6_5_coverage_lists_at_most_ten() {
     drop(st);
     let loaded = xtask::perf::load(&run_path).unwrap();
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Fail("12 observers not ok beyond the expected 0".into()));
+    assert_eq!(
+        outcome,
+        rename::Outcome::Fail("12 observers not ok beyond the expected 0, 0 not_a_compile".into())
+    );
     assert_eq!(lines.len(), 11);
     assert!(lines[0].contains("u00.cpp: failed: cannot enter /missing/00"), "{}", lines[0]);
     assert_eq!(lines[10], "  (+2 more)");
@@ -2474,7 +2680,10 @@ fn s6_5_coverage_excluded() {
     let (r, out) = w.run(&[]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     let c = checks(&out);
-    assert_eq!(c[0], "check coverage: FAIL (1 database entry excluded beyond the expected 0)");
+    assert_eq!(
+        c[0],
+        "check coverage: FAIL (1 database entry excluded beyond the expected 0, 0 not_a_compile)"
+    );
     assert!(out.contains("  excluded extra.cpp: unsupported_flag: -fweird\n"), "{out}");
     assert_eq!(c[1], "check state: not run (an earlier check failed)");
 
@@ -2498,7 +2707,7 @@ fn s6_5_coverage_excluded() {
     assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
     assert_eq!(
         checks(&out)[0],
-        "check coverage: ok (2 of 3 observers ok (1 expected unparsed, 1 expected excluded))"
+        "check coverage: ok (2 of 3 observers ok (1 expected unparsed, 1 expected excluded), 0 not_a_compile)"
     );
 
     // 3. Listed `expected_excluded` entry that was NOT excluded fails `coverage`.
@@ -2510,7 +2719,7 @@ fn s6_5_coverage_excluded() {
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     assert_eq!(
         checks(&out)[0],
-        "check coverage: FAIL (expected excluded entry extra.cpp is not excluded)"
+        "check coverage: FAIL (expected excluded entry extra.cpp is not excluded, 0 not_a_compile)"
     );
     assert!(
         out.contains("  excluded extra.cpp: not excluded (expected unsupported_flag)\n"),
@@ -2532,7 +2741,7 @@ fn s6_5_coverage_excluded() {
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     assert_eq!(
         checks(&out)[0],
-        "check coverage: FAIL (expected excluded entry extra.cpp is malformed_entry)"
+        "check coverage: FAIL (expected excluded entry extra.cpp is malformed_entry, 0 not_a_compile)"
     );
     assert!(
         out.contains(
@@ -2566,7 +2775,9 @@ fn s6_5_coverage_excluded() {
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
     assert_eq!(
         outcome,
-        rename::Outcome::Fail("12 database entries excluded beyond the expected 0".into())
+        rename::Outcome::Fail(
+            "12 database entries excluded beyond the expected 0, 0 not_a_compile".into()
+        )
     );
     // 10 entries listed + trailing `(+3 more)` (12 excluded + 1 observer no-job = 13 total).
     assert_eq!(lines.len(), 11, "{lines:?}");
@@ -2611,7 +2822,9 @@ fn s6_5_coverage_excluded() {
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &expected);
     assert_eq!(
         outcome,
-        rename::Outcome::Fail("expected excluded entry m00.cpp is not excluded (+11 more)".into())
+        rename::Outcome::Fail(
+            "expected excluded entry m00.cpp is not excluded (+11 more), 0 not_a_compile".into()
+        )
     );
     assert_eq!(lines.len(), 11, "{lines:?}");
     assert_eq!(lines[0], "  excluded m00.cpp: not excluded (expected not_a_compile)");
@@ -2661,19 +2874,25 @@ fn s6_5_coverage_store_failure_paths() {
     // Singular ok message on a 1-observer plan.
     let loaded = make_store("s-ok", vec![job_with(End::Completed, Some(sh_ok_id))], Some(&sh_ok));
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Ok("1 of 1 observer ok".into()));
+    assert_eq!(outcome, rename::Outcome::Ok("1 of 1 observer ok, 0 not_a_compile".into()));
     assert!(lines.is_empty());
 
     // (a) Observer with no job (`Side::NoJob`).
     let loaded = make_store("s-no-job", vec![], None);
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Fail("1 observer not ok beyond the expected 0".into()));
+    assert_eq!(
+        outcome,
+        rename::Outcome::Fail("1 observer not ok beyond the expected 0, 0 not_a_compile".into())
+    );
     assert_eq!(lines, ["  a.cpp: no job"]);
 
     // (b) Missing shard (`Side::Absent`): job names a shard id, store has no shard file.
     let loaded = make_store("s-absent", vec![job_with(End::Completed, Some(sh_ok_id))], None);
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Fail("1 observer not ok beyond the expected 0".into()));
+    assert_eq!(
+        outcome,
+        rename::Outcome::Fail("1 observer not ok beyond the expected 0, 0 not_a_compile".into())
+    );
     assert_eq!(lines, ["  a.cpp: missing shard"]);
 
     // (c) Shard from another run (`Side::Other`): store holds an `ok` shard,
@@ -2683,14 +2902,20 @@ fn s6_5_coverage_store_failure_paths() {
     let loaded =
         make_store("s-other", vec![job_with(End::Completed, Some(sh_ok_id))], Some(&other_sh));
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Fail("1 observer not ok beyond the expected 0".into()));
+    assert_eq!(
+        outcome,
+        rename::Outcome::Fail("1 observer not ok beyond the expected 0, 0 not_a_compile".into())
+    );
     assert_eq!(lines, ["  a.cpp: other shard"]);
 
     // (d) Job with no shard (`Side::NoShard`): even if an `ok` shard exists in the store,
     // the job's last attempt ended crashed with `shard: None`.
     let loaded = make_store("s-no-shard", vec![job_with(End::Crashed, None)], Some(&sh_ok));
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &[]);
-    assert_eq!(outcome, rename::Outcome::Fail("1 observer not ok beyond the expected 0".into()));
+    assert_eq!(
+        outcome,
+        rename::Outcome::Fail("1 observer not ok beyond the expected 0, 0 not_a_compile".into())
+    );
     assert_eq!(lines, ["  a.cpp: no shard (crashed)"]);
 
     // (e) No map run record in `TransformRun`.
@@ -2715,7 +2940,9 @@ fn s6_5_coverage_store_failure_paths() {
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &listed_unparsed, &[]);
     assert_eq!(
         outcome,
-        rename::Outcome::Fail("expected unparsed observer ghost.cpp is absent from plan".into())
+        rename::Outcome::Fail(
+            "expected unparsed observer ghost.cpp is absent from plan, 0 not_a_compile".into()
+        )
     );
     assert_eq!(lines, ["  ghost.cpp: absent from plan (expected diagnosed)"]);
 
@@ -2727,7 +2954,9 @@ fn s6_5_coverage_store_failure_paths() {
     let (outcome, lines) = rename::check_coverage(&loaded, &src, &[], &listed_excluded);
     assert_eq!(
         outcome,
-        rename::Outcome::Fail("expected excluded entry ghost.cpp is not excluded".into())
+        rename::Outcome::Fail(
+            "expected excluded entry ghost.cpp is not excluded, 0 not_a_compile".into()
+        )
     );
     assert_eq!(lines, ["  excluded ghost.cpp: not excluded (expected unsupported_flag)"]);
 }

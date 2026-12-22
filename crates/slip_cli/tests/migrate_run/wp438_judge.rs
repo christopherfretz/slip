@@ -44,6 +44,30 @@ pub(super) fn run_with_standard(
     options: &[&str],
     standard: &str,
 ) -> Value {
+    run_fixture(root, limit, source, policy, additional, (options, standard), |_| {})
+}
+
+pub(super) fn run_configured(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    configure: impl FnOnce(&Path),
+) -> Value {
+    run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
+}
+
+fn run_fixture(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    (options, standard): (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -62,6 +86,7 @@ pub(super) fn run_with_standard(
         }
     }
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
+    configure(&cdb);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     if !limit.is_empty() {
         args.extend(os(&["--judge-rounds", limit]));
@@ -436,15 +461,31 @@ int main() { return first::call(21) + second::call(21) - 42; }
     }
 }
 
-#[test]
 #[cfg(target_os = "linux")]
-fn wp483_ladder_second_pass_reuses_the_first_snapshot() {
-    let source = r"namespace legacy { int f() { return 0; } }
+const LADDER_CACHE: &str = r"namespace legacy { int f() { return 0; } }
 #define XX(x) (#x, x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let jobs = snapshot_passes("wp483-ladder", source, &["--site-ladders"]);
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_ladder_unpasted_reuses_the_snapshot_on_both_retries() {
+    let jobs = snapshot_passes("wp483-unpasted", LADDER_CACHE, &["--site-ladders"]);
+    assert_eq!(jobs.len(), 3, "{jobs:?}");
+    assert!(jobs[0].iter().any(|w| w.snapshot_bytes > 32 && !w.pre_cached));
+    for retry in &jobs[1..] {
+        assert!(
+            retry.iter().any(|w| w.pre_cached && w.frontend_runs == 1 && w.snapshot_bytes == 0)
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_ladder_second_pass_reuses_the_first_snapshot() {
+    let source = wp463_ladders::paste_trigger(LADDER_CACHE);
+    let jobs = snapshot_passes("wp483-ladder", &source, &["--site-ladders"]);
     assert_eq!(jobs.len(), 2, "{jobs:?}");
     assert!(jobs[0].iter().any(|w| w.snapshot_bytes > 32 && !w.pre_cached));
     assert!(jobs[1].iter().any(|w| w.pre_cached && w.frontend_runs == 1 && w.snapshot_bytes == 0));

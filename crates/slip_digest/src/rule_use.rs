@@ -125,7 +125,12 @@
 use std::collections::hash_map::Entry as Entry_;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use slip_kiln::kiln::ast::NsCounterfactual;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::written_refs::{RefQualifier, RefRole, WrittenRefId, WrittenRefs};
+use slip_kiln::kiln::pp::PpRecord;
+use slip_kiln::kiln::requal::{RequalReason, RequalSession};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::agreement::{How, KeptUse, Named, RuleUse, Use};
@@ -894,6 +899,134 @@ fn counted(c: &Counting) -> impl Iterator<Item = (DeclId, &Entry)> {
     let viewed = c.view_units.iter().filter(|&&e| c.entry(e).is_none()).map(|&e| (e, &EMPTY));
     let entries = c.entries.iter().map(|(&e, (_, x))| (e, x)).filter(|(_, x)| !x.is_empty());
     entries.chain(viewed)
+}
+
+/// Which names' routes are no evidence that an import is used.
+///
+/// **Kiln workaround** (`docs/requests/kiln-workarounds.md` row 122). In
+/// `this->Name::m()` with a dependent base, `Name` is looked up in the
+/// object's class when the template is instantiated
+/// (`[basic.lookup.qual.general]`), but Kiln gives it the route its
+/// definition finds, as for an ordinary name.
+struct Bypass<'a> {
+    refs: &'a WrittenRefs,
+    session: Option<RequalSession<'a, 'static>>,
+}
+
+impl<'a> Bypass<'a> {
+    fn new(w: &Walk<'a>, pp: Option<&'a PpRecord>) -> Bypass<'a> {
+        let refs = &w.ast.written_refs;
+        let session = pp
+            .filter(|_| !refs.ns_layout_declined())
+            .map(|pp| RequalSession::new(w.ast, w.sm, pp, &NsCounterfactual::NONE));
+        Bypass { refs, session }
+    }
+
+    /// Whether the lookup of `id` may happen in the class of a dependent
+    /// object, by Kiln's requalification answer. That answer is for the whole
+    /// written name, and only its first component is looked up there: `Name`
+    /// in `t.legacy::Name::m()` is looked up in `legacy`. Where Kiln cannot
+    /// be asked (no preprocessing record, a declined layout), every first
+    /// component that can be such a qualifier may.
+    fn may_bypass(&self, id: WrittenRefId) -> bool {
+        let row = self.refs.get(id);
+        if row.qualifier != RefQualifier::NONE {
+            return false;
+        }
+        match &self.session {
+            Some(session) => {
+                session.projected_ref_owner(id) == Err(RequalReason::DependentMemberQualifier)
+            }
+            None => matches!(row.role, RefRole::Nns | RefRole::Type),
+        }
+    }
+}
+
+/// Read Kiln's selected routes. A candidate present in an overload set
+/// is not evidence that the call chose it. A dependent call has a separate
+/// selection for each instantiation.
+fn selected_shadows(w: &Walk<'_>, pp: Option<&PpRecord>) -> BTreeSet<DeclId> {
+    let wr = &w.ast.written_refs;
+    let bypass = Bypass::new(w, pp);
+    let mut selected = BTreeSet::new();
+    for (id, _) in wr.iter() {
+        for route in wr.routes(id) {
+            if w.ast.shadow_using(route.found).is_some() && wr.route_selected(id, route) {
+                let shadow = w.entity(route.found);
+                if !selected.contains(&shadow) && !bypass.may_bypass(id) {
+                    selected.insert(shadow);
+                }
+            }
+        }
+    }
+    // No entry here is the first name of a member access on a dependent
+    // object: Kiln records the member found, not its qualifier.
+    for (_, spec) in wr.specs() {
+        for route in wr.spec_routes(spec) {
+            if w.ast.shadow_using(route.found).is_some() && wr.spec_route_selected(spec, route) {
+                selected.insert(w.entity(route.found));
+            }
+        }
+    }
+    selected
+}
+
+/// Read the same entity keys and namespace traces as the agreement
+/// count. Never form a new key here. A shadow's mapped key already
+/// incorporates the target key, and its introducing declaration is a
+/// Kiln link. A resident or unmapped target supplies no moving route.
+pub(crate) fn imports(
+    c: Option<&Counting>,
+    w: &Walk<'_>,
+    pp: Option<&PpRecord>,
+) -> Vec<slip_model::agreement::CreatedImport> {
+    use slip_model::agreement::CreatedImport;
+    let Some(c) = c else { return Vec::new() };
+    let mut selected = None;
+    let mut rows = BTreeSet::new();
+    for (shadow, entry) in counted(c) {
+        let Some(intro) = w.ast.shadow_using(shadow) else { continue };
+        let intro = w.entity(intro);
+        let Some(outer) = c.entry(intro) else { continue };
+        let (Some(declaration), Some(key)) = (outer.key, entry.key) else { continue };
+        if !entry.keyed || !outer.keyed {
+            continue;
+        }
+        let direct = counts(c, shadow, entry).direct;
+        if direct.is_empty() {
+            continue;
+        }
+        let selected = selected.get_or_insert_with(|| selected_shadows(w, pp));
+        let moved = w.ast.using_target(shadow).and_then(|target| {
+            let target = w.entity(target);
+            let target_entry = c.entry(target)?;
+            if !target_entry.keyed || !target_entry.member {
+                return None;
+            }
+            // An injected enumerator has its own key under the enum.
+            // Its enclosing enum carries the namespace move trace.
+            let node = w.ast.decls.get(target);
+            if node.kind() == DeclKind::EnumConstant {
+                let owner = w.entity(node.ctx()?);
+                let entry = c.entry(owner)?;
+                if !entry.keyed || !entry.member || target_entry.dep_chain {
+                    return None;
+                }
+                return chain(c, owner, entry.dep_chain);
+            }
+            chain(c, target, target_entry.dep_chain)
+        });
+        for rule in direct.intersection(&counts(c, intro, outer).direct) {
+            rows.insert(CreatedImport {
+                rule: *rule as u64,
+                declaration,
+                shadow: key,
+                resolved: selected.contains(&shadow)
+                    && moved.as_ref().is_some_and(|(_, via)| via.contains(rule)),
+            });
+        }
+    }
+    rows.into_iter().collect()
 }
 
 /// What [`finish`] gives `Output`.

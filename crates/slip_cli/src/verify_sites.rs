@@ -7,12 +7,14 @@
 //! The sites are the edit set's in-force `changed` places
 //! (`slip_model::editset::Exempt::place`) whose key the run declares
 //! changed, read from the store by the overlay's edit set id and checked
-//! against its content id; each is mapped to the post-image through the
-//! overlay's own spans. The trees, the flat sides and the place's
+//! against its content id. Each valid site outside a carrying write
+//! maps through the overlay's own spans. The trees, flat sides and place's
 //! condition come from `slip_digest::tree` (the trusted base); this module
 //! pairs the two images' answers and folds the result into the tier.
 
-use std::collections::BTreeMap;
+mod places;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::tree::{
     DeclaredSite, NoSide, PlaceRefusal, SiteSide, Verdict as TreeVerdict, site_place, site_sides,
@@ -40,11 +42,15 @@ pub const DECLARED_SITE: &str = "declared_site";
 pub const ONE_SIDED: &str = "one_sided_specialisation";
 
 /// The declared sites of a run: each in the pre-image's and the
-/// post-image's coordinates, by index.
+/// post-image's coordinates, by index. Carried sites have only a pre-image.
 #[derive(Clone, Debug, Default)]
 pub struct Sites {
     pub pre: Vec<DeclaredSite>,
     pub post: Vec<DeclaredSite>,
+    /// The indices of the places explicitly declared on each direct holder.
+    pub owners: BTreeMap<Digest, Vec<usize>>,
+    /// Reading one of these paths in either image prevents acceptance.
+    pub invalid_files: BTreeSet<Vec<u8>>,
 }
 
 /// The overlay file of `path`.
@@ -114,101 +120,52 @@ pub fn map_back(file: Option<&OverlayFile>, post: u32) -> u32 {
     u32::try_from(i128::from(p) - shift).unwrap_or(u32::MAX)
 }
 
-/// Return the span of the atomic write so the tree can test whether a
-/// smaller node already holds it. All replacements inside the place,
-/// including nested writes hidden by an outer span, must belong to the
-/// same atomic write. An interior insertion cannot be vouched
-/// for by a replacement group. Edge insertions stay outside in `map_place`.
-fn atomic_place(set: &EditSet, place: &slip_model::edits::Place) -> Option<(u32, u32)> {
-    if set
-        .insertions
-        .edits
-        .iter()
-        .any(|i| i.file == place.file && place.lo < i.at && i.at < place.hi)
-    {
-        return None;
-    }
-    let mut writes = set
-        .edits
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.file == place.file && e.lo < place.hi && place.lo < e.hi);
-    let (first, edit) = writes.next()?;
-    if edit.lo < place.lo || edit.hi > place.hi {
-        return None;
-    }
-    let group = set.groups.iter().find(|g| g.contains(&(first as u64)));
-    let (mut lo, mut hi) = (edit.lo, edit.hi);
-    for (i, e) in writes {
-        if e.lo < place.lo || e.hi > place.hi || !group?.contains(&(i as u64)) {
-            return None;
+impl Sites {
+    /// Run-wide failures leave neither candidates nor invalid files.
+    /// Otherwise constrain only observers of an invalid place's file.
+    pub(crate) fn unmappable(
+        &self,
+        pre: Option<&[slip_model::FileRef]>,
+        post: Option<&[slip_model::FileRef]>,
+    ) -> bool {
+        if self.invalid_files.is_empty() {
+            return self.pre.is_empty();
         }
-        lo = lo.min(e.lo);
-        hi = hi.max(e.hi);
+        // A fragment included in an expression contributes to the enclosing
+        // file's group. Only the input lists cover that read on both sides.
+        let (Some(pre), Some(post)) = (pre, post) else { return true };
+        pre.iter().chain(post).any(|input| self.invalid_files.contains(&input.path))
     }
-    Some((lo.try_into().ok()?, hi.try_into().ok()?))
 }
 
-/// The run's declared sites (Rule S condition 1): none unless the rule
-/// table is empty, the run declares a change, and the edit set the
-/// overlay names is in `store` under its content id. A place whose key
-/// the run does not declare changed, that is not in force, or that no
-/// span of the overlay lies in, is no site.
+/// Rule S condition 1. Derive all places together from the overlay's
+/// checked edit set. Only the matching transform request can grant
+/// indivisibility. Without it, ungrouped edits remain singletons.
 pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> Sites {
-    let mut out = Sites::default();
-    let Some(overlay) = overlay else {
-        return out;
-    };
-    if !declared.rules().is_empty() || declared.changed().is_empty() {
-        return out;
+    let Some(overlay) = overlay else { return Sites::default() };
+    if !declared.site_scoped() || !declared.rules().is_empty() {
+        return Sites::default();
     }
-    let Ok(Some(bytes)) = store.read_object(Object::EditSet, &overlay.edits) else {
-        return out;
+    let Ok(set) = crate::transform::read_checked(
+        store,
+        Object::EditSet,
+        &overlay.edits,
+        "the edit set",
+        EditSet::from_bytes,
+    ) else {
+        return Sites::default();
     };
-    if slip_model::formats::content_id(&bytes).ok() != Some(overlay.edits) {
-        return out;
-    }
-    let Ok(set) = EditSet::from_bytes(&bytes) else {
-        return out;
-    };
-    for c in &set.changed {
-        if !c.in_force || declared.changed().binary_search(&c.key).is_err() {
-            continue;
-        }
-        let Some(file) = usize::try_from(c.place.file).ok().and_then(|i| set.files.get(i)) else {
-            continue;
-        };
-        let Some(of) = overlay_file(overlay, &file.path) else {
-            continue;
-        };
-        if of.pre.content != file.content || of.pre.size != file.size {
-            continue;
-        }
-        let Some(write) = atomic_place(&set, &c.place) else { continue };
-        let Some((plo, phi)) = map_place(of, c.place.lo, c.place.hi) else {
-            continue;
-        };
-        let (Ok(lo), Ok(hi), Ok(plo), Ok(phi)) = (
-            u32::try_from(c.place.lo),
-            u32::try_from(c.place.hi),
-            u32::try_from(plo),
-            u32::try_from(phi),
-        ) else {
-            continue;
-        };
-        let pre = DeclaredSite { file: file.path.clone(), lo, hi, write };
-        if out.pre.contains(&pre) {
-            continue;
-        }
-        out.pre.push(pre);
-        out.post.push(DeclaredSite {
-            file: file.path.clone(),
-            lo: plo,
-            hi: phi,
-            write: (plo, phi),
-        });
-    }
-    out
+    let indivisible = set.groups.is_empty()
+        && set.insertions.groups.is_empty()
+        && crate::transform::read_checked(
+            store,
+            Object::Transform,
+            &set.transform,
+            "the request",
+            slip_model::Transform::from_bytes,
+        )
+        .is_ok_and(|request| request.indivisible);
+    places::collect(&set, overlay, declared.changed(), indivisible)
 }
 
 /// What the pre-image's parse gives Rule S: per key its side, and per site
@@ -220,16 +177,35 @@ pub struct PreSites {
     pub labels: Vec<String>,
 }
 
-/// The keys of the determinate `derived_changed` findings, ascending.
-pub fn candidates(findings: &[Finding]) -> Vec<Digest> {
+/// Direct changed holders and derived changes, ascending.
+pub fn candidates(findings: &[Finding], sites: &Sites) -> Vec<Digest> {
     let mut keys: Vec<Digest> = findings
         .iter()
-        .filter(|f| f.kind == FindingKind::DerivedChanged)
+        .filter(|f| {
+            f.kind == FindingKind::DerivedChanged
+                || (f.kind == FindingKind::Changed
+                    && f.key.is_some_and(|k| sites.owners.contains_key(&k)))
+        })
         .filter_map(|f| f.key)
         .collect();
     keys.sort_unstable();
     keys.dedup();
     keys
+}
+
+/// Direct holders can use only their own declared sites. A derived
+/// definition inherits the pattern's places by written extent.
+pub fn restrict_direct(holders: &mut [(Digest, Result<SiteSide, NoSide>)], sites: &Sites) {
+    for (key, result) in holders {
+        if let Ok(side) = result
+            && side.definition.is_none()
+        {
+            side.held.retain(|(i, _)| sites.owners.get(key).is_some_and(|v| v.contains(i)));
+            if side.held.is_empty() {
+                *result = Err(NoSide::NoSite);
+            }
+        }
+    }
 }
 
 /// Rule S's answer on the pre-image (inside step 4's parse).
@@ -281,11 +257,20 @@ pub fn post_sites(
         .sides
         .iter()
         .filter_map(|(k, s)| {
-            s.as_ref().ok().map(|s| (*k, (s.entity.base_offset, s.definition.base_offset)))
+            s.as_ref().ok().map(|s| {
+                (
+                    *k,
+                    (
+                        s.entity.base_offset,
+                        s.definition.as_ref().map_or(0, |tree| tree.base_offset),
+                    ),
+                )
+            })
         })
         .collect();
     let back = |path: &[u8], post: u32| map_back(overlay_file(overlay, path), post);
-    let found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    let mut found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    restrict_direct(&mut found, sites);
     let places = sites.post.iter().map(|s| site_place(input, tokens, s)).collect();
     (found, places)
 }
@@ -332,11 +317,18 @@ pub type PostSites = (Vec<(Digest, Result<SiteSide, NoSide>)>, Vec<Result<(), Pl
 /// 0 nothing is accepted (`one_sided_specialisation`, never labelled).
 pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decided {
     let mut d = Decided::default();
+    // When every maximal site was carried, no post parse is needed.
+    for (_, side) in &pre.sides {
+        if let Err(e @ NoSide::CarriedPlace) = side {
+            *d.refused.entry(e.name().to_owned()).or_default() += 1;
+        }
+    }
     let Some((post_sides, post_places)) = post else {
         return d;
     };
     let post_of: BTreeMap<Digest, &Result<SiteSide, NoSide>> =
         post_sides.iter().map(|(k, s)| (*k, s)).collect();
+    let mut specialisations = 0;
     for (key, side) in &pre.sides {
         let Ok(pre_side) = side else {
             continue;
@@ -352,6 +344,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                 continue;
             }
         };
+        let direct = pre_side.definition.is_none();
         d.pack_unplaced += u64::from(pre_side.pack_unplaced || post_side.pack_unplaced);
         let place = pre_side.body.err().or(post_side.body.err()).or_else(|| {
             pre_side.held.iter().find_map(|&(i, _)| {
@@ -388,7 +381,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                     *d.refused.entry(ONE_SIDED.to_owned()).or_default() += 1;
                     continue;
                 }
-                None if d.accepted.len() >= SPECIALISATION_BUDGET => "budget".to_owned(),
+                None if !direct && specialisations >= SPECIALISATION_BUDGET => "budget".to_owned(),
                 None => {
                     let held: Vec<usize> = pre_side.held.iter().map(|&(i, _)| i).collect();
                     for &i in &held {
@@ -396,13 +389,18 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                         *d.by_site.entry(l).or_default() += 1;
                     }
                     *d.templates.entry(pre_side.template.clone()).or_default() += 1;
+                    if !direct {
+                        specialisations += 1;
+                    }
                     d.accepted.insert(*key, held);
                     continue;
                 }
             },
         };
         *d.refused.entry(reason).or_default() += 1;
-        d.consequences.push(*key);
+        if !direct {
+            d.consequences.push(*key);
+        }
     }
     d.consequences.sort_unstable();
     d
@@ -495,9 +493,30 @@ pub fn tier_with_sites(
 /// How many findings Rule S accepted, and the others.
 pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
     let is = |f: &Finding| {
-        f.kind == FindingKind::DerivedChanged
+        matches!(f.kind, FindingKind::DerivedChanged | FindingKind::Changed)
             && f.key.is_some_and(|k| decided.accepted.contains_key(&k))
     };
     let n = findings.iter().filter(|f| is(f)).count() as u64;
     (n, findings.iter().filter(|f| !is(f)).cloned().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::FileRef;
+
+    #[test]
+    fn wp478_scope_includes_a_fragment_read_in_either_image() {
+        let inputs =
+            |path: &[u8]| [FileRef { path: path.to_vec(), size: 23, content: Digest([1; 32]) }];
+        let (a, b) = (inputs(b"/frag.inc"), inputs(b"/other.cpp"));
+        let mut sites = Sites::default();
+        assert!(sites.unmappable(Some(&b), Some(&b)));
+        sites.invalid_files.insert(b"/frag.inc".to_vec());
+        assert!(sites.unmappable(Some(&a), Some(&b)));
+        assert!(sites.unmappable(Some(&b), Some(&a)));
+        assert!(!sites.unmappable(Some(&b), Some(&b)));
+        assert!(sites.unmappable(None, Some(&b)));
+        assert!(sites.unmappable(Some(&b), None));
+    }
 }

@@ -6,7 +6,7 @@ use slip_verify::run::{Header, Report, RunVerdict};
 
 const READER: Digest = Digest([1; 32]);
 
-fn checked() -> MigrationReport {
+pub(super) fn checked() -> MigrationReport {
     MigrationReport {
         verdict: RunVerdict::NotVerified,
         run_wide_failure: true,
@@ -20,13 +20,25 @@ fn checked() -> MigrationReport {
         unattributed: BTreeSet::new(),
         ambiguity_candidates: BTreeSet::new(),
         parsed_readers: BTreeSet::from([READER]),
-        unparsed_files: BTreeSet::new(),
         failed_spellings: BTreeSet::new(),
+        unparsed_files: BTreeSet::new(),
     }
 }
 
 fn allowed(checked: &MigrationReport) -> bool {
-    publishable(checked, &publication::Verdict::default(), 1, 1)
+    let verdict = publication::Verdict { checked: true, ..publication::Verdict::default() };
+    publishable(checked, &verdict, 1, 1)
+}
+
+#[test]
+fn wp471_unchecked_or_missing_verdict_vetoes_confirmed_slots() {
+    let result = checked();
+    assert!(allowed(&result));
+    let mut verdict = publication::Verdict::default();
+    assert!(!publishable(&result, &verdict, 1, 1));
+    verdict.checked = true;
+    verdict.missing.insert(READER);
+    assert!(!publishable(&result, &verdict, 1, 1));
 }
 
 #[test]
@@ -35,21 +47,9 @@ fn wp463_kept_spelling_vetoes_confirmed_slots_and_names_the_cause() {
     assert!(allowed(&result));
     result.observers[0].reasons.insert(MigrationReason::Spelling);
     assert!(!allowed(&result));
-    let report = Report::new(
-        Header {
-            plan: Digest([2; 32]),
-            round: 1,
-            declared: Digest([3; 32]),
-            rules: Digest([4; 32]),
-            image: vec![],
-            limit: 64,
-            locate: 16,
-            plan_observers: 1,
-            run: b"/run".to_vec(),
-        },
-        &Declared::none(),
-    );
-    let blame = run_wide(&result, &report);
+    let report = report();
+    let row = blame::Round::default().json(1, &READER, &result, &report);
+    let blame = row.get("run_wide").unwrap();
     assert_eq!(blame.get("reasons"), Some(&Value::Array(vec![Value::Str("spelling".into())])));
 }
 
@@ -87,4 +87,51 @@ fn wp553_open_pending_group_vetoes_an_otherwise_publishable_image() {
     verdict.issues.push(Issue::new("ownership_pending", Source::Missing, vec![]));
     assert!(!publishable(&checked, &verdict, 1, 1));
     assert_eq!(decide(&empty, &empty, Some(&verdict)), Decision::Repair);
+}
+
+#[test]
+fn wp471_ownership_blocks_publication_even_when_every_slot_is_confirmed() {
+    let mut result = checked();
+    assert!(allowed(&result));
+    result.observers[0].reasons.insert(MigrationReason::Ownership);
+    assert!(!allowed(&result));
+}
+
+fn report() -> Report {
+    Report::new(
+        Header {
+            plan: Digest([2; 32]),
+            round: 1,
+            declared: Digest([3; 32]),
+            rules: Digest([4; 32]),
+            image: vec![],
+            limit: 64,
+            locate: 16,
+            plan_observers: 1,
+            run: b"/run".to_vec(),
+        },
+        &Declared::none(),
+    )
+}
+
+#[test]
+fn wp471_run_wide_lists_issues_even_without_a_global_failure() {
+    let report = report();
+    let mut result = checked();
+    result.run_wide_failure = false;
+    let evidence = |checked: &MigrationReport| {
+        let row = blame::Round::default().json(1, &READER, checked, &report);
+        row.get("run_wide").unwrap().clone()
+    };
+    assert_eq!(evidence(&result), Value::Null);
+    for cause in [MigrationReason::Ownership, MigrationReason::Spelling] {
+        result.observers[0].reasons = BTreeSet::from([cause]);
+        if cause == MigrationReason::Spelling {
+            result.failed_spellings.insert(0);
+        }
+        assert_eq!(
+            evidence(&result).get("reasons"),
+            Some(&Value::Array(vec![Value::Str(cause.name().into())]))
+        );
+    }
 }
