@@ -9605,3 +9605,74 @@ fn wp477_only_a_unique_member_owner_can_receive_the_refutation() {
         assert_eq!(result.member_owners, expected);
     }
 }
+
+/// The rows of `/src/n.cpp`, whose one opening `namespace <a>::<b> { int x, y; }`
+/// is a member block of the path `a::b`, read with a role row per component.
+fn nested_name_root(
+    from: &str,
+    to: &str,
+    path: [&str; 2],
+) -> Vec<slip_reduce::fold::DeclarationRoot> {
+    let rule = MigrateRule::parse(from, to).unwrap();
+    let outer = (10, 10 + path[0].len() as u64);
+    let inner = (outer.1 + 2, outer.1 + 2 + path[1].len() as u64);
+    let body = inner.1 + 2;
+    let opening = NamespaceOpening {
+        body_lo: body,
+        body_hi: body + 11,
+        close_offset: body + 12,
+        name: Some(inner),
+        ..x_opening(&path, false, &[(body + 1, body + 7, d(1)), (body + 8, body + 10, d(2))])
+    };
+    let reading = build_reading(
+        &[],
+        vec![inst_roles(vec![
+            role(&path[..1], 0, (0, 2), Some(outer)),
+            role(&path, 0, (1, 2), Some(inner)),
+        ])],
+    );
+    let namespace_path: Vec<_> = path.iter().map(|c| c.as_bytes().to_vec()).collect();
+    let entities = [(1, "x"), (2, "y")]
+        .map(|(n, name)| OwnershipEntry {
+            namespace_path: namespace_path.clone(),
+            ..owned(d(n), KeyKind::Variable, &format!("{}::{}::{name}", path[0], path[1]), false)
+        })
+        .to_vec();
+    let rows = vec![
+        OwnershipFact { entities, local: vec![] }.into_row(),
+        MembersFact { openings: vec![opening], outside: vec![] }.into_row(),
+        reading.into_row(),
+    ];
+    let file = b"/src/n.cpp".to_vec();
+    let mut store = BTreeMap::new();
+    let blobs = vec![put_blob(&mut store, &FactBlob::new(file.clone(), rows))];
+    let facts = Facts { rule: rule.clone(), pp_complete: true, blobs };
+    let shard = make_shard_full(d(20), Phase::Map, Some(facts), None);
+    let shards = VecShards { items: vec![(d(20), Some(shard))] };
+    let mut opts = FoldOptions::new(rule, no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.physical_only = true;
+    let mut table = fold(&shards, &store, &NoFiles, &mut opts).unwrap().physical.unwrap();
+    assert_eq!(table.roots.keys().collect::<Vec<_>>(), [&file]);
+    table.roots.remove(&file).unwrap()
+}
+
+/// `spec/migrate.md` §4.4. A nested-name opening writes a name per component, and the
+/// root moves by the one the rule names: only its range is recorded as the root's site.
+#[test]
+fn wp568_root_sites_hold_only_the_component_the_rule_names() {
+    for (from, to, path, site) in [
+        // The rule names the last component, its parent is written before it.
+        ("outer::legacy", "outer::acme", ["outer", "legacy"], (17, 23)),
+        // The rule names the first component, a namespace below it follows.
+        ("legacy", "acme", ["legacy", "detail"], (10, 16)),
+        // Both components have the rule's last name. The path decides.
+        ("legacy", "acme", ["legacy", "legacy"], (10, 16)),
+        ("legacy::legacy", "legacy::acme", ["legacy", "legacy"], (18, 24)),
+    ] {
+        let roots = nested_name_root(from, to, path);
+        let [root] = roots.as_slice() else { panic!("{from}: {roots:?}") };
+        assert_eq!(root.open, 0, "{from}: {path:?}");
+        assert_eq!(root.units, BTreeSet::from([d(1), d(2)]), "{from}: {path:?}");
+        assert_eq!(root.sites, BTreeSet::from([site]), "{from}: {path:?}");
+    }
+}
