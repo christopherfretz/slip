@@ -383,6 +383,24 @@ fn wp553_adoption_checks_the_reader_sites_and_applied_count() {
     });
 }
 
+/// The survey starts with the original walk. A later pass adopts a new
+/// observation of the same reader. When that one has no groups, the
+/// earlier record must go.
+#[test]
+fn zz_adopting_a_row_without_groups_drops_the_readers_earlier_record() {
+    use crate::migrate_run::blame;
+
+    with_sites(|store, sites| {
+        let mut row = shard(&Reader { sites: Some(sites), ..VERIFIED }, declared().rules_id());
+        let mut survey = blame::Survey::default();
+        survey.observe(store, &row).unwrap();
+        assert_eq!(survey.pending(row.observer), Some(Survey { sites, applied: 0 }));
+        row.pending_sites = None;
+        survey.observe(store, &row).unwrap();
+        assert_eq!(survey.pending(row.observer), None);
+    });
+}
+
 #[test]
 fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
     use crate::migrate_run::blame;
