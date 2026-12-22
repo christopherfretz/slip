@@ -413,3 +413,34 @@ fn wp560_file_scope_relaxes_enclosing_scope_but_never_a_namespace_alias() {
         assert_eq!(e.p.file_anchor(at, e.context).err(), Some("namespace_alias"));
     });
 }
+
+// Review probe: one reader has a file anchor, the other has none (the
+// header is included inside a linkage specification). The rows are read in
+// digest order, so check the readers both ways round.
+#[test]
+fn zz560_r2_readers_must_agree_on_the_file_anchor_in_either_order() {
+    let nominee = |file_anchor| slip_reduce::fold::Nominee {
+        token_end: 5,
+        skip: "enclosing_scope".into(),
+        inline: vec![false],
+        members: Some(BTreeSet::from([KEY])),
+        file_anchor,
+        ..Default::default()
+    };
+    for (first, second) in [(Some((0, 5)), None), (None, Some((0, 5)))] {
+        exercise(pair(), |e, at| {
+            let mut table = Physical::default();
+            table.directives.clone_from(&e.context.table.directives);
+            table.nominees.entry(HEADER.to_vec()).or_default().insert(
+                (0, 23),
+                BTreeMap::from([
+                    (READER, BTreeSet::from([nominee(first)])),
+                    (OTHER, BTreeSet::from([nominee(second)])),
+                ]),
+            );
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let cx = Context { table: &table, rule: &rule };
+            assert_eq!(e.p.file_anchor(at, cx).err(), Some("different_openings"));
+        });
+    }
+}
