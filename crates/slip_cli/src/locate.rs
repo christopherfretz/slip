@@ -17,6 +17,8 @@
 //! [`Side::unstable`], `verify.traces.unstable`), and a finding that needs
 //! its trace has no `location`.
 
+use std::collections::BTreeMap;
+
 use slip_digest::trace::{Trace, trace};
 use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles};
 use slip_model::Digest;
@@ -25,6 +27,11 @@ use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
 use slip_model::verdict::{Finding, FindingKind, OneSidedDerived, OneSidedSide, Site, Where};
+use slip_verify::run::migration::{Referent, Renamed};
+
+/// How often a unit names each function or variable, by its mapped key and
+/// that of the entity it hangs from ([`trace::Named`]).
+type Named = BTreeMap<(Digest, Digest), u64>;
 
 /// Longest `Finding::name`, in bytes (§6.1).
 const NAME_MAX: usize = 4096;
@@ -110,6 +117,19 @@ impl Side {
             .map(|i| &self.traces[i])
     }
 
+    /// How often a unit of `key` names each function or variable: of
+    /// several units, the most. `None` if one has no trace.
+    fn named(&self, key: &Digest) -> Option<Named> {
+        let mut all = Named::new();
+        for unit in self.units_of(key) {
+            for to in &self.trace_of(key, &unit.digest)?.named {
+                let most = all.entry((to.key, to.home)).or_default();
+                *most = to.times.max(*most);
+            }
+        }
+        Some(all)
+    }
+
     /// The causes of the indeterminate key `key`, as the walk prints them.
     fn cause(&self, key: &Digest) -> &str {
         self.causes.binary_search_by(|(k, _)| k.cmp(key)).map_or("", |i| self.causes[i].1.as_str())
@@ -191,6 +211,7 @@ pub fn take(
     };
     let mut shown: Vec<Digest> = keys.to_vec();
     shown.extend(traces.iter().flat_map(|t| t.refs.iter().map(|r| r.key)));
+    shown.extend(traces.iter().flat_map(|t| t.named.iter().map(|n| n.key)));
     shown.sort_unstable();
     shown.dedup();
     let mut names: Vec<(Digest, String)> =
@@ -341,6 +362,55 @@ pub fn traced(findings: &[Finding], limit: usize, locate: usize) -> Vec<Digest> 
     keys
 }
 
+/// The keys [`renamed`] reads, sorted, no duplicates: every
+/// `derived_changed` finding's, whatever the limits of the report.
+pub fn derived_changed(findings: &[Finding]) -> Vec<Digest> {
+    let derived = findings.iter().filter(|f| f.kind == FindingKind::DerivedChanged);
+    let mut keys: Vec<Digest> = derived.filter_map(|f| f.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// The units of `keys` that name other functions or variables in the
+/// post-image than in the pre-image, or whose references cannot be read
+/// (WP-578). The keys are mapped by the declared rules, so an entity that
+/// moved compares equal: a different key is a different entity.
+pub fn renamed(keys: &[Digest], pre: Option<&Side>, post: &Side) -> Vec<Renamed> {
+    let mut out = Vec::new();
+    for key in keys {
+        let sides = pre.and_then(|pre| Some((pre, pre.named(key)?, post.named(key)?)));
+        let (before, after) = match &sides {
+            Some((pre, a, b)) if a != b => (surplus(pre, a, b), surplus(post, b, a)),
+            Some(_) => continue,
+            None => Default::default(),
+        };
+        let at = first_of_least(post, key, |_| true).unwrap_or_default();
+        let name = pre.and_then(|p| p.name(key)).or_else(|| post.name(key));
+        out.push(Renamed {
+            unit: (*key, name.map_or("", cut).to_owned()),
+            file: at.file,
+            line: at.line,
+            column: at.column,
+            before,
+            after,
+        });
+    }
+    out
+}
+
+/// The entities `side` names more often than the other image does.
+fn surplus(side: &Side, here: &Named, there: &Named) -> Vec<Referent> {
+    here.iter()
+        .filter(|&(to, n)| *n > there.get(to).copied().unwrap_or(0))
+        .map(|(&(key, home), _)| Referent {
+            key,
+            home,
+            name: side.name(&key).map_or("", cut).to_owned(),
+        })
+        .collect()
+}
+
 /// The field of a determinate finding that is not a pair ([`is_pair`]):
 /// a unit on one side only, or more than one unmatched unit (§6.1).
 pub const NO_PAIR: &str = "no_pair";
@@ -410,7 +480,7 @@ pub(crate) fn site_difference(f: &mut Finding, pre: &Side, post: &Side, reason: 
     };
     let mut detail = format!("declared site refused ({reason})");
     if let (Some(left), Some(right)) = (pre.trace_of(&key, &a), post.trace_of(&key, &b)) {
-        let mut changes = std::collections::BTreeMap::<Digest, i64>::new();
+        let mut changes = BTreeMap::<Digest, i64>::new();
         for r in &left.refs {
             *changes.entry(r.key).or_default() -= 1;
         }
@@ -662,6 +732,7 @@ mod tests {
             marks,
             refs,
             sections: Vec::new(),
+            named: Vec::new(),
         });
         s.traces.sort_by_key(|t| (t.key, t.digest));
         s
@@ -784,6 +855,60 @@ mod tests {
             }
             assert_eq!(w.pre.node, "CallExpr");
         }
+    }
+
+    // `spec/landed/migrate/WP-578.md`: the names of all units of a key, as
+    // counts; a unit without a trace, or no pre-image, is a row with neither
+    // side; equal names are no row, whatever else changed.
+    #[test]
+    fn wp578_renamed_compares_what_each_image_names() {
+        let unit = |s: Side, digest: u8, named: &[(u8, u8, u64)]| {
+            let marks = vec![mark(0, "function", 3)];
+            let mut s = with_unit(s, 1, digest, GroupClass::Derived, &[digest], marks, vec![]);
+            let trace = s.traces.iter_mut().find(|t| t.digest == d(digest)).unwrap();
+            let to = |&(key, home, times)| slip_digest::trace::Named {
+                key: d(key),
+                home: d(home),
+                times,
+            };
+            trace.named = named.iter().map(to).collect();
+            s
+        };
+        let names = [(1, "call<A>()"), (20, "f(A)"), (30, "g()")];
+        let pre = unit(side(&names), 10, &[(20, 20, 1), (30, 30, 1)]);
+        let to = |key: u8, home: u8, name: &str| Referent {
+            key: d(key),
+            home: d(home),
+            name: name.into(),
+        };
+        let read = |pre: Option<&Side>, post: &Side| {
+            let mut rows = renamed(&[d(1)], pre, post);
+            assert!(rows.len() < 2);
+            let row = rows.pop()?;
+            assert_eq!((row.unit.0, row.file.as_slice(), row.line), (d(1), &b"t.cpp"[..], 3));
+            Some((row.before, row.after))
+        };
+        let other = unit(side(&names), 11, &[(21, 22, 1), (30, 30, 1)]);
+        assert_eq!(
+            read(Some(&pre), &other),
+            Some((vec![to(20, 20, "f(A)")], vec![to(21, 22, "")]))
+        );
+        assert_eq!(read(Some(&pre), &unit(side(&[]), 11, &[(20, 20, 1), (30, 30, 1)])), None);
+        // A second call of `g` in the place of `f`'s.
+        let twice = unit(side(&names), 11, &[(30, 30, 2)]);
+        let (f, g) = (vec![to(20, 20, "f(A)")], vec![to(30, 30, "g()")]);
+        assert_eq!(read(Some(&pre), &twice), Some((f, g)));
+        // Two units of one key: the most of either.
+        let both = unit(unit(side(&names), 11, &[(20, 20, 1)]), 12, &[(20, 20, 1), (30, 30, 1)]);
+        assert_eq!(read(Some(&pre), &both), None);
+        assert_eq!(read(None, &other), Some((vec![], vec![])));
+        let mut lost = unit(side(&names), 11, &[(20, 20, 1), (30, 30, 1)]);
+        lost.units.push(UnitAt { digest: d(12), ..lost.units[0] });
+        assert_eq!(read(Some(&pre), &lost), Some((vec![], vec![])));
+        let mut derived = finding(FindingKind::DerivedChanged, Some(d(5)));
+        derived.name = "n".into();
+        let found = [changed(1, 10, 11), derived.clone(), derived];
+        assert_eq!(derived_changed(&found), [d(5)]);
     }
 
     // §6.1 "Other findings": removed and added take the unit's first mark

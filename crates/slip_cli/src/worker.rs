@@ -1761,6 +1761,7 @@ impl Task for VerifyTask {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
         let mut placement = crate::verify_diagnostics::Placement::default();
+        let mut renamed = None;
         let shard = verify_caching_diagnostics(
             store,
             job,
@@ -1770,7 +1771,14 @@ impl Task for VerifyTask {
             capture.as_mut(),
             self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
             self.ladders.then_some(&mut placement),
+            self.diagnostics_dir.is_some().then_some(&mut renamed),
         );
+        if let (Some(dir), Ok(shard), Some(rows)) = (&self.diagnostics_dir, &shard, renamed) {
+            // The gate reads a lost file as a reader without a verdict.
+            if let Ok(id) = content_id(&shard.to_bytes()) {
+                let _ = crate::verify_diagnostics::write_renamed(dir, job.plan, id, &rows);
+            }
+        }
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
             // message. A missing sidecar cannot supply attribution.

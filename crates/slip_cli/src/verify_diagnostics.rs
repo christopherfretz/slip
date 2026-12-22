@@ -101,6 +101,8 @@ impl Evidence {
 
 mod placement;
 pub(crate) use placement::{Placement, read_placement, write_placement};
+mod renamed;
+pub(crate) use renamed::{read_renamed, write_renamed};
 
 const KINDS: &[Kind] = &[
     Kind::Subject,

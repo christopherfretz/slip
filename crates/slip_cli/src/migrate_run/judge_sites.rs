@@ -1506,22 +1506,22 @@ mod tests {
         }
     }
 
-    /// The only reader verifies, no spelling fails and every other fact lets
-    /// both drivers publish. Its stale row decides, and only for a mover.
-    #[test]
-    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
-        use super::super::issues::{self, SPLIT};
-        use super::super::publication::{self, Decision};
+    /// A report whose only reader, 1, verifies, with no failed spelling and
+    /// every other fact a driver needs to publish. `named` are stale rows.
+    fn verified_image(
+        named: Vec<slip_model::agreement::Named>,
+        renamed: &[Option<Vec<slip_verify::run::migration::Renamed>>],
+    ) -> (slip_verify::run::Report, slip_verify::run::migration::MigrationReport, Overlay) {
         use slip_model::Status;
-        use slip_model::agreement::{How, Named, RuleUse, Use};
+        use slip_model::agreement::{RuleUse, Use};
         use slip_model::declared::Declared;
         use slip_model::migrate::MigrateRule;
         use slip_model::overlay::{Content, OverlayFile};
         use slip_verify::ownership::OwnershipFoldResult;
         use slip_verify::run::migration::JudgeInput;
         use slip_verify::run::{Header, MapShard, Report};
-        let [reader, old, new, left, image, plan, declared_id, other] =
-            [1, 2, 3, 4, 5, 6, 7, 8].map(|v| Digest([v; 32]));
+        let [reader, old, new, image, plan, declared_id] =
+            [1, 2, 3, 5, 6, 7].map(|v| Digest([v; 32]));
         let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
         let declared = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
         let header = Header {
@@ -1555,12 +1555,11 @@ mod tests {
         let mut shard = verified_reader(reader, &header, image, &input, true);
         shard.spellings = None;
         shard.ownership = Some(vec![]);
-        let name = "legacy::f()".to_owned();
         shard.rule_use = Some(RuleUse {
             rules: header.rules,
-            uses: vec![Use { rule: 0, via: 0, direct: 1, kept_via: 0 }],
+            uses: named.iter().map(|_| Use { rule: 0, via: 0, direct: 1, kept_via: 0 }).collect(),
             kept: vec![],
-            named: vec![Named { how: How::Direct, rule: 0, key: left, keyed: true, name }],
+            named,
             named_more: [0; 3],
             created: vec![],
         });
@@ -1570,7 +1569,9 @@ mod tests {
             folded_observers: 1,
             ..OwnershipFoldResult::default()
         });
-        assert_eq!(report.stale().len(), 1, "{:?}", report.states());
+        for rows in renamed {
+            report.migration_renamed(reader, rows.clone());
+        }
         let checked = report
             .migration_verdicts(JudgeInput {
                 plan,
@@ -1580,6 +1581,20 @@ mod tests {
                 sites: &[],
             })
             .unwrap();
+        (report, checked, overlay)
+    }
+
+    /// The stale row of a verified image decides, and only for a mover.
+    #[test]
+    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
+        use super::super::issues::{self, SPLIT};
+        use super::super::publication::{self, Decision};
+        use slip_model::agreement::{How, Named};
+        let [left, other] = [4, 8].map(|v| Digest([v; 32]));
+        let name = "legacy::f()".to_owned();
+        let stale = Named { how: How::Direct, rule: 0, key: left, keyed: true, name };
+        let (report, checked, overlay) = verified_image(vec![stale], &[]);
+        assert_eq!(report.stale().len(), 1, "{:?}", report.states());
         for (mover, splits) in [(left, true), (other, false)] {
             let fold = issues::tests::fold_with_movers(&[mover]);
             let none = BTreeSet::new();
@@ -1593,5 +1608,52 @@ mod tests {
             let named: Vec<_> = verdict.issues.iter().map(|i| (i.cause, i.entity)).collect();
             assert_eq!(named, if splits { vec![(SPLIT, Some(left))] } else { vec![] });
         }
+    }
+    /// The same image, whose kept call names another function than before.
+    /// `spec/landed/migrate/WP-578.md`.
+    #[test]
+    fn wp578_an_image_with_another_callee_is_refuted() {
+        use super::super::issues::{self, CALLEE};
+        use super::super::publication::{self, Decision};
+        use slip_verify::run::migration::{Referent, Renamed};
+        let [reader, lost, found] = [1, 4, 8].map(|v| Digest([v; 32]));
+        let to = |key| vec![Referent { key, home: key, name: "legacy::f()".into() }];
+        let row = Renamed {
+            unit: (Digest([9; 32]), "legacy::call()".into()),
+            file: b"/src/m.cpp".to_vec(),
+            line: 1,
+            column: 2,
+            before: to(lost),
+            after: to(found),
+        };
+        let none = BTreeSet::new();
+        for (rows, movers, decision, blamed) in [
+            (vec![], lost, Decision::Publish, None),
+            (vec![Some(vec![])], lost, Decision::Publish, None),
+            (vec![Some(vec![row.clone()])], lost, Decision::Repair, Some(lost)),
+            // No mover to blame: the reader is rejected.
+            (vec![Some(vec![row])], reader, Decision::Repair, None),
+        ] {
+            let (report, checked, overlay) = verified_image(vec![], &rows);
+            let fold = issues::tests::fold_with_movers(&[movers]);
+            let plan = (&fold, [].as_slice());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, none.clone(), plan);
+            assert_eq!(publication::decide(&none, &none, Some(&verdict)), decision, "{verdict:?}");
+            let passes = decision == Decision::Publish;
+            assert_eq!(super::super::sweep::publishable(&checked, &verdict, 0, 1), passes);
+            let named: Vec<_> = verdict.issues.iter().map(|i| (i.cause, i.entity)).collect();
+            assert_eq!(named, Vec::from_iter(blamed.map(|unit| (CALLEE, Some(unit)))));
+            let rejected = !passes && blamed.is_none();
+            assert_eq!(verdict.rejected.contains_key(&reader), rejected);
+            assert!(verdict.missing.is_empty());
+        }
+        // A reader whose rows were lost has no verdict.
+        let (report, checked, overlay) = verified_image(vec![], &[None]);
+        let fold = issues::tests::fold_with_movers(&[lost]);
+        let plan = (&fold, [].as_slice());
+        let verdict = publication::verdict_of(&report, &checked, &overlay, 1, none, plan);
+        assert_eq!(verdict.missing, BTreeSet::from([reader]));
+        assert!(!super::super::sweep::publishable(&checked, &verdict, 0, 1));
     }
 }

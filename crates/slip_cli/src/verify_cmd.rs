@@ -23,6 +23,7 @@ use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
+use slip_model::verdict::FindingKind;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
 
@@ -31,6 +32,7 @@ use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+use crate::verify_diagnostics::read_renamed;
 
 /// Select exact observer IDs for the migration harness, including distinct
 /// configurations of the same source file.
@@ -330,6 +332,13 @@ pub(crate) fn verify_pass(
             let expected = (o.id, a.round, binding);
             collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
         }
+        if let (true, Some(shard)) = (migration || evidence.is_some(), &verify) {
+            let at = diagnostics.as_deref().zip(last.get(&o.id).copied().flatten());
+            let rows = at.and_then(|(dir, id)| read_renamed(dir, plan_id, id));
+            if names_matter(shard, rows.is_some()) {
+                report.migration_renamed(o.id, rows);
+            }
+        }
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
         let map = if report.has_residue_paths()
@@ -362,6 +371,16 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+/// Whether the gate is told of the names `shard`'s derived units changed
+/// (`spec/landed/migrate/WP-578.md`); `read` is whether its worker's rows
+/// were there. A shard without a `derived_changed` finding needs none. For
+/// another, lost rows leave the reader without a verdict. The findings a
+/// verdict does not list come after a direct one, which rejects the reader.
+fn names_matter(shard: &Shard, read: bool) -> bool {
+    let mut findings = shard.verdict.iter().flat_map(|v| &v.findings);
+    read || findings.any(|f| f.kind == FindingKind::DerivedChanged)
 }
 
 /// Set up common report policy before the first observer is added.
@@ -876,6 +895,41 @@ mod tests {
         let retried = slip_model::Job { attempt: 2, ..job(observer, Some(id)) };
         assert_eq!(read(vec![retried]), None, "a second attempt");
         assert_eq!(read(vec![]), None, "no job");
+    }
+
+    #[test]
+    fn wp578_lost_names_are_no_answer_for_a_derived_finding_alone() {
+        use slip_model::verdict::{Finding, Verdict, VerdictKind};
+        let id = Digest([9; 32]);
+        let mut read = Shard::from_bytes(&shard(Digest([1; 32]), "unused")).unwrap();
+        assert!(!names_matter(&read, false));
+        let kinds = [FindingKind::Changed, FindingKind::DerivedOnlyPost];
+        let finding = |kind| Finding {
+            kind,
+            key: Some(id),
+            file: vec![],
+            name: String::new(),
+            pre: None,
+            post: None,
+            location: None,
+        };
+        let mut verdict = Verdict {
+            kind: VerdictKind::Mismatch,
+            pre: id,
+            rules: id,
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: 3,
+            findings: kinds.map(finding).to_vec(),
+        };
+        read.verdict = Some(verdict.clone());
+        assert!(!names_matter(&read, false));
+        assert!(names_matter(&read, true));
+        verdict.findings.insert(1, finding(FindingKind::DerivedChanged));
+        read.verdict = Some(verdict);
+        assert!(names_matter(&read, false));
     }
 
     #[test]

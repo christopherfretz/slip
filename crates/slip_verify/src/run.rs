@@ -1296,6 +1296,9 @@ pub struct Report {
     /// Exact direct findings for the ladder judge only. The ordinary
     /// migration gate needs just their keys.
     ladder_findings: Option<BTreeMap<Digest, Vec<Finding>>>,
+    /// The derived units of each reader that name another function or
+    /// variable than in the pre-image (WP-578).
+    renamed: BTreeMap<Digest, Option<Vec<migration::Renamed>>>,
     states: [u64; 7],
     /// Observers with an independently valid comparison, including those
     /// whose final grade is residue. This is evidence for closed-world checks.
@@ -1500,6 +1503,7 @@ impl Report {
             migration_observers: None,
             migration_findings: BTreeMap::new(),
             ladder_findings: None,
+            renamed: BTreeMap::new(),
             states: [0; 7],
             compared: 0,
             indeterminate_only: 0,

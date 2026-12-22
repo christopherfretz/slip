@@ -1043,12 +1043,36 @@ impl Walk<'_> {
     /// (specialisation / partial specialisation to its template;
     /// `Scope::Unit` to the enclosing unit entity) until it reaches an
     /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
-    /// anchor entity is the one [`Walk::namespace_parent`] queries
-    /// [`Walk::entity_view`] on. For an entity with C language linkage
+    /// anchor entity ([`Walk::key_anchor`]) is the one
+    /// [`Walk::namespace_parent`] queries [`Walk::entity_view`] on. For an entity with C language linkage
     /// (`Scope::CLinkage`), uses §3.4's C-linkage membership view for
     /// declaration `d`: mapped iff `d` lies in an owned file and its
     /// semantic enclosing namespace is not listed whole.
     pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
+        let (cur, scope) = self.key_anchor(d)?;
+        if matches!(scope, Scope::CLinkage) {
+            let n = self.enclosing_namespace(d)?;
+            return Some(self.c_linkage_ns_view(d, n));
+        }
+        let (view, cause) = self.entity_view_res(cur);
+        let cause = cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
+        Some((view, cause))
+    }
+
+    /// The key of the entity directly in a namespace that `d`'s key hangs
+    /// from: a specialisation's template, a member's class; `d`'s own for
+    /// one that is there itself.
+    pub(crate) fn home_key(&mut self, d: DeclId) -> Option<Digest> {
+        let (home, _) = self.key_anchor(d)?;
+        match self.key(home) {
+            KeyRes::Key { id, .. } => Some(id),
+            KeyRes::None(_) => None,
+        }
+    }
+
+    /// The top of `d`'s key-parent chain below its namespace, with its
+    /// scope: `Namespace` or `CLinkage`.
+    fn key_anchor(&self, d: DeclId) -> Option<(DeclId, Scope)> {
         let ast = self.ast;
         let mut cur = self.entity(d);
         for _ in 0..CTX_LIMIT {
@@ -1077,16 +1101,7 @@ impl Walk<'_> {
                 Some(_) | None => {}
             }
             match self.parent_scope(r) {
-                Scope::Namespace(_) => {
-                    let (view, cause) = self.entity_view_res(cur);
-                    let cause =
-                        cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
-                    return Some((view, cause));
-                }
-                Scope::CLinkage => {
-                    let n = self.enclosing_namespace(d)?;
-                    return Some(self.c_linkage_ns_view(d, n));
-                }
+                scope @ (Scope::Namespace(_) | Scope::CLinkage) => return Some((cur, scope)),
                 Scope::Unit(p) => {
                     let next = self.entity(p);
                     if next == cur {

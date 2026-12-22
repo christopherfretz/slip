@@ -259,7 +259,10 @@ pub(super) fn verdict_of(
     (fold, tracks): (&super::FoldOutput, &[super::UnitTrack]),
 ) -> Verdict {
     let mut issues = super::issues::splits(report, fold, tracks);
+    let mut callees = super::issues::callees(report, fold, tracks);
+    issues.append(&mut callees.issues);
     let mut definite = report.migration_definite_rejections();
+    definite.rejected.append(&mut callees.rejected);
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
@@ -287,7 +290,8 @@ pub(super) fn verdict_of(
         .filter(|row| !no_pre_image.contains(&row.observer))
         .map(|row| row.observer)
         .collect();
-    let (missing, complete) = report.migration_coverage();
+    let (mut missing, complete) = report.migration_coverage();
+    missing.append(&mut callees.missing);
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,

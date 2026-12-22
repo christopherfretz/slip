@@ -64,7 +64,7 @@
 //! digests (types, constants) are not this stream's: they have no mark
 //! and no reference of their own (§6.1).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
 
 use slip_kiln::kiln::ast::DeclId;
@@ -135,6 +135,21 @@ pub struct Trace {
     /// order; empty for every other unit. Trace only: not hashed, and no
     /// mark, so a place is never a section's.
     pub sections: Vec<(&'static str, u64)>,
+    /// Each function or variable that is a unit of the image and that the
+    /// stream names, sorted by key. Unlike `refs`, this includes the names
+    /// inside an operand unit's embedded streams.
+    pub named: Vec<Named>,
+}
+
+/// A function or variable a stream names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub key: Digest,
+    /// The entity directly in a namespace that `key` hangs from: the
+    /// template of a specialisation, the class of a member; else `key`.
+    pub home: Digest,
+    /// How many references name it.
+    pub times: u64,
 }
 
 /// What [`trace`] gives.
@@ -243,7 +258,11 @@ fn traces_into(
     if keys.is_empty() {
         return;
     }
-    let unit_keys: HashSet<Digest> = written.iter().map(|u| u.key).collect();
+    let mut unit_keys: UnitKeys = HashMap::with_capacity(written.len());
+    for u in written {
+        let known = unit_keys.entry(u.key).or_default();
+        *known = known.or_else(|| callable(w, u));
+    }
     // The second writing of the parts of one owner is one run of its arms.
     let mut buffers = HashMap::new();
     let mut parts: HashMap<DeclId, Vec<(Written, Recording)>> = HashMap::new();
@@ -284,6 +303,16 @@ fn traces_into(
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
     }
+}
+
+/// The units of an image, each with its entity if that is a function or
+/// variable.
+type UnitKeys = HashMap<Digest, Option<DeclId>>;
+
+/// The entity of `u`, the unit of a function or variable, not of a part.
+fn callable(w: &Walk<'_>, u: &Written) -> Option<DeclId> {
+    let e = u.entity.filter(|_| u.owner().is_none())?;
+    (w.ast.decls.function(e).is_some() || w.ast.decls.var(e).is_some()).then_some(e)
 }
 
 /// A unit of a content-keyed kind (`spec/digest.md` §3.3).
@@ -479,11 +508,11 @@ fn again_with(
 /// digest. With `first_only`, the hooks' marks are dropped (§6.1: a
 /// content-keyed unit and the order unit have the first mark only).
 fn made(
-    w: &Walk<'_>,
+    w: &mut Walk<'_>,
     u: &Written,
     rec: Recording,
     first_only: bool,
-    unit_keys: &HashSet<Digest>,
+    unit_keys: &UnitKeys,
     buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
     let loc = place(w, u);
@@ -520,17 +549,42 @@ fn made(
             marks.push(Mark { source, offset, node, file, line, column });
         }
     }
-    let refs = rec
+    let key_at = |at: usize| {
+        let bytes: [u8; 32] = rec.bytes.get(at..at + 32)?.try_into().ok()?;
+        Some(Digest(bytes))
+    };
+    let refs: Vec<RefAt> = rec
         .digests
         .iter()
         .filter_map(|&offset| {
-            let at = usize::try_from(offset).ok()?;
-            let bytes: [u8; 32] = rec.bytes.get(at..at + 32)?.try_into().ok()?;
-            let key = Digest(bytes);
-            unit_keys.contains(&key).then_some(RefAt { offset, len: 32, key })
+            let key = key_at(usize::try_from(offset).ok()?)?;
+            unit_keys.contains_key(&key).then_some(RefAt { offset, len: 32, key })
         })
         .collect();
-    Trace { key: u.key, digest: u.digest, stream: rec.bytes, marks, refs, sections: rec.sections }
+    let mut found = Vec::new();
+    if u.operands.is_some() {
+        // An operand's entries are streams of their own, which record no
+        // offsets. A key is a hash: its bytes are nowhere by chance.
+        let mut at = 0;
+        while let Some(key) = key_at(at) {
+            let unit = unit_keys.contains_key(&key);
+            found.extend(unit.then_some(key));
+            at += if unit { 32 } else { 1 };
+        }
+    } else {
+        found.extend(refs.iter().map(|r| r.key));
+    }
+    found.sort_unstable();
+    let mut named = Vec::<Named>::new();
+    for key in found {
+        if let Some(last) = named.last_mut().filter(|n| n.key == key) {
+            last.times += 1;
+        } else if let Some(&Some(e)) = unit_keys.get(&key) {
+            named.push(Named { key, home: w.home_key(e).unwrap_or(key), times: 1 });
+        }
+    }
+    let (stream, sections) = (rec.bytes, rec.sections);
+    Trace { key: u.key, digest: u.digest, stream, marks, refs, sections, named }
 }
 
 /// A unit's place (§6.1): the location of the first declaration of its
@@ -640,6 +694,7 @@ fn kind_name(k: &dyn std::fmt::Debug) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::HashSet;
 
     use slip_model::keys::RuleTable;
 
@@ -934,6 +989,50 @@ int v = h(1);
             PERTURB.with(|p| p.set(false));
             assert!(traced.output == out);
             assert!(traced.traces.is_empty(), "{} traces", traced.traces.len());
+        });
+    }
+
+    /// `spec/landed/migrate/WP-578.md`: a trace counts the functions and
+    /// variables its unit names, with the entity of a namespace each
+    /// belongs to. An operand unit's names are inside streams of its own.
+    #[test]
+    fn wp578_a_trace_counts_the_functions_and_variables_it_names() {
+        let src = "\
+namespace n { struct A {}; inline int v = 1; char f(A); template<class T> int g(T) { return 0; }
+template<class T> struct W { int m() { return 2; } }; }
+int call(n::A a) { return n::f(a) + n::f(a) + n::g(a) + n::v + n::W<n::A>{}.m(); }
+template<class T> int in(T a) { decltype(f(a)) r = 0; return r; }
+int use() { return in(n::A{}); }
+";
+        with(src, |input| {
+            let rules = RuleTable::empty();
+            let out = crate::digest(input, &options(&rules));
+            let traced = trace(input, &options(&rules), &all_keys(&out));
+            let names: HashMap<Digest, &str> =
+                out.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+            let counted = |unit: &str| -> Vec<(&str, &str, u64)> {
+                let mut found = Vec::new();
+                for t in traced.traces.iter().filter(|t| names[&t.key] == unit) {
+                    assert!(t.named.windows(2).all(|n| n[0].key < n[1].key));
+                    found.extend(t.named.iter().map(|n| (names[&n.key], names[&n.home], n.times)));
+                }
+                found.sort_unstable();
+                found
+            };
+            assert_eq!(
+                counted("call(n::A)"),
+                [
+                    ("n::A::A(const n::A &)", "n::A", 3),
+                    ("n::W<n::A>::m()", "n::W", 1),
+                    ("n::f(n::A)", "n::f(n::A)", 2),
+                    ("n::g<n::A>(n::A)", "template <class> int n::g(type-parameter-0-0)", 1),
+                    ("n::v", "n::v", 1),
+                ]
+            );
+            let inside: Vec<_> =
+                names.values().filter(|n| n.starts_with("in<n::A>(n::A)::")).copied().collect();
+            let operands: Vec<_> = inside.iter().flat_map(|unit| counted(unit)).collect();
+            assert!(operands.contains(&("n::f(n::A)", "n::f(n::A)", 1)), "{inside:?} {operands:?}");
         });
     }
 

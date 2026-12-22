@@ -6,12 +6,15 @@ use slip_model::agreement::{How, Named};
 use slip_model::overlay::{ObligationAt, Overlay};
 use slip_verify::ownership::{ConflictKind, UnkeyableKind};
 use slip_verify::run::Report;
-use slip_verify::run::migration::{MigrationReason, MigrationReport};
+use slip_verify::run::migration::{MigrationReason, MigrationReport, Referent, Renamed};
 use slip_verify::spelling::Outcome;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The cause and class of [`splits`].
 pub(super) const SPLIT: &str = "split";
+
+/// The cause and class of [`callees`].
+pub(super) const CALLEE: &str = "callee";
 
 #[derive(Clone, Debug)]
 pub(super) enum Source {
@@ -81,6 +84,7 @@ impl Issue {
     pub fn class(&self) -> &'static str {
         match self.cause {
             SPLIT => SPLIT,
+            CALLEE => CALLEE,
             _ if self.ownership() => "ownership",
             _ => "spelling",
         }
@@ -294,6 +298,34 @@ pub(super) fn splits(
     )
 }
 
+/// The movers this image moves (none of `kept`) that `to` can mean to
+/// `observer`: the one of its key, or that holds it, or one of each file
+/// the reader read that has a TU-local entity of that key.
+fn movers_named<'a>(
+    fold: &'a FoldOutput,
+    tracks: &'a [super::UnitTrack],
+    observer: &'a Digest,
+    to: &Referent,
+    kept: &'a BTreeSet<Digest>,
+) -> impl Iterator<Item = Digest> + 'a {
+    // A specialisation the program declares is a unit of its own; one the
+    // front end made moves with its template.
+    let holder = fold.member_owners.get(&to.key).copied();
+    let is_unit = |unit: &Digest| fold.mover_units.binary_search(unit).is_ok();
+    let whole = [to.key, holder.unwrap_or(to.home), to.home].into_iter().find(is_unit);
+    let whole = whole.filter(|unit| !kept.contains(unit));
+    let key = to.home;
+    let from = (key, Vec::new());
+    let files = fold.local_movers.range(from..).take_while(move |(k, _)| *k == key);
+    let read = move |file: &Vec<u8>| {
+        tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
+    };
+    let local = files
+        .filter(move |(_, file)| whole.is_none() && !kept.contains(&key) && read(file))
+        .map(|(key, file)| local_unit_key(key, file));
+    whole.into_iter().chain(local)
+}
+
 fn split_rows<'a>(
     pairs: impl Iterator<Item = (Digest, &'a [u8], &'a [Named], u64)>,
     fold: &FoldOutput,
@@ -351,6 +383,73 @@ fn split_rows<'a>(
             Issue { entity: Some(unit), ..Issue::new(SPLIT, Source::Unit(unit), fields) }
         };
     found.into_iter().map(issue).collect()
+}
+
+/// What [`callees`] reads from a report.
+#[derive(Default)]
+pub(super) struct Callees {
+    pub issues: Vec<Issue>,
+    /// Readers with a changed name that no mover accounts for.
+    pub rejected: BTreeSet<Digest>,
+    /// Readers whose rows were lost.
+    pub missing: BTreeSet<Digest>,
+}
+
+/// A unit no edit changed names another function or variable than in the
+/// pre-image (`spec/landed/migrate/WP-578.md`): the image has another
+/// meaning, like one with a changed unit. A mover the pre-image named and
+/// this image does not is what to keep; else one that is named instead.
+/// With neither, the reader itself is refuted.
+pub(super) fn callees(report: &Report, fold: &FoldOutput, tracks: &[super::UnitTrack]) -> Callees {
+    let kept: BTreeSet<Digest> = report.kept().into_iter().map(|(key, ..)| key).collect();
+    let mut out = Callees::default();
+    let mut found = BTreeMap::<Digest, (Digest, &Renamed, &Referent, u64)>::new();
+    for (observer, rows) in report.renamed() {
+        let Some(rows) = rows else {
+            out.missing.insert(*observer);
+            continue;
+        };
+        for row in rows {
+            let movers = |side: &'_ Vec<Referent>| {
+                let mut units = Vec::new();
+                for (i, to) in side.iter().enumerate() {
+                    let named = movers_named(fold, tracks, observer, to, &kept);
+                    units.extend(named.map(|unit| (unit, i)));
+                }
+                units
+            };
+            let mut side = &row.before;
+            let mut units = movers(side);
+            if units.is_empty() {
+                side = &row.after;
+                units = movers(side);
+            }
+            if units.is_empty() {
+                out.rejected.insert(*observer);
+            }
+            for (unit, i) in units {
+                found.entry(unit).or_insert((*observer, row, &side[i], 0)).3 += 1;
+            }
+        }
+    }
+    let names = |side: &[Referent]| {
+        Value::Array(side.iter().map(|to| Value::Str(to.name.clone())).collect())
+    };
+    out.issues.extend(found.into_iter().map(|(unit, (observer, row, to, rows))| {
+        let fields = vec![
+            ("why", Value::Str("names_another".into())),
+            ("key", digest(&to.key)),
+            ("name", Value::Str(to.name.clone())),
+            ("unit", Value::Str(row.unit.1.clone())),
+            ("place", place(&row.file, row.line, row.column)),
+            ("before", names(&row.before)),
+            ("after", names(&row.after)),
+            ("observer", digest(&observer)),
+            ("rows", json_u64(rows)),
+        ];
+        Issue { entity: Some(unit), ..Issue::new(CALLEE, Source::Unit(unit), fields) }
+    }));
+    out
 }
 
 #[cfg(test)]
@@ -495,6 +594,78 @@ pub(super) mod tests {
         assert_eq!(attribute(stationary, &[two], hi - 1, hi + 1), Some(two));
         assert_eq!(attribute(stationary, &[two], hi, hi + 1), None);
         assert_eq!(attribute(expected, &[two], hi, hi + 1), Some(expected));
+    }
+
+    /// `spec/landed/migrate/WP-578.md`: whom a changed name accuses.
+    #[test]
+    fn wp578_a_changed_name_accuses_the_mover_it_lost() {
+        use super::super::{UnitTrack, tests::track};
+        use slip_model::{declared::Declared, migrate::MigrateRule};
+        use slip_verify::run::Header;
+        let [lost, found, member, stayer, stays, local, made, reader] =
+            [1, 2, 3, 4, 5, 6, 7, 8].map(|n| Digest([n; 32]));
+        let mut fold = fold_with_movers(&[lost, found, stays]);
+        fold.member_owners.insert(member, lost);
+        let file = |n: u8| vec![b'/', b'a' + n];
+        let in_file = |n: u8| local_unit_key(&local, &file(n));
+        for n in [0, 1] {
+            fold.mover_units.push(in_file(n));
+            fold.local_movers.insert((local, file(n)));
+        }
+        fold.mover_units.sort_unstable();
+        let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
+        let declared = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
+        let declared = declared.with_kept(vec![stayer, stays]).unwrap();
+        let header = Header {
+            plan: lost,
+            round: 1,
+            declared: lost,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: vec![],
+        };
+        let tracks = [UnitTrack { observer: reader, inputs: BTreeSet::from([file(1)]), ..track() }];
+        let to = |(key, home): (Digest, Digest)| Referent { key, home, name: "n".into() };
+        let row = |before: &[(Digest, Digest)], after: &[(Digest, Digest)]| Renamed {
+            unit: (stayer, "u".into()),
+            file: b"/m.cpp".to_vec(),
+            line: 3,
+            column: 4,
+            before: before.iter().copied().map(to).collect(),
+            after: after.iter().copied().map(to).collect(),
+        };
+        let read = |rows: Option<Vec<Renamed>>| {
+            let mut report = Report::new(header.clone(), &declared);
+            report.migration_renamed(reader, rows);
+            let out = callees(&report, &fold, &tracks);
+            let named: Vec<_> = out.issues.iter().map(|i| i.entity.unwrap()).collect();
+            for issue in &out.issues {
+                assert_eq!((issue.cause, issue.class()), (CALLEE, CALLEE));
+                assert!(matches!(issue.source, Source::Unit(u) if Some(u) == issue.entity));
+            }
+            (named, out.rejected.len(), out.missing.len())
+        };
+        let own = |key| (key, key);
+        let one = |before: &[_], after: &[_]| read(Some(vec![row(before, after)]));
+        assert_eq!(one(&[own(lost)], &[own(found)]), (vec![lost], 0, 0));
+        assert_eq!(one(&[own(stayer)], &[own(found)]), (vec![found], 0, 0));
+        assert_eq!(one(&[(made, lost)], &[own(found)]), (vec![lost], 0, 0), "a specialization");
+        assert_eq!(one(&[(member, made)], &[]), (vec![lost], 0, 0), "a member");
+        assert_eq!(one(&[own(stays)], &[own(found)]), (vec![found], 0, 0), "it stays already");
+        assert_eq!(one(&[own(local)], &[]), (vec![in_file(1)], 0, 0), "of a file it read");
+        assert_eq!(one(&[(made, local)], &[]), (vec![in_file(1)], 0, 0));
+        // No mover to keep: the reader is refused.
+        assert_eq!(one(&[own(stayer)], &[own(made)]), (vec![], 1, 0));
+        assert_eq!(one(&[own(stays)], &[]), (vec![], 1, 0));
+        assert_eq!(one(&[], &[]), (vec![], 1, 0), "unreadable");
+        // Each row counts, and a mover is named once.
+        let rows = vec![row(&[own(lost)], &[]), row(&[], &[]), row(&[own(lost), own(found)], &[])];
+        assert_eq!(read(Some(rows)), (vec![lost, found], 1, 0));
+        assert_eq!(read(Some(vec![])), (vec![], 0, 0));
+        assert_eq!(read(None), (vec![], 0, 1), "lost rows");
     }
 
     #[test]

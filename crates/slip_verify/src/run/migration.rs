@@ -123,6 +123,35 @@ pub struct JudgeInput<'a> {
     pub sites: &'a [CandidateSite],
 }
 
+/// A function or variable a unit names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Referent {
+    pub key: Digest,
+    /// The entity of a namespace that `key` belongs to: a specialisation's
+    /// template, a member's class; else `key`.
+    pub home: Digest,
+    /// One of its names.
+    pub name: String,
+}
+
+/// A `derived_changed` unit whose text no edit changed, and which names
+/// other functions or variables than in the pre-image (WP-578). Keys are
+/// mapped, so an entity in its new namespace is not another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renamed {
+    /// The unit, by its key and name.
+    pub unit: (Digest, String),
+    /// Its place in the post-image; `line` 0 if it has none.
+    pub file: Vec<u8>,
+    pub line: u64,
+    pub column: u64,
+    /// What only the pre-image names, or names more often.
+    pub before: Vec<Referent>,
+    /// The same for the post-image. Both are empty for a unit whose
+    /// references could not be read again.
+    pub after: Vec<Referent>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MigrationTier {
     Verified,
@@ -547,6 +576,18 @@ impl Report {
     /// still apply the ordinary by-outcome and publication rules.
     pub fn ladder_findings(&self, reader: &Digest) -> &[slip_model::verdict::Finding] {
         self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The derived units of `reader` whose streams name other functions or
+    /// variables than in the pre-image. The caller must bind the rows to the
+    /// reader's exact verify shard. `None` is a reader whose rows were lost.
+    pub fn migration_renamed(&mut self, reader: Digest, rows: Option<Vec<Renamed>>) {
+        self.renamed.insert(reader, rows);
+    }
+
+    /// The rows given to [`Report::migration_renamed`], by reader.
+    pub fn renamed(&self) -> &BTreeMap<Digest, Option<Vec<Renamed>>> {
+        &self.renamed
     }
 
     /// Add primary diagnostic points from the completed verify parse. The caller

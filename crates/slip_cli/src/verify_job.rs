@@ -63,6 +63,7 @@ use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
 };
 use slip_verify::outcome;
+use slip_verify::run::migration::Renamed;
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::worker::post::{Loaded, Read, reads};
@@ -177,7 +178,7 @@ pub fn verify_caching<S: BuildHasher>(
         &params.declared,
         params.image.overlay_of().map(|(_, o)| o),
     );
-    verify_caching_diagnostics(store, job, params, &sites, published, None, None, None)
+    verify_caching_diagnostics(store, job, params, &sites, published, None, None, None, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -194,6 +195,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
     placement: Option<&mut crate::verify_diagnostics::Placement>,
+    renamed: Option<&mut Option<Vec<Renamed>>>,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -236,6 +238,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         active_openings: &active_openings,
         declared_sites,
         work: &mut work,
+        renamed,
     };
     let before = observer_frontend_runs();
     let (mut shard, judged) =
@@ -270,6 +273,8 @@ struct VerifyWalk<'a> {
     active_openings: &'a [ExistingOpening],
     declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
+    /// Asked for by a migration's gate (WP-578): [`locate::renamed`].
+    renamed: Option<&'a mut Option<Vec<Renamed>>>,
 }
 
 struct Judged {
@@ -430,6 +435,7 @@ fn compare_live(
         &post_held,
         declared_sites,
         walk.ladders,
+        walk.renamed.is_some(),
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -525,7 +531,13 @@ fn compare_live(
     // verdict keeps the first `limit` findings. Read by no verdict.
     let locate_n = params.locate;
     let mut keys = locate::traced(&comparison.findings, params.limit, locate_n);
+    let derived = if walk.renamed.is_some() && locate_n > 0 {
+        locate::derived_changed(&comparison.findings)
+    } else {
+        Vec::new()
+    };
     if locate_n > 0 {
+        keys.extend(&derived);
         keys.extend(locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post));
         keys.sort_unstable();
         keys.dedup();
@@ -559,6 +571,9 @@ fn compare_live(
     if v.total > 0 && locate_n > 0 {
         if let Some(post_side) = trace(&keys) {
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            if let Some(renamed) = &mut walk.renamed {
+                **renamed = Some(locate::renamed(&derived, pre_side.as_ref(), &post_side));
+            }
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
             {
@@ -1444,6 +1459,7 @@ fn pre_image(
     post_held: &HashSet<u64>,
     declared_sites: &crate::verify_sites::Sites,
     ladder: bool,
+    renamed: bool,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1571,6 +1587,9 @@ fn pre_image(
                     let side = match &comparison {
                         Ok(c) if locate_n > 0 => {
                             let mut keys = locate::traced(&c.findings, limit, locate_n);
+                            if renamed {
+                                keys.extend(locate::derived_changed(&c.findings));
+                            }
                             let kept_one_sided =
                                 &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
                             keys.extend(locate::wanted_one_sided(
@@ -3450,6 +3469,7 @@ mod tests {
                 Some(&mut capture),
                 None,
                 None,
+                None,
             )
             .unwrap();
             assert_eq!(shard.outcome.status, Status::Diagnosed);
@@ -3525,6 +3545,7 @@ mod tests {
             active_openings: &[],
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
+            renamed: None,
         };
         let (shard, judged) = step_1(&store, walk, 0, Detail::None, None, None, None).unwrap();
         assert_eq!(shard.binding.unwrap().overlay, Some(id));

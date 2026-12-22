@@ -1673,8 +1673,10 @@ impl Projection {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
                     stop = "unresolved_spelling";
-                } else if !decision.issues.is_empty() {
+                } else if decision.issues.iter().any(|i| i.class() == super::issues::SPLIT) {
                     stop = "unresolved_split";
+                } else if !decision.issues.is_empty() {
+                    stop = "unresolved_callee";
                 }
                 break;
             }
