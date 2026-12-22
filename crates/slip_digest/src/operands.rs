@@ -1593,6 +1593,24 @@ pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
     }
 }
 
+/// Refuse a `using enum` without a name's row, a splice, in the operand
+/// unit, as [`unkept_destructor_type`] does.
+pub(crate) fn unnamed_using_enum(w: &mut Walk<'_>, d: DeclId) {
+    let refs = &w.ast.written_refs;
+    if !collecting(w) || !refs.is_on() {
+        return;
+    }
+    let named = w.local.named_using_enums.get_or_insert_with(|| {
+        refs.iter()
+            .filter(|(_, r)| r.role == RefRole::UsingDecl)
+            .filter_map(|(_, r)| r.enclosing)
+            .collect()
+    });
+    if !named.contains(&d) {
+        target(w).push(Op::Unkept(crate::own_spelling::USING_ENUM));
+    }
+}
+
 /// The hook of `expr::write_node`: the holders of expression `e`, met in
 /// a unit's own stream.
 pub(crate) fn expr_node(w: &mut Walk<'_>, e: ExprId) {

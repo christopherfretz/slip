@@ -1,0 +1,3 @@
+changed template <class> int g(type-parameter-0-0)
+changed k()
+changed template <class> void M::m()

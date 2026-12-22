@@ -1477,19 +1477,34 @@ pub(crate) fn using_qualifier(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     }
 }
 
-/// A `using enum` in a templated stream or declaration (rule 11,
-/// [`templated_at`]):
-/// Kiln keeps the enumeration and not the qualifier or alias it was named
-/// through (`Sema::act_on_using_enum`, `kiln_sema/src/using.rs`), which
-/// can hold an instantiation-dependent operand only there, so the unit is
-/// indeterminate rather than equal.
+/// What a `using enum`'s operand holds as written beyond the enumeration,
+/// which its stream writes (rule 11): the qualifier (`Ast::decl_qualifier`),
+/// read into the list as a using-declaration's is.
+///
+/// An alias the operand names is not written: an alias of the same
+/// enumeration declares the same names, and what the alias's own spelling
+/// holds is its declaration's. A splice (`using enum [:r:];`) is the one
+/// operand whose written form Kiln does not keep: it records the
+/// enumeration, and neither a qualifier nor a `using-decl` row. It can hold
+/// an instantiation-dependent operand in templated code only
+/// ([`templated_at`]), where the operand unit is indeterminate.
 pub(crate) fn using_enum(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    if templated_at(w, Some(d)) {
-        lost_form(w, s, USING_ENUM);
+    if let Some(q) = w.ast.decl_qualifier(d) {
+        if w.unit_level() {
+            nns(w, s, q);
+        } else if nns_left_out(w, q) {
+            w.left_out += 1;
+        }
+    } else if templated_at(w, Some(d)) {
+        if w.unit_level() {
+            crate::operands::unnamed_using_enum(w, d);
+        } else {
+            w.left_out += 1;
+        }
     }
 }
 
-/// `spelling/using-enum` (rule 11).
+/// `spelling/using-enum` (rule 11): a splice in templated code.
 pub(crate) const USING_ENUM: Cause = Cause::Unaccounted("spelling/using-enum");
 
 /// A friend declaration naming a function or class through a qualifier

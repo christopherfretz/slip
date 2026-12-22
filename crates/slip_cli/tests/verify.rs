@@ -74,6 +74,8 @@ mod wp504_ctor_errors;
 mod wp512_created;
 #[path = "verify/wp557_import_evidence.rs"]
 mod wp557_import_evidence;
+#[path = "verify/using_enum.rs"]
+mod using_enum;
 
 use std::collections::BTreeMap;
 use std::io::Read;

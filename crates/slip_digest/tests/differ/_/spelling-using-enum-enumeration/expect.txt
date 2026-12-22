@@ -1,0 +1,2 @@
+changed plain()
+changed template <class> void templated()
