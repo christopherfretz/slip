@@ -401,6 +401,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             nomination_keys: Vec::new(),
             nomination_witnesses: Vec::new(),
             directive_nominees: Vec::new(),
+            directives: BTreeMap::new(),
             names: Vec::new(),
             rule_use: Vec::new(),
             kept: Vec::new(),
@@ -428,6 +429,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
             ownership_pending: None,
+            applied_pending: None,
         };
         return PairResult {
             pre_out: dummy.clone(),

@@ -32,8 +32,10 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 pub(super) struct Survey {
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
+    pub alias_slots: BTreeSet<Site>,
+    pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
-    pub pending_sites: BTreeMap<Digest, Option<Digest>>,
+    pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
     /// declaration delivered by a definition. All in base coordinates.
@@ -46,8 +48,12 @@ pub(super) struct Survey {
 }
 
 impl Survey {
+    pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
+        self.pending_sites.get(&id).copied().flatten()
+    }
+
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
-        self.pending_sites.insert(shard.observer, shard.pending_sites);
+        self.pending_sites.insert(shard.observer, super::pending::Survey::from_shard(shard));
         for f in shard.inputs.iter().flatten() {
             self.files.insert(f.path.clone(), Content { size: f.size, content: f.content });
         }
@@ -263,6 +269,24 @@ impl<'a> Index<'a> {
                     }
                 }
             }
+            if !edited && let Site::Range(r) = site {
+                for &(lo, hi) in survey.old_components.get(r).into_iter().flatten() {
+                    let kept = image
+                        .find(path)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((a, b)) = kept {
+                        for (rows, lo, hi) in [(&mut this.pre, lo, hi), (&mut this.post, a, b)] {
+                            rows.entry(path).or_default().push(Interval {
+                                lo,
+                                hi,
+                                site,
+                                edited,
+                                delivery: false,
+                            });
+                        }
+                    }
+                }
+            }
             this.pre.entry(path).or_default().push(Interval {
                 lo,
                 hi,
@@ -351,6 +375,17 @@ impl<'a> Index<'a> {
                 Kind::Subject | Kind::Caret => 0,
                 Kind::Frame => 1,
                 Kind::Declaration => {
+                    // A later conflict can point only to the import in
+                    // a declaration note. The import is an actual edit
+                    // with recorded origins, unlike a bare declaration.
+                    for row in self.post.get(at.path).into_iter().flatten() {
+                        if row.edited
+                            && self.survey.alias_slots.contains(row.site)
+                            && at.names(row.lo, row.hi)
+                        {
+                            found.edited.entry(2).or_default().insert(row.site.clone());
+                        }
+                    }
                     self.declaration(&mut found, at);
                     continue;
                 }
@@ -1312,6 +1347,25 @@ mod tests {
         assert!(blame.units.is_empty());
         assert_eq!(blame.refutations[0].entity, None);
         assert_eq!(blame.counts["unattributed"], 1);
+    }
+
+    #[test]
+    fn wp553_pending_charges_only_the_changed_definition_not_its_same_key_neighbor() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // The edits at 0 and 4 share KEY. Each changed group names just
+        // one post span. Neither the sibling nor the shared key is blamed.
+        for (lo, hi, at) in [(7, 9, 4), (1, 4, 0)] {
+            let mut blame = Round::default();
+            let issue =
+                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
+            blame.issues(&index, &[issue], 3);
+            assert_eq!(blame.failures, BTreeMap::from([(range(at), "ownership_pending")]));
+            assert!(blame.units.is_empty());
+            assert_eq!(blame.issue_stop(), None);
+            assert!(!blame.can_accept());
+        }
     }
 
     #[test]

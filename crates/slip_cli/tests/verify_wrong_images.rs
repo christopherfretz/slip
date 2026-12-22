@@ -105,6 +105,8 @@ mod wp289;
 mod wp291;
 #[path = "verify_wrong_images/wp489.rs"]
 mod wp489;
+#[path = "verify_wrong_images/wp492.rs"]
+mod wp492;
 
 use std::fmt::Write as _;
 use std::io::Read;

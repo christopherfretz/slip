@@ -216,33 +216,22 @@ impl Basis<'_> {
             None,
             err,
         )?;
-        let checked = report
-            .migration_verdicts(JudgeInput {
+        let (_, verdict) = super::pending::judge(
+            self.store,
+            super::pending::survey(self.tracks),
+            &report,
+            &image.1,
+            JudgeInput {
                 plan: self.plan_id,
                 declared: declared_id,
                 round,
                 overlay: overlay_id,
                 sites: &[],
-            })
-            .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let mut verdict = self.verdict_of(&report, &checked, &image.1, round, no_pre_image);
-        if verdict.missing.is_empty() {
-            super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
-        }
+            },
+            no_pre_image,
+            (self.fold, self.tracks),
+        )?;
         Ok(Publication { image, verdict })
-    }
-
-    /// [`verdict_of`] for the plan this basis judges.
-    pub fn verdict_of(
-        &self,
-        report: &Report,
-        checked: &MigrationReport,
-        image: &Overlay,
-        round: u64,
-        no_pre_image: BTreeSet<Digest>,
-    ) -> Verdict {
-        let plan = (self.fold, self.tracks);
-        verdict_of(report, checked, image, round, no_pre_image, plan)
     }
 }
 
