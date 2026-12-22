@@ -1449,6 +1449,7 @@ mod tests {
 
 #[cfg(test)]
 mod physical_tests {
+    mod holds;
     mod wraps;
     use super::*;
     use slip_model::migrate::{HoldClass, HoldRoute, HoldRow, MigrateRule, RouteKind, UnitRef};
