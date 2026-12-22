@@ -1,0 +1,12 @@
+transform <id>
+report - note "000 none function_declaration void f(int i) {\n  [[likely]] i++;\n  [[unknown::q]] i++;\n}"
+report - note "001   parameters parameter_declaration int i"
+report - note "002   body compound {\n  [[likely]] i++;\n  [[unknown::q]] i++;\n}"
+report - note "003     statements expression_statement i++;"
+report - note "004       attributes attribute likely"
+report - note "005       operand unary i++"
+report - note "006         operand name i"
+report - note "007     statements expression_statement i++;"
+report - note "008       attributes attribute unknown::q"
+report - note "009       operand unary i++"
+report - note "010         operand name i"

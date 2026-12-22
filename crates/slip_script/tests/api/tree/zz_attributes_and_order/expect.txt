@@ -1,0 +1,11 @@
+transform <id>
+report - note "000 none function_declaration int f(int a) __attribute__((pure));"
+report - note "001   parameters parameter_declaration int a"
+report - note "002   attributes attribute pure"
+report - note "003 none variable_declaration auto l = [](int p) __attribute__((noinline)) { return p; };"
+report - note "004   initializer lambda [](int p) __attribute__((noinline)) { return p; }"
+report - note "005     parameters parameter_declaration int p"
+report - note "006     attributes attribute noinline"
+report - note "007     body compound { return p; }"
+report - note "008       statements return_statement return p;"
+report - note "009         operand name p"

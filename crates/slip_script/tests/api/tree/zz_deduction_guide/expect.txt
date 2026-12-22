@@ -1,0 +1,12 @@
+transform <id>
+report - note "000 none template_declaration template <class T> struct V { V(T); };"
+report - note "001   template_parameters parameter_declaration class T"
+report - note "002   inner class_definition struct V { V(T); };"
+report - note "003     members function_declaration V(T);"
+report - note "004       parameters parameter_declaration T"
+report - note "005 none template_declaration template <class T> V(T *) -> V<T>;"
+report - note "006   template_parameters parameter_declaration class T"
+report - note "007   inner function_declaration - (not editable)"
+report - note "008     parameters parameter_declaration T *"
+report - note "009 none function_declaration V(char *) -> V<int>;"
+report - note "010   parameters parameter_declaration char *"

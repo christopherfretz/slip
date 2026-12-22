@@ -1,0 +1,12 @@
+transform <id>
+report - note "000 none function_declaration Pt make();"
+report - note "001 none variable_declaration Up up = {.p = make(), .p.y = 3};"
+report - note "002   initializer braced_list {.p = make(), .p.y = 3}"
+report - note "003     arguments call make()"
+report - note "004       callee name make"
+report - note "005     arguments literal 3"
+report - note "006 none class_definition struct Pt { int x, y; };"
+report - note "007   members member_declaration x"
+report - note "008   members member_declaration y"
+report - note "009 none class_definition struct Up { Pt p; };"
+report - note "010   members member_declaration Pt p;"

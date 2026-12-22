@@ -1,0 +1,9 @@
+transform <id>
+report - note "calls_to: f(1)"
+report - note "calls_to: f(2)"
+report - note "calls_to: f(3)"
+report - note "calls_to: f(4)"
+report - note "calls_to: f(5)"
+report - note "calls_to: f(6)"
+report - note "calls_to: f(7)"
+report - note "only a node: g<f(5)>()"
