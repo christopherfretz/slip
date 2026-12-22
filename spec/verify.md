@@ -5687,9 +5687,9 @@ beside 64 rows of that how). An entity with no ownership row (a
 using-shadow, or a declaration keyed by its content) gets a place only
 after all others, and `digest.rule_use.unlisted_rowless.<rule>` counts
 the unlisted ones of a rule's `direct` and `kept_via` when there are any
-(WP-571): no plan moves such an entity by itself. The walk writes it beside the counts it
-names (`slip_digest::rule_use::finish`); the reader checks it agrees
-with them (§9.3).
+(WP-571): no plan moves such an entity by itself. The walk writes `named`
+beside the counts it names (`slip_digest::rule_use::finish`); the reader
+checks it agrees with them (§9.3).
 
 ```
 
