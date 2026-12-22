@@ -1,68 +1,134 @@
 # WP-545 design: allowances for unparsed observers
 
-Status: design for the next round of the WP-545 pull request. It replaces the
-coverage rule of the branch head 389423544. Items marked *(inferred)* were not
-verified in code and are to be checked first.
+Status: revision 2 of this note. It replaces the definition of coverage of
+revision 1 (this file at `251edc12d`), which the branch head `f14166407`
+implements. Everything else of revision 1 stands unless section 10 says
+otherwise.
 
-## 1. What the rule is at the branch head
+Read for this revision: Slip at `f14166407`; Kiln at `406a83cea`, the
+revision that head pins, compared with Kiln main `ec5500e90`
+(`crates/kiln_pp` and `spec/pp.md` are identical at both). Items marked
+*(inferred)* were not verified in code; section 11 lists them.
 
-Shared core (`slip_verify/src/run/coverage.rs`, `MapCoverage::observe` /
-`parsed_post` / `finish`):
+## 1. Where the rule stood, and the class it kept missing
 
-- Predicate: `parsed(shard)` is `outcome.status == Ok`, applied per shard.
-- Overlay form: a changed input is an overlay file with `pre != post`, matched
-  to a reader's recorded input paths by `overlay.find(path)`: path only. A
-  map-Ok reader puts every changed path from its map inputs into `parsed`; its
-  post inputs count only if the post is Ok. A gap puts its map reads, any post
-  reads and its main into `gaps`.
-- Tree form: a map-Ok reader puts all its map inputs into `parsed`. A gap's
-  changed inputs are the differences between its own two input tables
-  (`tree_changes`).
-- Decision (`finish`): a gap loses its allowance when one of its changed paths
-  is its own main or is not in `parsed`; that sets `blocked_edit`, which gives
-  `not_verified`.
+An allowance (`--allow-unparsed <main>`) lets a run be accepted although a
+named observer does not parse (a **gap**). The run then prints that these
+files were not edited and not checked. The danger is one class:
 
-Check surface (`check.rs`): `map_pass` calls `observe(.., Overlay { post: None })`
-and `fold_verify_observers` later calls `parsed_post`. Identity
-(`Identities::of`, a live `stat` giving device and inode) is used only to
-choose jobs, never for coverage. Standalone surface (`verify_cmd.rs`): calls
-`observe` with the post shard, then `gap_post`; it uses no identity at all.
+> An accepted run contains an edit whose only real reader is a gap, and the
+> run does not name the edit.
 
-Holes in that rule, all one class (an allowance hides an edit):
+The class has appeared three times:
 
-- The hard-link alias is one instance of path-only matching.
-- Coverage is per shard: a map read covers even when the same reader's post
-  fails.
-- Not yet filed: a post shard can be `Ok` with verdict `unverifiable` (a guard
-  refused it) or with no verdict (state `failed`); `parsed()` still lets it
-  cover.
-- Not yet filed: a gap's input table is partial. A missing `#include` is fatal
-  in the front end, as is the error limit. An edit to a header the gap never
-  reached is invisible in both forms.
+1. **Tree image.** The first rule took a gap's changed inputs from the
+   gap's own input tables. A failed parse has a partial table, so an edit
+   to a file the gap never reached was invisible. Revision 1 stopped using
+   gap tables and made the tree form unusable.
+2. **Hard link.** Coverage matched by path only, so a gap reading an edited
+   file under another name passed. Revision 1 added identity for mains and
+   made coverage a property of compared readers only.
+3. **A file only probed.** Revision 1 says a changed file is covered when a
+   compared reader's post input table lists its path, size and content.
+   That table lists every file the front end consulted
+   (`crates/slip_kiln/src/parse.rs`, `collect_inputs`), including a file
+   that `__has_include` only looked for. A reader that never opened the
+   text covered an edit to it, even an edit that wrote text that is not
+   C++.
+
+Each time the rule tested something near "a compared reader read the
+edit" (a table of the gap, a path, an input list) instead of that fact
+itself. The third repair suggested in review, "cover only from inputs
+whose buffer the post parse entered", is a fourth proxy: a reader that
+enters the file and skips the conditional group the edit is in has read
+none of it. Revision 1 listed that case as a limit. It is the class.
+
+This revision defines the fact and asks the front end for it.
 
 ## 2. The rule
 
-The premise "the gap did not read the edit" cannot be proven per gap, and no
-front-end record would fix that: a gap is a file the front end cannot parse, so
-what it would read under the production compiler is unknown past the first
-error. **The rule therefore does not depend on what a gap read.**
+The premise "the gap did not read the edit" cannot be proven per gap, and
+no front-end record would fix that: a gap is a file the front end cannot
+parse, so what it would read under the production compiler is unknown past
+the first error. **The rule does not depend on what a gap read.** It
+depends only on what compared readers compiled.
 
-Definitions (overlay form):
+### 2.1 Definitions (overlay form)
 
 - **Changed input**: an overlay file with `pre != post`. Call the set C.
   Overlays create and remove nothing (`edits.md` §7.1), so C is closed.
-- **Identity**: the path, plus (device, inode) from `stat`: the identity
-  `edits.md` already uses.
+- **Identity**: the path, plus (device, inode) from `stat`.
 - **Compared reader**: a reader whose report state is `verified` or
-  `mismatch`, as assigned by `Report::add_at`. This implies map Ok, post Ok,
-  this run's shard, a verdict against that map, and all guards passed.
-- **Covered**: X in C is covered when some compared reader's POST input table
-  has an entry with X's exact path and X's post size and content. Map reads
-  never cover. Coverage is by exact path only: an alias reader is already
-  refused by the worker ("another name of the overlay's"), so it is not
-  compared.
-- **U**: the uncovered members of C, plus any member of C that is a gap's main
-  by path or by identity.
+  `mismatch`, as `Report::add_at` assigns it after every demotion. This
+  implies map OK, post OK, this run's shard, a verdict against that map,
+  and all guards passed.
+- **Edit span**: one `OverlaySpan` of a changed file: a pre range
+  (`pre_lo..pre_hi`, the text the edit removed) and a post range
+  (`post_lo..post_hi`, the text it wrote). A span has a **pre side** if its
+  pre range is not empty and a **post side** if its post range is not
+  empty. A changed file that carries no spans (an `OVLY` version 1
+  overlay) has one span: the whole pre file and the whole post file. The
+  verify job already checks spans against the bytes (`verify.md` §5.3), so
+  every changed byte of a loaded file lies in a span.
+- **Compiled**: a reader compiled a byte range of a file in one image when
+  its front end, run on that image, **entered the file as source** and
+  **interpreted every byte of the range**:
+  - a byte of a token is interpreted when the token reached the parser, or
+    the preprocessor used it up in a directive it executed or in a macro
+    invocation that happened. A replacement list is only stored by its
+    `#define`; its tokens are interpreted when an expansion uses them;
+  - a byte of no token (white space, a comment) is interpreted when the
+    preprocessor passed over it in text it was compiling;
+  - nothing else is interpreted: text in a skipped conditional group, the
+    operand of a condition that was not evaluated, a replacement list that
+    was never expanded, an argument that was substituted nowhere, a pragma
+    the front end ignored, and all text of a file that was only probed
+    (`__has_include`, `__has_include_next`, `__has_embed`), only embedded
+    (`#embed`), only imported, or only read for its size and digest;
+  - where the front end cannot say, the range is not compiled.
+
+  The exact contract is the front end's (section 4).
+- **Side read**: the pre side of a span is read when some compared reader
+  compiled the span's pre range in the pre image. The post side is read
+  when some compared reader compiled the span's post range in the post
+  image. One reader must compile the whole range of a side. The two sides,
+  and different spans, may be read by different readers.
+- **Covered**: a changed file is covered when every side of every one of
+  its spans is read.
+- **U**: the uncovered members of C, plus any member of C that is a gap's
+  main by path or by identity.
+
+### 2.2 Why per span, per side, and why this line
+
+*Per file is wrong.* A reader that enters a file vouches only for what it
+compiled of it. A skipped group, an unexpanded macro, a dropped argument
+are text of an entered file that the reader's two parses cannot tell
+apart from any other text. Its verdict about an edit there is empty.
+
+*Both sides are needed.* A verdict compares a reader's pre parse with its
+post parse. An edit that deletes a block only the gap compiled leaves
+nothing in the post image to be unread, and still no compared reader ever
+saw what changed. So removed text must have been compiled before the edit,
+and written text after it. An insertion has only a post side and a
+deletion only a pre side.
+
+*The line is the front end's reading, not the verdict's reach.* A reader
+is a real reader of text when its front end interpreted it. Whether the
+reader's outcome then shows a difference is the strength of verification
+by outcome, which is the same for every accepted run, with or without a
+gap (section 7). The test that separates the two: text a reader did not
+compile can be replaced by anything, C++ or not, and both of its parses
+stay equal. Text it compiled cannot.
+
+*The invariant.* If a run is accepted with a usable allowance, U is empty,
+so every side of every span of every changed file was compiled by a reader
+that has a verdict. No edit has a gap as its only real reader. If any side
+is unread, the file is in U, U is printed, and every allowance is
+withdrawn.
+
+### 2.3 Usable allowance, acceptance, listing
+
+Unchanged from revision 1, with the new meaning of covered.
 
 A gap's allowance is **usable** only when all of these hold:
 
@@ -72,173 +138,429 @@ A gap's allowance is **usable** only when all of these hold:
 - its main and every member of C have an identity;
 - its main is not in C by path or by identity.
 
-Any uncovered edit withdraws every allowance, because it cannot be attributed
-to a gap.
+Any uncovered edit withdraws every allowance, because it cannot be
+attributed to a gap.
 
-Acceptance: unchanged from the branch head, with every gap row needing a usable
-allowance. A requested allowance withheld for an edit or identity reason gives
-`not_verified` (`blocked_edit`).
+Acceptance: every gap row needs a usable allowance. A requested allowance
+withheld for an edit or identity reason gives `not_verified`.
 
 Listing:
 
-- `unparsed_allowed`: gaps with a usable allowance. The text "(these files
-  were not edited and not checked)" is then provable for the mains.
-- `unparsed`: all other gaps, with a named reason: `main_edited`,
-  `uncovered_edit`, `no_identity`, `tree_image` or `not_named`.
-- `unverified_by_unparsed`: U, whenever any gap row exists.
+- `unparsed_allowed`: gaps with a usable allowance.
+- `unparsed`: all other gaps, with a reason: `not_named`, `tree_image`,
+  `main_edited`, `no_identity`, `uncovered_edit`, in that order of
+  precedence, and `map_failed` (section 9).
+- `unverified_by_unparsed`: U, as paths, whenever any gap row exists.
 - `allowance_unused`: as today.
 
-Per reader, not per shard, and stricter than "both parses Ok": the reader must
-be compared. Acceptance has no reachable change from this (such a run is
-already not accepted); it closes the path by construction for by-outcome
-acceptance and `accepting_observers`. In the report, the edit is listed in U
-and the gap shows `unparsed`. Delete the spec sentence "A successful map covers
-its recorded inputs" and invert the test that pins it.
-
-**Tree form (identity image included): an allowance is never usable.** The row
-is `unparsed`, reason `tree_image`, verdict `incomplete`. C is not enumerable
-from parse records, because an edited file no parse reached appears in no
-table. This removes a capability the branch offers today. Restoring it needs C
-from bytes (a walk of the mapped root pairs, or a pre-image manifest for the
-identity image) as its own unit; a parse record cannot restore it.
+**Tree form (identity image included): an allowance is never usable**
+(`tree_image`, verdict `incomplete`), as in revision 1.
 
 ## 3. One place
 
-The rule moves into `Report`, keyed on the state the report itself assigns, so
-both surfaces get it by calling the same `add` paths and cannot disagree.
+The decision stays in `Report`, keyed on the state the report assigns, so
+both surfaces get it from the same `add` paths.
 
-`slip_verify/src/run/coverage.rs`:
+`crates/slip_model/src/overlay.rs`:
 
-- a pure `decide(gaps, named, changed, covered) -> Coverage`;
-- `changed` is `None | Overlay { files, ids: path -> Option<FileId> } | Tree`.
+- one function on `OverlayFile` that yields its edit spans, including the
+  one whole-file span of a changed file without spans. The worker and the
+  report both use it, so they cannot number spans differently.
 
-`slip_verify/src/run.rs`:
+`crates/slip_kiln`:
 
-- `Report::allowances(named, ids)`, called before the first add; separate from
-  `Report::identities`, which changes `unchanged` decisions;
-- `Report::add_gap(position, observer, main, status, diagnostic, post_parsed)`;
-- in `add_at`, when the state is `Verified` or `Mismatch`, mark the covered
-  indices from that verify shard's inputs;
-- `coverage()` calls `decide` on demand; `verdict`, `run_wide_failure`,
-  `acceptance` and the JSON all read it.
+- one thin function on `Unit` that asks the front end's query for a file
+  and a byte range (section 4). It refuses (answers "not compiled") unless
+  the record is `PpRecordScope::Full` and the buffer's load report is
+  clean; offsets are file offsets only then (`ranges.rs` already relies on
+  this). No other logic.
 
-`slip_cli/src/transform/check.rs`: `map_pass` keeps only the gap rows;
-`fold_verify_observers` calls `add_gap`; `scan`, `stored_result` and `conclude`
-read `report.coverage()`; a refused set calls `decide(.., None, ..)`.
+The verify job (`crates/slip_cli/src/verify_job.rs`, `worker/post.rs`),
+only when the job's `coverage` flag is set and the job is about to write an
+OK shard with a verdict:
 
-`slip_cli/src/verify_cmd.rs`: a gap goes to `add_gap`; everything else goes
-through `add_observer` as today. Stat the overlay files and gap mains through
-one shared helper: make `worker/post.rs::identity` `pub(crate)` and use it in
-`check.rs` too.
+1. **Post side.** For every changed overlay file that the post parse
+   entered as an overlay buffer (`worker/post.rs::reads` gives
+   `Read::Overlay`; a consulted path has no buffer), ask the query for the
+   post range of each span that has a post side. Keep the indices answered
+   yes.
+2. **Pre side.** If some changed file has a span with a pre side and the
+   map's inputs list that file with its `pre` size and content: run the
+   front end once more, on the pre image (the same command, no overlay).
+   Require status OK and an input table equal to the map shard's `inputs`
+   (the job already holds them for the drift guard); otherwise keep
+   nothing. For every changed file that this run entered as a disk buffer
+   with the `pre` size and content, ask the query for the pre range of each
+   span that has a pre side. Keep the indices answered yes. Only one front
+   end is alive at a time.
+3. Write the kept indices as shard section 16, `coverage` (below). Add two
+   counters: `verify.coverage.queries` and `verify.coverage.pre_runs`.
 
-`spec/verify.md` §7.4: replace the "Use the recorded reads…" paragraph with
-section 2.
+`spec/model.md` §8: section 16 `coverage`, which the table reserved for
+use with the preprocessing record. Phase `verify`, status `ok`, critical.
+
+```
+Coverage  := files: list<FileCover>    strictly ascending by file, not empty
+FileCover := file: uv                   index in the overlay's files
+             pre:  list<uv>             span indices whose pre range this observer compiled
+                                        in the pre image, strictly ascending
+             post: list<uv>             the same for post ranges in the post image
+                                        (not both empty)
+```
+
+The `coverage` flag is a field of the verify job and part of its identity.
+Both surfaces set it by one shared function: the image is an overlay and
+some named main has a `diagnosed` or `rejected` map. A run without such a
+gap pays nothing and its shards are the ones it writes today.
+
+`crates/slip_verify/src/run/coverage.rs`:
+
+- `Allowances::compared(overlay, post)` keeps its call site in `add_at`
+  (state `Verified` or `Mismatch`, after the residue demotion). It reads
+  `post.coverage` instead of `post.inputs`. It takes a file's `post`
+  indices only if `post.inputs` has the file's exact path with its post
+  size and content, as today. An index the overlay does not have makes the
+  whole section count for nothing.
+- `Allowances` keeps, per changed file, the set of pre indices and post
+  indices read so far. `coverage()` derives the covered files (every side
+  of every span present) and calls `decide` as today. `decide` and its
+  reasons do not change.
+
+`crates/slip_cli/src/transform/check.rs` and `verify_cmd.rs`: set the job
+flag; nothing else changes.
+
+`spec/verify.md` §7.4: replace the sentences "A reader covers that entry
+only when ... its post input table gives the exact path, post size and
+post content digest. ... One compared reader suffices." with section 2.1's
+definitions of edit span, compiled, side read and covered.
 
 ## 4. Front-end records
 
-None are needed. Identity is the operating system's answer, already used in
-`edits.md` §7.1 and §8.2. The design deliberately does not ask for a "closed
-input table of a failed parse": it could not be sound against the production
-compiler.
+One is needed, and it is missing as a query.
+
+The facts exist in Kiln's preprocessing record (`kiln_pp::PpRecord`, scope
+`Full`, which Slip already sets): `conds()` and `group()` for skipped
+groups and conditions not evaluated, `incs()` and `instances_of()` for the
+instances of a file, `queries()` for `__has_include`, `fates()` for what
+became of each written token (`crates/kiln_pp/src/record.rs`,
+`record/fates.rs`, `record/stage3.rs`; `spec/pp.md`, "Preprocessing
+record" and "Fates"). `FrontEnd.consulted` in
+`crates/kiln_driver/src/front_end.rs` separates consulted files from
+entered ones.
+
+No single function answers "did this unit compile bytes `lo..hi` of this
+file". Composing the tables in Slip would need token boundaries, the
+tiling of directive lines and groups, and rules for the places where
+`fates()` is documented to answer nothing (operators and parameters of a
+replacement list, text in a skipped group). That is a second reader of the
+source and a re-derivation of what the preprocessor decided, which Slip
+does not build.
+
+The request is `docs/requests/KR25-compiled-ranges.md`: one query,
+`PpRecord::compiled(sm, file, range)`, answering yes, no with a reason, or
+unknown; its contract byte by byte; one question (whether a run that stops
+after preprocessing gives the same answers, which decides the cost of step
+2 above); and the tests Kiln is asked to keep, among them a closed-world
+check against the tokens the parser received.
+
+There is no sound rule on today's records short of withholding every
+allowance whenever the overlay changes a file, which would make the option
+useless for a rename. So the unit is built on the Kiln revision that has
+the query and lands when Slip's pin reaches it.
+
+As in revision 1, the design does not ask for a closed input table of a
+failed parse.
 
 ## 5. Test matrix
 
-Unless marked, each row runs on both surfaces (check and standalone) and must
-give identical `unverified_by_unparsed` and gap labels. Tree rows are
-standalone only.
+Unless marked, each row runs on both surfaces (check and standalone) and
+must give identical `unverified_by_unparsed` and gap labels. The pair
+helper in `crates/slip_cli/tests/rename/wp545_overlay.rs` already asserts
+that agreement.
 
-Overlay form:
+"Accepted" means state `verified`, exit 0, the gap `unparsed_allowed`, no
+`unverified_by_unparsed`. "Blocked" means state `not_verified`, exit 1,
+the gap `unparsed` with reason `uncovered_edit` unless another is given,
+and `unverified_by_unparsed` listing the named file.
 
-1. Control, C empty (overlay entry with `post == pre`): accepted,
-   `unparsed_allowed`. Exists: `wp545_tree_control_unchanged` (overlay arm).
-2. Shared header edited, a compared reader reads it in post: accepted. Exists:
-   `wp545_parsed_reader_covers…`, `zz_r4_map_read_control_post_parses`.
-3. Edit read only by the gap, by path: `not_verified`, U = {only.h}. Exists:
-   `zz_r4_gap_reads_edit_by_path_is_blocked`.
-4. Same, through a hard link: `not_verified`, U = {only.h}. Exists:
-   `zz_r4_…hard_link_is_not_accepted`; must also run on check.
-5. Same, through a symlink: blocked. Exists: `zz_r4_…symlink_is_blocked`.
-6. New: same through a `..` spelling in the `#include`, and through a
-   case-folded spelling (skip where the volume does not fold): blocked.
-7. New: the gap never reaches the include (`#include "missing.h"` first, then
-   `only.h`): blocked, U = {only.h}.
-8. New: an edited file no reader reads at all, with an allowed gap: blocked, U
-   lists it.
-9. Reader with map Ok and post failing is the only reader of the edit: U lists
-   it and the gap is `unparsed`. Exists:
-   `zz_r4_map_read_of_a_reader_whose_post_fails…`,
-   `zz_r3_check_and_verify_agree_when_post_fails`, `zz_r3_failed_post_via_*`.
-10. New (unit level, forged shards in `agreement.rs`): the reader's post is
-    `Ok` but its verdict is `unverifiable`, absent or stale: no coverage.
-11. New (unit level): the post input has the right path but the wrong content
-    digest: no coverage.
-12. New: an include removed by the edit, so the compared reader read X only in
-    the map, and X is also edited: blocked.
-13. Post-only read (a new include of an edited file) by a compared reader:
-    covered. Exists: `wp545_check_post_only_read…`,
-    `zz_r3_…agree_when_post_parses`.
-14. The gap's main is edited, including when another configuration parses the
-    same main: blocked, main in U. Exists: `wp545_changed_main_cannot_borrow…`.
-15. New: the gap's main is a hard link of an edited header that a compared
-    reader covers: blocked, `main_edited`.
-16. New (unit level): identity lookup fails for a main or for a member of C:
-    blocked, `no_identity`.
-17. Two gaps, one U: both lose the allowance. Exists:
-    `wp545_two_gaps_share…`; expectation updated.
-18. Gap with map failing and post Ok (standalone only): the row stays a gap
-    and covers nothing.
-19. A named main whose map parses and whose post fails: `not_parsed`. Exists:
-    `wp545_named_map_success_does_not_hide…`.
+### 5.1 Rows of revision 1
 
-Tree form:
+Rows 1 to 20 of revision 1 stay, with these changes:
 
-20. Identity or mapped tree, any shape (unchanged, edited, created, deleted):
-    allowance withheld, `tree_image`, `incomplete`. The existing
-    `wp545_tree_*`, `wp545_created_and_deleted…`, `wp545_identity_detects…`
-    and `zz_r3_tree_*` tests stay as fixtures with flipped expectations.
+- Row 2 (shared header edited, a compared reader reads it in post): the
+  fixtures edit a comment in text the reader compiles in both images. They
+  stay accepted.
+- Row 10 (unit level): also with a `coverage` section present in the
+  forged shard. See `wp545_coverage_counts_only_for_a_compared_reader`.
+- Row 11 (unit level): becomes
+  `wp545_coverage_needs_the_matching_post_input`.
+- Row 12 (include removed by the edit, the header also edited by a
+  replacement): still blocked, now because no compared reader compiled the
+  written text.
+- Row 13 (post-only read by a compared reader) splits. In
+  `wp545_check_post_only_read_of_parsed_reader_covers_gap_input` and
+  `wp545_check_and_verify_agree_when_post_parses` the reader gains the
+  include by an edit and the header edit replaces `/*gap*/`. That edit has
+  a pre side that no compared reader compiled: **blocked**, U = {only.h}.
+  The first test becomes
+  `wp545_post_only_reader_does_not_cover_removed_text`; the second keeps
+  its name and asserts the agreement of the two surfaces on the blocked
+  result. A new accepted case,
+  `wp545_post_only_reader_covers_inserted_text`, makes the header edit a
+  pure insertion.
 
-Mutants a reviewer will try, and the row that kills each:
+### 5.2 New rows: one fixture each, both surfaces
 
-- cover from map inputs: 9 and 12;
-- cover on `status == Ok`: 10;
-- drop the content check: 11;
-- cover by identity (an alias grants coverage): a unit variant of 4 with a
-  forged alias reader;
-- use gap reads to narrow U: 4, 7 and 8;
-- drop the main identity check: 15;
-- unknown identity treated as distinct: 16;
-- honour an allowance in tree form: 20;
-- per-gap instead of global withdrawal: 17.
+Base fixture: `src/a.cpp` parses and holds the renamed `f`; `src/bad.cpp`
+is `#include "only.h"` followed by `missing_type broken;` and is the named
+gap; `src/only.h` gets one hand-made edit E in addition to the rename.
+All in `crates/slip_cli/tests/rename/wp545_overlay.rs`.
 
-Every `zz_r3` and `zz_r4` probe lands as a permanent non-`zz` test.
+| # | Test | Fixture | Expected |
+|---|---|---|---|
+| 21 | `wp545_probe_only_reader_does_not_cover` | a.cpp has `#if __has_include("only.h")` / `#endif` and no include. E replaces `/*gap*/`. Second arm: E writes text that is not C++. | blocked, U = {only.h} |
+| 22 | `wp545_has_include_next_probe_does_not_cover` | `-Iinc1 -Iinc2`; `inc1/only.h` asks `__has_include_next(<only.h>)`; a.cpp includes `<only.h>`; bad.cpp includes `inc2/only.h`; E edits `inc2/only.h`. | blocked |
+| 23 | `wp545_embed_only_reader_does_not_cover` | a.cpp reads only.h with `#embed` only. | not accepted; the gap is `unparsed`, `uncovered_edit`; U = {only.h} |
+| 24 | `wp545_include_skipped_by_an_outer_guard_does_not_cover` | only.h has an include guard; a.cpp defines the guard macro, then includes only.h. E is inside the guard. | blocked |
+| 25 | `wp545_second_inclusion_is_covered_by_the_first` | only.h starts with `#pragma once`; a.cpp includes it twice. Second arm: an include guard. | accepted |
+| 26 | `wp545_edit_in_a_group_no_reader_takes_does_not_cover` | E is inside `#ifdef GAP_SIDE` in only.h; only bad.cpp defines `GAP_SIDE`. Arms: `#if 0`; the `#else` of a taken `#if`. | blocked |
+| 27 | `wp545_edit_in_a_condition_no_reader_evaluates_does_not_cover` | only.h has `#if 1` / `#elif GAP_SIDE` / `#endif`; E changes the `#elif` operand. | blocked |
+| 28 | `wp545_edit_in_a_replacement_list_no_reader_expands_does_not_cover` | only.h defines `CALL(x)`; a.cpp never expands it; E changes its replacement list. Control arm: a.cpp expands `CALL`; then the gap is `unparsed_allowed` and U is absent, whatever a.cpp's verdict. | blocked; control covered |
+| 29 | `wp545_edit_in_an_argument_no_reader_substitutes_does_not_cover` | only.h defines `CHECK(e)` empty under `QUIET` and as `(void)(e)` otherwise, and uses `CHECK(v + 1)` in an inline function. a.cpp's command has `-DQUIET`. E changes the argument. | blocked |
+| 30 | `wp545_removed_text_no_reader_compiled_does_not_cover` | only.h holds a whole `#ifdef GAP_SIDE` ... `#endif` block between compiled lines; E deletes the block. | blocked |
+| 31 | `wp545_removed_text_a_reader_compiled_is_covered` | E deletes a declaration that a.cpp compiled and does not use. | accepted |
+| 32 | `wp545_inserted_text_in_a_skipped_group_does_not_cover` | E inserts a declaration inside the empty `#ifdef GAP_SIDE` group. | blocked |
+| 33 | `wp545_spans_compiled_by_different_readers_cover_together` | only.h has `#ifdef SIDE_A` ... `#else` ... `#endif`; a.cpp has `-DSIDE_A`, `src/other.cpp` does not; one edit in each arm. Second arm: without other.cpp. | accepted; second arm blocked |
+| 34 | `wp545_edit_a_reader_parsed_but_never_instantiated_is_covered` | E changes a dependent member name in a template of only.h that a.cpp never instantiates. | accepted (the limit of section 7, pinned) |
+| 35 | `wp545_edit_in_a_pragma_no_reader_acts_on_does_not_cover` | E changes the operand of a pragma no front end knows. | blocked |
+| 36 | `wp545_edit_in_a_recoded_file_does_not_cover` | only.h holds a byte sequence that is not UTF-8, in a comment away from E *(inferred: the parse stays OK)*. | blocked |
+| 37 | `wp545_run_without_a_gap_asks_nothing` | Row 2's fixture without the gap, and with the allowance named but unused. | accepted; no `coverage` section; `verify.coverage.pre_runs` is 0; the verify job id equals the id without the option |
+
+Standalone only, in `crates/slip_cli/tests/verify/wp545.rs`:
+
+| # | Test | Fixture | Expected |
+|---|---|---|---|
+| 38 | `wp545_overlay_without_spans_needs_the_whole_file_compiled` | A hand-made version 1 overlay. Arm 1: a.cpp compiles all of only.h. Arm 2: only.h also holds a group a.cpp skips, away from the changed bytes. | arm 1 accepted; arm 2 blocked |
+
+### 5.3 New rows: unit level, forged shards
+
+In `crates/slip_verify/tests/agreement.rs`:
+
+| # | Test | Shape | Expected |
+|---|---|---|---|
+| 39 | `wp545_coverage_counts_only_for_a_compared_reader` | A shard with a full `coverage` section whose state is `unverifiable`, `failed`, stale, or demoted by residue. | covers nothing |
+| 40 | `wp545_every_span_and_both_sides_are_needed` | A file with two spans; shards that give one span, or one side. | uncovered until all are present |
+| 41 | `wp545_sides_and_spans_may_come_from_different_readers` | Reader A gives the pre side of span 0, B its post side, C span 1. | covered |
+| 42 | `wp545_shard_without_coverage_covers_nothing` | A compared reader whose inputs list the path with the post size and content, and no section 16. | uncovered |
+| 43 | `wp545_coverage_needs_the_matching_post_input` | Section present; the input entry is absent, or has another size or digest. | post indices ignored |
+| 44 | `wp545_coverage_index_outside_the_overlay_covers_nothing` | A span index past the file's spans, or a file index that is not a changed file. | section ignored |
+| 45 | `wp545_a_side_that_is_empty_needs_no_reader` | An insertion with only its post index; a deletion with only its pre index. | covered |
+
+In the verify job's tests (`crates/slip_cli`):
+
+| # | Test | Shape | Expected |
+|---|---|---|---|
+| 46 | `wp545_pre_image_run_must_read_the_maps_inputs` | The pre-image run's input table differs from the map shard's. | no pre index written |
+| 47 | `wp545_coverage_is_asked_only_of_entered_buffers` | A changed file that the post parse only consulted. | no index written for it |
+
+Kiln keeps the reproductions of the request as its own tests.
+
+### 5.4 Mutants and the rows that kill them
+
+Those of revision 1 stay. New:
+
+| Mutant | Killed by |
+|---|---|
+| cover from the post input table (revision 1's rule) | 21, 22, 42 |
+| cover when the file was entered (per file) | 24, 26, 27 |
+| count a live group as compiled without asking for token fates | 28, 29 |
+| count an `#embed` read | 23 |
+| ignore the pre side | 30, row 13's blocked case |
+| ignore the post side | 32, row 12 |
+| any span instead of every span | 40 |
+| require one reader for both sides or for all spans | 41, 33 |
+| require a reader for an empty side | 45, 31 |
+| count a reader's coverage before its final state (the residue demotion included) | 39 |
+| treat a missing section as full coverage | 42 |
+| drop the input check beside the section | 43 |
+| treat a changed file without spans as covered once entered | 38 |
+| skip the equality of the pre-image run's inputs with the map's | 46 |
+| ask about a buffer whose offsets are not the file's | 36 |
+| compute coverage in every run, or leave the flag out of the job identity | 37 |
+
+Every probe of the review rounds lands as a permanent test that is not a
+`zz` test.
 
 ## 6. Delete rather than fix
 
-- `ImageReads`, `MapCoverage::observe`, `parsed_post`, `gap_post`'s coverage
-  role, `tree_changes`, the `gaps` / `parsed` / `unproven` maps, and
-  `fn parsed`.
-- All use of a gap's input tables.
-- The spec text on tree comparison of gap inputs, and "A successful map
-  covers…".
-- The test `wp545_a_failed_post_keeps_its_valid_map_reads_but_adds_no_coverage`
-  as written; replace it with rows 9 and 12.
+As revision 1, plus:
 
-## 7. Residual limits
+- the body of `Allowances::compared` that reads `post.inputs` to decide
+  coverage (the input check stays only as a guard beside the section);
+- the `covered: BTreeSet<usize>` that is filled per file as shards arrive;
+  it becomes a value derived from the per-span sets;
+- the spec sentence "One compared reader suffices" and the limit of
+  revision 1's section 7 that begins "Coverage means one compared reader
+  saw the edit".
+
+## 7. Remaining limits, and why each is not the class
+
+**Limits of verification by outcome, not of this unit.**
+
+- *Compiled, with no effect a compared reader's outcome shows.* A template
+  that no compared reader instantiates, a declaration none of them uses, a
+  macro name none of them reads, an unknown attribute's arguments. A
+  compared reader's front end interpreted the text, so the gap is not its
+  only real reader. What the verdict then says is what verification by
+  outcome says about such text in any run. The same edit in a plan where
+  every observer parses is accepted too: for a declared dependent token no
+  observer instantiates, with the label `not_instantiated` (`edits.md`,
+  residue; WP-294), and for other such text with no label. Row 34 pins
+  this so that a change of the line is deliberate.
+- *The gap's own use of covered text.* Unchecked, including under the
+  gap's own macros and language mode (a trigraph, a raw string in an older
+  standard). That is what the allowance asks for; the report says the gap
+  was not checked.
+- *White space and comments* in compiled text count as read. No front end
+  gives them a meaning.
+
+**Refusals that could have been accepted.** All are named in the report by
+`uncovered_edit` and the file.
+
+- An edit no compared reader compiled, in a file the gap does not read
+  either. Not provable, as in revision 1.
+- A side must be compiled whole by one reader. A span that two readers
+  compile half each is uncovered. Spans from `slip_apply` are one piece
+  each, so this needs a hand-made span.
+- A version 1 overlay has one span per file. An allowance is then usable
+  only if a compared reader compiled the whole file in both images.
+- A file a compared reader reads only by `#embed`, or imports as a header
+  unit, is not covered.
+- An edit inside a skipped group that changes where the group ends is
+  uncovered although it changes what the reader compiles.
+- A file whose buffer was recoded on load is not covered.
+- Whatever the front end answers "unknown" for.
+
+**Unchanged from revision 1.**
 
 - Identity is `stat` at verify time. A file reachable through a mount that
-  reports another device is not seen as an alias. This matters only for a
-  gap's main, because non-main inputs no longer depend on identity. A link
-  made between map and verify is seen only as of verify.
-- Drift is not detected under a gap: a file changed on disk since the map and
-  read only by a gap goes unnoticed in overlay form; the claim is about the
-  overlay's edits.
-- Coverage means one compared reader saw the edit, not that every
-  configuration did. The gap's own use of an edited, covered header is
-  unchecked; that is the allowance itself.
-- The rule is conservative: an edit that truly touches no gap but has no
-  compared reader blocks all allowances.
+  reports another device is not seen as an alias; this matters only for a
+  gap's main.
+- Drift is not detected under a gap: a file changed on disk since the map
+  and read only by a gap goes unnoticed. The claim is about the overlay's
+  edits.
 - Tree-form allowances are gone until C can be enumerated from bytes.
-- Two assumptions are inferred, not verified: overlay-origin post inputs carry
-  the overlay path and post digest (from `model.md` §8.4; if not, row 2 fails
-  closed, not open); the corpus harnesses use only the overlay form. Check
-  both first and report before coding if either is false.
+
+**Cost.** In a run with a usable-allowance candidate, a verify job that
+read an edited file runs the front end once more on the pre image. If Kiln
+confirms that preprocessing alone gives the same answers, that run stops
+after preprocessing. The counters of section 3 make the cost visible; it
+is to be measured on the corpus slice before the unit lands. The
+alternative, a table of uncompiled ranges in every map shard, would move
+this cost to every map of every run; the definition allows that move later
+without a change of rule.
+
+## 8. Variants checked against the definition
+
+| Variant | What a compared reader did | Outcome |
+|---|---|---|
+| Tree or identity image (happened) | not applicable | never usable, `tree_image` |
+| Gap reads the edit through a hard link (happened) | compiled nothing of the file; a reader that enters the alias is refused by the worker and is not compared | blocked |
+| `__has_include` only (happened) | consulted the path, entered nothing | blocked (21) |
+| `__has_include_next`, `__has_embed` | the same | blocked (22) |
+| A search that fails in one directory and finds another file | never read the edited file; it is in no input table | blocked (revision 1, row 8) |
+| `#include` skipped by `#pragma once` or a recognised guard, an earlier inclusion entered | compiled the text in the first instance | covered (25) |
+| File entered, guard macro already defined | entered; the body is one skipped group | blocked (24) |
+| Edit in an inactive `#if` branch | entered, skipped the group | blocked (26) |
+| Edit in the operand of a condition not evaluated | executed the line's name only | blocked (27) |
+| Edit in a macro definition never expanded | stored the replacement list | blocked (28) |
+| Edit in an argument never substituted (an assertion macro under `NDEBUG`) | dropped the argument | blocked (29) |
+| Edit in a template never instantiated | the parser received every token | covered; limit of section 7 (34) |
+| `#embed` | read bytes as data, not as source | blocked (23) |
+| A module map, a response file, a file read only for a digest | no source buffer | blocked |
+| A header unit or precompiled header | no entered instance; `spec/cdb.md` refuses `-include-pch` and `-imacros` commands | blocked |
+| The same file entered several times with different live regions | a byte counts if compiled in any instance | covered where some instance compiled it |
+| Two exclusive branches, each compiled by a different compared reader | each reader reads its own span | covered together (33) |
+| Deletion of a block only the gap compiled | compiled none of the removed text | blocked (30) |
+| Insertion into a skipped group | compiled none of the written text | blocked (32) |
+| Include of the header removed by the edit; header replaced | compiled the removed text, not the written text | blocked (row 12) |
+| Include of the header added by the edit; header replaced | compiled the written text, not the removed text | blocked (row 13) |
+| An overlay without spans | must compile the whole file, both images | blocked unless it did (38) |
+| A reader whose post parse is OK and whose verdict is absent, stale or demoted | not a compared reader | covers nothing (39) |
+
+## 9. Other points of the last review
+
+- **The transform harness against the verify rule.** The harness requires
+  each unparsed row's `allowed` to equal membership in the test's allow
+  list (`spec/harness.md`: "Each unparsed row's allowance must agree with
+  exact membership in the supplied paths"). The verify spec is right: a
+  named gap loses its allowance when U is not empty or its main is edited.
+  The harness and its sentence change: a row may be allowed only if it is
+  named, and a named row that is not allowed must carry one of the
+  withdrawal reasons. This revision withholds more allowances, so the
+  harness must not assume one.
+- **The cause shown when only a withheld allowance blocks a result.**
+  `slip apply` and `rename --patch` must name it. The stored result keeps
+  each gap's reason; the commands print it instead of another cause or
+  none.
+- **Five mutants of the wiring that survived.** Each gets a test:
+  the by-path clause for an edited main (a main in C by path, with no
+  identity available, must give `main_edited`, not `no_identity`);
+  coverage counted before the residue demotion (row 39); gap mains not
+  looked up for a refused set; the map status of a named main dropped on
+  the standalone surface; the gap's state label fixed to "never parsed"
+  (assert the label of a gap whose map parsed and whose post failed, on
+  both surfaces).
+- **The cost of the rename test binary** (about 1.8 times main in CPU,
+  from four processes per pair case). Not a reason to hold the unit, but
+  section 5 adds pair cases, so it is fixed in the same round: one
+  prepared rename per fixture shared by its cases, and every shape that
+  needs no command line moved to the unit level (5.3). The binary stays
+  under 1.5 times main.
+- **A named main whose map worker was killed** shows `not_named`. That is
+  false. Add the reason `map_failed` for a named main whose map has status
+  `failed`. Small, and the reason list is being edited anyway.
+- **Two equivalent mutants and one redundant line.** Remove the line.
+  Record the two mutants beside the tests so they are not filed again.
+
+## 10. What this revision changes in revision 1
+
+- Section 1 described the head before revision 1. It is replaced by the
+  history of the class.
+- Section 2, "Covered": replaced. The input table no longer decides.
+- Section 2, "Per reader, not per shard": stays, and is now also per span
+  and per side.
+- Section 3: `add_at` no longer marks covered indices from the verify
+  shard's inputs. New: the job flag, the shard section, the pre-image run.
+- Section 4, "None are needed": replaced. One Kiln query is needed.
+- Section 5, rows 10 to 13: changed as listed in 5.1. Row 13's accepted
+  cases become blocked.
+- Section 7, "Coverage means one compared reader saw the edit, not that
+  every configuration did": removed as a limit. The first half is now the
+  rule in an exact form; the second half stays as "the gap's own use".
+- Section 7's two inferred assumptions are settled by the implementation
+  and its tests and are dropped.
+- `spec/verify.md` §7.4, `spec/model.md` §8 (section 16), `spec/harness.md`
+  (the sentence quoted in section 9) and the stored result's fields in
+  `spec/edits.md` change with the code.
+
+## 11. Not verified by reading
+
+- That every overlay the transform commands write carries spans. If one
+  does not, its files are whole-file spans and row 38's limit applies.
+- That both surfaces know the named gaps before they schedule verify jobs,
+  so the job flag can be set. `check.rs` calls `report.allowances` after
+  the map pass; the order in `verify_cmd.rs` was not traced.
+- That a front-end run stopped after preprocessing gives the same record.
+  Kiln's documentation of `Fate::Delivered` names the parser or `-E` as
+  the client; the request asks Kiln to confirm.
+- That Kiln has no mode in which the parser discards tokens unparsed, and
+  no early end of a file with status OK. Found by search only; both are in
+  the request's contract.
+- The cost of the fates index and of the pre-image run per verify job.
+- That a file with invalid UTF-8 in a comment still parses with status OK
+  (row 36).
+- That edits generated by a rename stay covered on the corpus. By
+  construction the observer that claimed an edit compiled its token in the
+  pre image; that it compiles the written token in the post image is the
+  usual case and is to be measured.
