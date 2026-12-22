@@ -104,3 +104,83 @@ fn zz405_this_with_a_nondependent_base_records_the_outcome() {
         wp343_verified("this-nondep-base", &report, &lines.join("\n"));
     }
 }
+
+/// Like [`run`] with options and no stop assertion.
+fn run_with(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value, Value) {
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let (patch, report, summary) = wp343_run_image(
+        &format!("zz405-{tag}"),
+        &[("a.cpp", &source), ("dep/dep.h", DEP)],
+        &["a.cpp"],
+        true,
+        None,
+        options,
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
+            assert_eq!(clang_runs_fixture(&main, &program, Some(vfs)), result, "{tag}: after");
+        },
+    );
+    let lines: Vec<String> = patch
+        .lines()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .map(|l| l[1..].to_owned())
+        .filter(|l| l != MOVED)
+        .collect();
+    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap().clone();
+    eprintln!(
+        "ZZ405 {tag}: stop={:?} verdict={:?}\n  lines={lines:?}\n  sites={sites:?}",
+        get_str(&summary, "stop_reason"),
+        get_str(&report, "verdict")
+    );
+    (lines, sites, report)
+}
+
+/// Kiln's other answers (a dependent call has no one projected owner) must not
+/// hold a name: a qualified dependent call to a moving function is respelled.
+#[test]
+fn zz405_dependent_qualified_call_is_still_respelled() {
+    let body = "namespace legacy { int h(int v) { return v + 4; } }\n// apart\n// apart\n\
+                namespace legacy { template <class T> int f(T t) { return legacy::h(t); } }\n\
+                int main() { return legacy::f(1); }";
+    let (lines, sites, _) = run_with("dependent-call", body, 5, &[]);
+    assert_eq!(get_u64(&sites, DMQ), None, "{sites:?}");
+    assert!(lines.iter().any(|l| l.contains("acme::h(t)")), "{lines:?}");
+    let body = "namespace legacy { struct Q { static int h(int v) { return v + 4; } }; }\n\
+                // apart\n// apart\n\
+                namespace legacy { template <class T> int f(T t) { return legacy::Q::h(t); } }\n\
+                int main() { return legacy::f(1); }";
+    let (lines, sites, _) = run_with("dependent-member-call", body, 5, &[]);
+    assert_eq!(get_u64(&sites, DMQ), None, "{sites:?}");
+    assert!(lines.iter().any(|l| l.contains("acme::Q::h(t)")), "{lines:?}");
+}
+
+/// Destructor names on a dependent object under the site ladders: nothing is
+/// respelled.
+#[test]
+fn zz405_destructor_names_under_the_ladders_are_never_respelled() {
+    let ladders = ["--site-ladders", "--judge-rounds", "10"];
+    for (tag, expr) in [("ladder-dtor", "(p->~B(), 7)"), ("ladder-qdtor", "(p->B::~B(), 7)")] {
+        let body = format!(
+            "namespace legacy {{ template <class T> int f(T *p) {{ return {expr}; }} }}\n\
+             int main() {{ legacy::B s; return legacy::f(&s); }}"
+        );
+        let (lines, _, _) = run_with(tag, &body, 7, &ladders);
+        assert!(lines.iter().all(|l| !l.contains("::legacy::B::~B") && !l.contains("~::")), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("p->::")), "{lines:?}");
+    }
+}
+
+/// More rows where Kiln's owner query may answer another refusal: a dependent
+/// nested type and a dependent template-id call must still be respelled.
+#[test]
+fn zz405_other_dependent_names_are_still_respelled() {
+    let body = "namespace legacy { template <class T> struct Tr { using type = int; };\n\
+                template <class T> int tf() { return 5; } }\n// apart\n// apart\n\
+                namespace legacy { template <class T> int f(T) \
+                { typename legacy::Tr<T>::type v = 0; return v + legacy::tf<T>(); } }\n\
+                int main() { return legacy::f(1); }";
+    let (lines, sites, _) = run_with("dependent-type-and-call", body, 5, &[]);
+    assert_eq!(get_u64(&sites, DMQ), None, "{sites:?}");
+    assert!(lines.iter().any(|l| l.contains("acme::Tr<T>") && l.contains("acme::tf<T>()")), "{lines:?}");
+}
