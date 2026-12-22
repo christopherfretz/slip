@@ -72,3 +72,21 @@ fn zz_wp558_r4_an_idle_insertion_does_not_withhold_the_trial() {
         assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
     });
 }
+
+// The stayer is met first, then the mover of the same path. Every other
+// test of a mixed path has the mover first in key order.
+#[test]
+fn zz_wp558_r4_a_later_mover_does_not_replace_an_earlier_stayer() {
+    let mut dependency = entity(Digest([1; 32]), "legacy::detail");
+    dependency.ever_dependency = true;
+    namespace_trial(vec![dependency, entity(KEY, "legacy::detail")], None, false);
+}
+
+// A member the fold keeps in its own right stays, whatever its unit does.
+#[test]
+fn zz_wp558_r4_a_staying_member_of_a_moving_unit_blocks() {
+    let mut member = entity(OTHER, "legacy::detail");
+    member.ever_unit = false;
+    member.units.insert(KEY);
+    namespace_trial(vec![member], None, false);
+}
