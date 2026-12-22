@@ -449,10 +449,9 @@ fn wp589_an_overload_found_only_through_the_directive_is_still_chosen() {
 /// The route to `llvm` runs through a directive inside the moved namespace. The
 /// site ladders keep `f` and move only the empty part of `z` that holds that
 /// directive, so `using namespace llvm::sys::z;` names less than before. Nothing
-/// is looked up through it (a cleared nomination): the reader is published as
-/// `nomination_only` and a separate verify reports the directive's two keys. This
-/// is the answer of today's gate; accepting a cleared nomination by outcome
-/// changes the verdict pinned here, not the image.
+/// is looked up through it, so the reader is accepted by outcome with the cause
+/// `nomination/clear` (`spec/verify.md` §4 step 5 R1, WP-492) and the gate counts
+/// no reader. The strict verdict of a separate verify stays `not_verified`.
 #[test]
 fn wp589_a_route_through_the_moved_namespace_publishes_a_cleared_nomination() {
     let header = "#pragma once\nnamespace llvm { namespace sys { int f(); namespace z { } } }\n\
@@ -465,7 +464,8 @@ fn wp589_a_route_through_the_moved_namespace_publishes_a_cleared_nomination() {
     assert_eq!(ran.movers(), (0, 1));
     let rounds = rounds_of(&ran.summary);
     let gate = rounds.last().unwrap().get("publication").unwrap();
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
+    assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
     assert_eq!(gate.get("rejected").unwrap().as_array().unwrap(), &[]);
     assert_eq!(
         ran.image("a.h"),
@@ -488,6 +488,16 @@ fn wp589_a_route_through_the_moved_namespace_publishes_a_cleared_nomination() {
     for (field, n) in [("findings", 2), ("nominations", 2), ("nominations_clear", 2)] {
         assert_eq!(get_u64(&failed[0], field), Some(n), "{field}: {failed:?}");
     }
+    let accepted = report.get("verified_by_outcome").unwrap().as_array().unwrap();
+    assert_eq!(accepted.len(), 1, "{accepted:?}");
+    assert!(get_str(&accepted[0], "main").unwrap().ends_with("/m.cpp"));
+    let waived = accepted[0].get("waived").unwrap().as_array().unwrap();
+    assert_eq!(waived.len(), 1, "{waived:?}");
+    assert_eq!(get_str(&waived[0], "cause"), Some("nomination/clear"));
+    assert_eq!(get_u64(&waived[0], "keys"), Some(2));
+    let sites = accepted[0].get("nominations").unwrap().as_array().unwrap();
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!((get_u64(&sites[0], "line"), get_u64(&sites[0], "witnesses")), (Some(2), Some(0)));
 }
 
 /// A limit of verify, the same for a target found lexically, which was always
