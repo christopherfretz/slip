@@ -20,6 +20,11 @@ pub struct Physical {
     /// the same subjects. Used to join a primary to a body specialisation.
     pub root_names: BTreeSet<Range>,
     links: Links,
+    /// Owned declarations grouped by the physical root whose name (or
+    /// leading cut) moves them. A refused opening remains in this inventory.
+    pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
+    /// Units with a file-scope qualified declaration outside any root.
+    pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     written: ByExtent<BTreeSet<Digest>>,
@@ -27,20 +32,9 @@ pub struct Physical {
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
-    /// The enclosing write for each subtree, even if the write was refused.
-    /// A member's wrap anchor alone cannot identify a nested root or cut.
-    pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
-}
-
-#[derive(Clone, Debug)]
-pub struct DeclarationRoot {
-    pub open: u64,
-    /// File name ranges or the leading cut of a macro opening.
-    pub sites: BTreeSet<(u64, u64)>,
-    pub units: BTreeSet<Digest>,
 }
 
 /// One member extent, regardless of observer count or template expansion
@@ -53,6 +47,15 @@ pub struct Written {
     pub keys: BTreeSet<Digest>,
     pub root_name: Option<(u64, u64)>,
     pub root_close: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeclarationRoot {
+    pub open: u64,
+    pub end: u64,
+    /// Kiln's name ranges, or the empty interval of a leading macro cut.
+    pub sites: BTreeSet<(u64, u64)>,
+    pub units: BTreeSet<Digest>,
 }
 
 impl Physical {

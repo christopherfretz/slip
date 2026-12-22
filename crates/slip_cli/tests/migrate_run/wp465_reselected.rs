@@ -1,6 +1,7 @@
 //! A macro body can have two subjects. Resetting the body for a wrap
 //! does not mean the other subject's declaration stayed behind.
 use super::wp438_judge::run_with_options;
+use super::wp463_ladders::{report, rows};
 use super::*;
 use slip_model::Shard;
 
@@ -71,33 +72,102 @@ int main(){return sizeof(TYPE(S))+sizeof(TYPE(T));}
 /// The refused joint declaration keeps y even when g moves. Rewriting
 /// its reference to `::legacy::y` cannot make that declaration move.
 #[test]
-fn wp465_a_selected_reference_cannot_release_a_held_declaration() {
+fn wp465_kv_held_selected_reference_cannot_release_a_held_declaration() {
     check_declarations("reference", "namespace legacy { int g(){return y;} }\n");
 }
 
-/// No use of y at all. The ordinary hold, the pin, and the shared reset
+/// No use of y at all. The ordinary hold, the pin, and the policy stays
 /// must all be in the declaration used by the judge and published to disk.
 #[test]
-fn wp465_the_judge_and_publication_keep_base_and_shared_holds() {
+fn wp465_kv_held_judge_and_publication_keep_the_base_hold() {
     check_declarations("base", "");
 }
 
-fn check_declarations(tag: &str, extra: &str) {
-    let root = test_root(&format!("wp465-declarations-{tag}"));
-    let source = format!(
+fn declarations(extra: &str) -> String {
+    format!(
         "#define PV(e) ((e) + e##v)
 namespace legacy {{ inline int k = 1; inline int kv = 2; }}
 int main() {{ return PV(legacy::k) - 3; }}
 namespace legacy {{ int spare; }}
 namespace legacy {{ int x,y; }}
 {extra}"
+    )
+}
+
+// WP-561 must restore the two movers (spare and g) and the one mover
+// (spare) respectively. Replanning for k separates kv, so its pasted use
+// rejects m.cpp and the withdrawal takes every write in that reader.
+#[test]
+fn wp465_known_loss_pasted_kv_with_reference_withdraws_two_movers() {
+    check_paste_loss("reference", "namespace legacy { int g(){return y;} }\n");
+}
+
+#[test]
+fn wp465_known_loss_pasted_kv_without_reference_withdraws_one_mover() {
+    check_paste_loss("base", "");
+}
+
+fn check_paste_loss(tag: &str, extra: &str) {
+    let root = test_root(&format!("wp465-loss-{tag}"));
+    let source = declarations(extra);
+    let declared = root.join("published.decl");
+    let result = run_with_options(
+        &root,
+        "6",
+        &source,
+        "stay legacy::x\n",
+        &[],
+        &["--site-ladders", "--declared", declared.to_str().unwrap()],
     );
+    let ladder = report(&result);
+    assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_u64(&result, "judge_rounds"), Some(2));
+    let sides = result.get("sides").unwrap();
+    assert!(rows(sides, "movers").is_empty());
+    let kept = rows(sides, "stayers")
+        .iter()
+        .map(|key| Digest::from_hex(key.as_str().unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(kept.len(), 5 + usize::from(!extra.is_empty()));
+    assert_eq!(Declared::from_bytes(&fs::read(declared).unwrap()).unwrap().kept(), kept);
+    let [pin] = rows(ladder, "pins") else { panic!("expected k pin") };
+    let [initial, reject, last] = rows(ladder, "blame") else { panic!("expected three images") };
+    assert_eq!(pin.get("verify_round"), initial.get("verify_round"));
+    assert_eq!(rows(pin, "classes"), [Value::Str("pasted".into())]);
+    assert_eq!(rows(ladder, "replans").len(), 1);
+    let [failure] = rows(reject, "refutations") else { panic!("expected one diagnostic") };
+    assert_eq!(failure.get("reader"), unit(&result, "m.cpp").get("observer"));
+    assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+    assert_eq!(
+        get_str(failure.get("evidence").unwrap(), "message"),
+        Some("no member named 'kv' in namespace 'legacy'")
+    );
+    let [event] = rows(ladder.get("withdrawal").unwrap(), "events") else {
+        panic!("expected withdrawal")
+    };
+    assert_eq!(event.get("verify_round"), reject.get("verify_round"));
+    assert_eq!(
+        rows(event, "rejected_readers"),
+        std::slice::from_ref(failure.get("reader").unwrap())
+    );
+    assert!(rows(last, "refutations").is_empty());
+    let stay = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+    assert!(stay.contains("S6\tpin\tlegacy::k\t"));
+    assert!(stay.contains("S8\tverify_rejected\tlegacy::kv\t"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], "");
+}
+
+fn check_declarations(tag: &str, extra: &str) {
+    let root = test_root(&format!("wp465-declarations-{tag}"));
+    let source = declarations(extra);
     let decl_file = root.join("published.decl");
     let summary = run_with_options(
         &root,
         "6",
         &source,
-        "stay legacy::x\n",
+        "stay legacy::x\nstay legacy::kv\n",
         &[],
         &["--site-ladders", "--declared", decl_file.to_str().unwrap()],
     );
@@ -116,9 +186,9 @@ namespace legacy {{ int x,y; }}
         .map(|key| Digest::from_hex(key.as_str().unwrap()).unwrap())
         .collect();
     assert_eq!(kept.len(), 4);
-    let causes = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let causes = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
     for (reason, name) in
-        [("pin", "k"), ("shared_write", "kv"), ("policy", "x"), ("stay_not_honoured", "y")]
+        [("pin", "k"), ("policy", "kv"), ("policy", "x"), ("stay_not_honoured", "y")]
     {
         let key = causes
             .lines()

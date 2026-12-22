@@ -50,7 +50,7 @@ fn wp468_pending_wrap_covers_a_definition_only_inside_its_cut() {
 
 #[test]
 fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
-    let (p, _) = wrapped();
+    let (p, table) = wrapped();
     let gate = publication::Verdict { verify_round: 2, ..Default::default() };
     let result = p.finish(
         None,
@@ -58,6 +58,8 @@ fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
         Counts::default(),
         Some(2),
         (Some(gate), Vec::new()),
+        &table,
+        &BTreeSet::from([MOVING, OTHER]),
         BTreeMap::new(),
     );
     assert!(result.winner.is_none());
@@ -416,6 +418,123 @@ fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
     assert_eq!(table.census(&[MOVING], &[]), (0, 0));
 }
 
+/// A renamed opening covers MOVING only if the two exact insertions from
+/// this trial survived reduction and landed in the corresponding image.
+#[test]
+fn wp489_wrap_census_requires_both_original_cuts_in_the_winning_image() {
+    use slip_model::edits::{Piece, Side, TokenRange, tiers};
+    use slip_model::editset::InsertEdit;
+    use slip_model::overlay::OverlaySpan;
+
+    type Break = fn(&mut EditSet, &mut Overlay);
+    let (p, _) = wrapped();
+    let mut set = publication::tests::golden_set();
+    let mut image = publication::tests::image(&set);
+    set.edits.clear();
+    set.files = vec![slip_model::FileRef { path: FILE.to_vec(), size: 150, content: MOVING }];
+    let insert = |at, side, lo, hi, ns| InsertEdit {
+        file: 0,
+        at,
+        side,
+        rank: 1,
+        token: TokenRange { lo, hi },
+        pieces: vec![Piece::Literal(format!("}} namespace {ns} {{ ").into_bytes())],
+        subjects: vec![MOVING],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![],
+    };
+    set.insertions.edits =
+        vec![insert(25, Side::Before, 25, 28, "legacy"), insert(51, Side::After, 50, 51, "acme")];
+    let file = &mut image.files[0];
+    file.path = FILE.to_vec();
+    file.pre = Content { size: 150, content: MOVING };
+    file.post = Content { size: 190, content: HELD };
+    file.spans = vec![
+        OverlaySpan { pre_lo: 25, pre_hi: 25, post_lo: 25, post_hi: 46 },
+        OverlaySpan { pre_lo: 51, pre_hi: 51, post_lo: 72, post_hi: 91 },
+    ];
+    let held = |set: &EditSet, image: &Overlay| p.trials.wrapped_in(set, image);
+    assert_eq!(held(&set, &image), BTreeSet::from([MOVING]));
+
+    // A run joined to a neighbouring replacement may enclose the cut.
+    let mut joined = image.clone();
+    joined.files[0].spans[0].pre_lo -= 1;
+    joined.files[0].spans[0].pre_hi += 1;
+    assert_eq!(held(&set, &joined), BTreeSet::from([MOVING]));
+
+    let twins: &[(&str, Break)] = &[
+        ("one cut", |s, _| {
+            s.insertions.edits.pop();
+        }),
+        ("another source", |s, _| s.files[0].path.push(b'x')),
+        ("size", |s, _| s.files[0].size += 1),
+        ("digest", |s, _| s.files[0].content = OTHER),
+        ("offset", |s, _| s.insertions.edits[1].at += 1),
+        ("side", |s, _| s.insertions.edits[1].side = Side::Before),
+        ("rank", |s, _| s.insertions.edits[1].rank += 1),
+        ("anchor", |s, _| s.insertions.edits[1].token.lo -= 1),
+        ("subject", |s, _| s.insertions.edits[1].subjects = vec![OTHER]),
+        ("text", |s, _| s.insertions.edits[1].pieces = vec![Piece::Literal(b"other".to_vec())]),
+        ("another image", |_, i| i.files[0].path.push(b'x')),
+        ("unchanged", |_, i| i.files[0].post = i.files[0].pre),
+        ("no landing", |_, i| {
+            i.files[0].spans.pop();
+        }),
+        ("to the right", |_, i| {
+            i.files[0].spans[1].pre_lo += 1;
+            i.files[0].spans[1].pre_hi += 1;
+        }),
+        ("to the left", |_, i| {
+            i.files[0].spans[1].pre_lo -= 1;
+            i.files[0].spans[1].pre_hi -= 1;
+        }),
+        ("short", |_, i| i.files[0].spans[1].post_hi -= 1),
+    ];
+    for (why, change) in twins {
+        let (mut s, mut i) = (set.clone(), image.clone());
+        change(&mut s, &mut i);
+        assert!(held(&s, &i).is_empty(), "{why}");
+    }
+}
+
+/// The pending class and the out-of-line definition share a subject, but
+/// the cut in the class file can only cover diagnostics in that file.
+#[test]
+fn wp489_same_round_wrap_cannot_cover_a_member_in_another_file() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    for (path, expected) in [(FILE, "no_subject"), (b"/src/m.cpp", "hard_pin")] {
+        let (mut p, table) = wrapped();
+        // The first diagnostic at 42..43 installed the cut at 28..50.
+        // Change only the path of the second diagnostic inside those offsets.
+        let result = p.trials.choose(
+            Context { table: &table, rule: &rule },
+            &mut p.ladders,
+            &site(path, 44, 45),
+            BTreeSet::from([MOVING]),
+            &movers,
+            &p.pins,
+            1,
+        );
+        assert_eq!(result.kind, expected, "{path:?}");
+        let row = &p.trials.records[1];
+        assert_eq!(row.get("verify_round"), Some(&json_u64(1)));
+        let skipped = row.get("skipped").unwrap().as_array().unwrap();
+        let reason = skipped[0].get("reason").unwrap().as_str();
+        if path == FILE {
+            assert!(result.keys.is_empty());
+            assert_eq!(reason, Some("covered_by_same_round_wrap"));
+        } else {
+            assert_eq!(result.keys, BTreeSet::from([MOVING]));
+            assert_eq!(reason, Some("no_single_moving_declaration_or_free_cut"));
+        }
+    }
+}
+
 #[test]
 fn wp466_only_a_live_unpinned_mover_can_start_a_wrap() {
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -585,7 +704,7 @@ fn wp465_only_shared_holds_retain_pin_evidence_after_a_reset() {
     assert_eq!(p.ladders.sites[&untouched].number(), 1);
     assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [OTHER, neighbour]);
     let check = |p: &mut Projection, expected: &[Digest]| {
-        let held = p.base_only(&movers, &BTreeMap::new());
+        let held = p.base_only(&movers, &BTreeMap::new(), &table);
         assert_eq!(held.len(), 1 + expected.len());
         assert_eq!(held[&HELD].site, ordinary);
         assert_eq!(held[&HELD].pin, None);
@@ -607,7 +726,7 @@ fn wp465_only_shared_holds_retain_pin_evidence_after_a_reset() {
     // When the first site is a recorded declaration left untouched,
     // the second write only releases the neighbour.
     let stayed = BTreeMap::from([(OTHER, first.clone())]);
-    let held = p.base_only(&movers, &stayed);
+    let held = p.base_only(&movers, &stayed, &table);
     assert_eq!(shared_writes(&held).collect::<Vec<_>>(), [OTHER]);
     assert_eq!(held[&OTHER].site, first);
     assert_eq!(held[&OTHER].pin, Some(MOVING));

@@ -1141,6 +1141,10 @@ pub(crate) fn encode_site_proposals(
         if let Some(key) = s.retained_spelling {
             e.digest(&key);
         }
+        e.u8(u8::from(s.declaration.is_some()));
+        if let Some(key) = s.declaration {
+            e.digest(&key);
+        }
         e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused)).count(s.found.len());
         for (key, side) in &s.found {
             match key {
@@ -1191,6 +1195,11 @@ pub(crate) fn decode_site_proposals(
             1 => Some(d.digest().map_err(|e| e.to_string())?),
             _ => return Err("invalid retained spelling tag".to_owned()),
         };
+        let declaration = match d.u8().map_err(|e| e.to_string())? {
+            0 => None,
+            1 => Some(d.digest().map_err(|e| e.to_string())?),
+            _ => return Err("invalid declarator tag".to_owned()),
+        };
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
         let found_len = d.count().map_err(|e| e.to_string())?;
@@ -1223,6 +1232,7 @@ pub(crate) fn decode_site_proposals(
             hi,
             proposal,
             retained_spelling,
+            declaration,
             found_breaks_h,
             found,
             found_refused,
@@ -1486,6 +1496,7 @@ fn map_shard_migrate_plan(
                 .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
             {
+                // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)

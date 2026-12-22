@@ -33,7 +33,8 @@ pub(super) struct Trials {
 #[derive(Clone)]
 struct Wrap {
     round: u64,
-    cuts: Vec<(u64, u64)>,
+    subject: Digest,
+    slots: Vec<Slot>,
     opening: Site,
     close: (u64, u64),
     closed: BTreeSet<Digest>,
@@ -42,8 +43,10 @@ struct Wrap {
 
 impl Wrap {
     fn contains(&self, r: &Range) -> bool {
-        matches!(&self.opening, Site::Range(opening) if opening.path == r.path)
-            && self.cuts.iter().any(|&(start, end)| start <= r.lo && r.hi <= end)
+        self.slots.chunks_exact(2).any(|pair| {
+            let (lead, trail) = (&pair[0].0, &pair[1].0);
+            lead.path == r.path && lead.at <= r.lo && r.hi <= trail.at
+        })
     }
 }
 
@@ -93,6 +96,39 @@ impl Trials {
             })
             .flatten()
             .collect()
+    }
+
+    /// A renamed opening does not move a declaration between a complete
+    /// pair of applied cuts. Match every original slot in the winning set,
+    /// then require an actual landing in the corresponding overlay file.
+    pub fn wrapped_in(&self, set: &EditSet, image: &Overlay) -> BTreeSet<Digest> {
+        use slip_model::edits::Piece;
+        let mut held = BTreeSet::new();
+        for trial in self.wraps.values() {
+            if !trial.slots.is_empty() && trial.slots.iter().all(|(slot, token, bytes)| {
+                let Some(i) = image.find(&slot.path) else { return false };
+                let file = &image.files[i];
+                file.pre != file.post
+                    && set.insertions.edits.iter().any(|edit| {
+                        let source = &set.files[edit.file as usize];
+                        source.path == slot.path
+                            && file.pre.size == source.size
+                            && file.pre.content == source.content
+                            && edit.at == slot.at && edit.side == slot.side && edit.rank == slot.rank
+                            && edit.token == *token
+                            && edit.subjects.contains(&trial.subject)
+                            && matches!(edit.pieces.as_slice(), [Piece::Literal(actual)] if actual == bytes)
+                    })
+                    // Apply may join adjacent cuts into one run.
+                    && file.spans.iter().any(|span| {
+                        span.pre_lo <= slot.at && slot.at <= span.pre_hi
+                            && span.post_hi - span.post_lo >= bytes.len() as u64
+                    })
+            }) {
+                held.extend(&trial.closed);
+            }
+        }
+        held
     }
 
     pub fn source_in(&self, at: &Site, files: &BTreeMap<&[u8], BTreeSet<Digest>>) -> bool {
@@ -257,11 +293,17 @@ impl Trials {
             })
         {
             keys.clear();
+            skipped.push(json_obj(vec![
+                ("kind", Value::Str("wrap".into())),
+                ("reason", Value::Str("covered_by_same_round_wrap".into())),
+            ]));
         } else if let Site::Range(r) = at
             && !ladders.bodies.contains_key(r)
         {
             if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
+                // Separate openings need separate cuts for a key whose
+                // pin is still tentative. A settled pin cannot take one.
                 && movers.contains(&key)
                 && (!pins.contains(&key) || self.pending.contains_key(&key))
                 && ladders.insert_repair(&slots, key)
@@ -360,7 +402,6 @@ fn wrap(
             format!("}} namespace {} {{ ", MigrateRule::format_path(path)).into_bytes(),
         )
     };
-    let cuts = runs.iter().map(|[lead, trail]| (lead.lo, trail.hi)).collect();
     let mut slots = Vec::with_capacity(2 * runs.len());
     for [lead, trail] in runs {
         slots.push(slot(lead.lo, Side::Before, lead, &cx.rule.from));
@@ -368,7 +409,15 @@ fn wrap(
     }
     Some((
         key,
-        Wrap { round, cuts, opening, close: row.root_close?, closed, halves: BTreeSet::new() },
+        Wrap {
+            round,
+            subject: key,
+            slots: slots.clone(),
+            opening,
+            close: row.root_close?,
+            closed,
+            halves: BTreeSet::new(),
+        },
         slots,
     ))
 }

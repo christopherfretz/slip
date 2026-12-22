@@ -23,8 +23,9 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-const HEADER: &str =
-    "namespace legacy { int pick(int); struct A { friend int ignored(decltype(pick(1))); }; }\n";
+// The macro prevents a fresh plan from splitting the opening around
+// pick. Otherwise it can requalify the use and never enter withdrawal.
+const HEADER: &str = "namespace legacy { int pick(int);\n#define namespace namespace\nstruct A { friend int ignored(decltype(pick(1))); }; }\n#undef namespace\n";
 const START: u64 = 1 << 63;
 
 struct Probe(VerifyTask, String);
@@ -90,7 +91,7 @@ impl Task for Probe {
             assert!(inputs.iter().any(|i| i.path == f.path));
             inputs.retain(|i| i.path != f.path);
         }
-        if self.1 == "changed_post" && job.round == START + 2 {
+        if self.1 == "changed_post" && job.round == START + 3 {
             let f = overlay.files.iter().find(|f| f.path.ends_with(b"/b.cpp")).unwrap();
             assert_ne!(f.pre, f.post);
             let inputs = shard.inputs.as_mut().unwrap();
@@ -252,6 +253,13 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         Some(if stopped { "pass_abandoned" } else { "refusal_free" })
     );
     assert_eq!(patch.is_empty(), stopped);
+    if stopped {
+        let census = result.get("stayer_census").unwrap();
+        assert_eq!(census.get("movers").unwrap().as_u64(), Some(0));
+        assert!(rows(result.get("sides").unwrap(), "movers").is_empty());
+        assert_eq!(rows(result, "rounds")[0].get("movers").unwrap().as_u64(), Some(0));
+        assert_eq!(census.get("by_rule").unwrap().get("-:abandoned").unwrap().as_u64(), Some(1));
+    }
     if mode.ends_with("_map") {
         assert_eq!(events.len(), 1);
         assert!(events[0].get("base_only").is_none());
@@ -299,44 +307,39 @@ fn assert_retirement(
     patch: &str,
     stopped: bool,
 ) {
-    // The refuted binding alone is pinned. Resetting its shared write
-    // already returned both other declarations to base before withdrawal.
+    // WP-489 re-plans with only the binding pinned. The two
+    // co-writers of the old opening are not permanent pins.
     let [binding] = rows(ladders, "pins") else { panic!("{ladders:?}") };
     assert_eq!(binding.get("reason").unwrap().as_str(), Some("binding"));
     assert_eq!(binding.get("rung").unwrap().as_u64(), Some(0));
     assert_eq!(binding.get("lo").unwrap().as_u64(), Some(HEADER.find("pick(1)").unwrap() as u64));
     assert_eq!(binding.get("verify_round").unwrap().as_u64(), Some(START));
-    let [a, b] = rows(ladders, "shared_writes") else { panic!("{ladders:?}") };
+    assert!(rows(ladders, "shared_writes").is_empty());
+    let [step] = rows(ladders, "replans") else { panic!("expected a fresh map") };
+    assert_eq!(rows(step, "pins"), std::slice::from_ref(binding.get("key").unwrap()));
     let sides = result.get("sides").unwrap();
-    assert_ne!(a, b);
     assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
-    for reset in [a, b] {
-        assert_ne!(binding.get("key"), Some(reset));
-        assert!(rows(sides, "stayers").contains(reset));
-    }
     assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
     assert_eq!(ladders.get("terminal_verify_round").unwrap().as_u64(), Some(START + 1));
     let withdrawal = ladders.get("withdrawal").unwrap();
     let checks: Vec<_> =
         rows(withdrawal, "recheck_rounds").iter().map(|x| x.as_u64().unwrap()).collect();
-    let (retirement, when) = if mode == "independent" {
-        let [writes, retirement] = events else { panic!("{events:?}") };
-        assert_eq!(writes.get("writes").unwrap().as_u64(), Some(1));
-        assert!(writes.get("base_only").is_none());
-        let [file] = rows(writes, "files") else { panic!("{writes:?}") };
-        assert!(file.as_str().unwrap().ends_with("/slot.h"));
-        let [key] = rows(writes, "entities") else { panic!("{writes:?}") };
+    let [writes, retirement] = events else { panic!("{mode} {events:?}") };
+    let extra = usize::from(mode == "independent");
+    assert_eq!(writes.get("writes").unwrap().as_u64(), Some(extra as u64));
+    assert!(writes.get("base_only").is_none());
+    let [file] = rows(writes, "files") else { panic!("{writes:?}") };
+    assert!(file.as_str().unwrap().ends_with("/slot.h"));
+    let held = rows(writes, "entities");
+    assert_eq!(held.len(), 2 + extra);
+    assert_eq!(held, rows(withdrawal, "entities"));
+    for key in held {
         assert!(rows(sides, "stayers").contains(key));
-        assert!(rows(ladders, "pins").iter().all(|pin| pin.get("key") != Some(key)));
-        assert_eq!(writes.get("verify_round").unwrap().as_u64(), Some(START + 1));
-        assert_eq!(checks, [START + 2, START + 3]);
-        (retirement, START + 2)
-    } else {
-        let [retirement] = events else { panic!("{events:?}") };
-        assert!(rows(withdrawal, "entities").is_empty());
-        assert_eq!(checks, [START + 2]);
-        (retirement, START + 1)
-    };
+        assert_ne!(binding.get("key"), Some(key));
+    }
+    assert_eq!(writes.get("verify_round").unwrap().as_u64(), Some(START + 1));
+    assert_eq!(checks, [START + 2, START + 3]);
+    let when = START + 2;
     assert_eq!(retirement.get("verify_round").unwrap().as_u64(), Some(when));
     assert_eq!(retirement.get("writes").unwrap().as_u64(), Some(0));
     assert!(rows(retirement, "files").is_empty());

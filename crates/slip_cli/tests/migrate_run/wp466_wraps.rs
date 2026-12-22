@@ -34,6 +34,9 @@ fn wrapped(tag: &str, src: &str, runs: usize, nkeys: usize) -> String {
     let [wrap, diagnostic] = repairs else { panic!("{repairs:?} {patch}") };
     assert_eq!(get_str(diagnostic, "kind"), Some("no_subject"));
     assert!(rows(diagnostic, "keys").is_empty());
+    let [skip] = rows(diagnostic, "skipped") else { panic!("{diagnostic:?}") };
+    assert_eq!(get_str(skip, "kind"), Some("wrap"));
+    assert_eq!(get_str(skip, "reason"), Some("covered_by_same_round_wrap"));
     assert_eq!(get_str(wrap, "kind"), Some("wrap"), "{repairs:?} {patch}");
     assert_eq!(
         patch
@@ -132,16 +135,24 @@ int main(){return legacy::third();}
     assert_eq!(get_u64(pin, "lo"), get_u64(wrap, "lo"));
     assert_eq!(rows(pin, "keys"), rows(wrap, "keys"));
     assert_eq!(get_u64(pin, "verify_round"), get_u64(wrap, "verify_round").map(|n| n + 1));
-    // Restoring the shared opening keeps both S and other. Only third moves.
+    // The fresh map separates S from other. Both other and third move.
     let census = summary.get("stayer_census").unwrap();
-    assert_eq!(get_u64(census, "movers"), Some(1));
-    assert_eq!(get_u64(census, "stayers"), Some(2));
+    assert_eq!(get_u64(census, "movers"), Some(2));
+    assert_eq!(get_u64(census, "stayers"), Some(1));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "S6:pin"), Some(1));
     assert!(patch.contains("+namespace acme { int third()"));
-    assert!(
-        !patch
-            .lines()
-            .filter(|line| line.starts_with('+'))
-            .any(|line| line.contains("struct S") || line.contains("} namespace"))
-    );
+    let [step] = rows(report(&summary), "replans") else { panic!("{summary:?}") };
+    assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+    assert_eq!(rows(step, "pins"), rows(pin, "keys"));
+    // Replanning with S held keeps its definition and declaration
+    // together while moving the intervening function with a repaired use.
+    let added = patch.lines().find(|s| s.starts_with("+namespace acme { }")).unwrap();
+    assert_eq!(added.matches("} namespace legacy {").count(), 2);
+    assert!(added.contains("namespace legacy { struct S { int get() const; }; }"));
+    assert!(added.contains("namespace acme { int other(){return ::legacy::S{}.get();} }"));
+    assert!(added.contains("namespace legacy { int S::get() const { return 0; } }"));
+    let [_, _, last] = rows(report(&summary), "blame") else { panic!("{summary:?}") };
+    assert!(rows(last, "refutations").is_empty());
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    wp489_stepback::pre_pinned_maps(&root, "3", src, &[], "", &summary, (2, 2));
 }
