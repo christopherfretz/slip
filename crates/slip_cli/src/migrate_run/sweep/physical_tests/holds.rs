@@ -45,7 +45,8 @@ fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
         rejected: None,
     };
     let held = std::mem::take(&mut p.held);
-    let result = p.finish(Some(winner), "base_verified", Counts::default(), None, None, held);
+    let result =
+        p.finish(Some(winner), "base_verified", Counts::default(), None, (None, vec![]), held);
     assert_eq!(result.pins, movers);
     assert_eq!(result.pins.len() + result.held.len() + result.withdrawn.len(), 2);
     assert_eq!(result.report.get("shared_writes"), Some(&Value::Array(vec![])));
@@ -212,4 +213,102 @@ fn wp465_unwritten_root_without_a_ladder_keeps_only_live_unaccounted_keys() {
     assert_eq!(kept[&OTHER].site, site(FILE, at.0, at.1));
     assert_eq!(kept[&OTHER].pin, None);
     assert_eq!(kept[&OTHER].reason, "base");
+}
+
+fn body_opening() -> (Physical, EditSet) {
+    use slip_model::migrate::body::{BodyUse, Delivery};
+    use slip_reduce::fold::{Body, DeclarationRoot};
+    let json = slip_model::json::parse(include_bytes!(
+        "../../../../../slip_model/tests/golden/editset.json"
+    ))
+    .unwrap();
+    let mut set = EditSet::from_json(&json).unwrap();
+    set.edits.truncate(1);
+    let write = &set.edits[0];
+    let path = set.files[write.file as usize].path.clone();
+    let range = Range { path, lo: write.lo, hi: write.hi };
+    let mut body = Body::default();
+    body.observations.insert(BodyUse {
+        lo: range.lo,
+        hi: range.hi,
+        replacement: (range.lo, range.hi),
+        name: "DEFINE".into(),
+        invocation: FILE.to_vec(),
+        offset: 40,
+        line: 3,
+        column: 1,
+        names: BTreeSet::new(),
+        delivery: Delivery::Opening(BTreeSet::from([MOVING])),
+    });
+    let mut table = Physical::default();
+    table.bodies.sites.insert(range, body);
+    table.roots.insert(
+        FILE.to_vec(),
+        vec![DeclarationRoot {
+            open: 40,
+            sites: BTreeSet::from([(40, 46)]),
+            units: BTreeSet::from([MOVING]),
+        }],
+    );
+    (table, set)
+}
+
+#[test]
+fn wp468_body_opening_requires_a_reduced_unrefused_write() {
+    let (mut table, mut set) = body_opening();
+    let held = BTreeMap::from([(MOVING, site(FILE, 40, 46))]);
+    assert!(Projection::unchanged_declarations(&table, &set).is_empty());
+    table.bodies.sites.values_mut().next().unwrap().reason = Some("physical_stay".into());
+    assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+    table.bodies.sites.values_mut().next().unwrap().reason = None;
+    let (range, body) = table.bodies.sites.pop_first().unwrap();
+    for other in [
+        Range { path: b"/other.h".to_vec(), ..range.clone() },
+        Range { lo: range.lo + 1, ..range.clone() },
+        Range { hi: range.hi - 1, ..range.clone() },
+    ] {
+        table.bodies.sites.insert(other, body.clone());
+        assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+        table.bodies.sites.clear();
+    }
+    table.bodies.sites.insert(range, body);
+    set.edits.clear();
+    assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+}
+
+#[test]
+fn wp468_body_opening_requires_the_exact_invocation_and_delivery() {
+    use slip_model::migrate::body::Delivery;
+    let (mut table, set) = body_opening();
+    let held = BTreeMap::from([(MOVING, site(FILE, 40, 46))]);
+    let opening = Delivery::Opening(BTreeSet::from([MOVING]));
+    for (path, offset, delivery) in [
+        (b"/other.cpp".as_slice(), 40, opening.clone()),
+        (FILE, 41, opening),
+        (FILE, 40, Delivery::Declarator(BTreeSet::from([MOVING]))),
+    ] {
+        let rows = &mut table.bodies.sites.values_mut().next().unwrap().observations;
+        let mut row = rows.pop_first().unwrap();
+        row.invocation = path.to_vec();
+        row.offset = offset;
+        row.delivery = delivery;
+        rows.insert(row);
+        assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+    }
+}
+
+#[test]
+fn wp468_body_opening_preserves_sibling_keys_and_other_openings() {
+    use slip_reduce::fold::DeclarationRoot;
+    let (mut table, set) = body_opening();
+    table.roots.get_mut(FILE).unwrap()[0].units.insert(OTHER);
+    let mut held = BTreeMap::from([(OTHER, site(FILE, 40, 46))]);
+    assert_eq!(Projection::unchanged_declarations(&table, &set), held);
+    table.roots.get_mut(FILE).unwrap().push(DeclarationRoot {
+        open: 80,
+        sites: BTreeSet::from([(80, 86)]),
+        units: BTreeSet::from([MOVING]),
+    });
+    held.insert(MOVING, site(FILE, 80, 86));
+    assert_eq!(Projection::unchanged_declarations(&table, &set), held);
 }

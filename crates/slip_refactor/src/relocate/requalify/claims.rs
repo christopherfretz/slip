@@ -1047,6 +1047,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 } else {
                                     None
                                 };
+                                if builder.site_ladders
+                                    && let Err(why) = &planned
+                                    && let Some(more) =
+                                        spell::refused_spellings(&ask, keys, judge_target, *why)
+                                {
+                                    if let Some(current) = &mut offer {
+                                        current.supplement(more);
+                                    } else {
+                                        offer = Some(more);
+                                    }
+                                }
                             }
                             match planned {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {

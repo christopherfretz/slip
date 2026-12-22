@@ -979,11 +979,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .chain(rollback.readers.iter().copied())
             .collect();
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        if let Some(pass) = sweep {
+        if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let mut projection = pass.finish(&offers, &tally);
             let table = fold_out.physical.as_ref().expect("ladder fold");
+            // The owned census omits dependency primaries. Consult the
+            // complete physical stay set for a shared definition.
+            pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
+            let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
             let (id, first, _) = sweep::project(
                 &store,
@@ -1077,6 +1080,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             if let Some(gate) = &mut rs.publication {
                 gate.frozen_added = frozen_count;
+                gate.issues = result.refutations;
+                for issue in &gate.issues {
+                    if let Some(key) = issue.entity.filter(|k| sweep_pins.contains(k)) {
+                        gate.issue_pins.entry(key).or_default().insert(issue.cause.to_owned());
+                    }
+                }
             }
             if let Some(winner) = result.winner.take() {
                 rs.edits = winner.set.edits.len() as u64;
@@ -1285,14 +1294,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
-        let step = next_step(
-            &refusal_pins,
-            &pins.adopted,
-            newly_failed,
-            counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds + gate_rounds,
-            a.max_pins,
-        );
+        // A missing judge reader leaves the original refusals in the edit
+        // set. Do not adopt their pins or fallbacks on the way to the stop.
+        let step = if judged_gate.as_ref().is_some_and(|(record, _)| !record.missing.is_empty()) {
+            Step::Stop("incomplete_verification")
+        } else {
+            next_step(
+                &refusal_pins,
+                &pins.adopted,
+                newly_failed,
+                counts.requalify_refusals.contains_key("rq_unemitted"),
+                round == a.max_rounds + growth_rounds + gate_rounds,
+                a.max_pins,
+            )
+        };
         // Try a named subject before moving from a site to its readers.
         // A held reader must also see no surviving write through a shared file.
         let mut bounds = rollback::Bounds::new((pair_blocked, stringized_blocked), deferred);
@@ -3336,6 +3351,12 @@ fn refutations(rounds: &[RoundSummary]) -> impl Iterator<Item = (u64, &issues::I
     })
 }
 
+fn refutations_json(rounds: &[RoundSummary]) -> Value {
+    Value::Array(
+        refutations(rounds).map(|(round, issue, pinned)| issue.json(round, pinned)).collect(),
+    )
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -3456,8 +3477,6 @@ fn render_summary_json(
 
     let budget = PinBudget::of(rounds);
     let macro_line = MacroLine::of(rounds);
-    let issues =
-        refutations(rounds).map(|(round, issue, pinned)| issue.json(round, pinned)).collect();
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
@@ -3469,7 +3488,7 @@ fn render_summary_json(
         ("to", Value::Str(MigrateRule::format_path(&rule.to))),
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
-        ("refutations", Value::Array(issues)),
+        ("refutations", refutations_json(rounds)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
         ("frozen_observers", frozen_observers_json(frozen_explain)),

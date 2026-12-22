@@ -456,6 +456,7 @@ fn strip_root(root: &std::path::Path, full: &[u8]) -> Vec<u8> {
 type ObserverRowsByRel = Vec<BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>>>;
 
 fn rows_by_rel(fx: &SurveyFixture) -> ObserverRowsByRel {
+    use slip_model::migrate::body::{BodyUse, FACT_KIND_BODY};
     fx.extracted
         .iter()
         .map(|obs| {
@@ -465,7 +466,8 @@ fn rows_by_rel(fx: &SurveyFixture) -> ObserverRowsByRel {
                 let entry = out.entry(rel).or_default();
                 for row in &blob.rows {
                     // DirectiveTableFact embeds absolute file paths in its interned table;
-                    // compare normalized bytes for kind 22 and exact bytes for all others.
+                    // BodyUse needs the absolute invocation path to join ownership across files.
+                    // Remove only the fixture prefix, retaining every delivery and coordinate.
                     let payload = if row.kind == FACT_KIND_DIRECTIVE_TABLE {
                         let mut dt = DirectiveTableFact::from_bytes(&row.payload).unwrap();
                         for p in &mut dt.files {
@@ -476,6 +478,18 @@ fn rows_by_rel(fx: &SurveyFixture) -> ObserverRowsByRel {
                             .into_bytes();
                         }
                         dt.to_bytes()
+                    } else if row.kind == FACT_KIND_BODY {
+                        let mut uses = BodyUse::read(&row.payload).unwrap();
+                        for delivery in &mut uses {
+                            if let Some(relative) = delivery
+                                .invocation
+                                .strip_prefix(fx.tree.root().as_os_str().as_encoded_bytes())
+                                && relative.starts_with(b"/")
+                            {
+                                delivery.invocation = [b"/REL".as_slice(), relative].concat();
+                            }
+                        }
+                        BodyUse::row(&uses.into_iter().collect()).payload
                     } else {
                         row.payload.clone()
                     };
