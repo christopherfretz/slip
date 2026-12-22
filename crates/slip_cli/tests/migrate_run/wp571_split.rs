@@ -59,11 +59,13 @@ fn migrate(
     // Not written when nothing is published.
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
-    for (image, vfs) in [("sources", None), ("image", published)] {
+    let codes = [("sources", None), ("image", published)].map(|(image, vfs)| {
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-    }
+        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+    });
+    assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
     Run { root, summary, patch, declared }
 }
@@ -94,6 +96,17 @@ impl Run {
         let kept: BTreeSet<_> = declared.kept().iter().copied().collect();
         assert_eq!(kept, self.side("stayers"), "{:?}", self.summary);
         assert!(kept.is_disjoint(&movers));
+    }
+
+    /// The gate named `entity`, and with its pin nothing is left to write.
+    fn refuted_to_nothing(&self, entity: &str) {
+        assert_eq!(self.stop(), "base_verified", "{:?}", self.summary);
+        assert!(self.patch.is_empty(), "{}", self.patch);
+        assert!(self.side("movers").is_empty(), "{:?}", self.summary);
+        self.sides_agree();
+        let [(name, Some(pin))] = self.splits("kept_via")[..] else { panic!("{:?}", self.summary) };
+        assert_eq!(name, entity);
+        assert!(self.side("stayers").contains(&Digest::from_hex(pin).unwrap()), "{entity}");
     }
 
     /// The refutations by stale rows of kind `why`, as `(entity's name, the
@@ -231,14 +244,36 @@ fn wp571_a_refused_opening_keeps_the_declaration() {
     for (name, main, other, header, policy) in programs {
         let extra: Vec<_> = [("b.cpp", other.as_str())].into_iter().chain(header).collect();
         let run = migrate(&format!("wp571-refused-{name}"), &main, &extra, policy, LADDERS, None);
-        assert_eq!(run.stop(), "base_verified", "{name}: {:?}", run.summary);
-        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-        assert!(run.side("movers").is_empty(), "{name}: {:?}", run.summary);
-        run.sides_agree();
-        let [("acme::user()", Some(pin))] = run.splits("kept_via")[..] else {
-            panic!("{name}: {:?}", run.summary)
-        };
-        assert!(run.side("stayers").contains(&Digest::from_hex(pin).unwrap()), "{name}");
+        run.refuted_to_nothing("acme::user()");
+    }
+}
+
+/// A macro argument spells the name of the definition. Its opening moves,
+/// but the declaration shares a macro body with a function that stays.
+#[test]
+fn wp571_a_definition_named_by_an_argument() {
+    let user = ("b.cpp", "#include \"fwd.h\"\nint main() { return legacy::keep(); }\n");
+    for (name, declare, read, define, entity) in [
+        ("function", "int f();", "f()", "int HEAD(f)() { return 3; }", "acme::f()"),
+        ("variable", "extern int v;", "v", "int HEAD(v) = 3;", "acme::v"),
+    ] {
+        let header = format!(
+            "#define HEAD(x) x\nnamespace legacy {{\n\
+             #define BOTH {declare} inline int keep() {{ return {read}; }}\nBOTH\n}}\n"
+        );
+        let main = format!("#include \"fwd.h\"\nnamespace legacy {{ {define} }}\n");
+        let extra = [("fwd.h", header.as_str()), user];
+        for (mode, options) in [("plain", &[][..]), ("ladder", LADDERS)] {
+            let tag = format!("wp571-argument-{name}-{mode}");
+            let run = migrate(&tag, &main, &extra, "stay legacy::keep\n", options, None);
+            if mode == "ladder" {
+                run.refuted_to_nothing(entity);
+            } else {
+                // Planning holds both without ladders.
+                assert!(run.patch.is_empty() && run.side("movers").is_empty(), "{name}");
+                assert!(run.splits("kept_via").is_empty(), "{name}: {:?}", run.summary);
+            }
+        }
     }
 }
 
