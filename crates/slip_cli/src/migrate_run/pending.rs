@@ -10,6 +10,8 @@ use crate::commands::{Failure, Result};
 use slip_model::overlay::Overlay;
 use slip_model::wire::{Decoder, Encoder, Error};
 use slip_verify::run::Report;
+use slip_verify::run::migration::{JudgeInput, MigrationReport};
+use std::collections::BTreeSet;
 
 type Span = (Vec<u8>, u64, u64);
 
@@ -136,22 +138,36 @@ impl Group {
     // Attribute only the actual applied span, even when the directive's
     // leading '#' is unchanged. An unrelated edit in its file is no proof.
     fn source(&self, image: &Overlay) -> Source {
+        self.touched(image, false).unwrap_or(Source::Missing)
+    }
+
+    // Charge a unique edit that overlaps a group input. On the pre side a
+    // deletion touches the input but leaves no span to charge. On the post
+    // side it has no extent, so we can withdraw a replacement in that input
+    // and judge the group again. With no unique charge, the issue still
+    // blocks publication.
+    fn touched(&self, image: &Overlay, pre: bool) -> Option<Source> {
         let mut hit = None;
-        if self.directive.0.is_empty() || self.line == 0 || self.column == 0 {
-            return Source::Missing;
-        }
         for (path, lo, hi) in std::iter::once(&self.directive).chain(&self.definitions) {
-            let Some(file) = image.files.iter().position(|f| f.path == *path) else { continue };
+            let Some(file) = image.find(path) else { continue };
             for s in &image.files[file].spans {
-                if s.post_lo < *hi && *lo < s.post_hi && s.post_lo < s.post_hi {
+                let (a, b) = if pre { (s.pre_lo, s.pre_hi) } else { (s.post_lo, s.post_hi) };
+                if a < *hi && *lo < b && (pre || a < b) {
                     let point = (file, s.post_lo, s.post_hi);
-                    if hit.replace(point).is_some_and(|old| old != point) {
-                        return Source::Missing;
+                    if s.post_lo == s.post_hi || hit.replace(point).is_some_and(|old| old != point)
+                    {
+                        return Some(Source::Missing);
                     }
                 }
             }
         }
-        hit.map_or(Source::Missing, |(file, lo, hi)| Source::Pending { file, lo, hi })
+        hit.map(|(file, lo, hi)| {
+            if self.directive.0.is_empty() || self.line == 0 || self.column == 0 {
+                Source::Missing
+            } else {
+                Source::Pending { file, lo, hi }
+            }
+        })
     }
 
     fn issue(&self, observer: Digest, image: &Overlay) -> Issue {
@@ -173,58 +189,151 @@ impl Group {
     }
 }
 
-pub(super) fn classify(
-    store: &Store,
-    tracks: &[UnitTrack],
-    report: &Report,
-    image: &Overlay,
-    verdict: &mut Verdict,
-) -> Result<()> {
-    classify_with(
-        store,
-        |id| tracks.iter().find(|t| t.observer == id).and_then(|t| t.pending_sites),
-        report,
-        image,
-        verdict,
-    )
+/// Section 4, only for a survey that applied the skipped-group causes
+/// to the order unit. No counter means the old, deferred reading.
+pub(crate) const APPLIED: &str = "m4.survey.pending_applied";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Survey {
+    sites: Digest,
+    applied: u64,
 }
 
-pub(super) fn classify_with(
-    store: &Store,
-    survey: impl Fn(Digest) -> Option<Digest>,
-    report: &Report,
-    image: &Overlay,
-    verdict: &mut Verdict,
-) -> Result<()> {
-    if !verdict.issues.iter().any(|i| i.cause == "ownership_pending") {
-        return Ok(());
+impl Survey {
+    pub(super) fn from_shard(shard: &slip_model::Shard) -> Option<Self> {
+        let sites = shard.pending_sites?;
+        let applied = shard.counters.iter().find(|c| c.name == APPLIED).map_or(0, |c| c.value);
+        Some(Self { sites, applied })
     }
-    let mut issues = Vec::new();
-    let mut carried = Vec::new();
-    for p in report.ownership_pending() {
-        let pre = read(store, survey(p.observer))?;
-        let post = read(store, p.sites)?;
-        // Older shards carry just the first opener. They cannot certify
-        // that every group was already present.
-        let mut causes: Vec<_> = post.iter().flat_map(|g| g.causes.iter().cloned()).collect();
-        causes.sort();
-        causes.dedup();
-        if post.is_empty() || causes != p.pending.causes {
-            return Ok(());
-        }
+}
+
+#[derive(Default)]
+struct Comparison {
+    carried: Vec<Value>,
+    issues: Vec<Issue>,
+    restored: BTreeSet<Digest>,
+}
+
+impl Comparison {
+    // Each call reads one observer's pre and post groups on one overlay.
+    // A carry for one opener cannot settle a sibling or another reader.
+    fn observe(
+        &mut self,
+        observer: Digest,
+        image: &Overlay,
+        pre: &[Group],
+        applied: u64,
+        post: &[Group],
+        pending: bool,
+    ) {
+        let first = self.issues.len();
         for g in post {
-            let issue = g.issue(p.observer, image);
-            if pre.iter().any(|old| old.matches(&g, image)) {
-                carried.push(issue.evidence);
+            let issue = g.issue(observer, image);
+            if pre.iter().any(|old| old.matches(g, image)) {
+                self.carried.push(issue.evidence);
             } else {
-                issues.push(issue);
+                self.issues.push(issue);
             }
         }
+        // A rewritten input may also make the original group disappear
+        // from the skipped set. Do not mistake an absent row for proof.
+        for old in pre {
+            let Some(source) = old.touched(image, true) else { continue };
+            let opener = projected(image, &old.directive);
+            let accounted = post.iter().any(|g| {
+                opener.as_ref() == Some(&g.directive)
+                    || (opener.is_none()
+                        && matches!(source, Source::Pending { .. })
+                        && g.source(image) == source)
+            });
+            if !accounted {
+                let mut issue = old.issue(observer, image);
+                issue.source = source;
+                self.issues.push(issue);
+            }
+        }
+        // A walk applies every pending cause together. Only a complete
+        // match can undo a *new* section 44 demotion. An observer already
+        // deferred by its survey stays unverified (WP-477).
+        if pending
+            && !pre.is_empty()
+            && applied == pre.len() as u64
+            && pre.len() == post.len()
+            && first == self.issues.len()
+        {
+            self.restored.insert(observer);
+        }
     }
-    verdict.carried = carried;
-    verdict.issues.retain(|i| i.cause != "ownership_pending");
-    verdict.issues.extend(issues);
-    Ok(())
+}
+
+fn classify(
+    store: &Store,
+    lookup: impl Fn(Digest) -> Option<Survey>,
+    report: &Report,
+    image: &Overlay,
+) -> Result<Option<Comparison>> {
+    let mut comparison = Comparison::default();
+    let mut findings: BTreeMap<_, _> =
+        report.ownership_pending().map(|p| (p.observer, p)).collect();
+    for (observer, sites) in report.migration_pending_sites() {
+        let survey = lookup(observer);
+        let finding = findings.remove(&observer);
+        if sites.is_none() && survey.is_none() && finding.is_none() {
+            continue;
+        }
+        let post = read(store, sites)?;
+        if let Some(p) = finding {
+            let causes = post.iter().flat_map(|g| &g.causes).collect::<BTreeSet<_>>();
+            if post.is_empty() || !causes.into_iter().eq(&p.pending.causes) {
+                return Ok(None);
+            }
+        }
+        let pre = read(store, survey.map(|s| s.sites))?;
+        comparison.observe(
+            observer,
+            image,
+            &pre,
+            survey.map_or(0, |s| s.applied),
+            &post,
+            finding.is_some(),
+        );
+    }
+    // An older post shard with 44 alone cannot certify a complete set.
+    Ok(findings.is_empty().then_some(comparison))
+}
+
+pub(super) fn survey(tracks: &[UnitTrack]) -> impl Fn(Digest) -> Option<Survey> {
+    let sites: BTreeMap<_, _> =
+        tracks.iter().filter_map(|t| t.pending_sites.map(|s| (t.observer, s))).collect();
+    move |id| sites.get(&id).copied()
+}
+
+/// Interpret the exact group inputs before computing migration tiers.
+/// Standalone verification continues to see every section 44 finding.
+pub(super) fn judge(
+    store: &Store,
+    lookup: impl Fn(Digest) -> Option<Survey>,
+    report: &Report,
+    image: &Overlay,
+    input: JudgeInput<'_>,
+    no_pre_image: BTreeSet<Digest>,
+) -> Result<(MigrationReport, Verdict)> {
+    let round = input.round;
+    let groups = classify(store, lookup, report, image)?;
+    let checked = match &groups {
+        Some(g) => report.migration_verdicts_with_carry(input, &g.restored),
+        None => report.migration_verdicts(input),
+    }
+    .ok_or_else(|| Failure::Input("migration judge is missing its exact-image report".into()))?;
+    let mut verdict = super::publication::verdict_of(report, &checked, image, round, no_pre_image);
+    if verdict.missing.is_empty()
+        && let Some(g) = groups
+    {
+        verdict.carried = g.carried;
+        verdict.issues.retain(|i| i.cause != "ownership_pending");
+        verdict.issues.extend(g.issues);
+    }
+    Ok((checked, verdict))
 }
 
 pub(super) fn assumptions(mut value: Value) -> Value {
@@ -257,6 +366,9 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
 
 #[cfg(test)]
 mod tests {
+    mod files;
+    mod reports;
+
     use super::*;
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
 
@@ -392,5 +504,369 @@ mod tests {
         );
         let verdict = Verdict { checked: true, issues: vec![issue], ..Verdict::default() };
         assert!(!verdict.accepts());
+    }
+
+    #[test]
+    fn wp553_edit_of_a_missing_post_group_still_charges_its_input() {
+        let reader = Digest([2; 32]);
+        let sites = [group()];
+        for start in [8, 26] {
+            let mut out = Comparison::default();
+            out.observe(reader, &image(start, start + 2, 4), &sites, 1, &[], false);
+            assert!(out.carried.is_empty() && out.restored.is_empty());
+            assert_eq!(out.issues.len(), 1);
+            assert!(
+                matches!(out.issues[0].source, Source::Pending{file:0,lo,hi} if lo==start && hi==start+4)
+            );
+        }
+        let mut untouched = Comparison::default();
+        untouched.observe(reader, &image(16, 16, 2), &sites, 1, &[], false);
+        assert!(untouched.issues.is_empty());
+        let mut removed = Comparison::default();
+        removed.observe(reader, &image(8, 10, 0), &sites, 1, &[], false);
+        assert!(matches!(removed.issues[0].source, Source::Missing));
+    }
+
+    #[test]
+    fn wp553_touched_group_missing_from_post_is_charged_beside_a_surviving_sibling() {
+        let reader = Digest([2; 32]);
+        let sibling = Group {
+            directive: (b"/a.h".to_vec(), 44, 52),
+            line: 5,
+            definitions: vec![(b"/a.h".to_vec(), 60, 70)],
+            ..group()
+        };
+        let pre = [group(), sibling.clone()];
+        // A same-length edit touches only the first definition. Its opener
+        // still projects, but the only post group is at the other opener.
+        let overlay = image(8, 10, 2);
+        let mut out = Comparison::default();
+        out.observe(reader, &overlay, &pre, 2, std::slice::from_ref(&sibling), true);
+        assert_eq!(out.carried, [sibling.issue(reader, &overlay).evidence]);
+        assert_eq!(out.issues.len(), 1);
+        assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 8, hi: 10 }));
+        assert!(out.restored.is_empty());
+    }
+
+    #[test]
+    fn wp553_two_openers_reading_one_edited_definition_keep_separate_charges() {
+        let reader = Digest([2; 32]);
+        let sibling = Group { directive: (b"/a.h".to_vec(), 44, 52), line: 5, ..group() };
+        let pre = [group(), sibling.clone()];
+        let overlay = image(8, 10, 2);
+        let mut out = Comparison::default();
+        out.observe(reader, &overlay, &pre, 2, std::slice::from_ref(&sibling), true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 2);
+        for row in &pre {
+            let evidence = row.issue(reader, &overlay).evidence;
+            assert_eq!(out.issues.iter().filter(|i| i.evidence == evidence).count(), 1);
+        }
+        assert!(
+            out.issues
+                .iter()
+                .all(|i| matches!(i.source, Source::Pending { file: 0, lo: 8, hi: 10 }))
+        );
+    }
+
+    fn shifted_definition_edit() -> (Group, Overlay) {
+        let before = Group {
+            directive: (b"/a.h".to_vec(), 60, 70),
+            definitions: vec![(b"/a.h".to_vec(), 40, 50)],
+            ..group()
+        };
+        let mut overlay = image(2, 4, 38);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 44,
+            pre_hi: 46,
+            post_lo: 80,
+            post_hi: 82,
+        });
+        (before, overlay)
+    }
+
+    #[test]
+    fn wp553_a_vanished_group_charges_the_shifted_edit_of_its_definition() {
+        let (vanished, overlay) = shifted_definition_edit();
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[vanished], 1, &[], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 80, hi: 82 }));
+    }
+
+    #[test]
+    fn wp553_a_touched_group_at_its_shifted_opener_is_charged_once() {
+        let (before, overlay) = shifted_definition_edit();
+        // The first edit shifts both inputs by 36 bytes. The later edit
+        // changes the definition, but this opener is still in the post set.
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 96, 106),
+            definitions: vec![(b"/a.h".to_vec(), 76, 86)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[before], 1, &[after], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].source, Source::Pending { file: 0, lo: 80, hi: 82 });
+    }
+
+    #[test]
+    fn wp553_vanished_group_charges_respect_half_open_input_boundaries() {
+        // Definition [0, 12), opener [20, 32). An insertion has an empty
+        // pre-image range but still changes the input if strictly inside.
+        let mut adjacent = image(12, 14, 2);
+        adjacent.files[0].spans.push(OverlaySpan {
+            pre_lo: 18,
+            pre_hi: 20,
+            post_lo: 18,
+            post_hi: 20,
+        });
+        let pending = |lo, hi| Some(Source::Pending { file: 0, lo, hi });
+        for (case, overlay, expected) in [
+            ("inside definition", image(8, 8, 3), pending(8, 11)),
+            ("inside opener", image(26, 26, 3), pending(26, 29)),
+            ("after definition", image(12, 14, 2), None),
+            ("before opener", image(18, 20, 2), None),
+            ("both adjacent edits", adjacent, None),
+            ("insertion at definition end", image(12, 12, 3), None),
+            ("insertion at opener start", image(20, 20, 3), None),
+            ("last definition byte", image(11, 12, 1), pending(11, 12)),
+            ("first opener byte", image(20, 21, 1), pending(20, 21)),
+        ] {
+            let mut out = Comparison::default();
+            out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[], false);
+            assert!(out.carried.is_empty() && out.restored.is_empty(), "{case}");
+            let sources: Vec<_> = out.issues.into_iter().map(|i| i.source).collect();
+            assert_eq!(sources, expected.as_slice(), "{case}");
+        }
+    }
+
+    fn assert_post_group_blocked(overlay: &Overlay, expected: &Source) {
+        // Deleting bytes 4..6 shifts the definition's end and the opener.
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 18, 30),
+            definitions: vec![(b"/a.h".to_vec(), 0, 10)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), overlay, &[], 0, &[after], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].cause, "ownership_pending");
+        assert_eq!(&out.issues[0].source, expected);
+        let verdict = Verdict { checked: true, issues: out.issues, ..Verdict::default() };
+        assert!(!verdict.accepts());
+    }
+
+    #[test]
+    fn wp553_post_group_charges_the_replacement_beside_a_deletion() {
+        let mut overlay = image(4, 6, 0);
+        overlay.files[0].spans.push(OverlaySpan { pre_lo: 9, pre_hi: 10, post_lo: 7, post_hi: 8 });
+        assert_post_group_blocked(&overlay, &Source::Pending { file: 0, lo: 7, hi: 8 });
+    }
+
+    #[test]
+    fn wp553_post_group_with_only_a_deletion_blocks_publication_without_a_charge() {
+        assert_post_group_blocked(&image(4, 6, 0), &Source::Missing);
+    }
+
+    #[test]
+    fn wp553_distinct_edits_to_a_vanished_group_leave_the_source_ambiguous() {
+        let mut overlay = image(8, 10, 2);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 26,
+            pre_hi: 28,
+            post_lo: 26,
+            post_hi: 28,
+        });
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].source, Source::Missing);
+    }
+
+    #[test]
+    fn wp553_a_rewritten_opener_is_accounted_for_only_by_its_own_edit() {
+        // The opener no longer projects. A post group charged to the same
+        // edit accounts for it once. Another edit in the file cannot.
+        let mut overlay = image(26, 28, 2);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 46,
+            pre_hi: 48,
+            post_lo: 46,
+            post_hi: 48,
+        });
+        for (directive, count) in [((20, 32), 1), ((44, 52), 2)] {
+            let post = Group { directive: (b"/a.h".to_vec(), directive.0, directive.1), ..group() };
+            let mut out = Comparison::default();
+            out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[post], true);
+            assert!(out.carried.is_empty() && out.restored.is_empty());
+            assert_eq!(out.issues.len(), count);
+            assert_eq!(
+                out.issues
+                    .iter()
+                    .filter(|i| matches!(i.source, Source::Pending { file: 0, lo: 26, hi: 28 }))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn wp553_deleting_an_opener_does_not_pair_two_missing_sources() {
+        // Neither the deletion nor the unrelated post group has a usable
+        // edit span. Equality of the two Missing values proves nothing.
+        let post = Group { directive: (b"/a.h".to_vec(), 42, 50), line: 5, ..group() };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &image(26, 28, 0), &[group()], 1, &[post], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 2);
+        assert!(out.issues.iter().all(|i| matches!(i.source, Source::Missing)));
+    }
+
+    #[test]
+    fn wp553_a_later_rollback_reintroducing_the_edit_must_refute_again() {
+        let reader = Digest([2; 32]);
+        let row = group();
+        let check = |overlay: Overlay| {
+            let mut result = Comparison::default();
+            let sites = std::slice::from_ref(&row);
+            result.observe(reader, &overlay, sites, 1, sites, true);
+            result
+        };
+        // Same coordinates and cause in all three judgments. Replacing
+        // part of the macro definition keeps even its length unchanged.
+        for changed in [true, false, true] {
+            let result = check(if changed { image(8, 10, 2) } else { image(16, 16, 0) });
+            if changed {
+                assert!(result.carried.is_empty() && result.restored.is_empty());
+                assert_eq!(result.issues.len(), 1);
+                assert!(matches!(
+                    result.issues[0].source,
+                    Source::Pending { file: 0, lo: 8, hi: 10 }
+                ));
+            } else {
+                assert_eq!(result.carried.len(), 1);
+                assert!(result.issues.is_empty() && result.restored.contains(&reader));
+            }
+        }
+    }
+
+    #[test]
+    fn wp553_only_a_complete_previously_applied_set_restores_the_tier() {
+        let reader = Digest([2; 32]);
+        let mut second = group();
+        second.directive.1 = 44;
+        second.directive.2 = 52;
+        second.line = 5;
+        let sites = [group(), second];
+        for applied in [0, 1, 2, 3] {
+            let mut result = Comparison::default();
+            result.observe(reader, &image(16, 16, 0), &sites, applied, &sites, true);
+            assert_eq!(result.carried.len(), 2);
+            assert!(result.issues.is_empty());
+            assert_eq!(result.restored.contains(&reader), applied == 2);
+        }
+        let mut partial = Comparison::default();
+        partial.observe(reader, &image(16, 16, 0), &sites, 2, &sites[..1], true);
+        assert!(partial.restored.is_empty());
+        let mut changed = Comparison::default();
+        changed.observe(reader, &image(46, 48, 2), &sites, 2, &sites, true);
+        assert_eq!(changed.carried.len(), 1);
+        assert_eq!(changed.issues.len(), 1);
+        assert!(changed.restored.is_empty());
+    }
+
+    #[test]
+    fn wp553_a_shifted_opener_tracks_the_binding_after_an_insertion() {
+        let reader = Digest([2; 32]);
+        let old = group();
+        let mut post = old.clone();
+        post.directive.1 += 9;
+        post.directive.2 += 9;
+        post.line += 1;
+        let overlay = image(16, 16, 9);
+        let mut out = Comparison::default();
+        out.observe(
+            reader,
+            &overlay,
+            std::slice::from_ref(&old),
+            1,
+            std::slice::from_ref(&post),
+            true,
+        );
+        assert!(out.restored.contains(&reader));
+        assert_eq!(out.carried[0].get("place").unwrap().get("line"), Some(&json_u64(4)));
+        // The insertion now supplies a different definition to the same
+        // opener. Identical condition text and equal causes cannot carry it.
+        post.definitions = vec![(b"/a.h".to_vec(), 16, 25)];
+        let mut out = Comparison::default();
+        out.observe(reader, &overlay, &[old], 1, &[post], true);
+        assert!(out.restored.is_empty() && out.carried.is_empty());
+        assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 16, hi: 25 }));
+    }
+
+    #[test]
+    fn wp553_an_earlier_readers_issue_does_not_demote_the_next_reader() {
+        let overlay = image(8, 10, 2);
+        let sites = [Group { definitions: vec![(b"/b.h".to_vec(), 0, 12)], ..group() }];
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &overlay, &[group()], 1, &[group()], true);
+        out.observe(Digest([2; 32]), &overlay, &sites, 1, &sites, true);
+        assert_eq!((out.issues.len(), out.carried.len()), (1, 1));
+        assert_eq!(out.restored, BTreeSet::from([Digest([2; 32])]));
+    }
+
+    #[test]
+    fn wp553_one_edit_across_two_inputs_is_a_unique_charge_on_either_side() {
+        let sites = [Group {
+            definitions: vec![(b"/a.h".to_vec(), 0, 9), (b"/a.h".to_vec(), 9, 18)],
+            ..group()
+        }];
+        let mut overlay = image(8, 10, 2);
+        // A similar edit in another file is not a second hit.
+        overlay.files.insert(0, OverlayFile { path: b"/0.h".to_vec(), ..overlay.files[0].clone() });
+        for post in [&[][..], &sites] {
+            let mut out = Comparison::default();
+            out.observe(Digest([1; 32]), &overlay, &sites, 1, post, false);
+            let [issue] = out.issues.as_slice() else { panic!("{:?}", out.issues) };
+            assert_eq!(issue.source, Source::Pending { file: 1, lo: 8, hi: 10 });
+        }
+    }
+
+    #[test]
+    fn wp553_a_post_only_shifted_definition_charges_its_post_coordinates() {
+        let (_, overlay) = shifted_definition_edit();
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 96, 106),
+            definitions: vec![(b"/a.h".to_vec(), 76, 86)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &overlay, &[], 0, &[after], false);
+        let [issue] = out.issues.as_slice() else { panic!("{:?}", out.issues) };
+        assert_eq!(issue.source, Source::Pending { file: 0, lo: 80, hi: 82 });
+    }
+
+    #[test]
+    fn wp553_an_unknown_survey_definition_cannot_match_a_known_post_group() {
+        let post = Group { definitions: vec![], ..group() };
+        let pre = Group { unknown: true, ..post.clone() };
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &image(16, 16, 0), &[pre], 1, &[post], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+    }
+
+    #[test]
+    fn wp553_an_unknown_directive_end_cannot_match_itself_in_an_unedited_file() {
+        let sites = [Group { directive: (b"/unmodified.h".to_vec(), 20, 20), ..group() }];
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &image(16, 16, 0), &sites, 1, &sites, true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
     }
 }

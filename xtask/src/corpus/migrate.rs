@@ -1608,15 +1608,8 @@ fn execute_run(
                 &selected_obs,
             )
             .map_err(ExecuteFailure::UnlistedFiles)?;
-            let verdicts =
-                parse_verify_verdicts(&report, &all_units, plan_id, verify_round, ov_id)?
-                    .ok_or_else(|| {
-                        ExecuteFailure::UnlistedFiles(
-                            "--iteration: tool judge verify report did not cover the selected \
-                             observers"
-                                .to_owned(),
-                        )
-                    })?;
+            let verdicts = parse_verify_verdicts(&report, &all_units, plan_id, verify_round, ov_id)
+                .map_err(ExecuteFailure::UnlistedFiles)?;
             verify_verdicts = verdicts;
             let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
             verify_verdicts
@@ -1788,7 +1781,8 @@ fn execute_run(
             verify_rss = verify_rss.across(checked_verify.rss);
             let report_bytes = fs::read(&verify_report_path)
                 .map_err(|error| format!("cannot read slip verify report: {error}"))?;
-            let Ok(report) = json::parse(&report_bytes) else { break };
+            let report = json::parse(&report_bytes)
+                .map_err(|e| format!("malformed slip verify report: {e}"))?;
             let verdicts =
                 parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
             check_verify_report_binding(
@@ -1797,26 +1791,26 @@ fn execute_run(
                 decl_id,
                 parsed_plan.observers.len() as u64,
             )?;
-            if verify_status(&report) == v_out.status.code() {
-                verify_verdicts = verdicts.unwrap_or_default();
-                if verify_round == 1
-                    && has_judge_sites
-                    && plan.closed_world
-                    && verify_verdicts.values().any(|v| {
-                        matches!(v, VerifyVerdict::Indeterminate { cause }
-                            if cause.split(',').any(|r| r == "open_world_evidence_missing"))
-                    })
-                {
-                    // Recompute independent evidence from the same image, without
-                    // carrying any claim from the failed closed-world premise.
-                    verify_verdicts.clear();
-                    continue;
-                }
-                let judged: BTreeSet<_> =
-                    judged_units.iter().map(|u| u.observer.as_str()).collect();
-                verify_verdicts
-                    .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
+            if verify_status(&report) != v_out.status.code() {
+                return Err("slip verify report disagrees with process status".to_owned().into());
             }
+            verify_verdicts = verdicts;
+            if verify_round == 1
+                && has_judge_sites
+                && plan.closed_world
+                && verify_verdicts.values().any(|v| {
+                    matches!(v, VerifyVerdict::Indeterminate { cause }
+                        if cause.split(',').any(|r| r == "open_world_evidence_missing"))
+                })
+            {
+                // Recompute independent evidence from the same image, without
+                // carrying any claim from the failed closed-world premise.
+                verify_verdicts.clear();
+                continue;
+            }
+            let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
+            verify_verdicts
+                .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
             verify_blame_totals = Some(verify_blame(&report)?);
@@ -3054,7 +3048,7 @@ pub fn parse_verify_verdicts(
     expected_plan: Digest,
     expected_round: u64,
     expected_overlay: Digest,
-) -> Result<Option<BTreeMap<String, VerifyVerdict>>, String> {
+) -> Result<BTreeMap<String, VerifyVerdict>, String> {
     if !matches!(report, Value::Object(_)) {
         return Err("slip verify report is not an object".to_owned());
     }
@@ -3070,7 +3064,8 @@ pub fn parse_verify_verdicts(
     ] {
         check_report_field(field, get_field(report, field), &expected)?;
     }
-    Ok(parse_report_outcomes(report, edited_units))
+    parse_report_outcomes(report, edited_units)
+        .ok_or_else(|| "slip verify report has inconsistent observer outcomes".to_owned())
 }
 
 fn check_report_field(field: &str, actual: Option<&Value>, expected: &Value) -> Result<(), String> {
@@ -3139,11 +3134,13 @@ fn parse_report_outcomes(
     if accepting_ids.len() != accepting.len() || !accepting_ids.is_subset(&edited) {
         return None;
     }
+    let residue = pattern_residue(report, &selected)?;
+    let by_outcome = parse_by_outcome(report, counts, &accepting_ids, &residue)?;
     let mut verdicts = BTreeMap::new();
     let mut has_rejection = false;
     for item in members(get_field(report, "not_verified")?)? {
         let observer = get_str(item, "observer")?;
-        let (verdict, rejects_run) = parse_not_verified(item)?;
+        let (verdict, rejects_run) = parse_not_verified(item, by_outcome.contains(observer))?;
         has_rejection |= rejects_run;
         if !edited.contains(observer)
             || accepting_ids.contains(observer)
@@ -3158,8 +3155,6 @@ fn parse_report_outcomes(
     {
         return None;
     }
-    let residue = pattern_residue(report, &selected)?;
-    let by_outcome = parse_by_outcome(report, counts, &verdicts, &accepting_ids, &residue)?;
     // An unwitnessed site is residue even when the observer's comparison
     // was clean or the shard's substitution findings could be waived.
     for &observer in residue.keys() {
@@ -3322,7 +3317,7 @@ fn parse_migration_verdicts(
     (verdicts.len() == selected.len()).then_some(verdicts)
 }
 
-fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {
+fn parse_not_verified(item: &Value, waived: bool) -> Option<(VerifyVerdict, bool)> {
     let state = get_str(item, "state")?;
     let message = get_str(item, "message")?;
     let findings = get_u64(item, "findings")?;
@@ -3345,7 +3340,9 @@ fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {
     }
     let cause = if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
     match state {
-        "mismatch" if findings > 0 && findings == indeterminate => {
+        // A tier entry has already accounted for all direct findings. Leave
+        // it eligible until the agreement and migration verdicts have run.
+        "mismatch" if waived || findings > 0 && findings == indeterminate => {
             Some((VerifyVerdict::Indeterminate { cause }, true))
         }
         "mismatch" | "not_parsed" => Some((VerifyVerdict::Rejected { cause }, true)),
@@ -3379,17 +3376,55 @@ fn pattern_residue<'a>(
     Some(residue)
 }
 
+/// The report lists each written site, but only one removed and one
+/// added finding per pair of keys. Every direct finding must belong to
+/// one of those pairs, even when there are no indeterminate findings.
+fn check_waived_findings(entry: &Value, item: &Value) -> Option<()> {
+    let findings = get_u64(item, "findings")?;
+    let direct = findings.checked_sub(get_u64(item, "indeterminate")?)?;
+    if findings == 0 || get_u64(entry, "keys")? != findings {
+        return None;
+    }
+    let Some(sites) = get_field(entry, "nominations") else {
+        return (direct == 0).then_some(());
+    };
+    if direct == 0
+        || get_u64(item, "nominations")? != direct
+        || get_u64(item, "nominations_clear")? != direct
+    {
+        return None;
+    }
+    let mut pairs = BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    for site in members(sites)? {
+        let removed = Digest::from_hex(get_str(site, "removed")?)?;
+        let added = Digest::from_hex(get_str(site, "added")?)?;
+        if get_u64(site, "witnesses")? != 0 {
+            return None;
+        }
+        if pairs.insert((removed, added)) && !(keys.insert(removed) && keys.insert(added)) {
+            return None;
+        }
+    }
+    (keys.len() as u64 == direct).then_some(())
+}
+
 /// Reads the outcome tier of the report. A new pattern waiver must match
 /// its residue record and a complete closed-world report.
 fn parse_by_outcome<'a>(
     report: &'a Value,
     counts: &Value,
-    verdicts: &BTreeMap<String, VerifyVerdict>,
     accepting: &BTreeSet<&str>,
     residue: &BTreeMap<&str, u64>,
 ) -> Option<BTreeSet<&'a str>> {
     let mut tier = BTreeSet::new();
     if let Some(list) = get_field(report, "verified_by_outcome") {
+        let mut mismatches = BTreeMap::new();
+        for item in members(get_field(report, "not_verified")?)? {
+            if get_str(item, "state")? == "mismatch" {
+                mismatches.insert(get_str(item, "observer")?, item);
+            }
+        }
         for entry in members(list)? {
             let observer = get_str(entry, "observer")?;
             let sites = match get_field(entry, "pattern_sites") {
@@ -3405,14 +3440,14 @@ fn parse_by_outcome<'a>(
             {
                 return None;
             }
-            let mismatch = matches!(verdicts.get(observer), Some(VerifyVerdict::Indeterminate { cause })
-                if cause.starts_with("mismatch"));
-            let eligible = if sites.is_some() && get_u64(entry, "keys")? == 0 {
-                accepting.contains(observer)
+            if sites.is_some() && get_u64(entry, "keys")? == 0 {
+                if !accepting.contains(observer) || get_field(entry, "nominations").is_some() {
+                    return None;
+                }
             } else {
-                mismatch
-            };
-            if !eligible || !tier.insert(observer) {
+                check_waived_findings(entry, mismatches.get(observer)?)?;
+            }
+            if !tier.insert(observer) {
                 return None;
             }
         }
