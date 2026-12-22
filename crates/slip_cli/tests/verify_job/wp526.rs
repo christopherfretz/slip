@@ -11,10 +11,14 @@ const ONE: &str = "#define ONE(x) rep(#x, x)";
 const EXPR: &str = "ONE(pick<T>(legacy::v))";
 const INSTANTIATE: &str = "int use() { return check<int>(); }";
 
+/// Every verdict below is one at C++20 and at C++23. The fixture compiles as
+/// C++20, and the last `-std` of a command wins.
+const CXX23: &str = "-std=c++23";
+
 // Each entry in changes identifies exactly one edited run on both sides.
 // Optional foreign bytes occur outside the claimed range.
-fn verify_case(name: &str, source: &str, compat: &str) -> Shard {
-    let shard = judge(name, source, compat);
+fn verify_case(name: &str, source: &str, flags: &[&str]) -> Shard {
+    let shard = judge(name, source, flags);
     assert_eq!(shard.outcome.status, Status::Ok, "{source}\n{:?}", shard.outcome);
     assert_eq!(
         shard.spellings.as_ref().unwrap().held,
@@ -25,12 +29,12 @@ fn verify_case(name: &str, source: &str, compat: &str) -> Shard {
 }
 
 /// The shard of the edited `source`, read back from its bytes.
-fn judge(name: &str, source: &str, compat: &str) -> Shard {
+fn judge(name: &str, source: &str, flags: &[&str]) -> Shard {
     let pre = format!(
         "namespace legacy {{ int v; }}\ntemplate<class T> T pick(int n) {{ return T(n); }}\n{source}\n"
     );
     let tree = Tree::new(name, &[("a.cpp", &pre)]);
-    let observer = tree.observer_of("a.cpp", &[compat]);
+    let observer = tree.observer_of("a.cpp", flags);
     let mapped = tree.map(&observer);
     assert_eq!(mapped.outcome.status, Status::Ok, "{pre}\n{:?}", mapped.outcome);
     let root =
@@ -101,7 +105,12 @@ fn deferred_rows(v: &Shard) -> Vec<u64> {
 }
 
 fn verified(name: &str, source: &str) {
-    let v = verify_case(name, source, "-fclang-compat=19");
+    verified_by(name, source, &["-fclang-compat=19"]);
+    verified_by(&format!("{name}-23"), source, &["-fclang-compat=19", CXX23]);
+}
+
+fn verified_by(name: &str, source: &str, flags: &[&str]) {
+    let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), None);
@@ -113,7 +122,12 @@ fn verified(name: &str, source: &str) {
 
 /// The pattern alone: no unit instantiates it, and the report says so.
 fn verified_unused(name: &str, source: &str) {
-    let v = verify_case(name, source, "-fclang-compat=19");
+    unused_by(name, source, &["-fclang-compat=19"]);
+    unused_by(&format!("{name}-23"), source, &["-fclang-compat=19", CXX23]);
+}
+
+fn unused_by(name: &str, source: &str, flags: &[&str]) {
+    let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), Some(1));
@@ -122,13 +136,13 @@ fn verified_unused(name: &str, source: &str) {
 }
 
 fn refused(name: &str, source: &str) {
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        refused_by(name, source, compat);
-    }
+    refused_by(name, source, &["-fclang-compat=19"]);
+    refused_by(name, source, &["-fclang-compat=22"]);
+    refused_by(&format!("{name}-23"), source, &["-fclang-compat=22", CXX23]);
 }
 
-fn refused_by(name: &str, source: &str, compat: &str) {
-    let v = verify_case(name, source, compat);
+fn refused_by(name: &str, source: &str, flags: &[&str]) {
+    let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}\n{source}\n{:?}", v.verdict);
     let findings = &v.verdict.as_ref().unwrap().findings;
     assert!(
@@ -239,20 +253,42 @@ fn wp526_unrelated_edit_cannot_pay_for_the_other_argument() {
 }
 
 /// An edit without a claim inside the same argument as the claimed one. The
-/// argument is only stringized, so nothing but the literal shows the edit.
+/// expression drops the token, so nothing but the literal shows the edit.
 #[test]
 fn wp526_unrelated_edit_in_the_same_argument_refuses() {
+    let prelude = format!("{REP}\n#define DROP(x)\n{ONE}");
+    let call = |token: &str, after: bool| {
+        let (arg, drop) = ("pick<T>(legacy::v)", format!("DROP({token})"));
+        if after {
+            format!("return ONE({arg} {drop});")
+        } else {
+            format!("return ONE({drop} {arg});")
+        }
+    };
+    for after in [false, true] {
+        for uses in ["", INSTANTIATE] {
+            refused("wp526-same-argument", &function(&prelude, &call("BEFORE", after), uses));
+        }
+        let good = function(&prelude, &call("same", after), INSTANTIATE);
+        verified("wp526-same-argument-good", &good);
+    }
+}
+
+/// An argument that is only stringized binds nothing: no reference in the
+/// program holds the claim on the edited name, so the literal has no proof.
+#[test]
+fn wp526_a_name_that_is_only_text_refuses() {
     let prelude = format!("{REP}\n#define TWO(x,y) rep(#x,y)");
     for uses in ["", INSTANTIATE] {
-        for argument in ["legacy::v + BEFORE", "BEFORE + legacy::v"] {
-            refused(
-                "wp526-same-argument",
-                &function(&prelude, &format!("return TWO({argument}, pick<T>(1));"), uses),
-            );
+        for flags in [&["-fclang-compat=19"][..], &["-fclang-compat=19", CXX23]] {
+            let source = function(&prelude, "return TWO(legacy::v, pick<T>(1));", uses);
+            let v = judge("wp526-only-text", &source, flags);
+            assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
+            assert!(v.spellings.as_ref().unwrap().held.is_empty());
+            assert_eq!(kind(&v), VerdictKind::Mismatch, "{source}\n{:?}", v.verdict);
+            assert_eq!(counter(&v, DEFERRED_STRINGS), None);
         }
     }
-    let good = function(&prelude, "return TWO(legacy::v + 1, pick<T>(1));", INSTANTIATE);
-    verified("wp526-same-argument-good", &good);
 }
 
 /// A constant expression can read the characters, and the function that
@@ -260,7 +296,7 @@ fn wp526_unrelated_edit_in_the_same_argument_refuses() {
 #[test]
 fn wp526_constant_expressions_refuse() {
     let read = "constexpr int rep(const char *text, int n) { return text[0] + n; }";
-    let prelude = format!("{read}\n{ONE}");
+    let prelude = format!("template<int N> struct Box {{ enum {{ value = N }}; }};\n{read}\n{ONE}");
     for (name, body) in [
         ("static-assert", "static_assert(@ > 0); return 0;"),
         ("if-constexpr", "if constexpr (@ > 0) return 1; return 0;"),
@@ -268,6 +304,13 @@ fn wp526_constant_expressions_refuse() {
         ("constexpr-variable", "constexpr int n = @; return n;"),
         ("case", "switch (int(T())) { case @: return 1; } return 0;"),
         ("sizeof", "return sizeof(@);"),
+        ("decltype", "decltype(@) n = 0; return n;"),
+        ("noexcept", "return noexcept(@);"),
+        ("template-argument", "return Box<(@)>::value;"),
+        ("alignas", "alignas((@) > 0 ? 8 : 16) int n = 0; return n;"),
+        ("enumerator", "enum { E = @ }; return E;"),
+        ("static-constexpr", "static constexpr int n = @; return n;"),
+        ("constant-braces", "constexpr int n{@}; return n;"),
     ] {
         let expr = "ONE(T(0) + int(sizeof(legacy::v)))";
         for uses in ["", INSTANTIATE] {
@@ -364,7 +407,7 @@ struct Bad { const char (&r)[10]; };
 template<class... Ts> void all() { ((void)Ts(S(legacy::v)), ...); }
 void use() { all<Ok, Bad>(); }
 ";
-    let v = judge("wp526-pack-written", source, "-fclang-compat=19");
+    let v = judge("wp526-pack-written", source, &["-fclang-compat=19"]);
     assert_ne!(v.outcome.status, Status::Ok, "{:?}", v.verdict);
     assert!(v.verdict.is_none_or(|v| v.kind != VerdictKind::Verified));
 }
@@ -453,6 +496,107 @@ fn wp526_initializers_and_static_members_with_a_bound_refuse() {
                 &format!("wp526-{name}-{form}"),
                 &function(&prelude, &text.replace('@', EXPR), uses),
             );
+        }
+    }
+}
+
+/// One newer spelling of a pattern: its name, whether it needs C++23, the
+/// text around the literal's function, and the uses that instantiate it with
+/// `int` alone and with `long` too.
+type Newer = (&'static str, bool, &'static str, &'static str, &'static str);
+
+const NEWER: &[Newer] = &[
+    (
+        "abbreviated",
+        false,
+        "int check(auto t) { using T = decltype(t); return @; }",
+        "int use() { return check(1); }",
+        "int use() { return check(1) + check(1L); }",
+    ),
+    (
+        "constrained",
+        false,
+        "template<class T> concept Small = sizeof(T) <= 8;\ntemplate<Small T> int check() { return @; }",
+        "int use() { return check<int>(); }",
+        "int use() { return check<int>() + check<long>(); }",
+    ),
+    (
+        "trailing-requires",
+        false,
+        "template<class T> struct P { int run() requires (sizeof(T) <= 8) { return @; } };",
+        "int use() { return P<int>().run(); }",
+        "int use() { return P<int>().run() + P<long>().run(); }",
+    ),
+    (
+        "explicit-object",
+        true,
+        "template<class U> struct P { using V = U; int run(this auto self) { using T = typename decltype(self)::V; return @; } };",
+        "int use() { return P<int>().run(); }",
+        "int use() { return P<int>().run() + P<long>().run(); }",
+    ),
+    (
+        "static-call",
+        true,
+        "template<class T> struct P { static int operator()() { return @; } };",
+        "int use() { return P<int>()(); }",
+        "int use() { return P<int>()() + P<long>()(); }",
+    ),
+    (
+        "subscript",
+        true,
+        "template<class T> struct P { int operator[](int, int) { return @; } };",
+        "int use() { return P<int>()[1, 2]; }",
+        "int use() { return P<int>()[1, 2] + P<long>()[1, 2]; }",
+    ),
+];
+
+/// Every form of C++20 at both standards, those of C++23 at C++23, with the
+/// twin whose second instantiation reads the bound.
+#[test]
+fn wp526_newer_patterns() {
+    let mixed = "template<unsigned long N> int rep(const char (&)[N], long) { return int(N); }";
+    for &(name, only23, pattern, int, both) in NEWER {
+        let pattern = pattern.replace('@', EXPR);
+        let good = format!("{REP}\n{ONE}\n{pattern}\n");
+        let wrong = format!("{REP}\n{mixed}\n{ONE}\n{pattern}\n{both}");
+        let name = format!("wp526-newer-{name}");
+        if only23 {
+            let flags = &["-fclang-compat=19", CXX23];
+            verified_by(&name, &format!("{good}{int}"), flags);
+            unused_by(&format!("{name}-unused"), &good, flags);
+            refused_by(&format!("{name}-wrong"), &wrong, flags);
+        } else {
+            verified(&name, &format!("{good}{int}"));
+            verified_unused(&format!("{name}-unused"), &good);
+            refused(&format!("{name}-wrong"), &wrong);
+        }
+    }
+}
+
+/// A use that a compiler evaluates can read the characters: `consteval`
+/// functions (C++20), and either branch of `if consteval` (C++23), which
+/// stands in a `constexpr` function.
+#[test]
+fn wp526_consteval_refuses() {
+    let read = "constexpr int rep(const char *text, int n) { return text[0] + n; }";
+    let expr = "ONE(T(0) + int(sizeof(legacy::v)))";
+    let source = |declaration: &str, uses: &str| {
+        format!("{read}\n{ONE}\n{}\n{uses}", declaration.replace('@', expr))
+    };
+    let known = "static_assert(check<int>() > 0);\nint use() { return check<int>(); }";
+    for uses in ["", known] {
+        refused(
+            "wp526-consteval",
+            &source("template<class T> consteval int check() { return @; }", uses),
+        );
+        for (name, body) in [
+            ("then", "if consteval { return @; } return 1;"),
+            ("else", "if consteval { return 1; } else { return @; }"),
+            ("not", "if !consteval { return @; } return 1;"),
+        ] {
+            let text = format!("template<class T> constexpr int check() {{ {body} }}");
+            let flags = &["-fclang-compat=22", CXX23];
+            refused_by(&format!("wp526-if-consteval-{name}"), &source(&text, uses), flags);
         }
     }
 }
