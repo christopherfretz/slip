@@ -64,7 +64,7 @@ fn ran(tag: &str, body: &str, more: &[(&str, &str)], result: i32, options: &[&st
     let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
     let mut files = vec![("a.cpp", source.as_str()), ("dep/dep.h", DEP)];
     files.extend(more);
-    let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
+    let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| *f != "dep/dep.h").collect();
     let (patch, report, summary) = wp343_run_image(
         &format!("wp569-{tag}"),
         &files,
@@ -90,13 +90,15 @@ fn ran(tag: &str, body: &str, more: &[(&str, &str)], result: i32, options: &[&st
 /// One declaration per `(declaration, its use in main, the use's value)`, each
 /// in an opening of its own, and a `main` that adds the uses up.
 fn program(shapes: &[(String, &str, i32)]) -> (String, i32) {
-    let mut body = String::new();
-    for (declaration, _, _) in shapes {
-        body.push_str(&format!("namespace legacy {{ {declaration} }}\n// apart\n// apart\n"));
-    }
+    let openings: Vec<String> = shapes
+        .iter()
+        .map(|(declaration, _, _)| {
+            format!("namespace legacy {{ {declaration} }}\n// apart\n// apart\n")
+        })
+        .collect();
     let uses: Vec<&str> = shapes.iter().map(|s| s.1).collect();
-    body.push_str(&format!("int main() {{ legacy::S s; return {}; }}", uses.join(" + ")));
-    (body, shapes.iter().map(|s| s.2).sum())
+    let main = format!("int main() {{ legacy::S s; return {}; }}", uses.join(" + "));
+    (openings.concat() + &main, shapes.iter().map(|s| s.2).sum())
 }
 
 /// Every declaration that can hold a lambda and that verify accounts for: a
