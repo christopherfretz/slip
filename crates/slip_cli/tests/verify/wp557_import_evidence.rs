@@ -1,6 +1,9 @@
 //! Which qualifiers show that a created using-declaration is used. The first
 //! name of a member access on a dependent object is looked up in the object's
 //! class at instantiation, so the route its definition finds shows nothing.
+use slip_exec::store::{Access, Store};
+
+use super::wp504_ctor_errors::wp504_overlay;
 use super::*;
 
 const DEFS: &str = "struct Name { int m(); static const int v = 1; }; \
@@ -8,16 +11,17 @@ const DEFS: &str = "struct Name { int m(); static const int v = 1; }; \
 
 /// The verdict and the stale direct count of `legacy` moved to `acme`, with
 /// `using ::acme::<name>;` left in `legacy` and `body` there as its reader.
+/// The tree form and the overlay form walk the post-image separately, so both
+/// are run and must agree.
 fn verdict(tag: &str, name: &str, body: &str, rest: &str, kept: &str) -> (String, u64) {
     let f = Fixture::new(&format!("wp557-{tag}"));
     let user = format!("namespace legacy {{ {body} }}\n{rest}\n");
-    f.write("s/m.cpp", &format!("namespace legacy {{ {DEFS} }}\n{user}"));
-    f.write(
-        "post/m.cpp",
-        &format!(
-            "namespace acme {{ {DEFS} }}\nnamespace legacy {{ using ::acme::{name}; }}\n{user}"
-        ),
+    let pre = format!("namespace legacy {{ {DEFS} }}\n{user}");
+    let post = format!(
+        "namespace acme {{ {DEFS} }}\nnamespace legacy {{ using ::acme::{name}; }}\n{user}"
     );
+    let path = f.write("s/m.cpp", &pre);
+    f.write("post/m.cpp", &post);
     f.db(&["m.cpp"]);
     let plan = f.parse();
     f.write(
@@ -34,7 +38,17 @@ fn verdict(tag: &str, name: &str, body: &str, rest: &str, kept: &str) -> (String
     let declared = declare(&f, &plan, "move.txt", &options);
     assert_eq!(declared.code(), Some(0), "{declared:?}");
     args.extend(["--declared", "d.decl"]);
-    let (_, report) = f.verify_report(&plan, &args);
+    let tree = outcome(&f, &plan, &args);
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let (overlay, _) = wp504_overlay::publish(&store, &path, &pre, &post);
+    drop(store);
+    let overlay = overlay.to_string();
+    assert_eq!(outcome(&f, &plan, &["--overlay", &overlay, "--declared", "d.decl"]), tree, "{tag}");
+    tree
+}
+
+fn outcome(f: &Fixture, plan: &str, args: &[&str]) -> (String, u64) {
+    let (_, report) = f.verify_report(plan, args);
     let stale = get(&report, "agreement.stale").as_array().unwrap();
     let direct = stale.iter().map(|row| u64_at(row, "direct")).sum();
     (str_at(&report, "verdict").to_owned(), direct)
