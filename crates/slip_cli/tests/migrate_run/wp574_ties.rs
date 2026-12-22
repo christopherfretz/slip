@@ -144,3 +144,70 @@ fn known_limit_wp574_a_using_enum_beside_stayers_stops_the_run() {
     assert!(added(&image).iter().any(|line| line.contains("using enum ::acme::Q;")));
     assert_eq!(no_verdict(&image), [("a.cpp".to_owned(), vec!["stale".to_owned()])]);
 }
+
+/// The tied directive lies in a linkage block, which no cut can split, so the definition
+/// of `w` stays with it. Its declaration in another file stays too: with the site
+/// ladders the image is the accepted one, and links. The ordinary run publishes nothing.
+/// In the second program the tie in the block is made by another tie. In the third a stay
+/// by policy keeps the block, and nothing is tied.
+#[test]
+fn wp574_a_tie_in_a_linkage_block_splits_no_entity() {
+    let a = beside_f(DETAIL) + MAIN;
+    let direct = linkage_block(DETAIL, "inner");
+    let made = linkage_block(N1, "sizeof(E) + 3");
+    let policy = linkage_block("int st() { return 0; }", "4");
+    let d = format!("namespace legacy {{ {DETAIL} {N1} }}\n");
+    let one = [("a.cpp", a.as_str()), ("b.cpp", &direct), ("c.cpp", USES_W)];
+    let two = [("a.cpp", a.as_str()), ("b.cpp", &made), ("c.cpp", USES_W), ("d.cpp", &d)];
+    let three = [("a.cpp", a.as_str()), ("b.cpp", &policy), ("c.cpp", USES_W)];
+    for (tag, files, stays) in [
+        ("linkage", &one[..], STAY_F),
+        ("linkage-chain", &two, STAY_F),
+        ("linkage-policy", &three, "stay legacy::f\nstay legacy::st\n"),
+    ] {
+        let ordinary = migrate(tag, &[], files, stays);
+        assert_eq!(ordinary.ended.0, 0, "{tag}: {:?}", ordinary.ended);
+        assert_eq!(get_str(&ordinary.summary, "overlay"), None, "{tag}");
+        let image = run(tag, LADDERS, files, stays);
+        assert_eq!(image.runs, 4);
+        assert_eq!(image.verdict, "verified", "{tag}: {}\n{}", image.patch, image.verify);
+    }
+}
+
+/// `w` in a linkage block beside `unit`.
+fn linkage_block(unit: &str, value: &str) -> String {
+    format!(
+        "namespace legacy {{\nextern \"C++\" {{\n{unit}\nint w() {{ return {value}; }}\n}}\n}}\n"
+    )
+}
+const USES_W: &str = "namespace legacy { int w(); }\nint g() { return legacy::w(); }\n";
+
+/// After a split the run publishes only an image whose readers verify accepts (WP-571).
+/// The reader of an assert on two sides is accepted there: its own comparison agrees,
+/// and only the run is `stale`. So the split is repaired, the rest moves, and the reader
+/// is listed as in a run without a split.
+#[test]
+fn wp574_a_repaired_split_beside_an_assert_on_two_sides_publishes() {
+    let unit = "static_assert(true);";
+    let a = beside_f(DETAIL) + MAIN;
+    let b = linkage_block(DETAIL, "inner");
+    let x = format!("namespace legacy {{ int x() {{ return 0; }} {unit} }}\n");
+    let y = moving(unit);
+    let files =
+        [("a.cpp", a.as_str()), ("b.cpp", &b), ("c.cpp", USES_W), ("x.cpp", &x), ("y.cpp", &y)];
+    let policy = "stay legacy::f\nstay legacy::x\n";
+    for (mode, splits) in [(&[][..], 0), (LADDERS, 1)] {
+        let image = run("split-and-assert", mode, &files, policy);
+        assert_eq!(image.runs, 4);
+        assert_eq!(get_str(&image.summary, "stop_reason"), Some("refusal_free"));
+        let refuted = get_field(&image.summary, "refutations").unwrap().as_array().unwrap();
+        assert_eq!(refuted.len(), splits, "{refuted:?}");
+        assert!(refuted.iter().all(|row| get_str(row, "cause") == Some("split")), "{refuted:?}");
+        let want = [
+            "+namespace acme { static_assert(true); }",
+            "+namespace acme { int elsewhere() { return 0; } }",
+        ];
+        assert_eq!(added(&image), want, "{}", image.patch);
+        assert_eq!(no_verdict(&image), [("y.cpp".to_owned(), vec!["stale".to_owned()])]);
+    }
+}

@@ -544,7 +544,14 @@ provisional (a unit in a refused span reads as moving, although its refusal's
 pins keep it in place next round). It lists what it would tie in
 `FoldOutput::provisional_ties`, which `slip migrate survey` reports (§10); the
 first round with no block refusal decides. The site-ladder pass takes no pins
-from a refusal, so its fold ties at once. The ladders can withdraw a file after the
+from a refusal, so its fold ties at once. A tie can hold a directive in a block
+that no cut can split, such as a linkage block. That opening is refused, and a
+definition beside the directive stays, while its declaration in another file can
+move. The gate refutes such an image like any that splits a mover (cause `split`,
+[WP-477](landed/migrate/WP-477.md)), and the entity is pinned. After a split the
+run publishes only an image of which verify accepts every reader. A reader that is
+only `stale`, as with an assert on two sides, is accepted by its own comparison
+and withholds nothing. The ladders can withdraw a file after the
 fold; that ties nothing, and a copy in another file stays moved. Verify compares
 what each reader finds, and the withdrawn reader, whose kept copy the plan does
 not list, has no verdict (§8.3). `BlockRefusalKind` 6 (`content_key_split`,
