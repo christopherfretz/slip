@@ -179,6 +179,7 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
 
 fn plan(a: &PlanArgs, out: &mut dyn Write, _err: &mut dyn Write) -> Result<u8> {
     let store = open_store(&a.store, Access::Shared)?;
+    signals::install(Box::new(slip_exec::store::cleanup_on_signal(&store)));
     let (_, _, code) = build_and_publish(&a.dbs, a.closed_world, a.jobs, &store, out)?;
     Ok(code)
 }
@@ -560,17 +561,51 @@ pub fn entries_on_disk(o: &slip_model::transform::Ownership) -> std::result::Res
     Ok(())
 }
 
+thread_local! {
+    static WORKER_PROGRAM_OVERRIDE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs [`dispatch`] with a caller-supplied worker executable path instead of
+/// `std::env::current_exe()` (WP-482: lets integration tests verify the
+/// coordinator's refusal when workers run another binary).
+#[doc(hidden)]
+pub fn dispatch_with_worker_program(
+    invocation: Invocation,
+    worker_program: PathBuf,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WORKER_PROGRAM_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow_mut().replace(worker_program));
+    let _reset = Reset(prev);
+    dispatch(invocation, out, err)
+}
+
 /// The worker command (§8.2): this executable, `__worker` with the same
 /// `--worker-jobs` the pool is given and `--worker-stack`, without the
 /// coordinator's `KILN_*` variables. `verify` appends its own two options
 /// (§8.7).
 pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
-    let program = std::env::current_exe()
-        .map_err(|e| Failure::Input(format!("cannot find the slip executable: {e}")))?;
-    let env_remove = std::env::vars_os()
+    let program = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow().clone()).map_or_else(
+        || {
+            std::env::current_exe()
+                .map_err(|e| Failure::Input(format!("cannot find the slip executable: {e}")))
+        },
+        Ok,
+    )?;
+    let mut env_remove: Vec<OsString> = std::env::vars_os()
         .map(|(name, _)| name)
         .filter(|name| args::os_bytes(name).starts_with(b"KILN_"))
         .collect();
+    // Workers never acquire jobserver tokens (the coordinator owns the slot);
+    // removing MAKEFLAGS prevents any worker or descendant from touching the FIFO.
+    env_remove.push(OsString::from("MAKEFLAGS"));
     Ok(WorkerCommand {
         program,
         args: vec![

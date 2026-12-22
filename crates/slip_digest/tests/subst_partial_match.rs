@@ -54,6 +54,8 @@ mod recheck_cases;
 mod review_cases;
 #[path = "subst_partial_match/subst_keyed.rs"]
 mod subst_keyed;
+#[path = "subst_partial_match/wp548_base_clause_chain.rs"]
+mod wp548_base_clause_chain;
 
 /// `Base::X` exists; `NS::S` declares `MEMBER` (`X` in the pre, `h` in
 /// the wrong image's post).

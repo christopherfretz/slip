@@ -51,6 +51,11 @@
 //! Kiln's. It proves nothing when:
 //!
 //! - the outer key has no unit the walk wrote (a broken chain);
+//! - the key is a `BaseClause` key: Kiln's `BaseClause` place links are
+//!   placement-only (Kiln §18.14.11 Rule B; no accounting reliance), so a
+//!   `SelectionPlace::Subst(..)` place on a `BaseClause` key never proves
+//!   (`place/incomplete` when no other place exists, `place/not-selection`
+//!   when a non-substitution place exists);
 //! - the key is not a `Deduction` or `PartialMatch` and a place is not a
 //!   substitution: such a place names where the key was substituted, not
 //!   a selection (Kiln §18.14.12, WP-4981).
@@ -284,6 +289,11 @@ fn proof<'u>(
     let (mut holders, mut outers) = (Vec::new(), Vec::new());
     for &p in places {
         match p {
+            // Kiln §18.14.11 Rule B: `BaseClause` place links are placement-only
+            // (no accounting reliance). A `Subst(..)` place on a `BaseClause` key
+            // is never a proving place; if no other place exists, keep the
+            // previous pin's `place/incomplete` refusal below.
+            SelectionPlace::Subst(_) if k.kind == SubstKind::BaseClause => {}
             SelectionPlace::Subst(o) if by_subst.contains_key(&o) => outers.push(o),
             SelectionPlace::Subst(_) => return Err(NO_OUTER),
             _ if !selection => return Err(NOT_SELECTION),
@@ -293,6 +303,9 @@ fn proof<'u>(
                 );
             }
         }
+    }
+    if k.kind == SubstKind::BaseClause {
+        return Err(INCOMPLETE);
     }
     Ok((holders, outers))
 }

@@ -360,5 +360,31 @@ fn etxtbsy_spawn_retry_helper() {
     assert_eq!(out.stdout, b"ok\n");
 }
 
+/// WP-524: `Child::spawn_command` preserves `Command::env_clear()` (unlike
+/// `Child::spawn`, which copies a `Command` via `get_envs()`).
+#[test]
+fn wp524_spawn_command_keeps_env_clear() {
+    let env_bin = std::path::Path::new("/usr/bin/env");
+    if !env_bin.is_file() {
+        return;
+    }
+    let mut cmd = proc::program(env_bin);
+    cmd.env_clear().env("SLIP_ENV_CLEAR_ONLY", "1");
+    let mut child = Child::spawn_command(
+        &mut cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::null() },
+        &Limits::default(),
+    )
+    .unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut child.take_stdout().unwrap(), &mut text).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(
+        text == "SLIP_ENV_CLEAR_ONLY=1\n",
+        "Child::spawn_command dropped env_clear(): child saw {} variable(s)",
+        text.lines().count()
+    );
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

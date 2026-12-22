@@ -422,9 +422,7 @@ pub fn edit_set_exempt_details(
     if set.instances.is_empty() {
         return;
     }
-    let edited = |p: &slip_model::edits::Place| {
-        set.edits.binary_search_by(|e| (e.file, e.lo, e.hi).cmp(&(p.file, p.lo, p.hi))).is_ok()
-    };
+    let edited = |p: &slip_model::edits::Place| set.edited_instance(p);
     let mut at: Vec<(bool, slip_model::edits::Place)> =
         set.instances.iter().map(|s| (edited(&s.instance.place), s.instance.place)).collect();
     at.dedup();

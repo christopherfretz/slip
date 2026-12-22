@@ -77,9 +77,12 @@ def main():
     parser.add_argument("summary", type=Path)
     parser.add_argument("--store", type=Path, help="defaults to store beside the summary")
     parser.add_argument("--slip", default="slip")
-    parser.add_argument("--declarations", action="store_true", help="read terminal verify shards")
+    parser.add_argument("--declarations", action="store_true",
+                        help="read terminal verify shards of a ladder run")
     args = parser.parse_args()
     summary = json.loads(args.summary.read_bytes())
+    if args.declarations and not summary.get("site_ladders"):
+        raise SystemExit("--declarations requires a ladder run (--site-ladders)")
     store = args.store or args.summary.parent / "store"
     missing = missing_writes(summary, store, args.slip)
     result = {"movers": len(summary["sides"]["movers"]),

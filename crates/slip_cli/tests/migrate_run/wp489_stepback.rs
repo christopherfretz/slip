@@ -35,6 +35,11 @@ fn verify_shard(store: &Store, plan: Digest, observer: Digest, pass: &Value) -> 
 }
 
 fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    published(root, summary, direct)
+}
+
+fn published(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let plan_id = id(&summary, "plan");
     let raw = store.read_plan(&plan_id).unwrap().unwrap();
@@ -44,7 +49,6 @@ fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
     let round = &rows(&summary, "rounds")[0];
     let last = rows(ladder, "blame").last().unwrap();
     let gate = round.get("publication").unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(summary.get("overlay"), last.get("overlay"));
@@ -86,8 +90,7 @@ fn capture(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
         assert_eq!((shard.observer, shard.round, shard.phase), (observer, edits.round, Phase::Map));
         map.push(Basis { observer, shard: Some(content_id(&raw).unwrap()) });
         let shard = verify_shard(&store, plan_id, observer, last);
-        if !direct.is_empty() {
-            let uses = shard.rule_use.as_ref().unwrap();
+        if let Some(uses) = &shard.rule_use {
             assert_eq!(uses.named_more, [0; 3]);
             for named in &uses.named {
                 assert!(named.keyed);
@@ -133,6 +136,140 @@ fn compare(after: &Image, before: &Image) {
     normalized.edits = before.overlay.edits;
     assert_eq!(normalized, before.overlay);
     assert_eq!(content_id(&normalized.to_bytes()).unwrap(), id(&before.summary, "overlay"));
+}
+
+/// Replay the same fixture with its exact judged keys held from the start.
+/// Use the full digest even for a template and its specialisation. A name
+/// could select more or fewer declarations than the pins under test.
+pub(crate) fn pre_pinned_twin(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    initial: &str,
+    result: &Value,
+) {
+    let movers = usize::from(get_str(result, "stop_reason") == Some("refusal_free"));
+    pre_pinned_maps(root, limit, source, files, initial, result, (2, movers));
+}
+
+/// Compare the entire final image even when a later map adds another pin
+/// or the policy still allows multiple movers and readers.
+pub(crate) fn pre_pinned_maps(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    initial: &str,
+    result: &Value,
+    (final_map, movers): (u64, usize),
+) {
+    use std::fmt::Write;
+    let stop = get_str(result, "stop_reason").unwrap();
+    assert!(matches!(stop, "base_verified" | "refusal_free"));
+    let ladder = report(result);
+    let mut keys: Vec<_> = rows(ladder, "pins").iter().map(|pin| id(pin, "key")).collect();
+    keys.sort_unstable();
+    assert!(!keys.is_empty());
+    let history = rows(ladder, "replans");
+    assert_eq!(history.len() as u64 + 1, final_map);
+    let mut recorded = Vec::new();
+    for (index, step) in history.iter().enumerate() {
+        assert_eq!(get_u64(step, "map_round"), Some(index as u64 + 1));
+        let mut pins = rows(ladder, "pins")
+            .iter()
+            .filter(|pin| pin.get("verify_round") == step.get("verify_round"))
+            .map(|pin| id(pin, "key"))
+            .collect::<Vec<_>>();
+        pins.sort_unstable();
+        assert!(!pins.is_empty());
+        assert_eq!(
+            rows(step, "pins"),
+            pins.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>()
+        );
+        recorded.extend(pins);
+    }
+    recorded.sort_unstable();
+    assert_eq!(recorded, keys);
+    let mut policy = initial.to_owned();
+    for key in &keys {
+        writeln!(policy, "stay @{key}").unwrap();
+    }
+    let after = published(root, result.clone(), &[]);
+    assert_eq!(after.edits.round, final_map);
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    fs::rename(root.join("final.patch"), root.join("after.patch")).unwrap();
+    let declared = root.join("published.decl");
+    let twin = root.join("upfront.decl");
+    let rounds = root.join("upfront-rounds");
+    let mut options = vec!["--site-ladders"];
+    if declared.is_file() {
+        options.extend(["--declared", twin.to_str().unwrap()]);
+    }
+    if root.join("rounds").is_dir() {
+        options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
+    }
+    let summary = run_with_options(root, limit, source, &policy, files, &options);
+    if declared.is_file() {
+        let kept = |p| Declared::from_bytes(&fs::read(p).unwrap()).unwrap().kept().to_vec();
+        assert_eq!(kept(declared), kept(twin));
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some(stop));
+    assert!(rows(report(&summary), "pins").is_empty());
+    assert!(rows(report(&summary), "replans").is_empty());
+    let before = published(root, summary, &[]);
+    assert_eq!(before.edits.round, 1);
+    compare(&after, &before);
+    let sides = before.summary.get("sides").unwrap();
+    for key in &keys {
+        assert!(rows(sides, "stayers").contains(&Value::Str(key.to_string())));
+    }
+    assert_eq!(after.patch.is_empty(), stop == "base_verified");
+    assert_eq!(rows(sides, "movers").len(), movers);
+    let units = 1 + files
+        .iter()
+        .filter(|(name, _)| {
+            Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+        })
+        .count();
+    assert_eq!(
+        before.tiers.values().copied().collect::<Vec<_>>(),
+        vec![(VerdictKind::Verified, false); units]
+    );
+    let written = |image: &Image| {
+        image.summary.get("stayer_census").unwrap().get("written_declarations").cloned()
+    };
+    assert_eq!(written(&after), written(&before));
+    eprintln!(
+        "pre-pinned twin stop={stop} pins={keys:?} bytes={} sides={sides:?}",
+        before.patch.len()
+    );
+}
+
+/// WP-561 known losses. A separately chosen hold can save one more
+/// mover. This is a different policy from the exact pre-pinned twin.
+pub(super) fn alternate_hold(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    alternative: &str,
+    retained: &Value,
+    recovered: &Value,
+) {
+    fs::rename(root.join("store"), root.join("upfront")).unwrap();
+    fs::rename(root.join("final.patch"), root.join("upfront.patch")).unwrap();
+    let policy = format!("stay @{alternative}\n");
+    let summary = run_with_options(root, limit, source, &policy, &[], &["--site-ladders"]);
+    let image = capture(root, summary, &[]);
+    let ladder = report(&image.summary);
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    assert_eq!(pin.get("key"), Some(retained));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "entities").is_empty());
+    let sides = image.summary.get("sides").unwrap();
+    assert_eq!(rows(sides, "movers"), std::slice::from_ref(recovered));
+    assert!(rows(sides, "stayers").contains(retained));
+    assert!(rows(sides, "stayers").contains(&Value::Str(alternative.into())));
+    assert_eq!(image.tiers.values().copied().collect::<Vec<_>>(), [(VerdictKind::Verified, false)]);
 }
 
 fn pair(
@@ -201,7 +338,6 @@ const PICK: &str = "stay legacy::pick\n";
 const SCALAR: &str = "stay legacy::yaml::ScalarTraits\n";
 
 #[test]
-#[ignore = "WP-500: An unowned directive diagnostic blocks the replan"]
 fn wp489_nomination_reader_gets_both_directive_edits() {
     let root = test_root("wp489-nomination");
     let source = TRAITS_MEMBER.replace(
@@ -218,7 +354,6 @@ fn wp489_nomination_reader_gets_both_directive_edits() {
 }
 
 #[test]
-#[ignore = "WP-500: An unowned directive diagnostic blocks the cross-reader replan"]
 fn wp489_member_and_mover_in_different_readers() {
     let root = test_root("wp489-member");
     let files = [
@@ -265,6 +400,42 @@ fn wp489_macro_opens_namespace_and_specializes() {
     assert_eq!(get_str(trigger, "repair"), Some("hard_pin"));
     assert!(!after.patch.contains("+#define IS_SEQUENCE"));
     assert!(after.patch.contains("+namespace acme { int spare()"));
+}
+
+#[test]
+fn wp489_first_image_after_replan_uses_the_new_ordinary_set() {
+    let root = test_root("wp489-first-image");
+    let source = r"#define XX(x) (#x, x)
+namespace legacy { int f() { return 0; } }
+int main() { return XX(legacy::f()); }
+namespace legacy { int spare() { return 42; } }
+";
+    let run = |policy| {
+        let summary = run_with_options(&root, "2", source, policy, &[], &["--site-ladders"]);
+        capture(&root, summary, &[])
+    };
+    let after = run("");
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    let before = run("stay legacy::f\n");
+    let ladder = report(&after.summary);
+    let [pin, first] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let [replan] = rows(ladder, "replans") else { panic!("{ladder:?}") };
+    assert_eq!(replan.get("verify_round"), pin.get("verify_round"));
+    assert_ne!(id(pin, "overlay"), id(first, "overlay"));
+    assert_eq!(after.edits.round, 2);
+
+    // The pre-pinned map succeeded on its first projection. Give that
+    // ordinary set the new map's provenance (validated by capture) and
+    // require its exact overlay ID on the very next judgment after the pin.
+    assert_eq!(rows(report(&before.summary), "blame").len(), 1);
+    assert_eq!(before.edits.round, 1);
+    let mut expected = before.edits;
+    expected.round = after.edits.round;
+    expected.basis = after.edits.basis;
+    let mut overlay = before.overlay;
+    overlay.edits = content_id(&expected.to_bytes()).unwrap();
+    assert_eq!(overlay.edits, after.overlay.edits);
+    assert_eq!(content_id(&overlay.to_bytes()).unwrap(), id(first, "overlay"));
 }
 
 #[test]
@@ -316,12 +487,19 @@ namespace legacy { int spare() { return 42; } }
     assert_eq!(second.get("verify_round"), b.get("verify_round"));
     assert_eq!(terminal.get("verify_round"), ladder.get("terminal_verify_round"));
     assert_ne!(first.get("pins"), second.get("pins"));
+    assert_eq!(get_u64(ladder, "step_back_rounds"), Some(2));
+    let explain = fs::read_to_string(root.join("after/pins-explain.3")).unwrap();
+    assert_eq!(explain.lines().count(), 2);
     let pins = rows(ladder, "pins");
     assert_eq!(pins.len(), 2);
     for (step, token) in [(first, "legacy::a"), (second, "b());")] {
         let lo = source.find(token).unwrap() as u64;
         let pin = pins.iter().find(|p| get_u64(p, "lo") == Some(lo)).unwrap();
         assert_eq!(pin.get("verify_round"), step.get("verify_round"));
+        assert!(
+            explain.lines().any(|line| line.split('\t').nth(1) == get_str(pin, "key")),
+            "{explain}"
+        );
         assert_eq!(get_u64(pin, "rung"), Some(0));
     }
     assert_eq!(after.edits.round, 3);
@@ -366,8 +544,8 @@ namespace legacy { inline int a() { return b(); } }
 
 pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) -> Value {
     // Pinning the primary before map 1 also keeps the opening shared
-    // with next. Both shards verify, but migration separately records
-    // one direct use of next in b.cpp on both freshly judged images.
+    // with next. WP-465 declares next kept in both images, so neither
+    // reader has a direct rule use in either judgment.
     let run = pair_with_readers(
         root,
         "10",
@@ -375,49 +553,59 @@ pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) 
         &[("t.h", header), ("b.cpp", second)],
         PICK,
         "stay legacy::A\n",
-        &[("b.cpp", "legacy::next()")],
+        &[],
     );
     assert_eq!(run.tiers.len(), 2);
     assert!(run.tiers.values().all(|t| *t == (VerdictKind::Verified, false)));
     run.summary
 }
 
+/// The same judgment asks for a wrap of S and a pin of f. Only f is
+/// settled. The fresh map must try the wrap again before it can count.
 #[test]
-fn wp489_two_headers_replan_the_shared_opening_and_qualified_uses_together() {
-    // Only m.cpp refutes A. Resetting the whole opening while retaining
-    // acme::next and acme::Box in uses.h would break both readers.
-    let root = test_root("wp489-two-headers");
-    let decls = r"namespace legacy {
-template<class T> struct A {};
-inline int next() { return 3; }
-template<class T> struct Box { T value; };
-}
-";
-    let uses = r#"#include "decls.h"
-inline int use() { return legacy::next() + legacy::Box<int>{4}.value; }
-"#;
-    let main = r#"#include "uses.h"
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)) + use(); }
-"#;
-    let other = "#include \"uses.h\"\nint other() { return legacy::next() + use(); }\n";
-    let image = pair(
-        &root,
-        "10",
-        main,
-        &[("decls.h", decls), ("uses.h", uses), ("b.cpp", other)],
-        "",
-        "stay legacy::A\n",
+fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
+    let root = test_root("wp489-mixed");
+    let src = "namespace acme { using S=int; }\n\
+        namespace legacy { struct S { int v; int get() const { return v; } }; int other(){return 0;} }\n\
+        int main(){return legacy::other();}\n";
+    let other = "namespace legacy { int f() { return 0; } }\n\
+        #define XX(x) (#x, x)\n\
+        int call() { return XX(legacy::f()); }\n";
+    let summary = run_with_options(&root, "4", src, "", &[("b.cpp", other)], &["--site-ladders"]);
+    let ledger = report(&summary);
+    let [step] = rows(ledger, "replans") else { panic!("{ledger:?}") };
+    let [pin] = rows(step, "pins") else { panic!("{step:?}") };
+    let wraps: Vec<_> =
+        rows(ledger, "repairs").iter().filter(|r| get_str(r, "kind") == Some("wrap")).collect();
+    assert_eq!(wraps.len(), 2, "{ledger:?}");
+    assert_eq!(step.get("verify_round"), wraps[0].get("verify_round"));
+    assert_ne!(step.get("verify_round"), wraps[1].get("verify_round"));
+    assert_eq!(rows(wraps[0], "keys"), rows(wraps[1], "keys"));
+    assert!(!rows(wraps[0], "keys").contains(pin));
+    let [hard_pin, applied] = rows(ledger, "pins") else { panic!("{ledger:?}") };
+    assert_eq!(hard_pin.get("key"), Some(pin));
+    assert_eq!(get_str(hard_pin, "repair"), Some("hard_pin"));
+    assert_eq!(applied.get("key"), rows(wraps[1], "keys").first());
+    assert_eq!(get_str(applied, "repair"), Some("wrap"));
+    assert_eq!(applied.get("verify_round"), wraps[1].get("verify_round"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let added = patch
+        .lines()
+        .filter(|l| l.starts_with('+'))
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(added.contains("namespace legacy { struct S"), "{patch}");
+    assert!(added.contains("namespace acme { int other()"), "{patch}");
+    assert!(!patch.contains("+++ b.cpp"), "{patch}");
+    wp343_compile_image(
+        "wp489-mixed",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
     );
-    let result = report(&image.summary);
-    let [initial, repaired] = rows(result, "blame") else { panic!("{result:?}") };
-    assert_eq!(get_u64(initial, "sites_refuted"), Some(1));
-    assert_eq!(get_u64(repaired, "sites_refuted"), Some(0));
-    assert_eq!(rows(result, "replans").len(), 1);
-    assert_eq!(rows(result, "pins").len(), 1);
-    assert_eq!(image.tiers.len(), 2);
-    assert!(image.patch.contains("acme::next() + acme::Box<int>"), "{}", image.patch);
-    assert!(image.patch.contains("+int other() { return acme::next()"), "{}", image.patch);
 }
 
 #[test]
