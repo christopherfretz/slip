@@ -1,0 +1,3 @@
+Only lookup records change: the program means the same and still moves.
+`w_independent` has a second file, which moves without the rejected one. In the
+`constraint_` programs a constrained template moves and its concept stays.

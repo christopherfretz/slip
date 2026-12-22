@@ -1,0 +1,4 @@
+Known wrong, with no row that rejects. A reference to a symbol by its
+mangled name. The order in which the static members of implicitly
+instantiated specializations are initialized, which the standard leaves open
+([basic.start.dynamic]).

@@ -1,0 +1,2 @@
+Known wrong until WP-616: the function that changes is an instantiation, and
+its row is `derived_indeterminate`, which does not reject.

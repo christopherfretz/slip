@@ -1,0 +1,3 @@
+Known cost: the program means the same, but the digest does not cover a
+function of it. WP-616 is to give back `ind_right`; the others have an array
+of variable length in a template.

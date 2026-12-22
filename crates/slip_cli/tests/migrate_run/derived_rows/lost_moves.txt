@@ -1,0 +1,3 @@
+Known cost: the program would mean the same, but an entity's row changes, or
+one image alone has an emitted entity, and that rejects. A changed callee in
+an unevaluated operand is such a row.

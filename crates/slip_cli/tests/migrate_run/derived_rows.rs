@@ -118,7 +118,10 @@ fn exit(root: &Path, program: &Program<'_>, image: Option<&Path>) -> Exit {
     let output = clang.arg("-o").arg(&executable).output().unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        assert!(!errors.contains(" error: ") || errors.contains("linker command failed"), "{errors}");
+        assert!(
+            !errors.contains(" error: ") || errors.contains("linker command failed"),
+            "{errors}"
+        );
         return None;
     }
     let code = proc::program(&executable).status().unwrap().code().expect("the program crashed");
@@ -128,9 +131,13 @@ fn exit(root: &Path, program: &Program<'_>, image: Option<&Path>) -> Exit {
 
 /// Runs the programs of `fixture` as one migration in the ordinary mode and
 /// one with site ladders, and compares each program's own result with what
-/// its first line says, which must be `right` for this fixture.
+/// its first line says, which must be `right` for this fixture. The program
+/// `control_<...>` of a fixture moves and is right: it shows that the run
+/// published, so that nothing of another program is a result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
+    let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
+    assert!(programs.iter().any(moved) || programs.iter().all(changed), "{tag}: no control");
     let root = test_root(&format!("wp609-{tag}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -195,7 +202,8 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
             .filter_map(|l| l.strip_prefix("+++ "))
             .map(|l| l.rsplit('/').next().unwrap())
             .collect();
-        let published = |p: &Program<'_>| p.files.iter().any(|(f, _)| changed.contains(&f.as_str()));
+        let published =
+            |p: &Program<'_>| p.files.iter().any(|(f, _)| changed.contains(&f.as_str()));
         let after = exits(&root, &programs, Some(&at("vfs.json")), published);
         for (p, exit) in programs.iter().zip(after) {
             if exit != p.after {
@@ -219,4 +227,46 @@ fn moved(p: &Program<'_>) -> bool {
 /// The program is published and does something else: a known wrong image.
 fn changed(p: &Program<'_>) -> bool {
     p.after.is_some_and(|after| after != p.before)
+}
+
+#[test]
+fn a_row_on_an_entity_rejects() {
+    check("entity", include_str!("derived_rows/entity.txt"), kept);
+}
+
+#[test]
+fn an_emitted_entity_of_one_image_rejects() {
+    check("one-image", include_str!("derived_rows/one_image.txt"), kept);
+}
+
+#[test]
+fn an_indeterminate_entity_rejects() {
+    check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
+}
+
+#[test]
+fn changed_lookup_records_alone_do_not_reject() {
+    check("lookup", include_str!("derived_rows/lookup_records.txt"), moved);
+}
+
+/// Published wrong by the site ladders only, before WP-609.
+#[test]
+fn programs_of_the_standard_library_keep_their_meaning_and_move() {
+    check("library", include_str!("derived_rows/standard_library.txt"), moved);
+}
+
+/// What the rule costs: these programs would mean the same after the move.
+#[test]
+fn known_lost_moves() {
+    check("lost", include_str!("derived_rows/lost_moves.txt"), kept);
+    check("lost-wp616", include_str!("derived_rows/lost_indeterminate.txt"), kept);
+}
+
+/// Images that no row on an entity stops. A package that cures one moves its
+/// programs to the fixture of what then holds.
+#[test]
+fn known_wrong_publications() {
+    check("wrong-wp611", include_str!("derived_rows/wrong_local_bodies.txt"), changed);
+    check("wrong-wp616", include_str!("derived_rows/wrong_indeterminate.txt"), changed);
+    check("wrong", include_str!("derived_rows/wrong_known.txt"), changed);
 }

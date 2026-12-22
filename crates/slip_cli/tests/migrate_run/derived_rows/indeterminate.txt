@@ -1,0 +1,3 @@
+The digest does not cover the entity that changes (`~L() = default` in a
+local class, a closure in a template's signature, an array of variable
+length): its row is `indeterminate`, not `changed`, and rejects.

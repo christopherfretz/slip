@@ -1,0 +1,2 @@
+Known wrong until WP-611: the body of a member of a local class changes, and
+no row on an entity says so.
