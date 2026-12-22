@@ -3136,6 +3136,9 @@ mod split_moving_declarators;
 #[path = "migrate_run/unwritten_roots.rs"]
 mod unwritten_roots;
 
+#[path = "migrate_run/zz_review_406r3.rs"]
+mod zz_review_406r3;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
