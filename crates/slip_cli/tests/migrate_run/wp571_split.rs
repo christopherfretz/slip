@@ -205,12 +205,12 @@ namespace legacy { int z() { return 0; } int keep() { return 0; } }
 #[test]
 #[cfg(target_os = "linux")]
 fn wp571_the_next_image_names_the_unlisted_movers() {
-    let list =
+    let hundred =
         |text: &str| -> String { (0..100).map(|n| text.replace('#', &n.to_string())).collect() };
     let mut main = format!(
         "#define OPEN namespace legacy\n#define BOTH(N) OPEN {{ {}}} namespace N {{ {}}}\nBOTH(legacy)\n",
-        list("void f#(); "),
-        list("void f#() {} "),
+        hundred("void f#(); "),
+        hundred("void f#() {} "),
     );
     for i in 0..5 {
         write!(
@@ -228,9 +228,9 @@ fn wp571_the_next_image_names_the_unlisted_movers() {
         panic!("{:?}", run.summary)
     };
     let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
-    let [listed, overflow, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
+    let [listed, rest, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
     assert_eq!(rows(listed, "refutations").len(), 64);
-    assert!(!rows(overflow, "refutations").is_empty());
+    assert!(!rows(rest, "refutations").is_empty());
     assert!(rows(last, "refutations").is_empty());
     let id = |v, name| Digest::from_hex(get_str(v, name).unwrap()).unwrap();
     let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
