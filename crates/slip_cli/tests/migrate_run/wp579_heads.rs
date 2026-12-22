@@ -469,8 +469,8 @@ fn wp579_a_definition_moved_alone_is_refuted() {
 /// Every file which reads the moved definition fails to parse, so no reader
 /// can report the declaration left behind and WP-571's rule has nothing to
 /// act on. No error leads to the entity. The run withdraws every edit: nothing
-/// is published, and `other`, which could move, stays. A later unit pins the
-/// entity in this case. Without ladders planning holds it.
+/// is published, and `other`, which could move, stays. Without ladders planning
+/// holds the entity and `other` moves.
 #[test]
 fn wp579_no_reader_parses_the_moved_definition() {
     let class = "namespace legacy { class S { public: int a = 3; }; }\n";
