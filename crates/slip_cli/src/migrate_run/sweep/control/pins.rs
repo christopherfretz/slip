@@ -73,33 +73,7 @@ pub(super) enum Next {
     Finish(Box<Search>),
 }
 
-impl Queue {
-    pub(super) fn target(&self) -> Option<Keys> {
-        let batch = self.pending.last()?;
-        Some(
-            self.kept
-                .iter()
-                .copied()
-                .chain(batch.iter().flat_map(|f| f.keys.iter().copied()))
-                .collect(),
-        )
-    }
-
-    fn candidates(&self, table: &Physical, requested: BTreeMap<Keys, Family>) -> Vec<Family> {
-        let mut unique = BTreeMap::<Keys, Family>::new();
-        for (seeds, request) in requested {
-            let keys = table.pin_family(&seeds, &self.original, &self.atomic);
-            if keys.is_empty() {
-                continue;
-            }
-            let f = unique.entry(keys.clone()).or_default();
-            f.keys = keys;
-            f.requesters.extend(request.requesters);
-            f.causes.extend(request.causes);
-        }
-        unique.into_values().collect()
-    }
-}
+mod queue;
 
 fn list(keys: &Keys) -> Value {
     Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect())
@@ -407,7 +381,7 @@ impl Engine<'_, '_> {
             }
             if !regressed.is_empty() {
                 decision = "regression";
-                if batch.len() == 1 && !batch[0].grown {
+                if batch.len() == 1 {
                     answer.evidence.frame.restore(self.p);
                     growth = self.subjects(&answer, &regressed).into_keys().flatten().collect();
                 }
@@ -435,56 +409,23 @@ impl Engine<'_, '_> {
         }
         self.pins.tried.insert(target.clone());
         if decision != "kept" {
-            self.split_or_grow(batch, growth);
+            self.pins.split_or_grow(
+                self.context.table,
+                &mut self.retreat_report.pins,
+                batch,
+                growth,
+            );
         }
         Ok(self.next_map(search, &target))
-    }
-
-    fn split_or_grow(&mut self, mut batch: Vec<Family>, mut growth: Keys) {
-        if batch.len() > 1 {
-            let tail = batch.split_off(batch.len().div_ceil(2));
-            self.pins.pending.push(tail);
-            self.pins.pending.push(batch);
-        } else if !growth.is_empty() {
-            let mut family = batch.pop().unwrap();
-            growth.extend(&family.keys);
-            let keys =
-                self.context.table.pin_family(&growth, &self.pins.original, &self.pins.atomic);
-            if keys == family.keys {
-                return;
-            }
-            family.keys = keys;
-            family.grown = true;
-            family.causes.insert("regression");
-            if family.keys.len() as u64 > self.pins.cap {
-                self.retreat_report.pins.push(family.event(
-                    "closure_over_cap",
-                    self.pins.cap,
-                    None,
-                    &BTreeSet::new(),
-                    &Readers::new(),
-                ));
-            } else {
-                self.pins.pending.push(vec![family]);
-            }
-        }
     }
 
     fn next_map(&mut self, search: Search, current: &Keys) -> Next {
         let rejected = search.control.as_ref().unwrap().rejected();
         let budget = self.basis.args.judge_rounds;
-        while !rejected.is_empty() && search.judgments + 1 < budget {
-            let Some(batch) = self.pins.pending.last_mut() else { break };
-            batch.retain(|f| {
-                !f.requesters.is_disjoint(&rejected) && !f.keys.is_subset(&self.pins.kept)
-            });
-            if !batch.is_empty()
-                && let Some(next) = self.pins.target()
-                && !self.pins.tried.contains(&next)
-            {
-                return Next::Replan(Box::new(search), next);
-            }
-            self.pins.pending.pop();
+        if search.judgments + 1 < budget
+            && let Some(next) = self.pins.take_ready(&rejected)
+        {
+            return Next::Replan(Box::new(search), next);
         }
         if self.pins.kept == *current {
             Next::Finish(Box::new(search))

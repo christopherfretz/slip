@@ -65,3 +65,66 @@ fn wp552_alternative_live_bringer_needs_no_operator_pin() {
     assert_eq!(table.pin_family(&seed, &movers, &[]), seed);
     assert_eq!(table.pin_family(&Keys::from([a, b]), &movers, &[]), movers);
 }
+
+fn requested(keys: &[Digest], reader: u8) -> Family {
+    Family {
+        keys: keys.iter().copied().collect(),
+        requesters: Readers::from([[reader; 32]]),
+        ..Family::default()
+    }
+}
+
+#[test]
+fn wp552_a_second_regression_declines_the_grown_family() {
+    let [a, b, c] = std::array::from_fn(|i| Digest([i as u8; 32]));
+    let mut queue = Queue { original: Keys::from([a, b, c]), cap: 3, ..Queue::default() };
+    let table = Physical::default();
+    let mut events = vec![];
+    let failed = Readers::from([[1; 32]]);
+    let mut batch = vec![requested(&[a], 1)];
+    let mut trials = vec![];
+    for growth in [b, c] {
+        trials.push(batch[0].keys.clone());
+        queue.tried.insert(batch[0].keys.clone());
+        queue.split_or_grow(&table, &mut events, batch, Keys::from([growth]));
+        let Some(next) = queue.take_ready(&failed) else { break };
+        batch = queue.pending.pop().unwrap();
+        assert_eq!(batch[0].keys, next);
+    }
+    assert_eq!(trials, [Keys::from([a]), Keys::from([a, b])]);
+    assert!(queue.pending.is_empty());
+    assert!(events.is_empty());
+    assert!(!queue.tried.contains(&Keys::from([a, b, c])));
+}
+
+#[test]
+fn wp552_a_refuted_set_cannot_return_through_another_request() {
+    let [a, b, c] = std::array::from_fn(|i| Digest([i as u8; 32]));
+    let mut queue = Queue {
+        original: Keys::from([a, b, c]),
+        cap: 3,
+        tried: BTreeSet::from([Keys::from([a, b])]),
+        pending: vec![vec![requested(&[c], 2)]],
+        ..Queue::default()
+    };
+    queue.split_or_grow(
+        &Physical::default(),
+        &mut vec![],
+        vec![requested(&[b], 1)],
+        Keys::from([a]),
+    );
+    assert_eq!(queue.take_ready(&Readers::from([[1; 32], [2; 32]])), Some(Keys::from([c])));
+}
+
+#[test]
+fn wp552_bisection_never_tries_the_harmful_member_alone() {
+    let [a, b, c, d] = std::array::from_fn(|i| Digest([i as u8; 32]));
+    let mut queue = Queue { original: Keys::from([a, b, c, d]), cap: 2, ..Queue::default() };
+    let batch = vec![requested(&[a, b], 1), requested(&[c, d], 2)];
+    let failed = Readers::from([[1; 32], [2; 32]]);
+    queue.split_or_grow(&Physical::default(), &mut vec![], batch, Keys::from([c]));
+    assert_eq!(queue.take_ready(&failed), Some(Keys::from([a, b])));
+    queue.pending.pop();
+    queue.kept.extend([a, b]);
+    assert_eq!(queue.take_ready(&failed), Some(Keys::from([a, b, c, d])));
+}
