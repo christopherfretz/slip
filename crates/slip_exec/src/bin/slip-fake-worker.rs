@@ -130,6 +130,7 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        coverage: None,
         base_image: (job.phase == slip_model::Phase::Map).then_some(job.base_image).flatten(),
     }
 }

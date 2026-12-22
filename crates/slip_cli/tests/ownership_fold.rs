@@ -926,6 +926,7 @@ fn synthetic_shard_with(
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

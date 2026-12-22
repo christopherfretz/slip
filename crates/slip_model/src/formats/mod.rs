@@ -44,6 +44,7 @@ mod causes;
 mod cmdline_skipped;
 mod common;
 mod consulted;
+mod coverage;
 mod declared;
 mod digests;
 mod edits;

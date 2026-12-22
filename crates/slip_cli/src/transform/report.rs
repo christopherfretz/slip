@@ -681,6 +681,7 @@ mod tests {
         // Pre-image of dep.h had "void f(); void x() { f(); }\n" (28 bytes),
         // edited to "void long_name(); void x() { f(); }\n" (36 bytes): the
         // second `f` shifts from pre byte 21 (1:22) to post byte 29 (1:30).
+            coverage: None,
         let post_bytes = b"void long_name(); void x() { f(); }\n";
         let post_digest = store.publish_blob(post_bytes).unwrap();
         let pre_digest = slip_model::hash::content_digest(b"void f(); void x() { f(); }\n");

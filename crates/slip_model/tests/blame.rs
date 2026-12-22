@@ -107,6 +107,7 @@ fn verify_shard(blame: Option<Blame>) -> Shard {
         blame,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     }
 }
 

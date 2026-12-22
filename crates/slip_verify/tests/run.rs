@@ -145,6 +145,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -195,6 +196,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         blame: None,
         one_sided_derived: None,
         base_image: None,
+        coverage: None,
     };
     s.validate().expect("a valid shard");
     s

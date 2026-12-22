@@ -219,6 +219,29 @@ pub struct Shard {
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.
     pub base_image: Option<Digest>,
+    /// Section 16 (critical): the overlay's edit spans this observer's front
+    /// end compiled (`spec/verify.md` §7.4, WP-545). Only for phase `Verify`
+    /// and status `Ok`, never empty.
+    pub coverage: Option<Coverage>,
+}
+
+/// Section 16 (`coverage`) of a verify shard: strictly ascending by file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub files: Vec<FileCover>,
+}
+
+/// The edit spans of one overlay file, by their index in
+/// [`crate::overlay::OverlayFile::edit_spans`]. Both lists are strictly
+/// ascending and one of them is not empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileCover {
+    /// Index into the overlay's `files`.
+    pub file: u64,
+    /// Spans whose pre range was compiled in the pre-image.
+    pub pre: Vec<u64>,
+    /// Spans whose post range was compiled in the post-image.
+    pub post: Vec<u64>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

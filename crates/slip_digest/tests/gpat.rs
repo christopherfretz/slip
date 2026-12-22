@@ -724,6 +724,7 @@ fn fold_results(
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");
