@@ -999,6 +999,27 @@ fn wp583_a_refuted_compound_is_not_compounded_again() {
     assert_eq!(out.control.unwrap().image.bits, 0);
 }
 
+/// What a driver adds to a refuted unit is no way around the ban on pins.
+#[test]
+fn wp583_a_pin_is_not_available_as_an_extra_repair() {
+    let pin = Delta::Insert { kind: "hard_pin", anchor: [1; 32], text: [1; 32] };
+    for (extra, rounds) in [(insert(1), 2), (pin.clone(), 1)] {
+        let mut lab = Lab::new(
+            |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(bits & 1 != 0, 0, bits)),
+                    (digest(1), reader(bits == 0, 0, bits)),
+                ])
+            },
+            vec![vec![unit(0)]],
+        );
+        lab.compounds = vec![Unit::one(extra)];
+        let out = lab.go();
+        assert_eq!(out.generations.len(), rounds);
+        assert!(out.ledger.history.iter().all(|(deltas, _)| !deltas.contains(&pin)));
+    }
+}
+
 /// A check that comes back rejected reconciles nothing, whatever it is
 /// called.
 #[test]

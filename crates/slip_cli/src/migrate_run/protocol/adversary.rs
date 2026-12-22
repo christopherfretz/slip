@@ -49,6 +49,8 @@ struct Script {
     shots: Vec<Shot>,
     forever: Option<Box<dyn Fn(usize) -> Option<Shot>>>,
     offer: fn(usize) -> Unit,
+    /// The answer to the first one-reader check. Later ones are `Rejected`.
+    retry: Option<Retry<(Digest, bool)>>,
     generation: usize,
     judged: Vec<ImageId>,
 }
@@ -81,7 +83,7 @@ impl Driver for Script {
         _: Digest,
         _: &Judgment<(Digest, bool)>,
     ) -> Result<Retry<(Digest, bool)>, &'static str> {
-        Ok(Retry::Rejected)
+        Ok(self.retry.take().unwrap_or(Retry::Rejected))
     }
     fn propose(
         &mut self,
@@ -109,10 +111,34 @@ impl Driver for Script {
     }
 }
 
-fn play(first: Shot, shots: Vec<Shot>) -> (Outcome<Shot, (Digest, bool)>, Script) {
-    let mut script = Script { shots, forever: None, offer: fresh, generation: 0, judged: vec![] };
+type Played = (Outcome<Shot, (Digest, bool)>, Script);
+
+fn play_with(first: Shot, shots: Vec<Shot>, retry: Option<Retry<(Digest, bool)>>) -> Played {
+    let mut script =
+        Script { shots, forever: None, offer: fresh, retry, generation: 0, judged: vec![] };
     let out = run(&mut script, first, Readers::from([digest(0)]), 40).unwrap();
     (out, script)
+}
+fn play(first: Shot, shots: Vec<Shot>) -> Played {
+    play_with(first, shots, None)
+}
+
+/// Advertised as `id`, judged under the declaration `judged`.
+fn renamed(id: ImageId, judged: u32, accepted: &[bool]) -> Shot {
+    Shot { judged: digest(judged), ..shot(id, accepted) }
+}
+/// The readers open a file that no image changes, so a rejection leads to a
+/// one-reader check.
+fn elsewhere(mut shot: Shot) -> Shot {
+    for reader in shot.readers.values_mut() {
+        reader.inputs = Rc::new(BTreeSet::from([b"b".to_vec()]));
+    }
+    shot
+}
+/// The check of reader 0 accepts it.
+fn put_right() -> Option<Retry<(Digest, bool)>> {
+    let reader = elsewhere(shot(id(0, 0), &[true])).readers.remove(&digest(0)).unwrap();
+    Some(Retry::Reconciled { reader, evidence: (digest(0), true) })
 }
 
 /// The third image is judged under the identity of the first trial, which
@@ -164,6 +190,104 @@ fn wp583_the_same_answer_twice_ends_nothing() {
     assert_eq!(out.generations[1].trials[0].declined, Some("unchanged"));
     assert_eq!(out.stop, Stop::Published);
     assert_eq!(out.control.unwrap().id, id(1, 0));
+}
+
+/// Every pair of an older and a fresh answer under one identity, on an
+/// accepted and on a rejected first image, with and without another image
+/// between them. Any difference ends the search: verdict, rows or gate.
+#[test]
+fn wp583_two_answers_under_one_identity_agree_in_full_or_end_the_search() {
+    // The verdict, the row and the gate.
+    let kinds = [(true, 0, true), (false, 1, true), (false, 2, true), (true, 0, false)];
+    let answer = |mut shot: Shot, (accepted, row, gate): (bool, u32, bool)| {
+        let reader = shot.readers.get_mut(&digest(0)).unwrap();
+        reader.accepted = accepted;
+        reader.rows = (!accepted).then(|| digest(row)).into_iter().collect();
+        shot.gate = gate;
+        shot
+    };
+    for case in 0..64_usize {
+        let (first, between) = (case & 1 != 0, case & 2 != 0);
+        let (old, fresh) = (case >> 2 & 3, case >> 4);
+        let mut shots = vec![answer(shot(id(1, 0), &[true]), kinds[old])];
+        if between {
+            shots.push(shot(id(2, 0), &[true]));
+        }
+        shots.push(answer(renamed(id(1, 7), 0, &[true]), kinds[fresh]));
+        let (out, _) = play(answer(shot(id(0, 0), &[true]), (first, 5, true)), shots);
+        let name = format!("first {first}, between {between}, {old} then {fresh}");
+        assert_eq!(out.forward_stop == "judgments_disagreed", old != fresh, "{name}");
+        if old != fresh {
+            assert_ne!(out.stop, Stop::Published, "{name}");
+        } else if out.stop == Stop::Published {
+            assert!(old == 0 || out.control.unwrap().id != id(1, 0), "{name}");
+        }
+    }
+}
+
+/// One of the two answers also has a rejection by a reader outside the set.
+/// They differ, whichever of the two has it, and nothing is published.
+#[test]
+fn wp583_an_unlisted_rejection_in_either_of_two_answers_is_a_contradiction() {
+    let with = [true, false];
+    // The control's identity again, now with the rejection.
+    let fresh = play(shot(id(1, 0), &[true]), vec![renamed(id(1, 7), 0, &with)]);
+    // A refused trial's identity again, now without it.
+    let older =
+        play(shot(id(0, 0), &[true]), vec![shot(id(1, 0), &with), renamed(id(1, 7), 0, &[true])]);
+    for (out, _) in [fresh, older] {
+        assert_eq!((out.stop, out.forward_stop), (Stop::Rejected, "judgments_disagreed"));
+        assert_eq!(out.failure_readers, Readers::from([digest(1)]));
+    }
+}
+
+/// The readers that the control rejects are named beside the reader whose
+/// two answers differ.
+#[test]
+fn wp583_a_contradicted_search_names_the_controls_rejected_readers_too() {
+    let (out, _) = play(
+        shot(id(0, 0), &[true, false]),
+        vec![shot(id(1, 0), &[true, false]), renamed(id(1, 7), 0, &[false, false])],
+    );
+    assert_eq!(out.forward_stop, "judgments_disagreed");
+    assert_eq!(out.failure_readers, Readers::from([digest(0), digest(1)]));
+}
+
+/// A one-reader check corrects the answer of record, not only the trial. The
+/// image comes back from the cache accepted, without a second check.
+#[test]
+fn wp583_a_reconciled_answer_is_the_one_the_cache_returns() {
+    let (out, _) = play_with(
+        shot(id(0, 0), &[true]),
+        vec![
+            elsewhere(shot(id(1, 0), &[false])),
+            elsewhere(shot(id(2, 0), &[true])),
+            elsewhere(shot(id(1, 0), &[false])),
+        ],
+        put_right(),
+    );
+    assert_eq!((out.judgments, out.reuses, out.reader_retries), (3, 1, 1));
+    let last = &out.generations[2].trials[0];
+    assert!(last.reused && last.regressed.is_empty());
+    assert_eq!(out.forward_stop, "nothing_to_propose");
+    assert_eq!(out.control.unwrap().id, id(1, 0));
+}
+
+/// A reader that stays rejected is `changed` only if its rows are others.
+#[test]
+fn wp583_a_rejected_reader_with_the_same_rows_is_not_changed() {
+    for row in [1, 2] {
+        let mut images = [shot(id(0, 0), &[false]), shot(id(1, 0), &[false])];
+        for (image, row) in images.iter_mut().zip([1, row]) {
+            image.readers.get_mut(&digest(0)).unwrap().rows = Readers::from([digest(row)]);
+        }
+        let [first, next] = images;
+        let (out, _) = play(first, vec![next]);
+        let trial = &out.generations[0].trials[0];
+        assert!(trial.regressed.is_empty() && trial.improved.is_empty());
+        assert_eq!(trial.changed.contains(&digest(0)), row != 1);
+        assert_eq!(out.control.unwrap().id, id(1, 0), "the trial passes either way");
+    }
 }
 
 /// The judge answers for a command outside the fixed set and rejects it. In
@@ -228,6 +352,7 @@ fn wp583_rounds_without_a_judgment_come_to_an_end() {
                 shots: vec![image(1, ok)],
                 forever: Some(Box::new(move |n| forever(n, ok))),
                 offer: fresh,
+                retry: None,
                 generation: 0,
                 judged: vec![],
             };
@@ -258,6 +383,7 @@ fn wp583_the_same_units_in_turn_or_again_after_refutation_end_at_once() {
             shots: vec![shot(id(1, 0), &[true, false])],
             forever: Some(Box::new(move |_| refuted.then(|| shot(id(2, 0), &[false, false])))),
             offer: if refuted { |n| fresh(n.min(2)) } else { |n| fresh(n % 2) },
+            retry: None,
             generation: 0,
             judged: vec![],
         };
@@ -278,6 +404,7 @@ fn wp583_a_judgment_starts_the_count_of_empty_rounds_again() {
         shots: vec![],
         forever: Some(Box::new(|n| (n % 8 == 7).then(|| shot(id(n as u32, 0), &[n >= 39])))),
         offer: fresh,
+        retry: None,
         generation: 0,
         judged: vec![],
     };
