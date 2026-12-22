@@ -13,6 +13,8 @@
 mod common;
 #[path = "spelling/expansion.rs"]
 mod expansion;
+#[path = "spelling/zz_review_549.rs"]
+mod zz_review_549;
 
 use slip_digest::query::Keys;
 use slip_digest::spelling::{
