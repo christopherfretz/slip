@@ -300,7 +300,7 @@ pub(crate) fn verify_pass(
         worker.args.push("--closed-world".into());
     }
     if let Some(evidence) = &mut evidence {
-        evidence.clear();
+        **evidence = crate::verify_diagnostics::Evidence::new();
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
@@ -487,6 +487,9 @@ fn collect_ladder(
         })
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
+        evidence.observe(
+            bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id)),
+        );
         if !verdict.findings.is_empty()
             && let Some((s, id)) = bound
         {
@@ -500,7 +503,7 @@ fn collect_ladder(
     let data = bound
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
-    evidence.insert(observer, data);
+    evidence.diagnosed.insert(observer, data);
 }
 
 // The in-process planner needs every made key for repair. Standalone
@@ -969,6 +972,7 @@ mod tests {
             line: 1,
             column: 99,
             source: Some(SourcePoint {
+                directive: Some((12, true)),
                 offset,
                 buffer: Content { size: 50, content: Digest([byte; 32]) },
             }),
@@ -1044,6 +1048,7 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
+            openings: BTreeMap::from([("legacy".into(), (b"/s/a.cpp".to_vec(), 2))]),
             cut_short: false,
             diagnostics: vec![
                 Diagnostic { message: "first error".into(), sites: vec![first] },
@@ -1061,7 +1066,7 @@ mod tests {
                 (observer, 0, expected),
                 Some(&mut diagnosed.clone()),
             );
-            evidence.remove(&observer).unwrap()
+            evidence.diagnosed.remove(&observer).unwrap()
         };
         let good = || vec![job(observer, Some(id))];
         let lost = |data: UnitEvidence| {
@@ -1076,7 +1081,13 @@ mod tests {
         lost(read(good(), Binding { overlay: None, ..binding }));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
         lost(read(vec![evicted, job(observer, Some(id))], binding));
+        // An interrupted parse never ran the opening walk. Reject a
+        // contradictory record, but retain its diagnostic sites when
+        // the opening list is correctly empty.
         unit.cut_short = true;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
+        unit.openings.clear();
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         assert_eq!(read(good(), binding), unit);
         unit.diagnostics[0].sites[0].hi = 9;

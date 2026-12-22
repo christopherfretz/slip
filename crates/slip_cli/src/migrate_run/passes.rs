@@ -455,12 +455,13 @@ pub fn gate(
     let round = driver.take_gate_round()?;
     let sites = slip_verify::run::migration::final_sites(overlay)
         .ok_or_else(|| Failure::Input("invalid final spelling scope".into()))?;
+    let mut placement = crate::verify_diagnostics::Evidence::new();
     let (report, checked, _) = basis.compare(
         round,
         (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
         (declared, decl),
         &sites,
-        Some(&mut crate::verify_diagnostics::Evidence::new()),
+        Some(&mut placement),
         err,
     )?;
     let mut verdict =
@@ -495,10 +496,11 @@ pub fn gate(
             points.push((s.file as usize, s.lo, true));
         }
     }
-    Ok(Gate { id, clean, verdict, points })
+    Ok(Gate { placement, id, clean, verdict, points })
 }
 
 pub(super) struct Gate {
+    pub placement: crate::verify_diagnostics::Evidence,
     pub id: Digest,
     pub clean: bool,
     pub verdict: super::publication::Verdict,

@@ -23,7 +23,9 @@ pub struct Physical {
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
     pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
-    /// Units with a file-scope qualified declaration outside any root.
+    /// Classes whose text declares the friend, for the write audit only.
+    pub friend_writers: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// File-scope qualified declarations and the units tied to their text.
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
@@ -31,6 +33,8 @@ pub struct Physical {
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
+    /// Each using-directive extent maps to its nomination and content key.
+    pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -299,6 +303,24 @@ impl Physical {
                 })
                 .or_insert(anchors);
         }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                self.directives.entry(path).or_default().entry(extent).or_default().insert((
+                    d.uv()?,
+                    d.uv()?,
+                    d.digest()?,
+                    d.bool()?,
+                ));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let (friend, class) = (d.digest()?, d.digest()?);
+                self.friend_writers.entry(friend).or_default().insert(class);
+            }
+        }
         d.finish()
     }
 
@@ -366,4 +388,54 @@ impl Physical {
         }
         counts
     }
+}
+
+#[test]
+fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
+    let friend = Digest([1; 32]);
+    let a = Digest([2; 32]);
+    let b = Digest([3; 32]);
+    let mut table = Physical::default();
+    for class in [a, b, a] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(0).count(1).digest(&friend).digest(&class);
+        table.add_written(survey.as_bytes()).unwrap();
+    }
+    assert_eq!(table.friend_writers[&friend], BTreeSet::from([a, b]));
+    assert_eq!(table.close([friend]), BTreeSet::from([friend]));
+    assert_eq!(table.close([a]), BTreeSet::from([a]));
+    assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
+}
+
+#[test]
+fn wp500_written_empty_directives_and_no_friends_roundtrip() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0);
+    let mut table = Physical::default();
+    table.add_written(survey.as_bytes()).unwrap();
+    assert!(table.directives.is_empty());
+    assert!(table.friend_writers.is_empty());
+}
+
+#[test]
+fn wp500_written_rejects_partial_directive_and_friend_tails() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(1).bytes(b"file").uv(0).uv(23).uv(16).uv(22).digest(&Digest([1; 32]));
+    assert!(Physical::default().add_written(survey.as_bytes()).is_err());
+    survey.bool(true).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let mut bytes = survey.into_bytes();
+    Physical::default().add_written(&bytes).unwrap();
+    bytes.pop();
+    assert!(Physical::default().add_written(&bytes).is_err());
+}
+
+#[test]
+fn wp500_written_rejects_trailing_bytes_after_friends() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let n = survey.as_bytes().len();
+    survey.u8(0);
+    let error = Physical::default().add_written(survey.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, slip_model::wire::ErrorKind::Malformed);
+    assert_eq!(error.offset, n);
 }

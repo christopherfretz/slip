@@ -477,7 +477,14 @@ pub(crate) fn fold(
     // Judge-generated insertion proposals share the exact map's file
     // table and the usual insertion checks, without changing its basis id.
     if let Some(ladders) = ctx.shards.site_ladders() {
-        for site in ladders.body_claims(shard.observer) {
+        let directives = ladders.nominations.iter().filter_map(|(site, &reader)| {
+            (reader == shard.observer).then_some((site, slip_model::edits::tiers::T0))
+        });
+        for (site, tier) in ladders
+            .body_claims(shard.observer)
+            .map(|site| (site, slip_model::edits::tiers::T2))
+            .chain(directives)
+        {
             let ladder = &ladders.sites[&crate::ladder::Site::Range(site.clone())];
             let f = shard
                 .inputs
@@ -510,7 +517,7 @@ pub(crate) fn fold(
                 Key::Claim { site: site.clone(), entry: Entry::Claim { stance, pieces } },
                 Val::Claim(ClaimVal {
                     subjects: ladder.subjects.iter().copied().collect(),
-                    tiers: slip_model::edits::tiers::T2,
+                    tiers: tier,
                     macro_site: None,
                     reason: Reason::None,
                     notes: vec![],

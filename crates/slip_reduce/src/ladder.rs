@@ -366,6 +366,9 @@ impl Ladder {
 pub struct Ladders {
     /// Exactly one input shard contributes the claim for a joined body token.
     pub bodies: BTreeMap<Range, Digest>,
+    /// A judge-created nomination has one contributing input. Its
+    /// directive is not a declaration to withdraw with a namespace.
+    pub nominations: BTreeMap<Range, Digest>,
     /// Insertion slots added by a judge repair. These are run through
     /// ordinary insertion reduction and geometry on each application.
     pub(crate) repairs: BTreeSet<Insertion>,

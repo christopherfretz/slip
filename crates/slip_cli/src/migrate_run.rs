@@ -185,6 +185,7 @@ struct RoundSummary {
     placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     ladder_report: Option<Value>,
+    rung_zero_findings: BTreeMap<Digest, (usize, usize)>,
     /// WP-250: the publication gate's reading of a stop's image.
     publication: Option<GateRecord>,
     fold_error: Option<String>,
@@ -258,6 +259,7 @@ type HeadObligations = BTreeSet<(Vec<u8>, u64, Vec<u8>, Digest)>;
 #[derive(Clone, Debug, Default)]
 struct UnitRound {
     round: u64,
+    withdrawal_start: Option<u64>,
     refusal_reasons: BTreeSet<String>,
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
@@ -721,6 +723,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wrap_causes: BTreeMap::new(),
                     placement_assumptions: BTreeMap::new(),
                     ladder_report: None,
+                    rung_zero_findings: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     publication: None,
                     fold_error: Some(reason.clone()),
@@ -1068,7 +1071,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &basis,
                 id,
                 &mut offers,
-                &fold_out.mover_units,
+                &fold_out,
                 repairs::Context { table, rule: &rule },
                 |extra, created| {
                     build_declared_with_repairs(
@@ -1224,6 +1227,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let all_movers = (result.stop == "base_verified")
                 .then(|| fold_out.mover_units.iter().copied().collect());
             let provisional = fold_out.mover_units.len();
+            if let Value::Object(fields) = &mut result.report {
+                fields.push(("plan_movers".into(), json_u64(provisional as u64)));
+                fields.push(("plan_stayers".into(), json_u64(fold_out.stayer_units.len() as u64)));
+            }
             let mut reported = match sweep::record_sides(fold_out, &result, &mut pinned_by, err) {
                 Ok(checked) => checked,
                 Err(code) => return Ok(code),
@@ -1233,12 +1240,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_created = result.created;
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
-            let held = (provisional - reported.mover_units.len()) as u64;
+            let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
                 if let Some(t) = tracks.iter_mut().find(|t| t.observer == row.observer) {
-                    t.refuse(publication::FROZEN_CAUSE.into());
+                    t.refuse(row.failure.cause.clone());
+                    if row.failure.cause == publication::WITHDRAWAL_CASCADE {
+                        t.rounds.last_mut().expect("current map").withdrawal_start =
+                            result.withdrawal_start;
+                    }
                 }
             }
             let mut rs = RoundSummary {
@@ -1259,6 +1270,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
+                rung_zero_findings: result.census.findings,
                 placement_assumptions,
                 indeterminate,
                 h_violation,
@@ -1858,6 +1870,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wrap_causes: counts.wrap_causes,
             placement_assumptions,
             ladder_report: None,
+            rung_zero_findings: BTreeMap::new(),
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             publication: gate,
             fold_error: None,
@@ -1957,7 +1970,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "verify_rejected".clone_into(&mut final_stop_reason);
             }
         }
+        if checked.clean
+            && let Some(fold) = &mut final_fold
+        {
+            census::recount(fold, &checked.placement);
+        }
         if let Some(last) = rounds.last_mut() {
+            // The last round now reports the T(0) comparison. Its
+            // placement evidence may differ from the banked pass.
+            if checked.clean
+                && let Some(Value::Object(fields)) = &mut last.ladder_report
+                && let Some((_, missing)) =
+                    fields.iter_mut().find(|(k, _)| k == "placement_missing")
+            {
+                *missing = Value::Bool(checked.placement.missing);
+            }
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
             last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
             last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
@@ -2181,6 +2208,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");
         }
+        let census = stayer_census(fold, &pinned_by);
+        census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
@@ -2198,6 +2227,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.site_ladders
+        && unpublished.is_none()
+        && let Some(guards) = rounds
+            .last()
+            .and_then(|r| r.ladder_report.as_ref())
+            .and_then(|r| r.get("guards"))
+            .and_then(Value::as_array)
+            .filter(|guards| !guards.is_empty())
+    {
+        let _ = writeln!(out, "{} namespace guard(s)", guards.len());
+        for item in guards {
+            let field = |key| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let lo = item.get("lo").and_then(Value::as_u64).unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "{}:{lo} directive {} guard {}",
+                field("file"),
+                field("directive"),
+                field("namespace")
+            );
+        }
+    }
     placement_report.write_excluded(out);
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
@@ -3837,7 +3888,10 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
-        ("stayer_census", census_json(final_fold, pinned_by, unpublished)),
+        (
+            "stayer_census",
+            census::summary(final_fold, unpublished, pinned_by, rounds, site_ladders),
+        ),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
@@ -3985,17 +4039,6 @@ fn policy_report_json(fold: &FoldOutput, unpublished: Option<&Unpublished<'_>>) 
     Value::Array(entries)
 }
 
-fn census_json(
-    fold: Option<&FoldOutput>,
-    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
-    unpublished: Option<&Unpublished<'_>>,
-) -> Value {
-    unpublished.map_or_else(
-        || fold.map_or(Value::Null, |f| stayer_census(f, pinned_by).json()),
-        |s| s.census(fold).json(),
-    )
-}
-
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
@@ -4014,13 +4057,10 @@ fn stayer_census(
     let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
     let mut pinned: BTreeMap<String, u64> = BTreeMap::new();
     for u in &fold.stayer_units {
-        let (rule, arm) = why
-            .get(u)
-            .map_or(("-", "unrecorded"), |w| (w.rule.map_or("-", stay_rule_name), w.arm.as_str()));
-        // The arm without its bracketed per-unit detail (`member[virtual=0,…]`).
-        let arm = arm.split_once('[').map_or(arm, |(a, _)| a);
-        *by_rule.entry(format!("{rule}:{arm}")).or_default() += 1;
-        if (rule, arm) == ("S6", "pin") {
+        let label = census::label(why.get(u).copied(), fold.physical.is_some());
+        let pin = label == "S6:pin";
+        *by_rule.entry(label).or_default() += 1;
+        if pin {
             let class = pinned_by.get(u).filter(|c| !c.is_empty()).map_or_else(
                 || "unattributed".to_owned(),
                 |c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","),
@@ -4120,7 +4160,7 @@ fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {
 }
 
 fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailure>) -> Value {
-    json_obj(vec![
+    let mut fields = vec![
         ("observer", Value::Str(t.observer.to_string())),
         ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
         ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
@@ -4140,7 +4180,11 @@ fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailu
         ("final_map_failed", Value::Bool(t.final_map_failure().is_some())),
         ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
         ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
-    ])
+    ];
+    if let Some(start) = t.rounds.last().and_then(|r| r.withdrawal_start) {
+        fields.push(("withdrawal_start_verify_round", json_u64(start)));
+    }
+    json_obj(fields)
 }
 
 fn unit_round_json(round: &UnitRound) -> Value {

@@ -772,6 +772,10 @@ int other() { return 3; }
         let run = store.latest_run_of_round(&plan, Phase::Map, 1 << 61).unwrap().unwrap();
         assert_eq!(RunRecord::from_bytes(&run).unwrap().jobs.len(), 2);
         assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+        let census = result.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(0), "{census:?}");
+        assert!(get_u64(census, "stayers").unwrap() > 0);
+        assert!(rows(result.get("sides").unwrap(), "movers").is_empty());
         assert_eq!(get_str(&result, "plan_state"), Some("complete"));
         assert!(rows(&result, "changed_files").is_empty());
         assert!(fs::read(root.join("final.patch")).unwrap().is_empty());

@@ -337,10 +337,58 @@ fn pair_with_readers(
 const PICK: &str = "stay legacy::pick\n";
 const SCALAR: &str = "stay legacy::yaml::ScalarTraits\n";
 
+// The converged member spelling earns no pins. The policy-only run
+// is therefore the pre-pinned image. Hold the primary separately to
+// retain the opposite image as a control, never as the oracle.
+fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
+    let run = |policy| {
+        let summary = run_with_options(
+            root,
+            "10",
+            source,
+            policy,
+            files,
+            &["--site-ladders", "--max-rounds", "1"],
+        );
+        capture(root, summary, &[])
+    };
+    let after = run(PICK);
+    let ladder = report(&after.summary);
+    assert!(rows(ladder, "pins").is_empty());
+    assert!(rows(ladder, "replans").is_empty());
+    assert_eq!(rows(ladder, "blame").len(), 3);
+    assert_eq!(get_u64(ladder, "guard_count"), Some(1));
+    assert!(
+        after
+            .patch
+            .contains("+using namespace ::acme; namespace legacy { } using namespace ::legacy;")
+    );
+    assert!(after.patch.contains("+using namespace ::acme::yaml;"));
+    assert!(after.patch.contains("+void acme::yaml::ScalarTraits<bool>::output(bool) {}"));
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    let before = run(PICK);
+    compare(&after, &before);
+    fs::rename(root.join("store"), root.join("before")).unwrap();
+    let forced = run(&format!("{PICK}{SCALAR}"));
+    assert!(
+        forced
+            .patch
+            .contains("+using namespace legacy; namespace acme { } using namespace ::acme;")
+    );
+    assert!(forced.patch.contains("+using namespace ::legacy::yaml;"));
+    assert!(!forced.patch.contains("+++ traits.h"));
+    for reader in rows(&forced.summary, "units") {
+        assert!(rows(reader, "final_refusal_reasons").is_empty());
+    }
+    assert_ne!(forced.patch, after.patch);
+    after
+}
+
+// The macro spelling still exercises the pin and its pre-pinned twin.
 #[test]
-fn wp489_nomination_reader_gets_both_directive_edits() {
-    let root = test_root("wp489-nomination");
-    let source = TRAITS_MEMBER.replace(
+fn wp489_macro_nomination_reader_gets_both_directive_edits() {
+    let root = test_root("wp489-macro-nomination");
+    let source = TRAITS_MACRO_MEMBER.replace(
         "output(bool) {}\n",
         "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
     );
@@ -354,13 +402,44 @@ fn wp489_nomination_reader_gets_both_directive_edits() {
 }
 
 #[test]
+fn wp489_macro_member_and_mover_in_different_readers() {
+    let root = test_root("wp489-macro-member");
+    let files = [
+        ("traits.h", TRAITS_HEADER),
+        ("spare.cpp", "namespace legacy { int spare() { return 42; } }\n"),
+    ];
+    let after = pair(&root, "10", TRAITS_MACRO_MEMBER, &files, PICK, SCALAR);
+    assert_eq!(after.tiers.len(), 2);
+    assert!(after.patch.contains("+++ m.cpp"));
+    assert!(after.patch.contains("+++ spare.cpp"));
+}
+
+#[test]
+fn wp489_nomination_reader_gets_both_directive_edits() {
+    let root = test_root("wp489-nomination");
+    let source = TRAITS_MEMBER.replace(
+        "output(bool) {}\n",
+        "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
+    );
+    let after = directive_pair(&root, &source, &[("traits.h", TRAITS_HEADER)]);
+    // These are the original map's refusals. The independent verdict
+    // and every observer tier were checked on the repaired image above.
+    assert_eq!(
+        rows(&rows(&after.summary, "units")[0], "final_refusal_reasons"),
+        ["declarator_placement_unknown", "directive_visibility_unknown", "rq_unemitted"]
+            .map(|r| Value::Str(r.into()))
+    );
+    assert!(after.patch.contains("+namespace acme { int spare()"));
+}
+
+#[test]
 fn wp489_member_and_mover_in_different_readers() {
     let root = test_root("wp489-member");
     let files = [
         ("traits.h", TRAITS_HEADER),
         ("spare.cpp", "namespace legacy { int spare() { return 42; } }\n"),
     ];
-    let after = pair(&root, "10", TRAITS_MEMBER, &files, PICK, SCALAR);
+    let after = directive_pair(&root, TRAITS_MEMBER, &files);
     assert_eq!(after.tiers.len(), 2);
     assert!(after.patch.contains("+++ m.cpp"));
     assert!(after.patch.contains("+++ spare.cpp"));
