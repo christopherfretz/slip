@@ -328,6 +328,39 @@ fn reconciled_then_judged_again(again: bool, more: bool) -> Played {
     play_with(elsewhere(shot(id(0, 0), &[true])), shots, Some(put_right()))
 }
 
+/// Image 1 is rejected whole and put right by a check of its reader. The
+/// outcome names that reader if image 1 is the control at the end, and not if
+/// the search went on to image 2, published or not.
+#[test]
+fn wp583_a_reconciled_reader_is_named_only_if_its_image_is_the_last_control() {
+    for (later, stop, named) in [
+        (None, Stop::Rejected, true),
+        (Some(true), Stop::Published, false),
+        (Some(false), Stop::GateRejected, false),
+    ] {
+        let mut shots = vec![elsewhere(shot(id(1, 0), &[false]))];
+        shots.extend(later.map(|gate| Shot { gate, ..elsewhere(shot(id(2, 0), &[true])) }));
+        let (out, _) = play_with(elsewhere(shot(id(0, 0), &[true])), shots, Some(put_right()));
+        assert_eq!(out.generations[0].control, Some(id(1, 0)));
+        assert_eq!((out.reader_retries, out.stop), (1, stop));
+        assert_eq!(out.failure_readers.contains(&digest(0)), named);
+        assert_eq!(out.control.unwrap().id, id(if named { 1 } else { 2 }, 0));
+    }
+}
+
+/// Two answers for image 1 differ in the gate alone. The search ends as
+/// `gate_rejected`, also if the control rejects a reader.
+#[test]
+fn wp583_two_answers_that_differ_in_the_gate_alone_end_as_gate_rejected() {
+    for accepted in [true, false] {
+        let again = Shot { gate: false, ..renamed(id(1, 7), 0, &[accepted]) };
+        let (out, _) = play(shot(id(0, 0), &[accepted]), vec![shot(id(1, 0), &[accepted]), again]);
+        assert_eq!((out.stop, out.forward_stop), (Stop::GateRejected, "judgments_disagreed"));
+        assert_eq!(out.control.unwrap().rejected().is_empty(), accepted);
+        assert_eq!(out.failure_readers.is_empty(), accepted);
+    }
+}
+
 /// Rejected, then accepted, are two whole judgments that differ. The fresh
 /// one equals the corrected answer, so the search goes on. It publishes the
 /// next image, which was judged whole, and never image 1 itself.

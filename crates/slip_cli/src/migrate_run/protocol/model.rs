@@ -56,12 +56,14 @@ enum Habit {
     ReadersOpenEveryFile,
     ProjectionsCostNothing,
     UnitsComeAgain,
+    UnitsOfManyParts,
 }
-const HABITS: [Habit; 4] = [
+const HABITS: [Habit; 5] = [
     Habit::Mixed,
     Habit::ReadersOpenEveryFile,
     Habit::ProjectionsCostNothing,
     Habit::UnitsComeAgain,
+    Habit::UnitsOfManyParts,
 ];
 
 #[derive(Clone, Debug)]
@@ -160,7 +162,34 @@ impl Model {
         unit
     }
 
+    /// One to four parts: inserts, steps at two sites and withdrawals of
+    /// either, also of a part of the same unit.
+    fn joint_unit(&mut self) -> Unit {
+        let mut unit = Unit::default();
+        for _ in 0..=self.tape.pick(4) {
+            self.made += 1;
+            let old = self.tape.pick(3) == 0;
+            let n = if old { 1 + self.tape.pick(self.made as usize) as u64 } else { self.made };
+            let insert = Delta::Insert { kind: "import", anchor: d(n), text: d(n) };
+            let step = Delta::Step { site: d(n % 2), write: d(n) };
+            unit.deltas.insert(match self.tape.pick(8) {
+                0..=3 => insert,
+                4 | 5 => step,
+                6 => Delta::Withdraw { target: Box::new(insert) },
+                _ => Delta::Withdraw { target: Box::new(step) },
+            });
+        }
+        if self.tape.pick(3) != 0 {
+            let row = d(1 + self.tape.pick(2) as u64);
+            unit.requesters.insert(d(self.tape.pick(3) as u64), Readers::from([row]));
+        }
+        unit
+    }
+
     fn new_unit(&mut self) -> Unit {
+        if self.habit == Habit::UnitsOfManyParts {
+            return self.joint_unit();
+        }
         let kind = self.tape.pick(if self.rich { 7 } else { 1 });
         self.made += 1;
         let n = self.made;
@@ -354,6 +383,13 @@ struct Reached {
     reconciled_control: u64,
     unlisted: u64,
     changed: u64,
+    /// Refused for a row that came back to a rejected reader, and for nothing
+    /// else.
+    kept_for_a_row: u64,
+}
+
+fn withdraws(unit: &UnitId) -> bool {
+    unit.iter().any(|delta| matches!(delta, Delta::Withdraw { .. }))
 }
 
 fn lost(held: &Raw, now: &Raw) -> Readers {
@@ -479,7 +515,7 @@ fn replay(
                 }
             }
         }
-        let regressed = lost(&held, now);
+        let mut regressed = lost(&held, now);
         reached.unlisted += u64::from(!regressed.is_subset(set));
         if last && failed {
             assert!(!trial.regressed.is_empty() && trial.regressed.is_subset(&regressed), "{name}");
@@ -490,9 +526,18 @@ fn replay(
         let of = |keep: &dyn Fn(&Reader, &Reader) -> bool| -> Readers {
             held.iter().filter(|(r, old)| keep(old, &now[*r])).map(|(r, _)| *r).collect()
         };
+        let withdrawal = trial.units.iter().any(withdraws);
+        assert!(!withdrawal || trial.units.iter().all(withdraws), "{name}: tried with others");
+        let back = |old: &Reader, new: &Reader| {
+            withdrawal && !old.accepted && !new.accepted && !new.rows.is_subset(&old.rows)
+        };
+        reached.kept_for_a_row += u64::from(regressed.is_empty() && !of(&back).is_empty());
+        regressed.extend(of(&back));
         assert_eq!(trial.regressed, regressed, "{name}");
         assert_eq!(trial.improved, of(&|old, new| !old.accepted && new.accepted), "{name}");
-        let changed = of(&|old, new| !old.accepted && !new.accepted && old.rows != new.rows);
+        let changed = of(&|old, new| {
+            !old.accepted && !new.accepted && old.rows != new.rows && !back(old, new)
+        });
         assert_eq!(trial.changed, changed, "{name}");
         reached.changed += u64::from(!changed.is_empty());
         if regressed.is_empty() {
@@ -528,21 +573,22 @@ fn search(tape: Tape, habit: Option<Habit>, budget: u64, reached: &mut Reached) 
     model
 }
 
-/// Random drivers of four habits, with budgets from 0 to 16.
+/// Random drivers of five habits, with budgets from 0 to 16.
 #[test]
 fn wp583_random_drivers_publish_no_wrong_image_and_their_trace_is_true() {
     const SEEDS: u64 = 4_000;
     let mut reached = Reached::default();
     for seed in 1..=SEEDS {
         let tape = Tape::Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x4220_0001 | 1);
-        search(tape, Some(HABITS[(seed % 4) as usize]), seed % 17, &mut reached);
+        search(tape, Some(HABITS[(seed % 5) as usize]), seed % 17, &mut reached);
     }
     let Reached { published_later, contradicted, cut_short, rounds, .. } = reached;
-    let Reached { failed_check, reconciled_control, unlisted, changed, .. } = reached;
+    let Reached { failed_check, reconciled_control, unlisted, changed, kept_for_a_row, .. } =
+        reached;
     for count in [published_later, contradicted, cut_short, rounds] {
         assert!(count > 5, "{reached:?}");
     }
-    for count in [failed_check, reconciled_control, unlisted, changed] {
+    for count in [failed_check, reconciled_control, unlisted, changed, kept_for_a_row] {
         assert!(count > 20, "{reached:?}");
     }
 }

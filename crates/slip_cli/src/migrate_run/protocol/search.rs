@@ -1,8 +1,8 @@
 //! One control, one cache of whole judgments, and a stack of pending halves.
 use super::{
-    BTreeMap, BTreeSet, Control, Decision, Digest, Driver, Files, Generation, ImageId, Judgment,
-    Ledger, Outcome, ROUNDS_WITHOUT_JUDGMENT, Rc, Reader, Readers, Retry, State, Stop, Trial, Unit,
-    UnitId,
+    BTreeMap, BTreeSet, Control, Decision, Delta, Digest, Driver, Files, Generation, ImageId,
+    Judgment, Ledger, Outcome, ROUNDS_WITHOUT_JUDGMENT, Rc, Reader, Readers, Retry, State, Stop,
+    Trial, Unit, UnitId,
 };
 
 type Judged<E> = (ImageId, Rc<Judgment<E>>);
@@ -176,7 +176,11 @@ impl<D: Driver> Search<'_, D> {
             }
             let before = self.out.judgments;
             let mut generation = Generation { proposed: units.clone(), ..Generation::default() };
-            let mut halves = vec![units];
+            // The rule for a withdrawal is stricter, so it is never tried
+            // together with other units. Those go first.
+            let (withdrawals, others): (Vec<_>, Vec<_>) = units.into_iter().partition(withdraws);
+            let mut halves = vec![withdrawals, others];
+            halves.retain(|batch| !batch.is_empty());
             let mut stopped = false;
             while let Some(batch) = halves.pop() {
                 if self.spent() {
@@ -299,7 +303,7 @@ impl<D: Driver> Search<'_, D> {
                 return Ok(false);
             }
         }
-        compare(&control.judgment, &judgment, trial);
+        compare(&control.judgment, &judgment, batch.iter().any(withdraws), trial);
         if trial.regressed.is_empty() {
             self.out.states.push(State::Pass);
             generation.untargeted += self.observe(&judgment);
@@ -360,14 +364,21 @@ fn regressions<'a, E>(
         .map(|(&id, after)| (id, after))
 }
 
+fn withdraws(unit: &Unit) -> bool {
+    unit.deltas.iter().any(|d| matches!(d, Delta::Withdraw { .. }))
+}
+
 /// A reader that stays rejected with other rows is `changed`, not regressed:
-/// a step may fix one error and uncover the next.
-fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, trial: &mut Trial) {
+/// a step may fix one error and uncover the next. A withdrawal
+/// must bring no row back.
+fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, withdrawal: bool, trial: &mut Trial) {
     trial.regressed.extend(regressions(old, new).map(|(id, _)| id));
     for (&id, before) in &old.readers {
         let after = &new.readers[&id];
         if !before.accepted && after.accepted {
             trial.improved.insert(id);
+        } else if withdrawal && !before.accepted && !after.rows.is_subset(&before.rows) {
+            trial.regressed.insert(id);
         } else if !before.accepted && before.rows != after.rows {
             trial.changed.insert(id);
         }
@@ -430,9 +441,11 @@ impl<D: Driver> Search<'_, D> {
                 if solo.is_some_and(|bytes| !changed_input(inputs, bytes, full)) {
                     proof.insert(reader);
                 }
-                // A refused solo projection cannot exonerate this unit.
+                // A refused solo projection cannot exonerate this unit. Nor
+                // can equal bytes if it is alone: a row came back with it.
                 if trial.regressed.contains(&reader)
-                    && solo.is_none_or(|bytes| changed_input(inputs, bytes, base))
+                    && (batch.len() == 1
+                        || solo.is_none_or(|bytes| changed_input(inputs, bytes, base)))
                 {
                     trial.suspects.entry(reader).or_default().insert(unit.deltas.clone());
                 }
