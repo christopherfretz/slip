@@ -49,6 +49,9 @@ pub struct Physical {
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     /// Pre-image lookup paths by physical use and observing reader.
     pub directive_routes: BTreeMap<Range, DirectiveRoutes>,
+    /// Namespace witnesses use all declarations, including those without
+    /// designators. None records a dependency or an unproved moving unit.
+    namespace_units: BTreeMap<Vec<Vec<u8>>, BTreeSet<Option<Digest>>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     /// Namespace lookups by exact pre-image claim extent. The name
@@ -94,6 +97,40 @@ impl Physical {
     /// Name in the survey inventory, including a mover held by the judge.
     pub fn label(&self, key: &Digest) -> Option<&str> {
         self.labels.get(key).map(String::as_str)
+    }
+
+    /// Record the WP-255 namespace evidence at the converged stay set.
+    /// Keep the unit identities so a later pin can invalidate a mover.
+    pub fn record_namespace_units(&mut self, ctx: &super::FoldContext<'_>) {
+        self.namespace_units.clear();
+        let local = ctx
+            .local_entities
+            .iter()
+            .map(|((key, file), info)| (slip_model::migrate::local_unit_key(key, file), info));
+        for (key, info) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
+            let units = self.namespace_units.entry(info.namespace_path.clone()).or_default();
+            if info.ever_dependency || ctx.stay_set.contains_key(&key) {
+                units.insert(None);
+            } else if info.ever_unit {
+                units.insert(Some(key));
+            } else if info.units.is_empty() {
+                units.insert(None);
+            } else {
+                units.extend(info.units.iter().copied().map(Some));
+            }
+        }
+    }
+
+    /// A namespace witness can lose its old view only if there is a mover
+    /// and no stayer in the namespace or any of its descendants.
+    pub fn namespace_moves(&self, path: &[Vec<u8>], moves: &dyn Fn(&Digest) -> bool) -> bool {
+        let mut below = self
+            .namespace_units
+            .range(path.to_vec()..)
+            .take_while(|(p, _)| p.starts_with(path))
+            .flat_map(|(_, units)| units)
+            .peekable();
+        below.peek().is_some() && below.all(|unit| unit.as_ref().is_some_and(moves))
     }
 
     pub(super) fn record_links(

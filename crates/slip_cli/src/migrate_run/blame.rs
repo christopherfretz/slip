@@ -14,7 +14,8 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    DirectiveWitnessRecord, FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit,
+    MembersFact, RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, Site as Mark};
@@ -51,12 +52,14 @@ pub(super) struct Survey {
     units: BTreeMap<Digest, BTreeSet<Digest>>,
 }
 
-/// Positive Kiln lookup evidence from every survey blob of this file.
-/// Unknown witnesses add no positive answer. The judge checks the image.
+/// Kiln lookup evidence from every survey blob of this file. A gap
+/// in one reader cannot be cleared by exact evidence from another.
 #[derive(Default)]
 pub(super) struct DirectiveUses {
     pub keys: BTreeSet<Digest>,
     pub unkeyed: bool,
+    pub unknown: bool,
+    pub namespaces: BTreeSet<Vec<Vec<u8>>>,
 }
 
 impl Survey {
@@ -81,14 +84,13 @@ impl Survey {
                     let uses = self.directive_uses.entry(at).or_default();
                     uses.keys.extend(d.reached);
                     uses.unkeyed |= d.reached_unkeyed;
-                    if let slip_model::migrate::DirectiveWitnessRecord::Exact {
-                        keys,
-                        unkeyed,
-                        ..
-                    } = d.witnesses
-                    {
-                        uses.keys.extend(keys);
-                        uses.unkeyed |= unkeyed;
+                    match d.witnesses {
+                        DirectiveWitnessRecord::Unknown { .. } => uses.unknown = true,
+                        DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => {
+                            uses.keys.extend(keys);
+                            uses.unkeyed |= unkeyed;
+                            uses.namespaces.extend(namespaces);
+                        }
                     }
                 }
             }

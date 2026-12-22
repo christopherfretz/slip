@@ -89,9 +89,12 @@ fn projection(at: &Site, case: Case) -> Projection {
     p
 }
 
-fn exercise(mut case: Case, test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
+fn exercise(case: Case, test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
+    with_table(case, Physical::default(), test);
+}
+
+fn with_table(mut case: Case, mut table: Physical, test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
     let at = site(HEADER, 16, 22);
-    let mut table = Physical::default();
     table
         .directives
         .entry(HEADER.to_vec())
@@ -136,64 +139,7 @@ fn exercise(mut case: Case, test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
     });
 }
 
-// Feed each bit through the stored directive record. No keyed use can
-// account for the block, and neither source can mask a missing sibling.
-fn unkeyed_only(reached: bool, witnessed: bool) {
-    use slip_model::migrate::{
-        DirectiveEntry, DirectiveScope, DirectiveWitnessRecord, DirectivesFact, FactBlob, Facts,
-    };
-    exercise(pair(), |e, at| {
-        let row = DirectivesFact {
-            entries: vec![DirectiveEntry {
-                file_offset: 0,
-                unit_pos: 0,
-                scope: DirectiveScope::Namespace(vec![]),
-                nominated: e.context.rule.from.clone(),
-                reached: vec![],
-                reached_unkeyed: reached,
-                witnesses: DirectiveWitnessRecord::Exact {
-                    keys: vec![],
-                    namespaces: vec![],
-                    unkeyed: witnessed,
-                },
-                before_sample: vec![],
-                has_more_before: false,
-                before_unkeyed: false,
-                before_nested_sample: vec![],
-                has_more_before_nested: false,
-                before_nested_unkeyed: false,
-                after_sample: vec![],
-                has_more_after: false,
-                after_unkeyed: false,
-            }],
-        }
-        .into_row();
-        let blob = FactBlob::new(HEADER.to_vec(), vec![row]);
-        let id = StoreBlobs(e.basis.store).put(&blob.to_bytes()).unwrap();
-        let mut shard = Shard::from_json(
-            &slip_model::json::parse(include_bytes!(
-                "../../../../../../slip_model/tests/golden/shard.json"
-            ))
-            .unwrap(),
-        )
-        .unwrap();
-        shard.facts =
-            Some(Facts { rule: e.context.rule.clone(), pp_complete: true, blobs: vec![id] });
-        e.p.survey = blame::Survey::default();
-        e.p.survey.observe(e.basis.store, &shard).unwrap();
-        assert!(matches!(e.directive_form(at), Some(Form::Blocked("old_directive_view_in_use"))));
-    });
-}
-
-#[test]
-fn wp558_an_unkeyed_reach_alone_preserves_the_old_view() {
-    unkeyed_only(true, false);
-}
-
-#[test]
-fn wp558_an_unkeyed_exact_witness_alone_preserves_the_old_view() {
-    unkeyed_only(false, true);
-}
+mod witnesses;
 
 fn inapplicable(case: Case) {
     exercise(case, |e, at| assert!(e.directive_form(at).is_none()));
@@ -216,6 +162,27 @@ fn wp558_two_owners_at_the_same_range_exclude_the_trial() {
 #[test]
 fn wp558_a_wider_owner_range_excludes_the_trial() {
     inapplicable(Case { owners: vec![(14, 22, KEY, false)], ..pair() });
+}
+
+#[test]
+fn wp558_a_single_target_nomination_is_not_the_pair() {
+    // A reader with no earlier opening can nominate just the new name.
+    // Its owner, rank and rung count still match the generated pair.
+    exercise(pair(), |e, at| {
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(1, literal(b"::acme"))],
+            subjects: vec![KEY],
+            unit: vec![],
+        });
+        let mut ladders = offers.reduce(|_, _| Base { rank: 0, start: true });
+        assert!(ladders.advance(at));
+        e.p.ladders.sites.insert(at.clone(), ladders.sites.remove(at).unwrap());
+        assert_eq!(e.p.ladders.sites[at].number(), 1);
+        assert_eq!(e.p.ladders.sites[at].rungs().len(), 2);
+        assert!(e.directive_form(at).is_none());
+    });
 }
 
 #[test]

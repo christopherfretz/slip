@@ -2568,6 +2568,10 @@ fn fold_from_summary(
         local_residents: &local_residents,
     };
 
+    if let Some(table) = &mut physical {
+        table.record_namespace_units(&ctx);
+    }
+
     let mut unkeyed_blocks: u64 = 0;
     let mut unaccounted_blocks: u64 = 0;
     let mut opaque_blocks: u64 = 0;
