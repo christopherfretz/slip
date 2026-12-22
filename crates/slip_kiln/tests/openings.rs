@@ -12,6 +12,8 @@
 //! declaration order.
 
 mod common;
+#[path = "openings/wp549.rs"]
+mod wp549;
 
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
