@@ -85,12 +85,13 @@ impl KilnSubject<'_> {
 
     /// The class or the enumeration `t` is (§6.4 rule 4).
     pub(super) fn entity_of_type(&self, t: Type) -> Option<Entity> {
-        let d = match self.ast.types.view(self.qual_type(t)?.ty()) {
-            TypeView::Record(d) | TypeView::Enum(d) => d,
-            // A class template's own name in it, too, is canonically the
-            // template with its parameters as arguments: a type that
-            // depends on them, not yet a class.
-            _ => return None,
+        // A class template's own name in it is canonically the template with
+        // its parameters as arguments: a type that depends on them, not yet a
+        // class.
+        let (TypeView::Record(d) | TypeView::Enum(d)) =
+            self.ast.types.view(self.qual_type(t)?.ty())
+        else {
+            return None;
         };
         let e = self.entity(d);
         self.is_entity(e).then(|| Entity(e.index()))

@@ -1868,9 +1868,9 @@ fn s6_subject_statuses_outside_the_specification_are_host_failures() {
 /// that can fail.
 #[test]
 fn s6_9_subject_statuses_outside_the_specification_are_host_failures() {
+    type Row = (fn(Errc) -> Lie, u32, &'static str);
     let w = world();
     let f = &w.fake;
-    type Row = (fn(Errc) -> Lie, u32, &'static str);
     let rows: [Row; 3] = [
         (Lie::TypeOf, wire::OP_TYPE_OF, "Subject::type_of"),
         (Lie::Overrides, wire::OP_OVERRIDES_OF, "Subject::overrides"),

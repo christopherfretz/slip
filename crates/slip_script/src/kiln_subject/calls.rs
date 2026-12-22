@@ -298,7 +298,7 @@ impl KilnSubject<'_> {
             self.order(ka.0, kb.0).then_with(|| self.order(ka.1, kb.1)).then(a.expr.cmp(&b.expr))
         });
         let mut index =
-            Index { without_reference, not_written, ref_holder, outer, ..Index::default() };
+            Index { without_reference, not_written, outer, ref_holder, ..Index::default() };
         for (_, c, h) in keyed {
             let i = index.calls.len() as u32;
             index.by_expr.insert(c.expr.index(), i);

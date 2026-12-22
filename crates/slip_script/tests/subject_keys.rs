@@ -684,13 +684,14 @@ fn s7_5_rule1_block_scope_declarations_are_held_by_the_body() {
 /// by content or cannot be established.
 #[test]
 fn s7_5_rule1_declarative_references() {
+    type Row = (&'static str, &'static str, Result<Vec<String>, Why>);
     const N: &str = "\
 namespace n { struct A { void m(); static int k; }; int f(int); int f(long); enum E { e };
 template <class T> concept C = true; struct P { int x; }; template <class T> void t(T) {}
 namespace i {} }
 ";
     let content = || Err(Why::Key(slip_digest::query::NoKey::ContentKeyed));
-    let cases: [(&str, &str, Result<Vec<String>, Why>); 18] = [
+    let cases: [Row; 18] = [
         ("using n::A;", "n::A", Ok(strs(&["<using n::A>"]))),
         ("struct D : n::A { using n::A::m; };", "n::A::m", Ok(strs(&["D::<using n::A::m>"]))),
         ("void g() { using n::A; }", "n::A", Ok(strs(&["g()"]))),
