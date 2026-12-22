@@ -193,3 +193,33 @@ The header declares `namespace legacy { int spare(); }`. A second reproduction r
 - Still separate and unimplemented here is alias-plus-directive composition. Do not broadly delete every After/2 or waive verification.
 
 **Integration before review.** The original implementation came from the #408 line. The #329 reconciliation is landed, but #410 still needs the reconciled ladder chain through #408 and the tested #355 parent after #412. Never submit the closure measurement tree. Preserve the current held projection, survey, reader identities, declared sides and physical writes when joining. Check default-mode parity on old fixtures. The earlier comparison on the old base matched 16 cases after producer provenance. Recheck the 26-import split, a harmful singleton, no moving subject, and the two changed-call controls. A regression or missing verdict cannot replace the accepted control. A rejected trial leaves image, full judgment and accepted units unchanged. A known image reuses its judgment. Empty proposals spend no judgment. No forward hard pins. The applied-group attribution gap needs WP-553 with WP-551.
+
+## WP-551 · retreat and final dispositions
+
+`handover/wp551` · `c435f6c1c50c1ebbef2a04887b85b812b5d9c580` is the full reporting change above `6399ab9f7`, Kiln `107764d22`. Use the tip with `disposition.rs`. Port onto the reviewed WP-550 and WP-553 join before submitting. Reconcile the shared `proposals.rs` with the duplicate-directive change, then check WP-552 pin-map replay separately. The later WP-552 binary was used to find the reporting bug. The reporting change itself was tested on the isolated WP-551 tree.
+
+**Invariants to retain**
+
+- A rejected reader with no site to charge must still reach reader withdrawal. The permanent control `wp551_accepted_pair_is_withdrawn_with_its_only_ambiguous_reader` in `tests/migrate_run/wp551_report.rs:199` has an editable ambiguous name, zero rungs, no generated inputs. J2 retains the pair after it trades a missing name for the ambiguity. J3 withdraws two writes and publishes the verified base. Final movers, accepted units and writes must all be zero. The adjacent two-file case at line 349 retains the independent accepted pair.
+- `crates/slip_cli/src/migrate_run/protocol/report.rs:129–182` derives `units[].state` from the published image. Preserve `forward_state`, history, generations and `forward_accepted`. An accepted forward unit lost during withdrawal reads withdrawn. An accepted candidate without a published image reads unpublished. A pure withdrawal transaction receives no published credit. One missing member disqualifies the whole compound. A replaced member need not have a withdrawing reader.
+- `sweep/control/disposition.rs:21–65` records reset, keep, before-file, after-file and actual reader observations. Credit only the committed reset's readers. `withdrawal_verify_round` names the successful recheck. Keep the initiating refusal separate. Match steps by position, selected base or exact content, bound token, copy source, pieces and claim keys. Match insertions by kind, anchor, text and live slots. Check all wrap halves. A base selection must have no remaining edit at the slot.
+- `sweep/control/retreat_report.rs::text` uses final accepted_count and published_writes. Movement comes from the published census. `wp550_changed_call_in_instantiation` now checks historical acceptance via forward_state, final unpublished and zero credit. In xtask, `corpus/migrate.rs::execute_run`, `targets.rs::ladder_fields` and `migrate_plot.rs::HistoryPoint::judge_label` carry the last sweep's optional final count. The curve test contrasts control 41/42 with final 37/42 and 2/3 written. The ordinary path omits the field.
+
+**Checked before handover.** 42 library, 16 migration including the compiler twin, two xtask tests, formatting, lint and strict Clippy passed. Eleven independent mutations failed their named tests. The same 60 tests passed after restoring. Repeat after integration.
+
+```sh
+cargo test -p slip_cli --lib --test migrate_run --no-fail-fast -- wp550 wp551 protocol::
+cargo test -p xtask --test corpus_migrate -- wp550_harness wp463_harness
+```
+
+- `forward-state` → `wp551_accepted_pair_is_withdrawn_with_its_only_ambiguous_reader`
+- `absent-member` → `wp551_replaced_member_withdraws_the_compound_without_claiming_a_reader_reset`
+- `base-ignored` → `wp551_published_step_requires_the_actual_range_copy_source_and_claim_key`
+- `wrong-claim` → `wp551_published_step_requires_the_actual_range_copy_source_and_claim_key`
+- `trial-readers` → `wp551_accepted_pair_is_withdrawn_with_its_only_ambiguous_reader`
+- `loose-subset` → `wp551_readers_come_only_from_the_kept_joint_reset`
+- `recheck` → `wp551_accepted_pair_is_withdrawn_with_its_only_ambiguous_reader`
+- `empty-image` → `wp550_changed_call_in_instantiation`
+- `credit-withdrawal` → `wp550_trace_generations_keep_their_own_accepted_set_and_row_count`
+- `all-withdrawn` → `wp551_accepted_pair_in_another_file_stays_in_the_published_count`
+- `curve` → `wp550_harness_keeps_the_generation_trace_on_both_paths`
