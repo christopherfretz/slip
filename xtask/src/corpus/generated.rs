@@ -189,34 +189,21 @@ pub(crate) struct Owned {
 
 impl Owned {
     /// Reads the files `generated` names, before the migration runs. `None`
-    /// without an entry. `owned`, `readonly`, `rebuilt` and `unobserved` are the
-    /// run's, resolved.
+    /// without an entry. The registry checked the entries ([`check_entries`]).
+    /// `readonly` is the run's, resolved.
     pub(crate) fn take(
         c: &Corpus,
         layout: &Layout,
         generated: &[String],
-        [owned, readonly, rebuilt, unobserved]: [&[PathBuf]; 4],
+        readonly: &[PathBuf],
     ) -> Result<Option<Self>, String> {
         if generated.is_empty() {
             return Ok(None);
         }
-        let corpus_relative = |paths: &[PathBuf]| -> Vec<String> {
-            paths
-                .iter()
-                .map(|p| p.strip_prefix(&layout.dir).unwrap_or(p).display().to_string())
-                .collect()
-        };
-        let readonly = corpus_relative(readonly);
-        let problems = check_entries(
-            generated,
-            &corpus_relative(owned),
-            &readonly,
-            &corpus_relative(rebuilt),
-            &corpus_relative(unobserved),
-        );
-        if !problems.is_empty() {
-            return Err(problems.join("; "));
-        }
+        let readonly = readonly
+            .iter()
+            .map(|p| p.strip_prefix(&layout.dir).unwrap_or(p).display().to_string())
+            .collect();
         check_configure(c)?;
         // One name for each file: what the units read, what the facts and the
         // overlay name and what the build compiles are compared as paths.
@@ -249,17 +236,14 @@ impl Owned {
     }
 
     /// The corpus-relative name of a file under `build/`; `None` for any other.
-    /// A file counts by the path it was read as and by the path its links lead
-    /// to, so no spelling of a generated file goes unseen.
-    fn name_of(&self, path: &Path) -> Result<Option<String>, String> {
-        let build = self.root.join("build");
-        let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        for p in [real.as_path(), path] {
-            if p.starts_with(&build) {
-                return relative(&self.root, p).map(Some);
-            }
+    /// `path` is an input's or an overlay file's, which is the real path however
+    /// the unit spelled it ([`FileRef::path`]), and so is the corpus directory's.
+    fn name_of(&self, path: &[u8]) -> Result<Option<String>, String> {
+        let path = Path::new(OsStr::from_bytes(path));
+        if !path.starts_with(self.root.join("build")) {
+            return Ok(None);
         }
-        Ok(None)
+        relative(&self.root, path).map(Some)
     }
 
     fn covers(&self, name: &str) -> bool {
@@ -279,8 +263,6 @@ impl Owned {
     ) -> Result<GeneratedRun, String> {
         let mut read: BTreeMap<String, Digest> = BTreeMap::new();
         let mut blobs = BTreeSet::new();
-        // Each input path once: most units read the same headers.
-        let mut names: BTreeMap<Vec<u8>, Option<String>> = BTreeMap::new();
         let mut problems: BTreeMap<(String, &str), String> = BTreeMap::new();
         for o in observers {
             let main = Path::new(OsStr::from_bytes(&o.main.path));
@@ -288,11 +270,7 @@ impl Owned {
             let (inputs, found, facts) = read_map(store, plan, o, &unit)?;
             blobs.extend(facts.blobs);
             for input in &inputs {
-                if !names.contains_key(&input.path) {
-                    let name = self.name_of(Path::new(OsStr::from_bytes(&input.path)))?;
-                    names.insert(input.path.clone(), name);
-                }
-                let Some(name) = names[&input.path].clone() else { continue };
+                let Some(name) = self.name_of(&input.path)? else { continue };
                 if self.readonly.iter().any(|r| Path::new(&name).starts_with(r)) {
                     continue;
                 }
@@ -312,7 +290,7 @@ impl Owned {
             for place in &found.places {
                 let input = usize::try_from(place.input).ok().and_then(|i| inputs.get(i));
                 let input = input.ok_or_else(|| format!("the round-0 map of {unit} is invalid"))?;
-                let Some(name) = names[&input.path].clone().filter(|n| self.covers(n)) else {
+                let Some(name) = self.name_of(&input.path)?.filter(|n| self.covers(n)) else {
                     continue;
                 };
                 // The overlay of the migrated build has the file's own path only.
@@ -353,9 +331,7 @@ impl Owned {
         let overlay = overlay.map(|id| read_overlay(store, id)).transpose()?;
         let mut rewritten = Vec::new();
         for file in overlay.iter().flat_map(|o| &o.files) {
-            let Some(name) = self.name_of(Path::new(OsStr::from_bytes(&file.path)))? else {
-                continue;
-            };
+            let Some(name) = self.name_of(&file.path)? else { continue };
             match read.get(&name) {
                 None => {
                     problems.insert(format!(
@@ -452,14 +428,8 @@ impl GeneratedRun {
     /// The result's `generated_census` (WP-586 §4): the run's movers and
     /// stayers split into the units only owned generated files declare and all
     /// others. `total` is the run's own movers and stayers, which the split must
-    /// add up to; a run that published nothing moved nothing.
-    pub fn census(
-        &self,
-        store: &Store,
-        sides: &Sides,
-        published: bool,
-        total: (u64, u64),
-    ) -> Result<Value, String> {
+    /// add up to.
+    pub fn census(&self, store: &Store, sides: &Sides, total: (u64, u64)) -> Result<Value, String> {
         let mut units: BTreeMap<Digest, Declared> = BTreeMap::new();
         for id in &self.blobs {
             let bytes = store
@@ -515,7 +485,7 @@ impl GeneratedRun {
             both += u64::from(d.generated && d.other);
             // A unit both kinds of file declare counts as hand-written.
             let part = if d.other { &mut hand_written } else { &mut generated };
-            *(if moved && published { &mut part.0 } else { &mut part.1 }) += 1;
+            *(if moved { &mut part.0 } else { &mut part.1 }) += 1;
         }
         let sum = (generated.0 + hand_written.0, generated.1 + hand_written.1);
         if sum != total {

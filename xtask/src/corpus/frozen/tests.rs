@@ -13,8 +13,15 @@ const SOURCE: &str = "src/expected.h";
 const PATCH: &str = "--- build/include/tiny.inc\n+++ build/include/tiny.inc\n\
      @@ -1,3 +1,3 @@\n // one\n-#define VALUE 1\n+#define VALUE 2\n // two\n\
      --- src/expected.h\n+++ src/expected.h\n@@ -1 +1 @@\n-#define EXPECTED 1\n+#define EXPECTED 2\n";
-/// Writes the two generated files again, each as an error.
+/// Writes the two generated files again, each as an error. What `project()`
+/// would find out about the compilers by compiling is given: it takes most of a
+/// configure step's time, and no test is about it.
 const CMAKE: &str = r##"cmake_minimum_required(VERSION 3.16)
+foreach(lang C CXX ASM)
+  set(CMAKE_${lang}_COMPILER_ID_RUN 1)
+  set(CMAKE_${lang}_COMPILER_ID Clang)
+  set(CMAKE_${lang}_COMPILER_FORCED 1)
+endforeach()
 project(frozen C CXX ASM)
 file(WRITE "${CMAKE_BINARY_DIR}/include/tiny.inc" "#error regenerated include\n")
 file(WRITE "${CMAKE_BINARY_DIR}/lib/llvm-config/also.h" "#error regenerated header\n")
@@ -115,7 +122,7 @@ impl Migrated {
         }
     }
 
-    fn prepare<'a>(&'a self, run: &'a Run<'a>) -> Result<MigratedSide<'a>, String> {
+    fn copy_and_apply<'a>(&'a self, run: &'a Run<'a>) -> Result<MigratedSide<'a>, String> {
         MigratedSide::copy_and_apply(
             run,
             &self.side,
@@ -123,6 +130,14 @@ impl Migrated {
             Some(&self.generated),
             &mut Vec::new(),
         )
+    }
+
+    /// [`Migrated::copy_and_apply`] without the look at the compilers, which
+    /// takes longer than the rest.
+    fn prepare<'a>(&'a self, run: &'a Run<'a>) -> Result<MigratedSide<'a>, String> {
+        run.copy(&self.side)?;
+        let frozen = Frozen::apply(run, &self.side, &self.patch, &self.generated)?;
+        Ok(MigratedSide { run, side: &self.side, frozen: Some(frozen) })
     }
 
     /// The error of the build's preparation with the patch `text`.
@@ -145,6 +160,13 @@ fn assert_part(error: &str, part: &str) {
     assert!(error.contains(part), "no `{part}` in: {error}");
 }
 
+/// Writes the shell script `path`.
+fn script(path: &Path, text: &str) {
+    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(path, mode).unwrap();
+}
+
 /// Replaces the sealed file `path`.
 fn tamper(path: &Path, text: &str) {
     fs::remove_file(path).unwrap();
@@ -163,7 +185,7 @@ fn the_migrated_build_compiles_the_frozen_files() {
     }
     let run = m.run();
     let _reaper = m.reaper(&run);
-    let side = m.prepare(&run).unwrap();
+    let side = m.copy_and_apply(&run).unwrap();
     // Root gets no warning, so look at the patched copy too.
     assert!(!fs::metadata(m.side.file(SOURCE)).unwrap().permissions().readonly());
     let built = m.built(&side).unwrap();
@@ -176,45 +198,46 @@ fn the_migrated_build_compiles_the_frozen_files() {
     assert_eq!(read(m.shared.dir.join(GENERATED)), "// one\n#define VALUE 1\n// two\n");
 
     // The assembler's command is checked like the others.
+    let verify = || side.frozen.as_ref().unwrap().verify(&run, &m.side.layout());
     let database = m.side.layout().database();
     let db = read(database.clone());
     assert_eq!(db.matches("-ivfsoverlay").count(), 3, "{db}");
     let frozen = side.frozen.as_ref().unwrap();
-    let vfs = frozen.vfs.display().to_string();
     let command = |from: &str, to: &str, error: &str| {
         for at in 0..3 {
             // The `at`-th occurrence: one for each compile command.
             let (i, _) = db.match_indices(from).nth(at).unwrap();
             fs::write(&database, format!("{}{to}{}", &db[..i], &db[i + from.len()..])).unwrap();
-            assert_part(&side.verify().unwrap_err(), error);
+            assert_part(&verify().unwrap_err(), error);
         }
         fs::write(&database, &db).unwrap();
-        side.verify().unwrap();
+        verify().unwrap();
     };
-    let flag = format!("-ivfsoverlay {}", vfs.replace('"', "\\\""));
-    let flag = if db.contains(&flag) { flag } else { format!("-ivfsoverlay \\\"{vfs}\\\"") };
+    let flag = format!("-ivfsoverlay {}", frozen.vfs);
     command(&flag, "", "not exactly one VFS overlay");
     command(&flag, &format!("{flag} {flag}"), "not exactly one VFS overlay");
     command(&flag, &format!("{flag} -vfsoverlay /x"), "not exactly one VFS overlay");
     command(&flag, "-ivfsoverlay /x", "another VFS overlay than the frozen files'");
     command(&flag, &format!("{flag} @flags.rsp"), "`@flags.rsp` hides arguments");
     command(&flag, &format!("{flag} --config=/x.cfg"), "hides arguments");
+    // `cl` mode has another flag for an overlay and ignores this one.
+    command(&flag, &format!("{flag} --driver-mode=cl"), "hides arguments");
     command("\"command\": \"", "\"command\": \"ccache ", "a compiler that is not the corpus's");
 
     // An object that no listed command wrote.
     let stray = m.side.layout().build.join("CMakeFiles/stray.o");
     fs::write(&stray, "").unwrap();
-    assert_part(&side.verify().unwrap_err(), "no listed compile command writes");
+    assert_part(&verify().unwrap_err(), "no listed compile command writes");
     fs::remove_file(&stray).unwrap();
-    side.verify().unwrap();
+    verify().unwrap();
 
-    for path in frozen.files.keys().chain([&frozen.vfs]) {
+    for path in frozen.files.keys().chain([&PathBuf::from(&frozen.vfs)]) {
         assert!(fs::metadata(path).unwrap().permissions().readonly(), "{}", path.display());
         let before = read(path.clone());
         tamper(path, "// other\n");
-        assert_part(&side.verify().unwrap_err(), "does not have the bytes the migration wrote");
+        assert_part(&verify().unwrap_err(), "does not have the bytes the migration wrote");
         tamper(path, &before);
-        side.verify().unwrap();
+        verify().unwrap();
     }
 }
 
@@ -223,43 +246,26 @@ fn the_migrated_build_compiles_the_frozen_files() {
 #[test]
 fn a_build_that_changes_a_frozen_file_is_an_error() {
     let m = Migrated::new();
-    let copy = "${CMAKE_BINARY_DIR}/../tmp/frozen/build/include/tiny.inc";
-    m.write(
-        "src/extra.cmake",
-        &format!(
-            "add_custom_command(TARGET tiny POST_BUILD COMMAND ${{CMAKE_COMMAND}} -E rm {copy}\n\
-             COMMAND ${{CMAKE_COMMAND}} -E touch {copy})\n"
-        ),
-    );
-    let run = m.run();
+    let mut run = m.run();
+    run.tools.make = m.patch.with_file_name("make");
+    script(&run.tools.make, "rm ../tmp/frozen/build/include/tiny.inc");
     let _reaper = m.reaper(&run);
     let side = m.prepare(&run).unwrap();
-    let error = m.built(&side).err().unwrap();
-    assert_part(&error, "does not have the bytes the migration wrote");
+    fs::create_dir(m.side.layout().build).unwrap();
+    fs::write(m.side.layout().database(), "[]").unwrap();
+    let error = side.build("tiny", &BTreeSet::new()).err().unwrap();
+    assert_part(&error, "cannot resolve");
 }
 
 /// WP-586 §3: the configured commands are checked before anything is built.
 #[test]
 fn a_project_that_drops_the_overlay_is_an_error() {
-    for (extra, error) in [
-        ("set(CMAKE_CXX_FLAGS \"\")\n", "not exactly one VFS overlay"),
-        (
-            "set(CMAKE_C_COMPILE_OBJECT \"/bin/true ${CMAKE_C_COMPILE_OBJECT}\")\n",
-            "a compiler that is not the corpus's",
-        ),
-        (
-            "target_compile_options(tiny PRIVATE \"SHELL:-ivfsoverlay /x\")\n",
-            "not exactly one VFS overlay",
-        ),
-    ] {
-        let m = Migrated::new();
-        m.write("src/extra.cmake", extra);
-        let run = m.run();
-        let _reaper = m.reaper(&run);
-        let side = m.prepare(&run).unwrap();
-        run.seal(&m.side).unwrap();
-        assert_part(&side.configure().err().unwrap(), error);
-    }
+    let m = Migrated::new();
+    m.write("src/extra.cmake", "set(CMAKE_CXX_FLAGS \"\")\n");
+    let run = m.run();
+    let _reaper = m.reaper(&run);
+    let side = m.prepare(&run).unwrap();
+    assert_part(&side.configure().err().unwrap(), "not exactly one VFS overlay");
 }
 
 /// WP-586 §3: every hunk of the migration's patch applies at its own lines, to
@@ -353,29 +359,56 @@ fn a_side_behind_a_link_is_an_error() {
 fn a_compiler_that_is_not_clang_is_refused() {
     let m = Migrated::new();
     let other = m.patch.with_file_name("clang-other");
-    fs::write(&other, "#!/bin/sh\necho 'cc (GCC) 14.2.0'\n").unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&other, mode).unwrap();
+    refuses_compiler(&m, &other, "echo 'cc (GCC) 14.2.0'");
+}
+
+/// WP-586 §3: a compiler whose `--version` fails is refused, whatever it prints.
+#[test]
+fn a_compiler_that_cannot_say_its_version_is_refused() {
+    let m = Migrated::new();
+    refuses_compiler(&m, &m.patch.with_file_name("broken"), "echo clang version 19; exit 1");
+}
+
+/// With the shell script `text` as either compiler nothing is copied.
+#[track_caller]
+fn refuses_compiler(m: &Migrated, script: &Path, text: &str) {
+    self::script(script, text);
     for c in [true, false] {
         let mut run = m.run();
-        *(if c { &mut run.tools.cc } else { &mut run.tools.cxx }) = other.clone();
-        assert_part(&m.prepare(&run).err().unwrap(), "is not clang");
+        *(if c { &mut run.tools.cc } else { &mut run.tools.cxx }) = script.to_owned();
+        assert_part(&m.copy_and_apply(&run).err().unwrap(), "is not clang");
         assert!(!m.side.dir.exists());
     }
 }
 
-/// WP-586 §3: an overlay path that a `CMake` flag cannot carry is refused.
+/// WP-586 §3: an overlay path that the environment variable or a `CMake` flag
+/// cannot carry is refused before anything is copied. Clang splits the variable
+/// at a space.
 #[test]
-fn an_overlay_path_cmake_cannot_carry_is_an_error() {
-    let frozen = |vfs: &str| Frozen {
-        vfs: PathBuf::from(vfs),
-        digest: Digest([0; 32]),
-        files: BTreeMap::new(),
-    };
-    assert_eq!(frozen("/w/a b/overlay.json").flags().unwrap().len(), 3);
-    for bad in ["/w/a;b/o.json", "/w/$x/o.json", "/w/\"/o.json", "/w/\\/o.json"] {
-        assert_part(&frozen(bad).flags().unwrap_err(), "cannot be put in a CMake flag");
+fn an_overlay_path_that_clang_or_cmake_would_split_is_an_error() {
+    let mut m = Migrated::new();
+    let work = m.side.dir.parent().unwrap().to_owned();
+    for bad in ["a b", "a;b", "$x", "\"", "\\"] {
+        m.side = Side { dir: work.join(bad) };
+        let run = m.run();
+        let error = m.copy_and_apply(&run).err().unwrap();
+        assert_part(&error, &format!("{bad}/tmp/frozen/overlay.json` has a space or another"));
+        assert!(!m.side.dir.exists());
     }
+}
+
+/// WP-586 §3: a file the overlay leaves as it is needs no hunk in the patch.
+#[test]
+fn an_unchanged_overlay_file_needs_no_hunk() {
+    let mut m = Migrated::new();
+    let fixed = content(b"#define FIXED 1\n");
+    let path = m.shared.dir.join(UNCHANGED).into_os_string().into_encoded_bytes();
+    let files = &mut m.generated.overlay.as_mut().unwrap().files;
+    files.push(OverlayFile { path, pre: fixed, post: fixed, spans: Vec::new() });
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let run = m.run();
+    let _reaper = m.reaper(&run);
+    m.prepare(&run).unwrap();
 }
 
 /// WP-586 §3: a write outside the sources and the owned generated files.

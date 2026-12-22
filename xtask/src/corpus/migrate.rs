@@ -866,8 +866,7 @@ pub fn run_recorded(
     rename::check_database(&layout.database()).map_err(e)?;
     let (mut owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
-    let lists = [&owned[..], &readonly, &rebuilt, &unobserved];
-    let generated = Owned::take(c, &layout, &opts.generated, lists).map_err(e)?;
+    let generated = Owned::take(c, &layout, &opts.generated, &readonly).map_err(e)?;
     if let Some(g) = &generated {
         owned.extend(g.paths(&layout));
     }
@@ -1421,7 +1420,7 @@ fn execute_run(
         .map(|g| -> Result<_, String> {
             let store = Store::open(migrate_store_dir, Access::Shared)
                 .map_err(|e| format!("cannot open the migrate store: {e}"))?;
-            let overlay = match summary.overlay_id.as_deref().filter(|_| published) {
+            let overlay = match summary.overlay_id.as_deref() {
                 None => None,
                 Some(id) => Some(
                     Digest::from_hex(id).ok_or_else(|| format!("invalid overlay digest {id}"))?,
@@ -1434,7 +1433,7 @@ fn execute_run(
             } else {
                 let sides = Sides::from_summary(&summary_val)?
                     .ok_or("the migration summary has no `sides` for the generated census")?;
-                run.census(&store, &sides, published, (summary.pins.movers, summary.pins.stayers))?
+                run.census(&store, &sides, (summary.pins.movers, summary.pins.stayers))?
             };
             say(out, &format!("generated: {} owned file(s) read by the units", run.inputs.len()));
             for name in run.inputs.keys() {

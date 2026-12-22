@@ -3,8 +3,12 @@
 //! `CMake` writes those files again in the migrated build directory, from
 //! generators the migration does not touch. The judge compiles the migrated
 //! copies instead: they lie apart, read-only, and a clang VFS overlay puts them
-//! at the paths the units include. What cannot be shown to be built that way is
-//! an error, never a build of the regenerated files.
+//! at the paths the units include. Configure puts the overlay into every listed
+//! compile command, and a listed command without it is an error. The build's
+//! environment gives it to every other clang the build starts. What takes
+//! neither (another program, a command with an environment of its own) reads the
+//! regenerated file; WP-586 §5 lists these cases. Only an object file that such
+//! a compile leaves is found.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -20,8 +24,9 @@ use slip_model::json::Value;
 use slip_model::overlay::{Content, Overlay};
 
 use crate::corpus::Layout;
+use crate::corpus::build_env::BuildEnv;
 use crate::corpus::closure::{TargetInfo, read_json};
-use crate::corpus::generated::{GeneratedRun, plain, read_regular};
+use crate::corpus::generated::{GeneratedRun, read_regular, unlinked};
 use crate::corpus::migrate::say;
 use crate::corpus::rename::vfs_overlay;
 use crate::corpus::support_tests::{Built, Run, Side, checked, run_to_log};
@@ -119,8 +124,7 @@ fn apply_exactly(
             .args(["--unified", "--fuzz=0", "-d"])
             .arg(dir)
             .arg("-i")
-            .arg(patch)
-            .env("LC_ALL", "C"),
+            .arg(patch),
         "patch",
         &log,
     )?;
@@ -147,16 +151,39 @@ fn changes<'a>(
             .strip_prefix(root)
             .ok()
             .and_then(Path::to_str)
-            .filter(|s| plain(s) && (s.starts_with("src/") || inputs.contains_key(*s)))
+            .filter(|s| s.starts_with("src/") || inputs.contains_key(*s))
             .ok_or_else(|| format!("the migration writes {}", path.display()))?;
         changed.insert(name, (f.pre, f.post));
     }
     Ok(changed)
 }
 
+/// Where a side's sealed copies lie.
+fn stage(side: &Side) -> PathBuf {
+    side.file("tmp").join("frozen")
+}
+
+/// The path of `side`'s overlay. It goes into `CMake`'s flag variables and into
+/// clang's `CCC_OVERRIDE_OPTIONS`, which clang splits at every space and which
+/// has no quoting.
+fn overlay_path(side: &Side) -> Result<String, String> {
+    let path = stage(side).join("overlay.json");
+    path.to_str()
+        .filter(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b)))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "the VFS overlay's path `{}` has a space or another character that clang's \
+                 CCC_OVERRIDE_OPTIONS or a CMake flag cannot carry: run the target in another \
+                 directory",
+                path.display()
+            )
+        })
+}
+
 /// The sealed copies of a side's generated files and the overlay over them.
 pub(crate) struct Frozen {
-    vfs: PathBuf,
+    vfs: String,
     digest: Digest,
     files: BTreeMap<PathBuf, Digest>,
 }
@@ -176,15 +203,18 @@ impl Frozen {
         if build.symlink_metadata().is_ok() {
             return Err(format!("{} exists before the migrated build", build.display()));
         }
+        let vfs = overlay_path(side)?;
         let what = "the migration's final.patch";
         let overlay = generated.overlay.as_ref().ok_or("the migration wrote no overlay")?;
         let changed = changes(&generated.root, overlay, &generated.inputs)?;
         let text = fs::read(patch).map_err(|e| format!("cannot read {}: {e}", patch.display()))?;
         check_headers(&text, changed.keys().copied())
             .map_err(|e| format!("{what} is not the change the migration recorded: {e}"))?;
-        let stage = side.file("tmp").join("frozen");
+        let stage = stage(side);
         make_dir(&side.file("tmp"))?;
         fs::create_dir(&stage).map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
+        // The overlay names the files as the build's commands do.
+        unlinked(&stage)?;
         for (name, pre) in &generated.inputs {
             copy_checked(&generated.root.join(name), &stage.join(name), *pre)?;
         }
@@ -206,40 +236,38 @@ impl Frozen {
         let mut files = BTreeMap::new();
         let mut mappings = Vec::new();
         for (name, digest) in sealed {
-            // `check` follows no link: the overlay names the files as the
-            // build's commands do.
             let copy = stage.join(&name);
-            check(&copy, digest)?;
             seal(&copy)?;
             mappings.push((side.file(&name).as_os_str().as_bytes().to_vec(), copy.clone()));
             files.insert(copy, digest);
         }
-        let vfs = stage.join("overlay.json");
         let bytes = vfs_overlay(&mappings)?;
-        fs::write(&vfs, &bytes).map_err(|e| format!("cannot write {}: {e}", vfs.display()))?;
-        seal(&vfs)?;
+        fs::write(&vfs, &bytes).map_err(|e| format!("cannot write {vfs}: {e}"))?;
+        seal(Path::new(&vfs))?;
         Ok(Self { vfs, digest: content_digest(bytes.as_bytes()), files })
     }
 
     /// The configure arguments that put the overlay into every compile command.
-    fn flags(&self) -> Result<Vec<String>, String> {
-        let path = self
-            .vfs
-            .to_str()
-            .filter(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._+- ".contains(&b)))
-            .ok_or_else(|| format!("{} cannot be put in a CMake flag", self.vfs.display()))?;
-        Ok(["C", "CXX", "ASM"]
+    fn flags(&self) -> Vec<String> {
+        ["C", "CXX", "ASM"]
             .iter()
-            .map(|lang| format!("-DCMAKE_{lang}_FLAGS:STRING=-ivfsoverlay \"{path}\""))
-            .collect())
+            .map(|lang| format!("-DCMAKE_{lang}_FLAGS:STRING=-ivfsoverlay {}", self.vfs))
+            .collect()
     }
 
-    /// Whether the build tree compiles the sealed copies: they and the overlay
-    /// have their bytes, every compile command (an assembler one too) is one of
-    /// the corpus's compilers with this overlay and no other, and every object
-    /// file is the output of such a command.
+    /// The build's environment, which puts the overlay at the end of the command
+    /// line of every clang driver, listed or not: the last overlay counts.
+    fn env(&self, run: &Run<'_>, side: &Side) -> Result<BuildEnv, String> {
+        let edits = format!("+-ivfsoverlay +{}", self.vfs);
+        Ok(run.env(&side.file("tmp"))?.overriding_clang(&edits))
+    }
+
+    /// Whether the build tree's listed commands compile the sealed copies: they
+    /// and the overlay have their bytes, every listed command (an assembler one
+    /// too) is one of the corpus's compilers with this overlay and no other, and
+    /// every object file is the output of such a command.
     fn verify(&self, run: &Run<'_>, layout: &Layout) -> Result<(), String> {
-        check(&self.vfs, self.digest)?;
+        check(Path::new(&self.vfs), self.digest)?;
         for (file, digest) in &self.files {
             check(file, *digest)?;
         }
@@ -248,9 +276,6 @@ impl Frozen {
             .map_err(|e| format!("cannot read {}: {e}", database.display()))?;
         let commands =
             read_commands(&db).map_err(|e| format!("invalid {}: {e}", database.display()))?;
-        if commands.is_empty() {
-            return Err(format!("{} has no compile command", database.display()));
-        }
         for (_, args) in &commands {
             self.verify_command(run, args)
                 .map_err(|e| format!("{e} in the compile command `{}`", args.join(" ")))?;
@@ -280,20 +305,21 @@ impl Frozen {
             return Err(format!("`{a}` hides arguments"));
         }
         let mut overlays = args.iter().enumerate().filter(|(_, a)| a.contains("vfsoverlay"));
-        let (Some((i, flag)), None) = (overlays.next(), overlays.next()) else {
+        let (Some((i, _)), None) = (overlays.next(), overlays.next()) else {
             return Err("not exactly one VFS overlay".to_owned());
         };
-        if flag != "-ivfsoverlay" || args.get(i + 1).map(Path::new) != Some(&self.vfs) {
+        if args.get(i + 1) != Some(&self.vfs) {
             return Err("another VFS overlay than the frozen files'".to_owned());
         }
         Ok(())
     }
 }
 
-/// Whether a compiler argument names a file of further arguments. A path of the
-/// corpus may have `-config` in it.
+/// Whether a compiler argument names a file of further arguments, or a driver
+/// mode in which the overlay's flag is another one. A path of the corpus may have
+/// any of these in it.
 fn is_indirect(arg: &str) -> bool {
-    ["@", "-config", "--config"].iter().any(|start| arg.starts_with(start))
+    ["@", "--config", "--driver-mode"].iter().any(|start| arg.starts_with(start))
 }
 
 /// Every object file under `dir`.
@@ -317,7 +343,6 @@ fn check_clang(run: &Run<'_>) -> Result<(), String> {
     for compiler in [&run.tools.cc, &run.tools.cxx] {
         let out = Command::new(compiler)
             .arg("--version")
-            .env("LC_ALL", "C")
             .output()
             .map_err(|e| format!("cannot run {}: {e}", compiler.display()))?;
         if !out.status.success() || !String::from_utf8_lossy(&out.stdout).contains("clang version")
@@ -350,6 +375,7 @@ impl<'a> MigratedSide<'a> {
         out: &mut dyn Write,
     ) -> Result<Self, String> {
         if generated.is_some() {
+            overlay_path(side)?;
             check_clang(run)?;
         }
         run.copy(side)?;
@@ -384,20 +410,19 @@ impl<'a> MigratedSide<'a> {
     }
 
     pub(crate) fn configure(&self) -> Result<BTreeMap<String, TargetInfo>, String> {
-        let flags = self.frozen.as_ref().map_or(Ok(Vec::new()), Frozen::flags)?;
-        let model = self.run.configure_with(self.side, &flags)?;
-        self.verify()?;
+        let Some(frozen) = &self.frozen else { return self.run.configure(self.side) };
+        let env = frozen.env(self.run, self.side)?;
+        let model = self.run.configure_with(self.side, &frozen.flags(), &env)?;
+        frozen.verify(self.run, &self.side.layout())?;
         Ok(model)
     }
 
     pub(crate) fn build(&self, target: &str, units: &BTreeSet<String>) -> Result<Built, String> {
-        let built = self.run.build(self.side, target, units)?;
-        self.verify()?;
+        let Some(frozen) = &self.frozen else { return self.run.build(self.side, target, units) };
+        let env = frozen.env(self.run, self.side)?;
+        let built = self.run.build_with(self.side, target, units, &env)?;
+        frozen.verify(self.run, &self.side.layout())?;
         Ok(built)
-    }
-
-    fn verify(&self) -> Result<(), String> {
-        self.frozen.as_ref().map_or(Ok(()), |f| f.verify(self.run, &self.side.layout()))
     }
 }
 

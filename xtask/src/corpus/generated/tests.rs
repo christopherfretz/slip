@@ -203,11 +203,8 @@ impl Tree {
     }
 
     fn take(&self, generated: &[&str]) -> Result<Owned, String> {
-        let paths = |names: &[&str]| names.iter().map(|n| self.path(n)).collect::<Vec<_>>();
-        let (owned, readonly) = (paths(&["src"]), paths(&["src/dep", "build/include/ro"]));
-        let rebuilt = paths(&["build"]);
-        let lists = [&owned[..], &readonly, &rebuilt, &[]];
-        Owned::take(&corpus("tiny"), &self.layout, &strings(generated), lists)
+        let readonly = ["src/dep", "build/include/ro"].map(|n| self.path(n));
+        Owned::take(&corpus("tiny"), &self.layout, &strings(generated), &readonly)
             .map(|owned| owned.expect("a list was given"))
     }
 
@@ -230,6 +227,15 @@ impl Tree {
 fn assert_parts(error: &str, parts: &[&str]) {
     for part in parts {
         assert!(error.contains(part), "no `{part}` in: {error}");
+    }
+}
+
+/// WP-586 §1: a control character is in no plain path.
+#[test]
+fn an_entry_with_a_control_character_is_refused() {
+    for bad in ["build/a\nb.inc", "build/a\u{7f}.inc", "build/a\t.inc"] {
+        let problems = check_entries(&strings(&[bad]), &[], &[], &[], &[]);
+        assert_eq!(problems.len(), 1, "{bad:?}: {problems:?}");
     }
 }
 
@@ -361,6 +367,23 @@ fn a_unit_without_a_map_is_an_error() {
     tree.refused(None, &["src/lib/v.cpp has no round-0 map"]);
 }
 
+/// WP-586 §2: another unit's map in a unit's place says nothing of that unit, nor
+/// does its own of another round or phase.
+#[test]
+fn a_map_that_is_not_the_unit_s_round_0_map_is_an_error() {
+    let mut tree = Tree::with_unit();
+    tree.unit("src/lib/v.cpp", &[]);
+    let [u, v] = [0, 1].map(|i| tree.store.shard_path(&PLAN, Phase::Map, 0, &tree.observers[i].id));
+    let own = Shard::from_bytes(&fs::read(&v).unwrap()).unwrap();
+    let stop = Shard { round: 1, ..own.clone() };
+    let verify = Shard { phase: Phase::Verify, found: None, facts: None, ..own };
+    for bytes in [fs::read(&u).unwrap(), stop.to_bytes(), verify.to_bytes()] {
+        fs::remove_file(&v).unwrap();
+        fs::write(&v, bytes).unwrap();
+        tree.refused(None, &["the round-0 map of src/lib/v.cpp is another unit's or round's"]);
+    }
+}
+
 /// WP-586 §2: a map that does not list the unit's inputs, or not all of them.
 #[test]
 fn a_map_that_does_not_say_what_the_unit_reads_is_an_error() {
@@ -478,7 +501,7 @@ fn a_corpus_row_with_its_own_compiler_flags_is_refused() {
     let take = |configure: &[&str]| {
         let mut row = corpus("tiny");
         row.configure = strings(configure);
-        Owned::take(&row, &tree.layout, &strings(&LISTS), [&[], &[], &[], &[]])
+        Owned::take(&row, &tree.layout, &strings(&LISTS), &[])
     };
     for bad in [
         &["-DCMAKE_CXX_FLAGS=-DX"][..],
@@ -499,7 +522,7 @@ fn a_corpus_row_with_its_own_compiler_flags_is_refused() {
 #[test]
 fn a_target_without_the_key_has_no_audit() {
     let layout = Layout::new(Path::new("/nonexistent"), "tiny");
-    assert!(Owned::take(&corpus("tiny"), &layout, &[], [&[], &[], &[], &[]]).unwrap().is_none());
+    assert!(Owned::take(&corpus("tiny"), &layout, &[], &[]).unwrap().is_none());
 }
 
 const GENERATED: &str = OWNED;
@@ -521,11 +544,13 @@ fn entry(n: u8) -> OwnershipEntry {
 }
 
 /// What the facts say of one file: its owned entities, its file-local ones,
-/// its other declarations and its other root entities (entity, unit).
+/// its other definitions and declarations and its other root entities (entity,
+/// unit).
 #[derive(Default)]
 struct FileFacts {
     entities: Vec<OwnershipEntry>,
     local: Vec<OwnershipEntry>,
+    defined: Vec<u8>,
     declared_only: Vec<u8>,
     roots: Vec<(u8, u8)>,
 }
@@ -539,11 +564,11 @@ fn audited(files: Vec<(&str, FileFacts)>) -> (Tree, GeneratedRun) {
         if !f.entities.is_empty() || !f.local.is_empty() {
             rows.push(OwnershipFact { entities: f.entities, local: f.local }.into_row());
         }
-        if !f.declared_only.is_empty() {
-            let declared_only = f.declared_only.iter().map(|n| Digest([*n; 32])).collect();
+        if !f.defined.is_empty() || !f.declared_only.is_empty() {
+            let keys = |units: &[u8]| units.iter().map(|n| key(*n)).collect();
             let fact = DefinedFact {
-                defined: Vec::new(),
-                declared_only,
+                defined: keys(&f.defined),
+                declared_only: keys(&f.declared_only),
                 declared_only_members: Vec::new(),
             };
             rows.push(fact.into_row());
@@ -613,13 +638,9 @@ fn the_census_splits_the_units_by_the_files_that_declare_them() {
     let (tree, run) = audited(vec![(GENERATED, generated), (HAND, hand)]);
     let local = |name: &str| local_unit_key(&key(9), tree.path(name).as_os_str().as_bytes());
     let sides = sides(&[key(1), key(2), local(GENERATED)], &[key(3), key(4), key(5), local(HAND)]);
-    let census = run.census(&tree.store, &sides, true, (3, 4)).unwrap();
+    let census = run.census(&tree.store, &sides, (3, 4)).unwrap();
     // 1, 4 and the local one are generated; 2 and 3 both files write.
     assert_eq!(split(&census), ((2, 1), (1, 3), 2));
-
-    // A run that published nothing moved nothing.
-    let census = run.census(&tree.store, &sides, false, (0, 7)).unwrap();
-    assert_eq!(split(&census), ((0, 3), (0, 4), 2));
 }
 
 /// WP-586 §4: a generated file under a read-only path is no generated file of
@@ -629,8 +650,40 @@ fn a_read_only_generated_file_s_units_are_not_the_target_s() {
     let mut dependency = owns(&[2, 3]);
     dependency.entities.iter_mut().for_each(|e| e.dependency = true);
     let (tree, run) = audited(vec![(GENERATED, owns(&[1, 2])), (READONLY, dependency)]);
-    let census = run.census(&tree.store, &sides(&[key(1)], &[key(2)]), true, (1, 1)).unwrap();
+    let census = run.census(&tree.store, &sides(&[key(1)], &[key(2)]), (1, 1)).unwrap();
     assert_eq!(split(&census), ((1, 0), (0, 1), 1));
+}
+
+/// WP-586 §4: a member specialization is an entity of its own and no unit; the
+/// summary gives it no side.
+#[test]
+fn an_owned_member_specialization_is_no_unit() {
+    let member = OwnershipEntry { is_unit: false, unit: Some(key(1)), ..entry(2) };
+    let mut facts = owns(&[1]);
+    facts.entities.push(member);
+    let (tree, run) = audited(vec![(GENERATED, facts)]);
+    let census = run.census(&tree.store, &sides(&[key(1)], &[]), (1, 0)).unwrap();
+    assert_eq!(split(&census), ((1, 0), (0, 0), 0));
+}
+
+/// WP-586 §4: nor is one of a file-local class.
+#[test]
+fn a_file_local_member_specialization_is_no_unit() {
+    let member = OwnershipEntry { is_unit: false, unit: Some(key(9)), ..entry(2) };
+    let facts = FileFacts { local: vec![member, entry(9)], ..FileFacts::default() };
+    let (tree, run) = audited(vec![(HAND, facts)]);
+    let unit = local_unit_key(&key(9), tree.path(HAND).as_os_str().as_bytes());
+    let census = run.census(&tree.store, &sides(&[unit], &[]), (1, 0)).unwrap();
+    assert_eq!(split(&census), ((0, 0), (1, 0), 0));
+}
+
+/// WP-586 §4: a unit that a hand-written file only defines is hand-written.
+#[test]
+fn a_unit_a_hand_written_file_defines_is_hand_written() {
+    let hand = FileFacts { defined: vec![2], ..FileFacts::default() };
+    let (tree, run) = audited(vec![(GENERATED, owns(&[1, 2])), (HAND, hand)]);
+    let census = run.census(&tree.store, &sides(&[key(1), key(2)], &[]), (2, 0)).unwrap();
+    assert_eq!(split(&census), ((1, 0), (1, 0), 1));
 }
 
 /// WP-586 §4: the parts add up to the summary's movers and stayers.
@@ -638,9 +691,9 @@ fn a_read_only_generated_file_s_units_are_not_the_target_s() {
 fn a_census_that_does_not_add_up_to_the_summary_is_an_error() {
     let (tree, run) = audited(vec![(GENERATED, owns(&[1])), (HAND, owns(&[2]))]);
     let sides = sides(&[key(1)], &[key(2)]);
-    run.census(&tree.store, &sides, true, (1, 1)).unwrap();
+    run.census(&tree.store, &sides, (1, 1)).unwrap();
     for total in [(2, 1), (1, 0), (0, 2)] {
-        let error = run.census(&tree.store, &sides, true, total).unwrap_err();
+        let error = run.census(&tree.store, &sides, total).unwrap_err();
         assert_parts(&error, &["add up to 1 mover(s) and 1 stayer(s)", "the migration summary"]);
     }
 }
@@ -649,9 +702,9 @@ fn a_census_that_does_not_add_up_to_the_summary_is_an_error() {
 #[test]
 fn a_unit_the_facts_or_the_summary_does_not_have_is_an_error() {
     let (tree, run) = audited(vec![(GENERATED, owns(&[1]))]);
-    let error = run.census(&tree.store, &sides(&[key(1), key(8)], &[]), true, (2, 0));
+    let error = run.census(&tree.store, &sides(&[key(1), key(8)], &[]), (2, 0));
     assert_parts(&error.unwrap_err(), &["the facts own no unit", &key(8).to_string()]);
-    let error = run.census(&tree.store, &sides(&[], &[]), true, (0, 0));
+    let error = run.census(&tree.store, &sides(&[], &[]), (0, 0));
     assert_parts(&error.unwrap_err(), &["gives unit", &key(1).to_string(), "no side"]);
 }
 
@@ -661,6 +714,6 @@ fn a_missing_fact_blob_is_an_error() {
     let tree = Tree::with_unit();
     tree.edit(|s| s.facts.as_mut().unwrap().blobs = vec![Digest([3; 32])]);
     let run = tree.run(None).unwrap();
-    let error = run.census(&tree.store, &sides(&[], &[]), true, (0, 0)).unwrap_err();
+    let error = run.census(&tree.store, &sides(&[], &[]), (0, 0)).unwrap_err();
     assert_parts(&error, &["fact blob", "is missing from the migrate store"]);
 }

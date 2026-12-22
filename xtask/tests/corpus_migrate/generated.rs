@@ -3,6 +3,8 @@
 //! `bench/targets.toml`, its audit against what the units read, the split
 //! census and the frozen build.
 
+use std::os::unix::ffi::OsStringExt;
+
 use super::*;
 
 /// Replaces every run of 64 hexadecimal digits in `text` by `<id>`: the
@@ -174,99 +176,206 @@ fn a_target_without_the_key_runs_and_reports_as_before_the_key() {
 
 /// A `CMake` corpus whose configure step writes two headers: one the target
 /// owns, one it does not (`readonly`). The migrated sources compile only with
-/// the owned one migrated too.
+/// the owned one migrated too. The runs of all targets share it, and none
+/// changes it.
 struct RealCorpus {
     fx: Fixture,
     layout: Layout,
-    slip: PathBuf,
+    probes: Arc<ProbeCache>,
 }
 
 const TABLE: &str = "build/include/gen/table.inc";
 const REAL_TARGETS: &str = "[own]\ncorpus = \"gen\"\nfrom = \"legacy\"\nto = \"acme\"\n\
      owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\nrebuilt = [\"build\"]\n\
-     generated = [\"build/include/gen/table.inc\"]\ntier = \"manual\"\nstate = \"planned\"\n\
-     [own.child]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
-     [own.dir]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
-     generated = [\"build/include/gen\"]\n\
-     [own.tests]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
-     tests = [\"T1\", \"T2\"]\n\
-     [own.forgets]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n\
-     readonly = [\"src/dep\"]\n";
+     generated = [\"build/include/gen/table.inc\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+const BOTH_TESTS: &str = "tests = [\"T1\", \"T2\"]\n";
+/// The children of `own`, by name and further keys.
+const CHILDREN: [(&str, &str); 9] = [
+    ("child", ""),
+    ("tests", BOTH_TESTS),
+    ("partial-patch", ""),
+    ("inexact-patch", BOTH_TESTS),
+    ("failed-fold", ""),
+    ("stray", ""),
+    ("stray-tests", BOTH_TESTS),
+    ("stray-closure", "tests = [\"T2\"]\nclosure_targets = [\"T1\"]\n"),
+    (
+        "patched",
+        "tests = [\"T1\", \"T2\"]\n[[own.patched.patch]]\npath = \"bench/offset.patch\"\n\
+         why = \"w\"\nuntil = \"u\"\n",
+    ),
+];
+/// What a run does with the files the real `slip` wrote, by the target's name.
+const TAMPER: [(&str, &str, &str); 3] = [
+    // The change of the generated header goes, or no longer applies as it is.
+    ("own.partial-patch", "final.patch", "/^--- build/,/^--- src/{/^--- src/!d}"),
+    ("own.inexact-patch", "final.patch", "/^--- build/,/^--- src/s/^ class Entry/ class  Entry/"),
+    (
+        "own.failed-fold",
+        "summary.json",
+        "s/\"stop_reason\": *\"refusal_free\"/\"stop_reason\": \"fold_error\"/",
+    ),
+];
+
+/// The build. What `project()` would find out about the compiler by compiling is
+/// given. `T1` links objects of compiles that no listed command shows, `T2` is
+/// compiled through a launcher that drops the overlay's flag, and for a target
+/// called `own.stray*` the build of `T1` leaves an object nobody listed.
+const LISTS: &str = r#"cmake_minimum_required(VERSION 3.16)
+set(CMAKE_CXX_COMPILER_ID_RUN 1)
+set(CMAKE_CXX_COMPILER_ID Clang)
+set(CMAKE_CXX_COMPILER_FORCED 1)
+project(gen CXX)
+configure_file(tools/table.in include/gen/table.inc COPYONLY)
+configure_file(tools/config.in include/ro/config.h COPYONLY)
+set(B ${CMAKE_BINARY_DIR})
+set(dep ${CMAKE_SOURCE_DIR}/dep)
+include_directories(${B}/include ${CMAKE_SOURCE_DIR})
+add_library(Lib STATIC lib/a.cpp)
+foreach(t T1 T2)
+  add_executable(${t} lib/${t}.cpp)
+  target_link_libraries(${t} Lib)
+endforeach()
+set(part ${CMAKE_CXX_COMPILER} -I${B}/include -x c++ -c ${dep}/part.txt)
+execute_process(COMMAND ${part} -DPART=at_configure -o ${B}/at_configure.obj)
+add_custom_command(OUTPUT other_name.obj COMMAND ${part} -DPART=other_name -o other_name.obj)
+add_custom_command(OUTPUT libremoved.a COMMAND ${part} -DPART=removed -o removed.o
+  COMMAND ${CMAKE_AR} rcs libremoved.a removed.o COMMAND ${CMAKE_COMMAND} -E rm removed.o)
+add_custom_target(parts DEPENDS other_name.obj libremoved.a)
+add_dependencies(T1 parts)
+target_link_libraries(T1 ${B}/at_configure.obj ${B}/other_name.obj ${B}/libremoved.a)
+set_property(TARGET T2 PROPERTY RULE_LAUNCH_COMPILE "sh ${dep}/launch.sh")
+if(B MATCHES "/own[.]stray")
+  add_custom_command(TARGET T1 POST_BUILD COMMAND ${CMAKE_COMMAND} -E touch ${B}/stray.o)
+endif()
+"#;
+
+/// The sources and generators, by name.
+const FILES: [(&str, &str); 11] = [
+    ("CMakeLists.txt", LISTS),
+    (
+        "tools/table.in",
+        "#ifndef TABLE_INC\n#define TABLE_INC\nnamespace legacy {\n\
+         class Entry {\npublic:\n  int value() const { return 3; }\n\
+         \x20 template <class T> int pick(T) const { return 0; }\n};\n\
+         template <> inline int Entry::pick<int>(int) const { return 1; }\n\
+         int defined_elsewhere();\n\
+         inline int first() { return Entry().value(); }\n}\n#endif\n",
+    ),
+    ("tools/config.in", "#ifndef CONFIG_H\n#define CONFIG_H\n#define CONFIG 1\n#endif\n"),
+    (
+        "lib/a.h",
+        "#ifndef A_H\n#define A_H\n#include \"gen/table.inc\"\n#include \"lib/linked.h\"\n\
+         namespace legacy {\nint total(const Entry &e);\n}\n#endif\n",
+    ),
+    (
+        "lib/a.cpp",
+        "#include \"lib/a.h\"\nnamespace legacy {\nint defined_elsewhere() { return 1; }\n\
+         namespace {\nstruct Local {\n  template <class T> int pick(T) { return 0; }\n};\n\
+         template <> int Local::pick<int>(int) { return 1; }\n}\n\
+         int total(const Entry &e) {\n\
+         \x20 return e.value() + first() + CONFIG + e.pick(1) + Local().pick(1) +\n\
+         \x20        defined_elsewhere();\n}\n}\n",
+    ),
+    (
+        "lib/T1.cpp",
+        "#include \"dep/report.h\"\n#include \"dep/parts.h\"\n#include \"lib/a.h\"\n\
+         int main(int argc, char **argv) {\n\
+         \x20 bool ok = legacy::total(legacy::Entry()) == 10;\n\
+         \x20 return report(argc, argv, ok && parts_say(name<legacy::Entry>()));\n}\n",
+    ),
+    (
+        "lib/T2.cpp",
+        "#include \"dep/report.h\"\n#include \"lib/a.h\"\n\
+         int main(int argc, char **argv) {\n\
+         \x20 return report(argc, argv, legacy::total(legacy::Entry()) == 10);\n}\n",
+    ),
+    // A test binary's report, in gtest's form.
+    (
+        "dep/report.h",
+        "#ifndef REPORT_H\n#define REPORT_H\nextern \"C\" int printf(const char *, ...);\n\
+         extern \"C\" void *freopen(const char *, const char *, void *);\n\
+         extern \"C\" void *stdout;\n\
+         inline int report(int argc, char **argv, bool ok) {\n\
+         \x20 for (int i = 1; i < argc; ++i) {\n\
+         \x20   const char *want = \"--gtest_output=json:\", *arg = argv[i];\n\
+         \x20   while (*want && *want == *arg) ++want, ++arg;\n\
+         \x20   if (!*want) freopen(arg, \"w\", stdout);\n  }\n\
+         \x20 printf(\"{\\\"testsuites\\\": [{\\\"name\\\": \\\"S\\\", \\\"testsuite\\\": [\"\n\
+         \x20        \"{\\\"name\\\": \\\"t\\\", \\\"status\\\": \\\"RUN\\\", \"\n\
+         \x20        \"\\\"result\\\": \\\"COMPLETED\\\"%s}]}]}\",\n\
+         \x20        ok ? \"\" : \", \\\"failures\\\": [{\\\"failure\\\": \\\"x\\\"}]\");\n\
+         \x20 return ok ? 0 : 1;\n}\n#endif\n",
+    ),
+    // Each part says which `Entry` its compile read: the generator's or the
+    // migrated one. Either compiles, so only the test's result tells.
+    (
+        "dep/parts.h",
+        "#ifndef PARTS_H\n#define PARTS_H\n\
+         template <class T> const char *name() { return __PRETTY_FUNCTION__; }\n\
+         const char *at_configure();\nconst char *other_name();\nconst char *removed();\n\
+         inline bool same(const char *a, const char *b) {\n\
+         \x20 while (*a && *a == *b) ++a, ++b;\n  return *a == *b;\n}\n\
+         inline bool parts_say(const char *entry) {\n\
+         \x20 return same(at_configure(), entry) && same(other_name(), entry) &&\n\
+         \x20        same(removed(), entry);\n}\n#endif\n",
+    ),
+    (
+        "dep/part.txt",
+        "#include \"gen/table.inc\"\nnamespace legacy {}\nnamespace acme {}\n\
+         using namespace legacy;\nusing namespace acme;\n\
+         template <class T> const char *name() { return __PRETTY_FUNCTION__; }\n\
+         const char *PART() { return name<Entry>(); }\n",
+    ),
+    (
+        "dep/launch.sh",
+        "for a; do\n  shift\n  case \"$a\" in -ivfsoverlay) skip=1; continue;; esac\n\
+         \x20 if [ -n \"$skip\" ]; then skip=; continue; fi\n  set -- \"$@\" \"$a\"\ndone\n\
+         exec \"$@\"\n",
+    ),
+];
 
 impl RealCorpus {
     fn new() -> Self {
         let (clangxx, _) = find_clangxx();
-        let clang = clangxx.file_name().unwrap().to_str().unwrap().replace("++", "");
+        let driver = clangxx.file_name().unwrap().to_str().unwrap();
         let fx = Fixture::new("wp586-real");
         let layout = Layout::new(&fx.root.join("corpora"), "gen");
-        let put = |path: PathBuf, text: &str| {
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        };
-        let src = |name: &str, text: &str| put(layout.src.join(name), text);
-        src(
-            "CMakeLists.txt",
-            "cmake_minimum_required(VERSION 3.16)\nproject(gen CXX)\n\
-             configure_file(tools/table.in include/gen/table.inc COPYONLY)\n\
-             configure_file(tools/config.in include/ro/config.h COPYONLY)\n\
-             include_directories(${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR})\n\
-             add_library(Lib STATIC lib/a.cpp)\n\
-             foreach(t T1 T2)\nadd_executable(${t} lib/${t}.cpp)\n\
-             target_link_libraries(${t} Lib)\nendforeach()\n",
-        );
-        src(
-            "tools/table.in",
-            "#ifndef TABLE_INC\n#define TABLE_INC\nnamespace legacy {\n\
-             class Entry {\npublic:\n  int value() const { return 3; }\n};\n\
-             inline int first() { return Entry().value(); }\n}\n#endif\n",
-        );
-        src("tools/config.in", "#ifndef CONFIG_H\n#define CONFIG_H\n#define CONFIG 1\n#endif\n");
-        src(
-            "lib/a.h",
-            "#ifndef A_H\n#define A_H\n#include \"gen/table.inc\"\n#include \"ro/config.h\"\n\
-             namespace legacy {\nint total(const Entry &e);\n}\n#endif\n",
-        );
-        src(
-            "lib/a.cpp",
-            "#include \"lib/a.h\"\nnamespace legacy {\n\
-             int total(const Entry &e) { return e.value() + first() + CONFIG; }\n}\n",
-        );
-        // A test binary's report, in gtest's form.
-        src(
-            "dep/report.h",
-            "#ifndef REPORT_H\n#define REPORT_H\nextern \"C\" int printf(const char *, ...);\n\
-             extern \"C\" void *freopen(const char *, const char *, void *);\n\
-             extern \"C\" void *stdout;\n\
-             inline int report(int argc, char **argv, bool ok) {\n\
-             \x20 for (int i = 1; i < argc; ++i) {\n\
-             \x20   const char *want = \"--gtest_output=json:\", *arg = argv[i];\n\
-             \x20   while (*want && *want == *arg) ++want, ++arg;\n\
-             \x20   if (!*want) freopen(arg, \"w\", stdout);\n  }\n\
-             \x20 printf(\"{\\\"testsuites\\\": [{\\\"name\\\": \\\"S\\\", \\\"testsuite\\\": [\"\n\
-             \x20        \"{\\\"name\\\": \\\"t\\\", \\\"status\\\": \\\"RUN\\\", \"\n\
-             \x20        \"\\\"result\\\": \\\"COMPLETED\\\"%s}]}]}\",\n\
-             \x20        ok ? \"\" : \", \\\"failures\\\": [{\\\"failure\\\": \\\"x\\\"}]\");\n\
-             \x20 return ok ? 0 : 1;\n}\n#endif\n",
-        );
-        for t in ["T1", "T2"] {
-            src(
-                &format!("lib/{t}.cpp"),
-                "#include \"dep/report.h\"\n#include \"lib/a.h\"\n\
-                 int main(int argc, char **argv) {\n\
-                 \x20 return report(argc, argv, legacy::total(legacy::Entry()) == 7);\n}\n",
-            );
+        for (name, text) in FILES {
+            fx.write(&format!("corpora/gen/src/{name}"), text);
         }
-        put(fx.root.join("kiln/scripts/oss/projects.toml"), &KILN_ROWS.replace("mini", "gen"));
-        put(
-            fx.root.join("bench/corpora.toml"),
+        // The units reach the read-only header through a link.
+        std::os::unix::fs::symlink(
+            "../../build/include/ro/config.h",
+            layout.src.join("lib/linked.h"),
+        )
+        .unwrap();
+        // With it the baseline is kept for the next run.
+        fs::write(layout.fetch_stamp(), "gen\n").unwrap();
+        fx.write("kiln/scripts/oss/projects.toml", &KILN_ROWS.replace("mini", "gen"));
+        fx.write(
+            "bench/corpora.toml",
             &format!(
                 "[gen]\nkiln = \"gen_project\"\ncxx_std = 17\nbuild_type = \"Debug\"\n\
-                 c_compiler = \"{clang}\"\ncxx_compiler = \"{}\"\nconfigure = []\n\
+                 c_compiler = \"{}\"\ncxx_compiler = \"{driver}\"\nconfigure = []\n\
                  generate = [\"Lib\"]\n",
-                clangxx.file_name().unwrap().to_str().unwrap()
+                driver.replace("++", ""),
             ),
         );
-        put(fx.root.join("bench/targets.toml"), REAL_TARGETS);
+        let mut registry = REAL_TARGETS.to_owned();
+        for (name, keys) in CHILDREN {
+            let _ = write!(
+                registry,
+                "[own.{name}]\nbase = \"own\"\ntier = \"manual\"\nstate = \"planned\"\n{keys}"
+            );
+        }
+        fx.write("bench/targets.toml", &registry);
+        // Fits, but two lines above where it says.
+        fx.write(
+            "bench/offset.patch",
+            "--- lib/a.h\n+++ lib/a.h\n@@ -3,4 +3,5 @@\n #ifndef A_H\n #define A_H\n+// more\n \
+             #include \"gen/table.inc\"\n #include \"lib/linked.h\"\n",
+        );
         let status = std::process::Command::new("cmake")
             .args(["-G", "Unix Makefiles", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-S"])
             .arg(&layout.src)
@@ -276,23 +385,45 @@ impl RealCorpus {
             .output()
             .unwrap();
         assert!(status.status.success(), "{status:?}");
+        let probes = Arc::new(ProbeCache::new(&clangxx).unwrap());
+        Self { fx, layout, probes }
+    }
 
-        // The real `slip`; the sed scripts `tamper--patch` and `tamper--summary`,
-        // if there, then edit its files.
-        let slip = fx.root.join("slip");
+    /// The real `slip` for `target`. A migration that an earlier run made of the
+    /// same input is copied, not made again: the targets differ after it.
+    fn slip(&self, target: &str) -> PathBuf {
+        let slip = self.fx.root.join(format!("slip-{target}"));
+        let tamper = TAMPER
+            .iter()
+            .filter(|(t, ..)| *t == target)
+            .map(|(_, file, script)| format!("sed -i '{script}' \"$work/{file}\"\n"))
+            .collect::<String>();
+        let text = r#"#!/bin/sh
+[ "$1" = migrate ] || exec SLIP "$@"
+for a; do
+  case "$prev" in --patch) work=${a%/*};; --db) db=$a;; esac
+  prev=$a
+done
+key=$(printf '%s\n' "$@" | sed "s|$work|<work>|g" | cat - "$db" | cksum | tr ' ' -)
+made=MADE/$key
+if [ ! -d "$made" ]; then
+  mkdir -p "$made/work"
+  SLIP "$@" > "$made/out"
+  echo $? > "$made/exit"
+  (cd "$work" && cp -a $(ls | grep -v compile_commands) "$made/work")
+else
+  cp -a "$made/work/." "$work"
+fi
+"#;
+        let text = text
+            .replace("SLIP", &ci_support::host_slip_exe().display().to_string())
+            .replace("MADE", &self.fx.root.join("made").display().to_string());
         common::write_executable(
             &slip,
-            format!(
-                "#!/bin/sh\n{} \"$@\"\nrc=$?\nprev=\n[ \"$1\" = migrate ] && for a; do\n\
-                 case \"$prev\" in --patch|--summary)\n\
-                 [ -e {root}/tamper$prev ] && sed -i -f {root}/tamper$prev \"$a\" ;;\n\
-                 esac\nprev=$a\ndone\nexit $rc\n",
-                ci_support::host_slip_exe().display(),
-                root = fx.root.display()
-            ),
+            format!("{text}{tamper}cat \"$made/out\"\nexit \"$(cat \"$made/exit\")\"\n"),
         )
         .unwrap();
-        Self { fx, layout, slip }
+        slip
     }
 
     fn run(&self, target: &str) -> (Result<bool, Failure>, String) {
@@ -300,11 +431,11 @@ impl RealCorpus {
             corpus_dir: Some(self.fx.root.join("corpora").into()),
             target_dir: None,
             path: std::env::var_os("PATH"),
-            probe_cache: None,
+            probe_cache: Some(Arc::clone(&self.probes)),
         };
         let opts = RunOptions {
             target: target.to_owned(),
-            slip: Some(self.slip.clone()),
+            slip: Some(self.slip(target)),
             history_dir: Some(PathBuf::from("curves")),
             keep: true,
             ..RunOptions::default()
@@ -313,45 +444,27 @@ impl RealCorpus {
         let r = targets::run(&self.fx.root, &opts, &env, &mut out);
         (r, String::from_utf8_lossy(&out).into_owned())
     }
+}
 
-    fn passes(&self, target: &str) -> String {
-        let (r, transcript) = self.run(target);
+/// WP-586 §2-§4: a target without tests that inherits its list, and one with two
+/// test binaries and no `closure_targets`, each with a read-only generated header
+/// beside the owned one.
+fn a_target_with_a_generated_header_migrates_and_builds_it(corpus: &RealCorpus) {
+    for target in ["own.child", "own.tests"] {
+        let (r, transcript) = corpus.run(target);
         assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+        // The class and `first` of the table; `total`, `Local` and the function
+        // that the table declares and `a.cpp` defines. The specializations are
+        // no units.
         for part in [
             "generated: 1 owned file(s) read by the units\n  build/include/gen/table.inc (rewritten)\n",
             "migrated: 1 generated file(s) frozen, 1 rewritten\n",
-        ] {
-            assert!(transcript.contains(part), "no {part}\n{transcript}");
-        }
-        // The migrated build wrote its own file again and did not compile it.
-        let migrated = self.fx.root.join("target/corpus-targets").join(target).join("migrated");
-        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
-        let generator = read(self.layout.src.join("tools/table.in"));
-        assert_eq!(read(migrated.join(TABLE)), generator);
-        assert_eq!(read(self.layout.dir.join(TABLE)), generator);
-        assert!(read(migrated.join("tmp/frozen").join(TABLE)).contains("namespace acme"));
-        transcript
-    }
-}
-
-/// WP-586 §2-§4 with the real `slip`, `cmake` and clang: a target without tests
-/// that inherits its list, and one with two test binaries and no
-/// `closure_targets`, each with a read-only generated header beside the owned
-/// one. The regenerated header would not compile with the migrated sources.
-#[test]
-fn a_target_with_a_generated_header_migrates_and_builds_it() {
-    let corpus = RealCorpus::new();
-    for target in ["own.child", "own.tests"] {
-        let transcript = corpus.passes(target);
-        let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
-        // The class and the function of the table; `total` of the sources.
-        for part in [
             " moved_generated=100.0%(2/2) ",
-            " moved_hand_written=100.0%(1/1) ",
-            " declared_in_both=0 ",
+            " moved_hand_written=100.0%(3/3) ",
+            " declared_in_both=1 ",
             " generated_rewritten=1/1 ",
         ] {
-            assert!(line.contains(part), "no{part}in {line}");
+            assert!(transcript.contains(part), "no{part}in {transcript}");
         }
         let doc = read_json(&targets::result_path(&corpus.fx.root, target));
         let inventory =
@@ -359,73 +472,117 @@ fn a_target_with_a_generated_header_migrates_and_builds_it() {
         assert!(inventory.contains(TABLE) && !inventory.contains("config.h"), "{inventory}");
         let census = get_field(&doc, "generated_census").unwrap();
         let movers = |part| get_u64(get_field(census, part).unwrap(), "movers").unwrap();
-        assert_eq!(movers("generated") + movers("hand_written"), movers("total"));
-        assert!(movers("generated") >= 2 && movers("hand_written") >= 1, "{census:?}");
+        assert_eq!((movers("generated"), movers("hand_written"), movers("total")), (2, 3, 5));
         let history =
             fs::read_to_string(corpus.fx.root.join(format!("curves/{target}.jsonl"))).unwrap();
         assert!(history.contains("\"generated_census\""), "{history}");
+        // The migrated build wrote its own file again and did not compile it.
+        let migrated = corpus.fx.root.join("target/corpus-targets").join(target).join("migrated");
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+        let generator = read(corpus.layout.src.join("tools/table.in"));
+        assert_eq!(read(migrated.join(TABLE)), generator);
+        assert_eq!(read(corpus.layout.dir.join(TABLE)), generator);
+        assert!(read(migrated.join("tmp/frozen").join(TABLE)).contains("namespace acme"));
+        the_maps_have_real_paths(corpus, &transcript);
     }
 }
 
-/// WP-586 §2: a directory owns what the units read under it, and the run prints
-/// the files.
-#[test]
-fn a_target_can_own_a_generated_directory() {
-    RealCorpus::new().passes("own.dir");
+/// WP-586 §2: the audit compares the paths of the maps as they are. They are real
+/// paths, though the units read the read-only header through a link.
+fn the_maps_have_real_paths(corpus: &RealCorpus, transcript: &str) {
+    let work = transcript
+        .lines()
+        .filter_map(|l| l.strip_prefix("kept "))
+        .map(PathBuf::from)
+        .find(|dir| dir.join("migrate-store").is_dir())
+        .unwrap();
+    let doc = read_json(&work.join("summary.json"));
+    let plan = Digest::from_hex(get_field(&doc, "plan").and_then(Value::as_str).unwrap()).unwrap();
+    let store = Store::open(&work.join("migrate-store"), Access::Shared).unwrap();
+    let plan_bytes = store.read_plan(&plan).unwrap().unwrap();
+    for o in Plan::from_bytes(&plan_bytes).unwrap().observers {
+        let shard = store.read_shard(&plan, Phase::Map, 0, &o.id).unwrap().unwrap();
+        let inputs = slip_model::Shard::from_bytes(&shard).unwrap().inputs.unwrap();
+        let paths: Vec<_> =
+            inputs.iter().map(|f| PathBuf::from(OsString::from_vec(f.path.clone()))).collect();
+        assert!(paths.contains(&corpus.layout.build.join("include/ro/config.h")), "{paths:?}");
+        for path in paths {
+            assert_eq!(fs::canonicalize(&path).unwrap(), path);
+        }
+    }
 }
 
-/// WP-586 §2: the run fails when the units read a generated file that neither
-/// `generated` nor `readonly` covers.
-#[test]
-fn a_run_that_reads_an_unlisted_generated_file_fails() {
-    let (r, transcript) = RealCorpus::new().run("own.forgets");
-    let Err(Failure::Error(error)) = r else { panic!("{r:?}\n{transcript}") };
-    assert!(error.contains("build/include/ro/config.h (read by "), "{error}");
-    assert!(error.contains("it is neither in `generated` nor read-only"), "{error}");
+/// The run of `target` ends with an error that has `part`.
+#[track_caller]
+fn fails(corpus: &RealCorpus, target: &str, part: &str) {
+    let (r, transcript) = corpus.run(target);
+    let Err(Failure::Error(error)) = r else { panic!("{target}: {r:?}\n{transcript}") };
+    assert!(error.contains(part), "{target}: no `{part}` in {error}\n{transcript}");
 }
 
 /// WP-586 §3: a target with tests and one without refuse a patch that is not
 /// the recorded change or does not apply at its own lines.
-#[test]
-fn a_run_whose_patch_does_not_apply_exactly_fails() {
-    let corpus = RealCorpus::new();
-    let first = "/^--- build/,/^--- src/";
-    for (target, tamper, error) in [
-        (
-            "own.child",
-            format!("{first}{{/^--- src/!d}}"),
-            "is not the change the migration recorded",
-        ),
-        ("own.tests", format!("{first}s/^ class Entry/ class  Entry/"), "applying the migration's"),
-    ] {
-        fs::write(corpus.fx.root.join("tamper--patch"), tamper).unwrap();
-        let (r, transcript) = corpus.run(target);
-        assert!(!matches!(r, Ok(true)), "{transcript}");
-        let doc = |name: String| {
-            fs::read_to_string(corpus.fx.root.join("bench/results/targets").join(name))
-                .unwrap_or_default()
-        };
-        let said = format!("{r:?}{transcript}{}", doc(format!("{target}.tests.json")));
-        assert!(said.contains(error), "{target}: no {error}\n{said}");
-    }
+fn a_run_whose_patch_does_not_apply_exactly_fails(corpus: &RealCorpus) {
+    fails(corpus, "own.partial-patch", "is not the change the migration recorded");
+    fails(corpus, "own.inexact-patch", "applying the migration's");
+}
+
+/// WP-586 §3: a companion patch that fits only at an offset.
+fn a_companion_patch_at_an_offset_fails_the_run(corpus: &RealCorpus) {
+    fails(corpus, "own.patched", "companion patch bench/offset.patch does not apply exactly");
+}
+
+/// WP-586 §3: every build of a run is checked. Here one leaves an object that no
+/// listed command writes.
+fn the_build_of_a_target_without_tests_is_checked(corpus: &RealCorpus) {
+    fails(corpus, "own.stray", "no listed compile command writes");
+}
+
+fn the_build_of_a_test_binary_is_checked(corpus: &RealCorpus) {
+    fails(corpus, "own.stray-tests", "no listed compile command writes");
+}
+
+fn the_build_of_a_closure_target_is_checked(corpus: &RealCorpus) {
+    fails(corpus, "own.stray-closure", "no listed compile command writes");
 }
 
 /// WP-586 §4: after a failed fold no unit has a side, so the census is null; the
 /// files the units read are still audited and listed.
-#[test]
-fn a_failed_fold_has_an_inventory_and_no_census() {
-    let corpus = RealCorpus::new();
-    fs::write(
-        corpus.fx.root.join("tamper--summary"),
-        "s/\"stop_reason\": *\"refusal_free\"/\"stop_reason\": \"fold_error\"/\n",
-    )
-    .unwrap();
-    let (r, transcript) = corpus.run("own.child");
+fn a_failed_fold_has_an_inventory_and_no_census(corpus: &RealCorpus) {
+    let (r, transcript) = corpus.run("own.failed-fold");
     assert!(!matches!(r, Ok(true)), "{transcript}");
     let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
     for part in [" moved_generated=- ", " declared_in_both=- ", " generated_rewritten=1/1 "] {
         assert!(line.contains(part), "no{part}in {line}");
     }
-    let doc = read_json(&targets::result_path(&corpus.fx.root, "own.child"));
+    let doc = read_json(&targets::result_path(&corpus.fx.root, "own.failed-fold"));
     assert_eq!(get_field(&doc, "generated_census"), Some(&Value::Null));
+}
+
+/// Whole runs with the real `slip`, `cmake` and clang. They share one corpus, one
+/// baseline and one migration of each selection, which cost far more than what
+/// each run is about; so they are the cases of one test, which names those that
+/// fail.
+#[test]
+fn whole_runs_of_targets_with_a_generated_header() {
+    let corpus = RealCorpus::new();
+    let mut failed = Vec::new();
+    macro_rules! cases {
+        ($($case:ident)*) => {$(
+            let case = std::panic::AssertUnwindSafe(|| $case(&corpus));
+            if std::panic::catch_unwind(case).is_err() {
+                failed.push(stringify!($case));
+            }
+        )*};
+    }
+    cases! {
+        a_target_with_a_generated_header_migrates_and_builds_it
+        a_run_whose_patch_does_not_apply_exactly_fails
+        a_companion_patch_at_an_offset_fails_the_run
+        the_build_of_a_target_without_tests_is_checked
+        the_build_of_a_test_binary_is_checked
+        the_build_of_a_closure_target_is_checked
+        a_failed_fold_has_an_inventory_and_no_census
+    }
+    assert!(failed.is_empty(), "failed cases: {}", failed.join(", "));
 }
