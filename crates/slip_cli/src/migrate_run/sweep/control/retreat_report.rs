@@ -2,7 +2,7 @@
 //! Shared files and physical ties are charged to every reader that required
 //! them. The aggregate comes from the single joint reset, never a row sum.
 use super::{
-    BTreeMap, BTreeSet, Control, Digest, Physical, Projection, ResultOfPass, Value, census,
+    BTreeMap, BTreeSet, Control, Digest, Physical, Projection, ResultOfPass, Site, Value, census,
     json_obj, json_u64,
 };
 use crate::migrate_run::moved_pct_json;
@@ -13,9 +13,51 @@ pub(super) struct Report {
     control: Option<Value>,
     tier3: Option<Value>,
     kept: Option<Value>,
-    offers: BTreeMap<super::Delta, Vec<Value>>,
-    tried: Vec<Value>,
-    sites: Vec<Value>,
+    offers: BTreeMap<super::Delta, Vec<Offer>>,
+    tried: Vec<Offer>,
+    sites: Vec<Offer>,
+}
+
+#[derive(Clone)]
+struct Offer {
+    observer: Digest,
+    at: Site,
+    slot: Site,
+    text: String,
+    anchor: bool,
+}
+
+impl Offer {
+    // A later withdrawal can reset the insertion of a successful site
+    // trial. A shared opening can also replace an anchor with an import.
+    // Keep attempts in the trial log and list only the published writes.
+    fn published(&self, pass: &ResultOfPass) -> Option<Value> {
+        let set = &pass.winner.as_ref()?.set;
+        let (slot, text) = if self.anchor {
+            let (slot, anchor) = pass.anchors.iter().find(|(_, a)| a.origin == self.at)?;
+            (slot, &anchor.text)
+        } else {
+            (&self.slot, &self.text)
+        };
+        self.applied_row(set, slot, text)
+    }
+
+    fn applied_row(&self, set: &super::EditSet, slot: &Site, text: &str) -> Option<Value> {
+        let Site::Insert(i) = slot else { return None };
+        let live = set.insertions.edits.iter().any(|e| {
+            e.at == i.at && e.rank == i.rank && e.side == i.side
+                && set.files[e.file as usize].path == i.path
+                && matches!(e.pieces.as_slice(), [slip_model::edits::Piece::Literal(b)] if b == text.as_bytes())
+        });
+        live.then(|| {
+            json_obj(vec![
+                ("observer", Value::Str(self.observer.to_string())),
+                ("site", super::blame::location(&self.at)),
+                ("insertion", super::blame::location(slot)),
+                ("text", Value::Str(text.to_owned())),
+            ])
+        })
+    }
 }
 
 fn movement(moved: usize, owned: &BTreeSet<Digest>) -> Value {
@@ -44,18 +86,19 @@ impl Report {
     pub(super) fn offer(
         &mut self,
         d: &super::Delta,
-        at: &super::Site,
-        slot: &super::Site,
+        at: &Site,
+        slot: &Site,
         text: &str,
         readers: &BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>,
     ) {
         for &id in readers.keys() {
-            self.offers.entry(d.clone()).or_default().push(json_obj(vec![
-                ("observer", Value::Str(Digest(id).to_string())),
-                ("site", super::blame::location(at)),
-                ("insertion", super::blame::location(slot)),
-                ("text", Value::Str(text.to_owned())),
-            ]));
+            self.offers.entry(d.clone()).or_default().push(Offer {
+                observer: Digest(id),
+                at: at.clone(),
+                slot: slot.clone(),
+                text: text.to_owned(),
+                anchor: matches!(d, super::Delta::Insert { kind: "namespace_anchor", .. }),
+            });
         }
     }
 
@@ -171,7 +214,7 @@ impl Report {
             ("control", self.control.unwrap_or(Value::Null)),
             ("published", movement(moved, owned)),
             ("published_image", Value::Bool(published)),
-            ("tier1", Value::Array(self.sites)),
+            ("tier1", Value::Array(self.sites.iter().filter_map(|s| s.published(pass)).collect())),
             ("tier3", tier3),
         ]);
         fields.push(("retreat".into(), retreat));
@@ -254,5 +297,55 @@ pub(in crate::migrate_run) fn text(out: &mut dyn Write, report: &Value) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Digest, Offer, Site};
+    use slip_model::edits::{Piece, Side, TokenRange, tiers};
+    use slip_model::editset::{EditSet, InsertEdit};
+    use slip_reduce::ladder::Insertion;
+
+    #[test]
+    fn wp551_withdrawn_or_replaced_import_is_not_reported_as_published() {
+        let json = slip_model::json::parse(include_bytes!(
+            "../../../../../slip_model/tests/golden/editset.json"
+        ))
+        .unwrap();
+        let mut set = EditSet::from_json(&json).unwrap();
+        let slot = Insertion { path: set.files[0].path.clone(), at: 6, side: Side::After, rank: 2 };
+        let offer = Offer {
+            observer: Digest([1; 32]),
+            at: super::super::site(b"m.cpp", 1, 2),
+            slot: Site::Insert(slot.clone()),
+            text: "using ::acme::name;".into(),
+            anchor: false,
+        };
+        let edit = InsertEdit {
+            file: 0,
+            at: slot.at,
+            side: slot.side,
+            rank: slot.rank,
+            token: TokenRange { lo: 5, hi: 6 },
+            pieces: vec![Piece::Literal(offer.text.as_bytes().to_vec())],
+            subjects: vec![Digest([2; 32])],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![offer.observer],
+        };
+        let present = |set: &EditSet| offer.applied_row(set, &offer.slot, &offer.text).is_some();
+        set.insertions.edits = vec![edit];
+        assert!(present(&set));
+        set.insertions.edits[0].rank += 1;
+        assert!(!present(&set));
+        set.insertions.edits[0].rank -= 1;
+        set.insertions.edits[0].pieces = vec![Piece::Literal(b"using ::acme::other;".to_vec())];
+        assert!(!present(&set));
+        set.insertions.edits.clear();
+        assert!(!present(&set));
     }
 }
