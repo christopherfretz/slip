@@ -2567,6 +2567,8 @@ mod wp512_created;
 
 #[path = "migrate_run/wp495_census.rs"]
 mod wp495_census;
+#[path = "migrate_run/wp571_split.rs"]
+mod wp571_split;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

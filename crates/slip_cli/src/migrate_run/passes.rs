@@ -10,9 +10,9 @@ use slip_model::Overlay;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{
-    BTreeMap, Digest, DiskFileSource, DiskFiles, EditSet, Failure, KeyedShards, MigrateRule,
-    Object, Phase, Result, Shard, Status, Store, Value, blame, commands, json_obj, json_u64,
-    map_to_json, observations, sweep,
+    BTreeMap, Digest, DiskFileSource, DiskFiles, EditSet, Failure, FoldOutput, KeyedShards,
+    MigrateRule, Object, Phase, Result, Shard, Status, Store, Value, blame, commands, json_obj,
+    json_u64, map_to_json, observations, sweep,
 };
 
 pub(super) struct Base<'a> {
@@ -463,8 +463,7 @@ pub fn gate(
         Some(&mut crate::verify_diagnostics::Evidence::new()),
         err,
     )?;
-    let mut verdict =
-        super::publication::verdict_of(&report, &checked, overlay, round, BTreeSet::new());
+    let mut verdict = basis.verdict_of(&report, &checked, overlay, round, BTreeSet::new());
     super::pending::classify(basis.store, basis.tracks, &report, overlay, &mut verdict)?;
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
@@ -521,6 +520,14 @@ pub(super) struct Frame {
     pub stayed: BTreeSet<Digest>,
 }
 
+/// `reported` with the movers of the passes that made the image. Its own
+/// are the reported side, without the entities whose declarations the
+/// ladder census holds, and the image can still move those.
+pub(super) fn image_movers(reported: &FoldOutput, passes: &[Frame]) -> FoldOutput {
+    let movers: BTreeSet<_> = passes.iter().flat_map(|f| &f.movers).copied().collect();
+    FoldOutput { mover_units: movers.into_iter().collect(), ..reported.clone() }
+}
+
 pub(super) struct Repair {
     pub set: EditSet,
     pub image: Arc<Overlay>,
@@ -556,8 +563,11 @@ fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<Provena
         if ranges.contains(&(set.files[e.file as usize].path.as_slice(), e.lo, e.hi)) {
             hits.extend(p.origins.iter().copied());
         }
-        if checked.verdict.rejected.values().any(|r| p.subjects.iter().any(|k| r.units.contains(k)))
-        {
+        let named = |k: &Digest| {
+            checked.verdict.rejected.values().any(|r| r.units.contains(k))
+                || checked.verdict.issues.iter().any(|i| i.entity == Some(*k))
+        };
+        if p.subjects.iter().any(named) {
             units.extend(p.origins.iter().copied());
         }
     }
@@ -888,6 +898,44 @@ mod tests {
             prior_created: BTreeSet::new(),
             declared: Declared::none(),
         }
+    }
+
+    /// A split has no error point. The replay steps back the writes on the
+    /// entity it names, not the whole last pass.
+    #[test]
+    fn wp571_a_split_names_the_writes_to_replay() {
+        use super::super::issues::{Issue, SPLIT, Source};
+        use super::super::publication::{
+            Verdict,
+            tests::{golden_set, image},
+        };
+        use slip_model::editset::{EditProvenance, FlatSet};
+        let mut set = golden_set();
+        assert!(set.edits.len() > 1);
+        let provenance = set.edits.iter().enumerate().map(|(i, edit)| {
+            let mut row = EditProvenance::from_edit(1, 0, edit);
+            row.subjects = vec![if i == 0 { F } else { G }];
+            row
+        });
+        let provenance: Vec<_> = provenance.collect();
+        let expected: BTreeSet<_> = provenance[0].origins.iter().copied().collect();
+        set.flat = Some(FlatSet { provenance, cancelled: vec![] });
+        let overlay = image(&set);
+        let mut split = Issue::new(SPLIT, Source::Unit(F), vec![]);
+        split.entity = Some(F);
+        let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
+        let mut gate = Gate { id: F, clean: false, verdict, points: vec![] };
+        assert_eq!(origins(&set, &overlay, &gate), expected);
+        gate.verdict.issues.clear();
+        assert!(origins(&set, &overlay, &gate).is_empty());
+    }
+
+    #[test]
+    fn wp571_the_last_gate_knows_every_entity_the_passes_moved() {
+        let only = |key| Frame { movers: BTreeSet::from([key]), ..frame() };
+        let reported = super::super::issues::tests::fold_with_movers(&[G]);
+        let image = image_movers(&reported, &[only(G), only(F)]);
+        assert_eq!(image.mover_units, [F, G]);
     }
 
     #[test]

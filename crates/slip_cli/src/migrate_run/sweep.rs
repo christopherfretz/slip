@@ -1316,8 +1316,7 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let mut verdict = basis.verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
             if !verdict.missing.is_empty() {
                 // A lost reader cannot refute an edit or confirm a retired
@@ -1472,6 +1471,8 @@ impl Projection {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
                     stop = "unresolved_spelling";
+                } else if !decision.issues.is_empty() {
+                    stop = "unresolved_split";
                 }
                 break;
             }

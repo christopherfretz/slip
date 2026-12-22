@@ -243,6 +243,8 @@ pub(super) struct Basis<'a> {
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
     pub tracks: &'a [UnitTrack],
+    /// The fold whose movers `ordinary` moves.
+    pub fold: &'a super::FoldOutput,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
 }
@@ -375,8 +377,7 @@ impl Basis<'_> {
             };
             // A partial comparison cannot drive a fallback, a pin or even a
             // preview. Return the attempted image to the publication gate.
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let mut verdict = self.verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             if !verdict.missing.is_empty() {
                 counts.passes.push(pass);
                 return Ok((
@@ -1086,6 +1087,7 @@ mod tests {
             ordinary: &ordinary,
             directive_fallback: &BTreeSet::new(),
             tracks: &[],
+            fold: &super::super::issues::tests::fold_with_movers(&[]),
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
         };
