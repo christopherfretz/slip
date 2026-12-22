@@ -302,12 +302,18 @@ fn wp558_one_staying_namespace_among_moving_ones_blocks() {
         observe(e, READER, false, exact(vec![witness_path("detail")], false));
         assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
     });
-    for (first, second) in [("detail", "io"), ("io", "detail")] {
-        with_table(pair(), mixed_table(), |e, at| {
-            let paths = vec![witness_path(first), witness_path(second)];
+    // The wire record requires ascending paths. Swap which one stays
+    // to check both positions, then swap the order of separate readers.
+    let reversed =
+        namespace_table(vec![entity(OTHER, "legacy::detail"), entity(KEY, "legacy::io")], None);
+    for table in [mixed_table(), reversed] {
+        with_table(pair(), table, |e, at| {
+            let paths = vec![witness_path("detail"), witness_path("io")];
             observe(e, READER, false, exact(paths, false));
             blocked(e, at);
         });
+    }
+    for (first, second) in [("detail", "io"), ("io", "detail")] {
         with_table(pair(), mixed_table(), |e, at| {
             observe(e, READER, false, exact(vec![witness_path(first)], false));
             observe(e, OTHER, false, exact(vec![witness_path(second)], false));
