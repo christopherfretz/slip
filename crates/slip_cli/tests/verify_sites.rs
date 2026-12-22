@@ -95,7 +95,7 @@ fn decided_with(
 ) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
-    let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+    let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
     let mut files = includes.to_vec();
     files.push(("main.cpp", pre));
     let p = parsed_files(std, &files, |input, tokens| {
@@ -114,7 +114,15 @@ fn post_sides(input: &Input<'_>, tokens: Tokens<'_>, pre: &PreSites, sites: &Sit
         .sides
         .iter()
         .filter_map(|(k, s)| {
-            s.as_ref().ok().map(|s| (*k, (s.entity.base_offset, s.definition.base_offset)))
+            s.as_ref().ok().map(|s| {
+                (
+                    *k,
+                    (
+                        s.entity.base_offset,
+                        s.definition.as_ref().map_or(0, |tree| tree.base_offset),
+                    ),
+                )
+            })
         })
         .collect();
     let back = |_: &[u8], p: u32| p;
@@ -150,7 +158,7 @@ fn rule_s_requires_a_smallest_node_for_the_atomic_write() {
             let mut before = site(&pre, part);
             before.write = site(&pre, "a, b").write;
             let after = site(&post, &part.replace("a, b", "b, a"));
-            let sites = Sites { pre: vec![before], post: vec![after] };
+            let sites = Sites { pre: vec![before], post: vec![after], ..Sites::default() };
             let p = parsed(&pre, |input, tokens| {
                 pre_sites(input, tokens, &derived_parts(input), &sites.pre)
             });
@@ -174,7 +182,7 @@ fn rule_s_requires_a_smallest_node_for_the_atomic_write() {
 fn rule_s_refuses_while_a_specialisation_is_on_one_side_only() {
     let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
     let (pre_site, post_site) = (site(LAMBDA, "foo(a, b)"), site(&post, "bar(b, a)"));
-    let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+    let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
     let p =
         parsed(LAMBDA, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
@@ -188,8 +196,11 @@ fn rule_s_refuses_while_a_specialisation_is_on_one_side_only() {
 /// side (one image on both sides). Refused, `mispaired`.
 #[test]
 fn rule_s_refuses_a_side_paired_with_itself() {
-    let sites =
-        Sites { pre: vec![site(LAMBDA, "foo(a, b)")], post: vec![site(LAMBDA, "foo(a, b)")] };
+    let sites = Sites {
+        pre: vec![site(LAMBDA, "foo(a, b)")],
+        post: vec![site(LAMBDA, "foo(a, b)")],
+        ..Sites::default()
+    };
     let p =
         parsed(LAMBDA, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(LAMBDA, |input, tokens| post_sides(input, tokens, &p, &sites));
@@ -340,3 +351,66 @@ mod pack_routes;
 
 #[path = "verify_sites/enclosing.rs"]
 mod enclosing;
+
+/// Use both real sides of the same swap. Give the aligned specialisations
+/// distinct ordered keys so that a direct holder *must* follow the last
+/// budget slot. Its relative order in a particular program is incidental.
+#[test]
+fn wp470_direct_holder_after_the_last_specialisation_slot_still_clears() {
+    use slip_cli::verify_sites::SPECIALISATION_BUDGET;
+
+    assert_eq!(SPECIALISATION_BUDGET, 256);
+
+    let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
+    let sites = Sites {
+        pre: vec![site(LAMBDA, "foo(a, b)")],
+        post: vec![site(&post, "bar(b, a)")],
+        ..Sites::default()
+    };
+    let mut p = parsed(LAMBDA, |input, tokens| {
+        let units = slip_digest::query::walk_units(
+            input,
+            &slip_model::keys::RuleTable::empty(),
+            slip_digest::ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        );
+        let mut keys: Vec<_> = units.iter().map(|u| u.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        pre_sites(input, tokens, &keys, &sites.pre)
+    });
+    let mut q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let pair = |direct| {
+        let (key, pre) = p
+            .sides
+            .iter()
+            .find(|(_, side)| side.as_ref().is_ok_and(|side| side.definition.is_none() == direct))
+            .unwrap();
+        let (_, post) = q.0.iter().find(|(k, _)| k == key).unwrap();
+        (pre.clone(), post.clone())
+    };
+    let direct = pair(true);
+    let derived = pair(false);
+    p.sides.clear();
+    q.0.clear();
+    let key = |i: usize| {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        Digest(bytes)
+    };
+    for i in 0..SPECIALISATION_BUDGET + 2 {
+        let (pre, post) = if i == SPECIALISATION_BUDGET { &direct } else { &derived };
+        p.sides.push((key(i), pre.clone()));
+        q.0.push((key(i), post.clone()));
+    }
+    let d = decide(&p, Some(&q), 0);
+    assert_eq!(
+        d.accepted.get(&key(SPECIALISATION_BUDGET)).map(Vec::as_slice),
+        Some([0].as_slice())
+    );
+    assert_eq!(d.accepted.len(), SPECIALISATION_BUDGET + 1);
+    assert_eq!(d.refused, BTreeMap::from([("budget".to_owned(), 1)]));
+    assert_eq!(d.consequences, [key(SPECIALISATION_BUDGET + 1)]);
+}

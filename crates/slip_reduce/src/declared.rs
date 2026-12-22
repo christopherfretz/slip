@@ -106,6 +106,6 @@ pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>
         Vec::new()
     };
     Declared::new(table.rules().to_vec(), changed.into_iter().collect(), Vec::new(), Vec::new())
-        .map(|d| Some(d.with_files(files).with_tokens(tokens)))
+        .map(|d| Some(d.with_files(files).with_tokens(tokens).at_edit_sites()))
         .map_err(|e| e.to_string())
 }

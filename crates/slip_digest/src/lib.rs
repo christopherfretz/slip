@@ -456,6 +456,9 @@ pub struct Output {
     pub named: Vec<slip_model::agreement::Named>,
     /// Per how (`How::index`), how many more than `named` lists.
     pub named_more: [u64; 3],
+    /// Imports contributing direct names, before sampling. The job
+    /// retains only those whose keys are in the actual created set.
+    pub imports: Vec<slip_model::agreement::CreatedImport>,
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds
